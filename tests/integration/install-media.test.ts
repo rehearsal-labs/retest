@@ -9,7 +9,7 @@ import { before, after, test } from 'node:test'
 import { installMedia } from '../../src/cli/install/media-install.ts'
 import { mediaDoctorRows } from '../../src/cli/install/media-doctor.ts'
 import { inspectMedia, mediaFolder, mediaLockPath, mediaPackageRoot } from '../../src/cli/install/media-record.ts'
-import { mediaExecutableName, mediaSourceDigest, mediaTarget, mediaVersion } from '../../src/cli/install/media-pins.ts'
+import { mediaExecutable, mediaSourceDigest, mediaTarget, mediaVersion } from '../../src/cli/install/media-pins.ts'
 import { probeMediaBinary, runMediaTool } from '../../src/cli/install/media-tools.ts'
 import { hostVariable, notAnEncoder } from '../../src/media/host.ts'
 import { locateMedia } from '../../src/media/locate.ts'
@@ -167,7 +167,7 @@ test('a changed shipped lock, a missing cargo and an unusable encoder are named 
   assert.equal(probe.ok, true)
   if (probe.ok) assert.equal(probe.encoder?.state, 'failed')
   const cache = mediaFolder(env, target) ?? assert.fail('cache')
-  await writeFile(join(cache, mediaExecutableName(target)), 'damaged')
+  await writeFile(join(cache, mediaExecutable), 'damaged')
   const bad = await locateMedia({ env })
   assert.equal(bad.ok, false)
   if (!bad.ok) assert.match(bad.message, /not the recorded.*Remove .*install media/)

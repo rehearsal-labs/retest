@@ -1,8 +1,8 @@
-import type { WebEngine } from '../../browser/contract.ts'
+import type { WebEngine } from '../contract.ts'
 import type { BrowserContext, Page } from './library.ts'
 
 // Lane B7, the font a Chromium page on macOS sets CSS `monospace` in. Headless Chrome as Playwright drives it takes
-// `monospace` as Courier on macOS, where a person's Chrome in a window and Retest's own driver take it as Menlo, so a
+// `monospace` as Courier on macOS, where a person's Chrome in a window takes it as Menlo, so a
 // line set in it measures a pixel shorter (lane B5's measure, round 2, the same Chrome each way; no launch switch,
 // viewport, locale or language changes it). The ruling: a person's Chrome is the measure. So every Chromium page on
 // macOS is given Menlo as its fixed font, through Chrome's own protocol, the one call B5 measured to change it. The page's

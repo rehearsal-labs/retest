@@ -12,9 +12,9 @@ import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { createHtmlReporter } from '../../src/reporters/html/reporter.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
 import { createJsonlReporter } from '../../src/reporters/jsonl.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 
 // A long run's parent keeps, for each test that has finished, what the result says of it and little more: its memory,
@@ -104,7 +104,7 @@ async function gainedPerTest(root: string, reporters: Reporters): Promise<Gained
   const folder = newRunFolder()
   const { launch, browsers } = fakeLauncher()
   const reader = heapReader(browsers, total)
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: Array.from({ length: files }, (_, index) => `tests/bench-${index + 1}.retest.ts`),
       rootDir: root,
@@ -117,7 +117,6 @@ async function gainedPerTest(root: string, reporters: Reporters): Promise<Gained
     },
     [...reporters(folder), reader],
     launch,
-    fakeExecutable,
   )
   assert.equal(result.exitCode, 0, JSON.stringify(result.failure ?? result.counts))
   assert.equal(result.counts.passed, total)

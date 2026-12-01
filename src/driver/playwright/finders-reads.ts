@@ -1,12 +1,14 @@
-import type { ResolvedFill } from '../../browser/contract.ts'
+import type { ResolvedFill } from '../contract.ts'
 import type { Observation } from '../../protocol/commands.ts'
+import type { Failure } from '../../protocol/failures.ts'
 import type { ElementBox } from '../../protocol/look-facts.ts'
 import type { Call } from './call.ts'
 import type { Locator } from './library.ts'
 import type { PageSession } from './session.ts'
 import { DeadlineReached } from './call.ts'
-import { isTimeout } from './errors.ts'
-import { markPart } from './finders-engine.ts'
+import { isTimeout, Refusal } from './errors.ts'
+import { lookEngineName, markPart } from './finders-engine.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
 // Lane D6 (C-069): what a read of the test's asks of a look beyond what every look reads, read in the same task as the
@@ -34,14 +36,26 @@ const boxWaitMs = 500
 /**
  * Notes the field a secret was just typed into, in the look engine of its document, so no later read gives the test
  * what it holds (R1). A field the page took away holds nothing a later read can reach, so a note that finds none is no
- * failure of the fill, which has already passed.
+ * failure of the fill, which has already passed. The note's selector is held to lane D1's check (joined-selector.ts)
+ * before it is sent; one Playwright would read otherwise is not sent, and the fill fails as Retest's own fault.
  */
-export async function markSecretField(session: PageSession, command: ResolvedFill): Promise<void> {
-  if (command.secret === undefined) return
+export async function markSecretField(session: PageSession, command: ResolvedFill): Promise<Failure | undefined> {
+  if (command.secret === undefined) return undefined
   const located = locate(session.page, command.locator)
-  if (!located.ok) return
+  if (!located.ok) return undefined
+  let marking: Locator
+  try {
+    marking = ownPartIn(located.locator, lookEngineName, markPart)
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    return {
+      class: 'test_error',
+      message: 'Retest typed the secret, then could not note the field it went into: Playwright would read the note otherwise than Retest built it, so Retest did not send it. This is a fault of Retest, not of the test or the app.',
+      details: { inputSent: true, retestFault: true },
+    }
+  }
   // A note that fails found no field: the field or its document went as the fill ended.
-  const noting = located.locator.locator(markPart).count().then(
+  const noting = marking.count().then(
     () => undefined,
     () => undefined,
   )
@@ -51,6 +65,7 @@ export async function markSecretField(session: PageSession, command: ResolvedFil
   })
   await Promise.race([noting, late])
   clearTimeout(timer)
+  return undefined
 }
 
 /**

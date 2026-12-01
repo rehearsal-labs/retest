@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage, RequestResult } from '../../src/browser/contract.ts'
-import type { PictureRequest } from '../../src/browser/screenshot.ts'
+import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage, RequestResult } from '../../src/driver/contract.ts'
+import type { PictureRequest } from '../../src/driver/screenshot.ts'
 import type { DriverDeclaration, NamedCapability } from '../../src/driver/capabilities.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
@@ -11,14 +11,13 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { BrowserError } from '../../src/browser/browser-error.ts'
-import { retestChromiumCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities } from '../../src/browser/capabilities.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { capabilityNames } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { readPng } from '../../src/shared/png.ts'
 import { byTestId, byText, closeMs, observe, openApp, scratchFolder, servePages, setupMs, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // What a web driver declares is what it does (SURFACE.md part 5), on the engine under test, with the driver the switch
 // chooses: every declared capability is called on a real page and works, and every capability it does not declare,
@@ -31,8 +30,7 @@ const actionMs = defaultTimeouts.action
 
 // The driver's own declaration on this engine and system, as the driver exports it.
 function expectedDeclaration(): DriverDeclaration {
-  if (drivenByPlaywright()) return playwrightCapabilities(engine)
-  return engine === 'firefox' ? retestFirefoxCapabilities : engine === 'webkit' ? retestWebKitCapabilities : retestChromiumCapabilities
+  return playwrightCapabilities(engine)
 }
 
 const page = String.raw`<!doctype html><title>Capabilities</title>
@@ -114,7 +112,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   },
   tap: async (context) => {
     // A tap needs a touch screen, which the driver declares on every engine; a phone's layout is its own capability, and
-    // on WebKit a page it zooms out to fit takes no tap (webkit.md item 19).
+    // on WebKit a page it zooms out to fit takes no tap (webkit.md item 8).
     const touched = await opens(context, { emulation: touchScreen })
     await ok(run(touched, { kind: 'goto', url: '/' }), 'goto')
     await ok(run(touched, { kind: 'tap', locator: byTestId('button') }), 'tap')
@@ -186,8 +184,8 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   frames: async ({ page }) => assert.equal((await observe(page, framed)).count, 1),
   shadowRoots: async ({ page }) => assert.equal((await observe(page, byText('Shadow text'))).count, 1),
   routes: async ({ page }) => {
-    await ok(await (page.addRoute?.('**/never', { status: 204 }, actionMs) ?? { ok: false }), 'addRoute')
-    await ok(await (page.removeRoute?.('**/never', actionMs) ?? { ok: false }), 'removeRoute')
+    await ok(await (page.addRouteIn?.('page', '**/never', { status: 204 }, actionMs) ?? { ok: false }), 'addRouteIn')
+    await ok(await (page.removeRoutesIn?.('page', '**/never', actionMs) ?? { ok: false }), 'removeRoutesIn')
   },
   proxy: async (context) => {
     // WebKit on Windows keeps one proxy for its whole browser, so a page with another proxy than an open page's is refused
@@ -308,7 +306,7 @@ const asked: Readonly<Partial<Record<NamedCapability, (context: Context) => Prom
     assert.ok(arming !== undefined && !arming.ok, JSON.stringify(arming))
     return arming.failure
   },
-  routes: async ({ page }) => refusedBy(page.addRoute?.('**/never', { status: 204 }, actionMs) ?? Promise.resolve({ ok: true as const })),
+  routes: async ({ page }) => refusedBy(page.addRouteIn?.('page', '**/never', { status: 204 }, actionMs) ?? Promise.resolve({ ok: true as const })),
   frames: async ({ page }) => refusedBy(run(page, { kind: 'click', locator: framed })),
   layout: async ({ page }) => refusedBy(run(page, { kind: 'observeLayout', locator: byTestId('button') })),
   proxy: (context) => refusedOpening(context, { proxy: { server: 'http://127.0.0.1:9', bypass: [] } }),

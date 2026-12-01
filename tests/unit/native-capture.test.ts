@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { SessionIdentity } from '../../src/browser/contract.ts'
+import type { SessionIdentity } from '../../src/driver/contract.ts'
 import type { CapturedFrame, StartCapture } from '../../src/media/capture.ts'
 import type { NativeCaptureSession } from '../../src/native/capture.ts'
 import type { NativeTools } from '../../src/native/processes.ts'

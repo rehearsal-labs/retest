@@ -1,4 +1,4 @@
-import type { InputDispatch } from '../browser/contract.ts'
+import type { InputDispatch } from './contract.ts'
 import type { CommandResult, PageCommand } from '../protocol/commands.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { DriverIdentity } from './capabilities.ts'
@@ -17,7 +17,7 @@ export const driverAnswers = ['done', 'stale', 'not_actionable', 'page_opened', 
 /**
  * Answers about the look before an action and the request as written, which a driver that still looks for its element
  * itself gives: no match, several matches, and a request it cannot read, such as a CSS selector the page refuses or an
- * address that resolves to none. Retest's own drivers and the phone and Mac drivers still give them. On a driver that
+ * address that resolves to none. The phone and Mac drivers still give them. On a driver that
  * leaves the look to the runner (lane C2, `runnerLooks`), the runner decides no match and several matches, and the
  * driver answers `stale` when the page changed after the runner's look; a `not_found` or `ambiguous` about the element
  * is then a fault. What stays is about a request against what the element holds, which only the driver reads: an option

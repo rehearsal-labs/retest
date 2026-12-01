@@ -10,7 +10,6 @@ import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { servePages } from './browser-harness.ts'
 import { configSource, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Raw Playwright access through the door, on the Playwright driver, each command a process of its own. A red test that
 // asked for raw access runs under `run --keep` as any test does, and its screen is not kept, with the reason on the
@@ -56,9 +55,7 @@ function shown(t: TestContext, what: string, command: Command): void {
   for (const line of `${command.stdout}${command.stderr}`.trimEnd().split('\n')) t.diagnostic(line)
 }
 
-const skip = drivenByPlaywright() ? false : 'Raw Playwright access runs on the Playwright driver only. Run with RETEST_DRIVER=playwright.'
-
-test('a raw test keeps no screen and says why, and a session line that calls page.raw() is refused by name', { timeout: 600_000, skip }, async (t) => {
+test('a raw test keeps no screen and says why, and a session line that calls page.raw() is refused by name', { timeout: 600_000 }, async (t) => {
   const site = await servePages(t, { '/': '<!doctype html><title>Raw</title><h1>The heading</h1>' })
   const folder = await scratchFolder(t, 'retest-session-raw-')
   await writeFiles(folder, {

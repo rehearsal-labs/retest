@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { INVOICE_COUNT, invoiceAmountOf, TEAM } from '../../fixtures/task-app/workflow-lists-page.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { failedAtIn, lineOf } from './workflow-harness.ts'
 
 // Release 1 workflow family 8, find items in lists and tables, against real Chrome and the task app's team table
@@ -90,18 +89,11 @@ test('workflow family 8: the rows read in order, cells are found by name, a colu
   // F8.1 and F8.2: every row's text in order, cells by their names, and the name column sorted both ways.
   assertPassed(run, findsRow)
   assertPassed(run, sorts)
-  // Chrome's accessibility tree, as Retest's own driver reads it, gives a table row no name from its cells, so a named
-  // row would match nothing and both checks would pass beside the row on screen. Each is refused as unsupported, naming
-  // why, before the page is asked. Playwright's role finder names a row by its cells, so on its driver the row is found
-  // and both checks fail where the row is shown (D122). Neither driver passes them.
+  // Playwright's role finder names a row by its cells, so the row is found and both checks fail where the row is shown
+  // (D122).
   for (const name of [namedRowCount, namedRowHidden]) {
     const ended = testNamed(run, name)
-    if (drivenByPlaywright()) {
-      assert.deepEqual([ended.status, ended.failure?.class], ['failed', 'check_failed'], `${name}: ${JSON.stringify(ended.failure)}`)
-      continue
-    }
-    assert.deepEqual([ended.status, ended.failure?.class], ['error', 'unsupported'], name)
-    assert.match(ended.failure?.message ?? '', /gives a table row no name from its cells/)
+    assert.deepEqual([ended.status, ended.failure?.class], ['failed', 'check_failed'], `${name}: ${JSON.stringify(ended.failure)}`)
   }
 
   // F8.3: the link sits far below the first screen; the click brought it into view and opened its page.

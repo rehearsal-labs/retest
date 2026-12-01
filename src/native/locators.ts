@@ -1,9 +1,9 @@
-import type { NativeKind } from '../browser/contract.ts'
+import type { NativeKind } from '../driver/contract.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { EmptyStep, LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
 import type { Rect } from './webdriver-client.ts'
-import { matchesText } from '../browser/text-match.ts'
+import { matchesText } from '../shared/text-match.ts'
 import { describeLocator, describeStep, locatorProblem, locatorSteps, newerFinder } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
 

@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -10,7 +10,6 @@ import { groupAlive } from '../../src/driver/playwright/runtime.ts'
 import { rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, killedExit, readFinishedRun, runProject, startRun, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { browserPath } from '../support/test-browser.ts'
 
 // Lane D9: raw Playwright access through a real `retest run`, on Chromium, Firefox and WebKit, by probe A5's route. A test
@@ -22,7 +21,6 @@ import { browserPath } from '../support/test-browser.ts'
 // strict run refuses a raw test before any browser starts, and a run killed outright leaves no raw browser behind.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 const password = 'Raw-Canary 93f1-Qx7w'
 const secrets = { RETEST_RAW_PASSWORD: password }
 
@@ -145,7 +143,7 @@ test('types the secret without raw access', async ({ page }) => {
 `
 
 for (const engine of engines) {
-  test(`${engine}: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one`, { skip, timeout: 180_000 }, async (t) => {
+  test(`${engine}: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one`, { timeout: 180_000 }, async (t) => {
     const { root } = await project(t, engine, tests)
     const run = await runProject(t, root, { env: runEnvironment(t) })
     for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
@@ -204,7 +202,7 @@ for (const engine of engines) {
     assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
   })
 
-  test(`${engine}: a strict run refuses a raw test by name before any browser starts`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a strict run refuses a raw test by name before any browser starts`, { timeout: 120_000 }, async (t) => {
     const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
@@ -220,7 +218,7 @@ test('reads the page through raw access', { raw: true }, async ({ page }) => {
     assert.notEqual(run.exit.code, 0)
   })
 
-  test(`${engine}: a run killed outright while a raw test holds its page leaves no raw browser behind`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a run killed outright while a raw test holds its page leaves no raw browser behind`, { timeout: 120_000 }, async (t) => {
     const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
 
 test('holds the page', { raw: true }, async ({ page }) => {
@@ -259,7 +257,7 @@ test('holds the page', { raw: true }, async ({ page }) => {
     // the system's temporary folder it is an empty socket file of this user's, in a folder only this user can open.
   })
 
-  test(`${engine}: a raw test with two apps gets a browser for each, and takes a window and a file picker itself`, { skip, timeout: 180_000 }, async (t) => {
+  test(`${engine}: a raw test with two apps gets a browser for each, and takes a window and a file picker itself`, { timeout: 180_000 }, async (t) => {
     const { root } = await project(t, engine, `import { expect, test } from '@rehearsal-labs/retest'
 
 test('two apps, each in a browser of its own', { apps: ['owner', 'member'], raw: true }, async ({ owner, member }) => {
@@ -316,19 +314,3 @@ test('asks for the raw page of a window', { apps: ['owner'], raw: true }, async 
   })
 }
 
-// With the switch unset, Retest's own drivers run the browsers, and none of them declares raw access: such a test does
-// not run, and says so with the one error, before any browser starts for it.
-test("Retest's own Chromium driver refuses a raw test with the one error, before a browser starts for it", { skip: drivenByPlaywright() ? "This case is of Retest's own drivers; leave RETEST_DRIVER unset." : false, timeout: 120_000 }, async (t) => {
-  const { root } = await project(t, 'chromium', `import { test } from '@rehearsal-labs/retest'
-
-test('reads the page through raw access', { raw: true }, async ({ page }) => {
-  await page.goto('/')
-  await page.raw()
-})
-`)
-  const run = await runProject(t, root, { env: runEnvironment(t) })
-  const refused = testNamed(run, 'reads the page through raw access')
-  assert.equal(refused.status, 'not_run')
-  assert.equal(refused.failure?.message, "Not supported: raw\nRetest's own Chromium driver cannot hand a test its own driver object.\nSet RETEST_DRIVER=playwright, or take { raw: true } out of the test.")
-  assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
-})

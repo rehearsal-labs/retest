@@ -7,7 +7,7 @@ import type {
   PageNavigation,
   PageReading,
   TextQuery,
-} from '../../src/browser/contract.ts'
+} from '../../src/driver/contract.ts'
 import type { ObserveAfter, CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { LayoutLook } from '../../src/protocol/layout.ts'
@@ -15,12 +15,11 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { OptionChoiceRecord } from '../../src/protocol/option-choices.ts'
 import type { NavigationCause, PageFacts } from '../../src/protocol/page-facts.ts'
 import type { StorageState, StoredCookie } from '../../src/protocol/storage-state.ts'
-import type { LaunchBrowser } from '../../src/runner/run.ts'
-import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
+import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
+import type { Capability, DriverDeclaration } from '../../src/driver/capabilities.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { BrowserError } from '../../src/browser/browser-error.ts'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
-import { LaunchError } from '../../src/browser/contract.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
+import { LaunchError } from '../../src/driver/contract.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { describeCommand } from '../../src/protocol/commands.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
@@ -38,7 +37,7 @@ export type DisconnectStage = 'after_input' | 'before_input' | 'no_answer'
 
 /** Faults and timings for the fake browser. Every switch is off by default. */
 export type FakeOptions = {
-  /** What the fake's pages declare; absent, what Retest's own Chromium driver declares. */
+  /** What the fake's pages declare; absent, what the fake browser does (`fakeBrowserCapabilities`). */
   capabilities?: DriverDeclaration
   /** The answer a page gives a command in place of its own, when this gives one, as a driver at fault might. */
   answer?: (command: BrowserCommand) => CommandResult | undefined
@@ -63,6 +62,8 @@ export type FakeOptions = {
   /** A screenshot never answers, as a capture Chromium is asked for while its page is between documents can. */
   screenshotHangs?: boolean
   launchFails?: string
+  /** Fails the launch of one program alone, with the words it returns for that program's path; others launch. */
+  launchFailsAt?: (executablePath: string) => string | undefined
   /** A launch waits for this before its browser is up, as a browser slow to start does. */
   holdLaunch?: () => Promise<void>
   /** The version each browser reports, which an emulated device's user agent carries. */
@@ -140,6 +141,9 @@ export class FakePage implements OwnedPage {
   /** The options the runner opened the page with. */
   readonly options: NewPageOptions
   readonly #navigation = new Set<(navigation: PageNavigation) => void>()
+  readonly #addressListeners = new Set<(address: string) => void>()
+  /** The whole address of the latest commit, as the driver tells it; a new page is at about:blank. */
+  #address = 'about:blank'
   /** Settles the title of each navigation told whose title has not settled yet. */
   #unsettledTitles: (() => void)[] = []
   title = ''
@@ -344,6 +348,16 @@ export class FakePage implements OwnedPage {
     return () => this.#navigation.delete(listener)
   }
 
+  /** The main frame's whole address as of its latest commit, as the Playwright driver tells it. */
+  get address(): string {
+    return this.#address
+  }
+
+  onAddress(listener: (address: string) => void): () => void {
+    this.#addressListeners.add(listener)
+    return () => this.#addressListeners.delete(listener)
+  }
+
   async dispose(): Promise<void> {
     await this.#browser.options.holdClosing?.(this.#browser.pages.indexOf(this))
     await sleep(this.#browser.options.disposeDelayMs ?? 0)
@@ -364,6 +378,8 @@ export class FakePage implements OwnedPage {
     this.#settleTitles()
     const address = `${url.origin}${url.pathname}`
     this.url = address
+    this.#address = url.href
+    for (const listener of this.#addressListeners) listener(url.href)
     this.documentTitle = this.#browser.options.titles?.[url.pathname] ?? ''
     const title = Promise.withResolvers<string | undefined>()
     const settle = (): void => title.resolve(this.#rawTitle())
@@ -606,11 +622,24 @@ function matchesChoice(each: FakeOption, choice: OptionChoiceRecord): boolean {
 }
 
 /**
- * What a fake browser and its pages declare: what the options name, or what Retest's own Chromium driver declares,
- * as the fake browser.
+ * What the fake browser's pages do, and so declare: the actions, navigation, dialogs, files, windows, frames, routes,
+ * records, emulation, secrets and pictures its commands answer. It declares no moving of the focus, no load states, no
+ * reads of an element, no locator forms beyond the first ones and no raw access, so the runner refuses those by name
+ * before it asks the fake, as it would for any driver that lacks them.
  */
+export const fakeBrowserCapabilities: readonly Capability[] = [
+  'click', 'tap', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
+  'navigate', 'address', 'title',
+  'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
+  'routes', 'proxy', 'consoleRecords', 'networkRecords',
+  'emulation', 'touch', 'mobileLayout', 'savedState',
+  'secretFill', 'keyGuard',
+  'elementPicture', 'liveFrames', 'layout', 'elementIdentity',
+]
+
+/** What a fake browser and its pages declare: what the options name, or what the fake browser does. */
 export function fakeCapabilities(options: FakeOptions): DriverDeclaration {
-  return options.capabilities ?? declareDriver({ driver: 'retest', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities])
+  return options.capabilities ?? declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, fakeBrowserCapabilities)
 }
 
 // Above any process id an operating system hands out, so nothing can mistake a fake for a real process.
@@ -678,6 +707,8 @@ export function fakeLauncher(options: FakeOptions = {}): { launch: LaunchBrowser
   const launch: LaunchBrowser = async (launchOptions) => {
     await options.holdLaunch?.()
     if (options.launchFails !== undefined) throw new LaunchError(options.launchFails)
+    const failedAt = options.launchFailsAt?.(launchOptions.executablePath)
+    if (failedAt !== undefined) throw new LaunchError(failedAt)
     const browser = new FakeBrowser(options, launchOptions, firstFakePid - browsers.length)
     browsers.push(browser)
     return browser

@@ -7,11 +7,12 @@ import type { Edges, FrameView } from './finders-viewport.ts'
 import type { Frame, Locator, Page, Request } from './library.ts'
 import type { FinderScope, LocatedStep } from './locators.ts'
 import type { PageSession } from './session.ts'
-import { pageFactsOf } from '../../browser/document-facts.ts'
+import { pageFactsOf } from './document-facts.ts'
 import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral, writtenXPath } from '../../protocol/locator.ts'
 import { Refusal } from './errors.ts'
-import { answerPart, collectPart, newRequest, readAnswer } from './finders-engine.ts'
+import { answerPart, collectPart, lookEngineName, newRequest, readAnswer } from './finders-engine.ts'
 import { frameWindow } from './finders-viewport.ts'
+import { checkJoined, orIn, ownPartIn } from './joined-selector.ts'
 import { buildSteps } from './locators.ts'
 
 // How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
@@ -28,12 +29,12 @@ export type LookTarget = { readonly kept: Locator; readonly steps: readonly Loca
  */
 export async function lookOnce(scope: FinderScope<Locator>, targets: readonly LookTarget[], flags: AnswerFlags, call: Call): Promise<EngineAnswer> {
   const request = newRequest()
-  const answer = scope.locator(answerPart(request, targets.length, flags))
-  const collectors = targets.map((target, group) => target.kept.locator(collectPart(request, group)))
+  const answer = ownPartIn(scope, lookEngineName, answerPart(request, targets.length, flags))
+  const collectors = targets.map((target, group) => ownPartIn(target.kept, lookEngineName, collectPart(request, group)))
   // Playwright evaluates `a.or(b)` as a's parts, then b from the document, in one call: so each group is noted before
   // the answer reads it.
   const [first, ...rest] = collectors
-  const joined = first === undefined ? answer : [...rest, answer].reduce((left, right) => left.or(right), first)
+  const joined = first === undefined ? answer : [...rest, answer].reduce((left, right) => orIn(left, right), first)
   const text = await call.within(joined.textContent({ timeout: call.deadline.commandTimeoutMs }))
   return readAnswer(text, targets.length)
 }
@@ -106,7 +107,7 @@ export class FrameNavigations {
   readonly #pending = new Map<Request, Frame>()
   // Navigations the guard heard a frame's document begin, by that document's address, until Playwright tells of their
   // request, the frame commits, or a short time passes.
-  readonly #begun = new Map<string, { readonly url: string; readonly until: number }>()
+  readonly #begun = new Map<string, { readonly url: string; readonly until: number; readonly frame?: Frame }>()
 
   constructor(page: Page, onListenerError: (error: unknown) => void) {
     const guarded = <T>(listener: (value: T) => void) => (value: T): void => {
@@ -117,12 +118,23 @@ export class FrameNavigations {
       }
     }
     const ended = guarded((request: Request) => this.#pending.delete(request))
+    // A response the frame has not committed yet: the frame commits its document a moment after its request finished,
+    // and on a busy machine a look came in between and read the document it was leaving (browser-leaving-page on
+    // macOS). Looks into that document wait until the frame commits, for a short time at most, as one that commits
+    // nothing, such as an answer of no content or a download, never commits.
+    const finished = guarded((request: Request) => {
+      const frame = this.#pending.get(request)
+      if (frame === undefined) return
+      this.#pending.delete(request)
+      this.#begun.set(withoutFragment(frame.url()), { url: request.url(), until: performance.now() + begunWaitMs, frame })
+    })
     const settled = guarded((frame: Frame) => {
       for (const [request, asked] of this.#pending) if (asked === frame) this.#pending.delete(request)
       this.#begun.delete(withoutFragment(frame.url()))
+      for (const [document, begun] of this.#begun) if (begun.frame === frame) this.#begun.delete(document)
     })
     page.on('request', guarded((request: Request) => this.#requested(request)))
-    page.on('requestfinished', ended)
+    page.on('requestfinished', finished)
     page.on('requestfailed', ended)
     page.on('framenavigated', settled)
     page.on('framedetached', settled)
@@ -188,7 +200,7 @@ function withoutFragment(address: string): string {
 
 /**
  * The first step of a recipe that kept no element, and how many it matched before its pick; none when that is the last
- * step and it matched nothing, which the count of none already says, as the old drivers' looks leave it out.
+ * step and it matched nothing, which the count of none already says.
  */
 export async function firstEmptyStep(steps: readonly LocatedStep[], call: Call): Promise<EmptyStep | undefined> {
   // A single step with no pick that matched nothing says no more than the count of none.
@@ -238,8 +250,10 @@ export async function unreadableSelector(page: Page, recipes: readonly LocatorRe
   const [first] = steps
   if (first === undefined) return undefined
   for (const candidate of steps) {
+    const alone = page.locator(selectorOf(candidate.step))
+    checkJoined(page, alone, [candidate.step.by])
     try {
-      await call.within(page.locator(selectorOf(candidate.step)).count())
+      await call.within(alone.count())
     } catch (tried) {
       if (unreadableWords.test(firstLine(tried))) return unreadable(candidate.step, candidate.recipe)
     }

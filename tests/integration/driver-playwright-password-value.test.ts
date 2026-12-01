@@ -6,17 +6,14 @@ import { test } from 'node:test'
 import { PASSWORD_CANARY } from '../../fixtures/task-app/reads-page.ts'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, runCli, runProject, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // R1 (D143): the value of a password field is never written by any look, in any form, on either driver. The page puts a
 // value of its own in two password fields; the tests check it, fail a check of it, read it, check and read its value
 // attribute, type plain text into it, and show one field as text after a look saw it as a password field. Retest judges
 // each value as it is, and no event, no file of the run, no report and nothing `retest inspect` prints holds the page's
-// value in any form or part. On the Playwright driver the reads and the attribute check are refused under R1; on
-// Retest's own Chromium driver they are refused by name, since that driver reads no element for a test.
-
-const onPlaywright = drivenByPlaywright()
+// value in any form or part. The reads and the attribute check are refused under R1.
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.
@@ -31,7 +28,7 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
-const engines: readonly TestEngine[] = (onPlaywright ? (['chromium', 'firefox', 'webkit'] as const) : (['chromium'] as const)).map(engineNamed)
+const engines: readonly TestEngine[] = ((['chromium', 'firefox', 'webkit'] as const)).map(engineNamed)
 
 // Plain text the test types into a password field, which only the test's own source holds.
 const typedText = 'typed-plain-5520'
@@ -132,7 +129,7 @@ const withheldActual = 'withheld: the value of a password field (R1)'
 const withheldWords = /^getByTestId\('(password|shown|inner)'\) has a value Retest does not write down, since it is the value of a password field \(R1\), expected "nothing like it"\./
 
 for (const engine of engines) {
-  test(`${engine.label}: a password field's value reaches no record, on ${onPlaywright ? 'the Playwright driver' : "Retest's own driver"}`, async (t) => {
+  test(`${engine.label}: a password field's value reaches no record, on ${'the Playwright driver'}`, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app)
 
@@ -161,22 +158,17 @@ for (const engine of engines) {
     assert.ok(looks.length >= 6, `looks at the password fields: ${looks.length}`)
     for (const look of looks) assert.deepEqual([look.observed.value, look.observed.valueWithheld], [null, 'password'], JSON.stringify(look.observed))
 
-    // The reads and the attribute check: refused under R1 on the Playwright driver, by name on Retest's own driver.
+    // The reads and the attribute check: refused under R1.
     for (const name of [names.read, names.attributeRead, names.shownRead]) {
       const refused = ending(finished, name)
-      if (onPlaywright) assert.deepEqual([refused.class, refused.details?.['rule'], refused.details?.['withheld']], ['usage', 'R1', 'password'], `${name}: ${JSON.stringify(refused)}`)
-      else assert.deepEqual([refused.class, refused.details?.['capability']], ['unsupported', 'elementReads'], `${name}: ${JSON.stringify(refused)}`)
+      assert.deepEqual([refused.class, refused.details?.['rule'], refused.details?.['withheld']], ['usage', 'R1', 'password'], `${name}: ${JSON.stringify(refused)}`)
     }
-    // The attribute check fails on the Playwright driver saying it does not read the attribute, with none received; Retest's
-    // own driver refuses it by name before any look.
+    // The attribute check fails saying it does not read the attribute, with none received.
     const attributeCheck = ending(finished, names.attributeCheck)
-    if (onPlaywright) {
-      assert.equal(attributeCheck.class, 'check_failed', JSON.stringify(attributeCheck))
-      assert.match(attributeCheck.message ?? '', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\./)
-      assert.equal(attributeCheck.details?.['received'], null)
-    } else assert.equal(attributeCheck.class, 'unsupported', JSON.stringify(attributeCheck))
+    assert.equal(attributeCheck.class, 'check_failed', JSON.stringify(attributeCheck))
+    assert.match(attributeCheck.message ?? '', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\./)
+    assert.equal(attributeCheck.details?.['received'], null)
 
-    // inspect names the withheld value where it would have printed one.
     const inspected = await runCli(t, ['inspect', finished.output, '--test', `${file} > ${names.failing}`], { env: { NO_COLOR: '1' } })
     assert.equal(inspected.exit.code, 0, inspected.stderr)
     assert.match(inspected.stdout, /a password field, its value withheld/)

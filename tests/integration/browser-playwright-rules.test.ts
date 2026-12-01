@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { LONG_TITLE, PLAYWRIGHT_PAGE, SHADOW_PAGE } from '../../fixtures/task-app/lookup-routes.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, click, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 const browser = sharedBrowser()
 
@@ -14,19 +13,16 @@ test("a label by Playwright's rules also finds what aria-label or aria-labelledb
   const site = await servePages(t, { '/': PLAYWRIGHT_PAGE })
   const page = await openPage(t, browser(), site.url)
   assertOk(await goto(page, '/'))
-  // C-003, filled: on the Playwright driver Retest's own label finder is Playwright's, which finds any labelled element;
-  // Retest's own drivers found form controls only.
-  const ownFinds = drivenByPlaywright() ? 1 : 0
+  // C-003, filled: Retest's own label finder is Playwright's, which finds any labelled element.
   const unread: LocatorRecipe = { by: 'label', text: 'unread', exact: false }
   assert.deepEqual([(await observe(page, playwright(unread))).count, (await observe(page, playwright(unread))).text], [1, '3'])
-  assert.equal((await observe(page, unread)).count, ownFinds)
+  assert.equal((await observe(page, unread)).count, 1)
   const summary: LocatorRecipe = { by: 'label', text: 'Order summary' }
   assert.equal((await observe(page, playwright(summary))).text, '2 tasks', 'named by the text aria-labelledby points at')
-  assert.equal((await observe(page, summary)).count, ownFinds)
-  // A field named by its placeholder alone: Retest's own drivers took Chrome's name for a form control, and Playwright's
-  // label finder reads labels only, so on the Playwright driver it finds nothing (C-003).
+  assert.equal((await observe(page, summary)).count, 1)
+  // A field named by its placeholder alone: Playwright's label finder reads labels only, so it finds nothing (C-003).
   const search: LocatorRecipe = { by: 'label', text: 'Search tasks' }
-  assert.equal((await observe(page, playwright(search))).count, 1 - ownFinds, 'a form control Chrome names is found by the old drivers alone')
+  assert.equal((await observe(page, playwright(search))).count, 0, 'a field named by its placeholder alone is no label')
 })
 
 test("a locator by Playwright's rules looks inside an open shadow root, as Playwright does and Retest's own does", async (t) => {

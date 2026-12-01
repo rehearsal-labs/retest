@@ -7,14 +7,14 @@ import { constants } from 'node:fs'
 import { access, lstat, readdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cacheFolders } from '../../browser/builds.ts'
+import { cacheFolders } from './builds.ts'
 import { MEDIA_PROTOCOL_VERSION } from '../../media/protocol.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { isMissingFile } from '../../shared/error-code.ts'
 import { checkFileIdentity, readFileSha256, readRecordText } from '../../shared/regular-file.ts'
-import { maximumMediaBinaryBytes, maximumMediaSourceBytes, mediaExecutableName, mediaPrebuiltPins, mediaSourceDigest, mediaSourceFiles, mediaTarget, mediaVersion, minimumRust } from './media-pins.ts'
+import { maximumMediaBinaryBytes, maximumMediaSourceBytes, mediaExecutable, mediaPrebuiltPins, mediaSourceDigest, mediaSourceFiles, mediaTarget, mediaVersion, minimumRust } from './media-pins.ts'
 import { rustAtLeast } from './media-tools.ts'
 
 export type MediaRecord = {
@@ -30,7 +30,7 @@ export type MediaRecord = {
   installedAt: string
   installedBy: string
 }
-const recordSchema: Schema<MediaRecord> = s.object({ schemaVersion: s.literal(1), version: s.string(), protocol: s.number({ integer: true, min: 1 }), sourceDigest: s.string(), target: s.enum(['aarch64-apple-darwin', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc']), method: s.enum(['source', 'prebuilt']), rustcVersion: s.union([s.string(), s.literal(null)]), binarySha256: s.string(), notices: s.array(s.object({ path: s.string(), sha256: s.string() })), installedAt: s.string(), installedBy: s.string() })
+const recordSchema: Schema<MediaRecord> = s.object({ schemaVersion: s.literal(1), version: s.string(), protocol: s.number({ integer: true, min: 1 }), sourceDigest: s.string(), target: s.enum(['aarch64-apple-darwin', 'x86_64-unknown-linux-gnu']), method: s.enum(['source', 'prebuilt']), rustcVersion: s.union([s.string(), s.literal(null)]), binarySha256: s.string(), notices: s.array(s.object({ path: s.string(), sha256: s.string() })), installedAt: s.string(), installedBy: s.string() })
 
 export type MediaInspection = {
   readonly engine: 'media'; readonly version: string; readonly protocol: number; readonly target: MediaTarget
@@ -71,7 +71,7 @@ export async function inspectMedia(env: MediaEnvironment, options: FileReadContr
   if (target === undefined) return undefined
   const folder = mediaFolder(env, target)
   if (folder === undefined) return undefined
-  const executable = mediaExecutableName(target)
+  const executable = mediaExecutable
   const base = { engine: 'media' as const, version: mediaVersion, protocol: MEDIA_PROTOCOL_VERSION, target, folder, executablePath: join(folder, executable) }
   const bad = (problem: string, state: 'damaged' | 'unverifiable' = 'damaged'): MediaInspection => ({ ...base, state, problems: [problem] })
   try {

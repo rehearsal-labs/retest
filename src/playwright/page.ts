@@ -14,7 +14,7 @@ export type SelectOptionChoice = { readonly label: string } | { readonly value: 
 
 /**
  * The options `getByRole` takes for `Role`: the same for every role. A table row takes a name, found by its cells' text
- * on the Playwright driver as Playwright finds it (D163); Retest's own drivers refuse a row by name when it runs.
+ * as Playwright finds it (D163).
  */
 export type RoleOptionsFor<Role extends AriaRole> = Role extends AriaRole ? RoleOptions : never
 

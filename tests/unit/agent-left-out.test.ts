@@ -5,7 +5,7 @@ import type { AgentTarget } from '../../src/agent/targets.ts'
 import type { AgentFakePage } from './agent-fakes.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { AgentHost, AgentHostError, hostOptionsProblem, openProblem } from '../../src/agent/host.ts'
+import { AgentHost, AgentHostError, hostOptionsProblem, openProblem, withStandInBrowsers } from '../../src/agent/host.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { agentFakeLauncher } from './agent-fakes.ts'
@@ -17,12 +17,11 @@ import { agentFakeLauncher } from './agent-fakes.ts'
 const sandbox = 'it can turn off the sandbox or the popup blocker, or open a debugging port'
 const targets: ReadonlyMap<string, AgentTarget> = new Map([['chrome', { engine: 'chromium', executablePath: '/fake/chrome' }]])
 
-function hostOptions(launch: ReturnType<typeof agentFakeLauncher>['launch']): AgentHostOptions {
+function hostOptions(): AgentHostOptions {
   return {
     targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } },
     budget: new SessionBudget({ perOwner: 4, host: 8 }),
     logFolder: '/tmp/retest-agent-unit-logs',
-    launchers: { chromium: launch },
     timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 },
   }
 }
@@ -33,7 +32,7 @@ function request(overrides: Record<string, unknown> = {}): AgentOpenRequest & Re
 
 async function openSession(t: TestContext): Promise<{ session: AgentSession; page: AgentFakePage }> {
   const { launch, browsers } = agentFakeLauncher()
-  const host = new AgentHost(hostOptions(launch))
+  const host = withStandInBrowsers(new AgentHost(hostOptions()), { chromium: launch })
   t.after(() => host.close())
   const opened = await host.open(request())
   assert.ok(opened.ok, opened.ok ? '' : opened.failure.message)
@@ -55,11 +54,12 @@ async function answeredFailure(target: object, member: string, args: readonly un
 
 describe('the session extras that stay out of 0.6.0', () => {
   test("C-109: a session host's launch options are refused by name, on the host and on a target, and a target's own key is sent to the target", () => {
-    const { launch } = agentFakeLauncher()
-    const base = hostOptions(launch)
+    const base = hostOptions()
     const asked = (extra: Record<string, unknown>): string | undefined => hostOptionsProblem({ ...base, ...extra })?.message
     assert.equal(asked({ slowMo: 50 }), 'The agent host: slowMo: slowMo is not in Retest.')
-    assert.equal(asked({ channel: 'chrome' }), 'The agent host: channel: channel is not in Retest. A target starts the browser at its executablePath.')
+    assert.equal(asked({ channel: 'chrome' }), 'The agent host: channel: a target takes it, under targets.<name>.channel.')
+    assert.equal(asked({ targets: { chrome: { engine: 'chromium', channel: 'chrome' } } }), undefined, 'a target may name a Chromium channel, as a run starts Chrome')
+    assert.equal(asked({ targets: { chrome: { engine: 'chromium', channel: 'safari' } } }), `The agent host: targets.chrome.channel: expected one of chrome, chrome-beta, chrome-dev, chrome-canary, msedge, msedge-beta, msedge-dev, msedge-canary, received "safari".`)
     assert.equal(asked({ timeout: 5000 }), "The agent host: timeout: timeout is not in Retest. The host's timeouts.setup is how long a launch may take.")
     assert.equal(asked({ tracesDir: '/tmp/traces' }), "The agent host: tracesDir: tracesDir is not in Retest: Playwright's trace keeps what a session typed, a secret among it, in a file Retest does not redact (R1).")
     assert.equal(asked({ headless: false }), 'The agent host: headless: a target takes it, under targets.<name>.headless.')
@@ -83,7 +83,7 @@ describe('the session extras that stay out of 0.6.0', () => {
     }
     assert.equal(openProblem(request({ colour: 'blue' }), targets)?.message, 'The open request: colour: unknown key.')
     const { launch, browsers } = agentFakeLauncher()
-    const host = new AgentHost(hostOptions(launch))
+    const host = withStandInBrowsers(new AgentHost(hostOptions()), { chromium: launch })
     t.after(() => host.close())
     const opened = await host.open(request({ isMobile: true, proxy: { server: 'http://proxy.test:3128' } }))
     assert.ok(!opened.ok)

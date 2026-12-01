@@ -1,5 +1,5 @@
-import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../browser/contract.ts'
-import type { UnwaitedDialog } from '../browser/dialogs.ts'
+import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../driver/contract.ts'
+import type { UnwaitedDialog } from '../driver/dialogs.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
@@ -22,7 +22,7 @@ import type { LookingPage } from '../runner/before-action.ts'
 import type { CheckIdentity, CheckOutcome } from './checks.ts'
 import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
-import { withPickerAdvice } from '../browser/file-chooser.ts'
+import { withPickerAdvice } from '../driver/file-chooser.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
 import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
@@ -44,10 +44,10 @@ import { bounded } from '../runner/bounded.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
 import { readSessionFiles, sessionFilePaths } from './files.ts'
-import { hasElementIdentity, keepsPlace } from './identity.ts'
+import { hasElementIdentity } from './identity.ts'
 import { frameOptionsProblem, refuseLeftOutSessionMembers } from './left-out.ts'
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
-import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem } from './recipes.ts'
+import { durableRecipeProblem, keyedRecipeProblem } from './recipes.ts'
 
 // One agent session: an isolated browser context and its page, held for one owner on one named target and engine, with
 // a lease through the same resources table and session budget a test attempt draws on. It takes the commands a test's
@@ -257,7 +257,7 @@ export class AgentSession {
   readonly #lease: ResourceLease
   readonly #baseUrl: string | undefined
   readonly #looks: SessionLooks
-  readonly #identity: ElementIdentity | undefined
+  readonly #identity: ElementIdentity
   readonly #secrets: ReadonlySet<string> | undefined
   readonly #leaseMs: number
   readonly #hold: Deadline
@@ -277,6 +277,8 @@ export class AgentSession {
   #tokens = 0
 
   constructor(parts: SessionParts) {
+    // Every page of the Playwright driver keys its elements, so a look's reference acts on the very node it listed.
+    if (!hasElementIdentity(parts.page)) throw new Error('its page gives no key for an element, which every page of the Playwright driver gives')
     this.identity = parts.identity
     this.runtime = parts.runtime
     this.owner = parts.owner
@@ -289,7 +291,7 @@ export class AgentSession {
     this.#lease = parts.lease
     this.#baseUrl = parts.baseUrl
     this.#looks = new SessionLooks(parts.identity.sessionId)
-    this.#identity = hasElementIdentity(parts.page) ? parts.page : undefined
+    this.#identity = parts.page
     this.#secrets = parts.secrets === undefined ? undefined : new Set(parts.secrets)
     this.#leaseMs = parts.leaseMs
     this.#hold = new Deadline(Math.min(parts.holdMs, maxTimeout))
@@ -339,15 +341,6 @@ export class AgentSession {
   /** Settles once the session has ended, however it ended. */
   get ended(): Promise<AgentEnded> {
     return this.#ended.promise
-  }
-
-  /**
-   * Whether the session's driver holds one element from a look to an action and compares two elements. Without it, a
-   * reference acts only when its look listed that one element, through the look's own locator, and a recipe is the
-   * look's own locator. Chromium's driver does; Firefox's and WebKit's do not yet.
-   */
-  get pinsElements(): boolean {
-    return this.#identity !== undefined
   }
 
   /** How long the session waits to hear from its caller before it ends. */
@@ -414,9 +407,8 @@ export class AgentSession {
   /**
    * Sends one action. An element is a durable `locator`, or a `ref` from a current look of this session, which is first
    * read again: a reference of another session, of a look this session no longer keeps, from an earlier document, or
-   * whose look no longer matches the page is refused, and nothing is sent. On a driver that pins elements the action
-   * goes only to the node the look listed; on one that cannot, a reference acts only when its look listed that one
-   * element, through the look's own locator, and one of several elements or a place is refused by name.
+   * whose look no longer matches the page is refused, and nothing is sent. The action goes only to the node the look
+   * listed.
    */
   act(command: AgentCommand, options: CallOptions = {}): Promise<AgentAction> {
     return this.#inLane<AgentAction>('act', (problem) => ({ result: { ok: false, failure: problem }, input: 'not_sent' }), async (signal) => {
@@ -443,7 +435,7 @@ export class AgentSession {
       // A click twice fast or at a point (C-024, C-025), a drag and files (C-111) each need their driver's capability,
       // refused by name without it, as a test's are: never a single click at the centre in its place.
       const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
-      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker ?? this.#pinnedDragProblem(pageCommand, pin)
+      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
       if (problem !== undefined) return notSent(problem)
       const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
       if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
@@ -455,15 +447,6 @@ export class AgentSession {
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }
       return { result, input: answer.input, ...located, ...this.#dialogsNamed() }
     })
-  }
-
-  // Retest's own drivers pin every element a command names to the one key, so their pinned drag finds its target
-  // "moved" and sends nothing. A drag by reference is the Playwright driver's, whose pin holds the source alone
-  // (`pinnedKey`); on Retest's own drivers it is refused by name, and a drag by locator goes as a test's does.
-  #pinnedDragProblem(command: PageCommand, pin: string | undefined): Failure | undefined {
-    if (command.kind !== 'dragTo' || pin === undefined || this.#page.runnerLooks === true) return undefined
-    const message = `${this.#page.capabilities.who} cannot drag an element named by a reference, so Retest sent nothing. Drag it by its locator, or run with RETEST_DRIVER=playwright.`
-    return { ...failure('unsupported', message), details: { refused: 'pinned-drag', inputSent: false } }
   }
 
   // C-111: a click that opens a file picker, armed for before the click, as a test's page.fileChooser() arms, and the
@@ -501,10 +484,9 @@ export class AgentSession {
 
   /**
    * Turns a reference into a durable recipe only when a read proves the recipe finds the referenced element itself,
-   * never because it finds an element showing the same text. The recipe keeps no match by its place. On a driver that
-   * keys elements, one read resolves the look's element at its place and the recipe, and the two must be one node. On a
-   * driver that cannot, the recipe must be the look's own locator and that read must find exactly one element; any
-   * other recipe is refused by name. The reference must be current, as for an action. Sends no input.
+   * never because it finds an element showing the same text. The recipe keeps no match by its place. One read resolves
+   * the look's element at its place and the recipe, and the two must be one node. The reference must be current, as
+   * for an action. Sends no input.
    */
   recipe(ref: ElementRef, locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentRecipe> {
     return this.#inLane<AgentRecipe>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
@@ -516,7 +498,7 @@ export class AgentSession {
       const { look, element } = resolved
       // The reference as it was resolved, so a caller that changes its own object meanwhile changes nothing here.
       const named: ElementRef = { sessionId: this.sessionId, observationId: look.observationId, element }
-      const proven = look.keys === undefined ? await this.#oneReadRecipe(named, look, element, locator, deadline, signal) : await this.#keyedRecipe(named, look, element, locator, deadline, signal)
+      const proven = await this.#keyedRecipe(named, look, element, locator, deadline, signal)
       if (proven !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(proven) }
       return { ok: true, locator: structuredClone(locator), described: describeLocator(locator) }
     })
@@ -658,42 +640,23 @@ export class AgentSession {
   }
 
   // Where a reference's action goes. The reference is resolved against its look, then the look's locator is read again
-  // on the same document. On a driver that keys elements, the node the look listed must still be at its place, and the
-  // action is pinned to it. On one that cannot, the page must still list what the look saw, and the look must have
-  // listed that one element through a locator that keeps no place, so the driver's strict match refuses rather than
-  // acts on another element should the page change before the input goes.
-  async #target(asked: ElementRef, deadline: Deadline, signal: AbortSignal): Promise<{ ok: true; locator: LocatorRecipe; key?: string } | { ok: false; failure: Failure }> {
+  // on the same document: the node the look listed must still be at its place, and the action is pinned to it.
+  async #target(asked: ElementRef, deadline: Deadline, signal: AbortSignal): Promise<{ ok: true; locator: LocatorRecipe; key: string } | { ok: false; failure: Failure }> {
     const resolved = this.#looks.resolve(asked)
     if (!resolved.ok) return resolved
     const { look, element } = resolved
     // The reference as it was resolved, so a caller that changes its own object meanwhile changes nothing here.
     const ref: ElementRef = { sessionId: this.sessionId, observationId: look.observationId, element }
-    const key = look.keys?.[element]
-    if (key !== undefined) {
-      const read = await this.#readKeyed([look.locator], deadline.commandTimeoutMs, signal)
-      if (!read.ok) return read
-      if (this.#looks.generation !== look.generation) return { ok: false, failure: newDocument(ref) }
-      const [fresh] = read.reads
-      if (fresh === undefined) return { ok: false, failure: failure('test_error', 'The page answered a read of a locator with no read.') }
-      if (fresh.keys[element] === key) return { ok: true, locator: elementRecipe(look.locator, element), key }
-      // A list that changed says how; one that shows the same in another order can only say the element moved.
-      return { ok: false, failure: sameMatches(look.observation, fresh.observation) ? this.#moved(ref, look, element) : this.#changed(ref, look, fresh.observation) }
-    }
-    const fresh = await this.#freshLook(ref, look, deadline, signal)
-    if (!fresh.ok) return fresh
-    if (look.observation.count !== 1 || keepsPlace(look.locator)) return { ok: false, failure: this.#unpinned(ref, look) }
-    return { ok: true, locator: look.locator }
-  }
-
-  // Reads a look's locator again on a driver without keys: the page must be on the look's document and still list the
-  // same matches, with the same text and visibility, in the same order. Returns what it read.
-  async #freshLook(ref: ElementRef, look: ServedLook, deadline: Deadline, signal: AbortSignal): Promise<{ ok: true; observation: Observation } | { ok: false; failure: Failure }> {
-    const answer = await this.#call({ kind: 'observe', locator: look.locator }, deadline.commandTimeoutMs, signal)
-    if (!answer.result.ok) return { ok: false, failure: this.#agentFailure(answer.result.failure) }
-    if (answer.result.kind !== 'observe') return { ok: false, failure: failure('test_error', 'The page answered a look with another kind of answer.') }
+    const key = look.keys[element]
+    if (key === undefined) return { ok: false, failure: failure('test_error', `${describeElementRef(ref)} has no key in its look, which keys every element it lists.`) }
+    const read = await this.#readKeyed([look.locator], deadline.commandTimeoutMs, signal)
+    if (!read.ok) return read
     if (this.#looks.generation !== look.generation) return { ok: false, failure: newDocument(ref) }
-    if (!sameMatches(look.observation, answer.result.observation)) return { ok: false, failure: this.#changed(ref, look, answer.result.observation) }
-    return { ok: true, observation: answer.result.observation }
+    const [fresh] = read.reads
+    if (fresh === undefined) return { ok: false, failure: failure('test_error', 'The page answered a read of a locator with no read.') }
+    if (fresh.keys[element] === key) return { ok: true, locator: elementRecipe(look.locator, element), key }
+    // A list that changed says how; one that shows the same in another order can only say the element moved.
+    return { ok: false, failure: sameMatches(look.observation, fresh.observation) ? this.#moved(ref, look, element) : this.#changed(ref, look, fresh.observation) }
   }
 
   #changed(ref: ElementRef, look: ServedLook, now: Observation): Failure {
@@ -701,15 +664,8 @@ export class AgentSession {
     return { ...failure('usage', this.#host.redactor.redact(message)), details: { refused: 'changed', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId } }
   }
 
-  // A recipe on a driver without keys: the look is read again, as for an action, and that one read must prove it.
-  async #oneReadRecipe(ref: ElementRef, look: ServedLook, element: number, locator: LocatorRecipe, deadline: Deadline, signal: AbortSignal): Promise<Failure | undefined> {
-    const fresh = await this.#freshLook(ref, look, deadline, signal)
-    if (!fresh.ok) return fresh.failure
-    return oneReadRecipeProblem({ look, element, fresh: fresh.observation, locator, engine: this.engine })
-  }
-
-  // A recipe on a driver that keys elements: the look's locator and the recipe are read at once, and both must name the
-  // node the look listed at the reference's place.
+  // A recipe: the look's locator and the recipe are read at once, and both must name the node the look listed at the
+  // reference's place.
   async #keyedRecipe(ref: ElementRef, look: ServedLook, element: number, locator: LocatorRecipe, deadline: Deadline, signal: AbortSignal): Promise<Failure | undefined> {
     const read = await this.#readKeyed([look.locator, locator], deadline.commandTimeoutMs, signal)
     if (!read.ok) return read.failure
@@ -724,38 +680,20 @@ export class AgentSession {
     return { ...failure('usage', this.#host.redactor.redact(message)), details: { refused: 'changed', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId } }
   }
 
-  #unpinned(ref: ElementRef, look: ServedLook): Failure {
-    const named = describeElementRef(ref)
-    const locator = describeLocator(look.locator)
-    const why = keepsPlace(look.locator)
-      ? `${look.observationId} keeps a match of ${locator} by its place, and the ${this.engine} driver cannot hold one element from a look to an action, so another element could take that place before the input goes`
-      : `${named} is one of ${look.observation.count} elements ${look.observationId} lists of ${locator}, and the ${this.engine} driver cannot hold one element from a look to an action, so the page could put another of them in its place before the input goes`
-    const message = `${why}. Retest sent nothing. Look with a locator that finds only that element, with no first(), last() or nth(), or act with a durable locator.`
-    return { ...failure('usage', this.#host.redactor.redact(message)), details: { refused: 'unpinned', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId, engine: this.engine } }
-  }
-
-  // One locator read: through the driver's keyed read where it has one, so the look keeps its elements' keys.
-  async #readOne(locator: LocatorRecipe, timeoutMs: number, signal: AbortSignal): Promise<{ ok: true; observation: Observation; keys?: readonly string[]; page?: PageFacts } | { ok: false; failure: Failure }> {
-    if (this.#identity !== undefined) {
-      const read = await this.#readKeyed([locator], timeoutMs, signal)
-      if (!read.ok) return read
-      const [only] = read.reads
-      if (only === undefined) return { ok: false, failure: failure('test_error', 'The page answered a read of a locator with no read.') }
-      return { ok: true, observation: only.observation, keys: only.keys, ...(read.page === undefined ? {} : { page: read.page }) }
-    }
-    const answer = await this.#call({ kind: 'observe', locator }, timeoutMs, signal)
-    if (!answer.result.ok) return { ok: false, failure: this.#agentFailure(answer.result.failure) }
-    if (answer.result.kind !== 'observe') return { ok: false, failure: failure('test_error', 'The page answered a look with another kind of answer.') }
-    return { ok: true, observation: answer.result.observation, ...(answer.result.page === undefined ? {} : { page: answer.result.page }) }
+  // One locator read, through the driver's keyed read, so the look keeps its elements' keys.
+  async #readOne(locator: LocatorRecipe, timeoutMs: number, signal: AbortSignal): Promise<{ ok: true; observation: Observation; keys: readonly string[]; page?: PageFacts } | { ok: false; failure: Failure }> {
+    const read = await this.#readKeyed([locator], timeoutMs, signal)
+    if (!read.ok) return read
+    const [only] = read.reads
+    if (only === undefined) return { ok: false, failure: failure('test_error', 'The page answered a read of a locator with no read.') }
+    return { ok: true, observation: only.observation, keys: only.keys, ...(read.page === undefined ? {} : { page: read.page }) }
   }
 
   // The driver's keyed read, with a throw read as a lost page and an answer that does not key every element it lists
   // refused, since a key missing is an element no one could tell from another.
   async #readKeyed(locators: readonly LocatorRecipe[], timeoutMs: number, signal: AbortSignal): Promise<{ ok: true; reads: readonly KeyedRead[]; page?: PageFacts } | { ok: false; failure: Failure }> {
-    const identity = this.#identity
-    if (identity === undefined) return { ok: false, failure: failure('unsupported', `The ${this.engine} driver gives no keys for elements.`) }
     try {
-      const reading = await identity.readElements(locators, timeoutMs, signal)
+      const reading = await this.#identity.readElements(locators, timeoutMs, signal)
       if (!reading.ok) return { ok: false, failure: this.#host.redactor.redactFailure(reading.failure) }
       const whole = reading.reads.length === locators.length && reading.reads.every((read) => read.keys.length === read.observation.items.length)
       if (!whole) return { ok: false, failure: failure('test_error', 'The page answered a keyed read without a key for every element it listed.') }
@@ -858,7 +796,6 @@ export class AgentSession {
   async #callPinned(command: BrowserCommand, key: string, timeoutMs: number, signal: AbortSignal): Promise<DispatchedCommand> {
     const identity = this.#identity
     const page = this.#page
-    if (identity === undefined) return { result: { ok: false, failure: failure('unsupported', `The ${this.engine} driver cannot pin an element.`) }, input: 'not_sent' }
     this.#tokens += 1
     this.#onPage = describeCommand(command)
     // Ends the runner's looking once a look found another element: the runner hands back the answer it has when stopped.

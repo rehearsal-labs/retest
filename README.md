@@ -19,9 +19,9 @@
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-0e1116">
 </p>
 
-Retest is a test runner and automation engine written from scratch, with its own drivers for Chromium, Firefox, WebKit, iOS simulator apps, macOS apps and Electron. One test can move between them, every action follows fixed rules, and AI only judges evidence when a test asks it to.
+Retest is a test runner written from scratch. Playwright 1.65.1 drives its browsers, Chromium, Chrome, Edge, Firefox and WebKit, and drivers of its own drive iOS simulator apps and macOS apps. One test can move between them, every action follows fixed rules, and AI only judges evidence when a test asks it to.
 
-There is no Playwright, Puppeteer or Selenium underneath. Retest is early, and this page says plainly what runs today.
+The runner, the checks, the rules and the reports are Retest's own. Retest is early, and this page says plainly what runs today.
 
 ## Quick start
 
@@ -64,39 +64,39 @@ npx retest doctor
 
 ### Browsers
 
-`chrome()` runs the Google Chrome installed on your machine. `chromium()` runs Chrome's headless shell when it runs headless, and Chrome for Testing when it runs shown or says `headlessShell: false`. [The guide](docs/guide.md#chromes-headless-shell) says how the two differ.
+`chrome()` runs the Google Chrome installed on your machine. `chromium()` runs Playwright's Chromium, and its headless shell when it runs headless. `firefox()` and `webkit()` run Playwright's Firefox and WebKit. [The guide](docs/guide.md#chromiums-headless-shell) says how the shell and Chromium differ.
 
-Retest downloads nothing unless you ask. `retest install` fetches a pinned build and checks its SHA-256 before it unpacks anything:
+Retest downloads nothing unless you ask. `retest install` runs Playwright's installer for the browsers you name:
 
 ```sh
-npx retest install            # Chrome for Testing and its headless shell, which chromium() runs
-npx retest install --list     # what is pinned for this machine; downloads nothing
-npx retest install firefox    # also webkit and electron
+npx retest install --with-deps chromium  # Playwright's Chromium and its headless shell, with the system's libraries
+npx retest install firefox webkit        # Playwright's Firefox and WebKit
+npx retest install electron              # the pinned Electron, checked against its SHA-256 before it unpacks
 ```
 
-On macOS on Apple silicon, Retest pins Chrome for Testing and its headless shell, Firefox 158.0.1, WebKit build 2359 and Electron 44.5.1. On Windows x64 it pins Chrome for Testing and its headless shell, Firefox 158.0.1 and Electron 44.5.1. On Linux x64 it pins Chrome for Testing and its headless shell. A Chromium or Firefox target finds the installed build by itself. Give a WebKit or Electron target the path that `retest install` prints.
+Retest pins Electron 44.5.1 on macOS on Apple silicon and on Windows x64. Give an Electron target the path that `retest install` prints.
 
 ## What runs today
 
 | | |
 | --- | --- |
-| Browsers | Chrome and Chromium. A headless `chromium()` target runs Chrome's headless shell, checked on Ubuntu 24.04 x64, macOS arm64 and Windows Server 2025 x64. Firefox 158.0.1 on macOS on Apple silicon and on Windows x64. WebKit build 2359 on macOS on Apple silicon |
+| Browsers | Chromium, Chrome, Edge, Firefox and WebKit, through Playwright 1.65.1, on macOS, Linux and Windows x64. A headless `chromium()` target runs Playwright's headless shell |
 | iOS simulator apps | Find, tap, fill and check elements through WebDriverAgent, built on your Mac from a pinned commit, or through agent-device 0.21.36, an optional peer, with `driver: 'agent-device'`. agent-device was checked on the iOS 26.5 simulator |
 | macOS apps | Find, click, fill and check elements through the macOS runner of appium-mac2-driver |
 | Electron apps | The app's first window, driven like a Chrome page, its downloads, and the windows it opens through `page.popup()`. Checked with Electron 44.5.1 on macOS and Windows; downloads and second windows on macOS only |
 | One test across platforms | An iOS simulator app, a macOS app and web apps in the same test |
 | AI checks | `test.evaluate` asks a judge you choose whether a screenshot, text or recorded frames meet a requirement |
-| Layout checks | Overlapping elements, cut-off text, an element past the viewport's right edge and sideways scroll, each measured in pixels. Checked on Chrome on macOS |
-| Screenshot baselines | A page or an element compared to a saved image, pixel by pixel, with the difference in the report. Checked on Chrome on macOS |
+| Layout checks | Overlapping elements, cut-off text, an element past the viewport's right edge and sideways scroll, each measured in pixels, on Chromium, Firefox and WebKit |
+| Screenshot baselines | A page or an element compared to a saved image, pixel by pixel, with the difference in the report, on Chromium, Firefox and WebKit |
 | Test inboxes | A test reads a one-time code and a sign-in link from a mailbox your config reads, types and opens them, and never holds either. Checked on Chrome. [The guide](docs/guide.md#inboxes) says how |
-| Files | Upload by path or content, intercept the file picker, save downloads as artifacts. Checked on Chrome, Firefox 158.0.1, WebKit build 2359 and Electron 44.5.1 on macOS |
-| Dialogs and popups | Accept or dismiss alert, confirm, prompt and beforeunload; drive a page the app opens. Dialogs checked on Chrome and Electron on macOS; popups on Chrome, Firefox 158.0.1, WebKit build 2359 and Electron 44.5.1 on macOS |
-| Mocked responses and drag | Answer a request with your own response or refuse it; drag an element onto another. Checked on Chrome on macOS |
+| Files | Upload by path or content, intercept the file picker, save downloads as artifacts, on Chromium, Firefox, WebKit and Electron |
+| Dialogs and popups | Accept or dismiss alert, confirm, prompt and beforeunload; drive a page the app opens, on Chromium, Firefox, WebKit and Electron |
+| Mocked responses and drag | Answer a request with your own response or refuse it; drag an element onto another, on Chromium, Firefox and WebKit |
 | Playwright test files | `retest run --playwright` runs `.spec.ts` files unchanged, for the methods [the guide](docs/guide.md#run-playwright-test-files) lists |
-| Linux | Chrome and Chromium only, checked inside Docker. Chrome's headless shell checked on Ubuntu 24.04 x64 |
-| Windows x64 | Chrome, Chromium, Firefox and Electron, with recordings on Chrome. Nothing a run starts outlives Retest. Checked on Windows Server 2025 on GitHub's runner |
+| Linux | Chromium, Chrome, Edge, Firefox and WebKit, checked inside Docker. Electron does not run on Linux |
+| Windows x64 | Chromium, Chrome, Edge, Firefox, WebKit and Electron, with recordings. Nothing a run starts outlives Retest. Checked on Windows Server 2025 on GitHub's runner |
 
-Not yet: Android apps (built through agent-device, never run on an emulator or a device), Safari, and real phones or tablets. [The guide](docs/guide.md#windows) says what Windows does not run yet.
+Not yet: Android apps (built through agent-device, never run on an emulator or a device), and real phones or tablets. [The guide](docs/guide.md#windows) says what Windows does not run yet.
 
 ## One test across platforms
 

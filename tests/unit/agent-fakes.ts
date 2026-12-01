@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
-import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/driver/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
@@ -9,18 +9,18 @@ import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ElementIdentity, KeyedReading } from '../../src/agent/identity.ts'
 import type { AgentLauncher } from '../../src/agent/targets.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
 import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator, locatorSteps } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
+import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
 
 // A small programmable browser for the agent session unit tests: a page whose elements a test sets, finds by test id,
 // role and name, or text, keeps by place, counts its changes, opens documents, holds a command or loses its browser on
-// request, and keeps the cookies and storage it was opened with. With `identity` its pages also key each element and
-// act only on a pinned one, as the element identity a driver may offer; each element object is one node, so a test
+// request, and keeps the cookies and storage it was opened with. Its pages key each element and act only on a pinned
+// one, as every page of the Playwright driver does; each element object is one node, so a test
 // that shows the same objects in another order moves nodes, and one that shows new objects replaces them. It runs no
 // app; the real engines run in the integration tests.
 
@@ -52,8 +52,6 @@ export type AgentFakeOptions = {
   closeFails?: string
   /** The first reads of a page's text fail as reads that ran out of time, as a slow page's do. */
   lateReads?: number
-  /** Pages key their elements and act only on a pinned one. */
-  identity?: boolean
 }
 
 // Each element object is one node; its key names it and no other, for the test's whole life.
@@ -70,10 +68,10 @@ export function keyOf(element: FakeElement): string {
   return key
 }
 
-/** What the agent sessions' fake browser declares: what Retest's own Chromium driver does. */
-const agentFakeCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities])
+/** What the agent sessions' fake browser declares: what the fake browser does. */
+const agentFakeCapabilities: DriverDeclaration = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, fakeBrowserCapabilities)
 
-export class AgentFakePage implements OwnedPage {
+export class AgentFakePage implements OwnedPage, ElementIdentity {
   readonly capabilities: DriverDeclaration = agentFakeCapabilities
   readonly browser: AgentFakeBrowser
   readonly options: NewPageOptions
@@ -243,18 +241,9 @@ export class AgentFakePage implements OwnedPage {
   #observe(locator: LocatorRecipe): Observation {
     return fakeObservation(this.find(locator))
   }
-}
 
-// What a driver's look reports of these matches: for one field its value, marked withheld when it is a password field.
-function fakeObservation(found: readonly FakeElement[]): Observation {
-  const observation = observationOf(found.map((element) => ({ text: element.text, visible: element.visible !== false })))
-  const [only] = found
-  if (found.length !== 1 || only?.value === undefined) return observation
-  return { ...observation, value: only.value, ...(only.password === true ? { valueWithheld: 'password' as const } : {}) }
-}
-
-/** A page whose driver offers element identity: keyed reads, and actions pinned to one node. */
-export class AgentKeyedPage extends AgentFakePage implements ElementIdentity {
+  // Every page of the Playwright driver keys its elements, and so does the fake: a keyed read, and an action pinned to
+  // one node.
   async readElements(locators: readonly LocatorRecipe[]): Promise<KeyedReading> {
     for (const locator of locators) this.commands.push({ kind: 'observe', locator })
     if (!this.browser.connected) return { ok: false, failure: { class: 'session_lost', message: 'The fake page lost its browser.' } }
@@ -269,6 +258,14 @@ export class AgentKeyedPage extends AgentFakePage implements ElementIdentity {
     const result = await this.run(command, timeoutMs, signal, key)
     return { result, input: inputOf(result) }
   }
+}
+
+// What a driver's look reports of these matches: for one field its value, marked withheld when it is a password field.
+function fakeObservation(found: readonly FakeElement[]): Observation {
+  const observation = observationOf(found.map((element) => ({ text: element.text, visible: element.visible !== false })))
+  const [only] = found
+  if (found.length !== 1 || only?.value === undefined) return observation
+  return { ...observation, value: only.value, ...(only.password === true ? { valueWithheld: 'password' as const } : {}) }
 }
 
 // How far a fake command's input got, as the fake's answers say.
@@ -346,7 +343,7 @@ export class AgentFakeBrowser implements OwnedBrowser {
   async newPage(options: NewPageOptions): Promise<AgentFakePage> {
     await this.options.holdOpening
     if (!this.connected) throw new Error('The fake browser is not connected.')
-    const page = this.options.identity === true ? new AgentKeyedPage(this, options) : this.options.frameSource === true ? new AgentFramedPage(this, options) : new AgentFakePage(this, options)
+    const page = this.options.frameSource === true ? new AgentFramedPage(this, options) : new AgentFakePage(this, options)
     this.pages.push(page)
     return page
   }

@@ -17,7 +17,7 @@ import { lookAnswerSchema, refusedAs, tryAnswerSchema, wireName, wireVersion } f
 import { retestVersion } from '../../src/version.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { capture } from './reporters-fixtures.ts'
-import { keptLook, keptLookText, ownDriverLook, ownDriverLookText, passedTry, passedTryText, refusedTry, refusedTryText } from './session-look-fixtures.ts'
+import { keptLook, keptLookText, noTreeLook, noTreeLookText, passedTry, passedTryText, refusedTry, refusedTryText } from './session-look-fixtures.ts'
 import { lineOf, runFile, runHolder, runProject } from './session-run-fixtures.ts'
 
 // The look and the try: their words, the same through both doors; how `retest session look` and `try` read their
@@ -34,9 +34,9 @@ describe('the words of a look and a try', () => {
     assert.deepEqual(shown, { ok: true, text: keptLookText.join('\n') })
   })
 
-  test('a look on one of Retest\'s own drivers says the tree needs the Playwright driver, and gives the records', () => {
-    const shown = answerText({ call: 'look', args: { session: 's2' } }, { ok: true, answer: ownDriverLook }, now)
-    assert.deepEqual(shown, { ok: true, text: ownDriverLookText.join('\n') })
+  test("a look on a page whose driver reads no tree says so, and gives the records", () => {
+    const shown = answerText({ call: 'look', args: { session: 's2' } }, { ok: true, answer: noTreeLook }, now)
+    assert.deepEqual(shown, { ok: true, text: noTreeLookText.join('\n') })
   })
 
   test('a look fits one screen: sixty lines of tree, what was left out counted, each line shorter than 80 columns', () => {
@@ -56,18 +56,18 @@ describe('the words of a look and a try', () => {
     const answer: TryAnswer = {
       session: 's1',
       status: 'failed',
-      steps: [{ label: 'click testId "twice"', outcome: 'failed', durationMs: 4 }],
-      failure: { class: 'unsupported', message: "Not supported: doubleClick\nRetest's own Chromium driver cannot double-click.\nRun this test on a target whose driver can double-click.", details: { capability: 'doubleClick', driver: 'retest', drives: 'chromium', inputSent: false } },
+      steps: [{ label: 'swipe testId "list" up', outcome: 'failed', durationMs: 4 }],
+      failure: { class: 'unsupported', message: 'Not supported: swipe\nThe Playwright driver on Firefox cannot swipe.\nUse scroll(), or run this test on a phone target.', details: { capability: 'swipe', driver: 'playwright', drives: 'firefox', inputSent: false } },
       durationMs: 120,
     }
     const words = answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer }, now)
     assert.equal(words.exitCode, 1)
     assert.deepEqual(words.text.split('\n'), [
       'The line failed in 0.1s.',
-      `  ${'click testId "twice"'.padEnd(36)}  failed after 0.0s`,
-      'Not supported: doubleClick',
-      "Retest's own Chromium driver cannot double-click.",
-      'Run this test on a target whose driver can double-click.',
+      `  ${'swipe testId "list" up'.padEnd(36)}  failed after 0.0s`,
+      'Not supported: swipe',
+      'The Playwright driver on Firefox cannot swipe.',
+      'Use scroll(), or run this test on a phone target.',
       'A line that failed is never one to keep.',
       'A try is not a pass. Only run decides whether the test passes.',
     ])

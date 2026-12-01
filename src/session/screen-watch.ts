@@ -1,5 +1,5 @@
-import type { OwnedPage } from '../browser/contract.ts'
-import type { UnwaitedDialog } from '../browser/dialogs.ts'
+import type { OwnedPage } from '../driver/contract.ts'
+import type { UnwaitedDialog } from '../driver/dialogs.ts'
 import type { DiagnosticCollection, DiagnosticSink, Observation } from '../diagnostics/observations.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LookConsole, LookConsoleError, LookNetwork, LookRequest } from './wire.ts'

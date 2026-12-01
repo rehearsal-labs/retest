@@ -59,7 +59,8 @@ export type CheckAnswer = { ok: true } | { ok: false; failure: Failure; soft?: t
  * is the target of each app, when the run has a config. `run.addresses` gives, for each app whose page's driver tells
  * its whole address (the Playwright driver), that address as the test starts, redacted; `page-address` gives it again
  * each time the page commits another, and `page.url()` reads it at once (lane D6, C-066). A page missing from
- * `addresses` reads its address with a look, as before.
+ * `addresses` reads its address with a look, as before. `end-heard` tells the child the parent heard a test's end, and
+ * asks it to say so back (review 3, finding 2).
  */
 export type ParentMessage =
   | { type: 'collect'; file: string; rootDir: string }
@@ -77,6 +78,7 @@ export type ParentMessage =
   | { type: 'raw-result'; id: number; answer: RawAnswer }
   | { type: 'abort'; reason: string }
   | { type: 'close' }
+  | { type: 'end-heard'; testId: string; attemptId: string }
 
 /**
  * A message from the child to the parent. A command names the app whose page takes it, and carries the step
@@ -85,7 +87,8 @@ export type ParentMessage =
  * left (C-169). `process-error` is an error thrown while no test was running,
  * sent just before the process ends. `finished` answers the parent's `close`: everything the process had queued has
  * run, and it is about to exit with code 0. `modules` on `collected` and `test-finished` names every project module the
- * process has loaded so far, by its path from the root; the parent reads and hashes each file itself.
+ * process has loaded so far, by its path from the root; the parent reads and hashes each file itself. `end-heard` answers
+ * the parent's: messages arrive in the order they were sent, so everything the process sent before it is in by then.
  */
 export type ChildMessage =
   | { type: 'collected'; tests: RegisteredTest[]; modules?: string[] }
@@ -153,6 +156,7 @@ export type ChildMessage =
       durationMs: number
       modules?: string[]
     }
+  | { type: 'end-heard'; testId: string; attemptId: string }
   | { type: 'process-error'; failure: Failure }
   | { type: 'finished' }
 
@@ -199,6 +203,7 @@ export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('
   s.object({ type: s.literal('raw-result'), id: count, answer: rawAnswerSchema }),
   s.object({ type: s.literal('abort'), reason: s.string() }),
   s.object({ type: s.literal('close') }),
+  s.object({ type: s.literal('end-heard'), testId: s.string(), attemptId: s.string() }),
 ])
 
 export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('type', [
@@ -315,6 +320,7 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     durationMs: s.number({ min: 0 }),
     modules: s.optional(s.array(s.string())),
   }),
+  s.object({ type: s.literal('end-heard'), testId: s.string(), attemptId: s.string() }),
   s.object({ type: s.literal('process-error'), failure: failureSchema }),
   s.object({ type: s.literal('finished') }),
 ])

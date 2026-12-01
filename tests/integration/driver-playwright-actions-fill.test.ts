@@ -1,11 +1,11 @@
 import type { TestContext } from 'node:test'
-import type { BrowserCommand, OwnedPage } from '../../src/browser/contract.ts'
+import type { BrowserCommand, OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // What fill takes on the Playwright driver (lane D3: C-014), on the engine RETEST_TEST_ENGINE names: an element the
 // page lets a person type into, a line break in a one-line field, which goes in as the browser takes it, and a date,
@@ -13,7 +13,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // The page notes each input and change event its window hears, and whether the browser or a script sent it. And a plain
 // fill puts its text in at once on every engine (C-015): the page hears one input and no key, so no Shift for capitals.
 
-const skip = drivenByPlaywright() ? false : 'what fill takes here is the Playwright driver one; run with RETEST_DRIVER=playwright'
 const browser = sharedBrowser()
 
 const heard = `<p data-testid="heard"></p><script>
@@ -55,14 +54,14 @@ const scripted = `<input type="date" data-testid="date" aria-label="Date">
   document.querySelector('[data-testid="types"]').textContent = [...document.querySelectorAll('input')].map((input) => input.type).join(' ')
 </script>`
 
-test("an element the page lets a person type into is filled as a field is, by the browser's own input", { skip }, async (t) => {
+test("an element the page lets a person type into is filled as a field is, by the browser's own input", async (t) => {
   const { page } = await pageWith(t, `<div data-testid="note" contenteditable>Old</div>`)
   assertOk(await fill(page, 'note', 'New words'))
   assert.equal((await observe(page, 'note')).text, 'New words')
   assert.ok((await heardOf(page)).includes('input@note'), (await heardOf(page)).join(' '))
 })
 
-test('a plain fill reaches the field as one input, with no key, so no Shift for its capitals', { skip }, async (t) => {
+test('a plain fill reaches the field as one input, with no key, so no Shift for its capitals', async (t) => {
   const { page } = await pageWith(t, `<input data-testid="name" aria-label="Name" value="Grace"><p data-testid="told"></p><script>
     const toldList = []
     const tell = (entry) => {
@@ -80,7 +79,7 @@ test('a plain fill reaches the field as one input, with no key, so no Shift for 
   assert.deepEqual(await heardOf(page), ['input@name'])
 })
 
-test('a line break goes into a textarea whole, and into a one-line field as the browser takes it', { skip }, async (t) => {
+test('a line break goes into a textarea whole, and into a one-line field as the browser takes it', async (t) => {
   const { page } = await pageWith(t, `<textarea data-testid="notes" aria-label="Notes"></textarea><input data-testid="title" aria-label="Title">`)
   assertOk(await fill(page, 'notes', 'one\ntwo'))
   assert.equal((await observe(page, 'notes')).value, 'one\ntwo')
@@ -91,7 +90,7 @@ test('a line break goes into a textarea whole, and into a one-line field as the 
   assert.ok(result.ok && !('input' in result && result.input === 'script'), 'typed, not set by script')
 })
 
-test('a date, time, month, week, range or colour field is set by script, as Playwright sets it, and the answer says so', { skip }, async (t) => {
+test('a date, time, month, week, range or colour field is set by script, as Playwright sets it, and the answer says so', async (t) => {
   const { page } = await pageWith(t, scripted)
   // A browser without a month or week field, as Firefox and WebKit, shows a text field, which is typed into.
   const types = ((await observe(page, 'types')).text ?? '').split(' ')
@@ -120,7 +119,66 @@ async function typesOf(page: OwnedPage): Promise<readonly string[]> {
   return ((await observe(page, 'types')).text ?? '').split(' ')
 }
 
-test('a value the field does not keep fails, naming what it holds, and never passes as done', { skip }, async (t) => {
+// The read after a fill (lane E). The guard counts text as arrived once the first listener of the field's document hears
+// it, and a later listener can still cancel it. Before this read such a fill answered done with the field as it was, on
+// every engine: an empty fill's Delete key on all three, and text on Chromium and WebKit.
+const refused = "To check that the field refuses this text, type it with pressSequentially() and check its value."
+
+test("an empty fill whose Delete key the page cancels keeps the field's text, and is not done", async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="name" aria-label="Name" value="Grace"><script>
+    document.querySelector('[data-testid="name"]').addEventListener('keydown', (event) => { if (event.key === 'Delete') event.preventDefault() })
+  </script>`)
+  const kept = failureOf(await fill(page, 'name', ''))
+  assert.deepEqual([kept.class, kept.message, kept.details], [
+    'not_actionable',
+    "Could not fill getByTestId('name') with '': Retest pressed Delete to empty it, and the field kept its text. Retest pressed it once and does not press it again.",
+    { check: 'value', inputSent: true },
+  ])
+  assert.equal((await observe(page, 'name')).value, 'Grace')
+  assert.deepEqual(await heardOf(page), [])
+})
+
+test('a fill whose text a listener of the page cancels is not done, and a secret is named by its placeholder alone', async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="refusing" aria-label="Refusing"><input data-testid="name" aria-label="Name"><input type="password" data-testid="pass" aria-label="Password"><script>
+    for (const field of document.querySelectorAll('input')) field.addEventListener('beforeinput', (event) => event.preventDefault())
+  </script>`)
+  // The way such a failure names, to check that a field refuses a text: typed key by key, the page hears each key.
+  assertOk(await page.execute({ kind: 'fill', locator: byTestId('refusing'), value: 'Ada', sequentially: true }, defaultTimeouts.action))
+  assert.equal((await observe(page, 'refusing')).value, '')
+  const text = await fill(page, 'name', 'Ada')
+  const secret = await page.execute({ kind: 'fill', locator: byTestId('pass'), value: 'pin-7f3a', secret: 'password' }, defaultTimeouts.action)
+  if (engineUnderTest().name === 'firefox') {
+    // Firefox gives a fill's text as one finished composition, whose beforeinput no listener can cancel: the field takes it.
+    assertOk(text)
+    assertOk(secret)
+    assert.equal((await observe(page, 'name')).value, 'Ada')
+    // The name field also tells its change once the focus leaves it for the password field.
+    assert.deepEqual((await heardOf(page)).filter((entry) => entry.startsWith('input@')), ['input@name', 'input@pass'])
+    return
+  }
+  const cancelled = failureOf(text)
+  assert.deepEqual([cancelled.class, cancelled.message, cancelled.details], [
+    'not_actionable',
+    `Could not fill getByTestId('name') with 'Ada': the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`,
+    { check: 'value', inputSent: true },
+  ])
+  assert.equal((await observe(page, 'name')).value, '')
+  const hidden = failureOf(secret)
+  assert.equal(hidden.message, `Could not fill getByTestId('pass') with {{password}}: the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`)
+  assert.ok(!JSON.stringify(hidden).includes('pin-7f3a'), 'the failure never holds the secret')
+  assert.deepEqual(await heardOf(page), [])
+})
+
+test('a field that changes the text it took, as a field that formats what it is given does, is filled', async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="code" aria-label="Code"><script>
+    const code = document.querySelector('[data-testid="code"]')
+    code.addEventListener('input', () => { code.value = code.value.toUpperCase() })
+  </script>`)
+  assertOk(await fill(page, 'code', 'ab-12'))
+  assert.equal((await observe(page, 'code')).value, 'AB-12')
+})
+
+test('a value the field does not keep fails, naming what it holds, and never passes as done', async (t) => {
   const { page } = await pageWith(t, scripted)
   const range = failureOf(await fill(page, 'range', '150'))
   assert.equal(range.message, "Could not fill getByTestId('range'): Retest set it to '150' by script, and it holds '100'. A range field takes a value such as 40.")
@@ -137,7 +195,7 @@ test('a value the field does not keep fails, naming what it holds, and never pas
   ])
 })
 
-test('a date field the page disables is not set, and a secret is never set in one', { skip }, async (t) => {
+test('a date field the page disables is not set, and a secret is never set in one', async (t) => {
   const { page, origin } = await pageWith(t, `<input type="date" data-testid="date" aria-label="Date" disabled><input type="date" data-testid="birthday" aria-label="Birthday">
 <p data-testid="types"></p><script>document.querySelector('[data-testid="types"]').textContent = document.querySelector('[data-testid="birthday"]').type</script>`)
   const disabled = failureOf(await fill(page, 'date', '2026-12-01', 1000))

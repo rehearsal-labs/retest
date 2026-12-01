@@ -49,26 +49,24 @@ export const keptLookText: readonly string[] = [
   '  network  no failed requests since the screen was kept',
 ]
 
-/** A later look at an opened session on one of Retest's own drivers: no tree, and what came since the last look. */
-export const ownDriverLook: LookAnswer = {
+/** A later look at an opened session whose page's driver reads no tree, as a stand-in browser's: what came since the last look. */
+export const noTreeLook: LookAnswer = {
   session: 's2',
   app: 'shop',
   address: 'http://127.0.0.1:4310/checkout',
   title: null,
-  tree: { state: 'not-read', reason: "The page's tree needs the Playwright driver, and this browser runs on one of Retest's own. Run with RETEST_DRIVER=playwright to read it." },
+  tree: { state: 'not-read', reason: "This page's driver reads no tree of the page." },
   dialogs: ['The page showed an alert dialog that says "Saved" between commands. Retest closed it.'],
   console: { state: 'captured', count: 2, errors: [{ text: 'Payment failed: POST /orders answered 500: Something went wrong.', place: 'checkout.js:30' }] },
   network: { state: 'captured', count: 1, failed: [{ method: 'POST', path: '/orders', status: 500 }] },
   since: 'look',
 }
 
-/** The words of `ownDriverLook`, line by line. */
-export const ownDriverLookText: readonly string[] = [
+/** The words of `noTreeLook`, line by line. */
+export const noTreeLookText: readonly string[] = [
   'Session s2, shop',
   '  page     http://127.0.0.1:4310/checkout',
-  "  tree     not read. The page's tree needs the Playwright driver, and this",
-  "           browser runs on one of Retest's own. Run with",
-  '           RETEST_DRIVER=playwright to read it.',
+  "  tree     not read. This page's driver reads no tree of the page.",
   '  dialogs  The page showed an alert dialog that says "Saved" between commands.',
   '           Retest closed it.',
   '  console  2 new errors, the first: Payment failed: POST /orders answered 500:',

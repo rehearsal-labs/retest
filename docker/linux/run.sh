@@ -7,9 +7,12 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 image=${RETEST_LINUX_IMAGE:-retest-linux:dev}
 
-# RETEST_DRIVER=playwright, as the CI workflow's driver input sets it, builds the image with the Playwright driver's
-# browsers and runs the command with the same switch. Unset or empty, nothing changes.
-docker build ${RETEST_DRIVER:+--build-arg "RETEST_DRIVER=$RETEST_DRIVER"} --file "$root/docker/linux/Dockerfile" --tag "$image" "$root"
+docker build --file "$root/docker/linux/Dockerfile" --tag "$image" "$root"
+
+# The commit the image's source came from, for the reports a run writes, since the image holds no git folder: marked when
+# the tree held changes beyond it, which the image holds too.
+source_commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)
+if [ -n "$source_commit" ] && [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then source_commit="$source_commit with uncommitted changes"; fi
 
 # --init reaps the processes a browser leaves behind as it ends; without it they stay as zombies and Retest reports
 # the browser as still there. The seccomp profile is Docker's default plus the calls Chrome's sandbox makes, which
@@ -32,9 +35,8 @@ if [ -n "${RETEST_LINUX_RESULTS:-}" ]; then
     if [ -d "$RETEST_LINUX_EARLIER" ]; then earlier_mount="type=bind,source=$RETEST_LINUX_EARLIER,target=/home/node/ci-earlier,readonly"; fi
   fi
   exec docker run --rm --init --cap-drop ALL --security-opt "seccomp=$root/docker/linux/chromium-seccomp.json" \
-    --env "RETEST_CI_EARLIER_RESULTS=$earlier_results" --env "GITHUB_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT:-1}" \
-    ${RETEST_DRIVER:+--env "RETEST_DRIVER=$RETEST_DRIVER"} \
+    --env "RETEST_CI_EARLIER_RESULTS=$earlier_results" --env "GITHUB_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT:-1}" --env "RETEST_SOURCE_COMMIT=$source_commit" \
     ${earlier_mount:+--mount "$earlier_mount"} \
     --mount "type=bind,source=$RETEST_LINUX_RESULTS,target=/home/node/ci-results" "$image" "$@"
 fi
-exec docker run --rm --init --cap-drop ALL --security-opt "seccomp=$root/docker/linux/chromium-seccomp.json" ${RETEST_DRIVER:+--env "RETEST_DRIVER=$RETEST_DRIVER"} "$image" "$@"
+exec docker run --rm --init --cap-drop ALL --security-opt "seccomp=$root/docker/linux/chromium-seccomp.json" --env "RETEST_SOURCE_COMMIT=$source_commit" "$image" "$@"

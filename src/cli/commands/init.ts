@@ -1,4 +1,3 @@
-import type { LoadedChromiumTarget } from '../../config/loaded.ts'
 import type { ExitCode } from '../../protocol/events.ts'
 import type { CliDependencies, Command } from '../command.ts'
 import type { AnswerDefaults, AnswerFlags } from '../init/answers.ts'
@@ -106,7 +105,7 @@ async function askAnswers(flags: AnswerFlags, context: AskContext): Promise<Init
   const defaults: AnswerDefaults = {
     url: 'http://localhost:3000',
     ...(start === undefined ? {} : { start }),
-    ...(flags.browser === undefined ? foundBrowser(dependencies) : { browser: flags.browser }),
+    browser: flags.browser ?? 'chrome',
   }
   return gatherAnswers({ flags, defaults, prompt: dependencies.prompt, interactive: context.interactive })
 }
@@ -146,19 +145,6 @@ function stopped(dependencies: CliDependencies): 2 | 130 | 143 {
   return 2
 }
 
-// The first browser installed where Retest looks, so the example runs as written.
-function foundBrowser(dependencies: CliDependencies): Pick<AnswerDefaults, 'browser' | 'browserPath'> {
-  const candidates: LoadedChromiumTarget[] = [
-    { name: 'chrome', browser: 'chrome', channel: 'stable', headless: true },
-    { name: 'edge', browser: 'edge', channel: 'stable', headless: true },
-    { name: 'chromium', browser: 'chromium', headless: true },
-  ]
-  for (const target of candidates) {
-    const found = dependencies.resolveExecutable(target)
-    if (found.ok) return { browser: target.browser, browserPath: found.path }
-  }
-  return { browser: 'chrome' }
-}
 
 function startCommand(packageJson: PackageJson | undefined, manager: PackageManager): string | undefined {
   const scripts = packageJson?.data['scripts']

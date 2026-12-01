@@ -4,10 +4,9 @@ import type { Responder } from '../support/api/in-process-run.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { expect } from '../../src/index.ts'
-import { checkRecordSchema, locatorCheck, pageAddress, pageCheck } from '../../src/protocol/locator-checks.ts'
+import { checkRecordSchema, locatorCheck, pageCheck } from '../../src/protocol/locator-checks.ts'
 import { textPatternOf } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
-import { originAndPath } from '../../src/browser/page-url.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
 import { inProcessRun } from '../support/api/in-process-run.ts'
 import { observationOf } from '../support/observation.ts'
@@ -180,13 +179,6 @@ describe('page checks', () => {
     assert.deepEqual([plain.passes(at('http://x/', ' Tasks list ')), plain.passes(at('http://x/', null)), negated.passes(at('http://x/', null)), negated.passes(at('http://x/', ''))], [true, false, false, true])
     assert.equal(plain.mismatch(at('http://x/', null)), 'The page was opening another document, so Retest could not read its title.')
     assert.equal(pageCheck({ matcher: 'toHaveTitle', pattern: { pattern: '^Tas', flags: '' } }).passes(at('http://x/', 'Tasks')), true)
-  })
-
-  test("the address page.url() gives is the one the browser records for the page's own address", () => {
-    for (const address of ['https://app.test/tasks?page=2#top', 'http://ada:secret@127.0.0.1:4173/a/b/', 'about:blank', 'file:///tmp/x.html', 'data:text/html,hi']) {
-      const url = new URL(address)
-      assert.equal(pageAddress(url), originAndPath(url), address)
-    }
   })
 })
 

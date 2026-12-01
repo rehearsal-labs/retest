@@ -8,7 +8,7 @@
 // runs on it. The guard never reads the text that is typed: no `data`, no field's value, and a key's name only to compare
 // it with the modifiers a pointer action holds, such as Shift for a Shift-click (lane D3), never to keep or tell it.
 //
-// Retest compiles without the DOM's types, so the page's code is text, as the old drivers' page scripts are.
+// Retest compiles without the DOM's types, so the page's code is text.
 
 /** The two event names of one process's bridge: the request the finder sends, and the guard's reply. */
 export type BridgeNames = { readonly request: string; readonly reply: string; readonly report: string }
@@ -34,7 +34,9 @@ const captureSource = String.raw`function capturePrimordials() {
     numberToString: Number.prototype.toString,
     slice: String.prototype.slice,
     charCodeAt: String.prototype.charCodeAt,
+    toLowerCase: String.prototype.toLowerCase,
     addEventListener: EventTarget.prototype.addEventListener,
+    removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     preventDefault: Event.prototype.preventDefault,
     stopImmediatePropagation: Event.prototype.stopImmediatePropagation,
@@ -62,6 +64,7 @@ const captureSource = String.raw`function capturePrimordials() {
     assignedSlot: getter(Element.prototype, 'assignedSlot'),
     localName: getter(Element.prototype, 'localName'),
     getAttribute: Element.prototype.getAttribute,
+    hasAttribute: Element.prototype.hasAttribute,
     matches: Element.prototype.matches,
     closest: Element.prototype.closest,
     boundingBox: Element.prototype.getBoundingClientRect,
@@ -95,14 +98,28 @@ const captureSource = String.raw`function capturePrimordials() {
     observe: MutationObserver.prototype.observe,
     URLConstructor: URL,
     urlOrigin: getter(URL.prototype, 'origin'),
+    urlHref: getter(URL.prototype, 'href'),
+    urlProtocol: getter(URL.prototype, 'protocol'),
+    baseURI: getter(Node.prototype, 'baseURI'),
+    // A form submission the page plans as a click or a key submits its form, before it begins the navigation (lane G1).
+    submitter: typeof SubmitEvent === 'function' ? getter(SubmitEvent.prototype, 'submitter') : undefined,
+    formAction: getter(HTMLFormElement.prototype, 'action'),
+    formMethod: getter(HTMLFormElement.prototype, 'method'),
+    formTarget: getter(HTMLFormElement.prototype, 'target'),
     navigation: navigationApi ? navigation : null,
     destination: navigationApi ? getter(NavigateEvent.prototype, 'destination') : undefined,
     destinationUrl: navigationApi ? getter(NavigationDestination.prototype, 'url') : undefined,
     sameDocument: navigationApi ? getter(NavigationDestination.prototype, 'sameDocument') : undefined,
+    // Review 3, finding 12: a navigation the page's own code takes over stays in its document, and a download opens none.
+    currentEntry: navigationApi ? getter(Navigation.prototype, 'currentEntry') : undefined,
+    entryId: navigationApi && typeof NavigationHistoryEntry === 'function' ? getter(NavigationHistoryEntry.prototype, 'id') : undefined,
+    transition: navigationApi ? getter(Navigation.prototype, 'transition') : undefined,
+    downloadRequest: navigationApi ? getter(NavigateEvent.prototype, 'downloadRequest') : undefined,
     window,
     // The window's document as it is now. On Firefox a frame of the page's own origin keeps the window of its first,
     // empty document, and Playwright runs no init script for the document that replaces it, so the guard made for the
-    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5).
+    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5). A
+    // window window.open opened keeps it on WebKit too, where the init script runs again and makes no second guard.
     // The window's document is an own accessor of every window, which no page can redefine.
     windowDocument: getter(window, 'document'),
     document,
@@ -321,7 +338,14 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     options.passive = false
     return options
   }
-  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [] }
+  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [], unloads: 0 }
+  // A close on WebKit asks how many beforeunload events the window has dispatched (page-events-popups.ts). The guard
+  // listens for them only from that first ask, since a beforeunload listener keeps a page out of Firefox's back-forward
+  // cache.
+  let unloadsCounted = false
+  const onBeforeUnload = (event) => {
+    if (event.isTrusted === true) state.unloads += 1
+  }
   // The first event another element took is the one a failure names, except that a press another element took names
   // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
@@ -339,6 +363,8 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     if (armed.whole || inside(armed.element, target)) {
       if (type === 'keydown' || type === armed.keyEvent) armed.keyReached = true
       if (has(textEvents, type)) armed.textReached = true
+      // One input per character of text typed key by key (lane R3).
+      if (type === 'input') armed.inputs += 1
       // A page that moved the caret since the field was selected would otherwise keep part of what it held.
       if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
     } else {
@@ -534,19 +560,80 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     if (armed.navigated === null) {
       armed.navigated = event
       armed.navigatedTo = url
+      armed.navigatedFrom = entryId()
     }
-    const holding = armed.stopped > 0 || (armed.origins !== null && !armed.textReached)
+    // Text typed key by key is in once the field heard every character, one input each (lane R3); any other text once
+    // its first text event arrived, which carries it whole.
+    const textIn = armed.texts > 1 ? armed.inputs >= armed.texts : armed.textReached
+    const holding = armed.stopped > 0 || (armed.origins !== null && !textIn)
     if (!holding) return
     const cancelable = apply(P.cancelable, event, [])
     apply(P.preventDefault, event, [])
     if (armed.leaving === null) armed.leaving = make([['origin', originOf(url)], ['held', cancelable && apply(P.defaultPrevented, event, []) === true]])
+  }
+  // The id of the history entry the page is on, or null where it cannot be read.
+  const entryId = () => {
+    if (P.currentEntry === undefined || P.entryId === undefined) return null
+    try {
+      const entry = apply(P.currentEntry, P.navigation, [])
+      return entry === null ? null : apply(P.entryId, entry, [])
+    } catch (error) {
+      return null
+    }
+  }
+  // Whether the navigation the armed guard heard sets off for another document (review 3, finding 12): not when a later
+  // listener prevented it, not a download, and not one the page's own code took over, which moves the page to a new
+  // entry of this document or is still running as the navigation's transition.
+  const leftForAnother = (armed) => {
+    const event = armed.navigated
+    if (event === null || apply(P.defaultPrevented, event, []) === true) return false
+    try {
+      if (P.downloadRequest !== undefined && apply(P.downloadRequest, event, []) !== null) return false
+      if (P.transition !== undefined && apply(P.transition, P.navigation, []) !== null) return false
+    } catch (error) {}
+    return armed.navigatedFrom === null || entryId() === armed.navigatedFrom
+  }
+  // A click or a key that submits a form plans the form's navigation as it lands, and the browser begins it in a later
+  // task, which can come after Retest has read the verdict: then the look after the action read the document the frame
+  // was leaving (browser-leaving-page on macOS, lane G1). So the first submission while armed that sets off this window
+  // for another document is heard here, and the verdict names it unless a listener prevented it or a navigation the
+  // page did begin says otherwise. A submission to another window, a dialog's form or a script address leaves this one.
+  const onSubmit = (event) => {
+    const armed = state.armed
+    if (armed === null || armed.submitted !== null) return
+    try {
+      const form = apply(P.eventTarget, event, [])
+      if (!isElement(form) || apply(P.localName, form, []) !== 'form') return
+      const submitter = P.submitter === undefined ? null : apply(P.submitter, event, [])
+      const said = (name) => (isElement(submitter) && apply(P.hasAttribute, submitter, [name]) ? apply(P.getAttribute, submitter, [name]) : null)
+      const lower = (text) => apply(P.toLowerCase, typeof text === 'string' ? text : '', [])
+      if (lower(said('formmethod') ?? apply(P.formMethod, form, [])) === 'dialog') return
+      const target = lower(said('formtarget') ?? apply(P.formTarget, form, []))
+      // The parent of a window at the top is the window itself; a page can replace window.parent, never window.top.
+      const own = target === '' || target === '_self' || ((target === '_top' || target === '_parent') && P.window.top === P.window)
+      if (!own) return
+      const action = said('formaction')
+      const url = action === null ? apply(P.formAction, form, []) : apply(P.urlHref, new P.URLConstructor(action, apply(P.baseURI, currentDocument(), [])), [])
+      if (apply(P.urlProtocol, new P.URLConstructor(url), []) === 'javascript:') return
+      armed.submitted = event
+      armed.submittedTo = url
+    } catch (error) {}
+  }
+  // Where the armed action sent this window: the navigation the page began, when it began one, else the submission it
+  // planned, neither prevented by a listener.
+  const sentTo = (armed) => {
+    if (armed.navigated !== null) return leftForAnother(armed) ? armed.navigatedTo : null
+    if (armed.submitted === null || apply(P.defaultPrevented, armed.submitted, []) === true) return null
+    return armed.submittedTo
   }
   const onSentinel = () => {
     state.sentinelHeard = true
   }
   const listen = () => {
     for (let index = 0; index < listened.length; index += 1) apply(P.addEventListener, P.window, [listened[index], onEvent, listenerOptions()])
+    apply(P.addEventListener, P.window, ['submit', onSubmit, listenerOptions()])
     apply(P.addEventListener, P.window, [state.sentinel, onSentinel, listenerOptions()])
+    if (unloadsCounted) apply(P.addEventListener, P.window, ['beforeunload', onBeforeUnload, listenerOptions()])
   }
   const listening = () => {
     state.sentinelHeard = false
@@ -655,6 +742,11 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       erasedAtArm: state.erased,
       navigated: null,
       navigatedTo: null,
+      navigatedFrom: null,
+      submitted: null,
+      submittedTo: null,
+      texts: typeof field(request, 'texts') === 'number' ? field(request, 'texts') : 1,
+      inputs: 0,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
       held: P.isArray(field(request, 'held')) ? field(request, 'held') : null,
@@ -702,6 +794,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       ['documentId', documentId],
       ['keyReached', armed.keyReached],
       ['textReached', armed.textReached],
+      ['inputs', armed.inputs],
       ['pressesReached', armed.pressesReached],
       ['pressesStopped', armed.pressesStopped],
       ['moveReached', armed.moveReached],
@@ -710,7 +803,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       ['intercepted', armed.intercepted],
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
-      ['navigated', armed.navigated === null || apply(P.defaultPrevented, armed.navigated, []) === true ? null : armed.navigatedTo],
+      ['navigated', sentTo(armed)],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
       // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the
@@ -731,6 +824,14 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       settle()
       return make([['status', 'leaving'], ['origin', field(armed.leaving, 'origin')]])
     }
+    // Between the characters of text typed key by key (lane R3): a document the page has set off to leave takes no more.
+    const between = field(request, 'between') === true
+    if (between && leftForAnother(armed)) {
+      settle()
+      return make([['status', 'leaving'], ['origin', originOf(armed.navigatedTo)]])
+    }
+    // Keys of the page's keyboard follow the focus, as a person's do, so only an element's typing checks it.
+    if (armed.whole) return make([['status', 'ready']])
     const active = deepActive()
     const framed = P.window.top !== P.window
     if (active !== armed.element || (framed && apply(P.hasFocus, currentDocument(), []) !== true)) {
@@ -755,6 +856,13 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'unloads') {
+      if (!unloadsCounted) {
+        unloadsCounted = true
+        apply(P.addEventListener, P.window, ['beforeunload', onBeforeUnload, listenerOptions()])
+      }
+      result = make([['status', 'unloads'], ['count', state.unloads]])
+    }
     else if (op === 'strays-pass' && shareable === true) {
       straysPass = true
       result = make([['status', 'passing']])
@@ -773,7 +881,8 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `shareable`,
+ * request event, which it stops before any other listener can hear it. A document that keeps the window of the empty
+ * document before it keeps that document's guard, and the script makes none. It puts nothing on the window. With `shareable`,
  * the browser may be shared with a raw test (lane D9): the guard then takes one more command, `strays-pass`, after which
  * a key or text that reaches the document with nothing armed goes on, since it is the test's own typing, which Retest
  * never arms. Until that command, and in every other browser, such typing is stopped; armed input is guarded as ever.
@@ -784,9 +893,29 @@ export function guardInitSource(names: BridgeNames, shareable = false): string {
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
+  // One guard to a window. A window keeps the guard of its first, empty document when a document of the same origin
+  // replaces that one, and on WebKit, in a window window.open opened, Playwright runs this script again for the new
+  // document: a second guard there, never armed, would stop as stray the text the first was armed for, after the first
+  // had heard it arrive (lane E). A guard stops every request of the bridge before any later listener hears it, and
+  // answers nothing to one that holds no command, so a request this script's own listener does not hear finds a guard
+  // there, which stays. Only the bridge's own event can tell: its name is made fresh in each process and written
+  // nowhere a page can read, so no page can send it or stop it. Where an event sent to the window reaches no listener
+  // yet, as in a popup's first, empty document on Chromium when this script runs, the request tells nothing, so an
+  // event of a name no listener has is sent first, and the guard is made unless that one is heard and the request not.
+  const heard = (name) => {
+    let reached = false
+    const onHeard = () => {
+      reached = true
+    }
+    P.apply(P.addEventListener, P.window, [name, onHeard, options])
+    P.apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(name)])
+    P.apply(P.removeEventListener, P.window, [name, onHeard, options])
+    return reached
+  }
+  if (heard(${JSON.stringify(`${names.request}-unheard`)}) && !heard(${JSON.stringify(names.request)})) return
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const onRequest = (event) => {
     P.apply(P.stopImmediatePropagation, event, [])
     const command = P.apply(P.customEventDetail, event, [])

@@ -1,4 +1,4 @@
-import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, ResolvedGoto, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, ResolvedGoto, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../contract.ts'
 import type { DriverDeclaration } from '../capabilities.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -10,14 +10,18 @@ import type { ContextEvents } from './page-events.ts'
 import type { UnaskedWindows } from './page-events-windows.ts'
 import type { RawState, SharedEndpoint } from './raw.ts'
 import type { LaunchFolder } from './runtime-folders.ts'
+import type { StartFailureExplanation } from './start-failure.ts'
+import type { OwnedProcessGroup } from '../../shared/process-ownership.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { BrowserError } from '../../browser/browser-error.ts'
-import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../../browser/contract.ts'
-import { checkExecutable } from '../../browser/executable.ts'
-import { Listeners } from '../../browser/listeners.ts'
-import { originAndPath } from '../../browser/page-url.ts'
+import { BrowserError } from '../browser-error.ts'
+import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../contract.ts'
+import { checkEngineProgram, checkExecutable } from './executable.ts'
+import { Listeners } from './listeners.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
@@ -31,14 +35,17 @@ import { playwrightCapabilities } from './capabilities.ts'
 import { holdChromeSession } from './chrome-capture.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
-import { contextRefusal } from './runtime-context.ts'
+import { contextRefusal, noteContextOptions } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
+import { withoutConsole } from './runtime-console.ts'
 import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
 import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
+import { pageTitle } from './page-title.ts'
+import { commandLines, explainStartFailure, launchedProgram, readStartAttempt } from './start-failure.ts'
 import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
@@ -49,7 +56,7 @@ import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 //
 // The browser is started through Playwright's browser server, on the loopback address and a path nobody can guess, and
 // Retest connects to it in the same process: Playwright gives the browser's process, which Retest needs to own and end
-// its process group, only through the server. The browser gets the old drivers' environment, every hidden variable left
+// its process group, only through the server. The browser gets this process's environment, every hidden variable left
 // out, and Chrome's sandbox stays on. Playwright's handlers for Ctrl-C and SIGTERM are off, so Retest's own run ends its
 // browsers. No trace, HAR or video is ever started: Playwright records none unless asked. The browser's own output is
 // read from the server's process, redacted line by line, into the browser's log.
@@ -97,19 +104,28 @@ export type OpenedPage = {
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
+// What a close keeps back from its whole allowance, after the wait for a Windows job, for the removal of the browser's
+// folder and its notes, so the close ends inside what its caller allows.
+const folderRemovalMs = 250
+
 /**
  * Starts a browser of `options.engine` on the Playwright driver within `timeoutMs`: the program `executablePath` names,
  * or Playwright's own build of the engine. Every failure is a `LaunchError` that names the problem.
  */
 export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number, opener: PageOpener): Promise<WebRuntime> {
   const budget = new Deadline(timeoutMs)
-  const note = logNote(options.logFile, options.redact)
   const named = engineNames[options.engine]
-  // A Chromium program the test names is checked before Playwright starts it, as Retest's own launcher checks it, so a
-  // path with no browser says so in Retest's words.
-  if (options.engine === 'chromium' && options.executablePath !== undefined) {
+  // The log's folder is made here, so the browser's log, and Retest's own lines in it, are kept wherever it is asked for.
+  await mkdir(dirname(options.logFile), { recursive: true }).catch((error: unknown) => {
+    throw new LaunchError(`${named} did not start on the Playwright driver: Retest could not make the folder of its log ${options.logFile}: ${errorMessage(error)}`, { cause: error })
+  })
+  const note = logNote(options.logFile, options.redact)
+  // A program the test names is checked before Playwright starts it, so a path with no browser, a folder, or a Firefox
+  // that is not Playwright's own build says so at once in Retest's words, where Playwright would wait out its time.
+  if (options.executablePath !== undefined) {
     try {
-      await checkExecutable(options.executablePath)
+      if (options.engine === 'chromium') await checkExecutable(options.executablePath)
+      else await checkEngineProgram(options.engine, options.executablePath)
     } catch (error) {
       note(errorMessage(error))
       throw error
@@ -149,14 +165,16 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       // Firefox keeps no history, session or field values of its pages in its profile (R1, runtime-firefox.ts).
       ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
     }
-    server = await launchingInto(folder, () => type.launchServer(launch))
+    server = await launchingInto(folder, () => withoutConsole(() => type.launchServer(launch)))
     // A program that exits without Retest's close, which removes the folder, still leaves none of it.
     removeAtExit(folder)
   } catch (error) {
-    const message = launchFailure(named, error, timeoutMs, options)
+    const explained = options.engine === 'chromium' && !isTimeout(error) ? await explainLaunch(error, options.executablePath) : undefined
+    const message = launchFailure(named, error, timeoutMs, options, explained)
     note(message)
     await leaveFolder()
-    throw new LaunchError(message, { cause: error })
+    // The commands go last, each on a line of its own, so nothing after them breaks one when it is copied.
+    throw new LaunchError(`${message}${commandLines(explained)}`, { cause: error })
   }
   // The folder is Playwright's only because it reads the temporary folder through `os.tmpdir()` as it launches: a
   // Playwright that stops doing so leaves this folder empty and its profile where nothing sweeps it, and the log says so.
@@ -171,7 +189,8 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   }
   // The browser is held as every launch of Retest's is: on Windows in a job of its own, which the run's end reads for
   // what it left, and on macOS and Linux by its process group. A launch that cannot be held fails, as Retest's own do.
-  const problems = holdLaunch(child).capture()
+  const held = holdLaunch(child)
+  const problems = held.capture()
   if (problems.length > 0) {
     await server.kill().catch(() => undefined)
     await leaveFolder()
@@ -191,10 +210,11 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     if (options.engine === 'firefox' && !(await firstSessionSave(child.spawnargs, Math.min(firstSaveWaitMs, budget.remainingMs)))) {
       note(`Firefox's session store made no first save within ${firstSaveWaitMs} ms of the launch, so a later save could write the addresses of pages a test closed into its profile.`)
     }
-    // A channel's program is the one Playwright found and started.
-    const executablePath = options.executablePath ?? (options.channel === undefined ? type.executablePath() : child.spawnfile)
+    // A channel's program, and Chromium's, which may be its headless shell, are the ones Playwright found and started.
+    const started = options.channel !== undefined || options.engine === 'chromium'
+    const executablePath = options.executablePath ?? (started ? child.spawnfile : type.executablePath())
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
-    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, held, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
   } catch (error) {
     await server.kill().catch(() => undefined)
     await leaveFolder()
@@ -211,6 +231,8 @@ type BrowserParts = BrowserReading & {
   readonly server: BrowserServer
   readonly browser: Browser
   readonly pid: number
+  /** The browser's processes as Retest holds them: on Windows its launch's job, with every process the browser started. */
+  readonly held: OwnedProcessGroup
   readonly executablePath: string
   readonly note: (line: string) => void
   readonly opener: PageOpener
@@ -241,6 +263,7 @@ export class PlaywrightBrowser implements WebRuntime {
   readonly #note: (line: string) => void
   readonly #opener: PageOpener
   readonly #folder: LaunchFolder
+  readonly #held: OwnedProcessGroup
   readonly #channel: string | undefined
   readonly #losses: Listeners<string>
   #lostReason: string | undefined
@@ -264,6 +287,7 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#note = parts.note
     this.#opener = parts.opener
     this.#folder = parts.folder
+    this.#held = parts.held
     this.#channel = parts.channel
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
     const state: RawState | undefined = parts.shareWith === undefined ? undefined : { shared: false, graceMs: rawDialogGraceMs, note: parts.note }
@@ -336,7 +360,8 @@ export class PlaywrightBrowser implements WebRuntime {
    * profile, then every process left in the group. Firefox is ended at once instead of asked to quit: as it quits it
    * writes its session, the addresses of the pages it was closing among it on Linux and Windows, into its profile
    * (R1, runtime-firefox.ts), and a test browser has nothing to save. Waits up to `closeGraceMs` for the group to go,
-   * however small the budget is. A second call waits for the first.
+   * however small the budget is, and on Windows what is left of both for the processes the browser started, before its
+   * folder is removed. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -346,6 +371,9 @@ export class PlaywrightBrowser implements WebRuntime {
   async #close(timeoutMs: number): Promise<void> {
     this.#closeRequested = true
     const budget = new Deadline(timeoutMs)
+    // What a close may take in all: its budget and the grace it waits beyond it for the group, which every caller allows.
+    // The wait for a Windows job ends a little before, so the folder's removal and the close's notes fit inside it too.
+    const whole = new Deadline(timeoutMs + closeGraceMs - folderRemovalMs)
     // Lane D9: Retest's own connection to a shared browser ends first, and the folder its socket lay in goes.
     if (this.#raw !== undefined) await settledWithin(this.#raw.share.close(), budget.remainingMs)
     const graceful = this.#engine !== 'firefox'
@@ -355,14 +383,34 @@ export class PlaywrightBrowser implements WebRuntime {
     endGroup(this.pid)
     const ended = await groupEnded(this.pid, closeGraceMs)
     // The browser's profile and artifacts folders go once nothing of it can write there (D118).
-    if (ended) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
+    if (ended && (await this.#jobEmptied(whole.remainingMs))) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')
     this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
     if (!ended) throw new BrowserError({ class: 'cleanup_failed', message: `The browser's process group ${this.pid} was still there ${closeGraceMs} ms after Retest ended it.` })
   }
 
+  // On Windows the browser's own process can end before the processes it started, its GPU, network and page processes,
+  // which hold files in its profile a while longer, so a removal of the folder then fails. They are in the launch's job,
+  // which is ended whole and read until it holds nothing, as the process group is on macOS and Linux. A job still holding
+  // something at the end of the wait leaves the folder to be removed as Retest exits; the close itself stands.
+  async #jobEmptied(waitMs: number): Promise<boolean> {
+    if (!this.#held.heldByJob) return true
+    const deadline = new Deadline(waitMs)
+    const report = await this.#held.signalReportAsync('SIGKILL', deadline)
+    for (const problem of [...report.problems, ...report.identityRefusals]) this.#note(problem)
+    while (await this.#held.remainsAsync(deadline)) {
+      if (deadline.expired) {
+        this.#note(`The processes the browser started were still there ${waitMs} ms after Retest ended them, so its folder ${this.#folder.path} is removed as Retest exits.`)
+        return false
+      }
+      await sleep(20)
+    }
+    return true
+  }
+
   async #openContext(options: BrowserContextOptions): Promise<{ readonly context: BrowserContext; readonly page: Page }> {
     const context = await this.#browser.newContext(options)
+    noteContextOptions(context, options)
     try {
       // On macOS a Chromium page sets monospace in Menlo, as a person's Chrome does (runtime-fonts.ts): the first page
       // before the test's first command, and every page it opens as that page appears.
@@ -410,8 +458,8 @@ export function runtimeRefusal(options: NewPageOptions, engine: WebEngine): Fail
 export { captureState, contextOptionsFor } from './runtime-context.ts'
 
 /**
- * The environment a browser starts with: this process's, every variable `hidden` names left out, as the old drivers
- * start Chrome and Firefox, and Playwright's own debug switches taken out.
+ * The environment a browser starts with: this process's, every variable `hidden` names left out, and Playwright's own
+ * debug switches taken out.
  *
  * @example browserEnvironment(['RETEST_PASSWORD'], { PATH: '/usr/bin', RETEST_PASSWORD: 'x' }) // { PATH: '/usr/bin' }
  */
@@ -450,11 +498,12 @@ async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline
 // release 1.65.1: `<process did exit: exitCode=9, signal=null>`.
 const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)>/
 
-// Lane D5: a browser that is not installed says how to install it, with the Playwright release the driver runs, since
-// each release starts the builds of its own. A program named by its path that ended before it answered as a browser is
-// named, as Retest's own launcher names it.
-function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }): string {
+// Lane D5: a browser that is not installed says how to install it, with retest install, which runs the installer of
+// the Playwright release the driver runs, since each release starts the builds of its own. A program named by its path
+// that ended before it answered as a browser is named.
+function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }, explained?: StartFailureExplanation): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
+  if (explained !== undefined) return `${named} did not start on the Playwright driver: ${explained.text}`
   const exited = launch.executablePath === undefined ? null : processExit.exec(error instanceof Error ? error.message : String(error))
   if (exited !== null) {
     const how = exited[1] === 'null' ? `on the signal ${exited[2] ?? 'it was sent'}` : `with code ${exited[1] ?? 'none'}`
@@ -467,21 +516,26 @@ function launchFailure(named: string, error: unknown, timeoutMs: number, launch:
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }
 
-/**
- * What to run to install a browser the Playwright driver starts: Playwright's own build of an engine, or a channel of
- * Chrome or Edge that Playwright's installer puts in place. Chrome's dev and canary and Edge's canary come only from
- * Google's and Microsoft's own downloads.
- *
- * @example installAdvice('Firefox', undefined) // 'Install it with npx playwright@1.65.1 install firefox.'
- */
-export function installAdvice(named: string, channel: string | undefined): string {
-  if (channel === undefined) return `Install it with npx playwright@${playwrightVersion} install ${named.toLowerCase()}.`
-  if (installableChannels.has(channel)) return `Install it with npx playwright@${playwrightVersion} install ${channel}.`
-  return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; Playwright's installer does not install ${channel}.`
+// Chrome's own words for why it stopped, which Playwright's launch error carries among the browser's output, and the
+// program it started, so the advice names the file an AppArmor profile must name (start-failure.ts).
+async function explainLaunch(error: unknown, executablePath: string | undefined): Promise<StartFailureExplanation | undefined> {
+  const text = error instanceof Error ? error.message : String(error)
+  const program = executablePath ?? launchedProgram(text)
+  return program === undefined ? undefined : explainStartFailure(text, await readStartAttempt(program))
 }
 
-// The channels Playwright 1.65.1's installer can install, read from its registry.
-const installableChannels: ReadonlySet<string> = new Set(['chrome', 'chrome-beta', 'msedge', 'msedge-beta', 'msedge-dev'])
+/**
+ * What to run to install a browser the Playwright driver starts: `retest install`, which runs Playwright's installer, for
+ * Playwright's own build of an engine and for the stable releases of Chrome and Edge. Their other channels come from
+ * Google's and Microsoft's own downloads.
+ *
+ * @example installAdvice('Firefox', undefined) // 'Install it with npx retest install firefox.'
+ */
+export function installAdvice(named: string, channel: string | undefined): string {
+  if (channel === undefined) return `Install it with npx retest install ${named.toLowerCase()}.`
+  if (channel === 'chrome' || channel === 'msedge') return `Install it with npx retest install ${channel}.`
+  return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; retest install installs the stable release of Chrome and Edge alone.`
+}
 
 // Retest's own lines in the browser's log, each marked [retest], beside the browser's own output (runtime-output.ts). A
 // line that cannot be written is dropped: the log is evidence, not the run.
@@ -908,7 +962,7 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
 // Whether the browser named a reason of its own for a navigation it had an answer to: a Chromium code other than its
 // word for an aborted load, as for a proxy that asks for credentials or an error answer with no body, or a Firefox error
 // code. Such a navigation was not given up: the browser opens its error page for it, which Chromium may tell only after
-// the navigation's failure, so its words are quoted, as Retest's own drivers quote them. Chromium's `net::ERR_ABORTED`
+// the navigation's failure, so its words are quoted. Chromium's `net::ERR_ABORTED`
 // and Firefox's `NS_BINDING_ABORTED` are their words for an answer with no content; a download is Playwright's
 // "Download is starting" on every engine (Playwright 1.65.1, measured by lane B9 on Linux).
 function namesItsReason(errorText: string): boolean {
@@ -1056,7 +1110,7 @@ function withoutFragment(url: URL | null): string | undefined {
 // The page's title as the browser has it, cut to the length Retest reads, or none when it is empty or the page did not
 // say it within `waitMs`.
 async function readTitle(page: Page, waitMs: number): Promise<string | undefined> {
-  const reading = page.title()
+  const reading = pageTitle(page)
   reading.catch(() => undefined)
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<undefined>((resolve) => {

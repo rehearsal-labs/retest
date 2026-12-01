@@ -1,4 +1,4 @@
-import type { ArchivePin } from '../../src/browser/builds.ts'
+import type { ArchivePin } from '../../src/cli/install/builds.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { archiveMatchesPin, archivesCacheKey, macosArchiveEngines, macosArchivePin, macosSetupPins } from '../../scripts/ci/macos-pins.ts'
-import { findPin } from '../../src/browser/builds.ts'
+import { findPin } from '../../src/cli/install/builds.ts'
 import { minimumRust } from '../../src/cli/install/media-pins.ts'
 
 test('setup installs the pinned Rust, and the archive key names every pinned archive build', () => {

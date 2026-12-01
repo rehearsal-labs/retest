@@ -1,8 +1,8 @@
-import type { CacheFolders, SourcePin } from '../../browser/builds.ts'
+import type { CacheFolders, SourcePin } from './builds.ts'
 import type { NativeTools } from '../../native/processes.ts'
 import type { InstallResult } from './install-archive.ts'
 import { join } from 'node:path'
-import { describePin, inspectBuild } from '../../browser/builds.ts'
+import { describePin, inspectBuild } from './builds.ts'
 import { ensureExecutorBuild } from '../../native/executors.ts'
 import { systemTools } from '../../native/processes.ts'
 

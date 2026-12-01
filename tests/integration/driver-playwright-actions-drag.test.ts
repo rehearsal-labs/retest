@@ -1,9 +1,8 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertOk, byTestId, click, failureOf, goto, observe, observeUntil, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // A drag whose time runs out between its press and its drop, on the Playwright driver, on the engine RETEST_TEST_ENGINE
 // names (review of phase B, finding 4). The card goes from the left to the far zone over a middle zone that also takes
@@ -12,10 +11,7 @@ import { drivenByPlaywright } from './engines.ts'
 // the drag ends outcome_unknown, and the page takes input again. The drag has a second and a half: with 700 ms a busy
 // macOS runner ran out of it before the HTML drag began, and Retest then rightly said the drag went by the mouse.
 
-const skip = drivenByPlaywright() ? false : 'this drag runs on the Playwright driver; run with RETEST_DRIVER=playwright'
-// With the switch off every case here skips, so no browser starts for them, and an engine with no build of Retest's own
-// fails nothing.
-const browser = skip === false ? sharedBrowser() : () => assert.fail('these cases run on the Playwright driver')
+const browser = sharedBrowser()
 
 const board = `<!doctype html><meta charset="utf-8"><body>
 <div style="display: flex; gap: 40px; padding: 20px">
@@ -57,7 +53,7 @@ async function textOf(page: OwnedPage, testId: string): Promise<string | null> {
   return (await observe(page, testId)).text
 }
 
-test('a drag whose time runs out over a zone that takes drops drops nothing there or anywhere, ends outcome_unknown, and the page takes input again', { skip }, async (t) => {
+test('a drag whose time runs out over a zone that takes drops drops nothing there or anywhere, ends outcome_unknown, and the page takes input again', async (t) => {
   const page = await boardPage(t)
   const result = await page.execute({ kind: 'dragTo', locator: byTestId('card'), target: byTestId('far') }, 1500) // the drag is meant to run out of time inside the busy dragover
   assert.deepEqual(failureOf(result), {
@@ -73,7 +69,7 @@ test('a drag whose time runs out over a zone that takes drops drops nothing ther
   assert.equal(await textOf(page, 'far-status'), 'empty', 'nor did the target')
 })
 
-test('a drag onto a target in another document is refused by name before anything is sent, since the guard cannot judge its drop (review of phase B, finding 9)', { skip }, async (t) => {
+test('a drag onto a target in another document is refused by name before anything is sent, since the guard cannot judge its drop (review of phase B, finding 9)', async (t) => {
   const zone = '<!doctype html><meta charset="utf-8"><div data-testid="zone" style="width: 140px; height: 80px; background: #eee">Zone</div><p data-testid="zone-status">empty</p><script>const zone = document.querySelector("[data-testid=zone]"); zone.addEventListener("dragover", (event) => event.preventDefault()); zone.addEventListener("drop", (event) => { event.preventDefault(); document.querySelector("[data-testid=zone-status]").textContent = "dropped" }); zone.addEventListener("mouseup", () => { document.querySelector("[data-testid=zone-status]").textContent = "released" })</script>'
   const site = await servePages(t, {
     '/': `<!doctype html><meta charset="utf-8"><body><div data-testid="card" draggable="true" style="width: 80px; height: 40px; background: #cde">Card</div><iframe title="Zone" src="/zone" style="width: 300px; height: 200px"></iframe><p data-testid="presses">0</p><script>addEventListener('pointerdown', () => { const presses = document.querySelector('[data-testid="presses"]'); presses.textContent = String(Number(presses.textContent) + 1) }, true)</script></body>`,

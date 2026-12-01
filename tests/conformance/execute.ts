@@ -20,9 +20,7 @@ import { WORKFLOW_PASSWORD, WORKFLOW_SESSION_COOKIE } from '../../fixtures/task-
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { conformanceDifferences } from '../integration/engine-differences.ts'
-import type { DeclaringDriver } from '../integration/engine-expectations.ts'
 import { conformanceExpectation, conformanceMessageProblems, conformanceProblems, declarationProblems, readProofs } from '../integration/engine-expectations.ts'
-import { drivenByPlaywright } from '../integration/engines.ts'
 import { assertLooksStayWithTheirSession } from '../integration/participants-harness.ts'
 import {
   answersAt,
@@ -58,10 +56,6 @@ const interruptionWaitMs = 30_000
 
 /** How long one group's run may take before its process group is ended and the run is reported as stuck. */
 const runLimitMs = 5 * 60_000
-
-// The driver whose declarations hold in this run: the Playwright driver's with RETEST_DRIVER=playwright, Retest's own
-// drivers' otherwise. A difference declared for one driver is measured again on the other, never carried over.
-const declaringDriver: DeclaringDriver | undefined = drivenByPlaywright() ? 'playwright' : undefined
 
 /** The secrets each group's config declares, by the variable it reads. */
 const groupSecrets: Partial<Record<GroupName, Readonly<Record<string, string>>>> = {
@@ -526,7 +520,7 @@ function withPremises(report: CaseReport, reports: readonly CaseReport[], runs: 
     const premiseCase = conformanceCases.find((each) => each.id === id)
     if (premise === undefined || premiseCase === undefined || premiseCase.kind !== 'test') return [`Its premise ${id} is not a test case.`]
     if (premise.differences.length > 0) return [`Its premise ${id} did not end as declared (${premise.given}), so this case shows nothing.`]
-    if (run === undefined || !('ended' in run) || conformanceExpectation(conformanceDifferences, engine, premiseCase, declaringDriver).outcome.status === 'not_run') return []
+    if (run === undefined || !('ended' in run) || conformanceExpectation(conformanceDifferences, engine, premiseCase).outcome.status === 'not_run') return []
     const started = eventsOf(run.ended.events, 'test.started')
     const premiseAt = started.findIndex((event) => event.name === premiseCase.test && event.file === premiseCase.file)
     const ownAt = started.findIndex((event) => event.name === testCase.test && event.file === testCase.file)
@@ -538,7 +532,7 @@ function withPremises(report: CaseReport, reports: readonly CaseReport[], runs: 
 
 function testCaseReport(testCase: TestCase, run: GroupRun, engine: Engine): CaseReport {
   // On an engine that declares a difference for the case, its declared outcome and facts take the place of the case's.
-  const expected = conformanceExpectation(conformanceDifferences, engine, testCase, declaringDriver)
+  const expected = conformanceExpectation(conformanceDifferences, engine, testCase)
   const declared = expected.declaration === undefined ? {} : { declared: true as const }
   const { result, events } = run.ended
   if (result === undefined) return { id: testCase.id, given: 'no result', differences: ['The run wrote no result.json.'], ...declared }

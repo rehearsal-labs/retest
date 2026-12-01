@@ -1,6 +1,6 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
-import type { NewPageOptions, OwnedPage, WebRuntimeIdentity } from '../../src/browser/contract.ts'
-import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
+import type { NewPageOptions, OwnedPage, WebRuntimeIdentity } from '../../src/driver/contract.ts'
+import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/driver/electron.ts'
 import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { RunResult, TestResult } from '../../src/protocol/result.ts'
@@ -14,6 +14,7 @@ import { dirname, join, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
+import { playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { maxTimeout } from '../../src/protocol/timeouts.ts'
 import { testCard } from '../../src/reporters/failure-card.ts'
 import { renderCard } from '../../src/reporters/human-card.ts'
@@ -29,12 +30,11 @@ import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { FakeBrowser, fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { capture, plain } from './reporters-fixtures.ts'
-import { retestElectronCapabilities } from '../../src/browser/capabilities.ts'
 
 // A folder whose mode refuses Retest reading it is a Unix permission; Windows gives folders no such mode.
 const unreadableFolder = unixOnly('Windows gives a folder no mode that refuses reading it')
@@ -739,7 +739,7 @@ type AppBehaviour = { quits?: boolean; closeMs?: number; pageFails?: (launch: nu
 
 /** A fake Electron app: its first window is the page, closing the page quits it, and it is gone once it quits. */
 class FakeElectron implements ElectronRuntime {
-  readonly capabilities: DriverDeclaration = retestElectronCapabilities
+  readonly capabilities: DriverDeclaration = playwrightElectronCapabilities
   readonly product = 'Electron'
   readonly version = '44.5.1'
   readonly userAgent = 'Mozilla/5.0 FakeElectron/44.5.1'
@@ -833,7 +833,7 @@ async function runWith(root: string, files: readonly string[], options: RunWith 
   }
   const launchElectron = electron === undefined ? {} : { launchElectron: electron.launch }
   try {
-    const result = await new RunSession({ options: runOptions, reporters: reporters ?? [], launch, findExecutable: fakeExecutable, store, ...launchElectron }).run()
+    const result = await new RunSession({ options: runOptions, reporters: reporters ?? [], launch, store, ...launchElectron }).run()
     return { result, events: readEvents(folder).events, browsers }
   } finally {
     store.close()

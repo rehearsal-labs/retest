@@ -1,13 +1,14 @@
 import type { TestContext } from 'node:test'
-import type { BrowserCommand, OwnedPage } from '../../src/browser/contract.ts'
+import type { BrowserCommand, OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { guardRecordOf } from '../../src/driver/playwright/guard.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // The pointer options of phase D on the Playwright driver (lane D3: C-017, C-024, C-025), on the engine
 // RETEST_TEST_ENGINE names: a double click and a click of several presses, the right and the middle button, keys held
@@ -16,7 +17,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // second press another element took is not done. The page notes, in the capture phase, each mouse and key event its
 // window hears, with the button, the press count, the keys held and the point, so a case shows what reached the page.
 
-const skip = drivenByPlaywright() ? false : 'the pointer options are the Playwright driver one; run with RETEST_DRIVER=playwright'
 const browser = sharedBrowser()
 const target = byTestId('target')
 // The driver as its one error names it, as "The Playwright driver on Firefox".
@@ -71,7 +71,7 @@ async function clicksOf(page: OwnedPage): Promise<readonly string[]> {
   return (await heardOf(page)).filter((note) => /^(click|dblclick)@/.test(note)).map((note) => note.split(':').slice(0, 3).join(':'))
 }
 
-test('a dblclick() is two presses the page hears as a double click, and so is a click of two presses', { skip }, async (t) => {
+test('a dblclick() is two presses the page hears as a double click, and so is a click of two presses', async (t) => {
   const page = await pageWith(t, button)
   assertOk(await run(page, { kind: 'click', locator: target, method: 'dblclick', clickCount: 2 }))
   assert.deepEqual(await clicksOf(page), ['click@target:b0:d1', 'click@target:b0:d2', 'dblclick@target:b0:d2'])
@@ -80,7 +80,7 @@ test('a dblclick() is two presses the page hears as a double click, and so is a 
   assert.deepEqual(await clicksOf(again), ['click@target:b0:d1', 'click@target:b0:d2', 'dblclick@target:b0:d2'])
 })
 
-test('a click of three presses is heard as three clicks of rising count', { skip }, async (t) => {
+test('a click of three presses is heard as three clicks of rising count', async (t) => {
   const page = await pageWith(t, button)
   assertOk(await run(page, { kind: 'click', locator: target, clickCount: 3 }))
   const clicks = await clicksOf(page)
@@ -88,7 +88,7 @@ test('a click of three presses is heard as three clicks of rising count', { skip
   assert.deepEqual(clicks.filter((note) => note.startsWith('click@')), ['click@target:b0:d1', 'click@target:b0:d2', 'click@target:b0:d3'])
 })
 
-test('the right button opens the context menu and the middle button clicks aside, and neither is a click', { skip }, async (t) => {
+test('the right button opens the context menu and the middle button clicks aside, and neither is a click', async (t) => {
   const right = await pageWith(t, button)
   assertOk(await run(right, { kind: 'click', locator: target, button: 'right' }))
   const heardRight = await heardOf(right)
@@ -105,7 +105,7 @@ test('the right button opens the context menu and the middle button clicks aside
   assert.equal(heardMiddle.filter((note) => note.startsWith('click@')).length, 0, heardMiddle.join(' '))
 })
 
-test('keys held through a click reach the page as keys, and the click says they were held', { skip }, async (t) => {
+test('keys held through a click reach the page as keys, and the click says they were held', async (t) => {
   const page = await pageWith(t, button)
   const result = await run(page, { kind: 'click', locator: target, modifiers: ['Shift', 'Alt'] })
   assertOk(result)
@@ -124,7 +124,7 @@ test('keys held through a click reach the page as keys, and the click says they 
   assert.match(clicked ?? '', process.platform === 'darwin' ? /:meta:/ : /:ctrl:/)
 })
 
-test('a click at a point presses that point of the element, and a point of an element inside it lands there', { skip }, async (t) => {
+test('a click at a point presses that point of the element, and a point of an element inside it lands there', async (t) => {
   const page = await pageWith(t, button)
   assertOk(await run(page, { kind: 'click', locator: target, position: { x: 150, y: 12 } }))
   const at = (await heardOf(page)).find((note) => note.startsWith('click@target'))
@@ -136,20 +136,21 @@ test('a click at a point presses that point of the element, and a point of an el
   assert.deepEqual(await clicksOf(inside), ['click@inner:b0:d1'])
 })
 
-test('a click at a point another element covers is never pressed, and fails by name; a point beside the cover is pressed', { skip }, async (t) => {
+test('a click at a point another element covers is never pressed, and fails by name; a point beside the cover is pressed', async (t) => {
   const page = await pageWith(t, `${button}<div data-testid="cover"></div>`)
   const failure = failureOf(await run(page, { kind: 'click', locator: target, position: { x: 10, y: 10 } }, 1500))
   t.diagnostic(`${engineUnderTest().label}: ${failure.class}: ${failure.message}`)
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
-  assert.equal(failure.message, `Refused: R7 real-input\nCould not click getByTestId('target') within 1500 ms: another element, <div data-testid="cover">, covers its point { x: 10, y: 10 }.\nClose what covers it first, or check that it belongs there.`)
-  assert.equal(failure.details?.['rule'], 'R7')
+  // A cover Playwright's own wait found is that wait failing, with no rule (D151, review 3 finding 7).
+  assert.equal(failure.message, `Could not click getByTestId('target') within 1500 ms: another element, <div data-testid="cover">, covers its point { x: 10, y: 10 }.`)
+  assert.equal(failure.details?.['rule'], undefined)
   assert.deepEqual([failure.details?.['atX'], failure.details?.['atY']], [10, 10])
   assert.deepEqual(await clicksOf(page), [])
   assertOk(await run(page, { kind: 'click', locator: target, position: { x: 150, y: 10 } }))
   assert.deepEqual(await clicksOf(page), ['click@target:b0:d1'])
 })
 
-test('a delay holds each press before its release', { skip }, async (t) => {
+test('a delay holds each press before its release', async (t) => {
   const page = await pageWith(t, button)
   assertOk(await run(page, { kind: 'click', locator: target, delay: 300 }))
   const release = (await heardOf(page)).find((note) => note.startsWith('mouseup@target'))
@@ -158,7 +159,7 @@ test('a delay holds each press before its release', { skip }, async (t) => {
   assert.ok(held >= 250, release)
 })
 
-test('a double click whose second press another element takes is not done, and the page never hears it as one', { skip }, async (t) => {
+test('a double click whose second press another element takes is not done, and the page never hears it as one', async (t) => {
   // The first click shows a cover over the button, so the second press lands on the cover.
   const page = await pageWith(t, `${button}<div data-testid="cover" style="display: none; width: 200px"></div><script>
     document.querySelector('[data-testid="target"]').addEventListener('click', () => { document.querySelector('[data-testid="cover"]').style.display = 'block' }, { once: true })
@@ -172,7 +173,7 @@ test('a double click whose second press another element takes is not done, and t
   assert.deepEqual(clicks.filter((note) => note.startsWith('click@target')), ['click@target:b0:d1'])
 })
 
-test('a hover at a point moves the mouse there, holding keys, and a check at a point ticks the box', { skip }, async (t) => {
+test('a hover at a point moves the mouse there, holding keys, and a check at a point ticks the box', async (t) => {
   const page = await pageWith(t, `${button}<input type="checkbox" data-testid="box" style="position: absolute; left: 40px; top: 200px; width: 30px; height: 30px; margin: 0">`)
   assertOk(await run(page, { kind: 'hover', locator: target, position: { x: 20, y: 20 }, modifiers: ['Shift'] }))
   const moved = await heardOf(page)
@@ -182,7 +183,7 @@ test('a hover at a point moves the mouse there, holding keys, and a check at a p
   assert.equal((await observe(page, 'box')).checked, true)
 })
 
-test('a check at a point of a hidden box, which Retest clicks through its label, is refused by name, and nothing is sent', { skip }, async (t) => {
+test('a check at a point of a hidden box, which Retest clicks through its label, is refused by name, and nothing is sent', async (t) => {
   const page = await pageWith(t, `<label data-testid="label"><input type="checkbox" data-testid="box" style="display: none"> Remember me</label>`)
   const failure = failureOf(await run(page, { kind: 'check', locator: byTestId('box'), position: { x: 1, y: 1 } }))
   assert.equal(failure.class, 'unsupported')
@@ -192,7 +193,7 @@ test('a check at a point of a hidden box, which Retest clicks through its label,
   assert.deepEqual(await heardOf(page), [])
 })
 
-test('a tap at a point presses that point on a touch screen, as the tap the runner sends for a click there', { skip }, async (t) => {
+test('a tap at a point presses that point on a touch screen, as the tap the runner sends for a click there', async (t) => {
   // On a touch screen the runner sends a click as a tap, with the click's point and keys, and refuses a click a tap
   // cannot be (src/runner/touch-pointer.ts, tests/unit/pointer-options.test.ts).
   const touchScreen = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true, isMobile: false }
@@ -204,7 +205,7 @@ test('a tap at a point presses that point on a touch screen, as the tap the runn
   assert.ok(point !== null && Math.abs(Number(point[1]) - 150) <= 1 && Math.abs(Number(point[2]) - 10) <= 1, at)
 })
 
-test('a click cut while Playwright holds its keys says it may have gone and names the keys that may still be down', { skip }, async (t) => {
+test('a click cut while Playwright holds its keys says it may have gone and names the keys that may still be down', async (t) => {
   // The page holds its first keydown four seconds, so the call is cut while Playwright presses Shift, or just after.
   const page = await pageWith(t, `${button}<script>addEventListener('keydown', () => { const end = performance.now() + 4000; while (performance.now() < end) {} }, { capture: true, once: true })</script>`)
   const failure = failureOf(await run(page, { kind: 'click', locator: target, modifiers: ['Shift'] }, 1500))
@@ -213,4 +214,35 @@ test('a click cut while Playwright holds its keys says it may have gone and name
   assert.equal(failure.details?.['inputSent'], true, JSON.stringify(failure))
   assert.match(failure.message, / Shift may still be held down on the page's keyboard\.$/)
   assert.equal(failure.details?.['mayBeHeld'], 'Shift')
+})
+
+// Review 3, finding 6: Playwright presses a click's modifiers where the keyboard focus is. With the focus in a frame and
+// the element in the page, the frame hears the modifier go down and up, as a person's Shift reaches what has the focus,
+// where its guard used to stop it as typing nothing armed.
+test('a Shift-click on the page reaches the frame that holds the keyboard focus with its Shift', async (t) => {
+  const site = await servePages(t, {
+    '/': `<!doctype html><meta charset="utf-8"><button data-testid="target">Target</button><p data-testid="clicked"></p>
+<iframe data-testid="frame" src="/frame" style="width:300px;height:80px"></iframe><script>
+  // A toolbar button keeps the focus where it was: its press moves no focus.
+  document.querySelector('[data-testid="target"]').addEventListener('mousedown', (event) => event.preventDefault())
+  document.querySelector('[data-testid="target"]').addEventListener('click', (event) => {
+    document.querySelector('[data-testid="clicked"]').textContent = 'click' + (event.shiftKey ? ':shift' : '')
+  })
+</script>`,
+    '/frame': `<!doctype html><meta charset="utf-8"><input data-testid="search" aria-label="Search"><p data-testid="keys"></p><script>
+  const keysHeard = []
+  for (const type of ['keydown', 'keyup']) addEventListener(type, (event) => {
+    keysHeard.push(type + ':' + event.key)
+    document.querySelector('[data-testid="keys"]').textContent = keysHeard.join(' ')
+  }, true)
+</script>`,
+  })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const search: LocatorRecipe = { by: 'testId', value: 'search', frame: [{ by: 'testId', value: 'frame' }] }
+  assertOk(await page.execute({ kind: 'click', locator: search }, defaultTimeouts.action))
+  assertOk(await page.execute({ kind: 'click', locator: target, modifiers: ['Shift'] }, defaultTimeouts.action))
+  assert.equal((await observe(page, 'clicked')).text, 'click:shift')
+  const keys: LocatorRecipe = { by: 'testId', value: 'keys', frame: [{ by: 'testId', value: 'frame' }] }
+  assert.equal((await observe(page, keys)).text, 'keydown:Shift keyup:Shift', 'the frame with the focus heard the Shift go down and up')
 })

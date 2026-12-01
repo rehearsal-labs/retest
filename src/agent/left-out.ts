@@ -21,7 +21,6 @@ const fromTheConfig: Record<string, LeftOut> = Object.fromEntries(
 export const leftOutLaunchKeys: Readonly<Record<string, LeftOut>> = {
   ...fromTheConfig,
   chromiumSandbox: { what: 'chromiumSandbox', why: leftOutTargetKeys['args']?.why, raw: false },
-  channel: { what: 'channel', instead: 'A target starts the browser at its executablePath.', raw: false },
   devtools: { what: 'devtools', raw: false },
   downloadsPath: { what: 'downloadsPath', raw: false },
   env: { what: 'env', raw: false },
@@ -35,7 +34,7 @@ export const leftOutLaunchKeys: Readonly<Record<string, LeftOut>> = {
 }
 
 /** A target's own keys, which an agent host takes on each target and not beside them. */
-export const targetOnlyKeys: ReadonlySet<string> = new Set(['engine', 'executablePath', 'headless'])
+export const targetOnlyKeys: ReadonlySet<string> = new Set(['engine', 'executablePath', 'channel', 'headless'])
 
 const emulation: LeftOut = { what: 'emulation for an agent session', instead: 'A session opens on the viewport its request names.', raw: false }
 const downloads: LeftOut = { what: 'a download folder for an agent session', instead: 'A test catches a download with page.download().', raw: false }

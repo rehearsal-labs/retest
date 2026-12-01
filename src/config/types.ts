@@ -76,10 +76,9 @@ export type HttpCredentialsSettings = {
 }
 
 /**
- * A browser context's settings beside its screen and proxy, by Playwright's names, on the Playwright driver
- * (RETEST_DRIVER=playwright): the language, time zone and place the page reads, the permissions it holds, the media
- * features it sees, the screen `window.screen` reads, whether it is offline, whether service workers register, and the
- * HTTP credentials a site asks for. Retest's own drivers refuse each by name.
+ * A browser context's settings beside its screen and proxy, by Playwright's names: the language, time zone and place
+ * the page reads, the permissions it holds, the media features it sees, the screen `window.screen` reads, whether it is
+ * offline, whether service workers register, and the HTTP credentials a site asks for.
  */
 export type ContextSettingsConfig = {
   readonly locale?: string | undefined
@@ -96,8 +95,8 @@ export type ContextSettingsConfig = {
 }
 
 /**
- * A device by name: one of Retest's own four, or, on the Playwright driver, any of Playwright's devices, such as
- * 'Pixel 7'. On the Playwright driver every name takes Playwright's sizes, Retest's own four among them.
+ * A device by name: any of Playwright's devices, such as 'Pixel 7', with Playwright's sizes. `DeviceName` keeps the
+ * four names Retest 0.5 had, each of which Playwright's table holds.
  */
 export type EmulatedDevice = DeviceName | PlaywrightDeviceName
 
@@ -115,13 +114,11 @@ export type TargetSettings = ContextSettingsConfig & {
 }
 
 /**
- * Without `executablePath`, a headless run of the target starts Chrome's headless shell, the headless program Google
- * builds from the same Chromium release, from RETEST_HEADLESS_SHELL or Retest's cache; a shown run starts Chrome for
- * Testing, from RETEST_CHROMIUM or Retest's cache. `headlessShell: false` runs Chrome for Testing headless too.
- * `executablePath`, relative to the config's folder, runs what it names; with `headlessShell: true` it must name the
- * shell. The shell cannot show a window, so `headlessShell: true` takes no `headless: false`.
+ * Without `executablePath`, the target runs Playwright's own build of Chromium, which `retest install chromium`
+ * installs; Playwright picks its headless build for a headless run. `executablePath`, relative to the config's folder,
+ * runs what it names.
  */
-export type ChromiumOptions = TargetSettings & { readonly executablePath?: string | undefined; readonly headlessShell?: boolean | undefined }
+export type ChromiumOptions = TargetSettings & { readonly executablePath?: string | undefined }
 /** `channel` defaults to stable. */
 export type BrandedOptions = TargetSettings & { readonly channel?: Channel | undefined }
 /** `executablePath` is relative to the config's folder. */
@@ -131,16 +128,13 @@ export type ChromiumTarget = ChromiumOptions & { readonly browser: 'chromium' }
 export type ChromeTarget = BrandedOptions & { readonly browser: 'chrome' }
 export type EdgeTarget = BrandedOptions & { readonly browser: 'edge' }
 /**
- * Firefox, driven over WebDriver BiDi on macOS on Apple silicon. Without `executablePath` a run uses the pinned build in
- * Retest's cache, when one is there, or Firefox where macOS installs it. A Firefox target takes a viewport; a proxy, or
- * a device or emulation beyond a viewport at a pixel ratio of 1, fails the test's setup by name.
+ * Firefox: Playwright's own build, which `retest install firefox` installs, or the build at `executablePath`. Playwright
+ * lays no page out as a phone does on Firefox, so a screen with `isMobile` fails the test's setup by name.
  */
 export type FirefoxTarget = EngineOptions & { readonly browser: 'firefox' }
 /**
- * Playwright's WebKit build, driven over its inspector pipe on macOS. `executablePath` names the unpacked build's folder
- * or the executable inside it, and falls back to the RETEST_WEBKIT_BUILD environment variable; Retest looks nowhere
- * else. A WebKit target takes a viewport, or a screen with a pixel ratio and a user agent; a mobile layout, a touch screen
- * or a proxy fails the test's setup by name.
+ * WebKit: Playwright's own build, which `retest install webkit` installs, or the build at `executablePath`, on macOS,
+ * Linux and Windows. A proxy fails the test's setup by name on macOS, where WebKit puts it in place too late.
  */
 export type WebKitTarget = EngineOptions & { readonly browser: 'webkit' }
 export type WebTargetConfig = ChromiumTarget | ChromeTarget | EdgeTarget | FirefoxTarget | WebKitTarget

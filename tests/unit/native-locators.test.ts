@@ -1,4 +1,4 @@
-import type { NativeKind } from '../../src/browser/contract.ts'
+import type { NativeKind } from '../../src/driver/contract.ts'
 import type { NativeTree } from '../../src/native/locators.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'

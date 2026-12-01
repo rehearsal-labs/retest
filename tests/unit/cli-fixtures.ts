@@ -1,4 +1,4 @@
-import type { OwnedBrowser } from '../../src/browser/contract.ts'
+import type { OwnedBrowser } from '../../src/driver/contract.ts'
 import type { CliDependencies } from '../../src/cli/command.ts'
 import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
@@ -9,10 +9,10 @@ import type { Reporter } from '../../src/reporters/reporter.ts'
 import type { CollectOptions, CollectResult, RunOptions } from '../../src/runner/contract.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { createCli, type Cli } from '../../src/cli/cli.ts'
 import { validateConfig } from '../../src/config/validate.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
+import { fakeCapabilities } from '../support/fake-browser.ts'
 import { capture, resultOf, type Captured } from './reporters-fixtures.ts'
 
 export type FakeCli = {
@@ -35,7 +35,6 @@ export type FakeOptions = {
   /** The config every load returns. */
   config?: LoadedConfig
   loadConfig?: CliDependencies['loadConfig']
-  resolveExecutable?: CliDependencies['resolveExecutable']
   launchBrowser?: CliDependencies['launchBrowser']
   probeReady?: CliDependencies['probeReady']
   startAppServer?: CliDependencies['startAppServer']
@@ -70,7 +69,6 @@ export function fakeCli(options: FakeOptions): FakeCli {
       if (config === undefined) throw new Error('This test does not expect a config.')
       return { ok: true, config }
     },
-    resolveExecutable: options.resolveExecutable ?? unexpected('an executable lookup'),
     launchBrowser: options.launchBrowser ?? unexpected('a browser launch'),
     probeReady: options.probeReady ?? unexpected('a probe'),
     startAppServer: options.startAppServer ?? unexpected('an app server'),
@@ -113,10 +111,14 @@ export function answering(answers: readonly string[]): Prompt & { questions: str
   }
 }
 
-/** A browser that launches and closes, reporting the product and version given. */
-export function fakeBrowser(executablePath: string, product = 'Chrome', version = '154.0.7195.41'): OwnedBrowser & { closed: number } {
+/**
+ * A browser that launches and closes, reporting the product and version given, and the program it was given, or a
+ * stand-in for the build Playwright would start when it was given none.
+ */
+export function fakeBrowser(program: string | undefined, product = 'Chrome', version = '154.0.7195.41'): OwnedBrowser & { closed: number } {
+  const executablePath = program ?? '/fake/playwright-build'
   const browser = {
-    capabilities: retestChromiumCapabilities,
+    capabilities: fakeCapabilities({}),
     product,
     version,
     userAgent: `Mozilla/5.0 ${product}/${version}`,

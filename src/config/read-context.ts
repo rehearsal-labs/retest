@@ -3,7 +3,6 @@ import type { LoadedApp, LoadedContextSettings, LoadedHttpCredentials, LoadedSec
 import type { Problems } from './problems.ts'
 import type { ColorScheme, ForcedColorsMode, ReducedMotion, ServiceWorkerMode } from '../protocol/context-settings.ts'
 import { isPlainObject } from '../protocol/schema.ts'
-import { webDriverChoice } from '../driver/choice.ts'
 import { leftOutSentence, leftOutTargetKeys } from '../protocol/left-out.ts'
 
 // A target's browser context settings beside its screen and proxy, by Playwright's names: read from the config, checked,
@@ -36,6 +35,7 @@ const refusedKeys: Readonly<Record<string, string>> = {
   ignoreHTTPSErrors: 'is refused: Retest never ignores certificate errors (R1), since an app with a broken certificate would pass and a secret could reach a server nobody checked. Fix the certificate, or trust its authority on this machine',
   extraHTTPHeaders: 'is refused for now: Playwright sends extra headers to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Leave out extraHTTPHeaders',
   clientCertificates: 'is refused for now: Playwright answers with a client certificate through a proxy of its own that makes the browser accept every site\'s certificate, and Retest never ignores certificate errors (R1). Leave out clientCertificates',
+  headlessShell: 'is no longer needed: Playwright picks the headless build of Chromium itself. Leave out headlessShell',
 }
 
 /**
@@ -105,17 +105,6 @@ export function checkContextSecrets(apps: ReadonlyMap<string, LoadedApp>, entrie
       }
     }
   }
-}
-
-/**
- * Whether a device the config names may be one of Playwright's: only on the Playwright driver, which reads Playwright's
- * table when the page opens. Retest's own drivers know their four devices alone.
- *
- * @example playwrightDevicesAccepted({ RETEST_DRIVER: 'playwright' }) // true
- */
-export function playwrightDevicesAccepted(environment: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  const choice = webDriverChoice(environment)
-  return choice.ok && choice.driver === 'playwright'
 }
 
 function checkLocale(locale: string, path: Path, problems: Problems): void {

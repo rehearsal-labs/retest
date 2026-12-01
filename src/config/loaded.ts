@@ -17,8 +17,8 @@ import type { Channel, InboxContext, SecretContext } from './types.ts'
 export type LoadedStart = { readonly command: string; readonly ready: string; readonly cwd: string; readonly timeoutMs?: number }
 
 /**
- * A named device, or a screen of the config's own with `isMobile` filled in. A name is one of Retest's own devices, or,
- * on the Playwright driver, one of Playwright's, which the driver reads from Playwright's table.
+ * A named device, or a screen of the config's own with `isMobile` filled in. A name is one of Playwright's devices,
+ * which the driver reads from Playwright's table.
  */
 export type LoadedEmulation = DeviceName | (string & {}) | Emulation
 
@@ -46,12 +46,9 @@ type LoadedWebSettings = {
   readonly context?: LoadedContextSettings
 }
 
-/**
- * A target the Chromium driver runs. `executablePath` is absolute. `headlessShell` is there only when the config says it;
- * `runsHeadlessShell` in src/runner/target-executable.ts reads what a run then starts.
- */
+/** A Chromium, Chrome or Edge target. `executablePath` is absolute. */
 export type LoadedChromiumTarget = LoadedWebSettings &
-  ({ readonly browser: 'chromium'; readonly executablePath?: string; readonly headlessShell?: boolean } | { readonly browser: 'chrome' | 'edge'; readonly channel: Channel })
+  ({ readonly browser: 'chromium'; readonly executablePath?: string } | { readonly browser: 'chrome' | 'edge'; readonly channel: Channel })
 
 /** A Firefox or WebKit target, which no driver runs yet. `executablePath` is absolute. */
 export type LoadedEngineTarget = LoadedWebSettings &

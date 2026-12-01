@@ -14,7 +14,7 @@ import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { tempFolder } from './temp-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from './fake-browser.ts'
 
 export const rootDir: string = fileURLToPath(new URL('../../', import.meta.url))
@@ -67,7 +67,7 @@ export async function runSupportFiles(names: readonly string[], options: Harness
   const folder = newRunFolder()
   const { launch, browsers } = fakeLauncher(options.fake)
   const output: ChildOutput[] = []
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: names.map(supportFile),
       rootDir,

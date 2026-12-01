@@ -1,4 +1,4 @@
-import type { BrowserCommand, DispatchedCommand, ElementIdentity, InputDispatch, OwnedPage, WebSession } from '../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, ElementIdentity, InputDispatch, OwnedPage, WebSession } from '../driver/contract.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -48,8 +48,7 @@ const longestPauseMs = 200
 /**
  * Looks before the action until every element it names matches exactly one element and R7 allows the input, within the
  * action's time, on a page whose driver leaves the look to the runner (`runnerLooks`). Any other page, and any action
- * that names no element, passes at once: Retest's own drivers and the phone and Mac drivers look for themselves this
- * round. A look the page fails, as one whose time ran out while a document was on its way, fails the action with the
+ * that names no element, passes at once: the phone and Mac drivers look for themselves this round. A look the page fails, as one whose time ran out while a document was on its way, fails the action with the
  * look's own failure, and nothing is sent.
  *
  * @example const looked = await lookBeforeAction({ page, command: { kind: 'click', locator }, deadline, signal, touch: false })
@@ -70,8 +69,13 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
       // target is not pinned, and is looked at as before.
       const keyed = index === 0 ? await page.lookToAct?.(recipe, deadline.commandTimeoutMs, signal) : undefined
       const answer = keyed?.result ?? (await page.execute({ kind: 'observe', locator: recipe }, deadline.commandTimeoutMs, signal))
-      // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did.
-      if (!answer.ok && waiting !== undefined && (finalLook || deadline.reached) && answer.failure.class === 'timeout') return { ok: false, failure: waiting }
+      // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did. A
+      // look is handed what is left of the time, so its own time running out is the end of the action's, though on a
+      // machine with coarse timers, as Windows, it can answer a moment before the action's time is up: the rest is waited.
+      if (!answer.ok && waiting !== undefined && answer.failure.class === 'timeout') {
+        while (!deadline.reached && !signal.aborted) await pause(deadline.waitToEndMs, deadline, signal)
+        return { ok: false, failure: waiting }
+      }
       if (!answer.ok) return { ok: false, failure: stillOpening(answer.failure, { command, phrase, touch, waitedMs: deadline.budgetMs }) ?? asActionFailure(answer.failure, recipe, phrase) }
       if (answer.kind !== 'observe') return { ok: false, failure: { class: 'outcome_unknown', message: `Retest looked for ${describeLocator(recipe)} before it went to ${phrase.described}, and the driver answered with ${answer.kind}.` } }
       observations.push(answer.observation)
@@ -142,7 +146,7 @@ async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutM
 /**
  * The action as the runner tells the page to send it (R7, lane C2): on a page whose driver leaves the look to the
  * runner, a click on an app whose target emulates a touch screen is a tap, and a check or an uncheck taps. Any other
- * page or action goes as it is; Retest's own drivers decide a tap themselves until they are deleted.
+ * page or action goes as it is.
  *
  * @example toldInput(page, { kind: 'click', locator }, true) // { kind: 'tap', locator }
  */
@@ -222,8 +226,8 @@ export function inWholeTime(result: CommandResult, handedMs: number, wholeMs: nu
 /**
  * Waits, within `deadline`, while the page says its main frame is on its way to another document: from the moment the
  * page asks for it until it commits or the browser gives it up (C-054, D97). The runner holds every look so, a check's,
- * an action's and a host check's, on every page that tells it; a page that does not, as Retest's own Firefox and WebKit
- * drivers, is looked at as before. A look sent once the time is up while the page is still opening fails in the page's
+ * an action's and a host check's, on every page that tells it; a page that does not, as a native app's, is looked at as
+ * before. A look sent once the time is up while the page is still opening fails in the page's
  * own words, which name the address it was opening. True when it waited at all.
  *
  * @example await awaitDocument(page, deadline, signal)
@@ -407,7 +411,7 @@ export function stillOpening(failure: Failure, action: { readonly command: PageC
   }
 }
 
-// The verb an action held for a document is refused with, as Retest's own drivers name it.
+// The verb an action held for a document is refused with.
 function openingVerb(command: PageCommand, touch: boolean): string {
   if (command.kind === 'click') return touch ? 'tap' : 'click'
   if (command.kind === 'dragTo') return 'drag'

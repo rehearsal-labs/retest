@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { lastRunFile, lastRunSchema } from '../../src/protocol/last-run.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { lastRunPath } from '../../src/runner/last-run.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { tempProject } from '../support/project.ts'
 import { eventsOfType, newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
@@ -24,7 +24,7 @@ test('fails', async ({ page }) => {
 async function runIn(root: string, lastRun?: RunOptions['lastRunFile']) {
   const { launch } = fakeLauncher()
   const outputDir = newRunFolder()
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: ['tests/a.retest.ts'],
       rootDir: root,

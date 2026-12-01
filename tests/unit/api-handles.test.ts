@@ -328,14 +328,14 @@ describe('locators', () => {
     assert.deepEqual(sent.map(({ command }) => command.kind), ['reload', 'goBack', 'goForward'])
   })
 
-  test('url and title read the page once each, and title waits for a document on its way', async () => {
+  test('url reads the address the runner told, and title reads the page, waiting for a document on its way', async () => {
     let looks = 0
     const reading: Responder = (command) => {
       if (command.kind !== 'observePage') return undefined
       looks += 1
-      return { ok: true, kind: 'observePage', observation: { url: 'http://127.0.0.1:4173/tasks', title: looks < 3 ? null : 'Tasks' } }
+      return { ok: true, kind: 'observePage', observation: { url: 'http://127.0.0.1:4173/tasks', title: looks < 2 ? null : 'Tasks' } }
     }
-    const { runPage } = inProcessRun(file, reading)
+    const { runPage } = inProcessRun(file, reading, { addresses: { page: 'http://127.0.0.1:4173/tasks' } })
     let read: [string, string] = ['', '']
     const verdict = await runPage(async ({ page: handle }) => {
       read = [await handle.url(), await handle.title()]
@@ -343,7 +343,7 @@ describe('locators', () => {
     })
     assert.equal(verdict.status, 'passed')
     assert.deepEqual(read, ['http://127.0.0.1:4173/tasks', 'Tasks'])
-    assert.equal(looks, 3, 'url looked once, and title looked again while the page was opening another document')
+    assert.equal(looks, 2, 'url looked not at all, and title looked again while the page was opening another document')
   })
 
   test('a page that has no touch screen refuses tap, and the test fails with its answer', async () => {

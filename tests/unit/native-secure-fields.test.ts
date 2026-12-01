@@ -1,8 +1,9 @@
 import type { TestContext } from 'node:test'
-import type { NativeKind } from '../../src/browser/contract.ts'
+import type { NativeKind } from '../../src/driver/contract.ts'
 import type { AgentDevicePort } from '../../src/native/agent-device/package.ts'
 import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'
 import type { NativeObservation } from '../../src/native/assertions.ts'
+import type { NativeInteractionSession } from '../../src/native/interaction-session.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { FakeElement } from './native-interaction-fake.ts'
@@ -11,6 +12,7 @@ import { test } from 'node:test'
 import { AgentDeviceInteraction } from '../../src/native/agent-device/interaction.ts'
 import { buildTree } from '../../src/native/agent-device/tree.ts'
 import { nativeCheck, observeTree } from '../../src/native/assertions.ts'
+import { SecureFieldMemory } from '../../src/native/secure-fields.ts'
 import { observedRecord } from '../../src/protocol/observation-record.ts'
 import { NativePageAdapter } from '../../src/runner/native-pool.ts'
 import { RunningTest } from '../../src/runner/running-test.ts'
@@ -153,4 +155,67 @@ test("agent-device on Android, through the runner: a secure field's plain text r
   const passed = events.find((body) => body.type === 'assertion.passed')
   assert.equal(passed?.type === 'assertion.passed' ? passed.actual?.text : undefined, withheldActual, 'the pass was judged on the plain text, and records none of it')
   assert.equal(JSON.stringify(events).includes(canary), false, 'no event holds the plain text')
+})
+
+// R1 (D143): a secure field a password toggle turns into an ordinary one keeps its value out of every record. Every look
+// parses a new tree, so the session remembers a secure field by its identifier, or by its label, placeholder and place
+// (src/native/secure-fields.ts). No simulator, emulator or Mac app ran.
+
+// Shows the field that was the secure one as an ordinary text field, as a "show password" toggle does.
+function shownAsText(app: { elements: FakeElement[] }, field: Partial<FakeElement>): void {
+  app.elements = app.elements.map((element) => (element.type === 'SecureTextField' ? { ...element, type: 'TextField', ...field } : element))
+}
+
+async function looked(interaction: NativeInteractionSession, locator: LocatorRecipe): Promise<NativeObservation> {
+  const look = await interaction.observe(locator, 2000)
+  assert.ok(look.ok, look.ok ? '' : look.failure.message)
+  return look.look.observation
+}
+
+test('WebDriverAgent (iOS): a secure field the app turns into a text field keeps its value withheld, by its identifier', async (t) => {
+  const { app, interaction } = await openFake(t, { platform: 'ios-simulator', screen: screenWith(phoneSignIn, { value: canary }) })
+  assertWithheld(await looked(interaction, password), canary)
+  shownAsText(app, {})
+  const shown = await looked(interaction, password)
+  assertWithheld(shown, canary)
+  // The account field shares no name and no place with it, so its value is written down.
+  const account = await looked(interaction, { by: 'testId', value: 'account-field' })
+  assert.equal(account.valueWithheld, undefined)
+})
+
+test('WebDriverAgent (iOS): a text field no look saw as a secure field is written down', async (t) => {
+  const { interaction } = await openFake(t, { platform: 'ios-simulator', screen: screenWith(phoneSignIn, { type: 'TextField', value: canary }) })
+  const shown = await looked(interaction, password)
+  assert.deepEqual([shown.value, shown.valueWithheld], [canary, undefined], 'only a field seen as secure is remembered')
+})
+
+test('the macOS runner: a new text field the app puts in the place of a secure field keeps its value withheld', macDriver, async (t) => {
+  const { app, interaction } = await openFake(t, { platform: 'macos', screen: screenWith(deskSignIn, { value: canary }) })
+  assertWithheld(await looked(interaction, password), canary)
+  // AppKit's own swap: an NSTextField where the NSSecureTextField was, here under an identifier of its own.
+  shownAsText(app, { identifier: 'password-shown' })
+  const shown = await looked(interaction, { by: 'testId', value: 'password-shown' })
+  assert.deepEqual([shown.value, shown.valueWithheld], [canary, 'secure'])
+  assert.deepEqual([observedRecord(shown).value, observedRecord(shown).valueWithheld], [null, 'secure'])
+})
+
+test('agent-device: a secure field the app turns into a text field keeps its value withheld, on Android and on iOS', () => {
+  const keep = (text: string): string => text
+  for (const [nodes, platform] of [
+    [androidSnapshot, 'android'],
+    [iosSnapshot, 'ios-simulator'],
+  ] as const) {
+    const memory = new SecureFieldMemory()
+    const secure = buildTree({ nodes, truncated: false }, platform, keep).tree
+    memory.note(secure)
+    // Android keeps the same EditText and turns `password` false; iOS gives a TextField with the same identifier.
+    const toggled: SnapshotNode[] = nodes.map((node) => (node.password !== true ? node : platform === 'android' ? { ...node, password: false } : { ...node, password: false, type: 'TextField', value: canary }))
+    const shownTree = buildTree({ nodes: toggled, truncated: false }, platform, keep).tree
+    const remembered = observeTree(shownTree, password, memory)
+    assert.ok(remembered.ok, remembered.ok ? '' : remembered.failure.message)
+    assertWithheld(remembered.observation, canary)
+    const forgotten = observeTree(shownTree, password, new SecureFieldMemory())
+    assert.ok(forgotten.ok)
+    assert.equal(forgotten.observation.valueWithheld, undefined, `${platform}: a memory that saw no secure field marks nothing`)
+  }
 })

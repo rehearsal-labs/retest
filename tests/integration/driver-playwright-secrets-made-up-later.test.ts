@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -8,7 +8,6 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane D7, the second review's findings 2, 3, 7 and 8 (D150), R1 on the Playwright driver. A made-up document that
 // arrives after the made-up check: from the moment a secret is typed into a page, a route's answer that would bring a
@@ -19,7 +18,6 @@ import { drivenByPlaywright } from './engines.ts'
 // another site is at http://127.0.0.1. A real `retest run` per engine; the service worker's case runs on Chromium.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? undefined : "These cases are the Playwright driver's; set RETEST_DRIVER=playwright to run them."
 // Made up, with spaces so its encoded forms differ.
 const value = 'Qd5n Wt8r-K3vy 9Hm2'
 
@@ -168,7 +166,7 @@ function refusedByR1(run: FinishedRun, name: string): { readonly message: string
 }
 
 for (const engine of engines) {
-  test(`${engine}: a made-up document that could read a typed secret is refused, whenever it arrives`, { skip, timeout: 240_000 }, async (t) => {
+  test(`${engine}: a made-up document that could read a typed secret is refused, whenever it arrives`, { timeout: 240_000 }, async (t) => {
     const { run, baseUrl } = await laterRun(t, engine)
 
     await t.test('review finding 2: a widget that moves to the field\'s site after the secret is not served', () => {

@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
@@ -11,7 +11,6 @@ import { listAnswerSchema } from '../../src/session/wire.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { servePages } from './browser-harness.ts'
 import { configSource, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // A session opened with `retest session open`, on a page of this test's own, each command a process of its own:
@@ -40,7 +39,7 @@ const page = `<!doctype html><title>Sign in · Door test</title>
 <button type="button">Sign in</button>
 </form>`
 
-const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 
 const engineLabels: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
@@ -139,13 +138,9 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   shown(t, 'retest session look', look)
   assert.equal(look.code, 0, look.stderr)
   assert.match(look.stdout, new RegExp(`\\n {2}page {5}${site.url.replaceAll('.', '\\.')}/ {2}"Sign in · Door test"\\n`))
-  if (drivenByPlaywright()) {
-    assert.match(look.stdout, /\n {13}textbox "Email": \{\{email\}\}\n/, 'the typed secret is in the field, and reads as its name')
-    assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'a password field says its value is withheld, never what it holds')
-    assert.match(look.stdout, /\n {11}form "Sign in"\n/)
-  } else {
-    assert.match(look.stdout, /\n {2}tree {5}not read\. The page's tree needs the Playwright driver/)
-  }
+  assert.match(look.stdout, /\n {13}textbox "Email": \{\{email\}\}\n/, 'the typed secret is in the field, and reads as its name')
+  assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'a password field says its value is withheld, never what it holds')
+  assert.match(look.stdout, /\n {11}form "Sign in"\n/)
   for (const [what, text] of [['the fill', typed.stdout], ['the look', look.stdout]] as const) {
     for (const value of [email, password]) assert.equal(text.includes(value), false, `${what} holds nothing of ${value}`)
   }
@@ -156,10 +151,8 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   assert.equal(narrowed.code, 0, narrowed.stderr)
   assert.match(narrowed.stdout, /\n {2}part {5}form "Sign in"\n/)
   const nowhere = await command(['session', 'look', '--in', 'dialog "Nothing"'])
-  if (drivenByPlaywright()) {
-    assert.equal(nowhere.code, 2, 'a part that is not on the page is refused')
-    assert.match(nowhere.stderr, /Nothing on the page matches/)
-  }
+  assert.equal(nowhere.code, 2, 'a part that is not on the page is refused')
+  assert.match(nowhere.stderr, /Nothing on the page matches/)
 
   const closed = await command(['session', 'close'])
   assert.equal(closed.code, 0, closed.stderr)

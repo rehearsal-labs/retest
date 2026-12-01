@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../browser/contract.ts'
+import type { WebEngine } from '../contract.ts'
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Browser, BrowserContext, BrowserType, Dialog } from './library.ts'
 import { createHash } from 'node:crypto'

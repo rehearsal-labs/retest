@@ -1,5 +1,5 @@
-import type { NewPageOptions, ProxyOptions, RequestResult, WebEngine } from '../../browser/contract.ts'
-import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
+import type { NewPageOptions, ProxyOptions, RequestResult, WebEngine } from '../contract.ts'
+import type { RouteRefusal, RouteRemoval } from '../routes.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -8,7 +8,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, Frame, Page, Reque
 import type { MadeUpReader } from './network-documents.ts'
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
-import { BrowserError } from '../../browser/browser-error.ts'
+import { BrowserError } from '../browser-error.ts'
 import { withoutCredentials } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
@@ -115,14 +115,6 @@ export function networkContextOptions(options: NewPageOptions): Pick<BrowserCont
 }
 
 /**
- * `page.route()`: adds a route, which answers every request of the page whose address `pattern` matches with `answer`
- * from then on, before every route added earlier, within `timeoutMs`. Sends no input.
- */
-export function addRoute(session: PageSession, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-  return addRouteIn(session, 'page', pattern, answer, timeoutMs)
-}
-
-/**
  * `page.route()` or `context.route()`: adds a route of the page, or of its browser context, which answers every request
  * there whose address `pattern` matches by Playwright's rules with `answer` from then on, before every route added
  * earlier there, and a page's before its context's, within `timeoutMs`. Sends no input. A route of the context answers
@@ -158,11 +150,6 @@ export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: Route
     cannot: `answer ${scope}.route() with a made-up redirect: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting`,
     instead: 'Answer with the page the redirect leads to, or run this test on Chromium or Firefox.',
   })
-}
-
-/** `page.unroute()`: takes away every route added with `pattern`, within `timeoutMs`, and says how many went. */
-export function removeRoute(session: PageSession, pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval> {
-  return removeRoutesIn(session, 'page', pattern, timeoutMs)
 }
 
 /**
@@ -289,9 +276,9 @@ function servedTo(session: PageSession): (request: Request, mark: RouteMark) => 
 }
 
 // Lane D7, D150: the secret whose typing refuses a route's made-up answer to a request, as the context's documents tell it.
-function refusedBySecretOf(session: PageSession): (request: Request) => Promise<string | undefined> {
+function refusedBySecretOf(session: PageSession): (request: Request, asDocument: boolean) => Promise<string | undefined> {
   const documents = documentsOf(session.context, session.onListenerError)
-  return (request) => documents.refusesDocument(request)
+  return (request, asDocument) => documents.refusesDocument(request, asDocument)
 }
 
 // A context's routes, made the first time a page of it asks. A refused answer is told to the page that made the request.
@@ -300,11 +287,13 @@ function contextOf(session: PageSession): ContextRoutes {
   if (known !== undefined) return known
   const listeners: ContextRoutes['listeners'] = []
   const table = new RouteTable({ interceptor: session.context, scope: 'context', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session), refusedBySecret: refusedBySecretOf(session) })
-  table.onRefused(({ refusal, request }) => {
-    const page = frameOf(request)?.page()
+  const tell = (page: Page | undefined, refusal: RouteRefusal): void => {
     const told = listeners.filter((each) => each.page === page)
     for (const { listener } of told.length === 0 ? listeners.slice(0, 1) : told) listener(refusal)
-  })
+  }
+  table.onRefused(({ refusal, request }) => tell(frameOf(request)?.page(), refusal))
+  // Review 3's finding 5: a document a service worker answered after a secret was typed is told as a refused answer.
+  documentsOf(session.context, session.onListenerError).onWorkerDocument(({ page, url, secret }) => tell(page, { pattern: '', url, reason: 'R1', secret, serviceWorker: true }))
   const made = { table, listeners }
   contextRoutes.set(session.context, made)
   return made

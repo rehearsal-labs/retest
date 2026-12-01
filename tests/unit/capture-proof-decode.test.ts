@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test } from 'node:test'
 import { crc32 } from 'node:zlib'
-import { isRecord } from '../../src/browser/cdp/message.ts'
+import { isPlainObject } from '../../src/protocol/schema.ts'
 import { ChromiumTickerProof, decodeFrames, imageSize, tickerFrames, wholeImage } from '../integration/capture-proof.ts'
 
 const identity = { testId: 'decode', attemptId: 'a1', app: 'web', sessionId: 'a1:web' }
@@ -112,7 +112,7 @@ const retainedReport: SourceRecording = {
 
 async function retainedJson(path: string): Promise<Record<string, unknown>> {
   const value: unknown = JSON.parse(await readFile(path, 'utf8'))
-  assert.ok(isRecord(value))
+  assert.ok(isPlainObject(value))
   return value
 }
 
@@ -153,12 +153,12 @@ test('synthetic ticker retention keeps literal older-image evidence and whole JP
   assert.deepEqual(decoded['ticks'], [2, 1])
   const wire = await retainedJson(join(status.folder, 'wire.json'))
   assert.ok(Array.isArray(wire['frames']))
-  assert.deepEqual(wire['frames'].map((row: unknown) => { assert.ok(isRecord(row)); return [row['ordinal'], row['sessionId'], row['metadataTimestamp']] }), [[1, 1, 10.2], [2, 1, 10.1]])
+  assert.deepEqual(wire['frames'].map((row: unknown) => { assert.ok(isPlainObject(row)); return [row['ordinal'], row['sessionId'], row['metadataTimestamp']] }), [[1, 1, 10.2], [2, 1, 10.1]])
   assert.equal(JSON.stringify(wire).includes('discard-this-field'), false, 'wire metadata is allowlisted')
   const captured = await retainedJson(join(status.folder, 'captured.json'))
   assert.ok(Array.isArray(captured['frames']))
-  assert.deepEqual(captured['frames'].map((row: unknown) => { assert.ok(isRecord(row)); return row['wireOrdinals'] }), [[1], [2]])
-  assert.deepEqual(captured['frames'].map((row: unknown) => { assert.ok(isRecord(row)); return row['timestampUs'] }), [40000, 60000])
+  assert.deepEqual(captured['frames'].map((row: unknown) => { assert.ok(isPlainObject(row)); return row['wireOrdinals'] }), [[1], [2]])
+  assert.deepEqual(captured['frames'].map((row: unknown) => { assert.ok(isPlainObject(row)); return row['timestampUs'] }), [40000, 60000])
   const again = new ChromiumTickerProof(output, () => 80000)
   await again.retain([], retainedReport)
   assert.notEqual(again.status().folder, status.folder, 'another run cannot overwrite the retained proof')

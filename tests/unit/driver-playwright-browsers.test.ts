@@ -1,4 +1,3 @@
-import type { LoadedChromiumTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -8,7 +7,6 @@ import { installAdvice } from '../../src/driver/playwright/runtime.ts'
 import { storageStateSchema } from '../../src/protocol/storage-state.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { contextSettingsFor } from '../../src/runner/context-settings.ts'
-import { ownDriverRefusal } from '../../src/runner/target-drivers.ts'
 
 // Lane D5 without a browser: how a target's settings become Playwright's context options, what Retest's own drivers
 // refuse, how credentials reach a page, and how IndexedDB is kept in a saved state.
@@ -56,35 +54,12 @@ describe('context options', () => {
     assert.equal(browsersOpenFailure(new Error('browser.newContext: Unknown permission: x'), undefined, 'chromium'), undefined)
   })
 
-  test('a browser that is not installed says how to install it, from the Playwright release Retest runs', () => {
-    assert.equal(installAdvice('Firefox', undefined), 'Install it with npx playwright@1.65.1 install firefox.')
-    assert.equal(installAdvice('Chromium', 'chrome-beta'), 'Install it with npx playwright@1.65.1 install chrome-beta.')
-    assert.equal(installAdvice('Chromium', 'msedge-dev'), 'Install it with npx playwright@1.65.1 install msedge-dev.')
-    assert.equal(installAdvice('Chromium', 'chrome-canary'), "Install it from Google's own download page; Playwright's installer does not install chrome-canary.")
-    assert.equal(installAdvice('Chromium', 'msedge-canary'), "Install it from Microsoft's own download page; Playwright's installer does not install msedge-canary.")
-  })
-})
-
-describe("what Retest's own drivers refuse", () => {
-  const target: LoadedChromiumTarget = { name: 'chrome', browser: 'chrome', channel: 'stable', headless: true }
-
-  test('a context setting is refused by its name before anything starts', () => {
-    assert.deepEqual(ownDriverRefusal('web', { ...target, context: { timezoneId: 'Europe/Berlin' } }), {
-      class: 'unsupported',
-      message: "Not supported: emulation\nRetest's own Chromium driver cannot take timezoneId for the target chrome of the app web, which only the Playwright driver takes.\nRun with RETEST_DRIVER=playwright, or leave out timezoneId.",
-      details: { app: 'web', target: 'chrome', setting: 'timezoneId', capability: 'emulation', driver: 'retest', drives: 'chromium', inputSent: false },
-    })
-    assert.equal(ownDriverRefusal('web', { ...target, context: { httpCredentials: { username: 'a', password: { secret: 'b' } } } })?.details?.['setting'], 'httpCredentials')
-  })
-
-  test("a device outside Retest's own table is refused by name, and one of its four is not", () => {
-    assert.deepEqual(ownDriverRefusal('web', { ...target, emulate: 'Pixel 7' }), {
-      class: 'unsupported',
-      message: 'Not supported: emulation\nRetest\'s own Chromium driver cannot emulate "Pixel 7", one of Playwright\'s devices, for the target chrome of the app web, which only the Playwright driver takes.\nRun with RETEST_DRIVER=playwright, or name one of Retest\'s own devices.',
-      details: { app: 'web', target: 'chrome', setting: 'emulate', capability: 'emulation', driver: 'retest', drives: 'chromium', inputSent: false },
-    })
-    assert.equal(ownDriverRefusal('web', { ...target, emulate: 'Pixel 9' }), undefined)
-    assert.equal(ownDriverRefusal('web', target), undefined)
+  test('a browser that is not installed says how to install it, with retest install', () => {
+    assert.equal(installAdvice('Firefox', undefined), 'Install it with npx retest install firefox.')
+    assert.equal(installAdvice('Chromium', 'chrome'), 'Install it with npx retest install chrome.')
+    assert.equal(installAdvice('Chromium', 'msedge'), 'Install it with npx retest install msedge.')
+    assert.equal(installAdvice('Chromium', 'chrome-beta'), "Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.")
+    assert.equal(installAdvice('Chromium', 'msedge-canary'), "Install it from Microsoft's own download page; retest install installs the stable release of Chrome and Edge alone.")
   })
 })
 

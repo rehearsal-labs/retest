@@ -13,7 +13,7 @@ import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { inProcessRun } from '../support/api/in-process-run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
-import { fakeExecutable, runProject, tempProject } from '../support/project.ts'
+import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType, quickTimeouts, runSupportFiles, testNamed } from '../support/run-harness.ts'
 import { scriptedApp, scriptedTest } from '../support/scripted-process.ts'
 
@@ -227,8 +227,7 @@ describe('the pool names what each target runs on', () => {
     const launched = fakeLauncher()
     const pool = new BrowserPool({
       launch: launched.launch,
-      findExecutable: fakeExecutable,
-      logFile: (app, target) => `/logs/${app}-${target}.log`,
+        logFile: (app, target) => `/logs/${app}-${target}.log`,
       headless: true,
       named: true,
       timeouts: quickTimeouts,

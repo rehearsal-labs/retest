@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 import type { TestContext } from 'node:test'
-import type { AppBuild, NativeKind, ResetPolicy } from '../../src/browser/contract.ts'
+import type { AppBuild, NativeKind, ResetPolicy } from '../../src/driver/contract.ts'
 import type { AppBundle, NativeExecutionIdentity } from '../../src/native/identity.ts'
 import type { NativeTools, RecordedProcess } from '../../src/native/processes.ts'
 import type { AppProcessReading, CaptureSource, DriverAnswer, LaunchSpec, NativeAppDriver } from '../../src/native/session.ts'

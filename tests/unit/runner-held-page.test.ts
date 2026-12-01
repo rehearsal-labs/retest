@@ -1,4 +1,4 @@
-import type { LaunchOptions } from '../../src/browser/contract.ts'
+import type { LaunchOptions } from '../../src/driver/contract.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { RunResult, TestResult } from '../../src/protocol/result.ts'
 import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
@@ -10,11 +10,11 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { keepOptionProblem } from '../../src/runner/held-page.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { FakeBrowser, fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents, readResult } from '../support/run-harness.ts'
 
 // A run of one test that keeps the page it failed on open past its end, on the fake browser. Real Chrome proves the same
@@ -80,7 +80,7 @@ async function keeping(grep: string, keep: KeepPages, extra: Partial<RunOptions>
   const { fake, launcher, ...rest } = extra
   const { launch, browsers } = launcher ?? fakeLauncher(fake)
   const given = await options(grep, rest)
-  const kept = await runFiles({ ...given, keep }, [], launch, fakeExecutable)
+  const kept = await runFilesWith({ ...given, keep }, [], launch)
   const { events } = readEvents(given.outputDir)
   return { ...kept, folder: given.outputDir, events, browsers, written: readResult(given.outputDir) }
 }
@@ -152,7 +152,7 @@ describe('a run that keeps its page', () => {
   test('writes the same result and the same events with keep as without it', async () => {
     const { launch, browsers } = fakeLauncher()
     const given = await options('saves a draft')
-    const plain = await runFiles(given, [], launch, fakeExecutable)
+    const plain = await runFilesWith(given, [], launch)
     const plainEvents = readEvents(given.outputDir).events
     const kept = await keeping('saves a draft', 'on-failure')
     assert.deepEqual(comparable(kept.result), comparable(plain))

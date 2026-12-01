@@ -1,17 +1,15 @@
-import type { OwnedBrowser } from '../../browser/contract.ts'
-import type { LoadedApp, LoadedConfig, LoadedElectronTarget, LoadedFirefoxTarget, LoadedTarget, LoadedWebKitTarget } from '../../config/loaded.ts'
+import type { OwnedBrowser } from '../../driver/contract.ts'
+import type { LoadedApp, LoadedConfig, LoadedElectronTarget, LoadedTarget } from '../../config/loaded.ts'
+import type { PlaywrightLaunch } from '../../driver/choice.ts'
 import type { NativeTools } from '../../native/processes.ts'
 import type { Timeouts } from '../../protocol/timeouts.ts'
 import type { AppServerHandle } from '../../runner/app-server.ts'
+import type { WebTarget } from '../../runner/browser-pool.ts'
 import type { ResolvedSecrets } from '../../runner/secrets.ts'
 import type { CliDependencies } from '../command.ts'
-import { constants } from 'node:fs'
-import { access, readdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { checkElectronFiles, readElectronVersion } from '../../browser/electron.ts'
-import { findFirefoxExecutable, readFirefoxRelease } from '../../browser/firefox/executable.ts'
-import { firefoxRoute } from '../../browser/firefox/route.ts'
-import { describeBuildVersion, findWebKitBuild, webKitBuildPath } from '../../browser/webkit/build.ts'
+import { checkElectronFiles, readElectronVersion } from '../../driver/electron.ts'
 import { judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer } from '../../loader/node.ts'
 import { systemTools } from '../../native/processes.ts'
@@ -22,10 +20,10 @@ import { variantKey } from '../../protocol/variant.ts'
 import { retestCommand } from '../../reporters/commands.ts'
 import { describeRunning, describeStarted } from '../../reporters/format.ts'
 import { describeBrowser, describeProxy } from '../../reporters/targets.ts'
+import { engineOf, playwrightChannel } from '../../runner/browser-pool.ts'
 import { Redactor } from '../../runner/redactor.ts'
 import { resolveSecrets } from '../../runner/secrets.ts'
 import { targetDriver } from '../../runner/target-drivers.ts'
-import { errorCode } from '../../shared/error-code.ts'
 import { checkMedia } from '../install/media-doctor.ts'
 import { checkBuilds, checkNativeTarget, checkScreenRecording } from '../install/doctor-rows.ts'
 
@@ -34,7 +32,7 @@ export type Check = { group: string; subject: string; ok: boolean; text: string;
 
 export type CheckDependencies = Pick<
   CliDependencies,
-  'resolveExecutable' | 'launchBrowser' | 'probeReady' | 'startAppServer' | 'env' | 'signal'
+  'launchBrowser' | 'probeReady' | 'startAppServer' | 'env' | 'signal'
 >
 
 /**
@@ -115,18 +113,16 @@ async function checkTarget(app: LoadedApp, loaded: LoadedTarget, context: Target
   const driver = targetDriver(app.name, loaded)
   if (!driver.ok) return { group: app.name, subject, ok: false, text: driver.failure.message }
   if (driver.driver === 'electron') return checkElectron(app, driver.target, subject)
-  if (driver.driver === 'firefox') return checkFirefox(app, driver.target, subject, context.dependencies.env)
-  if (driver.driver === 'webkit') return checkWebKit(app, driver.target, subject, context.dependencies.env)
   const { target } = driver
-  const found = context.dependencies.resolveExecutable(target)
-  if (!found.ok) return { group: app.name, subject, ok: false, text: found.failure.message }
+  const program = programOf(target)
   // Targets that differ only in emulation launch the same browser, so it is launched once.
-  const key = JSON.stringify([found.path, target.headless])
-  const launch = { executablePath: found.path, appTarget: variantKey({ [app.name]: target.name }), headless: target.headless }
+  const key = JSON.stringify([program, target.headless])
+  const launch = { program, appTarget: variantKey({ [app.name]: target.name }), headless: target.headless }
   const launching = context.launches.get(key) ?? launchOnce(launch, context)
   context.launches.set(key, launching)
   const launched = await launching
-  if (!launched.ok) return { group: app.name, subject, ok: false, text: launched.message, fix: `The browser's log is at ${launched.logFile}.` }
+  // A launch that left no log, as one whose log's folder could not be made, names none.
+  if (!launched.ok) return { group: app.name, subject, ok: false, text: launched.message, ...(existsSync(launched.logFile) ? { fix: `The browser's log is at ${launched.logFile}.` } : {}) }
   // The proxy is a setting of each page's context, so the launch cannot check it; the line names it.
   const proxy = target.proxy === undefined ? '' : ` · ${describeProxy(target.proxy)}`
   return { group: app.name, subject, ok: true, text: `${describeBrowser(launched.browser)}${proxy}`, detail: launched.browser.executablePath }
@@ -149,57 +145,28 @@ async function checkElectron(app: LoadedApp, target: LoadedElectronTarget, subje
   return { ...check, ok: true, text }
 }
 
-// Firefox is checked from its files, and nothing is started or downloaded: the binary a run would launch, and the
-// version and build its app states. On macOS a host app that may not read Firefox's data folder never gets a Firefox
-// it starts as its child to run, so that is named, with the route that avoids it.
-async function checkFirefox(app: LoadedApp, target: LoadedFirefoxTarget, subject: string, env: CheckDependencies['env']): Promise<Check> {
-  const route = firefoxRoute(env)
-  if (!route.ok) return { group: app.name, subject, ok: false, text: route.message }
-  const found = await findFirefoxExecutable(target, app.name, env)
-  if (!found.ok) return { group: app.name, subject, ok: false, text: found.failure.message }
-  const check = { group: app.name, subject, detail: found.path }
-  try {
-    await access(found.path, constants.X_OK)
-  } catch (error) {
-    return { ...check, ok: false, text: `No Firefox that may run at ${found.path}: ${errorMessage(error)}` }
-  }
-  const release = await readFirefoxRelease(found.path)
-  const named = release === undefined ? "a Firefox binary found, whose files name no release; a run reads it from Firefox" : `Firefox ${release.version}${release.buildId === undefined ? '' : ` build ${release.buildId}`} found; a run starts it`
-  const home = env['HOME']
-  if (route.route === 'spawn' && process.platform === 'darwin' && home !== undefined) {
-    const folder = join(home, 'Library', 'Application Support', 'Firefox')
-    const refused = await readdir(folder).then(() => false, (error: unknown) => errorCode(error) === 'EPERM')
-    if (refused) {
-      const fix = 'Run Retest from an app that may read it, such as a terminal allowed to access data from other apps, or set RETEST_FIREFOX_ROUTE=launch-services.'
-      return { ...check, ok: false, text: `${named}, but macOS does not let this process read ${folder}, so a Firefox it starts never runs.`, fix }
-    }
-  }
-  return { ...check, ok: true, text: route.route === 'spawn' ? named : `${named} through Launch Services` }
+/** What the Playwright driver starts for a browser target: its engine, and the program or the channel, when it is not Playwright's own build. */
+type Program = Pick<PlaywrightLaunch, 'engine' | 'executablePath' | 'channel'>
+
+// What a run starts for a browser target, as the browser pool plans it: Chrome and Edge from Playwright's channels, and
+// any other target the program it names, or Playwright's own build of the engine.
+function programOf(target: WebTarget): Program {
+  const engine = engineOf(target)
+  const channel = playwrightChannel(target)
+  if (channel !== undefined) return { engine, channel }
+  return 'executablePath' in target && target.executablePath !== undefined ? { engine, executablePath: target.executablePath } : { engine }
 }
 
-// A WebKit build is checked from its files, and nothing is started or downloaded: the build a run would launch, that its
-// protocol is the one Retest's driver speaks, and the WebKit version and build revision it states.
-async function checkWebKit(app: LoadedApp, target: LoadedWebKitTarget, subject: string, env: CheckDependencies['env']): Promise<Check> {
-  const path = webKitBuildPath(target, env)
-  if (!path.ok) return { group: app.name, subject, ok: false, text: path.failure.message }
-  try {
-    const build = await findWebKitBuild(path.path, path.source)
-    return { group: app.name, subject, ok: true, text: `WebKit ${describeBuildVersion(build)} found; a run starts it`, detail: build.executable }
-  } catch (error) {
-    return { group: app.name, subject, ok: false, text: errorMessage(error), detail: path.path }
-  }
-}
-
-type Launch = { executablePath: string; headless: boolean; appTarget: string }
+type Launch = { program: Program; headless: boolean; appTarget: string }
 
 // The log is named after the app target, as a run names it.
-async function launchOnce({ executablePath, headless, appTarget }: Launch, context: CheckContext & { redactor: Redactor }): Promise<Launched> {
+async function launchOnce({ program, headless, appTarget }: Launch, context: CheckContext & { redactor: Redactor }): Promise<Launched> {
   const { dependencies, timeouts, hiddenVariables, redactor } = context
   const logFile = join(context.logFolder, targetBrowserLogFile(appTarget))
   let browser: OwnedBrowser
   try {
-    const redact = redactor.active ? { redact: (text: string) => redactor.redact(text), redactStream: () => redactor.stream() } : {}
-    browser = await dependencies.launchBrowser({ executablePath, logFile, headless, ...(hiddenVariables === undefined ? {} : { hiddenVariables }), ...redact }, timeouts.setup)
+    const redact = redactor.active ? { redact: (text: string) => redactor.redact(text) } : {}
+    browser = await dependencies.launchBrowser({ ...program, logFile, headless, ...(hiddenVariables === undefined ? {} : { hiddenVariables }), ...redact }, timeouts.setup)
   } catch (error) {
     return { ok: false, message: errorMessage(error), logFile }
   }

@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { ChooserArm } from '../../src/browser/contract.ts'
+import type { ChooserArm } from '../../src/driver/contract.ts'
 import type { AgentSession } from '../../src/agent/session.ts'
 import type { AgentFakePage } from './agent-fakes.ts'
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { AgentHost } from '../../src/agent/host.ts'
+import { AgentHost, withStandInBrowsers } from '../../src/agent/host.ts'
 import { readCommand } from '../../src/agent/session.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { agentFakeLauncher } from './agent-fakes.ts'
@@ -20,13 +20,12 @@ import { agentFakeLauncher } from './agent-fakes.ts'
 
 async function openSession(t: TestContext): Promise<{ session: AgentSession; page: AgentFakePage }> {
   const { launch, browsers } = agentFakeLauncher()
-  const host = new AgentHost({
+  const host = withStandInBrowsers(new AgentHost({
     targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } },
     budget: new SessionBudget({ perOwner: 4, host: 8 }),
     logFolder: '/tmp/retest-agent-unit-logs',
-    launchers: { chromium: launch },
     timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 },
-  })
+  }), { chromium: launch })
   t.after(() => host.close())
   const opened = await host.open({ owner: 'agent-1', app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', baseUrl: 'http://127.0.0.1:4173' })
   assert.ok(opened.ok, opened.ok ? '' : opened.failure.message)

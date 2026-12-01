@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { EventOf, FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -8,7 +8,6 @@ import { test } from 'node:test'
 import { readPng } from '../../src/shared/png.ts'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane D7, C-059, C-060 and C-061: `toHaveScreenshot` on the Playwright driver, through the command line, on each engine.
 // A first run with --update-screenshots writes the baselines of the cases whose names say "baseline"; a second run
@@ -20,7 +19,6 @@ import { drivenByPlaywright } from './engines.ts'
 // rarer options fail by name.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane D7 tests the Playwright driver, and RETEST_DRIVER is not playwright'
 const timeouts = budgets()
 const file = 'tests/pictures.retest.ts'
 const platform = `${process.platform}-${process.arch}`
@@ -153,7 +151,7 @@ async function project(t: TestContext, engine: WebEngine): Promise<string> {
 }
 
 for (const engine of engines) {
-  test(`${engine}: toHaveScreenshot scrolls, masks, stops animations, hides the caret and takes CSS scale, as Playwright does`, { skip, timeout: 300_000 }, async (t) => {
+  test(`${engine}: toHaveScreenshot scrolls, masks, stops animations, hides the caret and takes CSS scale, as Playwright does`, { timeout: 300_000 }, async (t) => {
     const root = await project(t, engine)
     const written = await runProject(t, root, { timeouts, args: ['--grep', '/baseline/', '--update-screenshots'] })
     assert.equal(written.exit.code, 0, written.stderr)

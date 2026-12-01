@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../browser/contract.ts'
+import type { OwnedPage } from '../driver/contract.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheck, HostCheckActual, HostCheckRecord, TextQuery } from '../protocol/host-check.ts'
 import type { Requirement, RunJudges } from '../runner/fingerprint.ts'

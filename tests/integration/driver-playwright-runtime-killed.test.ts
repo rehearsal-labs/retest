@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,7 +17,6 @@ import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
 import { browserPath, servePages } from './browser-harness.ts'
 import { budgets, configSource, killedExit, readFinishedRun, startRun, writeFiles, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { builtMediaBinary, recordingSkip } from './recording-harness.ts'
 
 // Lane B7: a run of `retest` killed outright, with SIGKILL, in the middle of a test while it records, leaves no process
@@ -28,7 +27,6 @@ import { builtMediaBinary, recordingSkip } from './recording-harness.ts'
 // WebKit's helper programs, which macOS starts outside the run, are looked for by the build's folder.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 const file = 'tests/killed.retest.ts'
 const waitingTest = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 20000)) })` // a test that waits, to be killed
 // Lane B10 (D118): a test that opens the page and ends, so a second run launches the browser once more.
@@ -43,7 +41,7 @@ localStorage.setItem('token', '${signedIn.stored}')
 </script>`
 
 for (const engine of engines) {
-  test(`${engine}: a run killed outright in the middle of a recorded test leaves none of its browser's processes`, { skip: skip || recordingSkip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a run killed outright in the middle of a recorded test leaves none of its browser's processes`, { skip: recordingSkip, timeout: 120_000 }, async (t) => {
     const app = await servePages(t, { '/': signedInPage })
     const target = engine === 'chromium' ? `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(app.url)} }`
     const root = await writeProject(t, {
@@ -131,7 +129,7 @@ function socketsIn(folder: string): number {
 }
 
 for (const engine of engines) {
-  test(`${engine}: a run killed outright while a raw test holds its page leaves nothing of its browser once the next launch has run`, { skip, timeout: 180_000 }, async (t) => {
+  test(`${engine}: a run killed outright while a raw test holds its page leaves nothing of its browser once the next launch has run`, { timeout: 180_000 }, async (t) => {
     const app = await servePages(t, { '/': signedInPage })
     const target = engine === 'chromium' ? `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(app.url)} }`
     const root = await writeProject(t, { 'retest.config.ts': configSource(`{ apps: { web: ${target} } }`), [rawFile]: rawWaiting, [nextFile]: nextTest })
@@ -207,7 +205,7 @@ app.on('window-all-closed', () => app.quit())
 `
 const waitingInElectron = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.getByTestId('status').click(); await new Promise((resolve) => setTimeout(resolve, 20000)) })` // a test that waits, to be killed
 
-test('electron: a run killed outright with an Electron app open leaves none of its processes, and its ports answer nobody', { skip: skip || noElectron, timeout: 120_000 }, async (t) => {
+test('electron: a run killed outright with an Electron app open leaves none of its processes, and its ports answer nobody', { skip: noElectron, timeout: 120_000 }, async (t) => {
   const root = await writeProject(t, {
     'app/package.json': JSON.stringify({ name: 'retest-killed-desk', private: true, main: 'main.mjs' }),
     'app/main.mjs': deskMain,

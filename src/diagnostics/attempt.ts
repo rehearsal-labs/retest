@@ -1,4 +1,4 @@
-import type { OwnedPage, SessionIdentity } from '../browser/contract.ts'
+import type { OwnedPage, SessionIdentity } from '../driver/contract.ts'
 import type { DiagnosticIdentity, DiagnosticKind, DiagnosticRecord, DiagnosticScope, DiagnosticsSummary } from '../protocol/diagnostics.ts'
 import type { EventBody } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'

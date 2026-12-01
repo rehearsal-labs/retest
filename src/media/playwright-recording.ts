@@ -91,6 +91,8 @@ export class PlaywrightRecording {
   #over = false
   #storeFd: number | undefined
   #storeBytes = 0
+  // The capture time of the newest frame kept so far, the whole recording's, as retest-media reports it.
+  #storedThroughUs: number | undefined
   #storeProblem: string | undefined
   #released = false
   #finishedAt: number | undefined
@@ -318,13 +320,14 @@ export class PlaywrightRecording {
     }
     const minGapUs = request.minGapUs ?? Math.round((2 * 1_000_000) / this.#start.fps)
     const stretches = this.#stretches(request, inside, kept, minGapUs)
-    const stored = kept.at(-1)?.captureUs
     const notes = [problem, this.#storeProblem].filter((note): note is string => note !== undefined)
     return {
       ...base,
       status: 'ok',
       ...(notes.length === 0 ? {} : { message: notes.join(' ') }),
-      ...(this.#over || stored === undefined ? {} : { storedThroughUs: stored }),
+      // How far the recording's kept frames reach, beyond the interval too: a step that ended between two paints is
+      // complete once a later frame is kept.
+      ...(this.#over || this.#storedThroughUs === undefined ? {} : { storedThroughUs: this.#storedThroughUs }),
       inInterval: inside.length,
       available: kept.length,
       frames,
@@ -564,6 +567,7 @@ export class PlaywrightRecording {
       writeSync(fd, next.bytes, 0, next.bytes.byteLength, this.#storeBytes)
       next.entry.kept = { offset: this.#storeBytes, length: next.bytes.byteLength, width: size?.width ?? 0, height: size?.height ?? 0 }
       this.#storeBytes += next.bytes.byteLength
+      this.#storedThroughUs = next.entry.captureUs
     } catch (error) {
       next.entry.notStored = true
       this.#storeProblem ??= `Keeping a frame failed, so later frames were not kept: ${errorMessage(error)}`

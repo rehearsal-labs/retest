@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
-import { buildPlatform } from '../../src/browser/builds.ts'
+import { buildPlatform } from '../../src/cli/install/builds.ts'
 import { runChecks } from '../../src/cli/doctor/checks.ts'
 import { app, chromium } from '../../src/config/define.ts'
 import { validateConfig } from '../../src/config/validate.ts'
@@ -12,7 +12,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
 import { targetDriver } from '../../src/runner/target-drivers.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, runProject, tempProject } from '../support/project.ts'
+import { runProject, tempProject } from '../support/project.ts'
 import { unixOnly, windowsOnly } from '../support/platform-skip.ts'
 import { eventsOfType, quickTimeouts } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -20,8 +20,9 @@ import { fakeTools } from './native-fake-tools.ts'
 
 const path = '/work/retest.config.ts'
 
-// Retest runs WebKit on macOS only; on any other host a WebKit target fails its setup for that, whatever build it names.
-const webKitHostRefusal = process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}.`
+// A WebKit target whose program is not there: its stand-in launch fails, as the driver's launch fails for a missing
+// program, and every other program launches.
+const noWebKitBuild = { launchFailsAt: (executablePath: string): string | undefined => (executablePath.endsWith('no-webkit-build') ? `No browser at ${executablePath}.` : undefined) }
 
 // A run of a native app: on Windows each native app is refused at its setup, by its key, before anything starts for it.
 const nativeApps = { skip: unixOnly('Windows refuses a native app at its setup, before anything starts for it') }
@@ -77,8 +78,7 @@ describe('the driver a target needs', () => {
     const launched = fakeLauncher()
     const pool = new BrowserPool({
       launch: launched.launch,
-      findExecutable: fakeExecutable,
-      logFile: (appName, target) => `/logs/${appName}-${target}.log`,
+        logFile: (appName, target) => `/logs/${appName}-${target}.log`,
       headless: true,
       named: true,
       timeouts: quickTimeouts,
@@ -158,8 +158,8 @@ describe('the config accepts targets that have no driver yet', () => {
   })
 })
 
-// WebKit has a driver now, so its attempts are not refused at planning: one whose build is missing fails its setup by
-// name, as a native app with no bundle does, and nothing stands in for it.
+// WebKit runs on the Playwright driver, so its attempts are not refused at planning: one whose program is missing fails
+// its setup by name, as a native app with no bundle does, and nothing stands in for it.
 describe('a run refuses at planning each attempt whose target has no driver yet', async () => {
   const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
 
@@ -184,10 +184,10 @@ for (const app of ['webkit', 'iphone', 'mac'] as const) {
 }
 `
   const root = tempProject({ 'retest.config.ts': config, 'tests/targets.retest.ts': tests })
-  const record = await runProject(root, { files: ['tests/targets.retest.ts'] })
+  const record = await runProject(root, { files: ['tests/targets.retest.ts'], fake: noWebKitBuild })
   const results = record.result.files.flatMap((file) => file.tests)
 
-  test('a WebKit attempt whose build is missing ends at its setup naming the path, before it starts, and the Chromium test runs', { skip: webKitHostRefusal === undefined ? false : `unverified: ${webKitHostRefusal} A WebKit target is refused for its host before any build is looked for.` }, () => {
+  test('a WebKit attempt whose program is missing ends at its setup naming the path, before it starts, and the Chromium test runs', () => {
     assert.deepEqual(
       results.slice(0, 2).map((result) => [result.name, result.status, result.failure?.class]),
       [
@@ -196,7 +196,7 @@ for (const app of ['webkit', 'iphone', 'mac'] as const) {
       ],
     )
     const webkit = results[1]
-    assert.equal(webkit?.failure?.message, `No WebKit build at ${join(root, 'no-webkit-build')}, the path executablePath gives: nothing is there. Give executablePath the folder of an unpacked Playwright WebKit build 2359 for mac26-arm64, or the executable inside it.`)
+    assert.equal(webkit?.failure?.message, `No browser at ${join(root, 'no-webkit-build')}.`)
     const own = record.events.filter((event) => 'testId' in event && event.testId === webkit?.testId).map((event) => event.type)
     assert.deepEqual(own, ['test.finished'], 'the WebKit attempt ended at its setup, before it started')
     assert.equal(eventsOfType(record.events, 'browser.started').length, 1, 'only Chromium started; no browser stood in for WebKit')
@@ -229,7 +229,7 @@ for (const app of ['webkit', 'iphone', 'mac'] as const) {
       results.map((result) => [result.name, result.status, result.failure?.message]),
       [
         ['runs on Chromium', 'passed', undefined],
-        ['runs on webkit', 'not_run', webKitHostRefusal],
+        ['runs on webkit', 'not_run', `No browser at ${join(record.root, 'no-webkit-build')}.`],
         ['runs on iphone', 'not_run', 'apps.iphone is an iOS simulator app, which Retest runs only on a Mac with Xcode.'],
         ['runs on mac', 'not_run', 'apps.mac is a macOS app, which Retest runs only on a Mac.'],
       ],
@@ -251,8 +251,8 @@ for (const app of ['webkit', 'iphone', 'mac'] as const) {
 describe('a refused attempt starts nothing', () => {
   const writesStarted = `node -e "require(\\'node:fs\\').writeFileSync(\\'started\\', \\'\\')"`
 
-  // WebKit has a driver now, so its app's start command runs as a web app's does, beside the browser it asks for; here
-  // the server never answers, and that is the failure, whatever became of the build.
+  // A WebKit app's start command runs as a web app's does, beside the browser it asks for; here the server never answers,
+  // and that is the failure, whatever became of the browser.
   test('a WebKit app’s start command runs as a web app’s does, and a server that never answers is the failure', async () => {
     const config = `import { defineConfig } from '@rehearsal-labs/retest'
 
@@ -267,7 +267,7 @@ export default defineConfig({
 test('syncs on WebKit', async () => {})
 `
     const root = tempProject({ 'retest.config.ts': config, 'tests/webkit.retest.ts': tests })
-    const record = await runProject(root, { files: ['tests/webkit.retest.ts'] })
+    const record = await runProject(root, { files: ['tests/webkit.retest.ts'], fake: noWebKitBuild })
     const [result] = record.result.files.flatMap((file) => file.tests)
     assert.equal(result?.status, 'not_run')
     assert.match(result?.failure?.message ?? '', /^The server for webkit exited with exit code 0 before http:\/\/127\.0\.0\.1:9\/ answered\. Its output is in \S+\.log\.$/)
@@ -336,9 +336,9 @@ test('syncs on the Mac', { apps: ['mac'] }, async () => {})
     assert.deepEqual(eventsOfType(record.events, 'native.started'), [])
   })
 
-  // WebKit has a driver now, so a test on a web app and a WebKit app readies each in the order the test names them: here
-  // Chromium, then WebKit, whose missing build keeps the test from running; the browser launched for the web app is closed.
-  test('a test on a web app and a WebKit app whose build is missing readies Chromium, fails at WebKit, and closes the browser it launched', async () => {
+  // A test on a web app and a WebKit app readies each in the order the test names them: here Chromium, then WebKit, whose
+  // missing program keeps the test from running; the browser launched for the web app is closed.
+  test('a test on a web app and a WebKit app whose program is missing readies Chromium, fails at WebKit, and closes the browser it launched', async () => {
     const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
 
 export default defineConfig({
@@ -351,11 +351,10 @@ export default defineConfig({
 test('creates on Chromium, checks on WebKit', { apps: ['web', 'webkit'] }, async () => {})
 `
     const root = tempProject({ 'retest.config.ts': config, 'tests/mixed.retest.ts': tests })
-    const record = await runProject(root, { files: ['tests/mixed.retest.ts'] })
+    const record = await runProject(root, { files: ['tests/mixed.retest.ts'], fake: noWebKitBuild })
     const [result] = record.result.files.flatMap((file) => file.tests)
     assert.equal(result?.status, 'not_run')
-    if (webKitHostRefusal === undefined) assert.ok(result?.failure?.message.startsWith(`No WebKit build at ${join(root, 'no-webkit-build')}, the path executablePath gives: `), result?.failure?.message)
-    else assert.equal(result?.failure?.message, webKitHostRefusal)
+    assert.equal(result?.failure?.message, `No browser at ${join(root, 'no-webkit-build')}.`)
     assert.deepEqual(eventsOfType(record.events, 'test.started'), [], 'the test never started')
     assert.equal(record.browsers.length, 1, 'only Chromium launched; nothing stood in for WebKit')
     assert.equal(record.browsers[0]?.closed, true, 'the browser launched for the web app was closed')
@@ -387,9 +386,9 @@ test('creates on the web, checks on the Mac', { apps: ['web', 'mac'] }, async ()
     assert.equal(record.browsers[0]?.closed, true, 'the browser launched for the web app was closed')
   })
 
-  // WebKit has a driver now, so its attempts are real attempts of their own target and take that target's share of the
-  // browsers; a WebKit target with no build launches none of them, and Chromium's tests still pass in theirs.
-  test('a WebKit target with no build takes its own share of the browsers, launches none, and Chromium’s tests still pass', async () => {
+  // A WebKit target's attempts are real attempts of their own target and take that target's share of the browsers; a
+  // WebKit target whose program is missing launches none of them, and Chromium's tests still pass in theirs.
+  test('a WebKit target whose program is missing takes its own share of the browsers, launches none, and Chromium’s tests still pass', async () => {
     const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
 
 export default defineConfig({
@@ -406,7 +405,7 @@ test('runs on Chromium', async ({ page }) => {
 for (const name of ['one', 'two', 'three']) test(\`runs on WebKit \${name}\`, { apps: ['webkit'] }, async () => {})
 `
     const root = tempProject({ 'retest.config.ts': config, 'tests/a.retest.ts': tests, 'tests/b.retest.ts': tests })
-    const record = await runProject(root, { files: ['tests/a.retest.ts', 'tests/b.retest.ts'], workers: 2, browsers: 2 })
+    const record = await runProject(root, { files: ['tests/a.retest.ts', 'tests/b.retest.ts'], workers: 2, browsers: 2, fake: noWebKitBuild })
     const results = record.result.files.flatMap((file) => file.tests)
     assert.deepEqual(results.filter((result) => result.status === 'passed').map((result) => result.name), ['runs on Chromium', 'runs on Chromium'])
     assert.deepEqual(new Set(results.filter((result) => result.status !== 'passed').map((result) => result.failure?.class)), new Set(['setup_failed']))
@@ -451,7 +450,7 @@ test('syncs', { apps: ['web', 'webkit'], state: { web: 'signed-in' } }, async ()
 test('syncs on the Mac', { apps: ['web', 'mac'], state: { web: 'signed-in' } }, async () => {})
 `
 
-  // WebKit is not refused either, so a test on Chromium and WebKit needs its setup as one on a native app does: the setup
+  // WebKit is not refused, so a test on Chromium and WebKit needs its setup as one on a native app does: the setup
   // starts its server, which here never answers, so the setup and the test that needs it do not run.
   test('runs for a test on Chromium and WebKit, which is not refused', async () => {
     const root = tempProject({ 'retest.config.ts': config, 'tests/setup.retest.ts': setup, 'tests/sync.retest.ts': sync })
@@ -512,8 +511,7 @@ describe('doctor', () => {
     const checks = await runChecks(config(), {
       ...(tools === undefined ? {} : { tools }),
       dependencies: {
-        resolveExecutable: (target) => ({ ok: true, path: target.browser === 'chromium' ? (target.executablePath ?? '/fake/chromium') : `/fake/${target.browser}` }),
-        launchBrowser: (options, timeoutMs) => launched.launch(options, timeoutMs),
+        launchBrowser: (options, timeoutMs) => launched.launch({ ...options, executablePath: options.executablePath ?? `/fake/${options.engine}` }, timeoutMs),
         probeReady: async () => true,
         startAppServer: () => Promise.reject(new Error('no server is started')),
         env,
@@ -525,22 +523,17 @@ describe('doctor', () => {
     return { rows: checks.map(({ group, subject, ok, text, fix }) => [group, subject, ok, ok ? '' : text, fix ?? '']), launches: launched.browsers.length }
   }
 
-  const webkitRefused = 'A WebKit target needs a build. Give its executablePath, or set RETEST_WEBKIT_BUILD, to an unpacked Playwright WebKit build 2359, the folder or the executable inside it.'
-
-  test('reads an iOS simulator and a macOS target from an empty executor cache under HOME, with the command that builds each, refuses a WebKit target with no build by name, and launches only the Chromium target', { skip: buildPlatform() === 'mac-arm64' ? false : `unverified here: the executors are pinned for macOS arm64, and this machine is ${process.platform} ${process.arch}` }, async (t) => {
+  test('reads an iOS simulator and a macOS target from an empty executor cache under HOME, with the command that builds each, and launches the Chromium and WebKit targets alone', { skip: buildPlatform() === 'mac-arm64' ? false : `unverified here: the executors are pinned for macOS arm64, and this machine is ${process.platform} ${process.arch}` }, async (t) => {
     const home = tempFolder('retest-doctor-home-')
     const { rows, launches } = await doctor({ HOME: home }, (await fakeTools(t)).tools)
-    const webkitBuild = rows.find(([group, subject]) => group === 'builds' && subject === 'webkit')
-    assert.deepEqual(rows.filter((row) => row !== webkitBuild), [
+    assert.deepEqual(rows, [
       ['web', 'chromium()', true, '', ''],
-      ['web', "{ browser: 'webkit' }", false, webkitRefused, ''],
+      ['web', "{ browser: 'webkit' }", true, '', ''],
       ['iphone', "{ platform: 'ios-simulator', device: 'iPhone 17', runtime: '26.0' }", false, "WebDriverAgent 16.13.6 is not built in Retest's cache", 'Run npx retest install webdriveragent to build it from its pinned commit; otherwise the first run builds it.'],
       ['mac', "{ platform: 'macos' }", false, "WebDriverAgentMac (appium-mac2-driver) 4.3.6 is not built in Retest's cache", 'Run npx retest install mac2 to build it from its pinned commit; otherwise the first run builds it.'],
       ['macos', 'Screen Recording', true, '', ''],
     ])
-    assert.equal(webkitBuild?.[3], 'WebKit (Playwright build) 26.6 (build 2359) is not installed, and the target names no build')
-    assert.equal(webkitBuild?.[4], 'Run npx retest install webkit, then give the target its executablePath or set RETEST_WEBKIT_BUILD.')
-    assert.equal(launches, 1, 'only the Chromium target launched')
+    assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
     assert.deepEqual(readdirSync(home), [], 'doctor built, installed and wrote nothing under HOME')
   })
 
@@ -551,15 +544,15 @@ describe('doctor', () => {
       ['mac', "{ platform: 'macos' }", false, 'HOME is not set to an absolute folder, so Retest has no cache to read the WebDriverAgentMac (appium-mac2-driver) 4.3.6 build from.', ''],
     ])
     assert.deepEqual(rows.filter(([group]) => group === 'builds'), [], 'without HOME no builds row is read either')
-    assert.equal(launches, 1, 'only the Chromium target launched')
+    assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
   })
 
-  test('on Windows gives each native target the refusal a run gives it, reads no executor and launches only the Chromium target', { skip: windowsOnly('the refusal reads the machine it runs on') }, async () => {
+  test('on Windows gives each native target the refusal a run gives it, reads no executor and launches the browser targets alone', { skip: windowsOnly('the refusal reads the machine it runs on') }, async () => {
     const { rows, launches } = await doctor({})
     assert.deepEqual(rows.filter(([group]) => group === 'iphone' || group === 'mac'), [
       ['iphone', "{ platform: 'ios-simulator', device: 'iPhone 17', runtime: '26.0' }", false, 'apps.iphone is an iOS simulator app, which Retest runs only on a Mac with Xcode.', ''],
       ['mac', "{ platform: 'macos' }", false, 'apps.mac is a macOS app, which Retest runs only on a Mac.', ''],
     ])
-    assert.equal(launches, 1, 'only the Chromium target launched')
+    assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
   })
 })

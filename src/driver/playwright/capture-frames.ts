@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../browser/contract.ts'
+import type { WebEngine } from '../contract.ts'
 import type { CaptureAvailability, CaptureMode, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GrabbedImage, StartCapture } from '../../media/capture.ts'
 import type { CaptureSourceName, RecordIdentity } from '../../protocol/identity.ts'
 import type { Page } from './library.ts'

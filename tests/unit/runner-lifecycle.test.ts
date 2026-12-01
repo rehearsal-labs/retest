@@ -16,7 +16,7 @@ import { childLogFile, eventsFile, resultFile } from '../../src/protocol/run-fol
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
-import { RunFolderError, runFiles } from '../../src/runner/run.ts'
+import { runFilesWith, RunFolderError } from '../../src/runner/run.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { eventsOfType, isGoneWithin, isRunning, printedPids, rootDir, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
@@ -104,8 +104,8 @@ describe('deadlines', () => {
     assert.match(test.failure?.message ?? '', /was still running when the test returned/)
     const clicks = eventsOfType(record.events, 'action.failed').filter((event) => event.testId === test.testId)
     assert.deepEqual(
-      clicks.map((event) => [event.failure.class, event.failure.message]),
-      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.']],
+      clicks.map((event) => [event.failure.class, event.failure.message, event.failure.details?.['inputSent']]),
+      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.', true]],
     )
     const stopped = record.browsers[0]?.pages.flatMap((page) => page.stopped) ?? []
     assert.deepEqual(stopped, [{ kind: 'click', locator: { by: 'testId', value: 'missing' } }])
@@ -170,6 +170,7 @@ describe('the browser', () => {
     const failure = lostClick(record)
     assert.equal(failure.class, 'outcome_unknown')
     assert.match(failure.message, /^The browser was lost during getByTestId\('save-task'\)\.click\(\), which had not answered 1000 ms later, so whether it took effect is unknown\./)
+    assert.equal(failure.details?.['inputSent'], true, 'the click may have reached the page, and its failure says so')
     const [click] = eventsOfType(record.events, 'action.failed')
     // A timer can fire up to a millisecond before the clock agrees, as Deadline allows.
     assert.ok((click?.durationMs ?? 0) >= 999, `the page had its grace period, and the click was reported after ${click?.durationMs} ms`)
@@ -296,8 +297,8 @@ describe('interruption', () => {
     })
     const clicks = eventsOfType(record.events, 'action.failed')
     assert.deepEqual(
-      clicks.map((event) => [event.failure.class, event.failure.message]),
-      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.']],
+      clicks.map((event) => [event.failure.class, event.failure.message, event.failure.details?.['inputSent']]),
+      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.', true]],
     )
     assert.equal(record.result.exitCode, 130)
   })
@@ -733,7 +734,7 @@ describe('the run folder', () => {
       headless: true,
       signal: new AbortController().signal,
     }
-    await assert.rejects(runFiles(options, [], launch), RunFolderError)
+    await assert.rejects(runFilesWith(options, [], launch), RunFolderError)
     assert.equal(browsers.length, 0)
   })
 })

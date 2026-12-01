@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { pageFactsOf } from '../../src/browser/document-facts.ts'
+import { pageFactsOf } from '../../src/driver/playwright/document-facts.ts'
 
 // The parent redacts a title before it cleans or cuts it, so the browser hands it over as the page has it.
 test('page facts keep the origin and path of the address, and the title as the page has it', () => {

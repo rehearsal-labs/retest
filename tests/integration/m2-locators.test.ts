@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Acceptance check 3: role, label and text locators, through test files run by the command line in real Chrome,
 // against the conformance page `fixtures/task-app/locators-page.ts`.
@@ -10,27 +9,18 @@ import { drivenByPlaywright } from './engines.ts'
 // On the Playwright driver labels and the order of matches are Playwright's (SURFACE C-001, C-003, C-170): getByLabel
 // reads a <label>, aria-label and aria-labelledby, never a title or a placeholder, finds a button its aria-label names and
 // a hidden field, and the matches of a role in an open shadow root come after those of the document.
-const playwright = drivenByPlaywright()
-const titleAndPlaceholder = playwright
-  ? `  await expect(page.getByLabel('Search tasks')).toHaveCount(0)
+const titleAndPlaceholder = `  await expect(page.getByLabel('Search tasks')).toHaveCount(0)
   await expect(page.getByLabel('City')).toHaveCount(0)`
-  : `  await expect(page.getByLabel('Search tasks')).toHaveValue('search by title')
-  await expect(page.getByLabel('City')).toHaveValue('city by placeholder')`
-const emailField = playwright
-  ? `  await expect(page.getByLabel('Email')).toHaveCount(2)
+const emailField = `  await expect(page.getByLabel('Email')).toHaveCount(2)
   await expect(page.getByLabel('Email').first()).toHaveValue('email by label for')`
-  : `  await expect(page.getByLabel('Email')).toHaveValue('email by label for')`
-const emails = playwright ? 3 : 2
-const hiddenFields = playwright ? 1 : 0
-const trees = playwright ? `['one', 'three', 'two']` : `['one', 'two', 'three']`
+const emails = 3
+const hiddenFields = 1
+const trees = `['one', 'three', 'two']`
 // Playwright's role finder leaves out what aria-hidden, display, hidden and visibility hide, but not what inert hides
 // (SURFACE C-001), so the inert Delete button is a second match there.
-const deletes = playwright
-  ? `  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText(['shown', 'inert'])
+const deletes = `  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText(['shown', 'inert'])
   await page.getByRole('button', { name: 'Delete' }).first().click()`
-  : `  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText('shown')
-  await page.getByRole('button', { name: 'Delete' }).click()`
-const deleteClicked = playwright ? { by: 'role', role: 'button', name: 'Delete', pick: 'first' } : { by: 'role', role: 'button', name: 'Delete' }
+const deleteClicked = { by: 'role', role: 'button', name: 'Delete', pick: 'first' }
 
 const locatorTests = `import { expect, test } from '@rehearsal-labs/retest'
 

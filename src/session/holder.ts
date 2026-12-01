@@ -1,6 +1,6 @@
 import type { AgentSession } from '../agent/session.ts'
 import type { AgentLaunchers } from '../agent/targets.ts'
-import type { WebEngine } from '../browser/contract.ts'
+import type { WebEngine } from '../driver/contract.ts'
 import type { LoadedConfig } from '../config/loaded.ts'
 import type { ConfigResult } from '../config/validate.ts'
 import type { Failure } from '../protocol/failures.ts'
@@ -17,8 +17,8 @@ import type { HolderSettings } from './settings.ts'
 import type { FindTarget, HostTargets } from './targets.ts'
 import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndArgs, EndedSession, EndingKind, HelloAnswer, HolderEndReason, HolderFacts, KeptFrom, ListAnswer, LookArgs, OpenAnswer, OpenArgs, RunAnswer, RunArgs, SessionFacts, SessionRequest, TryArgs } from './wire.ts'
 import { join } from 'node:path'
-import { AgentHost, AgentHostError } from '../agent/host.ts'
-import { closeGraceMs } from '../browser/contract.ts'
+import { AgentHost, AgentHostError, withStandInBrowsers } from '../agent/host.ts'
+import { closeGraceMs } from '../driver/contract.ts'
 import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
@@ -746,10 +746,11 @@ export class SessionHolder {
         budget,
         logFolder: dependencies.logFolder,
         timeouts: { hold: settings.holdMs, lease: settings.idleMs },
-        ...(dependencies.launchers === undefined ? {} : { launchers: dependencies.launchers }),
         ...(secrets.secrets.size === 0 ? {} : { secrets: { values: Object.fromEntries(secrets.secrets), origins } }),
         hiddenVariables: [...secretVariables(loaded.config.secrets), ...judgeVariables(loaded.config.evaluation), startVariable],
       })
+      // Retest's own tests give the holder stand-in browsers, which the host starts in the Playwright driver's place.
+      if (dependencies.launchers !== undefined) withStandInBrowsers(host, dependencies.launchers)
     } catch (error) {
       return { ok: false, failure: error instanceof AgentHostError ? error.failure : failure('setup_failed', `Retest could not make the session holder's agent host: ${errorMessage(error)}`) }
     }

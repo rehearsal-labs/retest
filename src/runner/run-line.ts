@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../browser/contract.ts'
+import type { OwnedPage } from '../driver/contract.ts'
 import type { EventBody, EventOrigin, RetestEvent } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
@@ -240,7 +240,7 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
     }
     const closed = await child.close(abortGraceMs)
     const ended = fileProcessFailure({ file: lineFile, closed, errors: child.errors, killed: child.killed, exitRecorded: laterTestsReason(lineTestName, report) !== undefined })
-    const verdict = withEvaluationFailures({ reported: report.failure, recorded: [], observed: report.observed ?? [] })
+    const verdict = withEvaluationFailures({ reported: report.failure, recorded: [], observed: [...(report.observed ?? []), ...running.sentAfterReport] })
     if (verdict === undefined) return answer(ended)
     return answer(ended === undefined ? verdict : withAlso(verdict, [ended]))
   } finally {

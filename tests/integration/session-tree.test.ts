@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { TreeNode } from '../../src/driver/playwright/tree.ts'
 import type { LookAnswer } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
@@ -14,7 +14,6 @@ import { lookAt } from '../../src/session/look.ts'
 import { ScreenWatch } from '../../src/session/screen-watch.ts'
 import { lookAnswerSchema } from '../../src/session/wire.ts'
 import { assertOk, browserPath, closeMs, goto, scratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // The page as a short tree of roles and names, on the Playwright driver, on a page of this test's own, on Chromium,
 // Firefox and WebKit: what a person can act on and what announces itself, in document order, cut at the limit with a
@@ -69,12 +68,6 @@ const many = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ 
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 
-// Playwright's own Firefox and WebKit are installed only for a run with the driver switch on.
-function absence(engine: WebEngine): string | undefined {
-  if (engine === 'chromium' || drivenByPlaywright()) return undefined
-  return `Playwright's own ${engine === 'firefox' ? 'Firefox' : 'WebKit'} build is installed only for a run with driver=playwright.`
-}
-
 async function opened(t: TestContext, engine: WebEngine, baseUrl: string): Promise<PlaywrightPage> {
   const folder = await scratchFolder(t)
   const program = engine === 'chromium' ? { executablePath: browserPath() } : {}
@@ -91,7 +84,7 @@ function line(node: TreeNode): string {
 }
 
 for (const engine of engines) {
-  describe(`the page's tree on the Playwright driver, ${engine}`, { skip: absence(engine) ?? false }, () => {
+  describe(`the page's tree on the Playwright driver, ${engine}`, () => {
     test('lists what a person can act on and what announces itself, and no password field holds its value', async (t) => {
       const site = await servePages(t, { '/form': form, '/many': many })
       const page = await opened(t, engine, site.url)

@@ -1,4 +1,4 @@
-import type { AddedCommand } from '../../browser/contract.ts'
+import type { AddedCommand } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'

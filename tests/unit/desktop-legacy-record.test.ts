@@ -8,13 +8,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { sweepOrphanedFirefoxes } from '../../src/browser/firefox/orphans.ts'
-import { ownerRecordFile } from '../../src/browser/firefox/profile.ts'
-import { homeRecordFile } from '../../src/browser/webkit/process.ts'
-import { sweepWebKitHomes } from '../../src/browser/webkit/sweep.ts'
 import { takeInstallLock } from '../../src/cli/install/lock.ts'
-import { readMachine } from '../../src/cli/install/process-start.ts'
 import { takeDesktopLock } from '../../src/native/desktop-lock.ts'
+import { readMachine } from '../../src/cli/install/process-start.ts'
 import { readProcessTable, systemTools } from '../../src/native/processes.ts'
 import { sweepOwnedFolders } from '../../src/native/temporary-folders.ts'
 import { processRuns } from '../../src/runner/media-leftovers.ts'
@@ -26,8 +22,8 @@ import { unpinnedMedia } from '../support/unpinned-host.ts'
 import { fakeMediaStarter, recordProject } from './runner-recording-fakes.ts'
 
 const desktopOnly = { skip: process.platform === 'darwin' ? false : 'the desktop kernel lock requires macOS' }
-// WebKit and native apps run on macOS only, so their readers' records exist nowhere else Retest runs.
-const macReaders = { skip: unixOnly('WebKit and native apps do not run on Windows') }
+// Native apps run on macOS only, so their readers' records exist nowhere else Retest runs.
+const macReaders = { skip: unixOnly('native apps do not run on Windows') }
 
 async function fixture(t: TestContext, gone: boolean): Promise<{ root: string; process: OwnedProcessIdentity }> {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'retest-record-recovery-'))
@@ -106,30 +102,6 @@ test('a legacy desktop record keeps a present runner even when its holder is abs
 })
 
 for (const gone of [true, false]) {
-  test(`legacy Firefox record whose recorded PIDs are ${gone ? 'absent is removed' : 'present is retained with its file'}`, async t => {
-    const { root, process: identity } = await fixture(t, gone)
-    const folder = join(root, `retest-firefox-${identity.pid}-legacy`)
-    const file = join(folder, ownerRecordFile)
-    await mkdir(join(folder, 'profile'), { recursive: true })
-    await writeFile(file, JSON.stringify({ version: 1, owner: { pid: identity.pid, startedAt: 'old-zone start', command: identity.command }, firefox: { pid: identity.pid, startedAt: 'old-zone start', command: identity.command, route: 'spawn' }, profile: join(folder, 'profile') }))
-    const signals: number[] = []
-    // Windows reads the launcher through retest-supervisor, and ends no Firefox: its job ended with its runner.
-    const report = process.platform === 'win32' ? await sweepOrphanedFirefoxes(root) : await sweepOrphanedFirefoxes(root, { read: readProcessTable, kill: pid => { signals.push(pid) } })
-    assert.deepEqual(signals, [])
-    assert.equal(existsSync(folder), !gone)
-    if (gone) assert.deepEqual(report.removed, [folder])
-    else { assert.ok(report.kept.join(' ').includes(file)); assert.match(report.kept.join(' '), /once no runner is running/) }
-  })
-  test(`legacy WebKit record whose recorded PIDs are ${gone ? 'absent is removed' : 'present is retained with its file'}`, macReaders, async t => {
-    const { root, process: identity } = await fixture(t, gone)
-    const folder = join(root, `retest-webkit-${identity.pid}-legacy`)
-    const file = join(folder, homeRecordFile)
-    await mkdir(folder)
-    await writeFile(file, JSON.stringify({ version: 1, path: folder, launcher: { pid: identity.pid, startedAt: 'old-zone start' }, processes: [] }))
-    const notes = await sweepWebKitHomes(root)
-    assert.equal(existsSync(folder), !gone)
-    if (!gone) { assert.ok(notes.join(' ').includes(file)); assert.match(notes.join(' '), /once no runner is running/) }
-  })
   test(`legacy native folder record whose PID is ${gone ? 'absent is removed' : 'present is retained with its file'}`, macReaders, async t => {
     const { root, process: identity } = await fixture(t, gone)
     const folder = join(root, 'retest-executor-legacy')
@@ -163,8 +135,8 @@ for (const gone of [true, false]) {
   })
 }
 
-for (const reader of ['native', 'firefox', 'webkit', 'media', 'install'] as const) {
-  test(`current ${reader} record with a present PID and mismatched start cannot free anything`, { skip: reader === 'native' || reader === 'webkit' ? macReaders.skip : reader === 'firefox' ? unixOnly('a Windows start is exact, so a present pid with another start is another process and its launcher is gone') : false }, async t => {
+for (const reader of ['native', 'media', 'install'] as const) {
+  test(`current ${reader} record with a present PID and mismatched start cannot free anything`, { skip: reader === 'native' ? macReaders.skip : false }, async t => {
     const { root, process: identity } = await fixture(t, false)
     if (reader === 'media') {
       assert.equal(await processRuns({ startTimeVersion: 1, pid: identity.pid, startedAt: 'mismatched start' }), undefined)
@@ -181,21 +153,10 @@ for (const reader of ['native', 'firefox', 'webkit', 'media', 'install'] as cons
       assert.ok(!existsSync(join(path, '2.json')))
       return
     }
-    const path = join(root, reader === 'native' ? 'retest-executor-current' : `retest-${reader}-${identity.pid}-current`)
+    const path = join(root, 'retest-executor-current')
     await mkdir(path)
-    if (reader === 'native') {
-      await writeFile(join(path, 'retest-owner.json'), JSON.stringify({ startTimeVersion: 1, pid: identity.pid, startedAt: 'mismatched start' }))
-      assert.deepEqual((await sweepOwnedFolders(systemTools, root)).removed, [])
-    } else if (reader === 'firefox') {
-      const signals: number[] = []
-      await writeFile(join(path, ownerRecordFile), JSON.stringify({ version: 1, startTimeVersion: 1, owner: { pid: identity.pid, startedAt: 'mismatched start', command: identity.command }, firefox: { pid: identity.pid, startedAt: identity.startedAt, command: identity.command, route: 'spawn' }, profile: join(path, 'profile') }))
-      const report = await sweepOrphanedFirefoxes(root, { read: readProcessTable, kill: pid => { signals.push(pid); throw new Error('no fixture signal is permitted') } })
-      assert.deepEqual(signals, [])
-      assert.deepEqual(report.removed, [])
-    } else {
-      await writeFile(join(path, homeRecordFile), JSON.stringify({ version: 1, startTimeVersion: 1, path, launcher: { pid: identity.pid, startedAt: 'mismatched start' }, processes: [] }))
-      await sweepWebKitHomes(root)
-    }
+    await writeFile(join(path, 'retest-owner.json'), JSON.stringify({ startTimeVersion: 1, pid: identity.pid, startedAt: 'mismatched start' }))
+    assert.deepEqual((await sweepOwnedFolders(systemTools, root)).removed, [])
     assert.ok(existsSync(path))
   })
 }

@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine, WebRuntime, WebSession } from '../../src/browser/contract.ts'
+import type { WebEngine, WebRuntime, WebSession } from '../../src/driver/contract.ts'
 import type { DiagnosticSink, Observation } from '../../src/diagnostics/observations.ts'
 import type { Browser } from '../../src/driver/playwright/library.ts'
 import assert from 'node:assert/strict'
@@ -16,7 +16,6 @@ import { abortReasons, type AbortReason } from '../../src/protocol/routes.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { assertOk, browserPath, closeMs, goto, observeUntil, scratchFolder, servePages, setupMs, within } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane B4 on the Playwright driver, on Chromium, Firefox and WebKit: every named refusal fails the page's request with the
 // engine's own error and is marked as the route's in the records; a frame of another site is answered by the page's
@@ -24,7 +23,6 @@ import { drivenByPlaywright } from './engines.ts'
 // made-up response served, the fact a secret fill reads (R1). Each engine's reasons are written into the test's output.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? undefined : 'These cases are the Playwright driver\'s; set RETEST_DRIVER=playwright to run them.'
 
 async function started(t: TestContext, engine: WebEngine): Promise<WebRuntime> {
   const folder = await scratchFolder(t)
@@ -118,15 +116,15 @@ const refusalsPage = `<!doctype html><title>Refusals</title><ul data-testid="end
 </script>`
 
 for (const engine of engines) {
-  test(`${engine}: every named refusal fails the page's request, and its record names the route and the engine's own reason`, { skip }, async (t) => {
+  test(`${engine}: every named refusal fails the page's request, and its record names the route and the engine's own reason`, async (t) => {
     const site = await servePages(t, { '/': refusalsPage })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
     const { sink, observations } = hearing()
-    assert.ok(page.collectDiagnostics !== undefined && page.addRoute !== undefined)
+    assert.ok(page.collectDiagnostics !== undefined && page.addRouteIn !== undefined)
     const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
-    for (const name of abortReasons) assert.deepEqual(await page.addRoute(`**/refused/${name}`, { abort: name }, defaultTimeouts.action), { ok: true })
+    for (const name of abortReasons) assert.deepEqual(await page.addRouteIn('page', `**/refused/${name}`, { abort: name }, defaultTimeouts.action), { ok: true })
     assertOk(await goto(page, '/'))
     await observeUntil(page, 'status', (seen) => seen.text === 'Done')
     await observeUntil(page, 'ended', (seen) => seen.text === abortReasons.map((name) => `${name} failed`).join(', '))
@@ -143,15 +141,15 @@ for (const engine of engines) {
     assert.deepEqual(reasons, abortReasons.map((name) => [name, refusalReason(engine, name)]))
   })
 
-  test(`${engine}: a frame of another site is answered by the page's routes (C-040)`, { skip }, async (t) => {
+  test(`${engine}: a frame of another site is answered by the page's routes (C-040)`, async (t) => {
     const site = await servePages(t, { '/': '<!doctype html><title>Outer</title>', '/inner': '<!doctype html><p data-testid="inner">From the server</p>' })
     const other = site.url.replace('127.0.0.1', 'localhost')
     const outer = `<!doctype html><title>Outer</title><iframe src="${other}/inner"></iframe>`
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
-    assert.ok(page.addRoute !== undefined)
-    assert.deepEqual(await page.addRoute('**/outer', { contentType: 'text/html', body: outer }, defaultTimeouts.action), { ok: true })
-    assert.deepEqual(await page.addRoute('http://localhost:*/inner', { contentType: 'text/html', body: '<!doctype html><p>From the route</p>' }, defaultTimeouts.action), { ok: true })
+    assert.ok(page.addRouteIn !== undefined)
+    assert.deepEqual(await page.addRouteIn('page', '**/outer', { contentType: 'text/html', body: outer }, defaultTimeouts.action), { ok: true })
+    assert.deepEqual(await page.addRouteIn('page', 'http://localhost:*/inner', { contentType: 'text/html', body: '<!doctype html><p>From the route</p>' }, defaultTimeouts.action), { ok: true })
     const { sink, observations, until } = hearing()
     assert.ok(page.collectDiagnostics !== undefined)
     const collection = await page.collectDiagnostics(sink, setupMs)
@@ -165,7 +163,7 @@ for (const engine of engines) {
     assert.equal(answered?.kind === 'response' ? answered.route : undefined, "'http://localhost:*/inner'")
   })
 
-  test(engine === 'webkit' ? 'webkit: a made-up redirect is refused by name, since WebKit never follows one' : `${engine}: a made-up redirect is followed by a fetch and by a navigation, each hop recorded in one chain`, { skip }, async (t) => {
+  test(engine === 'webkit' ? 'webkit: a made-up redirect is refused by name, since WebKit never follows one' : `${engine}: a made-up redirect is followed by a fetch and by a navigation, each hop recorded in one chain`, async (t) => {
     const site = await servePages(t, {
       '/': `<!doctype html><title>Jumps</title><p data-testid="jump">Not asked</p><script>
         const late = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 4000)) // the page's own bound, so a fetch that never ends reads as one
@@ -177,10 +175,10 @@ for (const engine of engines) {
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
     const { sink, observations } = hearing()
-    assert.ok(page.collectDiagnostics !== undefined && page.addRoute !== undefined)
+    assert.ok(page.collectDiagnostics !== undefined && page.addRouteIn !== undefined)
     const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
-    const added = await page.addRoute('**/jump', { status: 302, headers: { location: '/landing' } }, defaultTimeouts.action)
+    const added = await page.addRouteIn('page', '**/jump', { status: 302, headers: { location: '/landing' } }, defaultTimeouts.action)
     // Playwright's WebKit never follows a made-up redirect, whether a fetch or a navigation asked: the request waits for
     // good. WebKit refuses such a route by name.
     if (engine === 'webkit') {
@@ -198,7 +196,7 @@ for (const engine of engines) {
     assert.equal(navigated.ok && navigated.kind === 'goto' ? navigated.url : undefined, `${site.url}/landing`)
   })
 
-  test(`${engine}: a logged object the engine shortened keeps none of its text, and a value is written whole`, { skip }, async (t) => {
+  test(`${engine}: a logged object the engine shortened keeps none of its text, and a value is written whole`, async (t) => {
     const long = `start-${'x7Qm2'.repeat(30)}-end`
     const site = await servePages(t, { '/': `<!doctype html><title>Logs</title><script>console.log('whole', ${JSON.stringify(long)}); console.log('object', { long: ${JSON.stringify(long)}, short: 'kept' })</script>` })
     const browser = await started(t, engine)
@@ -217,7 +215,7 @@ for (const engine of engines) {
     for (let index = 0; index + 10 <= long.length; index += 1) assert.equal(object.includes(long.slice(index, index + 10)) && !object.includes(long), false, `no part of the shortened value is kept: ${object}`)
   })
 
-  test(`${engine}: the routes name each document a made-up response served, and a frame it wrote, and no document whose script one served`, { skip }, async (t) => {
+  test(`${engine}: the routes name each document a made-up response served, and a frame it wrote, and no document whose script one served`, async (t) => {
     const site = await servePages(t, { '/real': '<!doctype html><title>Real</title><p>Real</p>', '/scripted': '<!doctype html><title>Scripted</title><script src="/app.js"></script>' })
     const library = await loadPlaywright()
     const raw: Browser = await library[engine].launch({ headless: true, ...(engine === 'chromium' ? { executablePath: browserPath() } : {}) })
@@ -248,15 +246,15 @@ for (const engine of engines) {
     assert.deepEqual(errors, [])
   })
 
-  test(`${engine}: a secret is refused by name in a document a route served, and typed into a document from the server whose fetch a route answered (R1)`, { skip }, async (t) => {
+  test(`${engine}: a secret is refused by name in a document a route served, and typed into a document from the server whose fetch a route answered (R1)`, async (t) => {
     const canary = 'CANARY-b4-6f1d'
     const real = `<!doctype html><title>Real</title><input data-testid="field"><p data-testid="data">Asking</p><script>fetch('/api/data').then((response) => response.text()).then((text) => { document.querySelector('[data-testid="data"]').textContent = text })</script>`
     const site = await servePages(t, { '/real': real })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
-    assert.ok(page.addRoute !== undefined)
-    assert.deepEqual(await page.addRoute('**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><input data-testid="field">' }, defaultTimeouts.action), { ok: true })
-    assert.deepEqual(await page.addRoute('**/api/data', { body: 'made-up data' }, defaultTimeouts.action), { ok: true })
+    assert.ok(page.addRouteIn !== undefined)
+    assert.deepEqual(await page.addRouteIn('page', '**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><input data-testid="field">' }, defaultTimeouts.action), { ok: true })
+    assert.deepEqual(await page.addRouteIn('page', '**/api/data', { body: 'made-up data' }, defaultTimeouts.action), { ok: true })
     const fill = { kind: 'fill' as const, locator: { by: 'testId' as const, value: 'field' }, value: canary, secret: 'password', allowedOrigins: [site.url] }
 
     assertOk(await goto(page, '/made-up'))
@@ -277,7 +275,7 @@ for (const engine of engines) {
 
 // Lane B10, finding 13 of the second review: on Chromium a service worker's lines reach the context, which every page
 // of it, a popup included, shares. Each line is recorded once for the context, by its first page's records.
-test("chromium: a service worker's line and request are recorded once, for the page, and not again for its popup", { skip }, async (t) => {
+test("chromium: a service worker's line and request are recorded once, for the page, and not again for its popup", async (t) => {
   const pages: Record<string, { type: string; body: string }> = {
     '/': { type: 'text/html', body: `<!doctype html><title>Worker</title><p data-testid="status">waiting</p>
 <button data-testid="open" onclick="window.open('/popup')">Open</button><button data-testid="ping">Ping</button>

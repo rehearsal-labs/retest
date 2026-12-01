@@ -5,12 +5,11 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { LaunchError } from '../../src/browser/contract.ts'
-import { BrowserError } from '../../src/browser/browser-error.ts'
-import { ProcessLaunchError } from '../../src/browser/chromium-process.ts'
+import { LaunchError } from '../../src/driver/contract.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
+import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable } from '../support/project.ts'
 import { quickTimeouts } from '../support/run-harness.ts'
 
 function appOf(name: string, ...targets: LoadedTarget[]): LoadedApp {
@@ -27,7 +26,6 @@ function pool(overrides: Partial<BrowserPoolOptions> = {}): { pool: BrowserPool;
   const lost: string[] = []
   const options: BrowserPoolOptions = {
     launch: launched.launch,
-    findExecutable: fakeExecutable,
     logFile: (app, target) => `/logs/${app}-${target}.log`,
     headless: true,
     named: true,
@@ -88,19 +86,6 @@ describe('BrowserPool', () => {
     assert.equal(free, true)
   })
 
-  test('a rejected Chromium launch stays in cleanup while its owned processes remain', async () => {
-    const gone = Promise.withResolvers<void>()
-    const { pool: browsers } = pool({
-      launch: async () => { throw new ProcessLaunchError('The launch failed and its process remained.', gone.promise, { failureClass: 'cleanup_failed' }) },
-      timeouts: { setup: 100, cleanup: 10 },
-    })
-    const ready = await browsers.ensure(appOf('web', stable), stable)
-    assert.ok(!ready.ok)
-    assert.equal(ready.failure.class, 'cleanup_failed')
-    await assert.rejects(browsers.close(), /abandoned browser or Electron launch did not finish cleanup/)
-    gone.resolve()
-  })
-
   test('launches each distinct target once, and tells of each app target the first time it is used', async () => {
     const { pool: browsers, started, launched } = pool()
     const web = appOf('web', stable, beta)
@@ -123,14 +108,14 @@ describe('BrowserPool', () => {
     assert.equal(browsers.started.length, 3)
   })
 
-  test('an emulated target is a browser of its own, and its pages get the emulation for that browser version', async () => {
+  test("an emulated target is a browser of its own, and its pages get the emulation of Playwright's device", async () => {
     const { pool: browsers, started, launched } = pool()
     const web = appOf('web', stable, phone)
     await browsers.ensure(web, stable)
     const emulated = await browsers.ensure(web, phone)
     assert.ok(emulated.ok)
     assert.equal(launched.browsers.length, 2)
-    assert.match(emulated.value.emulation?.userAgent ?? '', /Chrome\/140\.0\.0\.0 Mobile/)
+    assert.deepEqual(emulated.value.emulation, (await playwrightDevice('Pixel 9'))?.emulation)
     assert.deepEqual(started[1]?.info.target, { name: 'phone', emulation: emulated.value.emulation, device: 'Pixel 9' })
   })
 
@@ -144,7 +129,7 @@ describe('BrowserPool', () => {
     assert.equal(own.launched.browsers[0]?.launchOptions.headless, false)
   })
 
-  test('a browser that fails to launch, or cannot be found, fails every app target that needs it without trying again', async () => {
+  test('a browser that fails to launch fails every app target that needs it without trying again', async () => {
     let attempts = 0
     const failing = pool({
       launch: async () => {
@@ -160,10 +145,6 @@ describe('BrowserPool', () => {
       { class: 'setup_failed', message: 'No browser at /fake/stable.' },
     ])
     assert.equal(attempts, 1)
-    const missing = pool({ findExecutable: async () => ({ ok: false, failure: { class: 'setup_failed', message: 'Chrome Beta is not installed.' } }) })
-    const opened = await missing.pool.ensure(web, stable)
-    assert.deepEqual(opened, { ok: false, failure: { class: 'setup_failed', message: 'Chrome Beta is not installed.' } })
-    assert.equal(missing.launched.browsers.length, 0)
   })
 
   test('a lost browser is not launched again: later tests are told it was lost, and the pool says so once', async () => {

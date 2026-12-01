@@ -2,15 +2,13 @@ import type { CollectedTest } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RunResult } from '../protocol/result.ts'
 import type { Reporter } from '../reporters/reporter.ts'
-import type { FindExecutable, LaunchBrowser } from './browser-pool.ts'
+import type { LaunchBrowser } from './browser-pool.ts'
 import type { CollectedFile, CollectOptions, CollectResult, RunOptions, Selection } from './contract.ts'
 import type { KeepingRunOptions, KeptRun } from './held-page.ts'
 import type { CollectedTests, Plan, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { launchBrowser } from '../browser/launch.ts'
-import { webDriverChoice } from '../driver/choice.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { withAlso } from '../protocol/failures.ts'
 import { variantKey } from '../protocol/variant.ts'
@@ -26,19 +24,15 @@ import { abortGraceMs } from './running-test.ts'
 import { scheduleRun } from './schedule.ts'
 import { secretVariables } from './secrets.ts'
 import { searchSetups } from './setup-search.ts'
-import { findTargetExecutable } from './target-executable.ts'
 import { TestFileProcess } from './test-file-process.ts'
 import { collectionWorkers, mapInWorkers } from './workers.ts'
 
-export type { FindExecutable, LaunchBrowser } from './browser-pool.ts'
 export { RunFolderError } from '../store/run-store.ts'
 
 /**
  * Runs the tests in each file, up to `workers` files at once, and writes the run folder and `.retest/last-run.json`.
- * Throws `RunFolderError` when the output folder cannot be used; every other problem is part of the result. A
- * service that launches its own browsers passes `launch`, and `findExecutable` when the executables it launches
- * are not on this machine. A run on Retest's own launchers reads RETEST_DRIVER: `playwright` runs every web target on
- * the Playwright driver; a launcher handed in stays the caller's choice.
+ * Throws `RunFolderError` when the output folder cannot be used; every other problem is part of the result. Every web
+ * target runs on the Playwright driver.
  *
  * With `keep`, the run is of one test, and the page it failed on stays open past the run's end: the answer is the
  * result, final and written, beside the page held (`held-page.ts`).
@@ -46,18 +40,33 @@ export { RunFolderError } from '../store/run-store.ts'
  * @example const result = await runFiles(options, [reporter])
  * @example const { result, held } = await runFiles({ ...options, keep: 'on-failure' }, [reporter])
  */
-export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser, findExecutable?: FindExecutable): Promise<KeptRun>
-export function runFiles(options: RunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser, findExecutable?: FindExecutable): Promise<RunResult>
-export async function runFiles(
-  options: RunOptions | KeepingRunOptions,
-  reporters: readonly Reporter[],
-  launch?: LaunchBrowser,
-  findExecutable: FindExecutable = findTargetExecutable,
-): Promise<RunResult | KeptRun> {
+export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[]): Promise<KeptRun>
+export function runFiles(options: RunOptions, reporters: readonly Reporter[]): Promise<RunResult>
+export function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], ...rest: readonly unknown[]): Promise<RunResult | KeptRun> {
+  // A JavaScript host written for 0.5.2 may still pass a browser launcher third, which no type stops; it is refused by
+  // name, never ignored, since the run would start browsers the host did not.
+  if (rest.some((argument) => argument !== undefined)) return Promise.reject(new TypeError(launcherRefused))
+  return runWith(options, reporters, undefined)
+}
+
+const launcherRefused = 'runFiles takes two arguments, the options and the reporters: Retest starts every browser through Playwright, and takes no browser launcher of your own since 0.6.0. Remove the third argument (docs/migrating-to-0.6.md).'
+
+/**
+ * Runs as `runFiles` does, with each browser started by `launch` in the Playwright driver's place: Retest's own tests
+ * pass a stand-in browser here. `/runner` does not export it.
+ *
+ * @example const result = await runFilesWith(options, [reporter], fakeLauncher().launch)
+ */
+export function runFilesWith(options: KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<KeptRun>
+export function runFilesWith(options: RunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<RunResult>
+export function runFilesWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<RunResult | KeptRun> {
+  return runWith(options, reporters, launch)
+}
+
+async function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined): Promise<RunResult | KeptRun> {
   const store = RunStore.create(options.outputDir)
-  const webDriver = launch === undefined ? { webDriver: webDriverChoice(process.env) } : {}
   try {
-    const session = new RunSession({ options, reporters, launch: launch ?? launchBrowser, findExecutable, store, ...webDriver, ...(keeps(options) ? { keep: options.keep } : {}) })
+    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), store, ...(keeps(options) ? { keep: options.keep } : {}) })
     const result = await asOneRun(() => session.run())
     if (!keeps(options)) return result
     const handed = await session.handOver()

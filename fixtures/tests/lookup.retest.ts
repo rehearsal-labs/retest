@@ -157,9 +157,8 @@ test('toHaveURL compares the whole address, query and fragment included, and pag
   await expect(page).toHaveURL('/lookup/find?tab=notes#top')
   await expect(page).not.toHaveURL('/lookup/find')
   await expect(page).toHaveURL(/\?tab=notes#top$/)
-  // C-066: the Playwright driver gives the whole address; Retest's own drivers, until phase E deletes them, the origin
-  // and the path.
-  expect(await page.url()).toMatch(process.env['RETEST_DRIVER'] === 'playwright' ? /\/lookup\/find\?tab=notes#top$/ : /\/lookup\/find$/)
+  // C-066: page.url() gives the whole address, query and fragment included.
+  expect(await page.url()).toMatch(/\/lookup\/find\?tab=notes#top$/)
 })
 
 test('a negation of toHaveURL sees the query', async ({ page }) => {

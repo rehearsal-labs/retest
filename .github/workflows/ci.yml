@@ -1,5 +1,5 @@
 name: CI
-run-name: ${{ inputs.commit && 'Release gates' || inputs.suite || 'all' }} on ${{ inputs.commit || inputs.ref }}${{ inputs.driver && format(' with the {0} driver', inputs.driver) || '' }}
+run-name: ${{ inputs.commit && 'Release gates' || inputs.suite || 'all' }} on ${{ inputs.commit || inputs.ref }}
 
 # Manual debugging can choose a suite, platform and exact files. The fast suite runs build, types, the Rust builds and
 # unit files on the selected platforms and, when macOS is selected, its short integration files, to find what fails
@@ -27,10 +27,6 @@ on:
         description: Optional space-separated test paths. Requires the unit or integration suite.
         type: string
         default: ''
-      driver:
-        description: Optional. playwright runs every web target of the unit and integration jobs on the Playwright driver (RETEST_DRIVER). Empty runs Retest's own drivers.
-        type: string
-        default: ''
   workflow_call:
     inputs:
       commit:
@@ -48,7 +44,7 @@ env:
 
 # New manual work replaces old work in the same suite/platform. Promotion has a run-specific group and is never cancelled here.
 concurrency:
-  group: ${{ inputs.commit && format('retest-ci-promotion-{0}', github.run_id) || format('retest-ci-manual-{0}-{1}-{2}{3}', github.ref, inputs.suite || 'all', inputs.platform || 'all', inputs.driver && format('-{0}', inputs.driver) || '') }}
+  group: ${{ inputs.commit && format('retest-ci-promotion-{0}', github.run_id) || format('retest-ci-manual-{0}-{1}-{2}', github.ref, inputs.suite || 'all', inputs.platform || 'all') }}
   cancel-in-progress: ${{ !inputs.commit }}
 
 jobs:
@@ -89,8 +85,8 @@ jobs:
           RETEST_CI_PLATFORM: ${{ inputs.platform }}
           RETEST_CI_TEST_FILES: ${{ inputs.files }}
         run: node scripts/ci/write-test-plan.ts
-      # A crate is built where a user builds it: the supervisor on Windows x64, the media process on Linux x64, macOS
-      # arm64 and Windows x64. Linux arm64 has neither. A focused unit or integration run builds none.
+      # A crate is built where a user builds it: the supervisor on Windows x64, the media process on Linux x64 and macOS
+      # arm64, where phone and Mac apps run. Linux arm64 has neither. A focused unit or integration run builds none.
       - name: Choose the platforms whose Rust builds are checked
         id: rust
         env:
@@ -152,7 +148,7 @@ jobs:
       - name: Install the crates with Rust ${{ env.RETEST_CI_RUST }} and with the current stable
         shell: bash
         env:
-          RETEST_CI_CRATES: ${{ matrix.platform == 'windows-x64' && 'supervisor media' || 'media' }}
+          RETEST_CI_CRATES: ${{ matrix.platform == 'windows-x64' && 'supervisor' || 'media' }}
         run: |
           set -euo pipefail
           case "$RUNNER_OS" in
@@ -211,7 +207,6 @@ jobs:
         env:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-          RETEST_DRIVER: ${{ inputs.driver }}
         shell: bash
         run: node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
       - name: Keep file results and timings
@@ -251,8 +246,6 @@ jobs:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_LINUX_RESULTS: ${{ runner.temp }}/retest-ci-results
           RETEST_LINUX_EARLIER: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-          # With the driver input the image adds Playwright's Firefox and WebKit builds, and the tests run with the switch.
-          RETEST_DRIVER: ${{ inputs.driver }}
         run: sh docker/linux/run.sh sh -c 'npm run build && exec node scripts/ci/run-tests.ts "$1" /home/node/ci-results' retest-ci "$RETEST_CI_FILES"
       - name: Keep file results and timings
         if: ${{ always() }}
@@ -272,7 +265,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.commit.outputs.macos) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.lane == 'native' && 75 || 20 }}
+    # A web shard's set-up takes about six minutes; the longest file, diagnostics-engines, is planned alone at about 500
+    # seconds, so 25 minutes keeps every shard, set-up included, within two thirds of its limit.
+    timeout-minutes: ${{ matrix.lane == 'native' && 75 || 25 }}
     env:
       RETEST_TEST_BROWSER: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
     steps:
@@ -281,11 +276,6 @@ jobs:
           ref: ${{ needs.commit.outputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-macos-integration
-      # Chromium runs at RETEST_TEST_BROWSER on either driver; the Playwright driver brings its own Firefox and WebKit.
-      - name: Install Playwright's Firefox and WebKit
-        if: ${{ inputs.driver == 'playwright' }}
-        shell: bash
-        run: npx playwright install firefox webkit
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}
@@ -298,25 +288,21 @@ jobs:
         env:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-          RETEST_CHROMIUM_TICKER_PROOF_OUT: ${{ runner.temp }}/retest-chromium-ticker-proof
-          RETEST_DRIVER: ${{ inputs.driver }}
         shell: bash
         run: |
           set -euo pipefail
           export RETEST_CI_CHROME_LIFECYCLE_LOG="$RUNNER_TEMP/retest-chrome-lifecycle.jsonl"
-          export RETEST_CI_BROWSER_ACTION_PHASE_LOG="$RUNNER_TEMP/retest-browser-action-phases.jsonl"
           : > "$RETEST_CI_CHROME_LIFECYCLE_LOG"
-          : > "$RETEST_CI_BROWSER_ACTION_PHASE_LOG"
           show_diagnostics() {
             integration_status=$?
             trap - EXIT
-            cat "$RETEST_CI_CHROME_LIFECYCLE_LOG" "$RETEST_CI_BROWSER_ACTION_PHASE_LOG" || true
+            cat "$RETEST_CI_CHROME_LIFECYCLE_LOG" || true
             exit "$integration_status"
           }
           trap show_diagnostics EXIT
           trap 'exit 143' TERM
           trap 'exit 130' INT
-          export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$GITHUB_WORKSPACE/scripts/ci/chrome-lifecycle.ts --import=$GITHUB_WORKSPACE/scripts/ci/browser-action-phases.ts"
+          export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$GITHUB_WORKSPACE/scripts/ci/chrome-lifecycle.ts"
           node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
       - name: Keep file results and timings
         if: ${{ always() }}
@@ -326,15 +312,6 @@ jobs:
           path: ${{ runner.temp }}/retest-ci-results/results.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Keep synthetic ticker failure evidence
-        if: ${{ failure() && steps.integration.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: chromium-ticker-${{ matrix.lane }}-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retest-chromium-ticker-proof
-          if-no-files-found: ignore
-          retention-days: 7
-          compression-level: 0
 
   windows:
     name: Integration Windows ${{ matrix.shard }}/${{ matrix.total }}
@@ -352,11 +329,6 @@ jobs:
           ref: ${{ needs.commit.outputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-windows-integration
-      # Chromium runs at RETEST_TEST_BROWSER on either driver; the Playwright driver brings its own Firefox and WebKit.
-      - name: Install Playwright's Firefox and WebKit
-        if: ${{ inputs.driver == 'playwright' }}
-        shell: bash
-        run: npx playwright install firefox webkit
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}
@@ -368,7 +340,6 @@ jobs:
         env:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-          RETEST_DRIVER: ${{ inputs.driver }}
         shell: bash
         run: node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
       - name: Keep file results and timings

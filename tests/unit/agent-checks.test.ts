@@ -6,7 +6,7 @@ import type { AgentFakeOptions, AgentFakePage } from './agent-fakes.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { checkIdentity } from '../../src/agent/checks.ts'
-import { AgentHost } from '../../src/agent/host.ts'
+import { AgentHost, withStandInBrowsers } from '../../src/agent/host.ts'
 import { contentSha256, pageCheckContent, Requirements } from '../../src/runner/fingerprint.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
@@ -26,7 +26,7 @@ async function openSessions(t: TestContext, ...requests: Partial<AgentOpenReques
 
 async function openSessionsWith(t: TestContext, fake: AgentFakeOptions, ...requests: Partial<AgentOpenRequest>[]): Promise<{ session: AgentSession; page: AgentFakePage }[]> {
   const { launch, browsers } = agentFakeLauncher(fake)
-  const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 4 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, timeouts: { assertion: 200, cleanup: 200 }, secrets: { values: { password: { value: 'correct horse battery staple' } } } })
+  const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 4 }), logFolder: '/tmp/retest-agent-unit-logs', timeouts: { assertion: 200, cleanup: 200 }, secrets: { values: { password: { value: 'correct horse battery staple' } } } }), { chromium: launch })
   t.after(() => host.close())
   const opened: { session: AgentSession; page: AgentFakePage }[] = []
   for (const request of requests) {

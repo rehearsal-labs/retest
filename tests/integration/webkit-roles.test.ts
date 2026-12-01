@@ -1,25 +1,14 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
-import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { EngineDifference } from './driver-playwright-finders-roles.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { labelledRoles } from '../../src/browser/accessibility.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
-import { launchWebKit } from '../../src/browser/webkit/browser.ts'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { describeLocator } from '../../src/protocol/locator.ts'
-import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { browserPath, closeMs, servePages, setupMs } from './browser-harness.ts'
+import { servePages } from './browser-harness.ts'
 import { playwrightContracts, playwrightRoleTable } from './driver-playwright-finders-roles.ts'
-import { drivenByPlaywright, webKitPath } from './engines.ts'
 
 // Role membership on Chrome and WebKit, read side by side: each element kind the WebKit review and its fix read, on a
 // page of its own, looked up by every ARIA role without a name, and the named and label lookups of the review's probes.
@@ -254,15 +243,6 @@ const namesLookups: readonly (readonly [AriaRole, string])[] = [
 
 const allCases: readonly Case[] = [...cases, { html: namesPage, named: namesLookups }]
 
-/** What one lookup answered: a count, or the class and named role of a failure. */
-type Answer = { readonly count: number } | { readonly failure: string; readonly role: unknown; readonly message: string }
-
-function answerOf(result: CommandResult): Answer {
-  if (result.ok && result.kind === 'observe') return { count: result.observation.count }
-  if (result.ok) return { failure: `unexpected ${result.kind}`, role: undefined, message: '' }
-  return { failure: result.failure.class, role: result.failure.details?.['role'], message: result.failure.message }
-}
-
 /** Every lookup a case makes: each ARIA role with no name, then its named and label lookups. */
 function lookupsOf(entry: Case): LocatorRecipe[] {
   return [
@@ -295,40 +275,6 @@ async function serveCases(t: TestContext): Promise<string> {
   return `http://127.0.0.1:${address.port}/`
 }
 
-/** Opens each case on the browser and answers every lookup of it, the lookups of one case all at once. */
-async function answersOn(page: OwnedPage, url: string): Promise<Answer[][]> {
-  const table: Answer[][] = []
-  for (const [index, entry] of allCases.entries()) {
-    const opened = await page.execute({ kind: 'goto', url: `${url}?case=${index}` }, defaultTimeouts.navigation)
-    assert.ok(opened.ok, `case ${index}: ${JSON.stringify(opened)}`)
-    table.push(await Promise.all(lookupsOf(entry).map(async (locator) => answerOf(await page.execute({ kind: 'observe', locator }, 10_000)))))
-  }
-  return table
-}
-
-async function opened(t: TestContext, browser: OwnedBrowser): Promise<OwnedPage> {
-  t.after(() => browser.close(closeMs))
-  const page = await browser.newPage({}, setupMs)
-  t.after(() => page.dispose(closeMs))
-  return page
-}
-
-// Chrome and WebKit for one case, each closed after it, with their logs in a folder removed only once both have
-// closed. After hooks run in the order they were added, and one that throws skips those after it. A folder removed by
-// a hook added before the browsers' closes was removed while a browser still wrote into it, and failed with ENOTEMPTY
-// on GitHub's macOS runner (run 40121939837); the closes it skipped left both browsers running, so the file never
-// ended and its shard ran out of time.
-async function chromeAndWebKit(t: TestContext, logPrefix = ''): Promise<{ chrome: OwnedPage; webkit: OwnedPage }> {
-  const folder = await mkdtemp(join(tmpdir(), 'retest-browser-test-'))
-  try {
-    const chrome = await opened(t, await launchBrowser({ executablePath: browserPath(), logFile: join(folder, `${logPrefix}chrome.log`), headless: true }))
-    const webkit = await opened(t, await launchWebKit({ buildPath: webKitPath(), buildSource: 'RETEST_TEST_WEBKIT', logFile: join(folder, `${logPrefix}webkit.log`), headless: true }, setupMs))
-    return { chrome, webkit }
-  } finally {
-    t.after(() => rm(folder, { recursive: true, force: true }))
-  }
-}
-
 // The fixed contracts' page: a chosen element and a decoy for each kind, and the lookups each driver answers on it.
 const contractPage = `<!doctype html>
     <button aria-label="Save task">chosen save</button><button aria-label="Discard task">decoy discard</button>
@@ -349,7 +295,8 @@ const contractRows: readonly { locator: LocatorRecipe; text?: string; value?: st
   { locator: { by: 'role', role: 'cell', name: 'Chosen cell' }, text: 'chosen cell' },
 ]
 
-// Lookups Retest's own WebKit driver refuses by name on the page with a native select beside it.
+// Lookups Retest's earlier WebKit driver refused by name on the page with a native select beside it, which the driver
+// answers as Playwright's Chromium does.
 const contractRefusals: readonly LocatorRecipe[] = [
   { by: 'role', role: 'generic' },
   { by: 'role', role: 'option' },
@@ -381,109 +328,12 @@ function caseAt(index: number): Case {
   return entry
 }
 
-if (drivenByPlaywright()) {
-  test("on the Playwright driver, WebKit answers every lookup of every element kind as Playwright's Chromium does, and each lookup Chrome's own tree answered otherwise is written down", async (t) => {
-    const url = await serveCases(t)
-    await playwrightRoleTable(t, 'webkit', { url, pages: allCases.length, lookups: (index) => lookupsOf(caseAt(index)), html: (index) => caseAt(index).html }, webKitPages)
-  })
+test("on the Playwright driver, WebKit answers every lookup of every element kind as Playwright's Chromium does, and each lookup Chrome's own tree answered otherwise is written down", async (t) => {
+  const url = await serveCases(t)
+  await playwrightRoleTable(t, 'webkit', { url, pages: allCases.length, lookups: (index) => lookupsOf(caseAt(index)), html: (index) => caseAt(index).html }, webKitPages)
+})
 
-  test('on the Playwright driver, the fixed role and label contracts find their elements on WebKit, and the lookups its old driver refused are answered', async (t) => {
-    const site = await servePages(t, { '/': contractPage, '/native': contractPage + nativeSelect })
-    await playwrightContracts(t, 'webkit', { url: site.url, refusedAt: `${site.url}/native` }, contractRows, contractRefusals)
-  })
-} else if (process.platform !== 'darwin') {
-  test('the role table of Chrome and WebKit', (t) => t.skip(`Retest runs WebKit on macOS only, and this host is ${process.platform}`))
-} else {
-  test("every lookup of every element kind read beside Chrome is answered on WebKit as Chrome answers it, or refused by name, never answered differently", async (t) => {
-    const url = await serveCases(t)
-    const { chrome, webkit } = await chromeAndWebKit(t)
-    const expected = await answersOn(chrome, url)
-    const seen = await answersOn(webkit, url)
-    const differences: string[] = []
-    const refusals = new Map<string, number>()
-    let answered = 0
-    let lookups = 0
-    for (const [index, entry] of allCases.entries()) {
-      for (const [at, locator] of lookupsOf(entry).entries()) {
-        lookups += 1
-        const reference = expected[index]?.[at]
-        const answer = seen[index]?.[at]
-        const where = `case ${index} ${JSON.stringify(entry.html.slice(0, 60))} ${describeLocator(locator)}`
-        assert.ok(reference !== undefined && 'count' in reference, `Chrome answers ${where}: ${JSON.stringify(reference)}`)
-        if (answer !== undefined && 'count' in answer && answer.count === reference.count) {
-          answered += 1
-          continue
-        }
-        const askedRoles = locator.by === 'role' ? [locator.role] : locator.by === 'label' ? labelledRoles : []
-        const refusedRole = answer !== undefined && 'failure' in answer && answer.failure === 'unsupported' ? askedRoles.find((role) => role === answer.role) : undefined
-        if (refusedRole !== undefined) {
-          refusals.set(refusedRole, (refusals.get(refusedRole) ?? 0) + 1)
-          continue
-        }
-        differences.push(`${where}: Chrome ${reference.count}, WebKit ${JSON.stringify(answer)}`)
-      }
-    }
-    t.diagnostic(`${lookups} lookups in ${allCases.length} pages: ${answered} answered alike, ${lookups - answered - differences.length} refused by name on WebKit (${[...refusals].map(([role, count]) => `${role} ${count}`).join(', ')})`)
-    assert.deepEqual(differences, [])
-  })
-
-  // Held from the WebKit lane's own record: the refusal by role took two lookups WebKit can answer exactly.
-  test('a cell named by aria-label, a custom option on a page that also holds a select, and a field named by a shown label beside a hidden one, are answered on WebKit as Chrome answers them', async (t) => {
-    const url = await serveCases(t)
-    const { chrome, webkit } = await chromeAndWebKit(t)
-    const cell = allCases.findIndex((entry) => entry.html.includes('aria-label="Cell A"'))
-    const options = allCases.findIndex((entry) => entry.html.includes('option label="Lab"'))
-    const labels = allCases.findIndex((entry) => entry.html.includes('<label for="v">Shown label</label>'))
-    const exactLookups: readonly [number, LocatorRecipe][] = [
-      [cell, { by: 'role', role: 'cell', name: 'Cell A' }],
-      [cell, { by: 'role', role: 'columnheader', name: 'Head A' }],
-      [options, { by: 'role', role: 'option', name: 'Custom' }],
-      // A hidden label changes the name of its own control only, so a field named by a shown label is answered.
-      [labels, { by: 'label', text: 'Shown label' }],
-      [labels, { by: 'role', role: 'textbox', name: 'Shown label' }],
-    ]
-    for (const [index, locator] of exactLookups) {
-      const answers: Answer[] = []
-      for (const page of [chrome, webkit]) {
-        assert.ok((await page.execute({ kind: 'goto', url: `${url}?case=${index}` }, defaultTimeouts.navigation)).ok)
-        answers.push(answerOf(await page.execute({ kind: 'observe', locator }, 10_000)))
-      }
-      assert.deepEqual(answers, [{ count: 1 }, { count: 1 }], describeLocator(locator))
-    }
-    // Where Chrome counts what WebKit cannot, the refusal stays.
-    assert.ok((await webkit.execute({ kind: 'goto', url: `${url}?case=${options}` }, defaultTimeouts.navigation)).ok)
-    const all = answerOf(await webkit.execute({ kind: 'observe', locator: { by: 'role', role: 'option' } }, 10_000))
-    assert.deepEqual('failure' in all ? [all.failure, all.role] : all, ['unsupported', 'option'])
-    const named = answerOf(await webkit.execute({ kind: 'observe', locator: { by: 'role', role: 'option', name: 'Lab' } }, 10_000))
-    assert.deepEqual('failure' in named ? [named.failure, named.role] : named, ['unsupported', 'option'], "a name one of the select's options carries")
-  })
-
-  test('fixed role and label contracts select the intended element and keep explicit refusal boundaries', async (t) => {
-    const html = contractPage
-    const site = await servePages(t, { '/': html, '/native': html + '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>' })
-    const { chrome, webkit: other } = await chromeAndWebKit(t, 'fixed-')
-    const supported = contractRows
-    for (const page of [chrome, other]) {
-      assert.ok((await page.execute({ kind: 'goto', url: site.url }, defaultTimeouts.navigation)).ok)
-      for (const row of supported) {
-        const result = await page.execute({ kind: 'observe', locator: row.locator }, 10_000)
-        assert.ok(result.ok && result.kind === 'observe', `${page === chrome ? 'Chrome' : 'WebKit'} ${describeLocator(row.locator)}: ${JSON.stringify(result)}`)
-        assert.equal(result.observation.count, 1, describeLocator(row.locator))
-        if (row.text !== undefined) assert.equal(result.observation.text, row.text, describeLocator(row.locator))
-        if (row.value !== undefined) assert.equal(result.observation.value, row.value, describeLocator(row.locator))
-      }
-      const missing = await page.execute({ kind: 'observe', locator: { by: 'role', role: 'button', name: 'Missing task' } }, 10_000)
-      assert.ok(missing.ok && missing.kind === 'observe')
-      assert.equal(missing.observation.count, 0, 'a supported missing lookup is answered, not refused')
-    }
-    assert.ok((await other.execute({ kind: 'goto', url: `${site.url}/native` }, defaultTimeouts.navigation)).ok)
-    const refused = contractRefusals
-    for (const locator of refused) {
-      const result = await other.execute({ kind: 'observe', locator }, 10_000)
-      assert.ok(!result.ok, `${describeLocator(locator)} must retain its explicit refusal`)
-      assert.equal(result.failure.class, 'unsupported')
-      assert.equal(result.failure.details?.['role'], locator.by === 'role' ? locator.role : undefined)
-      assert.ok(result.failure.message.startsWith(`Could not look up ${describeLocator(locator)}: `))
-    }
-  })
-}
+test('on the Playwright driver, the fixed role and label contracts find their elements on WebKit, and the lookups its old driver refused are answered', async (t) => {
+  const site = await servePages(t, { '/': contractPage, '/native': contractPage + nativeSelect })
+  await playwrightContracts(t, 'webkit', { url: site.url, refusedAt: `${site.url}/native` }, contractRows, contractRefusals)
+})

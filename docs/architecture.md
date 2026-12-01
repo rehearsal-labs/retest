@@ -1,149 +1,114 @@
-# Independent Retest architecture
+# Retest architecture
 
-Design proposal, 29 September 2026. The user has chosen a separate project and an independent implementation. Details below are recommendations for the next implementation, not capabilities already present.
+How Retest is built, as of release 0.6.0. The [guide](guide.md) says what each part does for a test; this page says
+where it lives and why it is split as it is.
 
-Updated 30 September 2026: a later design extends sections 7 and 8 with one test spanning several named apps, judged checks and dataset evals. The [guide](guide.md) says which of these are built: named apps and AI checks through `test.evaluate` are, and dataset evals are not.
+Retest owns its runner, test API, checks, trust rules, events and reports. Playwright 1.65.1, pinned exactly, is its one
+runtime dependency, and drives the browsers. Phones and Mac apps have Retest's own drivers. Until 0.6.0 Retest drove
+Chromium, Firefox and WebKit with clients of its own; those drivers are gone, and Playwright drives every browser.
 
-This supersedes the earlier recommendation to host Retest inside Playwright Test. Familiar syntax remains useful, but Retest owns the execution semantics and its browser API. Do not claim Playwright compatibility until specific compatibility has been implemented and tested.
+## 1. What Retest owns, and what it does not
 
-## 1. What independence means
+Retest owns test registration, collection, scheduling, deadlines, the checks and their retries, the nine trust rules, the
+before-action look, the record of every step, the evidence and the reports. A test file's process never drives a page
+itself: it asks Retest's own process, which holds the session and answers.
 
-Retest will implement its own test registration, fixture lifecycle, scheduling, assertions, browser communication, agent interface and reports. It will not require another test framework or an automation library to perform those jobs.
+Playwright owns launching a browser, its contexts and pages, input, finding elements by Playwright's rules, and reading
+a page. Retest calls it through one driver, and only through the contract below. Retest does not use `@playwright/test`:
+`retest run --playwright` runs Playwright test files on Retest's own runner, with Retest's own checks.
 
-There are still platform prerequisites. A JavaScript library needs an execution runtime, browser testing needs a browser, and native control needs operating-system interfaces and tooling. The proposed first implementation uses Node.js and Chromium. It does not include a new JavaScript engine, browser engine or operating system.
+Node.js 24.12 or later runs Retest. Browsers come from Playwright's installer, which `retest install` runs. Retest
+ships Rust for two programs of its own: `retest-media`, which records the screens of phone and Mac apps on macOS and
+Linux, and `retest-supervisor`, which holds every process a run starts on Windows.
 
-Bun is a useful reference for integrated design and taking responsibility for performance. Bun itself uses JavaScriptCore and other libraries. Its documentation also identifies work derived from other projects. Owning the product architecture is compatible with using platform foundations. [Bun's licensing and credits](https://bun.sh/docs/project/license).
-
-The initial goal is zero third-party runtime npm dependencies. Type checking and release compilation are separate development-tool choices. TypeScript is a sensible compiler dependency when implementation begins; that would not make Vitest or Playwright responsible for Retest's execution. No dependency has been installed in this project.
-
-## 2. Learn from Vitest without becoming Vitest
-
-Study its configuration, fixture ergonomics, file selection, reporter interfaces, cancellation and error output. Keep recognizable `test`, `expect`, `test.step` and fixture concepts where they help authors and agents. Retest needs a defined contract for each API; familiar spelling does not imply identical semantics.
-
-Do not reproduce Vitest's Vite integration, module mocking, coverage machinery or component ecosystem in the first release. Retest's first job is checking running applications. Module mocking and watch-mode dependency graphs would create a second, much larger project.
-
-Playwright remains a reference for locator semantics and diagnostics. Maestro and Detox are references for native lifecycles and synchronization. Public implementations can inform research, but any copied implementation introduces license and maintenance obligations. The default is original code based on standards and measured behavior.
-
-Sources: [Vitest advanced architecture](https://vitest.dev/guide/advanced/), [Playwright actionability](https://playwright.dev/docs/actionability), [Detox synchronization](https://wix.github.io/Detox/docs/articles/how-detox-works/).
-
-## 3. Initial technology choices
-
-| Area | Proposed choice | Reason |
-| --- | --- | --- |
-| Implementation | TypeScript, strict types, ESM | Familiar to test authors and agents; describes the public contract directly |
-| Initial execution host | Node.js 24.12 or later compatible versions | Built-in process, networking, WebSocket and lightweight TypeScript facilities; the local machine currently has 24.12.0 |
-| Production test lifecycle | Retest's own runner | We control scheduling, fixtures, events, cancellation and outcomes |
-| First automation backend | Original Chromium CDP client | A bounded browser target without a Playwright or Puppeteer dependency |
-| Browser installation | Explicit installed binary path first | Avoid hidden downloads and browser-distribution infrastructure before the client works |
-| Source of truth for reports | Versioned events plus referenced artifacts | CLI, agent and future hosted UI read the same results |
-| Local agent interface | Finite CLI and JSONL events first | Works with an ordinary coding agent without a hosted account |
-| Test format | TypeScript files with erasable syntax initially | Avoid inventing a DSL or transpiler |
-| First package | `@rehearsal-labs/retest` | One installation and one version while boundaries are still changing |
-
-Node's native TypeScript support strips types; it does not typecheck, honor TypeScript path aliases or transform all syntax. A published npm package must ship JavaScript and type declarations rather than relying on stripping TypeScript inside `node_modules`. Keep unsupported syntax explicit and fail with a useful message. Full language transformation could be a later optional loader. [Node TypeScript support](https://nodejs.org/api/typescript.html).
-
-A native implementation language is not necessary for the initial runner. Profile first. If encoding frames or processing images dominates, a separate native component can own that measured workload. Writing ordinary scheduling logic in Rust or Zig does not remove model latency or the application's own waiting time.
-
-## 4. Internal modules before a package ecosystem
-
-Proposed future source tree. These directories are intentionally not scaffolded until implementation needs them.
+## 2. The source tree
 
 ```text
-retest/
-  src/
-    api/          test registration, config and fixture declarations
-    runner/       collection, processes, deadlines and fixture cleanup
-    assertions/   value matchers and retrying application assertions
-    browser/      sessions, locators and browser behavior
-      cdp/        Chromium transport and protocol implementation
-    protocol/     versioned agent commands, results and events
-    reporters/    terminal and JSONL output
-    cli/          finite commands and exit statuses
-  tests/          independent verification of Retest itself
-  fixtures/       small purpose-built apps with known passing/failing states
-  examples/       working public examples, once implemented
-  docs/
+src/
+  api/          the test API: test(), page, locators, fixtures, secrets, the config's helpers
+  assertions/   expect() and the matchers, value and page
+  runner/       collection, runs, attempts, deadlines, the before-action look, sessions, recording, cleanup
+  driver/       the driver contract, the capability declarations and the one error
+    playwright/ the Playwright driver: browsers, Electron, pages, finders, actions, pictures, frames, the guard
+  native/       the iOS simulator, macOS and agent-device drivers
+  agent/        agent sessions: an agent opens a page, looks and acts without a test file
+  playwright/   `retest run --playwright`: Playwright's test API mapped onto Retest's
+  protocol/     versioned events, results, commands, failures and their schemas
+  reporters/    terminal, agent, JSONL and HTML reports
+  diagnostics/  console, runtime errors and network records of a page
+  evaluation/   AI checks: judges, budgets, frames and screenshots as evidence
+  media/        the recorders: Retest's own over Playwright's ffmpeg, and the client of retest-media
+  config/       reading and checking `retest.config.ts`
+  loader/       loading TypeScript test files with Node's own transformer
+  store/        the run folder
+  shared/       process ownership, paths and small helpers every part uses
+  cli/          the commands: run, list, doctor, install, licences, init, inspect, report
+media/          retest-media, in Rust
+supervisor/     retest-supervisor, in Rust, for Windows
 ```
 
-Dependencies should point inward. The runner knows a small target-driver contract and emits events. Browser code implements the target behavior. Reporters consume events and do not control execution. The hosted Rehearsal product consumes Retest; Retest never imports Rehearsal product code.
+Dependencies point inward. The runner knows the driver contract and emits events; it never imports a driver's
+internals. Reporters read events and never steer a run. The CLI composes the rest.
 
-The first package can expose subpaths when they exist, such as `/browser` and `/protocol`. Split into separate packages only when there is an actual separate dependency, release or binary distribution requirement. Likely later candidates are Android/iOS bridges, a visual-controller integration and a Rehearsal service client. Do not build ten empty packages as an ecosystem.
+## 3. The driver contract
 
-## 5. Owning a runner
+Every driver implements `src/driver/contract.ts`: a browser or app it owns, its pages, and the calls a page takes. Each
+driver declares the capabilities it has (`src/driver/capabilities.ts`), from a closed list such as `dialogs`,
+`routes`, `layout`, `elementIdentity` or `raw`. The runner reads the declaration before it calls, so a call to a
+capability the driver did not declare never reaches the driver: it fails with the one error, `notSupported`, naming the
+capability and what to do instead. A driver that declares a capability and cannot do it for one element or one case says
+so with the same error.
 
-The runner needs two explicit phases: collection and execution. Collection loads selected files and registers tests with stable IDs and source locations. Execution runs chosen tests under a declared fixture and isolation policy. Importing a test module executes user code; this is not a security sandbox.
+A declaration also says which parts of rules R7 and R8 its driver cannot enforce, and a session's record names them
+(`notEnforced`). The Playwright driver enforces every part on every engine. agent-device does not answer the system's
+alerts, which its sessions name.
 
-For the first version, use sequential execution in a disposable child process per test file. Each test gets a fresh browser context and test-scoped fixtures. This does not isolate arbitrary module state between tests in one file; document that contract. Parallel execution comes after device/resource leasing and cleanup work.
+The Playwright driver serves Chromium, Chrome, Edge, Firefox, WebKit and Electron, each with a declaration of its own:
+Firefox lays no page out as a phone does, and WebKit on macOS takes no proxy. The native drivers keep their own waiting
+and matching this round.
 
-Tests have separate setup, action, assertion, cleanup and overall deadlines. Fixtures declare dependencies; resolve them in order, detect cycles and tear down successfully created resources in reverse order even when later setup fails. Preserve both the original error and cleanup errors. A broken cleanup must not replace or hide the assertion that failed.
+## 4. A run
 
-An AbortSignal is cooperative. A timed-out promise can continue running. The parent must revoke the child's ability to issue new driver commands, request cancellation, enforce a bounded grace period and terminate a child that does not stop. The parent owns the browser session lease and releases it after a crash. In-flight remote actions can still have uncertain results.
+A run has two phases. Collection loads each selected file in a process of its own and lists its tests with stable ids
+and source locations. Execution runs each test's attempt under its deadlines: setup, each action, each check, cleanup and
+the test as a whole. A test file's process is never trusted to stop: the parent revokes its commands, asks it to stop,
+gives a bounded grace and ends it.
 
-Assertions retry observations, not actions. A submitted form is not submitted again because its result is late. Every full retry has a fresh attempt ID and fresh isolation. Initial default: no full test retries. A later successful attempt preserves a flaky classification.
+Before every action, Retest's own process looks once through the page, as a check does, and again until each element the
+action names matches exactly one. Checks look again until they pass or their time runs out; actions never repeat. A step
+Retest could not finish says how far its input got, and an input that may have arrived is never read as a pass (R4).
 
-Use Node's built-in test/assert tools to verify the first runner independently. In particular, invoke Retest as a subprocess and check its actual exit status, timeout behavior and cleanup. Testing a runner solely through its own pass/fail implementation can conceal a broken failure path.
+Every event carries the run, the test, the attempt, the app and the source location, and is written to the run folder as
+it happens. The reports are read from those events, so the terminal, the agent's report and the HTML report agree.
 
-## 6. Owning browser automation
+## 5. Evidence
 
-The first driver will speak CDP directly. The transport needs command IDs, response correlation, session routing, event subscriptions, bounded commands and disconnect handling. The browser layer owns context/page lifecycle, navigation, input, DOM queries and screenshots. [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/).
+Screenshots, recordings, diagnostics and AI checks' evidence live in the run folder, one place each.
 
-The hard work starts above the transport. Reliable interaction needs strict unique matches, fresh resolution after DOM replacement, visibility and enabled checks, geometry, hit testing, scrolling, input focus and navigation coordination. Do not publish `getByRole` with an approximation that silently ignores accessible-name rules. Begin with a small supported locator set such as explicit test IDs and add role/label behavior against conformance fixtures.
+A web page or an Electron window records in Retest's own process: the driver hands over its frames (Chrome's screencast
+on Chromium, a loop of screenshots on Firefox and WebKit on macOS), Retest stamps each with the run's clock, places it on
+ten-a-second ticks and encodes VP9 in WebM with Playwright's ffmpeg. A phone's or a Mac app's screen records in
+`retest-media`, with the machine's ffmpeg, since Playwright's ffmpeg cannot read the PNG frames those screens give. A
+run that records both kinds holds both recorders, each started only when a session of its kind is recorded.
 
-Use real browser input where the test promises a user interaction. Calling an element's JavaScript `click()` is not equivalent to moving and clicking a pointer through an overlay. Record what was attempted and what the browser confirmed.
+A typed secret's field is read again and again while it may show the secret, and every capture that could hold it is
+withheld (R1). Text redaction never reaches a picture.
 
-Cross-origin frames, shadow DOM, dialogs, uploads, downloads, popups and network instrumentation need explicit support contracts. A narrow driver must reject unsupported operations instead of presenting itself as a complete Playwright replacement. Own the browser process used for testing; do not attach to a developer's everyday profile by default.
+## 6. Processes
 
-An action command can be deduplicated within a live executor by command ID. It cannot guarantee exactly-once UI side effects across crashes. Report an unknown outcome if the browser may have acted before the connection died. Inspect before retrying.
+Retest owns every process a run starts: browsers, app servers, test file processes, encoders. On macOS and Linux each
+launch gets a process group of its own, recorded by its start time, so a later run ends only what a killed run left of
+its own. On Windows every launch is born in a Job Object that `retest-supervisor` holds, so nothing outlives Retest.
 
-## 7. Cross-browser and native expansion
+## 7. Agents
 
-| Target | Proposed route | Constraint |
-| --- | --- | --- |
-| Chromium | Own CDP implementation | First supported target only after real-browser verification |
-| Firefox | Own WebDriver BiDi client | New capability/conformance work; Chromium CDP code does not provide Firefox support |
-| Safari | Investigate Apple's supported WebDriver interface | Requires the actual target environment; do not call Chromium emulation Safari testing |
-| Android | Own bridge using Android testing/accessibility interfaces | Requires device lifecycle, permissions and instrumentation design |
-| iOS | Own bridge using Apple's UI-testing APIs | Requires macOS/Xcode, builds/signing and simulator/device handling |
-| Desktop | Start with one explicit app/OS target | Electron and arbitrary native desktop applications are different support commitments |
+An agent can discover the API, open a session, look, act, run a file and inspect one failure. A look hands out
+references that are good only in their session and while their look holds; every page pins its elements, so a reference
+acts on the very node its look listed. A saved test keeps a durable locator, never a reference. AI checks are optional,
+are judged only from evidence Retest captured, and have an inconclusive outcome.
 
-WebDriver is a protocol family; implementing a protocol does not require the Selenium library. WebDriver BiDi is evolving, so test concrete capabilities and versions rather than assuming parity. Firefox's documentation states that its CDP support ended and that WebDriver BiDi is the remaining Remote Agent protocol. Sources: [W3C BiDi](https://www.w3.org/TR/webdriver-bidi/all/), [Firefox protocol preferences](https://firefox-source-docs.mozilla.org/remote/Prefs.html), [Apple Safari automation](https://developer.apple.com/documentation/webkit/testing-with-webdriver-in-safari).
+## 8. Open source and Rehearsal
 
-Android/iOS architecture remains research work. Do not implement both bridges before a browser test is useful. Existing native frameworks are valuable comparison implementations even if they are not dependencies.
-
-Updated 9 November 2026: the user decided that Retest drives phones through agent-device (Callstack, MIT licence), an optional peer loaded only by a target that uses it. Retest keeps its locators, actionability, checks, events and reports; agent-device performs actions and reads the screen. Android targets run through it, and an iOS simulator target opts in with `driver: 'agent-device'`, so WebDriverAgent stays the iOS default. The [guide](guide.md#phones-through-agent-device) says what has run.
-
-## 8. Agent-first behavior
-
-An agent should be able to discover the installed API, observe a session, issue an action, run a file and inspect one failure. Versioned schemas and compact observations matter more than adding a natural-language method around every API.
-
-Ephemeral element refs belong to an observation and session. Saved tests use durable locator recipes. Every event carries a run ID, attempt ID, target ID, sequence and source location where available. Distinguish assertion failure, ambiguous target, unsupported operation, session loss, timeout, cancellation and unknown action outcome.
-
-Record ordered actions, actual assertions and artifacts. A run is green only when all required selected tests complete successfully. No matches, unavailable targets, missing required checks and interrupted runs are not success. Keep the assertion contract outside any automatic repair step that could weaken it.
-
-The VLM integration is optional. Discovery can combine accessibility/DOM observations with screenshots. Visual location during replay is explicit and records the model, observation and resolution. Visual assertions have an inconclusive outcome. No silent switch from a failed structured locator to an AI-chosen control.
-
-Start with CLI/JSONL. Add MCP as a thin adapter to the same versioned operations when a real client needs it. Avoid having separate implementations with different semantics for human, model and cloud callers.
-
-## 9. Open-source and hosted boundaries
-
-The intended public library includes the runner, drivers that are ready, assertions, protocol, local reports and useful documentation. Apache-2.0 is the selected local project license following the proposed open-source direction. Publishing is a separate action and has not occurred.
-
-Rehearsal remains a separate product that can provide managed discovery, independent verification, execution capacity, evidence history and team features. A developer can run Retest locally or in their own CI. A hosted integration sends results through a documented client and API rather than importing product internals.
-
-Do not copy the earlier Playwright-specific example into the new SDK and imply it runs. Rebuild a small example against the independent API as it becomes executable. Preserve the earlier behavioral requirements, including isolation, honest failures and cross-session evidence.
-
-## 10. First implementation milestone
-
-The first milestone is one end-to-end path:
-
-1. A finite CLI selects a test file and collects one test.
-2. Retest launches an explicitly configured Chromium in an isolated profile/context.
-3. The test opens a local fixture application, fills a field and clicks a control through CDP-backed input.
-4. An original Retest assertion verifies the resulting visible state.
-5. The runner writes terminal and versioned JSONL results, with a screenshot on failure.
-6. A deliberately broken fixture produces a failed assertion and nonzero exit status.
-7. A forced timeout or driver disconnect closes owned resources and reports the correct incomplete/failed state.
-
-That proves the architecture without promising a general-purpose browser engine. Then add multiple tests, fixture dependencies and parallel processes. Broader locator behavior and a second browser follow conformance tests. Native and VLM integrations come after a real use case needs them.
-
-Measure cold startup, test collection, command round trips, app waiting, assertion polling, artifact handling and model calls separately. Compare a representative flow with the current Rehearsal implementation, but do not claim a speed advantage before measuring it. Independence trades control over the design for responsibility for bugs and protocol compatibility previously handled by other projects.
+The library, the drivers, the checks, the protocol and the local reports are Apache-2.0. Rehearsal is a separate product
+that consumes Retest through its public entries (`@rehearsal-labs/retest/runner` and `/protocol`); Retest never imports
+Rehearsal's code.

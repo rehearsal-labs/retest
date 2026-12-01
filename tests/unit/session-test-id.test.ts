@@ -6,12 +6,12 @@ import type { FakeBrowser, FakeOptions } from '../support/fake-browser.ts'
 import type { RunHolder, RunProject } from './session-run-fixtures.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { configFileName } from '../../src/config/load.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { tryAnswerSchema, wireName, wireVersion } from '../../src/session/wire.ts'
 import { retestVersion } from '../../src/version.ts'
+import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { lineOf, runConfig, runFile, runHolder, runProject } from './session-run-fixtures.ts'
 
 // C-004 through the door: a try line and a look read a test id from the attribute the config names, on a screen a run
@@ -20,7 +20,7 @@ import { lineOf, runConfig, runFile, runHolder, runProject } from './session-run
 // a tree reader records the part each look asked for.
 
 const testIdConfig = runConfig.replace('apps: { web:', "testIdAttribute: 'data-test',\n  apps: { web:")
-const findsEveryForm: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities, 'locatorForms']) }
+const findsEveryForm: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'locatorForms']) }
 
 type Made = RunHolder & { readonly project: RunProject }
 

@@ -1,4 +1,4 @@
-import type { ResolvedInputFiles } from '../../browser/contract.ts'
+import type { ResolvedInputFiles } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { FileRecord } from '../../protocol/files.ts'
@@ -6,7 +6,7 @@ import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { s } from '../../protocol/schema.ts'
-import { afterInput, deliverUnguarded, endWatch, findOne, nextPause, pinnedGone, readAnswered, readOrNothing, startWatch, thrownFailure } from './actions.ts'
+import { afterInputAnswered, deliverUnguarded, endWatch, findOne, nextPause, pinnedGone, readAnswered, readOrNothing, startWatch, thrownFailure } from './actions.ts'
 import { notReady } from './actions-failures.ts'
 
 // Files given to a file input, through Playwright's `setInputFiles`, so the page hears the browser's own `input` and
@@ -65,8 +65,11 @@ export async function setInputFiles(session: PageSession, command: Extract<Resol
   // the call's time, as the read before the call is: a page busy as the files arrive, as one a browser just started
   // draws, answers a first read late. A heard change already says it, and its input may be gone, so that is read once.
   const read = heard.changes.length === 0 ? readAnswered : readOrNothing
-  // Read from the input the files went to while it is there, else through the test's own locator (`afterInput`).
-  const now = await read(await afterInput(session, command.locator, found.locator), { read: 'files' }, filesSchema, call)
+  // Read from the input the files went to while it is there, else through the test's own locator (`afterInput`); while
+  // the page does not answer whether it is there, it is asked again within the time, and one that never answers is read
+  // from its place alone, never another input.
+  const at = await afterInputAnswered(session, command.locator, found.locator, call)
+  const now = await read('locator' in at ? at.locator : found.locator, { read: 'files' }, filesSchema, call)
   const held = now?.status === 'ok' ? now.files : undefined
   const carried = heard.changes.at(-1) ?? held
   if (carried === undefined) return { ok: true, kind: 'setInputFiles', page: found.page }

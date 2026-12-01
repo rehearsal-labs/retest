@@ -81,12 +81,9 @@ function reportNotes(report: InitReport): string[] {
   if (packageJson !== undefined && packageJson.data['type'] !== 'module') {
     notes.push('Add "type": "module" to package.json, so Node reads the tests as ES modules without guessing.')
   }
-  if (answers?.browser === 'chromium') {
-    notes.push("Set RETEST_CHROMIUM to the browser's path, here and in CI: chromium() runs the browser it points to.")
-  }
-  if (answers?.browser === 'firefox' || answers?.browser === 'webkit') {
-    const named = answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
-    notes.push(`${answers.browser}() runs Playwright's ${named} on the Playwright driver. Install it with ${browserInstallCommand(answers.browser)}, and set RETEST_DRIVER=playwright.`)
+  if (answers?.browser === 'chromium' || answers?.browser === 'firefox' || answers?.browser === 'webkit') {
+    const named = answers.browser === 'chromium' ? 'Chromium' : answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
+    notes.push(`${answers.browser}() runs Playwright's ${named}. Install it with ${browserInstallCommand(answers.browser)}.`)
   }
   return notes
 }

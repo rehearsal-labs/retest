@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import type { SessionIdentity } from '../../src/browser/contract.ts'
+import type { SessionIdentity } from '../../src/driver/contract.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { DiagnosticIdentity } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
-import { chromiumScope } from '../../src/diagnostics/chromium-collector.ts'
 import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { AttemptBudget, SessionCapture } from '../../src/diagnostics/session-capture.ts'
 import { defaultDiagnosticLimits } from '../../src/protocol/diagnostics.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
+import { pageScope } from '../support/page-scope.ts'
 
 const identity: DiagnosticIdentity = { testId: 'view.retest.ts > reads', attemptId: 'closeout123', app: 'web', sessionId: 'closeout123:web' }
 const at = Date.UTC(2026, 9, 6)
@@ -31,7 +31,7 @@ function page(unavailable?: DiagnosticCollection['unavailable']): { page: { coll
   let held: DiagnosticSink | undefined
   let stopped = 0
   return {
-    page: { async collectDiagnostics(sink) { held = sink; return { scope: chromiumScope, stop: () => void stopped++, ...(unavailable === undefined ? {} : { unavailable }) } } },
+    page: { async collectDiagnostics(sink) { held = sink; return { scope: pageScope, stop: () => void stopped++, ...(unavailable === undefined ? {} : { unavailable }) } } },
     sink() { assert.ok(held !== undefined); return held },
     stops: () => stopped,
   }

@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../browser/contract.ts'
+import type { OwnedPage } from '../driver/contract.ts'
 import type { PageTree, TreeNode, TreeReading, TreeRequest } from '../driver/playwright/tree.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -14,8 +14,9 @@ import { refusal } from './wire.ts'
 // The look: one read of a session's open screen, for the door. The page's address and title, the page as a short
 // tree of roles and names when its driver can give one, the dialogs Retest answered and the page's console errors and
 // failed requests since the last look. It sends no input. The tree is the Playwright driver's (`readTree` in
-// src/driver/playwright/tree.ts), which leaves every password field's value out; Retest's own drivers give none, and
-// the look says so by name. Every text is redacted with every value the session knows as a secret.
+// src/driver/playwright/tree.ts), which leaves every password field's value out; a page whose driver reads none, as a
+// stand-in browser of Retest's own tests, gets the look's records and the reason. Every text is redacted with every
+// value the session knows as a secret.
 
 /** The most lines of the tree a look shows, so it fits one screen. */
 export const treeLimit = 60
@@ -39,7 +40,7 @@ export type LookScreen = {
 }
 
 /** Why a page has no tree, by the driver it runs on. */
-export const noTreeReason = "The page's tree needs the Playwright driver, and this browser runs on one of Retest's own. Run with RETEST_DRIVER=playwright to read it."
+export const noTreeReason = "This page's driver reads no tree of the page."
 
 // A page whose driver reads its tree: the Playwright driver's.
 type TreePage = OwnedPage & { readTree(request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> }

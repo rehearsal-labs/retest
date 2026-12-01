@@ -1,19 +1,18 @@
 import type { TestContext } from 'node:test'
 import type { FixtureProxy, ProxyOptions } from '../../fixtures/proxy/server.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { PROXY_HEADER, startProxy } from '../../fixtures/proxy/server.ts'
-import { BrowserError } from '../../src/browser/browser-error.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { PROXY_CHECK_PATH } from '../../fixtures/task-app/proxy-page.ts'
 import { assertOk, failureOf, goto, observeUntil, openApp, openPage, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 const browser = sharedBrowser()
-const onPlaywright = drivenByPlaywright()
 const engine = engineUnderTest().name
 // Each engine's own words for a proxy that refused the connection, and for one that could not open a tunnel. Retest's
 // own drivers ran this suite on Chrome alone; on Playwright it runs on Firefox and WebKit too (C-079).
@@ -75,16 +74,15 @@ test('with <-loopback> in the bypass rules, every request of the page goes throu
   assert.ok(carried.includes(`GET http://localhost:${port}${PROXY_CHECK_PATH}frame`), 'the frame of another site')
 })
 
-// Retest's own Chromium driver follows Chrome's default, which sends loopback addresses around a proxy. Playwright's rule
-// sends them through it unless the bypass rules name a loopback host (C-080).
-test(onPlaywright ? 'without <-loopback>, loopback addresses go through the proxy as with it, by Playwright\'s rule' : 'without <-loopback>, loopback addresses go around the proxy, as Chrome sends them, and with it they go through', async (t) => {
+// Chrome's own default sends loopback addresses around a proxy. Playwright's rule sends them through it unless the
+// bypass rules name a loopback host (C-080).
+test('without <-loopback>, loopback addresses go through the proxy as with it, by Playwright\'s rule', async (t) => {
   const proxy = await proxyFor(t)
   const app = await openApp(t)
   const around = await openPage(t, browser(), app.url, { proxy: { server: proxy.url, bypass: [] } })
   assertOk(await goto(around, PROXY_CHECK_PATH))
   await everyRequestAnswered(around)
-  if (onPlaywright) assert.ok(carriedTo(proxy, app).includes(`GET ${app.url}${PROXY_CHECK_PATH}`), JSON.stringify(carriedTo(proxy, app)))
-  else assert.deepEqual(carriedTo(proxy, app), [])
+  assert.ok(carriedTo(proxy, app).includes(`GET ${app.url}${PROXY_CHECK_PATH}`), JSON.stringify(carriedTo(proxy, app)))
   const through = await openPage(t, browser(), app.url, { proxy: { server: proxy.url, bypass: ['<-loopback>'] } })
   assertOk(await goto(through, PROXY_CHECK_PATH))
   assert.ok(carriedTo(proxy, app).includes(`GET ${app.url}${PROXY_CHECK_PATH}`))

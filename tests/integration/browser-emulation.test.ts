@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { Emulation, OwnedPage } from '../../src/browser/contract.ts'
+import type { Emulation, OwnedPage } from '../../src/driver/contract.ts'
 import type { TaskAppMode } from '../../fixtures/task-app/modes.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -21,7 +21,6 @@ import {
   tap,
   timed,
 } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 const browser = sharedBrowser()
 
@@ -53,12 +52,9 @@ test('a named device sets the viewport, the pixel ratio, a touch screen and its 
   // Retest's own driver hides the browser's client hints behind a device's user agent. On the Playwright driver the
   // user agent is Playwright's and the browser keeps its own client hints, as Playwright's devices do (C-146, the code
   // that made Chrome's client hints match by hand, deleted).
-  if (drivenByPlaywright()) {
-    assert.match(clientHints ?? '', /Chrom/)
-    assert.match(clientHintsHeader ?? '', /v="\d+"/)
-  } else {
-    assert.deepEqual({ clientHints, clientHintsHeader }, { clientHints: '', clientHintsHeader: '' })
-  }
+  assert.match(clientHints ?? '', /Chrom/)
+  assert.match(clientHintsHeader ?? '', /v="\d+"/)
+
 })
 
 test('a screen of its own without a user agent keeps the browser user agent and has no touch screen', async (t) => {
@@ -157,8 +153,8 @@ test('tap has the same checks as click: an overlay stops it before any touch is 
   assertOk(await goto(page, '/'))
   const failure = failureOf(await tap(page, 'save-task', 500))
   assert.equal(failure.class, 'not_actionable')
-  assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div>', waitedMs: 500, rule: 'R7' })
-  assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: "Could not tap getByTestId('save-task') within 500 ms: another element, <div>, covers its centre.", todo: 'Close what covers it first, or check that it belongs there.' }))
+  assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div>', waitedMs: 500 })
+  assert.equal(failure.message, "Could not tap getByTestId('save-task') within 500 ms: another element, <div>, covers its centre.")
   assert.equal(app.submissions(), 0)
 })
 
@@ -170,12 +166,12 @@ test('a cover that appears when the screen is touched takes the click the tap ma
   assert.equal(failure.class, 'not_actionable')
   assert.equal(
     failure.message,
-    `Could not tap getByTestId('save-task'): it took the touch, but the click that follows a tap went to another element, <div data-testid="cover">. Retest stopped the click before the page received it.`,
+    ruleMessage('R7', 'refused', { happened: `Could not tap getByTestId('save-task'): it took the touch, but the click that follows a tap went to another element, <div data-testid="cover">. Retest stopped the click before the page received it.`, todo: 'Close what covers it first, or check that it belongs there.' }),
   )
   // The Playwright driver's guard also counts the events it stopped.
-  const stopped = drivenByPlaywright() ? { stoppedEvents: failure.details?.['stoppedEvents'] } : {}
-  if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown', ...stopped })
+  const stopped = { stoppedEvents: failure.details?.['stoppedEvents'] }
+  assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown', rule: 'R7', ...stopped })
   assert.equal((await observe(page, 'saved-task')).text, '')
   assert.equal(app.submissions(), 0)
 })

@@ -3,8 +3,8 @@ import type { Failure } from '../protocol/failures.ts'
 import { notSupported } from '../driver/capabilities.ts'
 
 // Waits set up with `page.waitForEvent()`, before their action (C-032). The Playwright driver arms a page for one the
-// moment it arrives, before the command that opens what it waits for; Retest's own drivers never built that, so such a
-// wait is refused there by name, and the wrapping forms stay theirs.
+// moment it arrives, before the command that opens what it waits for. A page that cannot is refused such a wait by
+// name, and the wrapping forms stay its own.
 
 /** What a test can wait for with `page.waitForEvent()`. */
 export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
@@ -32,11 +32,10 @@ export function waitCall(event: WaitedEvent, waitForEvent: boolean): string {
 const capabilityOf: Readonly<Record<WaitedEvent, NamedCapability>> = { dialog: 'dialogs', popup: 'windows', filechooser: 'filePicker', download: 'downloads' }
 
 /**
- * The refusal of a `page.waitForEvent()` on a page of a driver that never built a wait set up before its action, as
- * Retest's own drivers did not: the one error, naming the capability the wait stands on, with the wrapping form to
- * write instead.
+ * The refusal of a `page.waitForEvent()` on a page of a driver that never built a wait set up before its action: the
+ * one error, naming the capability the wait stands on, with the wrapping form to write instead.
  *
- * @example eventWaitRefused('dialog', retestChromiumCapabilities).message // "Not supported: dialogs\nRetest's own Chromium driver cannot wait for one with page.waitForEvent('dialog'), set up before its action.\nWrap the action that opens it instead: page.dialog(() => button.click())."
+ * @example eventWaitRefused('dialog', mac2Capabilities).message // "Not supported: dialogs\nRetest's macOS app driver cannot wait for one with page.waitForEvent('dialog'), set up before its action.\nWrap the action that opens it instead: page.dialog(() => button.click())."
  */
 export function eventWaitRefused(event: WaitedEvent, driver: DriverIdentity): Failure {
   return notSupported(driver, {

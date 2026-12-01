@@ -1,14 +1,12 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { servePages } from './browser-harness.ts'
 import { serveBrowsersSite } from './browsers-site.ts'
 import { configSource, eventsOf, finishRun, startRun, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Step 2's secret gate, first version (R1): a made-up secret typed in a real run, on each engine, is in nothing the run
 // wrote and nothing it printed. The search covers the run folder (events, results, reports, every log, the browser's
@@ -18,7 +16,7 @@ import { drivenByPlaywright } from './engines.ts'
 // Later lanes extend it: lane B5 adds the pictures and recordings, lane B4 the console and network records, and lane D5,
 // on the Playwright driver, a password the browser sends a site that asks for HTTP credentials, from a second secret.
 
-const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 // Made up, with spaces so its encoded forms differ, and no run of ten characters that English or Retest's own words hold.
 const value = 'Kq7v Zt3m-W9xp 2Lr8'
 
@@ -85,9 +83,8 @@ function parts(secretValue: string): Form[] {
 // Lane D5: the password of the target's HTTP credentials, made up as the other is, which the Playwright driver sends
 // a site that asks; Retest's own drivers refuse HTTP credentials, so their runs leave it out.
 const basicValue = 'Hx4n Pw8t-Rb2k 6Jy3'
-const credentialed = drivenByPlaywright()
 
-const wanted = [...forms(value), ...parts(value), ...(credentialed ? [...forms(basicValue), ...parts(basicValue)] : [])]
+const wanted = [...forms(value), ...parts(value), ...([...forms(basicValue), ...parts(basicValue)])]
 
 // The files under `folder` that hold the value in any form or part, as paths relative to it, each with the forms it
 // holds. A file that goes while it is read is skipped; one larger than 64 MiB is read in no case Retest writes.
@@ -135,7 +132,7 @@ function shows(text: string): boolean {
 }
 
 function targetOf(engine: WebEngine, baseUrl: string): string {
-  const credentials = credentialed ? ", httpCredentials: { username: 'gate', password: { secret: 'basic' } }" : ''
+  const credentials = ", httpCredentials: { username: 'gate', password: { secret: 'basic' } }"
   return engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(baseUrl)}${credentials} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)}${credentials} }`
 }
 
@@ -148,13 +145,13 @@ test('signs in to a page that asks for HTTP credentials', async ({ page }) => {
 `
 
 async function gate(t: TestContext, engine: WebEngine): Promise<void> {
-  const site = credentialed ? await serveBrowsersSite(t, { username: 'gate', password: basicValue }, { '/': signIn }) : await servePages(t, { '/': signIn })
-  const secrets = credentialed ? "{ password: env('RETEST_GATE_PASSWORD'), basic: env('RETEST_GATE_BASIC') }" : "{ password: env('RETEST_GATE_PASSWORD') }"
+  const site = await serveBrowsersSite(t, { username: 'gate', password: basicValue }, { '/': signIn })
+  const secrets = "{ password: env('RETEST_GATE_PASSWORD'), basic: env('RETEST_GATE_BASIC') }"
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: ${secrets} }`),
-    'tests/gate.retest.ts': credentialed ? `${tests}${signedInOverHttp}` : tests,
+    'tests/gate.retest.ts': `${tests}${signedInOverHttp}`,
   })
-  const env = credentialed ? { RETEST_GATE_PASSWORD: value, RETEST_GATE_BASIC: basicValue } : { RETEST_GATE_PASSWORD: value }
+  const env = { RETEST_GATE_PASSWORD: value, RETEST_GATE_BASIC: basicValue }
   const started = await startRun(t, { files: [], cwd: root, browser: false, reporter: 'human', args: ['--no-agent'], env })
   // While the run is live, its temporary folder holds Playwright's own folders and each browser's profile.
   let running = true
@@ -175,11 +172,10 @@ async function gate(t: TestContext, engine: WebEngine): Promise<void> {
   await t.test('the run took every path the gate means to search', () => {
     const passed = testNamed(run, 'types a secret, reads the field back by its name, and signs in')
     assert.equal(passed.status, 'passed', passed.failure?.message)
-    assert.equal('posts' in site ? site.posts('/signin') : site.requests('/signin'), 1, 'the page sent the password once')
-    if (credentialed) {
-      const signedIn = testNamed(run, 'signs in to a page that asks for HTTP credentials')
-      assert.equal(signedIn.status, 'passed', signedIn.failure?.message)
-    }
+    assert.equal(site.requests('/signin'), 1, 'the page sent the password once')
+    const signedIn = testNamed(run, 'signs in to a page that asks for HTTP credentials')
+    assert.equal(signedIn.status, 'passed', signedIn.failure?.message)
+
     const failed = testNamed(run, 'a failed action on a field whose value attribute holds the secret quotes only its name')
     assert.notEqual(failed.status, 'passed', 'the covered field could not be clicked')
     const fills = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'fill')

@@ -9,7 +9,7 @@ import { MediaProcess, mediaArguments } from '../../src/media/client.ts'
 import { launchOwnership } from '../../src/shared/process-system.ts'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, runProject, waitFor, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 import { binary, decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.test.ts'
 import { recordingSkip } from './recording-harness.ts'
 
@@ -70,7 +70,7 @@ test('real secret fill refuses image requests, and approved frame sequences and 
  assert.ok(before&&blockedShot&&blockedFrames&&afterFrames&&afterShot)
  assert.deepEqual([before.verdict,afterShot.verdict],['pass','pass'])
  // C-063: the Playwright driver reads the field, a text input, and finds it shows its text; Retest's own drivers read none.
- const field=drivenByPlaywright()?'a field that shows its text':'a field Retest could not read'
+ const field='a field that shows its text'
  const screenshotReason=`Retest withheld this capture of web by policy: the secret "value" was typed into ${field}, and the field had not been seen to stop showing it.`
  await t.test(`${blockedShot.checkId} names the exact screenshot policy refusal`,()=>{
   assert.equal(blockedShot.verdict,'error','policy refusal is named, never a passing visual check')

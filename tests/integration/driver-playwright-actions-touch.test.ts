@@ -1,19 +1,16 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertOk, click, goto, observe, openPage, servePages, sharedBrowser, tap } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // A tap, and a click on a touch screen, which goes as a tap (R7), on the Playwright driver, on the engine
 // RETEST_TEST_ENGINE names (lane B2, round 3). Playwright's Firefox and WebKit tell a page no touch points even when its
 // context has a touch screen, so the driver asks what Retest opened the context with. The page notes every touch and
 // pointer event its window hears, with each pointer event's pointerType, so a case shows what each engine sends.
 
-const skip = drivenByPlaywright() ? false : 'the tap is the Playwright driver one here; run with RETEST_DRIVER=playwright'
-// With the switch off every case here skips, so no browser starts for them, and an engine with no build of Retest's own
-// fails nothing.
-const browser = skip === false ? sharedBrowser() : () => assert.fail('these cases run on the Playwright driver')
+const browser = sharedBrowser()
 
 const touchScreen = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true, isMobile: false }
 
@@ -47,7 +44,7 @@ function touched(heard: string): boolean {
   return /\btouchstart\b/.test(heard) || /\bpointerdown:touch\b/.test(heard)
 }
 
-test('a tap on a touch screen goes on this engine, and the page hears a touch, whatever it reports of its touch points', { skip }, async (t) => {
+test('a tap on a touch screen goes on this engine, and the page hears a touch, whatever it reports of its touch points', async (t) => {
   const opened = await touchPage(t, touchScreen)
   const result = await tap(opened, 'target')
   assert.ok(result.ok && result.kind === 'tap', JSON.stringify(result))
@@ -57,7 +54,7 @@ test('a tap on a touch screen goes on this engine, and the page hears a touch, w
   assert.match(heard, /\bclick\b/, 'the tap ends in a click')
 })
 
-test('a click on a touch screen goes as a tap on this engine, and the page hears a touch', { skip }, async (t) => {
+test('a click on a touch screen goes as a tap on this engine, and the page hears a touch', async (t) => {
   const opened = await touchPage(t, touchScreen)
   const result = await click(opened, 'target')
   assert.ok(result.ok && result.kind === 'tap', JSON.stringify(result))
@@ -66,7 +63,7 @@ test('a click on a touch screen goes as a tap on this engine, and the page hears
   assert.ok(touched(heard), heard)
 })
 
-test('a click without a touch screen is a mouse click, and a tap there is refused by name', { skip }, async (t) => {
+test('a click without a touch screen is a mouse click, and a tap there is refused by name', async (t) => {
   const opened = await touchPage(t, undefined)
   const clicked = await click(opened, 'target')
   assert.ok(clicked.ok && clicked.kind === 'click', JSON.stringify(clicked))
@@ -79,23 +76,18 @@ test('a click without a touch screen is a mouse click, and a tap there is refuse
 const zoomedPage = page.replace('<meta name="viewport" content="width=device-width">', '')
 const phone = { ...touchScreen, isMobile: true }
 
-test("on a phone's page zoomed out to fit, a tap goes on Chromium, and WebKit refuses it by name before any touch", { skip }, async (t) => {
+// Lane G1: Playwright's WebKit touches such a page at the element's place unzoomed, so there the tap is Retest's own,
+// one touch at the zoomed point, through the guard; on Chromium it is Playwright's.
+test("on a phone's page zoomed out to fit, a tap reaches its element on Chromium and WebKit", async (t) => {
   const engine = engineUnderTest().name
   if (engine === 'firefox') {
-    t.skip("Playwright's Firefox lays no page out as a phone (docs/compatibility/firefox.md item 18)")
+    t.skip("Playwright's Firefox lays no page out as a phone (docs/compatibility/firefox.md item 2)")
     return
   }
   const site = await servePages(t, { '/': zoomedPage })
   const opened = await openPage(t, browser(), site.url, { emulation: phone })
   assertOk(await goto(opened, '/'))
   const result = await tap(opened, 'target')
-  if (engine === 'webkit') {
-    assert.ok(!result.ok, JSON.stringify(result))
-    assert.deepEqual([result.failure.class, result.failure.details?.['capability'], result.failure.details?.['inputSent']], ['unsupported', 'tap', false])
-    assert.match(result.failure.message, /^Not supported: tap\nThe Playwright driver on WebKit cannot tap getByTestId\('target'\) on a page zoomed to \d+%/)
-    assert.equal(await heardOf(opened), '', 'the page heard nothing')
-    return
-  }
   assert.ok(result.ok && result.kind === 'tap', JSON.stringify(result))
   assert.ok(touched(await heardOf(opened)), 'the page heard a touch')
 })

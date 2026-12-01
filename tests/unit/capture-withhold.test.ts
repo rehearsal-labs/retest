@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { ChromiumFrameSource } from '../../src/browser/capture.ts'
-import { WebKitFrameSource } from '../../src/browser/webkit/capture.ts'
-import { FirefoxFrameSource } from '../../src/browser/firefox/capture.ts'
 import { CaptureSuspension, ScreenshotLoopSource, microsecondsSince } from '../../src/media/capture.ts'
 import type { CapturedFrame, SourceGap, StartCapture } from '../../src/media/capture.ts'
 import { systemTools } from '../../src/native/processes.ts'
 import { nativeFrameSource, sessionFrameSource, simulatorDisplayFrameSource } from '../../src/native/capture.ts'
 import type { NativeCaptureSession, NativeTargetProblem } from '../../src/native/capture.ts'
-import type { SessionIdentity } from '../../src/browser/contract.ts'
+import type { SessionIdentity } from '../../src/driver/contract.ts'
 import { PolicedSource } from '../../src/runner/policed-source.ts'
 import { PixelCapturePolicy, defaultAppPixelRules } from '../../src/media/policy.ts'
+
+// Pixel withholding on the frame sources Retest keeps beside the Playwright driver's own, whose stream
+// driver-playwright-capture proves in a real browser: the native sources, a Mac window crop under the display policy
+// every session shares, the loop of screenshots and the policed source.
 
 const identity = { testId: 'withhold', attemptId: 'a1', app: 'web', sessionId: 'a1:web' }
 const png = Uint8Array.of(137, 80, 78, 71)
@@ -21,64 +22,6 @@ function run(suspension: CaptureSuspension, frames: CapturedFrame[] = [], gaps: 
     withheld: () => suspension.suspended, onWithholdingChange: listener => suspension.listen(listener) }
 }
 const turn = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
-
-// Chromium records with its screencast. WebKit records with its own snapshots, a screenshot loop, whose withholding the
-// screenshot-loop cases below cover.
-for (const engine of ['chromium'] as const) {
-  test(`${engine} stops pixel requests and acknowledgements while withheld, then restarts`, async () => {
-    let running = false
-    let reads = 0
-    let receive: ((params: unknown) => void) | undefined
-    const commands: string[] = []
-    const command = async (method: string): Promise<object> => {
-      commands.push(method)
-      if (method.endsWith('startScreencast')) running = true
-      if (method.endsWith('stopScreencast')) running = false
-      return method.startsWith('Screencast.start') ? { generation: 1 } : {}
-    }
-    const source = new ChromiumFrameSource({
-      id: 'c', detachReason: undefined, blockReason: undefined, send: command,
-      on: (_method, listener) => { receive = listener; return () => { receive = undefined } }, onDetach: () => () => undefined,
-    }, identity)
-    const arrive = (): void => {
-      const params = { sessionId: 1, data: Buffer.from(png).toString('base64') }
-      receive?.(params)
-    }
-    const request = (): void => { if (running) { reads += 1; arrive() } }
-    const suspension = new CaptureSuspension()
-    const frames: CapturedFrame[] = []
-    const gaps: SourceGap[] = []
-    try {
-      assert.equal((await source.start(run(suspension, frames, gaps))).ok, true)
-      request()
-      suspension.suspend()
-      await turn()
-      const before = reads
-      const ackCount = commands.filter(method => method.endsWith('FrameAck')).length
-      for (let tick = 0; tick < 4; tick++) request()
-      arrive() // A capture dispatched before stop reached the target arrives during withholding.
-      assert.equal(reads, before, 'the target cannot read new pixels while its screencast is stopped')
-      assert.equal(commands.filter(method => method.endsWith('FrameAck')).length, ackCount, 'no ack permits another capture during withholding')
-      assert.equal(frames.length, 1, 'the already dispatched capture is discarded')
-      suspension.resume()
-      await turn()
-      await delay(20)
-      request()
-      assert.equal(reads, before + 1, 'capture resumes after the stop reply')
-      assert.equal(commands.filter(method => method.endsWith('startScreencast')).length, 2)
-      assert.ok(gaps.some(gap => gap.reason === 'pixels_withheld'), 'the paused stretch remains evidence loss')
-    } finally { await source.stop(100) }
-  })
-
-  test(`${engine} starts no screencast while initially withheld`, async () => {
-    const commands: string[] = []
-    const send = async (method: string): Promise<object> => { commands.push(method); return method.startsWith('Screencast.start') ? { generation: 1 } : {} }
-    const source = new ChromiumFrameSource({ id: 'c', detachReason: undefined, blockReason: undefined, send, on: () => () => undefined, onDetach: () => () => undefined }, identity)
-    const suspension = new CaptureSuspension(); suspension.suspend()
-    try { assert.equal((await source.start(run(suspension))).ok, true); assert.deepEqual(commands, []) }
-    finally { await source.stop(100) }
-  })
-}
 
 function nativeSession(platform: 'ios-simulator' | 'macos', asked: () => void): NativeCaptureSession {
   const runtime: SessionIdentity['runtime'] = platform === 'ios-simulator'
@@ -118,13 +61,11 @@ test('a Mac window crop asks the shared display policy before pixels when anothe
   } finally { await source.stop(100) }
 })
 
-for (const route of ['firefox', 'webkit', 'screenshot-loop', 'executor-screen', 'window-crop', 'simulator-display'] as const) {
+for (const route of ['screenshot-loop', 'executor-screen', 'window-crop', 'simulator-display'] as const) {
   test(`${route} asks for no images on withheld ticks`, async () => {
     let requests = 0
     const session = nativeSession('ios-simulator', () => requests++)
-    const source = route === 'firefox' ? new FirefoxFrameSource({ identity, lostReason: undefined, screenshot: async () => { requests++; return png } }, identity)
-      : route === 'webkit' ? new WebKitFrameSource({ lostReason: undefined, onLost: () => () => undefined, screenshot: async () => { requests++; return png } }, identity)
-      : route === 'executor-screen' || route === 'window-crop' ? sessionFrameSource(session, identity, route)
+    const source = route === 'executor-screen' || route === 'window-crop' ? sessionFrameSource(session, identity, route)
       : route === 'simulator-display' ? simulatorDisplayFrameSource({ session, udid: 'stand-in', format: 'png', tools: { ...systemTools, get xcrun() { requests++; return '/never-called' } } }, identity)
       : new ScreenshotLoopSource({ name: 'chromium', identity, unavailable: () => undefined, grabTimeoutMs: 100, grab: async () => { requests++; return { ok: true, format: 'png', bytes: png } } })
     const suspension = new CaptureSuspension(); suspension.suspend()
@@ -149,7 +90,6 @@ test('an in-flight screenshot arriving after a closed withheld stretch is discar
   finally { await source.stop(100) }
 })
 
-
 test('withholding does not hide an in-flight target-loss failure', async () => {
   const answer = Promise.withResolvers<{ ok: false; problem: string; lost: true }>()
   const source = new ScreenshotLoopSource({ name: 'firefox', identity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
@@ -172,51 +112,6 @@ test('PolicedSource sends the source stop as withholding opens, before resume is
   finally { await source.stop(100) }
 })
 
-for (const engine of ['chromium'] as const) {
-  test(`${engine} retains an unconfirmed pause and refuses to restart`, async () => {
-    const commands: string[] = []
-    const send = async (method: string): Promise<object> => {
-      commands.push(method)
-      if (method.endsWith('stopScreencast')) throw new Error('stop reply lost')
-      return method.startsWith('Screencast.start') ? { generation: 1 } : {}
-    }
-    const source = new ChromiumFrameSource({ id: 'c', detachReason: undefined, blockReason: undefined, send, on: () => () => undefined, onDetach: () => () => undefined }, identity)
-    const suspension = new CaptureSuspension()
-    const reasons: string[] = []
-    await source.start({ ...run(suspension), ended: reason => reasons.push(reason) })
-    suspension.suspend(); await turn(); suspension.resume(); await turn()
-    const stats = await source.stop(100)
-    assert.equal(commands.filter(method => method.endsWith('startScreencast')).length, 1)
-    assert.match(stats.problems.join(' '), /stop reply lost/)
-    assert.match(reasons.join(' '), /withholding could not confirm stopped pixel capture; remote capture is unknown/)
-    assert.doesNotMatch(reasons.join(' '), /page.*ended/)
-  })
-
-  test(`${engine} does not acknowledge an in-flight frame if withholding opens during final stop`, async () => {
-    const stopped = Promise.withResolvers<object>()
-    let receive: ((params: unknown) => void) | undefined
-    let acknowledgements = 0
-    const send = async (method: string): Promise<object> => {
-      if (method.endsWith('FrameAck')) acknowledgements++
-      if (method.endsWith('stopScreencast')) return stopped.promise
-      return method.startsWith('Screencast.start') ? { generation: 1 } : {}
-    }
-    const source = new ChromiumFrameSource({ id: 'c', detachReason: undefined, blockReason: undefined, send, on: (_method, listener) => { receive = listener; return () => undefined }, onDetach: () => () => undefined }, identity)
-    const suspension = new CaptureSuspension()
-    const frames: CapturedFrame[] = []
-    await source.start(run(suspension, frames))
-    const stopping = source.stop(100)
-    suspension.suspend()
-    const params = { sessionId: 1, data: Buffer.from(png).toString('base64') }
-    receive?.(params)
-    stopped.resolve({})
-    await stopping
-    assert.equal(acknowledgements, 0)
-    assert.deepEqual(frames, [])
-  })
-}
-
-
 test('a refused withheld-gap callback is retained without delivering the in-flight pixels', async () => {
   const answer = Promise.withResolvers<{ ok: true; format: 'png'; bytes: Uint8Array }>()
   const source = new ScreenshotLoopSource({ name: 'firefox', identity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
@@ -229,23 +124,6 @@ test('a refused withheld-gap callback is retained without delivering the in-flig
   assert.deepEqual(frames, [])
   assert.match(stats.problems.join(' '), /gap receiver unavailable/)
 })
-
-for (const engine of ['chromium'] as const) {
-  test(`${engine} stop keeps its own budget while the withholding stop is unanswered`, async () => {
-    const send = async (method: string): Promise<object> => {
-      if (method.endsWith('stopScreencast')) return new Promise(() => undefined)
-      return method.startsWith('Screencast.start') ? { generation: 1 } : {}
-    }
-    const source = new ChromiumFrameSource({ id: 'c', detachReason: undefined, blockReason: undefined, send, on: () => () => undefined, onDetach: () => () => undefined }, identity)
-    const suspension = new CaptureSuspension()
-    await source.start({ ...run(suspension), timeoutMs: 1000 })
-    suspension.suspend()
-    const started = performance.now()
-    const stats = await source.stop(20)
-    assert.ok(performance.now() - started < 500, 'the separate pause budget cannot hold final stop past its own budget')
-    assert.ok(stats.problems.length > 0, 'an unanswered remote pause remains unknown')
-  })
-}
 
 test('an in-flight Mac crop rejected by another session’s closed stretch records a withheld gap', async () => {
   const session = nativeSession('macos', () => undefined)
@@ -270,21 +148,3 @@ test('an in-flight Mac crop rejected by another session’s closed stretch recor
   } finally { await source.stop(100) }
 })
 
-for (const engine of ['chromium'] as const) {
-  test(`${engine} final stop sends a whole protocol timeout within its budget`, async () => {
-    let stops = 0
-    const send = async (method: string, _params?: object, options?: { timeoutMs?: number }): Promise<object> => {
-      if (method.endsWith('stopScreencast')) {
-        stops++
-        assert.ok(options?.timeoutMs !== undefined && Number.isInteger(options.timeoutMs), 'the protocol requires whole milliseconds')
-        assert.ok(options.timeoutMs >= 1 && options.timeoutMs <= 100)
-      }
-      return method.startsWith('Screencast.start') ? { generation: 1 } : {}
-    }
-    const source = new ChromiumFrameSource({ id: 'c', detachReason: undefined, blockReason: undefined, send, on: () => () => undefined, onDetach: () => () => undefined }, identity)
-    assert.equal((await source.start(run(new CaptureSuspension()))).ok, true)
-    const stats = await source.stop(100)
-    assert.equal(stops, 1)
-    assert.deepEqual(stats.problems, [])
-  })
-}

@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -11,7 +11,6 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { closeMs, scratchFolder, setupMs } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane G5, C-062: when a test runs out of time while its page opens another document, the failure picture on the
 // Playwright driver gets the cleanup budget, not the one second Retest 0.5.1 gave Chrome's own capture as a workaround
@@ -21,7 +20,6 @@ import { drivenByPlaywright } from './engines.ts'
 // such a page keeps its picture.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane G5 tests the Playwright driver, and RETEST_DRIVER is not playwright'
 // How long the server holds the answer to /slow back: longer than the test's time and the cleanup budget together.
 const heldMs = 20_000
 
@@ -49,7 +47,7 @@ async function serve(t: TestContext): Promise<string> {
 }
 
 for (const engine of engines) {
-  test(`${engine}: the driver's screenshot of a page that is opening another document answers well within the cleanup budget`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: the driver's screenshot of a page that is opening another document answers well within the cleanup budget`, { timeout: 120_000 }, async (t) => {
     const baseUrl = await serve(t)
     const folder = await scratchFolder(t)
     const browser = await launchPlaywright({ engine, ...(engine === 'chromium' ? { executablePath: browserPath() } : {}), headless: true, logFile: join(folder, 'browser.log') }, setupMs)
@@ -71,7 +69,7 @@ for (const engine of engines) {
     assert.ok(Math.max(...times) < defaultTimeouts.cleanup, `every screenshot answered within the cleanup budget: ${times.join(', ')} ms`)
   })
 
-  test(`${engine}: C-062: a test out of time while its page opens another document keeps its failure picture`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: C-062: a test out of time while its page opens another document keeps its failure picture`, { timeout: 120_000 }, async (t) => {
     const baseUrl = await serve(t)
     const target = engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(baseUrl)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)} }`
     const root = await writeProject(t, {

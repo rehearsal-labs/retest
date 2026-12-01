@@ -34,6 +34,11 @@ export type ObservedRecord = {
    * why. Absent otherwise.
    */
   valueWithheld?: WithheldValue
+  /**
+   * R1 (D143): `text` and the listed texts are written with the text of a field Retest typed a secret into, or of
+   * anything inside one, as `[withheld]`. Absent when nothing was left out.
+   */
+  textWithheld?: true
 }
 
 /**
@@ -76,6 +81,7 @@ export const observedRecordSchema: Schema<ObservedRecord> = s.object({
   emptyStep: s.optional(emptyStepSchema),
   read: s.optional(readRecordSchema),
   valueWithheld: s.optional(s.enum(withheldValues)),
+  textWithheld: s.optional(s.literal(true)),
 })
 
 /**
@@ -85,7 +91,7 @@ export const observedRecordSchema: Schema<ObservedRecord> = s.object({
  * @example observedRecord(observation).text // { text: 'Saved', truncated: false, length: 5 }
  */
 export function observedRecord(observation: Observation): ObservedRecord {
-  const { count, visible, text, value, checked, enabled, items, itemsTruncated, emptyStep, facts } = observation
+  const { count, visible, text, value, checked, enabled, items, itemsTruncated, emptyStep, facts } = textAsWritten(observation)
   const read = facts === undefined ? undefined : readRecord(facts)
   const withheld = valueWithheldFromRecord(observation)
   return {
@@ -94,6 +100,7 @@ export function observedRecord(observation: Observation): ObservedRecord {
     text: text === null ? null : truncateText(text, observedTextLimit),
     value: value === null || withheld !== undefined ? null : truncateText(value, observedTextLimit),
     ...(withheld === undefined ? {} : { valueWithheld: withheld }),
+    ...(observation.textWithheld === undefined ? {} : { textWithheld: true as const }),
     checked,
     enabled,
     items: items.map((item) => ({ text: truncateText(item.text, observedItemTextLimit), visible: item.visible })),
@@ -135,7 +142,21 @@ export function valueWithheldFromRecord(observation: Pick<Observation, 'value' |
  * @example withValueWithheld({ ...look, value: 'pw-canary', valueWithheld: 'password' }).value // null
  */
 export function withValueWithheld(observation: Observation): Observation {
-  return valueWithheldFromRecord(observation) === undefined ? observation : { ...observation, value: null }
+  const written = textAsWritten(observation)
+  return valueWithheldFromRecord(observation) === undefined ? written : { ...written, value: null }
+}
+
+/**
+ * R1 (D143): an observation with its text and listed texts as every record writes them: where a field Retest typed a
+ * secret into made up part of them, that part reads `[withheld]`. Retest's own process judges the observation as it is;
+ * everything it writes or hands on, a check's `actual` and words included, reads this.
+ *
+ * @example textAsWritten({ ...look, text: 'Note: hunter2', textWithheld: { text: 'Note: [withheld]', items: ['Note: [withheld]'] } }).text // 'Note: [withheld]'
+ */
+export function textAsWritten(observation: Observation): Observation {
+  const { textWithheld, ...rest } = observation
+  if (textWithheld === undefined) return observation
+  return { ...rest, text: textWithheld.text, items: observation.items.map((item, index) => ({ ...item, text: textWithheld.items[index] ?? item.text })) }
 }
 
 // The facts a read asked for, as the record keeps them; none when the look read none of the read's own.
@@ -143,6 +164,9 @@ function readRecord(facts: ObservedFacts): ReadRecord | undefined {
   const cut = (text: string): TruncatedText => truncateText(text, observedTextLimit)
   const cutOrNone = (text: string | null): TruncatedText | null => (text === null ? null : cut(text))
   const { attribute, textContent, innerText, inputValue, box, texts, withheld } = facts
+  // R1 (D143): a look that withheld a fact keeps every fact a read gives out of its record, whatever another part of it
+  // read; a look reads one such fact.
+  if (withheld !== undefined) return { withheld }
   const record: ReadRecord = {
     ...(attribute === undefined ? {} : { attribute: cutOrNone(attribute) }),
     ...(textContent === undefined ? {} : { textContent: cut(textContent) }),

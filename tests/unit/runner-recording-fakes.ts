@@ -1,4 +1,4 @@
-import type { NewPageOptions, SessionIdentity } from '../../src/browser/contract.ts'
+import type { NewPageOptions, SessionIdentity } from '../../src/driver/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { FrameOutcome } from '../../src/media/client.ts'
 import type { CaptureGap, Ended, EncoderProbe, FrameHeader, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, StartRecording, Started } from '../../src/media/protocol.ts'
@@ -20,7 +20,6 @@ import { RunSession } from '../../src/runner/run-session.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { FakeBrowser, FakePage } from '../support/fake-browser.ts'
-import { fakeExecutable } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents, readResult } from '../support/run-harness.ts'
 
 /** A frame as the stand-in media process received it. */
@@ -320,7 +319,7 @@ export async function recordProject(root: string, options: RecordedRunOptions): 
       // A stand-in media process needs no binary, so a run given one names a place for it unless the test names its own.
       ...(options.media !== undefined ? { media: options.media } : options.startMedia === undefined ? {} : { media: { executable: '/fake/retest-media' } }),
     }
-    result = await new RunSession({ options: runOptions, reporters: options.onEvent === undefined ? [] : [{ name: 'recording-test', onEvent: options.onEvent, onRunEnd: () => undefined }], launch, findExecutable: fakeExecutable, store, ...(options.startMedia === undefined ? {} : { startMedia: options.startMedia }), ...(options.discoverMedia === undefined ? {} : { discoverMedia: options.discoverMedia }) }).run()
+    result = await new RunSession({ options: runOptions, reporters: options.onEvent === undefined ? [] : [{ name: 'recording-test', onEvent: options.onEvent, onRunEnd: () => undefined }], launch, store, ...(options.startMedia === undefined ? {} : { startMedia: options.startMedia }), ...(options.discoverMedia === undefined ? {} : { discoverMedia: options.discoverMedia }) }).run()
   } finally {
     store.close()
   }

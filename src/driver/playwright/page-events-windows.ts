@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../browser/contract.ts'
+import type { BrowserCommand } from '../contract.ts'
 import type { Page } from './library.ts'
 import type { Clock } from '../../protocol/deadline.ts'
 import type { Failure } from '../../protocol/failures.ts'

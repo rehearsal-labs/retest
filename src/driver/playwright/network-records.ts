@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../browser/contract.ts'
+import type { WebEngine } from '../contract.ts'
 import type { DiagnosticCollection, DiagnosticSink, ObservedFrame, Observation } from '../../diagnostics/observations.ts'
 import type { ConsoleLevel, DiagnosticScope, FrameRole, ScopeArea } from '../../protocol/diagnostics.ts'
 import type { BrowserContext, ConsoleMessage, JSHandle, Page, Request, Response } from './library.ts'
@@ -233,7 +233,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
   // A message the page's code wrote has arguments, each read from Playwright's own preview of it; one the browser wrote
   // itself, as for a resource that failed to load, has none and only its text. WebKit sends the page's `console.count`
   // as a message at the debug level with no arguments, which Playwright gives as `debug`: it is recorded as the page's
-  // `count`, as Retest's own WebKit driver recorded it.
+  // `count`.
   #console(message: ConsoleMessage): void {
     // The guard on input reports a select's choice to Retest through the console; that is Retest's, not the page's.
     if (isGuardReport(message.text())) return

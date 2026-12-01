@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
-import type { DialogWait, OpenedDialog, UnwaitedDialog } from '../../src/browser/dialogs.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
+import type { DialogWait, OpenedDialog, UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -8,9 +8,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, timed, within } from './browser-harness.ts'
-import { drivenByPlaywright, engineAbsence, engineUnderTest, launchTestElectron } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 import { agentHost, assertActed, openOn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
 
 // JavaScript dialogs on Chrome, against the driver: a page armed for a dialog hands it over while the action that
@@ -232,7 +233,7 @@ test('two dialogs in a row are handed over by two waits, the second armed while 
 // A page cannot word its beforeunload dialog. Chrome and WebKit hand it over with no message; Playwright's Firefox gives
 // its own sentence, which the dialog carries as Playwright gives it (Firefox answered no dialog on Retest's own driver).
 function beforeunloadMessage(): string {
-  if (!drivenByPlaywright() || engineUnderTest().name !== 'firefox') return ''
+  if (engineUnderTest().name !== 'firefox') return ''
   return 'This page is asking you to confirm that you want to leave \u2014 information you\u2019ve entered may not be saved.'
 }
 
@@ -310,17 +311,10 @@ test('a second wait on a page that already waits is refused', async (t) => {
   assert.equal((await first.opened).ok, false)
 })
 
-// Both hand a test the pages a page opens and close them: firefox-popups.test.ts and webkit-popups.test.ts run that.
-// Retest's own Firefox and WebKit drivers refuse a wait for a dialog by name. The Playwright driver hands dialogs to a
-// test on every engine (SURFACE C-031), and the shared suite runs there on Firefox and WebKit too.
-test("Firefox and WebKit refuse page.dialog() by name on Retest's own drivers, and arm for a dialog on the Playwright driver", async (t) => {
+// Dialogs are handed to a test on every engine (SURFACE C-031); the shared suite runs on Firefox and WebKit too.
+test('Firefox and WebKit arm for a dialog (C-031)', async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
-      const absent = engineAbsence(engine)
-      if (absent !== undefined) {
-        t.skip(absent)
-        return
-      }
       // The harness launches the engine RETEST_TEST_ENGINE names, read as it launches.
       const previous = process.env['RETEST_TEST_ENGINE']
       process.env['RETEST_TEST_ENGINE'] = engine
@@ -329,14 +323,9 @@ test("Firefox and WebKit refuse page.dialog() by name on Retest's own drivers, a
         else process.env['RETEST_TEST_ENGINE'] = previous
       })
       const page = await openPage(t, owned)
-      if (drivenByPlaywright()) {
-        const arming = page.armDialog?.(300)
-        assert.ok(arming?.ok === true, JSON.stringify(arming))
-        assert.deepEqual(await arming.opened, { ok: false, failure: { class: 'timeout', message: 'No dialog opened within 300 ms.' } })
-        return
-      }
-      // Retest's own Firefox and WebKit drivers declare no dialogs: the one error, naming the capability.
-      assert.deepEqual(page.armDialog?.(1000), { ok: false, failure: { class: 'unsupported', message: `Not supported: dialogs\nRetest's own ${label} driver cannot hand a test its dialogs.\nRun this test on Chromium, Chrome or Edge.`, details: { capability: 'dialogs', driver: 'retest', drives: engine, inputSent: false } } })
+      const arming = page.armDialog?.(300)
+      assert.ok(arming?.ok === true, JSON.stringify(arming))
+      assert.deepEqual(await arming.opened, { ok: false, failure: { class: 'timeout', message: 'No dialog opened within 300 ms.' } })
     })
   }
 })
@@ -367,7 +356,7 @@ test("an Electron window hands its dialogs over and answers one nothing waited f
   writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-dialogs-electron', private: true, main: 'main.mjs' }))
   writeFileSync(join(appPath, 'main.mjs'), ELECTRON_MAIN)
   writeFileSync(join(appPath, 'index.html'), ELECTRON_PAGE)
-  const electron = await launchTestElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
+  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 }, defaultTimeouts.setup)
   t.after(() => electron.close(defaultTimeouts.cleanup))
   const page = await electron.newPage({}, defaultTimeouts.setup)
   await observeUntil(page, 'status', (seen) => seen.text === 'Ready')

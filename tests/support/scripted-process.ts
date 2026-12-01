@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { ChildEvent, EventBody } from '../../src/protocol/events.ts'
 import type { ParentMessage } from '../../src/protocol/messages.ts'
@@ -52,6 +52,8 @@ export class ScriptedProcess implements TestProcess {
     this.sent.push(message)
     this.#onSend(message)
     if (message.type === 'command-result') this.#answer(message.id).resolve(message.result)
+    // As the real process does, it says back at once that it heard the end, after anything the test delivered before.
+    if (message.type === 'end-heard') queueMicrotask(() => this.deliver({ type: 'end-heard', testId: message.testId, attemptId: message.attemptId }))
   }
 
   kill(): Promise<ProcessExit> {

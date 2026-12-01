@@ -1,9 +1,11 @@
+import type { InputDispatch } from '../contract.ts'
+import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import { originAndPath } from '../../browser/page-url.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 import { failureSchema } from '../../protocol/failures.ts'
 import { parse } from '../../protocol/schema.ts'
 import { DeadlineReached } from './call.ts'
-import { pinGoneText } from './finders-engine.ts'
+import { pinGoneText } from './pin-gone.ts'
 
 // How a Playwright error becomes a Retest failure. Playwright's own message never goes into a failure whole: its call
 // log can name a full address with its query, and a later line can quote page text. Only `playwrightErrorText`, the
@@ -87,6 +89,19 @@ export function isBetweenDocuments(error: unknown): boolean {
   return betweenDocumentsWords.test(message.split('\n')[0] ?? '')
 }
 
+// What each engine says when an element handle's element left with its document: Chrome cannot find the element's
+// context, Firefox the object, and WebKit cannot adopt the element into the document the page holds now.
+const elementGoneWords = /Cannot find context with specified id|Cannot find object with id|Unable to adopt element handle from a different document|Execution context was destroyed|Frame was detached/
+
+/**
+ * Whether a call on an element handle failed because the element left with its document, on any engine.
+ *
+ * @example isElementGone(new Error('elementHandle.$: Unable to adopt element handle from a different document')) // true
+ */
+export function isElementGone(error: unknown): boolean {
+  return elementGoneWords.test(error instanceof Error ? error.message : String(error))
+}
+
 /** Whether a Playwright call stopped because its signal fired. */
 export function isAborted(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
@@ -107,15 +122,15 @@ export function closedReason(error: unknown): string | undefined {
 
 /**
  * The failure for a command whose page went away: nothing happened if its input was never sent, and nobody can tell
- * otherwise (R4).
+ * otherwise (R4). `details.lost` marks the page's own word that it is gone, which the run waits on its browser's word for.
  *
  * @example connectionEnded("click getByTestId('save')", true, 'the page crashed').class // 'outcome_unknown'
  */
 export function connectionEnded(command: string, inputSent: boolean, reason: string): Failure {
   if (inputSent) {
-    return { class: 'outcome_unknown', message: `Retest lost the page after it began to ${command}, so it cannot tell whether that took effect: ${reason}.`, details: { reason } }
+    return { class: 'outcome_unknown', message: `Retest lost the page after it began to ${command}, so it cannot tell whether that took effect: ${reason}.`, details: { reason, lost: true } }
   }
-  return { class: 'session_lost', message: `Retest lost the page before it could ${command}: ${reason}.`, details: { reason } }
+  return { class: 'session_lost', message: `Retest lost the page before it could ${command}: ${reason}.`, details: { reason, lost: true } }
 }
 
 /**
@@ -183,4 +198,17 @@ export function failureFromPlaywright(error: unknown, context: ErrorContext): Fa
     }
   }
   return { class: 'not_actionable', message: `Could not ${command}: ${said}`, details: { inputSent: false } }
+}
+
+/**
+ * The answer for an action its caller stopped, with how far its input got, `details.inputSent`, which every answer for a
+ * cut action carries (lane C1's closed list), taken from the call when the failure's own words left it out. Any other
+ * answer is as it is: a refusal before input or at a point says what it says. Conformance X1 on WebKit on macOS recorded
+ * a click the run stopped after its press with none, so the field is made certain where every answer leaves the page.
+ *
+ * @example withInputSaid('click', { ok: false, failure: { class: 'interrupted', message: '…' } }, { input: 'unknown', stopped: true }).failure.details // { inputSent: true }
+ */
+export function withInputSaid(kind: string, result: CommandResult, call: { readonly input: InputDispatch; readonly stopped: boolean }): CommandResult {
+  if (result.ok || !call.stopped || kind.startsWith('observe') || typeof result.failure.details?.['inputSent'] === 'boolean') return result
+  return { ok: false, failure: { ...result.failure, details: { ...result.failure.details, inputSent: call.input !== 'not_sent' } } }
 }

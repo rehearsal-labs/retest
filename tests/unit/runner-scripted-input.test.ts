@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { FakePage } from '../support/fake-browser.ts'
 import assert from 'node:assert/strict'

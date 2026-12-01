@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { askUnasked, pickersAfterBody } from '../../src/runner/unasked.ts'

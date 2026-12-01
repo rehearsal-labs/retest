@@ -20,7 +20,8 @@ export type FoundFfmpeg = { readonly ok: true; readonly path: string; readonly r
 /** The program's name in Playwright's ffmpeg folder, by system, as Playwright's own registry names it. */
 const programNames: Readonly<Record<string, string>> = { linux: 'ffmpeg-linux', darwin: 'ffmpeg-mac', win32: 'ffmpeg-win64.exe' }
 
-const installHint = 'Install it with npx playwright install, which puts ffmpeg beside the browsers.'
+/** How to install Playwright's ffmpeg: Playwright's installer puts it beside every browser it installs. */
+export const playwrightFfmpegFix = 'Run npx retest install chromium, which installs ffmpeg beside the browser.'
 
 /**
  * Finds Playwright's ffmpeg: the revision `playwright-core`'s browsers.json names, in Playwright's browser folder, which
@@ -42,7 +43,7 @@ export function findPlaywrightFfmpeg(env: Readonly<Record<string, string | undef
   const program = programNames[process.platform]
   if (program === undefined) return { ok: false, message: `Playwright has no ffmpeg for ${process.platform}, so Retest cannot record here.` }
   const path = join(browsersFolder(env, core.folder), `ffmpeg-${revision}`, program)
-  if (!existsSync(path)) return { ok: false, message: `Playwright's ffmpeg ${revision} is not at ${path}. ${installHint}` }
+  if (!existsSync(path)) return { ok: false, message: `Playwright's ffmpeg ${revision} is not at ${path}. ${playwrightFfmpegFix}` }
   return { ok: true, path, revision }
 }
 

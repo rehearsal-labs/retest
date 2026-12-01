@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../browser/contract.ts'
+import type { BrowserCommand } from '../driver/contract.ts'
 import type { CommandResult } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RuleWords } from '../protocol/rules.ts'
@@ -48,7 +48,7 @@ function secretFillWords(command: Extract<BrowserCommand, { kind: 'fill' }>, fai
 }
 
 // Which document can read the field, as a sentence names it, with its address where the sentence puts it.
-const readerWords: Readonly<Record<Exclude<MadeUpReaderKind, 'served-before' | 'untold' | 'service-worker' | 'created'>, (at: string) => string>> = {
+const readerWords: Readonly<Record<Exclude<MadeUpReaderKind, 'served-before' | 'untold' | 'service-worker' | 'created' | 'site-worker'>, (at: string) => string>> = {
   field: (at) => `the field's own document${at}`,
   frame: (at) => `a frame of the page${at}`,
   opener: (at) => `a document of a page that opened this one${at}`,
@@ -71,6 +71,13 @@ function madeUpWords(typed: string, reader: MadeUpReaderKind, address: string | 
     return {
       happened: `${typed}: a service worker answered the document${at}, which can read the field, and a route of this test may have filled the worker's cache, so Retest cannot tell whether a made-up response served it. Retest did not type it.`,
       todo: "Type the secret in a test with no route, or give this target serviceWorkers: 'block'.",
+    }
+  }
+  // D186: in a test with routes, a service worker of the field's site, which may serve a page a route put in its cache.
+  if (reader === 'site-worker') {
+    return {
+      happened: `${typed}: this test makes up responses, and the field's site has a service worker${at}. A route may have filled its cache, so Retest cannot tell what it will serve into the field's windows. Retest did not type it.`,
+      todo: "Type the secret in a test with no route, or turn the site's worker off with serviceWorkers: 'block', and Retest types it.",
     }
   }
   if (reader === 'created') {

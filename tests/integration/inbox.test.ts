@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { childLog, eventsOf, filesHolding, hostScript, runHost, testNamed, textHolds, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Release 1, test inboxes on Chrome: a host gives each inbox as a function in its config in memory, which reads the
 // app's outbox over HTTP. A test signs up, reads the code the app sent, types it into a page that asks for it, and
@@ -121,16 +121,15 @@ test('a link to an origin the inbox does not allow never opens', async ({ page }
 })
 `
 
-// C-021: the inbox suite runs on the engine under test: Chrome, and on the Playwright driver Playwright's Firefox and
-// WebKit, through this file's firefox- and webkit- twins. Retest's own Firefox and WebKit drivers are not asked here.
-const skip = engineUnderTest().name !== 'chromium' && !drivenByPlaywright() ? "the inbox suite runs on Firefox and WebKit on the Playwright driver; run with RETEST_DRIVER=playwright" : false
+// C-021: the inbox suite runs on the engine under test: Chrome, and Playwright's Firefox and WebKit through this file's
+// firefox- and webkit- twins.
 
 function webTarget(baseUrl: string): string {
   const engine = engineUnderTest().name
   return `${engine === 'chromium' ? 'chrome' : engine}({ baseUrl: ${JSON.stringify(baseUrl)} })`
 }
 
-test('a test reads a code and a sign-in link from an inbox the host reads, and holds neither', { skip }, async (t) => {
+test('a test reads a code and a sign-in link from an inbox the host reads, and holds neither', async (t) => {
   // Eight digits, so no number a run folder holds by chance, such as a time or a process id, reads as the code.
   const secrets = { code: String(randomInt(10_000_000, 100_000_000)), token: randomBytes(12).toString('hex'), key: `k${randomBytes(6).toString('hex')}` }
   const strangerCode = String(randomInt(10_000_000, 100_000_000))

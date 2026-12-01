@@ -8,15 +8,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { lostBrowserGraceMs } from '../../src/agent/host.ts'
-import { signalGroup } from '../../src/browser/chromium-process.ts'
 import { endGroup } from '../../src/driver/playwright/runtime.ts'
 import { eventsFile, resultFile, testId } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { openApp } from './browser-harness.ts'
 import { assertJudged, assertReleased, readEvents, readResult, RetestProcess, retestEntriesIn, scratchFolder, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 import { holders, resultNamed } from './participants-harness.ts'
 import { agentHost, agentTarget, assertActed, engineName, openOn } from './agent-harness.ts'
 
@@ -165,22 +163,16 @@ test('a lost browser ends its sessions as lost and gives their sessions back; th
   assert.ok(pid !== undefined)
   const command = commandLineOf(pid)
   assert.ok(command.includes(session.runtime.executablePath), `pid ${pid} runs ${session.runtime.executablePath}, the browser this host started: ${command}`)
-  // The browser is lost as its own driver's tests lose it: Chromium's whole group through the launch record this
-  // process keeps, which the driver needs before it signals anything; Firefox's and WebKit's main process. A Chromium
-  // whose main process alone is killed from outside leaves its driver unable to verify the group at close, though
-  // nothing of it is left, and that close reports a cleanup failure; that belongs to the driver and is recorded for it.
-  // On the Playwright driver the browser is lost as that driver's own tests lose it: its whole process group.
-  if (drivenByPlaywright()) endGroup(pid)
-  else if (session.engine === 'chromium') signalGroup(pid, 'SIGKILL')
-  else process.kill(pid, 'SIGKILL')
+  // The browser is lost as the driver's own tests lose it: its whole process group.
+  endGroup(pid)
   const ended = await session.ended
   assert.equal(ended.ending.kind, 'lost')
   assert.equal(ended.ending.reason?.class, 'session_lost')
   assert.equal(budget.snapshot().host, 0)
   await holdersReach(app.url, 'lost', 0)
-  // The host closes the lost browser a moment after its loss, through its driver's close, which removes its profile,
-  // while the host itself stays open.
-  await profilesGone(tmp, lostBrowserGraceMs + 10_000)
+  // The host closes the lost browser at once, through its driver's close, which removes its profile, while the host
+  // itself stays open.
+  await profilesGone(tmp, 10_000)
   const next = await openOn(host, { app: 'two', purpose: 'reproduction', baseUrl: app.url })
   assert.notDeepEqual(next.runtime.processIds, session.runtime.processIds)
   assertActed(await next.act({ kind: 'goto', url: '/account' }), 'the new browser opened a page')

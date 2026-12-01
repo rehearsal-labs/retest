@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
-import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery } from '../../src/browser/contract.ts'
+import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery } from '../../src/driver/contract.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
@@ -11,14 +11,14 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
-import { chromiumScope } from '../../src/diagnostics/chromium-collector.ts'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
+import { pageScope } from '../support/page-scope.ts'
 import { newRunFolder, quickTimeouts, readEvents, rootDir, supportFile } from '../support/run-harness.ts'
 
 // A path inside a pattern: a Windows path's backslashes are literal.
@@ -91,7 +91,7 @@ class DiagnosedPage implements OwnedPage {
     this.#onCapture?.()
     if (this.#hangs) await new Promise((resolve) => setTimeout(resolve, timeoutMs).unref())
     this.#sink = sink
-    return { scope: chromiumScope, stop: () => void (this.stops += 1) }
+    return { scope: pageScope, stop: () => void (this.stops += 1) }
   }
 }
 
@@ -182,7 +182,7 @@ async function run(names: readonly string[], options: RunCase = {}): Promise<Ran
     createHumanReporter({ stdout: { write: (text: string) => ((human += text), true) }, stderr: { write: () => true }, color: false, runFolder: 'run' }),
     createAgentReporter({ stdout: { write: (text: string) => ((agent += text), true) }, runFolder: 'run' }),
   ]
-  const result = await runFiles(runOptions, reporters, options.diagnose === true ? diagnosing : launch)
+  const result = await runFilesWith(runOptions, reporters, options.diagnose === true ? diagnosing : launch)
   return { result, events: readEvents(folder).events, folder, human, agent, browsers }
 }
 

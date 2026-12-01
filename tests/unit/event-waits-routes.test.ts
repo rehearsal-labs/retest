@@ -1,6 +1,6 @@
-import type { OwnedPage, RequestResult } from '../../src/browser/contract.ts'
-import type { DialogArming } from '../../src/browser/dialogs.ts'
-import type { RouteRefusal, RouteRemoval } from '../../src/browser/routes.ts'
+import type { OwnedPage, RequestResult } from '../../src/driver/contract.ts'
+import type { DialogArming } from '../../src/driver/dialogs.ts'
+import type { RouteRefusal, RouteRemoval } from '../../src/driver/routes.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { ParentMessage } from '../../src/protocol/messages.ts'
@@ -17,25 +17,16 @@ import { TestRoutes } from '../../src/runner/routes.ts'
 import { FakeBrowser, FakePage } from '../support/fake-browser.ts'
 
 // The parent's side of lane D4 over a scripted host: a wait set up before its action (C-032) is armed on a page that
-// declares it and refused by name on one of Retest's own drivers; routes of a page's context, `unrouteAll` and a URL
-// pattern reach a page of the Playwright driver as they were asked (C-041, C-042), and a page of Retest's own drivers
-// refuses them by name and checks the rest in the words it always used.
+// declares it and refused by name on one that does not; routes of a page's context, `unrouteAll` and a URL pattern
+// reach a page of the Playwright driver as they were asked (C-041, C-042), and a page that declares routes with no way
+// to change them is refused by name.
 
 const browser = new FakeBrowser({}, { executablePath: '/fake/chromium', logFile: '/dev/null', headless: true })
 
-// A page of Retest's own drivers, as far as routes go: what it was asked, and the routes it held.
-class OwnDriverPage extends FakePage {
+// A page that arms for a dialog its action opens, takes no wait set up before its action, and has no way to change
+// its routes: what it was asked.
+class PlainPage extends FakePage {
   readonly asked: string[] = []
-
-  async addRoute(pattern: RoutePattern): Promise<RequestResult> {
-    this.asked.push(`add ${JSON.stringify(pattern)}`)
-    return { ok: true }
-  }
-
-  async removeRoute(pattern: RoutePattern): Promise<RouteRemoval> {
-    this.asked.push(`remove ${JSON.stringify(pattern)}`)
-    return { ok: true, removed: 1 }
-  }
 
   armDialog(): DialogArming {
     return { ok: true, opened: new Promise(() => undefined) }
@@ -43,7 +34,7 @@ class OwnDriverPage extends FakePage {
 }
 
 // A page of the Playwright driver, as far as routes and waits go: it declares both, and takes away what it holds.
-class PlaywrightDriverPage extends OwnDriverPage {
+class PlaywrightDriverPage extends PlainPage {
   readonly waitsForEvents = true
   #held = 0
 
@@ -101,19 +92,19 @@ async function changed(page: OwnedPage, requests: readonly RouteRequest[]): Prom
 }
 
 describe('a wait set up before its action, in the parent', () => {
-  test("is armed on a page that declares it, and refused by name on a page of Retest's own drivers", () => {
+  test('is armed on a page that declares it, and refused by name on a page that does not', () => {
     const armed = scriptedHost(new PlaywrightDriverPage(browser, {}))
     new TestDialogs(armed.host).receive({ type: 'dialog', testId: 'test-1', attemptId: 'attempt-1', id: 1, app: 'web', request: { kind: 'wait', waitForEvent: true }, timeoutMs: 1000 })
     assert.deepEqual(armed.sent, [{ type: 'dialog-result', id: 1, answer: { kind: 'armed' } }])
 
-    const own = scriptedHost(new OwnDriverPage(browser, {}))
+    const own = scriptedHost(new PlainPage(browser, {}))
     const dialogs = new TestDialogs(own.host)
     dialogs.receive({ type: 'dialog', testId: 'test-1', attemptId: 'attempt-1', id: 1, app: 'web', request: { kind: 'wait', waitForEvent: true }, timeoutMs: 1000 })
     // The one error, naming the capability the wait stands on.
     const refused: Failure = {
       class: 'unsupported',
       message: "Not supported: dialogs\nThe fake browser cannot wait for one with page.waitForEvent('dialog'), set up before its action.\nWrap the action that opens it instead: page.dialog(() => button.click()).",
-      details: { capability: 'dialogs', driver: 'retest', drives: 'chromium', inputSent: false },
+      details: { capability: 'dialogs', driver: 'playwright', drives: 'chromium', inputSent: false },
     }
     assert.deepEqual(own.sent, [{ type: 'dialog-result', id: 1, answer: { kind: 'failed', failure: refused } }])
     assert.deepEqual(own.observed, [refused], "the refusal is the parent's own failure")
@@ -159,27 +150,13 @@ describe("routes, in the parent", () => {
     )
   })
 
-  test("a page of Retest's own drivers refuses by name what it never built, and checks the rest in its own words", async () => {
-    const page = new OwnDriverPage(browser, {})
-    const scripted = await changed(page, [
-      { kind: 'add', pattern: '**/api', answer: {}, scope: 'context' },
-      { kind: 'removeAll' },
-      { kind: 'add', pattern: '/api/tasks', answer: {} },
-      { kind: 'add', pattern: '**/api', answer: { status: 600 } },
-      { kind: 'add', pattern: '**/api', answer: { status: 404 } },
-      { kind: 'remove', pattern: '**/api' },
-    ])
-    assert.deepEqual(page.asked, ['add "**/api"', 'remove "**/api"'], 'only what the driver takes reached it')
+  test('a page that declares routes with no way to change them is refused by name, and is asked nothing', async () => {
+    const page = new PlainPage(browser, {})
+    const scripted = await changed(page, [{ kind: 'add', pattern: '**/api', answer: {} }, { kind: 'removeAll' }])
+    assert.deepEqual(page.asked, [])
     assert.deepEqual(
-      scripted.sent.map((message) => (message.type === 'route-result' ? (message.answer.ok ? message.answer.kind : `${message.answer.failure.class}: ${message.answer.failure.message}`) : message.type)),
-      [
-        'unsupported: Not supported: routes\nThe fake browser cannot run context.route(), which only the Playwright driver runs.\nUse page.route() on each page instead.',
-        'unsupported: Not supported: routes\nThe fake browser cannot run page.unrouteAll(), which only the Playwright driver runs.\nTake the routes away one pattern at a time with page.unroute().',
-        "usage: page.route() matches the whole address, received '/api/tasks'. Start it with ** or a scheme, such as '**/api/tasks'.",
-        'usage: page.route() takes status as a whole number from 200 to 599, received 600.',
-        'added',
-        'removed',
-      ],
+      scripted.sent.map((message) => (message.type === 'route-result' && !message.answer.ok ? [message.answer.failure.class, message.answer.failure.details?.['capability']] : message.type)),
+      [['unsupported', 'routes'], ['unsupported', 'routes']],
     )
   })
 })

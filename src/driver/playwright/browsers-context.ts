@@ -1,4 +1,4 @@
-import type { Emulation, NewPageOptions, WebEngine } from '../../browser/contract.ts'
+import type { Emulation, NewPageOptions, WebEngine } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { ContextSettings } from '../../protocol/context-settings.ts'
 import type { Failure } from '../../protocol/failures.ts'

@@ -15,9 +15,8 @@ import type { KeyStroke, TypedAs } from '../protocol/commands.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { failure, withLocation } from '../protocol/failures.ts'
 import { pressProblem, readPressKey } from '../protocol/press-keys.ts'
-import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, innerStepsOf, sameFramePath } from '../protocol/locator.ts'
-import { recordedTitle, titleReadLimit } from '../protocol/page-facts.ts'
+import { titleReadLimit } from '../protocol/page-facts.ts'
 import { rawAccessHas, rawTestSecret } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
@@ -184,18 +183,11 @@ export class AppPage implements Page<true> {
   }
 
   // C-066: the whole address, at once, as Playwright's page.url() gives it, from what the runner last said the page
-  // committed, with every value Retest knows as a secret hidden. Retest's own drivers, deleted at the end of step 2, tell
-  // no whole address: there it is read with a look, as 0.5.2 read it, which the test awaits.
+  // committed, with every value Retest knows as a secret hidden. Only a web page has an address.
   url(): string {
     const told = this.#run.address(this.#app)
     if (told !== undefined) return told
-    const location = this.#run.location()
-    const looked = this.#run.read(this.#app, 'page.url()', location, async () => {
-      const { url } = await this.#look(location, this.#readBudget())
-      const parsed = url === null ? null : URL.parse(url)
-      return parsed === null ? '' : pageAddress(parsed)
-    })
-    return awaitedOnOwnDrivers(looked)
+    throw this.#run.fail(withLocation({ class: 'unsupported', message: "page.url() reads a web page's address, and this app's page has none." }, this.#run.location()))
   }
 
   // The frame's element is found from this page, so its locator must be one of this page's own.
@@ -203,12 +195,10 @@ export class AppPage implements Page<true> {
     return openFrame({ run: this.#run, app: this.#app, path: undefined, dialect: this.#dialect }, locator)
   }
 
-  // C-067: on a page whose driver tells its whole address, the Playwright driver's, the whole title; on Retest's own
-  // drivers, the title as their records cut it.
+  // C-067: the whole title, as the page has it.
   title(): Promise<string> {
     const location = this.#run.location()
-    const whole = this.#run.address(this.#app) !== undefined
-    return this.#run.read(this.#app, 'page.title()', location, () => this.#title(location, whole))
+    return this.#run.read(this.#app, 'page.title()', location, () => this.#title(location))
   }
 
   scroll(delta: unknown, options?: unknown): Promise<void> {
@@ -315,12 +305,11 @@ export class AppPage implements Page<true> {
     return result.observation
   }
 
-  async #title(location: SourceLocation | undefined, whole: boolean): Promise<string> {
+  async #title(location: SourceLocation | undefined): Promise<string> {
     const { now, sleep } = this.#run.time
     const deadline = new Deadline(this.#readBudget(), { startedAt: now(), clock: now })
     for (;;) {
       const { title, cut } = await this.#look(location, deadline.commandTimeoutMs)
-      if (title !== null && !whole) return recordedTitle(title)
       if (title !== null && cut?.includes('title') === true) {
         const message = `page.title() reads a title of up to ${titleReadLimit} code units, and this page's title is longer. Check its start with expect(page).toHaveTitle(/^…/) instead.`
         throw this.#run.fail({ class: 'unsupported', message, ...(location === undefined ? {} : { location }) })
@@ -991,13 +980,6 @@ function readViewportSize(size: unknown, run: TestRun): { width: number; height:
 
 function isPixels(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
-}
-
-// On Retest's own drivers, which tell no whole address, `page.url()` reads the page with a look as 0.5.2 did, and every
-// test written for them awaits it. Only there is its answer a promise of the string.
-// Phase E: this one cast is accepted until phase E deletes Retest's own drivers, and goes with them.
-function awaitedOnOwnDrivers(reading: Promise<string>): string {
-  return reading as unknown as string
 }
 
 // Playwright's members Retest leaves out fail by name where they are used, and stay out of the types (left-out.ts).

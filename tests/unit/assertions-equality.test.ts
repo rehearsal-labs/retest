@@ -40,8 +40,9 @@ describe('C-051: toEqual and toStrictEqual against Playwright Test 1.65.1', () =
     })
   }
 
-  test('Retest refuses exactly the kinds D167 names, and the table meets every one of them', () => {
-    assert.deepEqual([...refusedKinds], ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'])
+  test('Retest refuses exactly the kinds D167 and review 3 name, and the table meets every one of them', () => {
+    const named = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way']
+    assert.deepEqual([...refusedKinds], [...named, 'internal state', 'Proxy'])
     assert.deepEqual([...refusedInTable].sort(), [...refusedKinds].sort())
   })
 
@@ -86,7 +87,20 @@ describe('where two values differ, and why one is not compared', () => {
       refusal(equalCheck(new Set([{ x: 1 }, { y: 2 }])), new Set([{ x: 1 }, { x: 1 }])),
       'toEqual does not compare these two Sets in Retest: each member of the first has an equal one in the second, but not each of the second in the first, and toEqual in Playwright reads them one way only, so its answer turns on which value it is given first. Compare them as arrays in one order, such as expect([...first].sort()).toEqual([...second].sort()).',
     )
+    assert.equal(
+      refusal(equalCheck(new Intl.DateTimeFormat('de-DE')), new Intl.DateTimeFormat('en-US')),
+      "toEqual does not compare an Intl.DateTimeFormat in Retest: toEqual in Playwright finds any two equal, since an Intl.DateTimeFormat keeps its state where no key shows it. Compare its resolved options, such as expect(format.resolvedOptions().locale).toBe('en-US').",
+    )
+    assert.equal(
+      refusal(strictEqualCheck(new URLPattern({ pathname: '/b' })), new URLPattern({ pathname: '/a' })),
+      "toStrictEqual does not compare a URLPattern in Retest: toStrictEqual in Playwright finds any two equal, since a URLPattern keeps its state where no key shows it. Compare its parts, such as expect(pattern.pathname).toBe('/tasks/:id').",
+    )
+    assert.equal(
+      refusal(equalCheck(new Proxy(new Date(1), {})), new Proxy(new Date(0), {})),
+      'toEqual does not compare a Proxy around a Date in Retest: toEqual in Playwright throws on it or finds any two equal, since what a Date holds stays with the object the Proxy wraps. Compare the object it wraps, or what its methods show.',
+    )
     assert.equal(refusal(equalCheck({ x: 1 }), { x: 1 }), undefined)
+    assert.equal(refusal(equalCheck(new EventTarget()), new EventTarget()), undefined, 'an object that shows keys is compared by them')
     assert.equal(refusal(equalCheck(new TypeError('x')), new Error('x')), undefined, "toEqual leaves an error's class to its rule for every object, as Playwright's")
   })
 })

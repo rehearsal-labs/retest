@@ -1,6 +1,6 @@
 import type * as PlaywrightLibrary from 'playwright'
 import './dom-names.ts'
-import { LaunchError } from '../../browser/contract.ts'
+import { LaunchError } from '../contract.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { registerActionEngine } from './actions-world.ts'
 import { lookEngineName, lookEngineSource } from './finders-engine.ts'
@@ -41,7 +41,7 @@ async function load(): Promise<Playwright> {
     library = await import('playwright')
   } catch (error) {
     loading = undefined
-    throw new LaunchError(`RETEST_DRIVER=playwright needs the playwright package, release ${playwrightVersion}, and it could not be loaded: ${errorMessage(error)}. Install it with npm install playwright@${playwrightVersion}.`, { cause: error })
+    throw new LaunchError(`Retest drives browsers through the playwright package, release ${playwrightVersion}, and it could not be loaded: ${errorMessage(error)}. Install it with npm install playwright@${playwrightVersion}.`, { cause: error })
   }
   // The actions lane's selector engine, which Playwright gives a document only when registered before it first
   // queries it, so before any page opens (actions-world.ts).

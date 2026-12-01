@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { spawn } from 'node:child_process'
-import { signalGroup } from '../src/browser/chromium-process.ts'
+import { endGroup } from '../src/driver/playwright/runtime.ts'
 
 export type ProgramRun = {
   readonly code: number | null
@@ -28,7 +28,7 @@ const services = new Set<ChildProcess>()
 let hooked = false
 
 function endEverything(): void {
-  for (const pgid of groups) signalGroup(pgid, 'SIGKILL')
+  for (const pgid of groups) endGroup(pgid)
   for (const service of services) service.kill('SIGKILL')
 }
 
@@ -75,7 +75,7 @@ export function runProgram(file: string, args: readonly string[], options: Progr
         ? undefined
         : setTimeout(() => {
             timedOut = true
-            signalGroup(pgid, 'SIGKILL')
+            endGroup(pgid)
           }, options.timeoutMs)
     const done = (): void => {
       clearTimeout(timer)

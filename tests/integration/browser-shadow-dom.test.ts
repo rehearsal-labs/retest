@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { DeclaredValue } from './engine-expectations.ts'
 import assert from 'node:assert/strict'
@@ -25,7 +25,6 @@ import {
   sharedBrowser,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Every finder against the shadow checkout fixture, whose controls and text live in open shadow roots nested two deep,
 // with slots and one closed root: what each finder finds through the roots, in the order the page shows them, and each
@@ -65,7 +64,7 @@ const css = (selector: string): LocatorRecipe => ({ by: 'css', selector })
 
 // The three tasks in the order a look lists them: as the page shows them, or on the Playwright driver as Playwright's
 // finders list them, the document's matches first and then each open shadow root's (SURFACE C-001, C-038).
-const tasks = drivenByPlaywright() ? ['Task two', 'Task one', 'Task three'] : ['Task one', 'Task two', 'Task three']
+const tasks = ['Task two', 'Task one', 'Task three']
 const status = byTestId('status')
 const buyStatus = byTestId('buy-status')
 
@@ -198,6 +197,6 @@ test('a click on a button inside a root that an element of the root covers is re
   const covered = await click(page, byTestId('covered'), 600)
   assert.ok(!covered.ok, JSON.stringify(covered))
   assert.equal(covered.failure.class, 'not_actionable')
-  // A cover R7 names (D151).
-  assert.deepEqual(covered.failure.details, { check: 'hit-target', covering: '<span data-testid="overlay">', waitedMs: 600, rule: 'R7' })
+  // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
+  assert.deepEqual(covered.failure.details, { check: 'hit-target', covering: '<span data-testid="overlay">', waitedMs: 600 })
 })

@@ -6,7 +6,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { firefoxPreferences, firstSessionSave } from '../../src/driver/playwright/runtime-firefox.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { servePages } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // A measurement for lane B7 (R1): what Firefox's own profile keeps of an address a page shows, with the preferences the
 // driver starts Firefox with, and with two candidates beside them. Firefox's session store writes its first save two
@@ -18,7 +17,6 @@ import { drivenByPlaywright } from './engines.ts'
 // says what it found; only the private-browsing case also says what a page can still use there, since that mode changes
 // what a page can do.
 
-const skip = drivenByPlaywright() ? false : 'These cases measure the Playwright driver; set RETEST_DRIVER=playwright.'
 
 type Variant = { readonly named: string; readonly preferences: Readonly<Record<string, boolean | number>>; readonly clearBeforeClose: boolean; readonly ending: 'close' | 'kill'; readonly firstSaveAtLaunch?: true }
 
@@ -39,7 +37,7 @@ const page = `<!doctype html><title>Store</title><p>Store</p><script>
 </script>`
 
 for (const variant of variants) {
-  test(`firefox with ${variant.named}: which profile files keep an address the page showed`, { skip, timeout: 60_000 }, async (t) => {
+  test(`firefox with ${variant.named}: which profile files keep an address the page showed`, { timeout: 60_000 }, async (t) => {
     const site = await servePages(t, { '/': page, '/worker.js': '' })
     const { firefox } = await loadPlaywright()
     const server = await firefox.launchServer({ headless: true, firefoxUserPrefs: { ...variant.preferences } })

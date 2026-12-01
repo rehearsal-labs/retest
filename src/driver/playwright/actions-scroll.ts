@@ -1,30 +1,36 @@
-import type { BrowserCommand } from '../../browser/contract.ts'
+import type { BrowserCommand } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
-import { wheelDelta, wheelUnits } from '../../browser/wheel-delta.ts'
+import { wheelDelta, wheelUnits } from './wheel-delta.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { scrollProblem } from '../../protocol/scroll-delta.ts'
 import { deliver, deliverUnguarded, findOne, nextPause, pageFactsNow, readPageView, sentFailure } from './actions.ts'
-import { mobileWheel, stillOpening } from './actions-failures.ts'
+import { mobileWheel, noMobileWheel, stillOpening } from './actions-failures.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 import { playwrightErrorText } from './errors.ts'
+import { laidOutAsPhone } from './runtime-context.ts'
 
 // Scroll: one turn of the mouse wheel, at the centre of the element, or of the viewport without one. The mouse first
 // moves onto the element through Playwright's own hover, whose wait holds the element visible, still and uncovered, as
 // a person's pointer would be on it; then the wheel turns once, so a covered element hears no wheel. The distance a
 // test gives is in CSS pixels. Chromium before 158.0.8111.0 reads a wheel's distance in the viewport's own pixels, so a
 // page zoomed out to fit, as a phone shows a page laid out wider than itself, would scroll less; that browser is sent the
-// distance times the visual viewport's scale (src/browser/wheel-delta.ts, C-147). Playwright's own Chromium and every
+// distance times the visual viewport's scale (src/driver/playwright/wheel-delta.ts, C-147). Playwright's own Chromium and every
 // other engine read CSS pixels.
 
 /** `scroll`: the wheel turned once by `x` and `y` CSS pixels, at the element's centre or the viewport's. */
 export async function scroll(session: PageSession, command: Extract<BrowserCommand, { kind: 'scroll' }>, call: Call): Promise<CommandResult> {
   const problem = scrollProblem(command)
   if (problem !== undefined) return { ok: false, failure: problem }
+  // Playwright's WebKit turns no wheel on a page laid out as a phone, and on macOS its mouse goes to the element's place
+  // unzoomed on such a page zoomed out to fit, so the move before the wheel waited out its time there: the scroll is
+  // refused before any input (lane G1, browser-frames on macOS).
+  const described = command.locator === undefined ? 'scroll the page' : `scroll ${describeLocator(command.locator)}`
+  if (session.engine === 'webkit' && laidOutAsPhone(session.context)) return { ok: false, failure: noMobileWheel(described, playwrightCapabilities(session.engine), false) }
   if (command.locator === undefined) return scrollPage(session, command, call)
-  const action = `scroll ${describeLocator(command.locator)}`
+  const action = described
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   const moved = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'hover' }, 'hover', (limits) => found.locator.hover(limits))

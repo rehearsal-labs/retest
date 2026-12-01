@@ -1,4 +1,4 @@
-import type { CaughtChooser, ChooserArm, DownloadEnd, PageDownload, ResolvedInputFiles } from '../../browser/contract.ts'
+import type { CaughtChooser, ChooserArm, DownloadEnd, PageDownload, ResolvedInputFiles } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { FileRecord } from '../../protocol/files.ts'
 import type { Call } from './call.ts'
@@ -7,11 +7,13 @@ import type { RawState } from './raw.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserError } from '../../browser/browser-error.ts'
-import { LaunchError } from '../../browser/contract.ts'
-import { oneFileOnly, pickerBefore, pickerDuring } from '../../browser/file-chooser.ts'
+import { BrowserError } from '../browser-error.ts'
+import { LaunchError } from '../contract.ts'
+import { oneFileOnly, pickerBefore, pickerDuring } from '../file-chooser.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
+import { isElementGone } from './errors.ts'
+import { checkSelector, ownPart } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 
 // File pickers and downloads on the Playwright driver, on Chromium, Firefox and WebKit alike (R8). Playwright catches a
@@ -30,6 +32,9 @@ import { loadPlaywright } from './library.ts'
 
 /** The name of Retest's finder that reads a file input's files in Playwright's own world, made once per process. */
 const filesEngine = `retest-files-${randomBytes(8).toString('hex')}`
+
+/** The name of the files finder in this process. */
+export const filesEngineName: string = filesEngine
 
 // The finder's source, run in Playwright's own world of each document. `listen:<id>` starts hearing the input's next
 // `change` on its window, before the page's own listeners on the input run, since a page often clears an input it has
@@ -102,11 +107,22 @@ const readSchema = s.object({ id: s.string(), value: s.object({ heard: s.nullabl
 
 let asked = 0
 
+/**
+ * The files finder's one part, sent alone as an element handle's query: the verb and the number of the ask.
+ *
+ * @example filesPart('read', 3) // 'retest-files-3f9c…=read:3'
+ */
+export function filesPart(verb: 'listen' | 'read', asked: number): string {
+  return ownPart(filesEngine, `${verb}:${asked}`)
+}
+
 // Asks Retest's finder about the input `handle` names, in Playwright's own world of its frame, and reads its answer.
 async function askInput(handle: ElementHandle, verb: 'listen' | 'read', call: Call): Promise<unknown> {
   await call.within(filesFinder(await loadPlaywright()))
   asked += 1
-  const answer = await call.within(handle.$(`${filesEngine}=${verb}:${asked}`))
+  const selector = filesPart(verb, asked)
+  checkSelector(selector, [filesEngine])
+  const answer = await call.within(handle.$(selector))
   if (answer === null) return undefined
   try {
     const text = await call.within(answer.textContent())
@@ -196,8 +212,13 @@ export class PageFileChoosers {
     if (chooser === undefined) return { ok: false, failure: { class: 'usage', message: `Could not ${described}: it is not a picker this page caught, so Retest gave it nothing.`, details: { inputSent: false } } }
     if (command.paths.length > 1 && !chooser.isMultiple()) return { ok: false, failure: oneFileOnly(described, command.paths.length) }
     const input = chooser.element()
-    const listened = parse(listenedSchema, await askInput(input, 'listen', call))
-    if (!listened.ok || !listened.value.value.connected || !listened.value.value.input) {
+    // An input whose document the page left answers no question at all: it is as gone as one the page removed.
+    const asked = await askInput(input, 'listen', call).then((answer) => ({ answer }), (error: unknown) => {
+      if (isElementGone(error)) return undefined
+      throw error
+    })
+    const listened = asked === undefined ? undefined : parse(listenedSchema, asked.answer)
+    if (listened === undefined || !listened.ok || !listened.value.value.connected || !listened.value.value.input) {
       const message = `Could not ${described}: the input it opened for is gone from the page, so Retest gave it nothing.`
       return { ok: false, failure: { class: 'not_actionable', message, details: { inputSent: false } } }
     }

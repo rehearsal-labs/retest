@@ -49,24 +49,6 @@ export type ContextSettings = {
   readonly httpCredentials?: HttpCredentials
 }
 
-/** A setting's name. */
-export type ContextSettingName = keyof ContextSettings
-
-/** The names of the settings, in the order the docs list them. */
-export const contextSettingNames: readonly ContextSettingName[] = [
-  'locale',
-  'timezoneId',
-  'geolocation',
-  'permissions',
-  'colorScheme',
-  'reducedMotion',
-  'forcedColors',
-  'screen',
-  'offline',
-  'serviceWorkers',
-  'httpCredentials',
-]
-
 /**
  * A target's browser context settings as an attempt's record keeps them: each as the config gives it, and each secret by
  * its name alone, never its value. The credentials' origin is there when the config names one.

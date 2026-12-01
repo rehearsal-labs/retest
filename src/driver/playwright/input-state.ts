@@ -1,4 +1,4 @@
-import type { InputDispatch } from '../../browser/contract.ts'
+import type { InputDispatch } from '../contract.ts'
 
 // How far an action's input got when the Playwright call Retest handed it to threw (R4). Playwright waits for the
 // element and acts in one call, and says how far it got only in its call log: the lines it attaches to the error as

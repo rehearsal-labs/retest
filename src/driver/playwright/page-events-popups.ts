@@ -1,24 +1,27 @@
-import type { PageNavigation, WebSession } from '../../browser/contract.ts'
-import type { UnwaitedDialog } from '../../browser/dialogs.ts'
-import type { OpenedPopup, PopupArming, PopupEnd, PopupWait, PopupWaitOptions } from '../../browser/popups.ts'
+import type { PageNavigation, WebEngine, WebSession } from '../contract.ts'
+import type { UnwaitedDialog } from '../dialogs.ts'
+import type { OpenedPopup, PopupArming, PopupEnd, PopupWait, PopupWaitOptions } from '../popups.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
-import type { Page } from './library.ts'
+import type { Dialog, Page } from './library.ts'
 import type { PageDialogs } from './page-events-dialogs.ts'
 import type { UnaskedWindows, WindowAllowance } from './page-events-windows.ts'
 import type { RawState } from './raw.ts'
-import { BrowserError } from '../../browser/browser-error.ts'
-import { keptByBeforeunload } from '../../browser/dialogs.ts'
-import { Listeners } from '../../browser/listeners.ts'
-import { originAndPath } from '../../browser/page-url.ts'
-import { firstNavigation } from '../../browser/popups.ts'
+import { setTimeout as delay } from 'node:timers/promises'
+import { BrowserError } from '../browser-error.ts'
+import { keptByBeforeunload } from '../dialogs.ts'
+import { Listeners } from './listeners.ts'
+import { originAndPath } from '../../shared/page-url.ts'
+import { firstNavigation } from '../popups.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { failureSchema } from '../../protocol/failures.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse } from '../../protocol/schema.ts'
 import { isWebUrl } from '../../protocol/url.ts'
+import { readUnloads } from './guard.ts'
 import { blockedWindow, blockedWindowNote, windowAddress } from './page-events-windows.ts'
+import { pageTitle } from './page-title.ts'
 
 // The pages a page opens on the Playwright driver: by `window.open`, a link with a target or a form that posts to a new
 // window. Playwright hands each over as a page of the same browser context, on Chromium, Firefox and WebKit alike. Each
@@ -179,11 +182,14 @@ export class PagePopups {
 function alreadyCommitted(popup: Page, initial: string): PageNavigation | undefined {
   const url = URL.parse(initial)
   if (!isWebUrl(url)) return undefined
-  return { url: originAndPath(url), title: titleOf(popup), cause: 'page', document: 'new' }
+  return { url: originAndPath(url), title: titleOf(popup, initial), cause: 'page', document: 'new' }
 }
 
-async function titleOf(popup: Page): Promise<string | undefined> {
-  const reading = popup.title()
+// The title of the popup's document at `shown`, or none: a read whose answer came once the popup was on another
+// document read that document's, which is not the title of this one (popups on Windows recorded the partner's sign-in
+// title for the page that sent itself on to it at once).
+async function titleOf(popup: Page, shown: string): Promise<string | undefined> {
+  const reading = pageTitle(popup).then((title) => (popup.url() === shown ? title : undefined))
   reading.catch(() => undefined)
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<undefined>((resolve) => {
@@ -199,34 +205,75 @@ async function titleOf(popup: Page): Promise<string | undefined> {
   }
 }
 
-/** What closing a page needs: the page, its dialogs, and the command's time and input. */
-export type Closing = { readonly page: Page; readonly dialogs: PageDialogs; readonly call: Call }
+/** What closing a page needs: the page, its engine, its dialogs, and the command's time and input. */
+export type Closing = { readonly page: Page; readonly engine: WebEngine; readonly dialogs: PageDialogs; readonly call: Call }
+
+// Playwright's WebKit runs a page's beforeunload handlers when asked to close with them, and then leaves open a page whose
+// handlers asked nothing, popup or not, so Retest closes such a page without them, once they have run. WebKit itself
+// closes a page whose handlers keep it busy, after about 50 ms and with no dialog, asking or not (playwright-core 1.65.1
+// alone, measured on Linux; Windows does the same through Retest). The page's guard counts the window's beforeunload events and answers on the page's main
+// thread, so an answer counting one more than before the close request comes after the handlers and after the dialog one
+// of them asked for. A page answering with none dispatched is closed too once the close was asked two seconds before the
+// read was sent, for a WebKit that dispatches none. A read the page does not answer, as while a handler runs, decides
+// nothing, and a page that never answers keeps the close waiting until the command's time is up. Measured on Windows: a
+// script call sent after the close request can be answered before the handlers run, so it proves nothing.
+const unaskedCloseMs = 2000
+const unloadReadMs = 1000
+const unloadPollMs = 50
+
+type AfterHandlers = { readonly page: Page; readonly before: number | undefined; readonly askedAt: number; readonly unasked: () => boolean }
+
+async function closeOnceHandlersRan({ page, before, askedAt, unasked }: AfterHandlers): Promise<void> {
+  while (unasked() && !page.isClosed()) {
+    const sentAt = performance.now()
+    const count = await readUnloads(page, unloadReadMs)
+    if (!unasked() || page.isClosed()) return
+    const dispatched = count !== undefined && before !== undefined && count > before
+    if (dispatched || (count !== undefined && sentAt - askedAt >= unaskedCloseMs)) {
+      await page.close().catch(() => undefined)
+      return
+    }
+    await delay(unloadPollMs)
+  }
+}
 
 /**
- * `close`: closes a page as a person closing it would, its `beforeunload` handlers first, as Retest's own drivers do,
+ * `close`: closes a page as a person closing it would, its `beforeunload` handlers first,
  * and waits for it to go. Playwright's `close()` runs them only when asked. A `beforeunload` dialog dismissed keeps the
  * page open, and the close fails at once, saying so. A page still open once the command's time is up fails as a timeout,
  * with its input sent.
  */
-export async function closePage({ page, dialogs, call }: Closing): Promise<CommandResult> {
+export async function closePage({ page, engine, dialogs, call }: Closing): Promise<CommandResult> {
   if (page.isClosed()) return { ok: false, failure: { class: 'not_actionable', message: 'Retest could not close the page: it was closed already.', details: { inputSent: false } } }
   const { promise, resolve } = Promise.withResolvers<CommandResult>()
   const closed = (): void => resolve({ ok: true, kind: 'close' })
   page.once('close', closed)
+  let asked = false
+  const heard = (dialog: Dialog): void => {
+    if (dialog.type() === 'beforeunload') asked = true
+  }
+  page.on('dialog', heard)
+  let ended = false
+  // The guard starts counting before the request, so the read after it compares with this one.
+  const before = engine === 'webkit' ? await readUnloads(page, unloadReadMs) : undefined
   const stopDialog = dialogs.onClosed(({ type, accepted }) => {
     if (type === 'beforeunload' && !accepted) resolve({ ok: false, failure: keptByBeforeunload('close the page', true) })
   })
   const timer = setTimeout(() => resolve({ ok: false, failure: { class: 'timeout', message: `Retest asked the page to close, and it was still open after ${call.deadline.budgetMs} ms.`, details: { inputSent: true } } }), call.deadline.waitToEndMs)
   try {
+    const askedAt = performance.now()
     try {
       await call.handOver(() => page.close({ runBeforeUnload: true }))
     } catch (error) {
       // A page that went as it was asked to close may take the answer with it.
       if (!page.isClosed()) throw error
     }
+    if (engine === 'webkit') void closeOnceHandlersRan({ page, before, askedAt, unasked: () => !asked && !ended })
     return await promise
   } finally {
+    ended = true
     page.off('close', closed)
+    page.off('dialog', heard)
     stopDialog()
     clearTimeout(timer)
   }

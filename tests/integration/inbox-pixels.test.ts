@@ -1,17 +1,16 @@
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { randomInt } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { servePages } from './browser-harness.ts'
 import { eventsOf, hostScript, runHost, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // C-162 (R1): a run with an inbox, and no secret, no recording and no pixel rules, still has a pixel policy, so a code
 // from an email typed into a field never stays in a picture. Retest 0.5.2 had none in such a run: a screenshot check
 // after the code compared, and kept, a picture of the page with the code on it, and so did a failed test's screenshot.
 
-const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const file = 'tests/code.retest.ts'
 
 const codePage = `<!doctype html><meta charset="utf-8"><title>Code</title>
@@ -54,7 +53,7 @@ for (const engine of engines) {
     // A picture the policy refuses is Retest's own refusal, so the test ends as an error, not as the app's failure.
     assert.deepEqual([compared.status, compared.failure?.class], ['error', 'unsupported'], JSON.stringify(compared.failure))
     // The Playwright driver reads the field and finds it shows its text; Retest's own drivers read no field (C-063).
-    const field = drivenByPlaywright() ? 'a field that shows its text' : 'a field Retest could not read'
+    const field = 'a field that shows its text'
     // R1 keeps a secret out of pictures, so the refusal is in the rule's form (lane C4).
     assert.match(compared.failure?.message ?? '', new RegExp(`^Refused: R1 secret-stays-out\nRetest withheld this capture of web by policy: the secret "code" was typed into ${field}.*\nCheck the picture once the field that took the secret shows it no longer\.$`))
     assert.equal(compared.failure?.details?.['rule'], 'R1')

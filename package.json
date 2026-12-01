@@ -66,8 +66,7 @@
     "skill/SKILL.md",
     "skill/references/*.md",
     "NOTICE",
-    "src/cli/install/media-notices.txt",
-    "src/cli/install/licences/**"
+    "src/cli/install/media-notices.txt"
   ],
   "publishConfig": {
     "access": "public",
@@ -76,13 +75,12 @@
   "scripts": {
     "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/write-schemas.ts",
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript-7/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p examples/tasks/tsconfig.json",
-    "typecheck:proofs": "node node_modules/typescript/bin/tsc -p proofs/firefox/tsconfig.json && node node_modules/typescript-7/bin/tsc -p proofs/firefox/tsconfig.json && node node_modules/typescript/bin/tsc -p proofs/webkit/tsconfig.json && node node_modules/typescript-7/bin/tsc -p proofs/webkit/tsconfig.json && node node_modules/typescript/bin/tsc -p proofs/native/tsconfig.json && node node_modules/typescript-7/bin/tsc -p proofs/native/tsconfig.json && node node_modules/typescript/bin/tsc -p proofs/media/tsconfig.json && node node_modules/typescript-7/bin/tsc -p proofs/media/tsconfig.json",
+    "typecheck:proofs": "node node_modules/typescript/bin/tsc -p proofs/native/tsconfig.json && node node_modules/typescript-7/bin/tsc -p proofs/native/tsconfig.json && node node_modules/typescript/bin/tsc -p proofs/media/tsconfig.json && node node_modules/typescript-7/bin/tsc -p proofs/media/tsconfig.json",
     "test:unit": "node --conditions=retest-source --test \"tests/unit/**/*.test.ts\"",
     "test:types": "node tests/types/run.ts",
     "test:integration": "node --conditions=retest-source --test --test-concurrency=1 \"tests/integration/**/*.test.ts\"",
     "test": "npm run test:unit && npm run test:types && npm run test:integration",
-    "bench": "node benchmarks/run.ts",
-    "proof:webkit": "node --conditions=retest-source proofs/webkit/run.ts"
+    "bench": "node benchmarks/run.ts"
   },
   "dependencies": {
     "playwright": "1.65.1"

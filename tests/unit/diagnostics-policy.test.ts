@@ -1,18 +1,19 @@
-import type { OwnedPage, SessionIdentity } from '../../src/browser/contract.ts'
+import type { OwnedPage, SessionIdentity } from '../../src/driver/contract.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { DiagnosticRecord, DiagnosticsSummary } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseArtifact, redactArtifactText } from '../../src/diagnostics/artifact.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
-import { chromiumScope } from '../../src/diagnostics/chromium-collector.ts'
 import { defaultDiagnosticsPolicy, policyFailure, resolveDiagnostics, strictMatches, withDiagnosticsFailure, type DiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { diagnosticsCardLines, diagnosticsTotals, describeConsole, describeNetwork } from '../../src/diagnostics/report.ts'
 import { validateConfig } from '../../src/config/validate.ts'
 import { defaultDiagnosticLimits } from '../../src/protocol/diagnostics.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
+import { pageScope } from '../support/page-scope.ts'
 
 const identity = { testId: 'a.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }
 const time = '2026-10-03T00:00:00.000Z'
@@ -155,7 +156,7 @@ describe('the policy a run follows', () => {
 function scriptedPage(options: { refuse?: string } = {}): { page: Pick<OwnedPage, 'collectDiagnostics'>; sink: () => DiagnosticSink; stops: () => number } {
   let sink: DiagnosticSink | undefined
   let stops = 0
-  const collection: DiagnosticCollection = { scope: chromiumScope, stop: () => void (stops += 1) }
+  const collection: DiagnosticCollection = { scope: pageScope, stop: () => void (stops += 1) }
   const page: Pick<OwnedPage, 'collectDiagnostics'> = {
     collectDiagnostics: async (given) => {
       if (options.refuse !== undefined) throw new Error(options.refuse)
@@ -170,6 +171,24 @@ function scriptedPage(options: { refuse?: string } = {}): { page: Pick<OwnedPage
       return sink
     },
     stops: () => stops,
+  }
+}
+
+/** A page whose collector answers only after `delayMs`, with whether it was made and how many listeners it still holds. */
+function latePage(delayMs: number): { page: Pick<OwnedPage, 'collectDiagnostics'>; made: () => boolean; listening: () => number } {
+  let made = false
+  let listening = 0
+  return {
+    page: {
+      collectDiagnostics: async () => {
+        await delay(delayMs)
+        made = true
+        listening += 1
+        return { scope: pageScope, stop: () => void (listening -= 1) }
+      },
+    },
+    made: () => made,
+    listening: () => listening,
   }
 }
 
@@ -212,6 +231,17 @@ describe('an attempt\'s diagnostics', () => {
     assert.equal(written.size, 0)
   })
 
+  test('that answers after the parent stopped waiting is stopped at once, keeps no listener, and the capture is unavailable', async () => {
+    const { diagnostics } = attempt()
+    const late = latePage(1400)
+    await diagnostics.start([{ app: 'web', page: late.page, session: session('web') }], 200)
+    const [summary] = diagnostics.finish('attempt_ended').summaries
+    assert.deepEqual(summary?.console, { state: 'unavailable', reason: 'Retest could not start capture: the page did not answer within 200 ms.' })
+    await delay(800)
+    assert.ok(late.made(), 'the collector answered in the end')
+    assert.equal(late.listening(), 0, 'the late collector was stopped when it answered')
+  })
+
   test('waits for no page once the run stops, and stops a collector that answers afterwards', async () => {
     const { diagnostics, events } = attempt()
     let answer: ((collection: DiagnosticCollection) => void) | undefined
@@ -223,7 +253,7 @@ describe('an attempt\'s diagnostics', () => {
     const waited = performance.now()
     await starting
     assert.ok(performance.now() - waited < 1000, 'the stop ended the wait at once')
-    answer?.({ scope: chromiumScope, stop: () => void (stops += 1) })
+    answer?.({ scope: pageScope, stop: () => void (stops += 1) })
     await Promise.resolve()
     assert.equal(stops, 1, 'the late collector was stopped')
     const { summaries } = diagnostics.finish('run_interrupted')
@@ -289,7 +319,7 @@ describe('how reports speak of diagnostics', () => {
     assert.equal(describeNetwork(networkCounts), "network partial (5 requests, 1 HTTP error, 1 failed, 1 pending, 2 out of scope, 2 dropped): 2 requests over the attempt's limits were dropped")
     assert.equal(describeConsole({ ...consoleCounts, entries: 0, runtimeErrors: 0 }), 'console empty')
     assert.equal(describeConsole({ state: 'unavailable', reason: 'the page crashed' }), 'console unavailable: the page crashed')
-    const lines = diagnosticsCardLines([{ app: 'web', sessionId: 's:web', path: 'diagnostics/a.jsonl', scope: chromiumScope, console: consoleCounts, network: networkCounts }], 'run')
+    const lines = diagnosticsCardLines([{ app: 'web', sessionId: 's:web', path: 'diagnostics/a.jsonl', scope: pageScope, console: consoleCounts, network: networkCounts }], 'run')
     assert.deepEqual(lines, [
       { label: 'Diagnostics', value: `web: ${describeConsole(consoleCounts)} · ${describeNetwork(networkCounts)} · ${join('run', 'diagnostics/a.jsonl')}` },
       { label: 'Scope', value: 'web: console covers top level document, same process frames, dedicated workers; network covers top level document, same process frames' },

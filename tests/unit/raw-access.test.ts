@@ -152,16 +152,16 @@ describe("the test's process", () => {
 describe('the parent before a raw test starts', () => {
   const web: LoadedTarget = { name: 'chromium', browser: 'chromium', headless: true }
   const app = (name: string, target: LoadedTarget): LoadedApp => ({ name, targets: new Map([[target.name, target]]) })
-  const start = (target: LoadedTarget, overrides: { strict?: boolean; playwrightDriver?: boolean; raw?: boolean } = {}): Failure | undefined =>
-    rawRefusal({ raw: overrides.raw ?? true, strict: overrides.strict ?? false, playwrightDriver: overrides.playwrightDriver ?? true, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
+  const start = (target: LoadedTarget, overrides: { strict?: boolean; raw?: boolean } = {}): Failure | undefined =>
+    rawRefusal({ raw: overrides.raw ?? true, strict: overrides.strict ?? false, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
 
   check('lets a raw test on a browser of the Playwright driver start, and has nothing to say of a test without it', () => {
     assert.equal(start(web), undefined)
-    assert.equal(start(web, { raw: false, strict: true, playwrightDriver: false }), undefined)
+    assert.equal(start(web, { raw: false, strict: true }), undefined)
   })
 
   check('refuses it in a strict run, before anything else, since it is never a clean pass', () => {
-    const refused = start(web, { strict: true, playwrightDriver: false })
+    const refused = start(web, { strict: true })
     assert.equal(refused?.class, 'unsupported')
     assert.equal(
       refused?.message,
@@ -169,13 +169,9 @@ describe('the parent before a raw test starts', () => {
     )
   })
 
-  check("refuses it with the one error where the driver does not declare raw: Retest's own drivers, an Electron app, a native app", () => {
-    const own = start(web, { playwrightDriver: false })
-    assert.equal(own?.message, "Not supported: raw\nRetest's own Chromium driver cannot hand a test its own driver object.\nSet RETEST_DRIVER=playwright, or take { raw: true } out of the test.")
-    assert.deepEqual(own?.details, { app: 'web', target: 'chromium', capability: 'raw', driver: 'retest', drives: 'chromium', inputSent: false })
+  check('refuses it with the one error where the driver does not declare raw: an Electron app, a native app', () => {
     const electron: LoadedTarget = { name: 'desktop', browser: 'electron', executablePath: '/app/Electron', appPath: '/app', args: [] }
     assert.equal(start(electron)?.message, "Not supported: raw\nThe Playwright driver on an Electron app cannot share the app with the test's process, which Playwright has no way to do.\nTake { raw: true } out of the test.")
-    assert.match(start(electron, { playwrightDriver: false })?.message ?? '', /^Not supported: raw\nRetest's own driver of an Electron app cannot hand a test its own driver object\./)
     const mac: LoadedTarget = { name: 'mac', platform: 'macos', appPath: '/Applications/Tasks.app' }
     assert.match(start(mac)?.message ?? '', /^Not supported: raw\nRetest's macOS app driver cannot hand a test its own driver object\./)
   })

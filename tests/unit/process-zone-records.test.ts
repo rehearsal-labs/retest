@@ -2,16 +2,10 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { sweepOrphanedFirefoxes } from '../../src/browser/firefox/orphans.ts'
-import { readProcessTableAsync } from '../../src/browser/firefox/process-table.ts'
-import { ownerRecordFile } from '../../src/browser/firefox/profile.ts'
-import { sweepWebKitHomes } from '../../src/browser/webkit/sweep.ts'
-import { homeRecordFile } from '../../src/browser/webkit/process.ts'
 import { takeInstallLock } from '../../src/cli/install/lock.ts'
 import { takeDesktopLock } from '../../src/native/desktop-lock.ts'
 import { systemTools } from '../../src/native/processes.ts'
@@ -38,55 +32,6 @@ async function fixture(t: TestContext): Promise<{ root: string; pid: number; loc
   assert.equal(reading.status, 0)
   return { root, pid: child.pid, stop, localStart: reading.stdout.trim().replace(/\s+/g, ' ') }
 }
-
-test('a pre-change Firefox record cannot confirm a live launcher and never ends its recorded process', { skip: zones }, async (t) => {
-  const { root, pid, localStart } = await fixture(t)
-  const folder = join(root, `retest-firefox-${pid}-legacy`)
-  await mkdir(join(folder, 'profile'), { recursive: true })
-  const table = await readProcessTableAsync()
-  const actual = table.find((entry) => entry.pid === pid)
-  assert.ok(actual !== undefined)
-  await writeFile(join(folder, ownerRecordFile), JSON.stringify({ version: 1, owner: { pid, startedAt: localStart, command: actual.command }, firefox: { pid, startedAt: actual.startedAt, command: actual.command, route: 'spawn' }, profile: join(folder, 'profile') }))
-  const signals: number[] = []
-  const report = await sweepOrphanedFirefoxes(root, { read: () => table, kill: (ended) => { signals.push(ended) } })
-  assert.equal(signals.length, 0, 'no signal is issued for an unmarked start')
-  assert.deepEqual(report.ended, [])
-  assert.deepEqual(report.removed, [])
-  assert.match(report.kept.join(' '), /cannot confirm.*time zone/)
-  assert.ok(existsSync(folder))
-  process.kill(pid, 0)
-})
-
-test('a complete pre-change Firefox record with both live identities in local time is unconfirmed', { skip: zones }, async (t) => {
-  const launcher = await fixture(t)
-  const firefox = await fixture(t)
-  const folder = join(launcher.root, `retest-firefox-${launcher.pid}-local`)
-  await mkdir(join(folder, 'profile'), { recursive: true })
-  const table = await readProcessTableAsync()
-  const owner = table.find(entry => entry.pid === launcher.pid)
-  const browser = table.find(entry => entry.pid === firefox.pid)
-  assert.ok(owner !== undefined && browser !== undefined)
-  await writeFile(join(folder, ownerRecordFile), JSON.stringify({ version: 1, owner: { pid: launcher.pid, startedAt: launcher.localStart, command: owner.command }, firefox: { pid: firefox.pid, startedAt: firefox.localStart, command: browser.command, route: 'launch-services' }, profile: join(folder, 'profile') }))
-  const signals: number[] = []
-  const report = await sweepOrphanedFirefoxes(launcher.root, { read: () => table, kill: (pid) => { signals.push(pid) } })
-  assert.deepEqual([signals, report.ended, report.removed], [[], [], []])
-  assert.match(report.kept.join(' '), /cannot confirm.*time zone/)
-  assert.ok(existsSync(folder))
-  process.kill(launcher.pid, 0)
-  process.kill(firefox.pid, 0)
-})
-
-test('a pre-change WebKit home stays whole even if its launcher is reported absent', { skip: zones }, async (t) => {
-  const { root, pid, localStart } = await fixture(t)
-  const path = join(root, `retest-webkit-${pid}-legacy`)
-  await mkdir(path)
-  const original = JSON.stringify({ version: 1, path, launcher: { pid, startedAt: localStart }, processes: [] })
-  await writeFile(join(path, homeRecordFile), original)
-  const notes = await sweepWebKitHomes(root, { startedAt: () => undefined })
-  assert.match(notes.join(' '), /cannot confirm.*time zone/)
-  assert.equal(await readFile(join(path, homeRecordFile), 'utf8'), original)
-  process.kill(pid, 0)
-})
 
 test('a pre-change native folder owner cannot be mistaken for a gone live process', { skip: zones }, async (t) => {
   const { root, pid, localStart } = await fixture(t)

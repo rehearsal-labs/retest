@@ -1,8 +1,7 @@
-import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/driver/contract.ts'
 import type { DiagnosticRecord } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { TestContext } from 'node:test'
-import type { Transport } from '../../src/browser/cdp/transport.ts'
 import type { RecordingClock } from '../../src/protocol/recording.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -13,9 +12,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { PipeTransport } from '../../src/browser/cdp/transport.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
+import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { buildReport } from '../../src/reporters/html/build-report.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -24,12 +21,12 @@ import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { readArtifactFile, resultArtifactReferences } from '../../src/store/artifacts.ts'
-import { assertOk, browserPath, byRole, byText, click, goto, groupExists, launch, observe, openApp, openPage, setupMs } from './browser-harness.ts'
-import { budgets, configSource, finishRun, onlyEvent, repositoryRoot, RetestProcess, runCli, scratchFolder, writeProject } from './cli-harness.ts'
+import { assertOk, browserPath, byRole, byText, goto, launch, observe, openApp, openPage, setupMs } from './browser-harness.ts'
+import { budgets, configSource, finishRun, onlyEvent, repositoryRoot, RetestProcess, runCli, scratchFolder, waitFor, writeProject } from './cli-harness.ts'
 import { recordingSkip } from './recording-harness.ts'
 
 // One real run on Chrome, two tests passing and one failing, with `--reporter html`; then `retest report` on the same
-// folder; then the report opened in Chrome through Retest's own driver, with Retest's own console and network collector
+// folder; then the report opened in Chrome through the Playwright driver, with Retest's own console and network collector
 // watching it. Retest's `goto` opens http and https addresses only, so the run folder is served read-only over loopback,
 // each file through the store's safe read, which is the same set of files a `file://` address reaches. What a reader
 // sees is asserted on the page: the failing check, both values, the screenshot; and from the collector and the server:
@@ -99,7 +96,7 @@ function recordsOf(written: readonly Written[]): DiagnosticRecord[] {
   })
 }
 
-type ServedFolder = { url: string; requested: string[]; refused: string[] }
+type ServedFolder = { url: string; requested: string[]; answered: string[]; refused: string[] }
 
 const contentTypes: Readonly<Record<string, string>> = { html: 'text/html; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', jsonl: 'application/jsonl' }
 
@@ -110,6 +107,7 @@ const contentTypes: Readonly<Record<string, string>> = { html: 'text/html; chars
  */
 async function serveFolder(t: TestContext, folder: string): Promise<ServedFolder> {
   const requested: string[] = []
+  const answered: string[] = []
   const refused: string[] = []
   const server = createServer((request, response) => {
     const raw = new URL(request.url ?? '/', 'http://127.0.0.1').pathname.slice(1)
@@ -134,6 +132,7 @@ async function serveFolder(t: TestContext, folder: string): Promise<ServedFolder
       return
     }
     response.writeHead(200, { 'content-type': contentTypes[reference.split('.').at(-1) ?? ''] ?? 'application/octet-stream', 'cache-control': 'no-store' })
+    response.once('finish', () => answered.push(reference))
     response.end(read.bytes)
   })
   server.listen(0, '127.0.0.1')
@@ -144,7 +143,7 @@ async function serveFolder(t: TestContext, folder: string): Promise<ServedFolder
   })
   const address = server.address()
   assert.ok(address !== null && typeof address === 'object')
-  return { url: `http://127.0.0.1:${address.port}`, requested, refused }
+  return { url: `http://127.0.0.1:${address.port}`, requested, answered, refused }
 }
 
 /** The run's outcome and each test's status, as the report's outcome data block states them. */
@@ -204,7 +203,7 @@ test('a real run writes a report that Chrome shows from its folder: the failing 
   const outcome = parseOutcome(block)
   assert.deepEqual(outcome, { status: 'failed', exitCode: 1, complete: true, statuses: ['passed', 'failed', 'passed'] })
 
-  // Chrome opens it through Retest's own driver, with Retest's collector on the page, from the folder served as it is.
+  // Chrome opens it through the Playwright driver, with Retest's collector on the page, from the folder served as it is.
   const served = await serveFolder(t, output)
   const browser = await launch(t)
   const page = await openPage(t, browser)
@@ -216,6 +215,10 @@ test('a real run writes a report that Chrome shows from its folder: the failing 
   await visibleOnce(page, byText('"Another task"'), 'the expected value')
   await visibleOnce(page, byText('"Release checklist"'), 'the received value')
   await visibleOnce(page, byRole('img', 'Failure screenshot of web', true), 'the screenshot')
+  // The image is shown, with its alternative text, before its picture has been asked for, and Chrome tells of a request
+  // before it sends it: once the folder has answered the picture, the collector has heard its request (report-html on
+  // macOS, and once on Linux, ended the capture first).
+  await waitFor('the folder to answer the screenshot', () => served.answered.includes(screenshot))
   // Each test's heading and its row in the table say how much of its evidence is here, apart from its outcome.
   const evidence = await observe(page, byText('Evidence complete'))
   assert.ok(evidence.count === 6 && evidence.items.every((item) => item.visible), `the evidence status: ${JSON.stringify(evidence)}`)
@@ -261,80 +264,36 @@ test('a real run writes a report that Chrome shows from its folder: the failing 
   assert.ok(existsSync(join(proof, 'run', 'report.html')) && statSync(join(proof, 'report-in-chrome.png')).size > 0)
 })
 
-/** Host-only CDP reads and file navigation for this proof. Step clicks still use Retest's real input. */
+/**
+ * A plain Playwright Chromium for this proof: it opens the report from its file and reads the video's state, which
+ * Retest's own page offers no test, and it keeps Chrome's own record of every request through a CDP session, with each
+ * console error or warning and each uncaught error the page had.
+ */
 async function reportBrowser(t: TestContext) {
-  const folder = await scratchFolder(t)
-  const replies = new Map<number, (message: Record<string, unknown>) => void>()
+  const library = await loadPlaywright()
+  const browser = await library.chromium.launch({ headless: true, executablePath: browserPath() })
+  t.after(() => browser.close())
+  t.diagnostic(`report file browser chromium ${browser.version()}`)
+  const page = await browser.newPage()
   const requestedUrls: string[] = []
   const requestOrigins: { url: string; resourceType: string | undefined; initiatorType: string | undefined }[] = []
-  let attachment: number | undefined
-  let sessionId: string | undefined
-  let pipe: Transport | undefined
-  let nextId = 1_000_000
-  const browser = await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'browser.log'), headless: true }, undefined, streams => {
-    const inner = new PipeTransport(streams)
-    pipe = inner
-    return {
-      listen(handlers) {
-        inner.listen({ ...handlers, message(text) {
-          const message: unknown = JSON.parse(text)
-          if (isRecord(message)) {
-            if (message['method'] === 'Network.requestWillBeSent' && isRecord(message['params']) && isRecord(message['params']['request']) && typeof message['params']['request']['url'] === 'string') {
-              const params = message['params']
-              const url = message['params']['request']['url']
-              requestedUrls.push(url)
-              requestOrigins.push({ url, resourceType: typeof params['type'] === 'string' ? params['type'] : undefined, initiatorType: isRecord(params['initiator']) && typeof params['initiator']['type'] === 'string' ? params['initiator']['type'] : undefined })
-            }
-            const id = message['id']
-            if (id === attachment && isRecord(message['result']) && typeof message['result']['sessionId'] === 'string') sessionId = message['result']['sessionId']
-            if (typeof id === 'number') {
-              const reply = replies.get(id)
-              if (reply !== undefined) { replies.delete(id); reply(message); return }
-            }
-          }
-          handlers.message(text)
-        } })
-      },
-      send(text) {
-        const message: unknown = JSON.parse(text)
-        if (isRecord(message) && message['method'] === 'Target.attachToTarget' && typeof message['id'] === 'number') attachment = message['id']
-        return inner.send(text)
-      },
-      close() { inner.close() },
-    }
+  const problems: string[] = []
+  page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') problems.push(`${message.type()}: ${message.text()}`) })
+  page.on('pageerror', error => problems.push(`uncaught: ${error.message}`))
+  const chrome = await page.context().newCDPSession(page)
+  chrome.on('Network.requestWillBeSent', params => {
+    requestedUrls.push(params.request.url)
+    requestOrigins.push({ url: params.request.url, resourceType: params.type, initiatorType: params.initiator.type })
   })
-  t.diagnostic(`report file browser ${browser.product} ${browser.version}, pid and process group ${browser.pid}`)
-  let opened: OwnedPage | undefined
-  t.after(async () => {
-    try { await opened?.dispose(defaultTimeouts.cleanup) } finally { await browser.close(defaultTimeouts.cleanup) }
-    assert.equal(groupExists(browser.pid), false)
-  })
-  const page = await browser.newPage({}, setupMs)
-  opened = page
-  async function request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    assert.ok(pipe !== undefined && sessionId !== undefined)
-    const id = nextId++
-    const transport = pipe
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { replies.delete(id); reject(new Error(`${method} did not answer`)) }, 10_000)
-      replies.set(id, message => {
-        clearTimeout(timer)
-        const result = message['result']
-        if (!isRecord(result) || message['error'] !== undefined) reject(new Error(`${method}: ${JSON.stringify(message)}`))
-        else resolve(result)
-      })
-      try { transport.send(JSON.stringify({ id, method, params, sessionId })) }
-      catch (error) { clearTimeout(timer); replies.delete(id); reject(error) }
-    })
-  }
+  await chrome.send('Network.enable')
   async function state() {
-    const reply = await request('Runtime.evaluate', { expression: `JSON.stringify({ currentTime: document.querySelector('video')?.currentTime ?? null, duration: document.querySelector('video')?.duration ?? null, readyState: document.querySelector('video')?.readyState ?? 0, note: document.querySelector('[data-jump-note]')?.textContent ?? '' })`, returnByValue: true })
-    assert.ok(isRecord(reply['result']) && typeof reply['result']['value'] === 'string' && reply['exceptionDetails'] === undefined)
-    const read = parse(s.object({ currentTime: s.union([s.number(), s.literal(null)]), duration: s.union([s.number(), s.literal(null)]), readyState: s.number(), note: s.string() }), JSON.parse(reply['result']['value']))
-    assert.ok(read.ok, JSON.stringify(reply))
+    const value: unknown = await page.evaluate(`JSON.stringify({ currentTime: document.querySelector('video')?.currentTime ?? null, duration: document.querySelector('video')?.duration ?? null, readyState: document.querySelector('video')?.readyState ?? 0, note: document.querySelector('[data-jump-note]')?.textContent ?? '' })`)
+    assert.ok(typeof value === 'string', String(value))
+    const read = parse(s.object({ currentTime: s.union([s.number(), s.literal(null)]), duration: s.union([s.number(), s.literal(null)]), readyState: s.number(), note: s.string() }), JSON.parse(value))
+    assert.ok(read.ok, value)
     return read.value
   }
-  return { browser, page, request, state, requestedUrls, requestOrigins }
+  return { browser, page, state, requestedUrls, requestOrigins, problems }
 }
 
 // Chrome's native media controls use these pinned inline SVG images. Pin their entire data URI bytes, not a scheme.
@@ -389,17 +348,15 @@ test('recorded task', async ({ page }) => {
   assert.ok(mappedUs > 0 && mappedUs < clock.durationUs, 'the selected step is inside this actual recording')
 
   const viewed = await reportBrowser(t)
-  const watched = collector('report-jump')
-  await watched.diagnostics.start([{ app: 'page', page: viewed.page, session: session('report-jump', viewed.browser) }], setupMs)
   const reportUrl = pathToFileURL(join(output, 'report.html')).href
-  await viewed.request('Page.navigate', { url: reportUrl })
-  await visibleOnce(viewed.page, byRole('heading', 'Failures'), 'the recorded failure report')
+  await viewed.page.goto(reportUrl)
+  await viewed.page.getByRole('heading', { name: 'Failures' }).waitFor({ state: 'visible', timeout: setupMs })
   const until = performance.now() + 10_000
   let before = await viewed.state()
   while (before.readyState === 0 && performance.now() < until) { await delay(50); before = await viewed.state() }
   assert.ok(before.duration !== null && before.duration > 0 && before.currentTime === 0, JSON.stringify(before))
-  assertOk(await click(viewed.page, byText('Steps', true)))
-  assertOk(await click(viewed.page, byRole('button', '▸ Saved task moment', true)))
+  await viewed.page.getByText('Steps', { exact: true }).click()
+  await viewed.page.getByRole('button', { name: '▸ Saved task moment', exact: true }).click()
   const after = await viewed.state()
   const expected = Math.max(0, Math.min(mappedUs / 1_000_000, clock.durationUs / 1_000_000, before.duration))
   assert.ok(after.currentTime !== null && Math.abs(after.currentTime - expected) < 0.00001, JSON.stringify({ before, after, expected, stepMs: step.elapsedMs, clock }))
@@ -407,7 +364,7 @@ test('recorded task', async ({ page }) => {
   const videoUrl = pathToFileURL(join(output, recording.path)).href
   assert.ok(viewed.requestedUrls.includes(reportUrl) && viewed.requestedUrls.includes(videoUrl), 'Chrome reads this report and its retained video')
   const proof = process.env['RETEST_REPORT_PROOF_OUT']
-  const picture = proof === undefined ? undefined : await viewed.page.screenshot(10_000)
+  const picture = proof === undefined ? undefined : await viewed.page.screenshot({ timeout: 10_000 })
 
   // An isolated report fixture omits a shortened gap. It cannot move the same playable video.
   const incomplete = structuredClone(result)
@@ -417,22 +374,16 @@ test('recorded task', async ({ page }) => {
   const refused = await buildReport({ directory: output, shown: output, source: 'result.json', result: incomplete, events: run.events, warnings: [] })
   writeFileSync(join(output, 'incomplete-report.html'), refused)
   const incompleteUrl = pathToFileURL(join(output, 'incomplete-report.html')).href
-  await viewed.request('Page.navigate', { url: incompleteUrl })
-  await visibleOnce(viewed.page, byText('Cannot jump to a step: the recording clock mapping is incomplete.', true), 'the mapping refusal')
-  assertOk(await click(viewed.page, byText('Steps', true)))
-  assertOk(await click(viewed.page, byRole('button', '▸ Saved task moment', true)))
+  await viewed.page.goto(incompleteUrl)
+  await viewed.page.getByText('Cannot jump to a step: the recording clock mapping is incomplete.', { exact: true }).waitFor({ state: 'visible', timeout: setupMs })
+  await viewed.page.getByText('Steps', { exact: true }).click()
+  await viewed.page.getByRole('button', { name: '▸ Saved task moment', exact: true }).click()
   const untouched = await viewed.state()
   assert.equal(untouched.currentTime, 0)
   assert.equal(untouched.note, 'Cannot jump to a step: the recording clock mapping is incomplete.')
-  const { summaries } = watched.diagnostics.finish('attempt_ended')
-  const seen = recordsOf(watched.written)
-  const requests = seen.filter(record => record.type === 'network.request')
-  if (proof !== undefined) writeFileSync(join(proof, 'jump-request-audit.json'), JSON.stringify({ browser: viewed.browser.version, requests, origins: viewed.requestOrigins, before, after, expected, untouched }, null, 2))
-  assert.deepEqual(seen.filter(record => record.type === 'runtime_error' || record.type === 'console' && (record.level === 'error' || record.level === 'warning')), [])
-  assert.ok(summaries[0]?.console.state === 'complete' && summaries[0].network.state === 'complete', JSON.stringify(summaries))
-  assert.ok(requests.length >= 2, 'the diagnostic collector also observes the file loads')
-  for (const request of requests) assert.ok(request.url.startsWith('file:') || request.url.startsWith('data:image/svg+xml,'), `no network fetch: ${request.url}`)
-  // The diagnostic collector redacts temporary paths. Check exact file membership on the owned CDP pipe too.
+  if (proof !== undefined) writeFileSync(join(proof, 'jump-request-audit.json'), JSON.stringify({ browser: viewed.browser.version(), origins: viewed.requestOrigins, before, after, expected, untouched }, null, 2))
+  assert.deepEqual(viewed.problems, [], 'no console error or warning, and no uncaught error')
+  // Every request Chrome made is the report, a file the result names, or one of Chrome's own pinned inline icons.
   const allowedUrls = new Set([reportUrl, incompleteUrl, ...resultArtifactReferences(result).filter(reference => reference.kind === 'screenshot' || reference.kind === 'recording').map(reference => pathToFileURL(join(output, reference.path)).href)])
   // The only non-file resources accepted are the exact known browser-owned inline icons. Nothing is fetched for them.
   assert.doesNotMatch(readFileSync(join(output, 'report.html'), 'utf8'), /data:image\//)
@@ -446,9 +397,8 @@ test('recorded task', async ({ page }) => {
     const kept = join(proof, 'jump-run')
     mkdirSync(kept, { recursive: true })
     cpSync(output, kept, { recursive: true })
-    writeFileSync(join(proof, 'jump-observations.json'), JSON.stringify({ reportUrl, before, after, expected, untouched, clock, stepMs: step.elapsedMs, browser: { product: viewed.browser.product, version: viewed.browser.version, pid: viewed.browser.pid }, requestedUrls: viewed.requestedUrls, requests }, null, 2))
+    writeFileSync(join(proof, 'jump-observations.json'), JSON.stringify({ reportUrl, before, after, expected, untouched, clock, stepMs: step.elapsedMs, browser: { product: 'chromium', version: viewed.browser.version() }, requestedUrls: viewed.requestedUrls }, null, 2))
     if (picture !== undefined) writeFileSync(join(proof, 'jump-in-chrome.png'), picture)
-    writeFileSync(join(proof, 'jump-collector.jsonl'), watched.written.map(({ text }) => text).join(''))
     t.diagnostic(`recorded jump proof ${kept}`)
   }
 })

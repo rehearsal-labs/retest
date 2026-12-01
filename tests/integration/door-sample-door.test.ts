@@ -15,7 +15,7 @@ import { errorCode } from '../../src/shared/error-code.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { listAnswerSchema } from '../../src/session/wire.ts'
 import { linkPackage, freePort, isRunning, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // The whole door on the lamp shop of examples/door-sample, each call a process of its own as a coding agent makes it:
@@ -309,13 +309,9 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     const lines = look.stdout.trimEnd().split('\n')
     assert.match(lines[0] ?? '', new RegExp(`^Session s\\d+, shop, kept by the run of ${redTest.replaceAll('.', '\\.')}:${checkLine}$`))
     assert.equal(lines[1], `  page     http://127.0.0.1:${shop.port}/checkout  "Checkout · Lamp shop"`, 'the look is of the checkout page')
-    if (drivenByPlaywright()) {
-      assert.match(look.stdout, /\n {2}tree {5}/, "the look lists the page's tree")
-      assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *alert: Card declined\n/, 'the tree holds the alert the failed check saw')
-      assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *button "Pay now"\n/, 'and the button the test pressed')
-    } else {
-      assert.match(look.stdout, /\n {2}tree {5}not read\. The page's tree needs the Playwright driver/, "Retest's own drivers give no tree, and the look says so")
-    }
+    assert.match(look.stdout, /\n {2}tree {5}/, "the look lists the page's tree")
+    assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *alert: Card declined\n/, 'the tree holds the alert the failed check saw')
+    assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *button "Pay now"\n/, 'and the button the test pressed')
     assert.match(look.stdout, /\n {2}dialogs {2}none since the screen was kept\n/)
     for (const line of lines) assert.ok([...line].length < 80, `a line shorter than 80 columns: ${line}`)
     said['look'] = look.stdout
@@ -338,7 +334,7 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     shown(t, 'retest session look, after the secret', after.stdout)
     assert.equal(after.code, 0, after.stderr)
     assert.match(after.stdout, /\n {2}dialogs {2}none since the last look\n/)
-    if (drivenByPlaywright()) assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/, 'the typed secret is in the field, and reads as its name')
+    assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/, 'the typed secret is in the field, and reads as its name')
     for (const [what, text] of [['the try', typed.stdout], ['the look after it', after.stdout]] as const) assert.equal(text.includes(cardholder), false, `${what} holds nothing of the secret's value`)
     assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "while the screen is open, no file of the shop's folder holds the secret's value, the browser's profile included, but for what it holds for itself alone")
     said['try secret'] = typed.stdout

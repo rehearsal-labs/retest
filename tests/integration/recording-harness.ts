@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { basename, join, sep, win32 } from 'node:path'
-import { mediaExecutableName, mediaTarget } from '../../src/cli/install/media-pins.ts'
+import { mediaExecutable, mediaTarget } from '../../src/cli/install/media-pins.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
@@ -16,7 +16,7 @@ import { budgets, configSource, finishRun, repositoryRoot, startRun, writeProjec
 export const file = 'tests/record.retest.ts'
 
 /** The media binary a gate builds with `cargo build --release` in this checkout, by the name Cargo gives it here. */
-export const builtMediaBinary: string = join(repositoryRoot, 'media/target/release', mediaExecutableName(mediaTarget() ?? 'aarch64-apple-darwin'))
+export const builtMediaBinary: string = join(repositoryRoot, 'media/target/release', mediaExecutable)
 
 const recordingTools = [
   ['the media binary', process.env['RETEST_TEST_MEDIA_BINARY'] ?? builtMediaBinary, 'RETEST_TEST_MEDIA_BINARY'],
@@ -34,7 +34,7 @@ const recordingTools = [
 export const recordingSkip: string | false = process.platform === 'darwin' ? false : recordingProblem()
 
 function recordingProblem(): string | false {
-  if (mediaTarget() === undefined) return `unverified: retest-media has a pinned target for macOS arm64, Linux x64 and Windows x64 only, and this machine is ${process.platform} ${process.arch}`
+  if (mediaTarget() === undefined) return `unverified: retest-media has a pinned target for macOS arm64 and Linux x64 only, and this machine is ${process.platform} ${process.arch}`
   const missing = recordingTools.filter(([, path]) => !existsSync(path)).map(([name, path, variable]) => `${name} at ${path} (or set ${variable})`)
   return missing.length === 0 ? false : `unverified: recording needs ${missing.join(', ')}, which this machine lacks`
 }

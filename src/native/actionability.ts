@@ -1,4 +1,4 @@
-import type { InputDispatch, NativeKind } from '../browser/contract.ts'
+import type { InputDispatch, NativeKind } from '../driver/contract.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { EmptyStep, LocatorRecipe } from '../protocol/locator.ts'

@@ -7,7 +7,7 @@ import { HELD_IMAGE_MS, READS_TITLE } from '../../fixtures/task-app/reads-page.t
 import { leftOutMembers, leftOutMessage } from '../../src/api/left-out.ts'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, filesHolding, runProject, testNamed, textHolds, writeProject, type FinishedRun } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Lane D6, C-065 to C-070b: navigation options, the whole address and title, the reads of an element, the waits, and
 // clear, focus, blur and a scroll into view, through whole runs of `retest run` on Chromium, Firefox and WebKit on the
@@ -15,8 +15,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // with only such checks passes with R2's warning. A password field's value and a field a secret was typed into are
 // never read (R1). focus() goes only to an element a person could reach (R7). With the switch off, Retest's own
 // Chromium driver refuses each new member by name with the one error, and what it already did stays as it was.
-
-const onPlaywright = drivenByPlaywright()
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.
@@ -31,7 +29,7 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
-const engines: readonly TestEngine[] = (onPlaywright ? (['chromium', 'firefox', 'webkit'] as const) : (['chromium'] as const)).map(engineNamed)
+const engines: readonly TestEngine[] = ((['chromium', 'firefox', 'webkit'] as const)).map(engineNamed)
 
 // The secrets the runs declare. Each is made of characters an address writes as they are.
 const cardSecret = 'card-4242-value'
@@ -55,6 +53,8 @@ const names = {
   secretCheck: 'a value check on a field a secret was typed into judges its value and writes neither form of the secret',
   waits: 'waitFor, waitForURL, waitForLoadState and waitForTimeout wait in the runner',
   waitHidden: 'waitFor hidden fails when the element stays visible',
+  later: 'waitForURL waits for an address the page changes a while later, so a check of it right after passes',
+  notWaited: 'a check of an address the page changes a while later, made right after the click, fails without the wait',
   predicate: 'waitForURL refuses a function by name',
   clearFocus: 'clear, focus, blur and scrollIntoViewIfNeeded act as a person would',
   focusHidden: 'focus on a hidden element is refused under R7',
@@ -191,6 +191,19 @@ test(${JSON.stringify(names.waits)}, async ({ page }) => {
   await expect(page.getByTestId('moved')).toHaveText('Moved')
 })
 
+test(${JSON.stringify(names.later)}, async ({ page }) => {
+  await page.goto('/reads/later')
+  await page.getByTestId('later').click()
+  await page.waitForURL(/\\?done=1$/)
+  expect(page.url()).toMatch(/\\?done=1$/)
+})
+
+test(${JSON.stringify(names.notWaited)}, async ({ page }) => {
+  await page.goto('/reads/later')
+  await page.getByTestId('later').click()
+  expect(page.url()).toMatch(/\\?done=1$/) // the page changes its address a while after the click
+})
+
 test(${JSON.stringify(names.waitHidden)}, async ({ page }) => {
   await page.goto('/reads')
   await page.getByTestId('status').waitFor({ state: 'hidden', timeout: 500 }) // the status stays shown, so the wait only has to run out
@@ -239,59 +252,6 @@ test(${JSON.stringify(names.ariaSnapshot)}, async ({ page }) => {
 `
 }
 
-// On Retest's own drivers each new member that needs the driver is refused with the one error, by its capability.
-const ownNames = {
-  read: 'a read of an element is refused by name',
-  waitFor: 'locator.waitFor() is refused by name',
-  waitForURL: 'page.waitForURL() is refused by name',
-  loadState: 'goto with a load state other than load is refused by name',
-  focus: 'focus() is refused by name',
-  scroll: 'scrollIntoViewIfNeeded() is refused by name',
-  stays: 'what Retest already did stays: page.url() is the awaited origin and path, clear() is fill(""), goBack with no entry fails',
-} as const
-
-function ownDriverTests(): string {
-  return `import { expect, test } from '@rehearsal-labs/retest'
-
-test(${JSON.stringify(ownNames.read)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('status').textContent()
-})
-
-test(${JSON.stringify(ownNames.waitFor)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('status').waitFor()
-})
-
-test(${JSON.stringify(ownNames.waitForURL)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.waitForURL('**/reads')
-})
-
-test(${JSON.stringify(ownNames.loadState)}, async ({ page }) => {
-  await page.goto('/reads', { waitUntil: 'networkidle' })
-})
-
-test(${JSON.stringify(ownNames.focus)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('title').focus()
-})
-
-test(${JSON.stringify(ownNames.scroll)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('far').scrollIntoViewIfNeeded()
-})
-
-test(${JSON.stringify(ownNames.stays)}, async ({ page }) => {
-  await page.goto('/reads?tab=1', { waitUntil: 'load' })
-  expect(await page.url()).toMatch(/\\/reads$/)
-  await page.getByTestId('search').clear()
-  await expect(page.getByTestId('search')).toHaveValue('')
-  await page.waitForTimeout(10)
-})
-`
-}
-
 async function run(t: TestContext, engine: TestEngine, app: TaskApp, source: string): Promise<FinishedRun> {
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)} }, secrets: { card: env('RETEST_D6_CARD'), query: env('RETEST_D6_QUERY') } }`),
@@ -312,7 +272,7 @@ function testIdOf(finished: FinishedRun, name: string): string {
 }
 
 for (const engine of engines) {
-  test(`${engine.label}: navigation and page reads on the Playwright driver`, { skip: onPlaywright ? false : 'the Playwright driver only' }, async (t) => {
+  test(`${engine.label}: navigation and page reads on the Playwright driver`, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app, playwrightTests(app))
     assert.equal(finished.exit.code, 1, finished.stderr)
@@ -343,6 +303,13 @@ for (const engine of engines) {
     const looks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, names.reads))
     assert.ok(looks.some((look) => look.observed.read?.textContent?.text === "Shown hidden/* a script's text */"), 'the textContent read is recorded')
     assert.ok(looks.some((look) => look.observed.read?.box?.width === 100), 'the boundingBox read is recorded')
+
+    // The page changes its address 1.5 seconds after the click (reads-page.ts): the check after waitForURL passes, and
+    // the same check made at once fails on the address as it still was. Its only check is of a read, so R2 may warn.
+    assert.equal(ending(finished, names.later).status, 'passed', JSON.stringify(ending(finished, names.later)))
+    const notWaited = ending(finished, names.notWaited)
+    assert.deepEqual([notWaited.status, notWaited.class], ['failed', 'check_failed'], JSON.stringify(notWaited))
+    assert.ok(notWaited.message?.includes('/reads/later') === true && !notWaited.message.includes('done=1"'), notWaited.message)
 
     // R2: a value check on a read is the test's own.
     const valueOnly = testNamed(finished, names.valueOnly)
@@ -413,17 +380,4 @@ for (const engine of engines) {
     }
   })
 
-  test(`${engine.label}: Retest's own driver refuses each new member by name and keeps what it did`, { skip: onPlaywright ? "Retest's own drivers only" : false }, async (t) => {
-    const app = await openApp(t)
-    const finished = await run(t, engine, app, ownDriverTests())
-    // A refusal by name ends its test as Retest's own error, and a run with one exits 2.
-    assert.equal(finished.exit.code, 2, finished.stderr)
-    for (const [name, capability] of [[ownNames.read, 'elementReads'], [ownNames.waitFor, 'elementReads'], [ownNames.waitForURL, 'loadStates'], [ownNames.loadState, 'loadStates'], [ownNames.focus, 'focus'], [ownNames.scroll, 'scroll']] as const) {
-      const refused = ending(finished, name)
-      assert.equal(refused.class, 'unsupported', `${name}: ${JSON.stringify(refused)}`)
-      assert.equal(refused.details?.['capability'], capability, name)
-      assert.match(refused.message ?? '', new RegExp(`^Not supported: ${capability}\\nRetest's own Chromium driver cannot `), name)
-    }
-    assert.deepEqual(ending(finished, ownNames.stays), { status: 'passed' })
-  })
 }

@@ -1,3 +1,5 @@
+import { KeyObject } from 'node:crypto'
+import { types } from 'node:util'
 import { formatValue } from '../api/format-value.ts'
 
 // Lane D2, C-051 and D167: `toEqual` and `toStrictEqual` as Playwright Test 1.65.1 compares, which is Jest's `equals`
@@ -6,11 +8,13 @@ import { formatValue } from '../api/format-value.ts'
 // so its private fields and the state its closures hold are not seen. Where Playwright's own answer is broken or
 // meaningless, Retest refuses by name (`NotCompared`, `refusedKinds`): buffers, a Promise, the weak collections, a Blob
 // or a File, two errors of one message that differ in their cause or fields, and two Sets or Maps that are equal one
-// way only, where Playwright's answer depends on the order of its two arguments.
+// way only, where Playwright's answer depends on the order of its two arguments. By kind rather than by name (review 3,
+// finding 4): an object of a built-in or library kind, such as `Intl.DateTimeFormat`, `URLPattern` or a Temporal date,
+// that shows Playwright no key on either side, and a Proxy around a built-in.
 
 /** How `toEqual` compares, printed with every result so a reader never has to guess. */
 export const equalComparison =
-  "deep equality: primitives by Object.is, own enumerable keys and symbols of any object whatever its class, keys set to undefined left out, arrays and typed arrays item by item, Date by its time, RegExp by source and flags, URL by its address, an Error by its message, a Map and a Set by member in any order, other iterables item by item, as Playwright Test compares; private fields are not seen; a buffer, a Promise, a weak collection, a Blob or File, errors of one message with another cause or fields, and Sets or Maps equal one way only are refused"
+  "deep equality: primitives by Object.is, own enumerable keys and symbols of any object whatever its class, keys set to undefined left out, arrays and typed arrays item by item, Date by its time, RegExp by source and flags, URL by its address, an Error by its message, a Map and a Set by member in any order, other iterables item by item, as Playwright Test compares; private fields are not seen; a buffer, a Promise, a weak collection, a Blob or File, an object of a built-in or library kind that shows no keys, such as Intl.DateTimeFormat or URLPattern, a Proxy around a built-in, errors of one message with another cause or fields, and Sets or Maps equal one way only are refused"
 
 /** How `toStrictEqual` compares. */
 export const strictComparison =
@@ -36,7 +40,7 @@ function membersOf(mode: Mode): Mode {
 type Stacks = { readonly actual: object[]; readonly expected: object[] }
 
 /** The values `toEqual` and `toStrictEqual` refuse by name, and nothing else (D167). */
-export const refusedKinds = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'] as const
+export const refusedKinds = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way', 'internal state', 'Proxy'] as const
 
 /** One of `refusedKinds`. */
 export type RefusedKind = (typeof refusedKinds)[number]
@@ -96,6 +100,8 @@ function isObject(value: unknown): value is object {
 function differ(actual: unknown, expected: unknown, path: string, mode: Mode, stacks: Stacks): string | undefined {
   if (Object.is(actual, expected)) return undefined
   if (!isObject(actual) || !isObject(expected)) return path
+  refuseProxy(actual, path)
+  refuseProxy(expected, path)
   if (mode.types && !sameType(actual, expected)) return path
   const iterable = differIterables(actual, expected, path, mode, stacks)
   if (iterable !== 'not iterable') return iterable
@@ -107,6 +113,7 @@ function differ(actual: unknown, expected: unknown, path: string, mode: Mode, st
   if (special !== 'keyed') return special
   refuseBroken(actual, path)
   refuseBroken(expected, path)
+  refuseInternal(actual, expected, path)
   return withinStacks(actual, expected, path, stacks, () => differKeyed(actual, expected, path, mode, stacks))
 }
 
@@ -170,9 +177,75 @@ function withinStacks(actual: object, expected: object, path: string, stacks: St
 // shows, such as Blob, since Node writes several of them in JavaScript. Every other object, an instance of a class
 // included, is compared by its keys as Playwright compares it.
 function refuseBroken(value: object, path: string): void {
-  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1)
-  const broken = brokenBuiltIns[tag]
+  const broken = brokenBuiltIns[tagOf(value)]
   if (broken !== undefined) throw new NotCompared({ ...broken, at: path })
+}
+
+// The tag a value shows, such as Map, Intl.DateTimeFormat or Object.
+function tagOf(value: object): string {
+  return Object.prototype.toString.call(value).slice('[object '.length, -1)
+}
+
+function article(name: string): string {
+  return /^[AEIO]/.test(name) ? 'an' : 'a'
+}
+
+// An object whose tag a built-in or a library sets, such as Intl.DateTimeFormat, URLPattern, Request or a Temporal date,
+// and that shows no key Playwright reads on either side: its state lies in internal slots or private fields, so
+// Playwright finds any two of the kind equal. An instance of a class with no tag of its own is compared as Playwright
+// compares it (D167), and so is any object that shows keys, as AbortSignal and Event do in Node.
+function refuseInternal(actual: object, expected: object, path: string): void {
+  const byClass = internalClassOf(actual) ?? internalClassOf(expected)
+  const tag = byClass ?? tagOf(actual)
+  if (byClass === undefined) {
+    if (tag === 'Object' || tag === 'Arguments' || Array.isArray(actual) || isTypedArray(actual)) return
+    if (keysOf(actual).length > 0 || keysOf(expected).length > 0) return
+  }
+  throw new NotCompared({
+    kind: 'internal state',
+    what: `${article(tag)} ${tag}`,
+    at: path,
+    why: `MATCHER in Playwright finds any two equal, since ${article(tag)} ${tag} keeps its state where no key shows it.`,
+    todo: internalTodo(tag),
+  })
+}
+
+// The built-ins whose state is internal on every Node but which Node 24.12, the oldest Retest takes, does not mark: it
+// gives URLPattern and KeyObject no tag of their own, and a KeyObject keys whose values are internal handles that
+// compare equal. They are told by their class.
+function internalClassOf(value: object): string | undefined {
+  if (value instanceof URLPattern) return 'URLPattern'
+  if (value instanceof KeyObject) return 'KeyObject'
+  return undefined
+}
+
+function internalTodo(tag: string): string {
+  if (tag.startsWith('Intl.')) return "Compare its resolved options, such as expect(format.resolvedOptions().locale).toBe('en-US')."
+  if (tag.startsWith('Temporal.')) return "Compare its text, such as expect(date.toString()).toBe('2026-12-01')."
+  if (tag === 'URLPattern') return "Compare its parts, such as expect(pattern.pathname).toBe('/tasks/:id')."
+  if (tag === 'Request' || tag === 'Response') return 'Compare what it carries, such as its url, its status or its text.'
+  if (tag === 'KeyObject') return 'Compare what it exports, such as key.export().'
+  return 'Compare what its methods show.'
+}
+
+// A Proxy around a built-in that keeps its state in internal slots: Playwright throws on one around a Map or a Set, and
+// finds any two around a Date or a Blob equal, since the slots stay with the object it wraps. A Proxy around a plain
+// object, an array, an error or an instance of a class is compared through its traps, as Playwright compares it.
+function refuseProxy(value: object, path: string): void {
+  if (!types.isProxy(value) || Array.isArray(value) || value instanceof Error) return
+  const prototype: unknown = Object.getPrototypeOf(value)
+  if (prototype === Object.prototype || prototype === null) return
+  const tag = tagOf(value)
+  const maker: unknown = Reflect.get(value, 'constructor')
+  if (tag === 'Object' && !isNative(maker)) return
+  const name = tag !== 'Object' ? tag : typeof maker === 'function' ? maker.name : 'built-in'
+  throw new NotCompared({
+    kind: 'Proxy',
+    what: `a Proxy around ${article(name)} ${name}`,
+    at: path,
+    why: `MATCHER in Playwright throws on it or finds any two equal, since what ${article(name)} ${name} holds stays with the object the Proxy wraps.`,
+    todo: 'Compare the object it wraps, or what its methods show.',
+  })
 }
 
 type Broken = { readonly kind: RefusedKind; readonly what: string; readonly why: string; readonly todo: string }
@@ -221,10 +294,13 @@ function isIterable(value: object): value is Iterable<unknown> {
   return typeof Reflect.get(value, Symbol.iterator) === 'function'
 }
 
+// Playwright's own entries of an iterable: every own symbol but Symbol.iterator, enumerable or not, then the own
+// enumerable string keys, so two iterables written alike are equal whatever their iterator functions are.
 function ownEntries(value: object): unknown[] {
-  return Reflect.ownKeys(value)
-    .filter((key) => Object.prototype.propertyIsEnumerable.call(value, key))
+  const symbols = Object.getOwnPropertySymbols(value)
+    .filter((key) => key !== Symbol.iterator)
     .map((key) => [key, Reflect.get(value, key)])
+  return [...symbols, ...Object.entries(value)]
 }
 
 function equalMembers(actual: unknown, expected: unknown, mode: Mode, stacks: Stacks): boolean {

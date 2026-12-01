@@ -1,8 +1,10 @@
 // Ported from Playwright 1.65.1, `packages/isomorphic/locatorUtils.ts` (`getByTestIdSelector`,
-// `encodeTestIdAttributeName`) and `packages/isomorphic/stringUtils.ts` (`escapeForAttributeSelector`,
-// `escapeRegexForSelector`) (https://github.com/microsoft/playwright).
+// `encodeTestIdAttributeName`) and `packages/isomorphic/stringUtils.ts` (`escapeForAttributeSelector`, for text)
+// (https://github.com/microsoft/playwright).
 // Copyright (c) Microsoft Corporation.
 // Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). See NOTICE.
+
+import { selectorPattern } from './selector-patterns.ts'
 
 // The selector Playwright's own `getByTestId` builds, for an attribute the config names (C-004). Playwright reads its
 // attribute from one setting of the library (`selectors.setTestIdAttribute`), which every page of the process shares;
@@ -27,16 +29,9 @@ function encodedAttribute(attribute: string): string {
 }
 
 // `escapeForAttributeSelector(value, true)`: text in double quotes with `\` and `"` escaped, and `s` for an exact match.
+// A pattern is not Playwright's escaping, which leaves one with the `u` or `v` flag as it is (third review, finding 2):
+// it is written with no character Playwright's splitter reads, in every mode (selector-patterns.ts).
 function attributeValue(value: string | RegExp): string {
-  if (typeof value !== 'string') return regexForSelector(value)
+  if (typeof value !== 'string') return String(selectorPattern(value))
   return `"${value.replace(/\\/g, '\\\\').replace(/["]/g, '\\"')}"s`
-}
-
-// `escapeRegexForSelector`: a pattern as written, with each quote escaped and `>>` broken, so Playwright's split never
-// reads one inside it; one with the `u` or `v` flag as it is.
-function regexForSelector(pattern: RegExp): string {
-  if (pattern.unicode || pattern.unicodeSets) return String(pattern)
-  return String(pattern)
-    .replace(/(^|[^\\])(\\\\)*(["'`])/g, '$1$2\\$3')
-    .replace(/>>/g, '\\>\\>')
 }

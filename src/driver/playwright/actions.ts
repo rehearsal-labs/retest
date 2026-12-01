@@ -1,4 +1,4 @@
-import type { BrowserCommand, ResolvedFill } from '../../browser/contract.ts'
+import type { BrowserCommand, ResolvedFill } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
@@ -8,16 +8,17 @@ import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
-import type { GuardRecord, GuardTarget } from './guard.ts'
+import type { Between, GuardRecord, GuardTarget, HeardInput } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { ModifierName } from '../../protocol/keys.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
-import { pageFactsOf } from '../../browser/document-facts.ts'
-import { describeLocator, frameLocator } from '../../protocol/locator.ts'
+import { pageFactsOf } from './document-facts.ts'
+import { describeLocator, frameLocator, stringLiteral } from '../../protocol/locator.ts'
 import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
+import { shorten } from '../../protocol/text.ts'
 import { reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
@@ -26,14 +27,17 @@ import { Call, DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout, Refusal } from './errors.ts'
 import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { scriptedTypes, setByScript } from './actions-script.ts'
+import { untakenText } from './actions-text-held.ts'
 import { frameScope, readLook } from './finders.ts'
-import { pinnedAnywherePart } from './finders-engine.ts'
+import { lookEngineName, pinnedAnywherePart } from './finders-engine.ts'
 import { isPinGone, pinnedKey } from './finders-identity.ts'
 import { guardedInput } from './guard.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
 import { buildSteps, locate, locateIn } from './locators.ts'
 import { notSupported } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
+import { pageTitle } from './page-title.ts'
 
 // Lane B2, actions: every input a test sends to an element. This file holds the check at the hand-over that the
 // runner's element is still the one, the hand-over to Playwright, and the pointer actions and fill; keys and select are in actions-keys.ts, scroll in
@@ -121,7 +125,8 @@ function focusLost(action: string, focus: string | null): Failure {
  * Playwright's own fill checks no cover. Retest focuses it, and once the page's own listeners of that focus have run,
  * checks that it kept the focus and selects its whole text, so the text replaces it whatever the page did to the caret.
  * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A line break in a one-line field
- * goes in as the browser takes it. A date, time, range or colour field is set by script (actions-script.ts).
+ * goes in as the browser takes it. The field is then read back, and the fill is done when it holds the text, or took it
+ * and the page changed it (actions-text-held.ts). A date, time, range or colour field is set by script (actions-script.ts).
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill' }, fitFillSchema)
@@ -142,7 +147,10 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   const target: GuardTarget = { recipe: command.locator, locator: found.locator, action: 'fill' }
   const sent = await deliver(session, call, target, undefined, () => call.within(command.value === '' ? keyboard.press('Delete') : keyboard.insertText(command.value)))
   const failure = await sentFailure(session, call, sent, { action, located: found.locator })
-  return failure === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure }
+  if (failure !== undefined) return { ok: false, failure }
+  if (!sent.ok) throw new Error('Retest answered a fill whose input failed as sent')
+  const untaken = await untakenText(session, call, { recipe: command.locator, located: found.locator, value: command.value, shown: stringLiteral(shorten(command.value)), guard: sent.guard, heardInput: sent.heardInput })
+  return untaken === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure: untaken }
 }
 
 const fitCheckSchema = s.union([s.object({ status: s.literal('ok'), via: s.optional(s.literal('label')) }), s.object({ status: s.literal('unchanged') }), unfitSchema])
@@ -179,9 +187,13 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   // The state is read from the box the click went to while it is there, else through the test's own locator as it finds
   // the box then (`afterInput`): a page that draws the box again as it changes shows the tick in the box now in its place.
   // Retest never clicks again, whatever it reads.
-  const after = await awaitChecked(() => afterInput(session, command.locator, found.locator), wanted, call)
+  const after = await awaitChecked(() => afterInput(session, command.locator, found.locator, call), wanted, call)
   const verb = touch ? 'tap' : 'click'
   const done = touch ? 'tapped' : 'clicked'
+  if (after.kind === 'unanswered') {
+    const message = `Could not ${action}: Retest ${done} it once, and the page did not answer whether the control it ${done} is still there before the time ran out, so it cannot tell whether it is ${kind === 'check' ? 'checked' : 'unchecked'}. Retest does not ${verb} again.`
+    return { ok: false, failure: { class: 'outcome_unknown', message, details: { check: 'state', inputSent: true } } }
+  }
   if (after.kind === 'stayed') {
     const said = wanted ? 'unchecked' : 'checked'
     return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest ${done} it once, and it stayed ${said}. Retest does not ${verb} again.`, details: { check: 'state', inputSent: true } } }
@@ -190,18 +202,28 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   return { ok: true, kind, changed: true, ...(via === undefined ? {} : { via }), page: found.page }
 }
 
-/** What reading a control after its one click found: as asked, still not as asked, or no one control to read. */
-type CheckedAfter = { readonly kind: 'as-asked' } | { readonly kind: 'stayed' } | { readonly kind: 'unread'; readonly count: number | undefined }
+/**
+ * What reading a control after its one click found: as asked, still not as asked, no one control to read, or no answer
+ * from the page whether the control it clicked is still there.
+ */
+type CheckedAfter = { readonly kind: 'as-asked' } | { readonly kind: 'stayed' } | { readonly kind: 'unread'; readonly count: number | undefined } | { readonly kind: 'unanswered' }
 
 // Reads the control until it is as asked, or the time runs out, through `target`, asked again at each read (`afterInput`).
-// A read the page answers with no single control, as while it draws the box again, waits for the next. Once the time is
-// up, a control read as not asked stayed so; a locator that then finds none or several, or one Retest could not read,
-// leaves the state unknown, with the count.
-async function awaitChecked(target: () => Promise<Locator>, wanted: boolean, call: Call): Promise<CheckedAfter> {
+// A read the page answers with no single control, as while it draws the box again, waits for the next, and so does a
+// round where the page gave no answer whether the clicked control is still there. Once the time is up, a control read as
+// not asked stayed so; a locator that then finds none or several, or one Retest could not read, leaves the state unknown,
+// with the count; and a page that never answered leaves it unknown too, never done.
+async function awaitChecked(target: () => Promise<AfterInput>, wanted: boolean, call: Call): Promise<CheckedAfter> {
   let last: { readonly checked: boolean | null } | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
-    const locator = await target()
+    const at = await target()
+    if (!('locator' in at)) {
+      if (finalRead) return { kind: 'unanswered' }
+      await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+      continue
+    }
+    const { locator } = at
     const read = await readOrNothing(locator, { read: 'checked' }, checkedSchema, call)
     if (read?.checked === wanted) return { kind: 'as-asked' }
     if (finalRead) {
@@ -220,25 +242,59 @@ function stateUnread({ action, done, verb, recipe, count, wanted }: { readonly a
   return { class: 'outcome_unknown', message: `Could not ${action}: Retest ${done} it once, and then ${found}, so it cannot tell whether it is ${wanted}. Retest does not ${verb} again.`, details: { check: 'state', count: count ?? null, inputSent: true } }
 }
 
+/** Where a read after input goes at one read: an element's locator, or no answer yet whether the acted-on one is there. */
+export type AfterInput = { readonly locator: Locator } | { readonly unanswered: true }
+
 /**
- * The locator a read after input goes through, asked at each read. The pin holds the input to the element the runner
- * judged, not the read after it. While that element is still in the document, wherever the page moved it, the read goes
- * to it: it is the one the input changed, and an element now at its place says nothing of the input. Once the page has
- * removed it, as one that draws a list again on each change does, the read goes through the test's own locator as it
- * resolves then, which finds the element now in its place. `pinned` stands in only for a recipe that builds no locator,
- * which the input's own found. Outside a pinned command it is the test's own locator.
+ * Where a read after input goes, asked at each read. The pin holds the input to the element the runner judged, not the
+ * read after it. While that element is still in the document, wherever the page moved it, the read goes to it: it is the
+ * one the input changed, and an element now at its place says nothing of the input. Only once the page has answered that
+ * it is in no document, as one that draws a list again on each change does, the read goes through the test's own locator
+ * as it resolves then, which finds the element now in its place. A page that gives no answer within a short wait is
+ * busy, not rid of the element: the round reads nothing, and the caller asks again within the action's time (review 3,
+ * finding 1). `pinned` stands in only for a recipe that builds no locator, which the input's own found. Outside a pinned
+ * command it is the test's own locator.
  *
- * @example const now = await afterInput(session, command.locator, found.locator)
+ * @example const now = await afterInput(session, command.locator, found.locator, call)
  */
-export async function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator): Promise<Locator> {
+export async function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator, call: Call): Promise<AfterInput> {
   const key = pinnedKey(recipe)
   const framed = key === undefined ? undefined : frameScope<Locator>(session.page, recipe)
   if (key !== undefined && framed?.ok === true) {
-    const there = framed.scope.locator(pinnedAnywherePart(key))
-    if ((await countAfter(there)) === 1) return there
+    const there = ownPartIn(framed.scope, lookEngineName, pinnedAnywherePart(key))
+    const count = await countNow(there, call)
+    if (count === undefined) return { unanswered: true }
+    if (count > 0) return { locator: there }
   }
   const located = locateIn(session.page, recipe)
-  return located.ok ? located.locator : pinned
+  return { locator: located.ok ? located.locator : pinned }
+}
+
+/**
+ * `afterInput`, asked again after a pause while the page gives no answer, within the call's time: a busy page is waited
+ * for, never taken as rid of the element (review 3, finding 1). Unanswered only once the time is up with no answer.
+ *
+ * @example const at = await afterInputAnswered(session, command.locator, found.locator, call)
+ */
+export async function afterInputAnswered(session: PageSession, recipe: LocatorRecipe, pinned: Locator, call: Call): Promise<AfterInput> {
+  for (let attempt = 0; ; attempt += 1) {
+    const finalRead = call.deadline.reached
+    const at = await afterInput(session, recipe, pinned, call)
+    if ('locator' in at || finalRead) return at
+    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
+// How many elements a locator matches, within a short wait of the call's time as `readOrNothing` waits, or, at the read
+// made once that time is up, within a short time of its own as `countAfter` reads; undefined when the page gave no
+// answer in it.
+async function countNow(locator: Locator, call: Call): Promise<number | undefined> {
+  const timeoutMs = call.deadline.reached ? explainingMs : Math.min(call.deadline.commandTimeoutMs, longestPauseMs)
+  try {
+    return await new Call({ timeoutMs, signal: call.signal }).within(locator.count())
+  } catch {
+    return undefined
+  }
 }
 
 // How many elements a locator matches, read once the call's time is up, with a short time of its own; undefined when
@@ -377,6 +433,7 @@ async function awaitShownInFrames(session: PageSession, recipe: LocatorRecipe, a
   if ((recipe.frame ?? []).length === 0) return undefined
   const located = locate(session.page, recipe)
   if (!located.ok) return located.failure
+  let seenHidden = false
   for (let attempt = 0; ; attempt += 1) {
     const finalLook = call.deadline.reached
     let read: Awaited<ReturnType<typeof readLook>>
@@ -386,8 +443,12 @@ async function awaitShownInFrames(session: PageSession, recipe: LocatorRecipe, a
       if (error instanceof DeadlineReached) return notReady(action, 'visible', null, call.deadline.budgetMs)
       throw error
     }
+    // A look the time cut short, after looks that saw the element hidden, keeps what they saw, as the runner's own look
+    // before an action does: the look at the end of the time has a millisecond, which a busy machine does not answer in.
+    if (!read.ok && read.failure.class === 'timeout' && seenHidden) return notReady(action, 'visible', null, call.deadline.budgetMs)
     if (!read.ok) return read.failure
     if (read.look.observation.visible !== false) return undefined
+    seenHidden = true
     if (finalLook) return notReady(action, 'visible', null, call.deadline.budgetMs)
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
@@ -411,8 +472,10 @@ type PointerInput = {
 export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described, pointer }: PointerInput): Promise<Failure | undefined> {
   const own = `${action} ${describeLocator(recipe)}`
   const named = described ?? own
-  const zoomed = action === 'tap' && session.engine === 'webkit' ? await zoomedTap(session, call, named) : undefined
-  if (zoomed !== undefined) return zoomed
+  if (action === 'tap' && session.engine === 'webkit') {
+    const view = await readPageView(session, call).catch(() => undefined)
+    if (view !== undefined && Math.abs(view.scale - 1) >= 0.01) return zoomedTap(session, call, { locator, recipe, named, pointer })
+  }
   const renamed: readonly (readonly [string, string])[] = named === own ? [] : [[own, named]]
   const sending: PointerCall = pointer ?? { action, options: {} }
   const held = heldKeys(sending.options)
@@ -429,17 +492,78 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
   return mayStillHold(await coverOverFrame(session, recipe, named, failure), sending.options.modifiers ?? [])
 }
 
+// How long the read that names why a pointer action's time ran out may take, past the action's own time.
+const reasonReadMs = 1000
+
+type PointerCommand = Extract<BrowserCommand, { kind: 'click' | 'tap' | 'hover' | 'check' | 'uncheck' }>
+
+function isPointerCommand(command: BrowserCommand): command is PointerCommand {
+  return command.kind === 'click' || command.kind === 'tap' || command.kind === 'hover' || command.kind === 'check' || command.kind === 'uncheck'
+}
+
+/**
+ * A pointer action that ran out of time having sent nothing says why when it can. Its time can run out in Retest's own
+ * reads before the hand-over, or in Playwright's wait before its log named the check the element failed, as on a busy
+ * machine (conformance A12 on macOS: a covered checkbox answered as a bare timeout). The element is then read once, on a
+ * short time of its own, as Retest's own checks read it, and the check it fails is named. One that passes every check,
+ * or a box or radio that is hidden, which Retest ticks through its label, leaves the timeout as it was.
+ *
+ * @example await reasonForTimeout(session, { kind: 'check', locator }, timedOut(…), "check getByTestId('covered')", 500) // not_actionable, hit-target
+ */
+export async function reasonForTimeout(session: PageSession, command: BrowserCommand, failure: Failure, described: string, budgetMs: number): Promise<Failure> {
+  if (failure.class !== 'timeout' || failure.details?.['inputSent'] !== false || session.lost() !== undefined || !isPointerCommand(command)) return failure
+  const located = locate(session.page, command.locator)
+  if (!located.ok) return failure
+  // An element in a frame the page hides is shown to its own document, so the look, which knows the frames on its way,
+  // reads that first, as the wait for a frame's element does (driver-playwright-finders-frames-firefox on Linux arm64).
+  if ((command.locator.frame ?? []).length > 0 && (await hiddenByItsFrames(session, located, command.locator))) return notReady(described, 'visible', null, budgetMs)
+  const at = command.position
+  const ask: ReadinessAsk = { enabled: command.kind !== 'hover', editable: false, hit: true, focus: false, ...(at === undefined ? {} : { at }) }
+  const read = await readOrNothing(located.locator, { read: 'ready', ask }, readinessSchema, new Call({ timeoutMs: reasonReadMs }))
+  if (read === undefined || read.ok) return failure
+  if ((command.kind === 'check' || command.kind === 'uncheck') && read.check === 'visible') return failure
+  return notReady(described, read.check, read.covering, budgetMs, at === undefined ? {} : { at })
+}
+
+// Whether a look, on a short time of its own, reads the element hidden: in a frame, by a frame on its way as well.
+async function hiddenByItsFrames(session: PageSession, located: Extract<Located, { ok: true }>, recipe: LocatorRecipe): Promise<boolean> {
+  try {
+    const read = await readLook(session, located, recipe, new Call({ timeoutMs: reasonReadMs }))
+    return read.ok && read.look.observation.count === 1 && read.look.observation.visible === false
+  } catch {
+    return false
+  }
+}
+
 // Playwright's WebKit touches the screen at the element's place on the page as if it were not zoomed, so on a page zoomed
-// out to fit a phone's screen, as one with no viewport tag is, the touch lands elsewhere and its wait runs out (measured
-// on 1.65.1). Such a tap is refused before any input; a page at its own size takes it.
-async function zoomedTap(session: PageSession, call: Call, action: string): Promise<Failure | undefined> {
-  const view = await readPageView(session, call).catch(() => undefined)
-  if (view === undefined || Math.abs(view.scale - 1) < 0.01) return undefined
-  return notSupported(playwrightCapabilities(session.engine), {
-    capability: 'tap',
-    cannot: `${action} on a page zoomed to ${Math.round(view.scale * 100)}%, where Playwright's WebKit touches the screen at the element's place on the page unzoomed`,
-    instead: 'Give the page a viewport tag with width=device-width, give this WebKit target a screen with isMobile false, or run it on Chromium.',
-  })
+// out to fit a phone's screen, as one with no viewport tag is, its touch lands elsewhere and its wait runs out (measured
+// on 1.65.1). There the tap is Retest's own: the checks Playwright's tap makes (shown, enabled, at the top of its point,
+// in view), then one touch at that point on the screen, from the visual viewport's corner and with the zoom applied,
+// through the guard on input, which stops a touch that lands on anything else (R7). Keys held for it are not supported
+// there, since a touch on the screen holds none.
+async function zoomedTap(session: PageSession, call: Call, { locator, recipe, named, pointer }: { readonly locator: Locator; readonly recipe: LocatorRecipe; readonly named: string; readonly pointer: PointerCall | undefined }): Promise<Failure | undefined> {
+  const options = pointer?.options ?? {}
+  if ((recipe.frame ?? []).length > 0) {
+    return notSupported(playwrightCapabilities(session.engine), {
+      capability: 'tap',
+      cannot: `${named} in a frame of a page zoomed to fit a phone's screen, where Playwright's WebKit touches the element's place unzoomed`,
+      instead: 'Give the page a viewport tag with width=device-width, give this WebKit target a screen with isMobile false, or run it on Chromium.',
+    })
+  }
+  if ((options.modifiers ?? []).length > 0) {
+    return notSupported(playwrightCapabilities(session.engine), {
+      capability: 'tap',
+      cannot: `${named} with keys held on a page zoomed to fit a phone's screen, which Retest touches on the screen itself`,
+      instead: 'Give the page a viewport tag with width=device-width, or tap with no keys held.',
+    })
+  }
+  const at = options.position
+  const ready = await awaitReady(session, locator, named, { enabled: true, editable: false, hit: true, focus: false, ...(at === undefined ? {} : { at }) }, call, { recipe, ...(at === undefined ? {} : { at }) })
+  if (!ready.ok) return ready.failure
+  if (ready.point === null) throw new Error('A readiness read that checked the point answered none')
+  const screen = { x: (ready.point.x - ready.view.left) * ready.scale, y: (ready.point.y - ready.view.top) * ready.scale }
+  const sent = await deliver(session, call, { recipe, locator, action: 'tap' }, undefined, () => call.within(session.page.touchscreen.tap(screen.x, screen.y)))
+  return sentFailure(session, call, sent, { action: named, located: locator, ...(at === undefined ? {} : { at }) })
 }
 
 // A cover the page puts over a frame is no element of the frame's own document, where Playwright's wait and the read
@@ -465,7 +589,7 @@ function mayStillHold(failure: Failure, modifiers: readonly ModifierName[]): Fai
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
-export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guard?: GuardRecord } | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
+export type Delivered<T> = ({ readonly ok: true; readonly value: T; readonly guard?: GuardRecord } & HeardInput) | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
 
 /**
  * Hands one input to Playwright through the guard on input (`guardedInput`, lane B6): within the time left, with a
@@ -474,13 +598,13 @@ export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guar
  * input handed over counts as unknown. What the guard did is noted on the call, which hands it out with the command's
  * result (`guardRecordOf`).
  */
-export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Delivered<T>> {
+export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits, between: Between) => Promise<T>): Promise<Delivered<T>> {
   const loss = watchLoss(session)
   try {
-    const sent = await guardedInput(session, call, target, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
+    const sent = await guardedInput(session, call, target, (between) => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending((given) => send(given, between), limits)), action))
     if (!sent.ok) return { ok: false, failure: sent.failure }
     call.noteGuard(sent.guard)
-    return { ok: true, value: sent.value, guard: sent.guard }
+    return { ok: true, value: sent.value, guard: sent.guard, ...(sent.heardInput === undefined ? {} : { heardInput: sent.heardInput }) }
   } catch (error) {
     return { ok: false, error }
   } finally {
@@ -556,8 +680,7 @@ export async function sentFailure<T>(session: PageSession, call: Call, sent: Del
 
 /**
  * The failure for what a Playwright action threw. A page lost meanwhile ends the command as lost. A check Playwright's
- * wait gave up on before any input fails as Retest's own drivers fail it, naming the check, and the element at its
- * centre when another covers it.
+ * wait gave up on before any input fails naming the check, and the element at its centre when another covers it.
  */
 export async function thrownFailure(session: PageSession, call: Call, error: unknown, action: string, located: Locator | undefined, where: Where = {}): Promise<Failure> {
   const lost = session.lost()
@@ -574,19 +697,22 @@ export async function thrownFailure(session: PageSession, call: Call, error: unk
 }
 
 const readinessSchema = s.union([
-  s.object({ ok: s.literal(true), point: s.nullable(s.object({ x: s.number(), y: s.number() })), scale: s.number() }),
+  s.object({ ok: s.literal(true), point: s.nullable(s.object({ x: s.number(), y: s.number() })), scale: s.number(), view: s.object({ left: s.number(), top: s.number() }) }),
   s.object({ ok: s.literal(false), check: s.enum(['attached', 'visible', 'enabled', 'editable', 'stable', 'in-view', 'hit-target', 'focused']), covering: s.nullable(s.string()) }),
 ])
 
 /** How an element stands for input, as a readiness read answers. */
-type ReadinessAnswer = { readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly check: Check; readonly covering: string | null }
+type ReadinessAnswer = { readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number; readonly view: ViewOffset } | { readonly ok: false; readonly check: Check; readonly covering: string | null }
+
+/** Where the visual viewport is in the layout viewport, in CSS pixels: what a page zoomed in shows from its top left. */
+type ViewOffset = { readonly left: number; readonly top: number }
 
 /**
  * Reads until the element passes every check `ask` names, or the time runs out, and fails then with the check it last
  * failed. These are Retest's own checks, for what Playwright's wait does not check before this action. `where` says
- * which end of a drag the element is, and whether the input is a key (R7).
+ * which end of a drag the element is, and whether the input is a key or the focus (R7).
  */
-export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, where: Where = {}): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
+export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, where: Where = {}): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number; readonly view: ViewOffset } | { readonly ok: false; readonly failure: Failure }> {
   let last: ReadinessAnswer | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
@@ -736,7 +862,7 @@ export type PageView = { readonly centre: { readonly x: number; readonly y: numb
  */
 export async function pageFactsNow(session: PageSession, call: Call): Promise<PageFacts> {
   const href = session.page.url()
-  const title = session.navigation.opening() === undefined ? await call.within(session.page.title()) : ''
+  const title = session.navigation.opening() === undefined ? await call.within(pageTitle(session.page)) : ''
   return pageFactsOf({ href, title })
 }
 

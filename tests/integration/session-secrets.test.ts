@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -14,7 +14,6 @@ import { errorCode } from '../../src/shared/error-code.ts'
 import { listAnswerSchema } from '../../src/session/wire.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { configSource, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // R1 on a session opened with `retest session open`, where every line runs in a process of its own: what one line
@@ -33,7 +32,7 @@ type Values = { token: string; code: string; link: string }
 
 const commandWithinMs = 120_000
 
-const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 
 const engineLabels: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
@@ -189,10 +188,8 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
 
   const look = await command('retest session look', ['session', 'look'], 0)
   holdsNone('the look', look)
-  if (drivenByPlaywright()) {
-    assert.match(look, /textbox "Token": \{\{token\}\}\n/, 'the look shows the field holds the secret, by its name')
-    assert.match(look, /textbox "Code": \{\{code[^}]*\}\}\n/, 'and the code, by its placeholder')
-  }
+  assert.match(look, /textbox "Token": \{\{token\}\}\n/, 'the look shows the field holds the secret, by its name')
+  assert.match(look, /textbox "Code": \{\{code[^}]*\}\}\n/, 'and the code, by its placeholder')
   assert.deepEqual(filesHolding(folder, values.token, locked), [], 'while the session is open, no file of the project holds the function secret')
   assert.deepEqual(filesHolding(folder, values.code, locked), [], 'nor the code')
 

@@ -1,18 +1,14 @@
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { serveBrowsersSite } from './browsers-site.ts'
-import { eventsOf, filesHolding, resultOf, runProject, runRetest, statesLeftIn, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
+import { eventsOf, filesHolding, runProject, runRetest, statesLeftIn, testNamed, writeProject } from './cli-harness.ts'
 
 // Lane D5 through a real `retest run`: a config's context settings and HTTP credentials from a secret, Playwright's
-// devices by name, `page.setViewportSize`, IndexedDB kept by a setup, and `--browser` by an engine's name, on the
-// Playwright driver; and Retest's own drivers refusing each by name, as they did every capability they lacked.
+// devices by name, `page.setViewportSize`, IndexedDB kept by a setup, and `--browser` by an engine's name.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 const account = { username: 'ada', password: 'Basic-Pass 7Qx2-Lm9w' }
-const ownDrivers = { RETEST_DRIVER: '' }
 
 function config(body: string): string {
   return `import { chrome, chromium, defineConfig, env, firefox, webkit } from '@rehearsal-labs/retest'\n\nexport default defineConfig(${body})\n`
@@ -23,7 +19,7 @@ function target(engine: WebEngine, settings: string): string {
 }
 
 for (const engine of engines) {
-  test(`${engine}: a password from a secret signs in on the app's own origin, and no file of the run holds it (C-082, R1)`, { skip }, async (t) => {
+  test(`${engine}: a password from a secret signs in on the app's own origin, and no file of the run holds it (C-082, R1)`, async (t) => {
     const site = await serveBrowsersSite(t, account)
     const root = await writeProject(t, {
       'retest.config.ts': config(`{
@@ -48,7 +44,7 @@ test('signs in with HTTP credentials', async ({ page }) => {
   })
 }
 
-test('credentials whose secret may not go to their origin fail the page by name, and the password is never read', { skip }, async (t) => {
+test('credentials whose secret may not go to their origin fail the page by name, and the password is never read', async (t) => {
   const site = await serveBrowsersSite(t, account)
   const root = await writeProject(t, {
     'retest.config.ts': config(`{
@@ -65,7 +61,7 @@ test('credentials whose secret may not go to their origin fail the page by name,
   assert.equal(site.requests('/private'), 0)
 })
 
-test("a device of Playwright's by name sets the page's screen (C-076)", { skip }, async (t) => {
+test("a device of Playwright's by name sets the page's screen (C-076)", async (t) => {
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': config(`{ apps: { phone: chrome({ baseUrl: ${JSON.stringify(site.url)}, emulate: 'Pixel 7' }) } }`),
@@ -86,7 +82,7 @@ test('reads the screen of a Pixel 7', async ({ page }) => {
   assert.deepEqual(started?.target?.emulation?.viewport, { width: 412, height: 839 })
 })
 
-test('page.setViewportSize changes the open page and is recorded as a step (C-163)', { skip }, async (t) => {
+test('page.setViewportSize changes the open page and is recorded as a step (C-163)', async (t) => {
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': config(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) } }`),
@@ -113,7 +109,7 @@ test('asks for a pixel ratio on an open page', async ({ page }) => {
   assert.equal(ratio.failure?.message, 'setViewportSize() changes the width and height alone, and deviceScaleFactor sets a pixel ratio, which a page takes as it opens. Set emulate on the target instead.')
 })
 
-test('a setup keeps IndexedDB in its state, the test that needs it starts with it, and no state is left (C-084)', { skip }, async (t) => {
+test('a setup keeps IndexedDB in its state, the test that needs it starts with it, and no state is left (C-084)', async (t) => {
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': config(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) }, states: ['stored'] }`),
@@ -144,7 +140,7 @@ test('starts without it', async ({ page }) => {
 })
 
 for (const engine of engines) {
-  test(`--browser ${engine} runs the files in ${engine} with no config (C-128)`, { skip }, async (t) => {
+  test(`--browser ${engine} runs the files in ${engine} with no config (C-128)`, async (t) => {
     const site = await serveBrowsersSite(t)
     const root = await writeProject(t, {
       'tests/home.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('opens the home page', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('home')).toHaveText('Home')\n})\n`,
@@ -158,29 +154,3 @@ for (const engine of engines) {
   })
 }
 
-test("Retest's own drivers refuse a context setting and a new viewport by name, and send nothing", async (t) => {
-  const site = await serveBrowsersSite(t)
-  const root = await writeProject(t, {
-    'retest.config.ts': config(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }), german: chrome({ baseUrl: ${JSON.stringify(site.url)}, locale: 'de-DE' }) } }`),
-    'tests/own.retest.ts': `import { test } from '@rehearsal-labs/retest'
-
-test('opens a page in German', { apps: ['german'] }, async ({ german }) => {
-  await german.goto('/probe')
-})
-
-test('narrows the page', { apps: ['web'] }, async ({ web }) => {
-  await web.goto('/probe')
-  await web.setViewportSize({ width: 390, height: 700 })
-})
-`,
-  })
-  const run = await runProject(t, root, { env: ownDrivers })
-  assert.equal(resultOf(run).files.length, 1)
-  const german = testNamed(run, 'opens a page in German')
-  assert.equal(german.failure?.class, 'unsupported')
-  assert.match(german.failure?.message ?? '', /^Not supported: emulation\nRetest's own Chromium driver cannot take locale for the target chrome of the app german, which only the Playwright driver takes\.\nRun with RETEST_DRIVER=playwright, or leave out locale\./)
-  assert.equal(site.requests('/probe') >= 1, true, 'the other test opened its page')
-  const narrowed = testNamed(run, 'narrows the page')
-  assert.equal(narrowed.failure?.class, 'unsupported')
-  assert.equal(narrowed.failure?.message, "Not supported: emulation\nRetest's own Chromium driver cannot run page.setViewportSize({ width: 390, height: 700 }), since it keeps the size a page opened with.\nRun on the Playwright driver with RETEST_DRIVER=playwright, or give the target a viewport.")
-})

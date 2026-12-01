@@ -6,8 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { resolveExecutable, systemHost } from '../../src/browser/executables.ts'
-import { openApp } from './browser-harness.ts'
+import { browserPath, openApp } from './browser-harness.ts'
 import { browserVersion, budgets, configSource, eventsOf, hostScript, runHost, runProject, secondBrowserPath, testNamed, writeProject } from './cli-harness.ts'
 
 // Release 1, the identity of an executed test on real Chrome: the bundle the test file's process loaded and the
@@ -20,12 +19,6 @@ const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.m
 // a URL whose scheme is its drive.
 const fakeJudgeUrl = new URL('../support/fake-evaluator.ts', import.meta.url).href
 
-// The Google Chrome a chrome() target runs on this machine, wherever its installer put it.
-function installedChrome(): string {
-  const found = resolveExecutable({ product: 'chrome' }, systemHost())
-  assert.ok(found.ok, found.ok ? '' : found.failure.message)
-  return found.path
-}
 const file = 'tests/saves.retest.ts'
 const name = 'saves a task'
 
@@ -72,7 +65,7 @@ test('the bundle and configuration fingerprints change with a helper, a budget o
   const first = executionOf(await cliRun(t, root))
   assert.deepEqual(first.bundle?.modules.map((module) => module.path), ['tests/helpers/titles.ts', file], 'the test file and the helper it imports, nothing else')
   assert.equal(first.sessions[0]?.product, 'Chrome')
-  assert.equal(first.sessions[0]?.version, browserVersion(installedChrome()), 'the browser as it reported itself')
+  assert.equal(first.sessions[0]?.version, browserVersion(browserPath()), 'the browser as it reported itself')
   assert.equal(first.runtime.node, process.version)
   assert.deepEqual(first.unavailable, ['app-build:web'], 'the command line names no app build, and the record says so')
 
@@ -94,9 +87,9 @@ test('the bundle and configuration fingerprints change with a helper, a budget o
   const option = executionOf(await cliRun(t, root))
   assert.equal(option.configuration.sha256, helper.configuration.sha256, 'a judge this test never uses is not part of its configuration')
 
-  // headlessShell: false runs the browser RETEST_CHROMIUM names, where a headless chromium() target runs the shell.
-  writeFileSync(join(root, 'retest.config.ts'), config(app.url, 'chromium', `{ tag: 'second' }`, ', headlessShell: false'))
-  const target = executionOf(await cliRun(t, root, budgets(), { RETEST_CHROMIUM: secondBrowserPath() }))
+  // A chromium() target that names the second browser runs it.
+  writeFileSync(join(root, 'retest.config.ts'), config(app.url, 'chromium', `{ tag: 'second' }`, `, executablePath: ${JSON.stringify(secondBrowserPath())}`))
+  const target = executionOf(await cliRun(t, root, budgets()))
   assert.notEqual(target.configuration.sha256, option.configuration.sha256, 'a changed target changes the configuration')
   assert.equal(target.sessions[0]?.version, browserVersion(secondBrowserPath()))
 })

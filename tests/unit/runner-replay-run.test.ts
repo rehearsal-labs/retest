@@ -9,18 +9,17 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
-import { BrowserError } from '../../src/browser/browser-error.ts'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { rebuildResult } from '../../src/store/rebuild-result.ts'
-import { fakeLauncher } from '../support/fake-browser.ts'
+import { fakeBrowserCapabilities, fakeLauncher } from '../support/fake-browser.ts'
 import createFakeEvaluator from '../support/fake-evaluator.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents, readResult } from '../support/run-harness.ts'
 
 // The replay lifecycle through a whole run, on the fake browser: the host's preparation and cleanup around each
@@ -69,7 +68,7 @@ async function run(root: string, files: string[], options: Partial<RunOptions> &
   const folder = newRunFolder()
   const { launcher, ...rest } = options
   const { launch, browsers } = launcher ?? fakeLauncher()
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files,
       rootDir: root,
@@ -84,7 +83,6 @@ async function run(root: string, files: string[], options: Partial<RunOptions> &
     },
     [],
     launch,
-    fakeExecutable,
   )
   return { result, events: readEvents(folder).events, browsers, written: readResult(folder) }
 }
@@ -221,8 +219,8 @@ describe('the execution record in a run', () => {
     assert.ok(enforced.length > 0)
     for (const session of enforced) assert.equal('notEnforced' in session, false, session.app)
     const lacking = declareDriver(
-      { driver: 'retest', drives: 'chromium', who: 'A driver with no popup blocker or key guard' },
-      [...retestChromiumCapabilities.capabilities].filter((capability) => capability !== 'popupBlocker' && capability !== 'keyGuard'),
+      { driver: 'playwright', drives: 'chromium', who: 'A driver with no popup blocker or key guard' },
+      fakeBrowserCapabilities.filter((capability) => capability !== 'popupBlocker' && capability !== 'keyGuard'),
     )
     const withParts = sessionsOf(await run(root, ['tests/shared.retest.ts'], { launcher: fakeLauncher({ capabilities: lacking }) }))
     assert.ok(withParts.length > 0)
@@ -303,7 +301,7 @@ describe('the execution record and credentials', () => {
     }
     const tests = `import { expect, test } from '@rehearsal-labs/retest'\ntest('runs', { locks: [${JSON.stringify(lock)}] }, () => expect(1).toBe(1))\n`
     const root = tempProject({ 'tests/a.retest.ts': tests })
-    const result = await runFiles(
+    const result = await runFilesWith(
       {
         files: ['tests/a.retest.ts'],
         rootDir: root,
@@ -321,7 +319,6 @@ describe('the execution record and credentials', () => {
       },
       [],
       launch,
-      fakeExecutable,
     )
     return { result, folder }
   }
@@ -418,9 +415,9 @@ describe('sessions and the contexts that hold them', () => {
       lastRunFile: false,
       sessions: sessions(owner),
     })
-    const stopped = runFiles(options('tests/a.retest.ts', 'owner-a', stop.signal), [watcher], first.launch, fakeExecutable)
+    const stopped = runFilesWith(options('tests/a.retest.ts', 'owner-a', stop.signal), [watcher], first.launch)
     await reserved.promise
-    const next = runFiles(options('tests/b.retest.ts', 'owner-b', new AbortController().signal), [], second.launch, fakeExecutable)
+    const next = runFilesWith(options('tests/b.retest.ts', 'owner-b', new AbortController().signal), [], second.launch)
     await sleep(300)
     stop.abort('SIGINT')
     const [a, b] = await Promise.all([stopped, next])

@@ -165,6 +165,43 @@ process.exit(0)
     assert.equal(existsSync(exited.stdout), false, 'the folder went as the program exited')
   })
 
+  // On Windows the close can find a file of the profile still held, as by a scanner reading it, and its removal refused;
+  // the folder then goes as the program exits, and is not left in the temporary folder until a later launch. Here a
+  // folder nobody may empty until another process unlocks it, 300 ms after the close, stands in for the held file.
+  test('a folder the close could not remove goes as the program exits', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'a folder locked by its mode, which Windows and root ignore' : false }, (t) => {
+    const parent = mkdtempSync(join(tmpdir(), 'b10-folders-'))
+    let held: string | undefined
+    t.after(() => {
+      if (held !== undefined && existsSync(held)) chmodSync(held, 0o700)
+      rmSync(parent, { recursive: true, force: true })
+    })
+    const folders = pathToFileURL(join(import.meta.dirname, '../../src/driver/playwright/runtime-folders.ts')).href
+    const program = join(parent, 'closes.mjs')
+    writeFileSync(program, `import { spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { makeLaunchFolder, removeAtExit, removeLaunchFolder } from ${JSON.stringify(folders)}
+const folder = await makeLaunchFolder()
+removeAtExit(folder)
+const held = join(folder.path, 'playwright_chromiumdev_profile-Kl90Mn')
+mkdirSync(held)
+writeFileSync(join(held, 'Cookies'), 'session')
+chmodSync(held, 0o500)
+const problems = await removeLaunchFolder(folder)
+spawn(process.execPath, ['-e', 'setTimeout(() => require("node:fs").chmodSync(' + JSON.stringify(held) + ', 0o700), 300)'], { detached: true, stdio: 'ignore' }).unref()
+process.stdout.write(JSON.stringify({ path: folder.path, problems: problems.length, kept: existsSync(folder.path) }))
+process.exit(0)
+`)
+    const exited = spawnSync(process.execPath, [program], { env: { ...process.env, TMPDIR: parent }, encoding: 'utf8' })
+    assert.equal(exited.status, 0, exited.stderr)
+    const closed: unknown = JSON.parse(exited.stdout)
+    assert.ok(typeof closed === 'object' && closed !== null)
+    const path = String(Reflect.get(closed, 'path'))
+    held = join(path, 'playwright_chromiumdev_profile-Kl90Mn')
+    assert.deepEqual([Reflect.get(closed, 'problems'), Reflect.get(closed, 'kept')], [1, true], 'the close said what it could not remove, and the folder stayed')
+    assert.equal(existsSync(path), false, 'the folder went as the program exited')
+  })
+
   test('stays at the close while it holds something not Playwright\'s', async (t) => {
     const folder = await makeLaunchFolder()
     t.after(() => rmSync(folder.path, { recursive: true, force: true }))

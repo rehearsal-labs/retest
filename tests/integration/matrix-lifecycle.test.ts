@@ -22,7 +22,6 @@ import {
   testNamed,
   waitFor,
 } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { killBrowserFromOutside } from './outside-kill.ts'
 
 // From the timed-out test's start to the run's end: opening its page, its budget, the second its stopped process has
@@ -86,7 +85,7 @@ test('timeout: a test out of time while its page opens a document the app holds 
   const gaps = eventsOf(run.events, 'evidence.failed').filter((event) => event.attemptId === timedOut.attemptId)
   const pictured = [...captured, ...gaps]
   assert.equal(pictured.length, 1, 'the screenshot was taken or its absence said, once')
-  if (drivenByPlaywright()) assert.deepEqual(gaps.map((gap) => gap.message), [], 'the Playwright driver keeps the picture')
+  assert.deepEqual(gaps.map((gap) => gap.message), [], 'the Playwright driver keeps the picture')
   if (captured.length === 1) assert.equal(timedOut.evidence.length, 1, 'the picture the page gave is kept')
   else assert.deepEqual([gaps[0]?.message, timedOut.evidence], [`The page was still opening another document when the test ran out of time, and gave no picture within ${abortGraceMs} ms.`, []])
   t.diagnostic(captured.length === 1 ? 'The page gave its picture.' : 'The page gave no picture within the second.')

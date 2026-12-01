@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'
@@ -8,9 +8,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { registrationFunction, verdictFunction } from '../../src/browser/page-scripts.ts'
-import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import {
@@ -23,7 +20,6 @@ import {
   fill,
   goto,
   launchEngine,
-  launchGated,
   observe,
   observeUntil,
   openApp,
@@ -33,7 +29,7 @@ import {
   type Target,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { drivenByPlaywright, engineUnderTest, launchWithGate, protocolOnly } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 const value = 'hunter2-never-shown'
 const secret = 'password'
@@ -226,58 +222,13 @@ test('a fill bound to its origin still lets the page move within the document, a
     })
     await checks.test('the text reached one request', (each) => {
       // Playwright's WebKit cancels the page's request as it leaves in some runs and not in others, by the engine's
-      // own timing (docs/compatibility/webkit.md item 17), so there the case observes that no second request came.
+      // own timing (docs/compatibility/webkit.md item 6), so there the case observes that no second request came.
       const posts = site.posts('/typed')
-      const racing = drivenByPlaywright() && engineUnderTest().name === 'webkit' && posts <= 1
+      const racing = engineUnderTest().name === 'webkit' && posts <= 1
       const observed: number | string = racing ? 'no request or one' : posts
       engineCase.assertOutcome(each, observed, 1)
     })
   })
-})
-
-test('a fill waits for its verdict request to enter the document before input can replace it', async (t) => {
-  if (!protocolOnly(t, 'chromium', 'the gate holds a DevTools verdict request')) return
-  const site = await servePages(t, {
-    '/': `<!doctype html><input data-testid="field">${reportsTyping}<script>
-      const field = document.querySelector('[data-testid="field"]')
-      field.addEventListener('focus', () => history.pushState(null, '', '/focused'))
-      field.addEventListener('input', () => { location.href = '/done' })
-    </script>`,
-    '/done': '<!doctype html><p data-testid="done">Done</p>',
-  })
-  const releaseVerdict = Promise.withResolvers<void>()
-  let verdictHeld = false
-  let verdictReleased = false
-  let registrationAsked = false
-  let textDispatched = false
-  const browser = await launchGated(t, {
-    hold(method, params) {
-      const source = isRecord(params) ? params['functionDeclaration'] : undefined
-      if (method === 'Runtime.callFunctionOn' && source === verdictFunction) {
-        verdictHeld = true
-        // Force the first registration request to overtake the held verdict request.
-        return releaseVerdict.promise.then(() => { verdictReleased = true })
-      }
-      if (method === 'Runtime.callFunctionOn' && source === registrationFunction) {
-        registrationAsked = true
-        releaseVerdict.resolve()
-      }
-      if (method === 'Input.insertText') {
-        assert.ok(registrationAsked && verdictReleased, 'text cannot overtake the pending verdict request')
-        textDispatched = true
-      }
-      return undefined
-    },
-  })
-  const page = await openPage(t, browser, site.url)
-  assertOk(await goto(page, '/'))
-  // The first look in a browser just launched waits for its page's first frames, which took 0.8 s of a 2 s fill on
-  // GitHub's macOS runner, against 20 ms on a Mac. The order is the proof, not the speed, so the fill has the budget a
-  // run gives every action, as the first fill in the file's own browser has.
-  assert.deepEqual(await fillBound(page, [site.url], defaultTimeouts.action), { ok: true, kind: 'fill', page: { url: `${site.url}/focused` } })
-  await observeUntil(page, 'done', (seen) => seen.text === 'Done')
-  assert.equal(site.posts('/typed'), 1)
-  assert.ok(verdictHeld && textDispatched, 'the proof delayed a real verdict request and then sent text')
 })
 
 // A page whose load handler sends the browser to another origin, so the navigation is already under way when
@@ -321,49 +272,3 @@ test('a fill waiting for a document that never arrives fails when its time runs 
   assert.deepEqual([site.posts('/typed'), elsewhere.posts('/typed')], [0, 0])
 })
 
-// Chrome holds Input.insertText while a navigation of the frame is pending and delivers it to the document that
-// arrives. A navigation that begins after the page's ready answer, here one the browser starts, would take the
-// text into that document; its own guard is what stops it, since nothing was armed there. The text is let go at
-// that document's load, so its field must have the focus by then: autofocus waits for a rendering update, which
-// comes after load, so the page focuses its field while it is parsed instead.
-const focusedWhileParsed = `<!doctype html><input data-testid="field">${reportsTyping}<script>
-  document.querySelector('[data-testid="field"]').focus()
-</script>`
-
-test('a document that arrives while the text is on its way never receives it, and the fill names that document', async (t) => {
-  const sending = Promise.withResolvers<void>()
-  const loaded = Promise.withResolvers<void>()
-  const elsewhere = await servePages(t, { '/': focusedWhileParsed })
-  const site = await servePages(t, { '/': `<!doctype html><input data-testid="field">${reportsTyping}` })
-  const browser = await launchWithGate(t, {
-    hold: (input) => {
-      if (input !== 'text') return undefined
-      sending.resolve()
-      return loaded.promise
-    },
-    loaded: (url) => {
-      if (url.startsWith(`${elsewhere.url}/`)) loaded.resolve()
-    },
-  }, 'the gate holds the text insertion back')
-  if (browser === undefined) return
-  const page = await openPage(t, browser, site.url)
-  assertOk(await goto(page, '/'))
-  const filling = fillBound(page, [site.url], 5000)
-  await sending.promise
-  assertOk(await goto(page, `${elsewhere.url}/`))
-  const filled = await filling
-  await t.test('the failure names the replacement document', () => {
-    const failure = hidden(filled)
-    assert.deepEqual(failure, {
-      class: 'not_actionable',
-      message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page moved to ${elsewhere.url} before the text arrived. Retest stopped the typing before that document received it, and typed nothing.\nWait for the page to finish opening the next address, then fill the field there.`,
-      details: { origin: elsewhere.url, moved: true, rule: 'R1' },
-    })
-  })
-  await t.test('the field of the replacement document is empty', async () => {
-    assert.equal((await observe(page, 'field')).value, '', 'the field of the document that arrived is empty')
-  })
-  await t.test('neither origin received typing', () => {
-    assert.deepEqual([site.posts('/typed'), elsewhere.posts('/typed')], [0, 0])
-  })
-})

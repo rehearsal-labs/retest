@@ -1,4 +1,4 @@
-import type { SessionIdentity } from '../browser/contract.ts'
+import type { SessionIdentity } from '../driver/contract.ts'
 import type { FrameFormat } from '../media/client.ts'
 import type { GrabbedImage } from '../media/capture.ts'
 import type { Failure } from '../protocol/failures.ts'

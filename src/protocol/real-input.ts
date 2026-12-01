@@ -83,25 +83,29 @@ export type Unreached = {
   readonly check: ReachCheck
   /** Why, as the sentence says it: one of `unreachedReasons`, or what covers the element. */
   readonly said: string
-  /** Another element covers the one the action names. */
+  /** Another element covers the one the action names, which the advice then speaks to. */
   readonly covered: boolean
-  /** The input is a key, which Playwright's own press sends without checking the element, so the check is Retest's own. */
+  /** Retest's own guard stopped a press at the element that covers it, and the cover stayed (D151). */
+  readonly stopped?: true
+  /** The input is a key or the focus, which Playwright sends without checking the element, so every check is Retest's own. */
   readonly key?: true
   readonly waitedMs: number
   readonly details: Record<string, FailureDetail>
 }
 
 /**
- * The failure for an element a person could not reach. It is R7's refusal for a cover, for a field that did not keep the
- * keyboard focus, and for a key whatever the check, all but `attached`, which says the page changed under the action.
- * Any other check is Playwright's own wait failing, in the same words with no rule. The class is `not_actionable` either
- * way.
+ * The failure for an element a person could not reach. It is R7's refusal only where Retest itself refused or stopped
+ * the input (D151): a cover at which its guard stopped a press, and which stayed; a field that did not keep the keyboard
+ * focus; and a key or the focus whatever the check, all but `attached`, which says the page changed under the action. Any
+ * other is a wait failing, Playwright's or Retest's own, a cover it found included, in the same words with no rule
+ * (review 3, finding 7). The class is `not_actionable` either way.
  *
- * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, waitedMs: 500, details: {} }).message.split('\n')[0] // 'Refused: R7 real-input'
+ * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, stopped: true, waitedMs: 500, details: {} }).message.split('\n')[0] // 'Refused: R7 real-input'
+ * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, waitedMs: 500, details: {} }).message // "Could not click getByTestId('pay') within 500 ms: another element, <div>, covers its centre."
  * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'enabled', said: 'it is disabled', covered: false, waitedMs: 500, details: {} }).message // "Could not click getByTestId('pay') within 500 ms: it is disabled."
  */
-export function unreachedFailure({ action, check, said, covered, key, waitedMs, details }: Unreached): Failure {
+export function unreachedFailure({ action, check, said, covered, stopped, key, waitedMs, details }: Unreached): Failure {
   const happened = `Could not ${action} within ${waitedMs} ms: ${said}.`
-  if (check === 'attached' || !(covered || check === 'focused' || key === true)) return { class: 'not_actionable', message: happened, details }
+  if (check === 'attached' || !(stopped === true || check === 'focused' || key === true)) return { class: 'not_actionable', message: happened, details }
   return ruleRefusal('R7', { class: 'not_actionable', happened, todo: covered ? coveredAdvice : reachAdvice[check], details })
 }

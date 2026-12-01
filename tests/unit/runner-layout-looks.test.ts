@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { ChildEvent, EventBody } from '../../src/protocol/events.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { LayoutLook, LayoutTarget } from '../../src/protocol/layout.ts'
@@ -144,7 +144,5 @@ describe('layout looks', () => {
     const look = await run.command(1, { kind: 'observeLayout', locator: save, other: { by: 'text', text: 'hunter2-7391' }, check: true })
     assert.equal(look.ok ? undefined : look.failure.class, 'usage')
     assert.match(look.ok ? '' : look.failure.message, /its locator's text holds the value of a secret/)
-    const row = await run.command(2, { kind: 'observeLayout', locator: save, other: { by: 'role', role: 'row', name: 'Ada' }, check: true })
-    assert.equal(row.ok ? undefined : row.failure.class, 'unsupported')
   })
 })

@@ -22,10 +22,13 @@ function refusalOf(looks: SessionLooks, ref: unknown): string | undefined {
   return typeof reason === 'string' ? reason : 'none'
 }
 
+// The keys a driver gives the three buttons, one for each.
+const threeKeys = ['b0', 'b1', 'b2']
+
 describe('element references', () => {
   test('a reference of a current look resolves to its look and place', () => {
     const looks = new SessionLooks('k3v9q0x2mb:owner')
-    const look = looks.serve(buttons, three, looks.generation)
+    const look = looks.serve(buttons, three, looks.generation, threeKeys)
     assert.equal(look.observationId, 'o1')
     const resolved = looks.resolve({ sessionId: 'k3v9q0x2mb:owner', observationId: 'o1', element: 2 })
     assert.ok(resolved.ok)
@@ -36,8 +39,8 @@ describe('element references', () => {
   test("another session's reference is refused, even when this session served a look with the same id", () => {
     const discovery = new SessionLooks('aaaaaaaaaa:owner')
     const reproduction = new SessionLooks('bbbbbbbbbb:owner')
-    discovery.serve(buttons, three, 0)
-    reproduction.serve(buttons, three, 0)
+    discovery.serve(buttons, three, 0, threeKeys)
+    reproduction.serve(buttons, three, 0, threeKeys)
     const resolved = reproduction.resolve({ sessionId: 'aaaaaaaaaa:owner', observationId: 'o1', element: 0 })
     assert.ok(!resolved.ok)
     assert.equal(resolved.failure.details?.['refused'], 'other-session')
@@ -46,9 +49,9 @@ describe('element references', () => {
 
   test('a look the session never served, and one it no longer keeps, are refused apart', () => {
     const looks = new SessionLooks('k3v9q0x2mb:owner', 2)
-    looks.serve(buttons, three, 0)
-    looks.serve(buttons, three, 0)
-    looks.serve(buttons, three, 0)
+    looks.serve(buttons, three, 0, threeKeys)
+    looks.serve(buttons, three, 0, threeKeys)
+    looks.serve(buttons, three, 0, threeKeys)
     assert.equal(refusalOf(looks, { sessionId: looks.sessionId, observationId: 'o1', element: 0 }), 'expired')
     assert.equal(refusalOf(looks, { sessionId: looks.sessionId, observationId: 'o2', element: 0 }), undefined)
     assert.equal(refusalOf(looks, { sessionId: looks.sessionId, observationId: 'o9', element: 0 }), 'unknown-look')
@@ -57,13 +60,13 @@ describe('element references', () => {
 
   test('every look taken before the page opened another document is stale', () => {
     const looks = new SessionLooks('k3v9q0x2mb:owner')
-    looks.serve(buttons, three, looks.generation)
+    looks.serve(buttons, three, looks.generation, threeKeys)
     looks.nextDocument()
     const resolved = looks.resolve({ sessionId: looks.sessionId, observationId: 'o1', element: 0 })
     assert.ok(!resolved.ok)
     assert.equal(resolved.failure.details?.['refused'], 'new-document')
     assert.match(resolved.failure.message, /the page opened another document since it was taken/)
-    looks.serve(buttons, three, looks.generation)
+    looks.serve(buttons, three, looks.generation, threeKeys)
     assert.equal(refusalOf(looks, { sessionId: looks.sessionId, observationId: 'o2', element: 0 }), undefined)
   })
 
@@ -71,7 +74,7 @@ describe('element references', () => {
     const looks = new SessionLooks('k3v9q0x2mb:owner')
     const startedOn = looks.generation
     looks.nextDocument()
-    looks.serve(buttons, three, startedOn)
+    looks.serve(buttons, three, startedOn, threeKeys)
     const resolved = looks.resolve({ sessionId: looks.sessionId, observationId: 'o1', element: 0 })
     assert.ok(!resolved.ok)
     assert.match(resolved.failure.message, /while it was taken/)
@@ -79,7 +82,7 @@ describe('element references', () => {
 
   test('a place past the end of the list is refused', () => {
     const looks = new SessionLooks('k3v9q0x2mb:owner')
-    looks.serve(buttons, three, 0)
+    looks.serve(buttons, three, 0, threeKeys)
     assert.equal(refusalOf(looks, { sessionId: looks.sessionId, observationId: 'o1', element: 3 }), 'no-element')
   })
 
@@ -94,7 +97,7 @@ describe('element references', () => {
   test('a page look gets an id and lists nothing, so it hands out no reference', () => {
     const looks = new SessionLooks('k3v9q0x2mb:owner')
     assert.equal(looks.servePage(), 'o1')
-    looks.serve(buttons, three, 0)
+    looks.serve(buttons, three, 0, threeKeys)
     assert.equal(refusalOf(looks, { sessionId: looks.sessionId, observationId: 'o1', element: 0 }), 'unknown-look')
     assert.equal(refusalOf(looks, { sessionId: looks.sessionId, observationId: 'o2', element: 0 }), undefined)
   })

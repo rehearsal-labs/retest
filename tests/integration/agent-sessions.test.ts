@@ -1,7 +1,7 @@
 import type { ElementRef } from '../../src/agent/looks.ts'
 import type { AgentAction, AgentSession } from '../../src/agent/session.ts'
 import type { AgentLauncher, AgentLaunchers } from '../../src/agent/targets.ts'
-import type { NewPageOptions, OwnedBrowser } from '../../src/browser/contract.ts'
+import type { NewPageOptions, OwnedBrowser } from '../../src/driver/contract.ts'
 import type { CaptureMode, CapturedFrame } from '../../src/media/capture.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
@@ -10,25 +10,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { IsolatedWorld } from '../../src/browser/isolated-world.ts'
-import { prepareFunction } from '../../src/browser/page-scripts.ts'
+import { withStandInBrowsers } from '../../src/agent/host.ts'
 import { keptLooks } from '../../src/agent/looks.ts'
 import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
-import { agentHost, assertActed, engineName, onlyElement, openOn, pinsOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { agentHost, assertActed, engineName, onlyElement, openOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Agent sessions on a real browser, the engine tests/integration/engines.ts names (Chrome unless a file of an engine of
 // its own imports this one): distinct discovery and reproduction sessions, saved sign-in reused only where the host
 // restores it and only for the owner and app that saved it, references good only in their own session, while their look
 // holds and for the one element they name, durable recipes made only when a read proves they find the referenced
-// element, frames of the session's page, and one identity for a required check in every session. Chromium's driver
-// pins elements, as Firefox and WebKit now do: a reference acts on the node its look listed, wherever that look listed
-// it, and a recipe is proven by comparing nodes. Each case asserts which rule the engine is under (`pinsOn`), so an
-// engine that loses element identity fails here rather than moving between cases quietly.
+// element, frames of the session's page, and one identity for a required check in every session. Every engine's page
+// pins elements: a reference acts on the node its look listed, wherever that look listed it, and a recipe is proven by
+// comparing nodes.
 
 const toolbar = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Toolbar</title></head>
@@ -68,11 +65,9 @@ function clicks(site: { posts(path: string): number }): Record<string, number> {
   return Object.fromEntries(['save', 'cancel', 'archive', 'delete-1', 'delete-2'].map((name) => [name, site.posts(`/clicked/${name}`)]))
 }
 
-// The mode a page's frames come in: Chrome's screencast on Retest's own Chromium driver and a loop of screenshots on its
-// Firefox and WebKit drivers; on the Playwright driver the route lane B5 chose for the engine and the system.
+// The mode a page's frames come in: the route lane B5 chose for the engine and the system.
 function captureMode(): CaptureMode {
-  if (drivenByPlaywright()) return frameRoute(engineName())
-  return engineName() === 'chromium' ? 'screencast' : 'screenshot-loop'
+  return frameRoute(engineName())
 }
 
 test('discovery and reproduction are distinct sessions: saved sign-in reaches only the session the host restores it into', async (t) => {
@@ -153,31 +148,23 @@ test('a reference acts only on the one element its look listed, with the driver 
   assert.deepEqual(look.look.elements.map((element) => element.text), ['Save', 'Cancel', 'Archive'])
   const cancel = look.look.elements[1]
   assert.ok(cancel !== undefined)
-  if (pinsOn(session)) {
-    const pinned = await session.act({ kind: 'click', ref: cancel.ref })
-    assertActed(pinned, 'the reference reaches its pinned Cancel node')
-    await posted(site, '/clicked/cancel', 1)
-    assert.deepEqual(clicks(site), { save: 0, cancel: 1, archive: 0, 'delete-1': 0, 'delete-2': 0 })
-  } else {
-    const refused = await session.act({ kind: 'click', ref: cancel.ref })
-    assert.ok(!refused.result.ok)
-    assert.equal(refused.input, 'not_sent')
-    assert.deepEqual(refused.result.failure.details, { refused: 'unpinned', ref: `${cancel.ref.observationId}.e1`, sessionId: session.sessionId, engine: engineName() })
-  }
+  const pinned = await session.act({ kind: 'click', ref: cancel.ref })
+  assertActed(pinned, 'the reference reaches its pinned Cancel node')
+  await posted(site, '/clicked/cancel', 1)
+  assert.deepEqual(clicks(site), { save: 0, cancel: 1, archive: 0, 'delete-1': 0, 'delete-2': 0 })
 
   const named: LocatorRecipe = { by: 'role', role: 'button', name: 'Cancel', within: [{ by: 'testId', value: 'toolbar' }] }
   const action = await session.act({ kind: 'click', ref: await onlyElement(session, named) })
   assertActed(action, 'clicked the only element its look listed')
-  assert.deepEqual(action.locator, pinsOn(session) ? { ...named, pick: 0 } : named, "the pinned recipe names its exact node; the unpinned rule keeps the look's own locator")
-  await posted(site, '/clicked/cancel', pinsOn(session) ? 2 : 1)
-  assert.deepEqual(clicks(site), { save: 0, cancel: pinsOn(session) ? 2 : 1, archive: 0, 'delete-1': 0, 'delete-2': 0 })
+  assert.deepEqual(action.locator, { ...named, pick: 0 }, 'the pinned recipe names its exact node')
+  await posted(site, '/clicked/cancel', 2)
+  assert.deepEqual(clicks(site), { save: 0, cancel: 2, archive: 0, 'delete-1': 0, 'delete-2': 0 })
 })
 
-test('on a driver that pins, a reference to one of several elements, twins among them, acts on exactly that node', async (t) => {
+test('a reference to one of several elements, twins among them, acts on exactly that node', async (t) => {
   const site = await servePages(t, { '/': toolbar, '/other': other })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  assert.equal(pinsOn(session), true, 'every verified browser driver pins its element references')
   assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the toolbar')
   const toolbarButtons: LocatorRecipe = { by: 'role', role: 'button', within: [{ by: 'testId', value: 'toolbar' }] }
   const look = await session.observe(toolbarButtons)
@@ -208,8 +195,7 @@ test('fields that show the same, put in another order, are never typed into thro
   const site = await servePages(t, { '/fields': fields })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  // A driver that pins reads the node gone from its place before it sends anything; one that cannot refuses any of three.
-  const refusal = pinsOn(session) ? 'changed' : 'unpinned'
+  // The driver reads the node gone from its place before it sends anything.
   assertActed(await session.act({ kind: 'goto', url: '/fields' }), 'opened the fields')
   const look = await session.observe({ by: 'role', role: 'textbox' })
   assert.ok(look.ok)
@@ -221,7 +207,7 @@ test('fields that show the same, put in another order, are never typed into thro
   const typed = await session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' })
   assert.ok(!typed.result.ok)
   assert.equal(typed.input, 'not_sent')
-  assert.equal(typed.result.failure.details?.['refused'], refusal)
+  assert.equal(typed.result.failure.details?.['refused'], 'changed')
   for (const field of ['f-1', 'f-2', 'f-3']) {
     const value = await session.observe({ by: 'testId', value: field })
     assert.ok(value.ok)
@@ -229,15 +215,11 @@ test('fields that show the same, put in another order, are never typed into thro
   }
 })
 
-test('on a driver that pins, fields put in another order while an action waits for its field are refused as moved, and nothing is typed', async (t) => {
+test('fields put in another order while an action waits for its field are refused as moved, and nothing is typed', async (t) => {
   const pages = { '/fields': fields, '/sort-permitted': 'wait' }
   const site = await servePages(t, pages)
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  if (!pinsOn(session)) {
-    t.skip(`the ${engineName()} driver pins no element yet, so a reference into three fields is refused before it waits; the case before this one shows it`)
-    return
-  }
   assertActed(await session.act({ kind: 'goto', url: '/fields' }), 'opened the fields')
   // The page sorts only after the fill actually finds its field read-only.
   assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'sort-later' } }), 'asked the page to sort later')
@@ -245,35 +227,13 @@ test('on a driver that pins, fields put in another order while an action waits f
   assert.ok(look.ok)
   const second = look.look.elements[1]
   assert.ok(second !== undefined)
-  const waited = Promise.withResolvers<void>()
-  let observedWaiting = false
-  const enter = IsolatedWorld.prototype.enter
-  const observing = t.mock.method(IsolatedWorld.prototype, 'enter', async function (this: IsolatedWorld, ...args: Parameters<IsolatedWorld['enter']>) {
-    const reading = await enter.call(this, ...args)
-    if (args[0] === prepareFunction && isRecord(reading.value) && reading.value['status'] === 'blocked' && reading.value['check'] === 'editable') {
-      observedWaiting = true
-      waited.resolve()
-    }
-    return reading
-  })
-  let typed: Awaited<ReturnType<AgentSession['act']>>
   const typing = session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' }, { timeoutMs: defaultTimeouts.action })
-  try {
-    if (drivenByPlaywright()) {
-      // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second
-      // after it began, its field read-only all that while, is one that waits for that field.
-      const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
-      assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
-    } else {
-      await Promise.race([waited.promise, typing.then((result) => {
-        assert.ok(observedWaiting, `the fill ended before it waited for its read-only field: ${JSON.stringify(result)}`)
-      })])
-    }
-    pages['/sort-permitted'] = 'sort'
-    typed = await typing
-  } finally {
-    observing.mock.restore()
-  }
+  // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second after it
+  // began, its field read-only all that while, is one that waits for that field.
+  const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
+  assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
+  pages['/sort-permitted'] = 'sort'
+  const typed = await typing
   t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
   // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
   assert.ok(!typed.result.ok)
@@ -296,28 +256,15 @@ const pointer = `<!doctype html><title>Pointer</title>
 <div data-testid="pad" style="width: 200px; height: 100px; background: #ddd" onclick="document.querySelector('[data-testid=said]').textContent = 'at ' + event.offsetX + ',' + event.offsetY"></div>
 <p data-testid="said">nothing yet</p>`
 
-test('C-024 and C-025: a session clicks twice fast and at a point, or is refused by name where its driver has neither', async (t) => {
+test('C-024 and C-025: a session clicks twice fast and at a point', async (t) => {
   const site = await servePages(t, { '/pointer': pointer })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
   assertActed(await session.act({ kind: 'goto', url: '/pointer' }), 'opened the page')
-  const twice = await session.act({ kind: 'click', locator: { by: 'testId', value: 'twice' }, clickCount: 2, method: 'dblclick' })
-  if (drivenByPlaywright()) {
-    assertActed(twice, 'double-clicked')
-    await waitForText(session, { by: 'testId', value: 'said' }, 'double-clicked')
-  }
-  const point = await session.act({ kind: 'click', locator: { by: 'testId', value: 'pad' }, position: { x: 30, y: 20 } })
-  if (drivenByPlaywright()) {
-    assertActed(point, 'clicked at a point')
-    await waitForText(session, { by: 'testId', value: 'said' }, 'at 30,20')
-    return
-  }
-  // Retest's own Chromium driver declares neither, so each is refused by name and nothing reaches the page.
-  for (const [answer, capability] of [[twice, 'doubleClick'], [point, 'clickAt']] as const) {
-    assert.ok(!answer.result.ok)
-    assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['capability'], answer.input], ['unsupported', capability, 'not_sent'], answer.result.failure.message)
-  }
-  await waitForText(session, { by: 'testId', value: 'said' }, 'nothing yet')
+  assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'twice' }, clickCount: 2, method: 'dblclick' }), 'double-clicked')
+  await waitForText(session, { by: 'testId', value: 'said' }, 'double-clicked')
+  assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'pad' }, position: { x: 30, y: 20 } }), 'clicked at a point')
+  await waitForText(session, { by: 'testId', value: 'said' }, 'at 30,20')
 })
 
 // C-111 in sessions: a session gives a file input files by path, gives the picker a click opens its files, and drags one
@@ -365,25 +312,18 @@ test('C-111: a session gives an input files by path, gives the picker a click op
   const card = { by: 'testId', value: 'card' } as const
   const slot = { by: 'testId', value: 'slot' } as const
   const dragged = await session.act({ kind: 'dragTo', ref: await onlyElement(session, card), target: slot })
-  if (!declared.has('dragTo')) refusedAs(dragged, 'dragTo')
-  else if (session.page.runnerLooks === true) {
+  if (declared.has('dragTo')) {
     assertActed(dragged, 'dragged the card to the slot')
     await waitForText(session, slot, 'dropped')
-  } else {
-    // Retest's own drivers pin both of a drag's elements to one key, so a drag by reference is refused by name there,
-    // and a drag by locator goes as a test's does.
-    assert.ok(!dragged.result.ok)
-    assert.deepEqual([dragged.result.failure.class, dragged.result.failure.details?.['refused'], dragged.input], ['unsupported', 'pinned-drag', 'not_sent'], dragged.result.failure.message)
-    assertActed(await session.act({ kind: 'dragTo', locator: card, target: slot }), 'dragged the card to the slot by its locator')
-    await waitForText(session, slot, 'dropped')
-  }
+  } else refusedAs(dragged, 'dragTo')
 
   for (const answer of [given, chosen, dragged]) assert.equal(JSON.stringify(answer).includes('files-canary-6613'), false, "no answer holds the file's bytes")
 })
 
 // Review 3, finding 13: a session's action on a look's element goes after the runner's look before an action, as a
 // test's does, so on a page with a touch screen the runner turns its click into a tap. A session opens with no touch
-// screen (C-115 stays out), so this test's own launcher opens the session's page with one, as a device target's is. The
+// screen (C-115 stays out), so this test's own stand-in browser opens the session's page with one, as a device target's
+// is, by the Playwright driver itself. The
 // page marks a touch and a mouse press on its button in the order they come: a tap is a touch first, then the mouse
 // events a browser sends after it; a mouse click is a mouse press alone.
 const touchPage = `<!doctype html><title>Touch</title>
@@ -409,14 +349,13 @@ function withTouch(browser: OwnedBrowser): OwnedBrowser {
   })
 }
 
-const touchSkip = drivenByPlaywright() ? false : "On Retest's own drivers the driver decides a tap itself; the runner turns a click into one on the Playwright driver."
-
-test("a click by a look's reference on a page with a touch screen is heard as a touch, as a test's click is (review 3, finding 13)", { skip: touchSkip }, async (t) => {
+test("a click by a look's reference on a page with a touch screen is heard as a touch, as a test's click is (review 3, finding 13)", async (t) => {
   const site = await servePages(t, { '/touch': touchPage })
   const engine = engineUnderTest()
   const touchLaunch: AgentLauncher = async (launchOptions, timeoutMs) => withTouch(await engine.launch(launchOptions, timeoutMs))
   const launchers: AgentLaunchers = { [engine.name]: touchLaunch }
-  const { host } = await agentHost(t, { launchers })
+  const { host } = await agentHost(t)
+  withStandInBrowsers(host, launchers)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
   assertActed(await session.act({ kind: 'goto', url: '/touch' }), 'opened the page')
   const pressed = await session.act({ kind: 'click', ref: await onlyElement(session, { by: 'testId', value: 'press' }) })
@@ -507,7 +446,6 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   const site = await servePages(t, { '/': toolbar, '/other': other })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  const pins = pinsOn(session)
   assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the toolbar')
   const look = await session.observe({ by: 'role', role: 'button' })
   assert.ok(look.ok)
@@ -515,8 +453,8 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   const [save, , archive, firstDelete] = look.look.elements
   assert.ok(save !== undefined && archive !== undefined && firstDelete !== undefined)
 
-  // A recipe other than the look's own locator. A driver that pins compares the node each finds, and each of these
-  // finds the referenced node; on one that cannot, nothing the driver says ties the element found to the referenced one.
+  // A recipe other than the look's own locator: the driver compares the node each finds, and each of these finds the
+  // referenced node.
   const others: [ElementRef, LocatorRecipe][] = [
     [archive.ref, { by: 'testId', value: 'archive' }],
     [save.ref, { by: 'role', role: 'button', name: 'Save' }],
@@ -524,20 +462,13 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   ]
   for (const [ref, locator] of others) {
     const recipe = await session.recipe(ref, locator)
-    if (pins) {
-      assert.ok(recipe.ok, recipe.ok ? '' : recipe.failure.message)
-      assert.deepEqual(recipe.locator, locator)
-      continue
-    }
-    assert.ok(!recipe.ok, JSON.stringify(locator))
-    assert.deepEqual(recipe.failure.details, { refused: 'unproven', engine: engineName() })
+    assert.ok(recipe.ok, recipe.ok ? '' : recipe.failure.message)
+    assert.deepEqual(recipe.locator, locator)
   }
-  if (pins) {
-    // The second row's Delete shows what the first row's does, and is another node.
-    const twin = await session.recipe(firstDelete.ref, { by: 'role', role: 'button', name: 'Delete', within: [{ by: 'testId', value: 'row-2' }] })
-    assert.ok(!twin.ok)
-    assert.equal(twin.failure.details?.['refused'], 'other-element', twin.failure.message)
-  }
+  // The second row's Delete shows what the first row's does, and is another node.
+  const twin = await session.recipe(firstDelete.ref, { by: 'role', role: 'button', name: 'Delete', within: [{ by: 'testId', value: 'row-2' }] })
+  assert.ok(!twin.ok)
+  assert.equal(twin.failure.details?.['refused'], 'other-element', twin.failure.message)
   const placed = await session.recipe(save.ref, { by: 'role', role: 'button', pick: 0 })
   assert.ok(!placed.ok)
   assert.equal(placed.failure.details?.['refused'], 'placed')
@@ -558,7 +489,7 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   const ref = await onlyElement(session, rowDelete)
   const wrongRow = await session.recipe(ref, { by: 'role', role: 'button', name: 'Delete', within: [{ by: 'testId', value: 'row-1' }] })
   assert.ok(!wrongRow.ok)
-  assert.equal(wrongRow.failure.details?.['refused'], pins ? 'other-element' : 'unproven')
+  assert.equal(wrongRow.failure.details?.['refused'], 'other-element')
   const scoped = await session.recipe(ref, rowDelete)
   assert.ok(scoped.ok, scoped.ok ? '' : scoped.failure.message)
   assert.deepEqual(scoped.locator, rowDelete)
@@ -596,13 +527,8 @@ test("the browser frame source carries the session's identity and keeps its fram
   assert.ok(frame !== undefined, 'the source handed over a frame')
   assert.deepEqual(frame.identity, { testId: 'discovery', attemptId: session.identity.owner.attemptId, app: 'web', sessionId: session.sessionId })
   // Every frame of the Playwright driver is a JPEG, from its stream or its screenshots.
-  if (drivenByPlaywright() || engineName() === 'chromium') {
-    assert.equal(frame.format, 'jpeg')
-    assert.deepEqual([...frame.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'a JPEG as the browser encoded it')
-  } else {
-    assert.equal(frame.format, 'png')
-    assert.deepEqual([...frame.bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-  }
+  assert.equal(frame.format, 'jpeg')
+  assert.deepEqual([...frame.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'a JPEG as the browser encoded it')
 })
 
 test('ending a session stops its granted frame source and refuses another source', async (t) => {

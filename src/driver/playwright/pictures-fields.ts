@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parse, s } from '../../protocol/schema.ts'
 import { DeadlineReached } from './call.ts'
+import { ownPart, ownPartIn } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 
 // Lane D7 (C-063, C-064): the field a secret is typed into, read for the pixel policy. Just before the first key the
@@ -27,6 +28,9 @@ const readTimeoutMs = 1000
 
 // The finder's name, made once per process, so no page can name it.
 const engineName = `retest-field-${randomBytes(8).toString('hex')}`
+
+/** The name of the fields' selector engine in this process. */
+export const fieldEngineName: string = engineName
 
 // The finder's source. Its state lives in its closure, one per document and world: each watched field by its token, the
 // changes counted since it was found. `watch` is chained after the field's locator, `read` is asked of the document.
@@ -136,8 +140,13 @@ const readSchema = s.union([
 type FieldAnswer = { known: true; kind: 'input' | 'textarea' | 'editable' | 'other'; inputType: string | null; connected: boolean; empty: boolean; changes: number }
 type ReadAnswer = FieldAnswer | { known: false }
 
-function selector(request: Record<string, unknown>): string {
-  return `${engineName}=${Buffer.from(JSON.stringify(request)).toString('base64url')}`
+/**
+ * One part of the fields' selector: `request` as JSON in base64url, which holds no character Playwright's splitter reads.
+ *
+ * @example fieldPart({ op: 'read', token: 't1' }) // 'retest-field-3f9c…=eyJvcCI6…'
+ */
+export function fieldPart(request: Record<string, unknown>): string {
+  return ownPart(engineName, Buffer.from(JSON.stringify(request)).toString('base64url'))
 }
 
 function readAnswer(text: string | null): ReadAnswer {
@@ -200,10 +209,11 @@ export async function foundField(session: PageSession, field: { readonly locator
   next.delete(session)
   const token = randomUUID()
   const readUs = watch.clock()
+  const watching = ownPartIn(field.locator, engineName, fieldPart({ op: 'watch', token }))
   try {
     const frame = await field.frame()
     if (frame === undefined) throw new Error('the field left its document before Retest read it')
-    const text = await call.within(field.locator.locator(selector({ op: 'watch', token })).textContent({ timeout: call.deadline.commandTimeoutMs }))
+    const text = await call.within(watching.textContent({ timeout: call.deadline.commandTimeoutMs }))
     const answer = readAnswer(text)
     if (!answer.known) throw new Error('the field could not be found again')
     watch.found(factOf(session, answer), readUs)
@@ -247,8 +257,9 @@ async function readOnce(session: PageSession, field: Watched): Promise<FieldWatc
   const tell = (state: FieldRead['state'], changed: boolean): FieldWatchAnswer => watch.read({ state, changed, sentUs, answeredUs: watch.clock() })
   if (session.page.isClosed() || frame.isDetached()) return tell('ended', false)
   let answer: ReadAnswer
+  const reading = ownPartIn(frame, engineName, fieldPart({ op: 'read', token }))
   try {
-    answer = readAnswer(await frame.locator(selector({ op: 'read', token })).textContent({ timeout: readTimeoutMs }))
+    answer = readAnswer(await reading.textContent({ timeout: readTimeoutMs }))
   } catch {
     // A frame that went while it was read takes the field with it; any other failure is a read that did not answer.
     return tell(session.page.isClosed() || frame.isDetached() ? 'ended' : 'unread', false)
@@ -256,6 +267,6 @@ async function readOnce(session: PageSession, field: Watched): Promise<FieldWatc
   const changed = answer.known && answer.changes > field.changes
   if (answer.known) field.changes = answer.changes
   const told = tell(stateOf(answer, { reveals: revealsPasswords(session) }), changed)
-  if (told === 'done' && answer.known) void frame.locator(selector({ op: 'forget', token })).textContent({ timeout: readTimeoutMs }).catch(() => undefined)
+  if (told === 'done' && answer.known) void ownPartIn(frame, engineName, fieldPart({ op: 'forget', token })).textContent({ timeout: readTimeoutMs }).catch(() => undefined)
   return told
 }

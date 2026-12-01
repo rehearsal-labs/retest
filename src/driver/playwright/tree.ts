@@ -2,13 +2,14 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
-import { originAndPath } from '../../browser/page-url.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { isPlainObject } from '../../protocol/schema.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
-import { passwordFieldsPart } from './finders-engine.ts'
+import { lookEngineName, passwordFieldsPart } from './finders-engine.ts'
+import { orIn, ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
 // The page as a short tree of roles and names, for the door's look: what a person can act on and what announces
@@ -256,7 +257,7 @@ const passwordFieldsRead = 20
 // Asks, for every kept node that shows a value, whether the element its reference names is a password field, and reads
 // every password field's value, each through Playwright's own selectors and nothing of the page's.
 async function checkPasswords(page: Page, kept: readonly Listed[], call: Call): Promise<Checked> {
-  const fields = page.locator(passwordFields).or(page.locator(passwordFieldsPart()))
+  const fields = orIn(page.locator(passwordFields), ownPartIn(page, lookEngineName, passwordFieldsPart))
   const marks = new Map<number, { password: boolean }>()
   for (const [index, listed] of kept.entries()) {
     if (listed.node.ref === undefined || (listed.value === undefined && !fieldRoles.has(listed.node.role))) continue

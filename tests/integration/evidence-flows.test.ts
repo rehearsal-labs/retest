@@ -13,8 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
 import { CLIENT_HEADER } from '../../fixtures/cross-platform/service/clients.ts'
 import { parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
-import { testedFirefox } from '../../src/browser/firefox/executable.ts'
-import { webKitPin } from '../../src/browser/webkit/build.ts'
+import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
 import { nativePins } from '../../src/native/executors.ts'
 import { listSimulators } from '../../src/native/ios-simulator.ts'
 import { selectedXcodebuild } from '../../src/native/executor-process.ts'
@@ -25,7 +24,6 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
 import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
-import { firefoxPath, testFirefoxRoute, webKitPath } from './engines.ts'
 import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp, within } from './native-harness.ts'
 import { nativeCapturesInside, nativeObservationLoader } from './evidence-native-privacy.ts'
 import { assertFreshNativeScreenshotPolicy } from './native-pixel-policy-fixture.ts'
@@ -58,8 +56,9 @@ const flowTest = { timeout: 900_000, skip: unverified }
 
 /**
  * A web engine the flow's `web` app runs on: the config target for a base URL, what the `retest` process needs to start
- * it on this machine, and the identity its `browser.started` must record. A pinned build's version and build are
- * exact; Chrome is the machine's installed Chrome, whose version has four numbers and whose build is a revision.
+ * it on this machine, and the identity its `browser.started` must record. Chrome is the machine's installed Chrome,
+ * whose version has four numbers and whose build is a revision; Firefox and WebKit are Playwright's own builds, which
+ * report a version and no build.
  */
 type WebEngine = {
   readonly name: 'chromium' | 'firefox' | 'webkit'
@@ -68,7 +67,7 @@ type WebEngine = {
   environment(): Readonly<Record<string, string>>
   readonly product: string
   readonly version: string | RegExp
-  readonly build: string | RegExp
+  readonly build: string | RegExp | undefined
 }
 
 const webEngines: readonly WebEngine[] = [
@@ -84,20 +83,20 @@ const webEngines: readonly WebEngine[] = [
   {
     name: 'firefox',
     label: 'Firefox',
-    target: (baseUrl) => `{ browser: 'firefox', executablePath: ${JSON.stringify(firefoxPath())}, baseUrl: ${JSON.stringify(baseUrl)} }`,
-    environment: () => ({ RETEST_FIREFOX_ROUTE: testFirefoxRoute() }),
+    target: (baseUrl) => `{ browser: 'firefox', baseUrl: ${JSON.stringify(baseUrl)} }`,
+    environment: () => ({}),
     product: 'Firefox',
-    version: testedFirefox().version,
-    build: testedFirefox().buildId ?? 'no pinned build',
+    version: /^\d+(\.\d+)+/,
+    build: undefined,
   },
   {
     name: 'webkit',
     label: 'WebKit',
-    target: (baseUrl) => `{ browser: 'webkit', executablePath: ${JSON.stringify(webKitPath())}, baseUrl: ${JSON.stringify(baseUrl)} }`,
+    target: (baseUrl) => `{ browser: 'webkit', baseUrl: ${JSON.stringify(baseUrl)} }`,
     environment: () => ({}),
     product: 'WebKit',
-    version: new RegExp(`^\\d+(\\.\\d+)+\\+?, build ${webKitPin.revision}$`),
-    build: webKitPin.revision,
+    version: /^\d+(\.\d+)+/,
+    build: undefined,
   },
 ]
 
@@ -188,9 +187,8 @@ async function nativeProcesses(): Promise<{ readonly pid: number; readonly comma
 
 /** The processes of a web engine's browser that a run could leave behind, by its executable. */
 async function browserProcesses(engine: WebEngine): Promise<{ readonly pid: number; readonly command: string }[]> {
-  if (engine.name === 'firefox') return processesWith(firefoxPath())
-  if (engine.name === 'webkit') return processesWith(webKitPath())
-  return processesWith(browserPath())
+  if (engine.name === 'chromium') return processesWith(browserPath())
+  return processesWith(await playwrightExecutable(engine.name))
 }
 
 type Flow = { readonly run: FinishedRun; readonly service: Service; readonly kept: string }
@@ -305,7 +303,6 @@ async function awaitFilledNativeFrame(app: 'phone' | 'desk'): Promise<void> {
   await cp(service.networkLog, join(kept, 'service-network.jsonl'))
   t.diagnostic(`artifacts: ${kept}`)
   for (const started of eventsOf(run.events, 'browser.started')) t.diagnostic(`recorded web engine ${started.engine}, ${started.product} ${started.version}, build ${started.build}, executable ${started.executablePath}`)
-  if (engine.name === 'firefox') t.diagnostic(`Firefox launch route: ${engine.environment()['RETEST_FIREFOX_ROUTE']}`)
 
   // Nothing the run started is left: no simulator of the run, no TaskDesk, no runner, xcodebuild or browser that was not there before.
   const listed = await listSimulators(systemTools, { timeoutMs: 30_000 })
@@ -375,7 +372,8 @@ function assertStartedApps(run: FinishedRun, engine: WebEngine): string {
   const [browser] = browsers
   assert.ok(browser !== undefined)
   assert.ok(matches(browser.version, engine.version), `the ${engine.label} version ${JSON.stringify(browser.version)} is ${String(engine.version)}`)
-  assert.ok(matches(browser.build, engine.build), `the ${engine.label} build ${JSON.stringify(browser.build)} is ${String(engine.build)}`)
+  if (engine.build === undefined) assert.equal(browser.build, undefined, `the ${engine.label} build is not reported`)
+  else assert.ok(matches(browser.build, engine.build), `the ${engine.label} build ${JSON.stringify(browser.build)} is ${String(engine.build)}`)
   // The test's own record names the web session by the same engine, product and version.
   const sessions = eventsOf(run.events, 'test.started').flatMap((event) => event.execution?.sessions ?? [])
   const web = sessions.find((session) => session.app === 'web')

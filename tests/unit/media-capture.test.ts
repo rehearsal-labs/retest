@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { describe, test } from 'node:test'
 import { CaptureSuspension, microsecondsSince, recordSource } from '../../src/media/capture.ts'
-import { ChromiumFrameSource } from '../../src/browser/capture.ts'
 import { captureEncoderOwnership, MAX_FRAME_BYTES } from '../../src/media/client.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 
@@ -1118,53 +1117,3 @@ describe('media cleanup uses recorded launch ownership', () => {
     assert.equal(ownership.owner.remains(), false)
   })
 })
-
-// A screencast's read window; WebKit records with snapshots, whose window is each request, as a screenshot loop's is.
-for (const engine of ['chromium'] as const) {
-  test(`${engine}: a delayed frame read during withholding is refused after the previous frame's cadence delivery`, async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] })
-    const clock = new TestClock()
-    let receive: ((params: unknown) => void) | undefined
-    const acks: number[] = []
-    const source = new ChromiumFrameSource({
-      id: 'c', detachReason: undefined, blockReason: undefined,
-      send: async (method) => { if (method.endsWith('FrameAck')) acks.push(clock.now); return {} },
-      on: (_method, listener) => { receive = listener; return () => { receive = undefined } },
-      onDetach: () => () => undefined,
-    }, identity)
-    const suspension = new CaptureSuspension()
-    const recording = new FakeRecording()
-    const stop = new AbortController()
-    const frames: CapturedFrame[] = []
-    // Isolate the read-window contract: the sender sees suspension; this adversarial source keeps sending old frames.
-    const unpaused: FrameSource = { name: source.name, identity, availability: () => source.availability(), stop: (ms) => source.stop(ms),
-      start: (capture) => source.start({ fps: capture.fps, clock: capture.clock, timeoutMs: capture.timeoutMs, ended: capture.ended, deliver: (frame) => { frames.push(frame); capture.deliver(frame) } }) }
-    const running = recordSource(unpaused, FakeMedia.starting(recording), options(stop.signal, { suspension }, clock))
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    const paint = (data = Buffer.from(jpeg).toString('base64')): void => {
-      const params = { data, sessionId: frames.length + 1 }
-      receive?.(params)
-    }
-    try {
-      clock.now = 100_000; paint()
-      clock.now = 110_000; paint()
-      assert.deepEqual(acks, [100_000, 110_000])
-      clock.now = 150_000; suspension.suspend()
-      clock.now = 155_000
-      const delayedC = { readAtUs: clock.now, data: Buffer.from([...jpeg, 3]).toString('base64') }
-      // The fake target has read C; its transport withholds that event until 210000.
-      clock.now = 160_000; suspension.resume()
-      clock.now = 200_000; t.mock.timers.tick(90)
-      assert.deepEqual(frames.map(frame => frame.timestampUs), [100_000, 110_000])
-      clock.now = 210_000; paint(delayedC.data)
-      clock.now = 300_000; t.mock.timers.tick(90)
-      stop.abort()
-      const report = await running
-      assert.ok((frames[2]?.earliestUs ?? Infinity) <= delayedC.readAtUs, 'the lower bound must precede the actual fake-target pixel read')
-      assert.equal(frames[2]?.earliestUs, 110_000, 'C can have been read after B was acknowledged, before B was delivered')
-      assert.deepEqual(recording.sent.map(frame => frame.timestampUs), [100_000, 110_000], 'C overlaps withholding and must never reach the recording')
-      assert.equal(report.frames.withheld, 1)
-      assert.equal(report.gaps.withheldStretches, 1)
-    } finally { stop.abort(); await running }
-  })
-}

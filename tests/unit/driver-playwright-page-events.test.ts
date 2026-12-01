@@ -1,4 +1,4 @@
-import type { UnwaitedDialog } from '../../src/browser/dialogs.ts'
+import type { UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { Dialog } from '../../src/driver/playwright/library.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'

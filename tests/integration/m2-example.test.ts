@@ -3,9 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { headlessShellPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import {
   assertSucceeded,
   compilers,
@@ -40,7 +38,7 @@ test('the example project passes against the task app, on two browsers and two e
   const root = await writeProject(t, exampleFiles())
   const run = await runProject(t, root, {
     timeouts: false,
-    env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD, RETEST_HEADLESS_SHELL: headlessShellPath() },
+    env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD },
   })
 
   const options = onlyEvent(run.events, 'run.started').options
@@ -50,9 +48,8 @@ test('the example project passes against the task app, on two browsers and two e
   // D77 (C-001): Playwright's role finder finds the Delete button inside `inert` too, so on the Playwright driver the
   // example's check of the one shown Delete button finds two and fails as ambiguous. The example changes with the old
   // drivers' removal; until then it holds Retest 0.5.2's rule.
-  const onPlaywright = drivenByPlaywright()
   const result = run.result
-  assert.equal(run.exit.code, onPlaywright ? 1 : 0, JSON.stringify({
+  assert.equal(run.exit.code, 1, JSON.stringify({
     stderr: run.stderr,
     failure: result?.failure,
     files: result?.files.filter((file) => file.collection === 'failed').map(({ file, failure }) => ({ file, failure })),
@@ -76,14 +73,13 @@ test('the example project passes against the task app, on two browsers and two e
       ['saves "Release checklist"', 'web=chrome', 'passed'],
       ['saves "Groceries"', 'web=chrome', 'passed'],
       ['the server counts one save for one click', 'web=chrome', 'passed'],
-      ['lists the buttons whose names contain "save"', 'web=chrome', onPlaywright ? 'failed' : 'passed'],
+      ['lists the buttons whose names contain "save"', 'web=chrome', 'failed'],
       ['compares values', 'web=chrome', 'passed'],
     ],
   )
-  if (onPlaywright) {
-    const ambiguous = tests.find((each) => each.name === 'lists the buttons whose names contain "save"')
-    // A check about one element fails as ambiguous at the first look that finds several (f757eff), so it counts no looks.
-    assert.equal(ambiguous?.failure?.message, "getByRole('button', { name: 'Delete' }) matched 2 elements, and toHaveText needs exactly one.")
-  }
+  const ambiguous = tests.find((each) => each.name === 'lists the buttons whose names contain "save"')
+  // A check about one element fails as ambiguous at the first look that finds several (f757eff), so it counts no looks.
+  assert.equal(ambiguous?.failure?.message, "getByRole('button', { name: 'Delete' }) matched 2 elements, and toHaveText needs exactly one.")
+
   assert.deepEqual(filesHolding(run.output, TASK_APP_PASSWORD), [])
 })

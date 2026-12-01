@@ -1,5 +1,5 @@
-import type { BrowserCommand } from '../../browser/contract.ts'
-import type { PictureRequest, TakenPicture } from '../../browser/screenshot.ts'
+import type { BrowserCommand } from '../contract.ts'
+import type { PictureRequest, TakenPicture } from '../screenshot.ts'
 import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -11,10 +11,10 @@ import type { ScreenshotTarget } from '../../protocol/screenshot.ts'
 import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
 import type { CDPSession } from './library.ts'
 import type { PageSession } from './session.ts'
-import { pageFactsOf } from '../../browser/document-facts.ts'
-import { originAndPath } from '../../browser/page-url.ts'
-import { BrowserError } from '../../browser/browser-error.ts'
-import { measureLayout } from '../../browser/layout.ts'
+import { pageFactsOf } from './document-facts.ts'
+import { originAndPath } from '../../shared/page-url.ts'
+import { BrowserError } from '../browser-error.ts'
+import { measureLayout } from './layout.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { layoutLimits } from '../../protocol/layout.ts'
 import { describeLocator, sameFramePath } from '../../protocol/locator.ts'
@@ -27,8 +27,9 @@ import { placedElement, within } from './pictures-frames.ts'
 import { maskedPicture, paintMasks, stilled } from './pictures-mask.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { noteChanges, waitAfter } from './finders-changes.ts'
-import { changesPart, readAnswer } from './finders-engine.ts'
+import { changesPart, lookEngineName, readAnswer } from './finders-engine.ts'
 import { enterFrames, frameNavigationsOf } from './finders-look.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
 // Lane B5, pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
@@ -217,8 +218,9 @@ function eachOf(look: LayoutLook, places: readonly number[]): MeasuredElement[] 
 // between the two then counts as one after the measure, so the next look's wait never misses it. Undefined while the main
 // frame is between two documents; the next look then waits on its own delays.
 async function countChanges(session: PageSession, call: Call): Promise<number | undefined> {
+  const changesRead = ownPartIn(session.page, lookEngineName, changesPart)
   try {
-    const text = await call.within(session.page.locator(changesPart).textContent({ timeout: call.deadline.commandTimeoutMs }))
+    const text = await call.within(changesRead.textContent({ timeout: call.deadline.commandTimeoutMs }))
     return noteChanges(session, readAnswer(text, 0))
   } catch (error) {
     if (isBetweenDocuments(error)) return undefined

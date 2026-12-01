@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { servePages } from './browser-harness.ts'
 import { configSource, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // R1 on the Playwright driver, decision D117: a secret is refused when any document that can read its field is made up,
 // or one Retest cannot tell from a made-up one, and still typed into a real page that runs a made-up script beside a
@@ -15,7 +14,6 @@ import { drivenByPlaywright } from './engines.ts'
 // one passes, and the value is in nothing the run wrote or printed.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? undefined : 'These cases are the Playwright driver\'s; set RETEST_DRIVER=playwright to run them.'
 // Made up, with spaces so its encoded forms differ, and no run of ten characters that English or Retest's own words hold.
 const value = 'Pw7q Ry2k-M8zt 5Lw3'
 
@@ -179,7 +177,7 @@ async function madeUpRun(t: TestContext, engine: WebEngine): Promise<FinishedRun
 }
 
 for (const engine of engines) {
-  test(`${engine}: a secret is refused where a made-up document can read its field, and typed into a real page a made-up script runs in`, { skip }, async (t) => {
+  test(`${engine}: a secret is refused where a made-up document can read its field, and typed into a real page a made-up script runs in`, async (t) => {
     const run = await madeUpRun(t, engine)
     for (const [name, { reader, path, words }] of Object.entries(refused)) {
       await t.test(name, () => {

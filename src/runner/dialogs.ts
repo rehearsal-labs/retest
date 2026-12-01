@@ -1,5 +1,5 @@
-import type { OwnedPage } from '../browser/contract.ts'
-import type { OpenedDialog, UnwaitedDialog } from '../browser/dialogs.ts'
+import type { OwnedPage } from '../driver/contract.ts'
+import type { OpenedDialog, UnwaitedDialog } from '../driver/dialogs.ts'
 import type { CommandResult } from '../protocol/commands.ts'
 import type { DialogAnswer, DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { EventBody } from '../protocol/events.ts'

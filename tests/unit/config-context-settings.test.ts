@@ -24,18 +24,6 @@ function problems(value: unknown): string[] {
   return lines.length === 1 ? [lines[0]?.slice(`${path}: `.length) ?? ''] : lines.slice(1).map((line) => line.trim())
 }
 
-// The switch chooses which devices a name may be, so each case sets it, whichever driver the suite runs on.
-function withDriver<T>(value: string, read: () => T): T {
-  const before = process.env['RETEST_DRIVER']
-  process.env['RETEST_DRIVER'] = value
-  try {
-    return read()
-  } finally {
-    if (before === undefined) delete process.env['RETEST_DRIVER']
-    else process.env['RETEST_DRIVER'] = before
-  }
-}
-
 function targetOf(config: LoadedConfig, app = 'web') {
   const target = config.apps.get(app)?.targets.values().next().value
   assert.ok(target !== undefined && 'browser' in target && target.browser !== 'electron')
@@ -176,6 +164,12 @@ describe('browser context settings', () => {
     )
   })
 
+  test('headlessShell, which Chromium no longer needs, is refused by name in a config no type check reads', () => {
+    assert.deepEqual(problems({ apps: { web: { browser: 'chromium', headlessShell: true } } }), [
+      'apps.web.headlessShell: is no longer needed: Playwright picks the headless build of Chromium itself. Leave out headlessShell',
+    ])
+  })
+
   test('an Electron target takes no context settings, and its keys read as they always have', () => {
     assert.deepEqual(problems({ apps: { desk: { browser: 'electron', executablePath: 'electron', appPath: 'app', locale: 'de-DE', recordHar: {} } } }), [
       'apps.desk.locale: unknown key',
@@ -185,24 +179,11 @@ describe('browser context settings', () => {
 })
 
 describe('devices by name', () => {
-  test("Retest's own drivers know their four devices and refuse any other name as before", () => {
-    withDriver('', () => {
-      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 7' } } }), [
-        'apps.phone.emulate: expected one of "Pixel 9", "Galaxy S24", "iPhone 17", "iPad Pro 11" or object, received "Pixel 7"',
-      ])
-      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 7 } } }), [
-        'apps.phone.emulate: expected one of "Pixel 9", "Galaxy S24", "iPhone 17", "iPad Pro 11" or object, received 7',
-      ])
-      assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'iPhone 17' }) } }), 'phone').emulate, 'iPhone 17')
-    })
-  })
-
-  test("on the Playwright driver a name of Playwright's devices is taken, and another is refused with the nearest one", () => {
-    withDriver('playwright', () => {
-      assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'Pixel 7' }) } }), 'phone').emulate, 'Pixel 7')
-      assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'iPhone 17' }) } }), 'phone').emulate, 'iPhone 17')
-      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 99' } } }), ['apps.phone.emulate: expected one of Playwright\'s devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?'])
-      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 7 } } }), ["apps.phone.emulate: expected one of Playwright's devices or object, received 7"])
-    })
+  test("a name of Playwright's devices is taken, and another is refused with the nearest one", () => {
+    assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'Pixel 7' }) } }), 'phone').emulate, 'Pixel 7')
+    assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'iPhone 17' }) } }), 'phone').emulate, 'iPhone 17')
+    assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'Galaxy S24' }) } }), 'phone').emulate, 'Galaxy S24')
+    assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 99' } } }), ['apps.phone.emulate: expected one of Playwright\'s devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?'])
+    assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 7 } } }), ["apps.phone.emulate: expected one of Playwright's devices or object, received 7"])
   })
 })

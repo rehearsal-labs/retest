@@ -9,7 +9,7 @@ Any count here describes this corpus only.
 | | |
 | --- | --- |
 | Playwright | `@playwright/test` 1.63.0 (`sha512-oxMK4vllB9RK5NQ2l1pq1IfOf2AvnEuj/vYGDj0H2nMtmtZpKtCwt/l00GEO6xjGfpBNAvjovvYdCm50dRQkpQ==`), `playwright` 1.63.0 (`sha512-+7ziBLidS4NaNCdt57SUDT+wYmmd5fmiQejUic/kb+YsYSCPyOOE9sebzMjNmQrsnNpDJqd4WHvV/8lfKfUDUg==`), `playwright-core` 1.63.0 (`sha512-rYCsBF/M5HjUch52bbtVONEFjv6Xu8sm8h72dNlR5bzIE1fvC/bxgspzkjSfU+MweEMmPM8KJebG6nnyxo5mCg==`), packed from the registry into a folder outside the repository (Apache-2.0) |
-| Retest | `@rehearsal-labs/retest` 0.0.0 from source at commit `unknown`, on the Playwright driver (`RETEST_DRIVER=playwright`) |
+| Retest | `@rehearsal-labs/retest` 0.0.0 from source at commit `306d06a2` |
 | Browser | Chrome 158.0.8127.88, the same executable for both runners, headless |
 | Node.js | v24.22.3 |
 | App | `fixtures/task-app`, a fresh one for each runner |
@@ -78,10 +78,6 @@ Any count here describes this corpus only.
 | F7.1-text | chooses a plan, ticks a box and picks a theme, naming the plan by its text | passes | passed | passed | yes |  | yes |
 | F7.3-text | the Business plan shows a seats choice that the other plans hide, naming each option by its text | passes | passed | passed | yes |  | yes |
 | F9.3-text | a genre filter narrows a search, naming the genre by its text | passes | passed | passed | yes |  | yes |
-
-On Retest's own drivers, which go in this release, F8.1 is a declared gap. These drivers refuse getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.
-
-On Retest's own drivers, which go in this release, F4.1-text, F5.1-text, F7.1-text, F7.3-text and F9.3-text are declared gaps. These drivers refuse selectOption with a bare string by name: they choose an option by its label or its value, never by either.
 
 ## Not in the corpus
 

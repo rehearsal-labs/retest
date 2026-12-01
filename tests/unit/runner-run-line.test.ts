@@ -4,14 +4,13 @@ import type { FakeBrowser, FakeOptions, FakePage } from '../support/fake-browser
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { runLine } from '../../src/runner/run-line.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
-import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { fakeBrowserCapabilities, fakeLauncher } from '../support/fake-browser.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 
 // One line of test code run on a page a run kept open, and on a page the caller owns, on the fake browser. Real Chrome
@@ -46,7 +45,7 @@ async function heldPage(extra: Partial<RunOptions> & { fake?: FakeOptions; confi
   const secrets = resolveSecrets(loaded.config, { RETEST_UNIT_LINE_PASSWORD: password })
   assert.ok(secrets.ok)
   const { launch, browsers } = fakeLauncher(fake)
-  const run: KeptRun = await runFiles(
+  const run: KeptRun = await runFilesWith(
     {
       files: ['tests/line.retest.ts'],
       rootDir: root,
@@ -62,7 +61,6 @@ async function heldPage(extra: Partial<RunOptions> & { fake?: FakeOptions; confi
     },
     [],
     launch,
-    fakeExecutable,
   )
   assert.ok(run.held !== undefined, run.notHeld)
   const [browser] = browsers
@@ -213,7 +211,7 @@ describe('one line of test code on a held page', () => {
 // C-004: a config that reads test ids from data-test, on a fake page whose driver finds by every locator form, as the
 // Playwright driver's does.
 const testIdConfig = config.replace("apps: { web:", "testIdAttribute: 'data-test',\n  apps: { web:")
-const findsEveryForm: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities, 'locatorForms']) }
+const findsEveryForm: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'locatorForms']) }
 
 function clickedLocators(browser: FakeBrowser): unknown[] {
   return browser.commands.filter((command) => command.kind === 'click').map((command) => ('locator' in command ? command.locator : undefined))

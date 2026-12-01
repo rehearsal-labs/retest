@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
@@ -12,7 +12,6 @@ import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { servePages } from './browser-harness.ts'
 import { configSource, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // A try line on a screen a run kept may use the members phase D added, as a test may: dblclick(), selectOption(),
@@ -68,7 +67,7 @@ test('checks the password', async ({ page }) => {
 })
 `
 
-const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 
 // The app's one target: Chromium at the test browser's path; Firefox and WebKit as the driver finds them.
 function targetOf(engine: WebEngine, baseUrl: string): string {
@@ -203,35 +202,27 @@ const secretCheck = "await expect(page.getByTestId('code')).toHaveValue('nothing
 
 test("a try line on a kept screen uses dblclick, selectOption, setChecked, their checks and a read, and prints no secret's or password field's value", { timeout: 600_000 }, async (t) => {
   const { command, printed, close } = await keptScreen(t, 'chromium', 3)
-  if (drivenByPlaywright()) {
-    for (const line of [
-      "await page.getByTestId('twice').dblclick()",
-      "await expect(page.getByTestId('said')).toHaveText('Clicked twice')",
-      "await page.getByTestId('country').selectOption('fr')",
-      "await expect(page.getByTestId('country')).toHaveValue('fr')",
-      "await page.getByTestId('news').setChecked(true)",
-      "await expect(page.getByTestId('news')).toBeChecked()",
-      "await page.getByTestId('news').setChecked(false)",
-      "await expect(page.getByTestId('news')).not.toBeChecked()",
-    ]) {
-      const tried = await command(`retest session try ${line}`, ['session', 'try', line])
-      assert.equal(tried.code, 0, `${line}\n${tried.stdout}${tried.stderr}`)
-    }
-  } else {
-    const twice = await command("retest session try dblclick, on Retest's own driver", ['session', 'try', "await page.getByTestId('twice').dblclick()"])
-    assert.equal(twice.code, 1)
-    assert.match(twice.stdout, /\nNot supported: doubleClick\nRetest's own Chromium driver cannot double-click\.\n/, 'the one error for a capability stands as it is')
+  for (const line of [
+    "await page.getByTestId('twice').dblclick()",
+    "await expect(page.getByTestId('said')).toHaveText('Clicked twice')",
+    "await page.getByTestId('country').selectOption('fr')",
+    "await expect(page.getByTestId('country')).toHaveValue('fr')",
+    "await page.getByTestId('news').setChecked(true)",
+    "await expect(page.getByTestId('news')).toBeChecked()",
+    "await page.getByTestId('news').setChecked(false)",
+    "await expect(page.getByTestId('news')).not.toBeChecked()",
+  ]) {
+    const tried = await command(`retest session try ${line}`, ['session', 'try', line])
+    assert.equal(tried.code, 0, `${line}\n${tried.stdout}${tried.stderr}`)
   }
   const checked = await command('retest session try toHaveValue on the secret', ['session', 'try', secretCheck])
   assert.equal(checked.code, 1, `${checked.stdout}${checked.stderr}`)
   assert.match(checked.stdout, /has value "\{\{code\}\}"/, "the secret's value reads as its name")
   // A read (C-069) answers with what the page shows, which the line prints; it never reads the field a secret was typed
   // into, nor a password field (R1), on either driver.
-  if (drivenByPlaywright()) {
-    const read = await command('retest session try a read', ['session', 'try', "console.log('read:', await page.getByTestId('said').textContent())"])
-    assert.equal(read.code, 0, `${read.stdout}${read.stderr}`)
-    assert.match(read.stdout, /\n {2}read: Clicked twice\n/)
-  }
+  const read = await command('retest session try a read', ['session', 'try', "console.log('read:', await page.getByTestId('said').textContent())"])
+  assert.equal(read.code, 0, `${read.stdout}${read.stderr}`)
+  assert.match(read.stdout, /\n {2}read: Clicked twice\n/)
   for (const testId of ['code', 'password']) {
     const line = `console.log('read:', await page.getByTestId('${testId}').inputValue())`
     const refused = await command(`retest session try inputValue on ${testId}`, ['session', 'try', line])
@@ -262,7 +253,7 @@ for (const engine of engines) {
     assert.equal(read.code, 1, `the read is refused\n${read.stdout}${read.stderr}`)
     const look = await command('retest session look', ['session', 'look'])
     assert.equal(look.code, 0, look.stderr)
-    if (drivenByPlaywright()) assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'the tree says the value is withheld')
+    assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'the tree says the value is withheld')
     assert.equal((await command('retest session look --trace', ['session', 'look', '--trace'])).code, 0)
     const run = runFolderOf(folder)
     assert.equal((await command('retest inspect', ['inspect', run])).code, 0)

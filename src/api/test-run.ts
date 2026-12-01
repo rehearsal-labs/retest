@@ -397,7 +397,7 @@ export class TestRun {
    * that opens the dialog, which the test sends as an ordinary command, so the wait holds no app and is no second
    * command. `wrap` is given how the action running on the app when the dialog opened ends, so its answer waits for that
    * action, as the wrapping form's does. A wait nothing awaited fails as `not_awaited`. Only the Playwright driver serves
-   * it; the parent refuses it by name on Retest's own drivers.
+   * it; the parent refuses it by name on any other page.
    */
   waitForDialogAhead<T>(wait: AheadWait, wrap: (dialog: DialogRecord, acted: Promise<void>) => T): Operation<T> {
     return this.#waitAhead('dialog', wait, (answer) => {

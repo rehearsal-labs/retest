@@ -1,4 +1,4 @@
-import type { PageNavigation, ProxyOptions, WebEngine } from '../../browser/contract.ts'
+import type { PageNavigation, ProxyOptions, WebEngine } from '../contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
 import type { BrowserContext, Frame, Page } from './library.ts'
 import type { MadeUpReader } from './network-documents.ts'

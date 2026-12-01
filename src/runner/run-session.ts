@@ -1,5 +1,5 @@
-import type { NewPageOptions, OwnedBrowser, RuntimeIdentity, SessionIdentity } from '../browser/contract.ts'
-import type { ElectronRuntime } from '../browser/electron.ts'
+import type { NewPageOptions, OwnedBrowser, RuntimeIdentity, SessionIdentity } from '../driver/contract.ts'
+import type { ElectronRuntime } from '../driver/electron.ts'
 import type { LoadedContextSettings, LoadedTarget } from '../config/loaded.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { DiagnosticsPolicy } from '../diagnostics/policy.ts'
@@ -23,8 +23,8 @@ import type { Reporter } from '../reporters/reporter.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactReference, RetentionMoment } from '../store/artifacts.ts'
 import type { RunStore } from '../store/run-store.ts'
-import type { FindExecutable, LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
-import type { ChildOutput, RunApps, RunOptions, Selection, StopReason } from './contract.ts'
+import type { LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
+import type { ChildOutput, RunOptions, Selection, StopReason } from './contract.ts'
 import type { HostChecks, TestHostCheck } from './host-checks.ts'
 import type { RunOutcome } from './outcome.ts'
 import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
@@ -35,19 +35,18 @@ import type { Attempt, Visit } from './schedule.ts'
 import type { RunJudges } from './fingerprint.ts'
 import type { HostPreparations, TestPreparation } from './preparation.ts'
 import type { AcquiredStage, HeldApp, ResourceLease, ResourceNeed } from './resources.ts'
-import type { StartMedia } from './run-media.ts'
+import type { DiscoverMedia, StartMedia } from './run-media.ts'
 import type { SecretEntryEnd } from './running-test.ts'
 import type { SessionLease } from './sessions.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
 import type { FilesPage } from './files.ts'
 import type { HeldPage, KeepPages } from './held-page.ts'
-import type { WebDriverChoice } from '../driver/choice.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { closeGraceMs } from '../browser/contract.ts'
+import { closeGraceMs } from '../driver/contract.ts'
 import { AttemptDiagnostics } from '../diagnostics/attempt.ts'
 import { defaultRecordingSettings, recordsApp, resolveRecording } from '../config/read-recording.ts'
 import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagnosticsFailure } from '../diagnostics/policy.ts'
@@ -56,7 +55,7 @@ import { unenforcedRuleParts } from '../driver/capabilities.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
-import { discoverPlaywrightMedia, runRecorder, startPlaywrightMedia } from '../media/playwright-media.ts'
+import { discoverPlaywrightMedia, sessionRecorder, startPlaywrightMedia } from '../media/playwright-media.ts'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { retestEventSchema } from '../protocol/events.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
@@ -101,7 +100,7 @@ import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
 import { runConfig } from './run-config.ts'
 import { runHostChecks } from './run-host-checks.ts'
-import { AttemptRecorder, discoverMediaLocation, RunMedia, startMediaProcess } from './run-media.ts'
+import { AttemptRecorder, discoverMediaLocation, LeftoverSweep, RunMedia, startMediaProcess } from './run-media.ts'
 import { abortGraceMs, RunningTest } from './running-test.ts'
 import { attemptKey, phasesOf, scheduleRun } from './schedule.ts'
 import { AttemptScreenshots, pictureApp, ScreenshotBaselines } from './screenshot-baselines.ts'
@@ -121,18 +120,16 @@ import { captureFailure, disposePages, openPage, saveState } from './test-pages.
 export type RunSessionOptions = {
   options: RunOptions
   reporters: readonly Reporter[]
-  launch: LaunchBrowser
-  findExecutable: FindExecutable
+  /** Starts every browser in the Playwright driver's place: tests pass a stand-in; absent, the driver starts it. */
+  launch?: LaunchBrowser
   store: RunStore
-  /** Starts an Electron app: Retest's own launcher when absent; tests pass a fake. */
+  /** Starts an Electron app: the Playwright driver's Electron launcher when absent; tests pass a fake. */
   launchElectron?: LaunchElectron
   /** Starts a native runtime, and launches a native app with its standard output kept: Retest's own when absent; tests pass stand-ins. */
   native?: { readonly start?: StartNative; readonly launchWithLogs?: LaunchWithLogs }
   /** Starts the media process of a run that records: Retest's own `retest-media` when absent; tests pass a stand-in. */
   startMedia?: StartMedia
-  discoverMedia?: import('./run-media.ts').DiscoverMedia
-  /** Which driver runs the web targets, as RETEST_DRIVER chose it for a run on Retest's own launchers; Retest's own when absent. */
-  webDriver?: WebDriverChoice
+  discoverMedia?: DiscoverMedia
   /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
   keep?: KeepPages
 }
@@ -144,15 +141,16 @@ const finishMarginMs = 5000
 
 // How long an attempt that ended as lost waits for its browser's own word of the loss. A page and its browser hear a
 // killed browser from the same closed connection, so the browser's word follows within milliseconds; one second leaves
-// room for a loaded machine. A browser that is still there, as after an outcome the page could not tell, costs that
-// attempt this second at most and never holds the run.
+// room for a loaded machine. A browser that is still there costs that attempt this second at most and never holds the
+// run.
 const lossHearingMs = 1000
 
 // Whether an attempt's verdict is its page answering that it was lost, in the words every web driver shares
-// (`connectionEnded`): lost before its input, or after it with the outcome unknown, with the reason in its details.
+// (`connectionEnded`): lost before its input, or after it with the outcome unknown, marked `lost` in its details. An
+// outcome the guard could not tell carries a reason too, with the browser alive, and is no loss (review 3, finding 8).
 function pageLost(verdict: Failure | undefined): boolean {
   if (verdict === undefined || (verdict.class !== 'session_lost' && verdict.class !== 'outcome_unknown')) return false
-  return typeof verdict.details?.['reason'] === 'string'
+  return verdict.details?.['lost'] === true
 }
 
 // Why a page a test's page opened has no diagnostics: Retest watches only the pages a test begins with.
@@ -330,7 +328,6 @@ export class RunSession {
   readonly #native: NativePool
   readonly #browsers: BrowserPool
   /** Lane D9: whether the run's web targets run on the Playwright driver, the only one that shares a browser with a raw test. */
-  readonly #playwrightDriver: boolean
   readonly #servers: AppServers
   readonly #secrets: SecretFiller
   readonly #hiddenVariables: string[]
@@ -387,7 +384,8 @@ export class RunSession {
   /** The pixel capture policy, once the run records anything or an app states its pixel rules. */
   readonly #policy: PixelCapturePolicy | undefined
   /** The run's one media process, in a run that records. */
-  readonly #media: RunMedia | undefined
+  // The run's two recorders, each started only when a session of its kind is recorded.
+  readonly #media: { readonly web: RunMedia; readonly native: RunMedia } | undefined
   /** The run's clock in whole microseconds, the clock frames are stamped with and every event's `elapsedMs` counts. */
   readonly #clockUs: () => number
   /** Each running attempt's recordings, by attempt id, and each attempt by its id for the policy's records. */
@@ -410,7 +408,7 @@ export class RunSession {
   #nativeEntryField: { sessionId: string; secret: string; field: NativeSecretField; exposedFromUs?: number } | undefined
   #mediaReleased = false
 
-  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia, webDriver, keep }: RunSessionOptions) {
+  constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
     const { apps, timeouts } = options
     this.#options = options
     this.#workers = options.workers ?? defaultWorkers()
@@ -456,15 +454,12 @@ export class RunSession {
       ...(native?.start === undefined ? {} : { start: native.start }),
       ...(native?.launchWithLogs === undefined ? {} : { launchWithLogs: native.launchWithLogs }),
     })
-    this.#playwrightDriver = webDriver?.ok === true && webDriver.driver === 'playwright'
     this.#browsers = new BrowserPool({
-      launch,
+      ...(launch === undefined ? {} : { launch }),
       ...(launchElectron === undefined ? {} : { launchElectron }),
-      ...(webDriver === undefined ? {} : { webDriver }),
       hiddenVariables: this.#hiddenVariables,
       redact: (text) => this.#redactor.redact(text),
       redactStream: () => this.#redactor.stream(),
-      findExecutable: named ? findExecutable : singleExecutable(apps, findExecutable),
       logFile: (app, target, instance) => store.pathOf(instanceLogFile(named ? targetBrowserLogFile(variantKey({ [app]: target })) : browserLogFile, instance)),
       headless: options.headless,
       named,
@@ -521,21 +516,22 @@ export class RunSession {
     this.#clockUs = microsecondsSince(this.#start)
     const inboxes = apps.kind === 'config' ? (apps.config.inboxes?.size ?? 0) : 0
     this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 || inboxes > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
-    // On the Playwright driver a run records in its own process over Playwright's ffmpeg, unless it records a native app;
-    // Retest's own drivers keep retest-media.
-    const recordedTargets = apps.kind === 'config' ? [...apps.config.apps].filter(([app]) => recordsApp(this.#recording, app, pixels)).flatMap(([, loaded]) => [...loaded.targets.values()]) : []
-    const playwrightMedia = runRecorder({ driver: webDriver?.ok === true ? webDriver.driver : undefined, targets: recordedTargets }) === 'playwright'
-    this.#media = this.#recordsApps
-      ? new RunMedia({
-          location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? (playwrightMedia ? discoverPlaywrightMedia : discoverMediaLocation))(options.media, process.env, timeouts.setup, signal),
-          start: startMedia ?? (playwrightMedia ? startPlaywrightMedia : startMediaProcess),
-          env: withoutVariables(process.env, this.#hiddenVariables),
-          signal: options.signal,
-          emit: (body) => void this.#events.emit(body),
-          timeouts: { start: timeouts.setup, close: timeouts.cleanup, leftovers: timeouts.cleanup },
-          runFolder: store.directory,
-        })
-      : undefined
+    // A web page records in Retest's own process over Playwright's ffmpeg; a phone's or a Mac app's screen records in
+    // retest-media. Either starts only when a session of its kind is recorded, and the first to start sweeps.
+    if (this.#recordsApps) {
+      const sweep = new LeftoverSweep()
+      const recorder = (discover: DiscoverMedia, start: StartMedia): RunMedia => new RunMedia({
+        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? discover)(options.media, process.env, timeouts.setup, signal),
+        start: startMedia ?? start,
+        env: withoutVariables(process.env, this.#hiddenVariables),
+        signal: options.signal,
+        emit: (body) => void this.#events.emit(body),
+        timeouts: { start: timeouts.setup, close: timeouts.cleanup, leftovers: timeouts.cleanup },
+        runFolder: store.directory,
+        sweep,
+      })
+      this.#media = { web: recorder(discoverPlaywrightMedia, startPlaywrightMedia), native: recorder(discoverMediaLocation, startMediaProcess) }
+    }
   }
 
   /**
@@ -659,7 +655,7 @@ export class RunSession {
       attempts: attempts.filter((attempt) => {
         const refusal =
           attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true }) ??
-          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), playwrightDriver: this.#playwrightDriver, targets: attempt.targets, apps: planned.config.apps })
+          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), targets: attempt.targets, apps: planned.config.apps })
         if (refusal === undefined) return true
         refused = true
         this.#record(file).tests.push(this.#notRun(this.#describe(attempt, planned), refusal))
@@ -1336,7 +1332,8 @@ export class RunSession {
     } finally {
       running.close()
     }
-    const observed = [...(report.observed ?? []), ...(checked?.failure === undefined ? [] : [checked.failure])]
+    // A word the test's process sent after its report was written fails the test as the report's own failures do (R6).
+    const observed = [...(report.observed ?? []), ...running.sentAfterReport, ...(checked?.failure === undefined ? [] : [checked.failure])]
     // A page a test's page opened is neither recorded nor watched for diagnostics, and its records say so.
     for (const popup of popups.all()) {
       const root = this.#popupRoots.get(popup.app) ?? popup.app
@@ -1351,7 +1348,7 @@ export class RunSession {
     const recordings = recorder === undefined ? {} : { recordings: await recorder.finish() }
     const verdict = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
-    const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()], report.timedOut ? 'timed_out' : 'failed')
+    const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()])
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
     if (pageLost(verdict)) await this.#hearLoss(pages)
     const browserLost = pages.some((page) => !this.#connected(page.browser))
@@ -1857,7 +1854,7 @@ export class RunSession {
     if (media === undefined) return undefined
     const { cleanup, setup } = this.#options.timeouts
     const recorder = new AttemptRecorder({
-      media,
+      media: (runtime) => (sessionRecorder(runtime) === 'playwright' ? media.web : media.native),
       runId: this.#runId,
       runFolder: this.#store.directory,
       testId: described.testId,
@@ -2209,16 +2206,17 @@ export class RunSession {
     }
   }
 
-  // Every recording is finished, and the media process closed and confirmed gone, before any browser, app or executor is
-  // asked to close, so evidence is saved first; then the partial files lost recordings left and no record names go. A
-  // run that records nothing has nothing here, and closes as it always has.
+  // Every recording is finished, and both recorders closed and their processes confirmed gone, before any browser, app
+  // or executor is asked to close, so evidence is saved first; then the partial files lost recordings left and no record
+  // names go. A run that records nothing has nothing here, and closes as it always has.
   async #releaseMedia(): Promise<void> {
     if (this.#media === undefined || this.#mediaReleased) return
     this.#mediaReleased = true
     await Promise.all([...this.#recorders.values()].map((recorder) => recorder.finish()))
-    const problem = await this.#media.close()
-    if (problem !== undefined) this.#events.reportFailure(problem)
-    if (this.#media.started) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
+    const recorders = [this.#media.web, this.#media.native]
+    const problems = await Promise.all(recorders.map((recorder) => recorder.close()))
+    for (const problem of problems) if (problem !== undefined) this.#events.reportFailure(problem)
+    if (recorders.some((recorder) => recorder.started)) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
   }
 
   // Browsers and servers write their own logs, and every log was redacted with what was known as it was written,
@@ -2396,10 +2394,3 @@ function recordIdentity({ testId, attemptId }: Pick<Described, 'testId' | 'attem
   return { testId, attemptId, app, sessionId }
 }
 
-// Milestone 1's mode runs the Chromium at its path as it is; an engine `--browser` names is found as a config's target
-// of that engine is.
-function singleExecutable(apps: RunApps, find: FindExecutable): FindExecutable {
-  if (apps.kind !== 'browser' || apps.browserPath === undefined) return find
-  const path = apps.browserPath
-  return async () => ({ ok: true, path })
-}

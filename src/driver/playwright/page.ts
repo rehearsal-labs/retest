@@ -1,9 +1,9 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedLook, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
-import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
-import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
-import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
-import type { PictureRequest, TakenPicture } from '../../browser/screenshot.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedLook, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
+import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
+import type { PopupArming, PopupWaitOptions } from '../popups.ts'
+import type { RouteRefusal, RouteRemoval } from '../routes.ts'
+import type { PictureRequest, TakenPicture } from '../screenshot.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { FrameSource } from '../../media/capture.ts'
 import type { SecretFieldWatch } from '../../media/policy.ts'
@@ -17,9 +17,9 @@ import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
 import type { TreeReading, TreeRequest } from './tree.ts'
-import { BrowserError } from '../../browser/browser-error.ts'
-import { heldByDialog } from '../../browser/dialogs.ts'
-import { originAndPath } from '../../browser/page-url.ts'
+import { BrowserError } from '../browser-error.ts'
+import { heldByDialog } from '../dialogs.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { formatSessionId } from '../../protocol/evidence.ts'
 import { errorMessage } from '../../protocol/failures.ts'
@@ -27,7 +27,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { check, click, fill, heardFocus, hover, tap, touchScreen } from './actions.ts'
+import { check, click, fill, heardFocus, hover, reasonForTimeout, tap, touchScreen } from './actions.ts'
 import { dragTo } from './actions-drag.ts'
 import { focusCommand } from './actions-focus.ts'
 import { setInputFiles } from './actions-files.ts'
@@ -37,12 +37,12 @@ import { browsersContextOptions, browsersOpenFailure, setViewportSize } from './
 import { Call } from './call.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
-import { connectionEnded, failureFromPlaywright } from './errors.ts'
+import { connectionEnded, failureFromPlaywright, withInputSaid } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { markSecretField } from './finders-reads.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
-import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
+import { addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -187,7 +187,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
     try {
       const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
-      return { result: heardFocus(result, call), input: call.input }
+      return { result: withInputSaid(command.kind, heardFocus(result, call), { input: call.input, stopped: call.signal?.aborted === true }), input: call.input }
     } finally {
       stopHearing?.()
     }
@@ -234,7 +234,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     const session = this.#session
     const stand = wrappedAs(command)
     const run = (): Promise<CommandResult> => (command.kind === 'observeLoadState' ? waitForLoadState(session, command, call) : focusCommand(session, command, call))
-    const work = (): Promise<CommandResult> => this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run))
+    const work = async (): Promise<CommandResult> => withInputSaid(command.kind, await this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run)), { input: call.input, stopped: call.signal?.aborted === true })
     if (key === undefined) return work()
     return (await dispatchPinned(stand, key, async () => ({ result: await work(), input: call.input }))).result
   }
@@ -318,14 +318,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#events.armPopup(options)
   }
 
-  addRoute(pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-    return addRoute(this.#session, pattern, answer, timeoutMs)
-  }
-
-  removeRoute(pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval> {
-    return removeRoute(this.#session, pattern, timeoutMs)
-  }
-
   onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {
     return onRouteRefused(this.#session, listener)
   }
@@ -373,8 +365,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // Lane D6: the field a secret went into is noted in its document's look engine, so no read gives it to the test (R1).
   async #fillSecret(command: ResolvedFill, call: Call): Promise<CommandResult> {
     const result = await fillSecret(this.#session, command, call)
-    if (result.ok) await markSecretField(this.#session, command)
-    return result
+    if (!result.ok) return result
+    const unmarked = await markSecretField(this.#session, command)
+    return unmarked === undefined ? result : { ok: false, failure: unmarked }
   }
 
   async #dispose(timeoutMs: number): Promise<void> {
@@ -400,12 +393,14 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       const lost = this.#loss.reason
       if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
       const result = await run()
-      if (!result.ok && result.failure.class === 'timeout') await call.outlast()
-      return result
+      if (result.ok || result.failure.class !== 'timeout') return result
+      await call.outlast()
+      return { ok: false, failure: await reasonForTimeout(this.#session, command, result.failure, described, timeoutMs) }
     } catch (error) {
       const failure = failureFromPlaywright(error, { command: described, timeoutMs, inputSent: call.inputSent, lost: this.#loss.reason, signal: call.signal })
-      if (failure.class === 'timeout' && call.signal?.aborted !== true) await call.outlast()
-      return { ok: false, failure }
+      if (failure.class !== 'timeout' || call.signal?.aborted === true) return { ok: false, failure }
+      await call.outlast()
+      return { ok: false, failure: await reasonForTimeout(this.#session, command, failure, described, timeoutMs) }
     }
   }
 

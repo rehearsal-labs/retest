@@ -1,17 +1,17 @@
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
+import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { scriptedTest } from '../support/scripted-process.ts'
 
 // The runner's part of phase D's finders (lane D1): a page whose driver did not declare `locatorForms` is never sent a
 // locator that uses one of its forms, for an action or a look, and is refused with the one error (lane C1); and the text
 // the new forms match is read by the guard that keeps a secret's value from reaching the page (R1).
 
-// A fake page whose driver declares what Retest's own Chromium driver does, and every locator form.
-const finds = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities, 'locatorForms']) }
+// A fake page whose driver declares what the fake browser does, and every locator form.
+const finds = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'locatorForms']) }
 
 const listitem = { by: 'role', role: 'listitem' } as const
 const newer: [string, LocatorRecipe][] = [
@@ -38,8 +38,8 @@ describe("a locator form Retest's own drivers do not find", () => {
       for (const answer of [look, click]) {
         assert.ok(!answer.ok, member)
         assert.equal(answer.failure.class, 'unsupported', member)
-        assert.equal(answer.failure.message, `Not supported: locatorForms\nThe fake browser cannot find with ${member}.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.`)
-        assert.deepEqual(answer.failure.details, { finder: member, capability: 'locatorForms', driver: 'retest', drives: 'chromium', inputSent: false })
+        assert.equal(answer.failure.message, `Not supported: locatorForms\nThe fake browser cannot find with ${member}.\nFind the element by test id, role, label or text.`)
+        assert.deepEqual(answer.failure.details, { finder: member, capability: 'locatorForms', driver: 'playwright', drives: 'chromium', inputSent: false })
       }
     }
     await run.finish()
@@ -83,7 +83,7 @@ describe("the config's test id attribute", () => {
     const look = await run.command(2, { kind: 'observe', locator: { by: 'testId', value: 'save' } })
     await run.finish()
     assert.ok(!look.ok)
-    assert.equal(look.failure.message, 'Not supported: locatorForms\nThe fake browser cannot find with testIdAttribute.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.')
+    assert.equal(look.failure.message, 'Not supported: locatorForms\nThe fake browser cannot find with testIdAttribute.\nFind the element by test id, role, label or text.')
     assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'])
   })
 })

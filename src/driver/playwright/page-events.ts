@@ -1,6 +1,6 @@
-import type { BrowserCommand, ChooserArm, FilesCapability, NewPageOptions, PageDownload, RequestResult, ResolvedInputFiles, WebSession } from '../../browser/contract.ts'
-import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
-import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
+import type { BrowserCommand, ChooserArm, FilesCapability, NewPageOptions, PageDownload, RequestResult, ResolvedInputFiles, WebSession } from '../contract.ts'
+import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
+import type { PopupArming, PopupWaitOptions } from '../popups.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -9,8 +9,8 @@ import type { Dialog, Download, FileChooser, Page } from './library.ts'
 import type { UnaskedWindows } from './page-events-windows.ts'
 import type { RawState } from './raw.ts'
 import type { PageSession } from './session.ts'
-import { heldByDialog, keptByBeforeunload, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from '../../browser/dialogs.ts'
-import { Listeners } from '../../browser/listeners.ts'
+import { heldByDialog, keptByBeforeunload, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from '../dialogs.ts'
+import { Listeners } from './listeners.ts'
 import { keepGuardRecord } from './guard.ts'
 import { answerUnseen, PageDialogs } from './page-events-dialogs.ts'
 import { pageDownload, PageFileChoosers } from './page-events-files.ts'
@@ -272,7 +272,7 @@ export class PageEvents {
 
   /** `close`: closes the page, its `beforeunload` handlers first. */
   closePage(call: Call): Promise<CommandResult> {
-    return closePage({ page: this.#session.page, dialogs: this.#dialogs, call })
+    return closePage({ page: this.#session.page, engine: this.#session.engine, dialogs: this.#dialogs, call })
   }
 
   /**

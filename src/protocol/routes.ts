@@ -22,9 +22,8 @@ export type UrlPatternRecord = { urlPattern: UrlPatternParts }
 
 /**
  * Which requests a route answers: a glob of the address, a regular expression searched for in the address with its own
- * flags, or a URL pattern. On the Playwright driver a glob follows Playwright's rules, and one that starts with neither
- * `*` nor a scheme is read against the page's base address. On Retest's own drivers a glob is of the whole address, `**`
- * matches any run of characters and `*` any run without a `/`, and a URL pattern is refused.
+ * flags, or a URL pattern. A glob follows Playwright's rules, and one that starts with neither `*` nor a scheme is
+ * read against the page's base address.
  */
 export type RoutePattern = string | TextPattern | UrlPatternRecord
 
@@ -162,13 +161,11 @@ export const routeReplySchema: Schema<RouteReply> = s.union([
 // A header's name is a token; its value holds no line break or NUL, which would end the header early.
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 const headerValue = /^[^\r\n\0]*$/
-const scheme = /^[a-z][a-z0-9+.-]*:\/\//i
 const base64Text = /^[A-Za-z0-9+/]*={0,2}$/
 
 /**
- * What the test process and the parent both refuse, as `usage`, in a route's pattern on every driver: a regular
- * expression JavaScript cannot read. What else a driver refuses is its own: Retest's own drivers take only a glob of the
- * whole address (`ownDriverRouteProblem`), and the Playwright driver refuses a glob Playwright cannot read.
+ * What the test process and the parent both refuse, as `usage`, in a route's pattern: a regular expression JavaScript
+ * cannot read. The driver refuses a glob Playwright cannot read.
  *
  * @example routePatternProblem({ pattern: '(', flags: '' }, 'page.route') // "page.route() takes a regular expression JavaScript can read: …"
  */
@@ -181,7 +178,7 @@ export function routePatternProblem(pattern: RoutePattern, call: RouteCall): str
 /**
  * What the test process and the parent both refuse, as `usage`, in a route's answer on every driver: a status that is
  * not a whole number, a header name that is not a token or a value with a line break, a body both as text and as bytes,
- * and bytes that are not base64. Retest's own drivers also take only a status from 200 to 599 (`ownDriverRouteProblem`).
+ * and bytes that are not base64.
  *
  * @example routeAnswerProblem({ status: 2.5 }, 'page.route') // 'page.route() takes status as a whole number, such as 404, received 2.5.'
  */
@@ -238,51 +235,6 @@ export function routeRequestProblem(request: RouteRequest): Failure | undefined 
   return problem === undefined ? undefined : { class: 'usage', message: problem }
 }
 
-/** A change to the routes as Retest's own drivers take it: a route of the page, with a glob or a regular expression. */
-export type OwnDriverRouteRequest = { kind: 'add'; pattern: string | TextPattern; answer: RouteAnswerRecord } | { kind: 'remove'; pattern: string | TextPattern }
-
-/**
- * A change to the routes as Retest's own drivers take it, or what they refuse in it, which the Playwright driver takes
- * (C-041, C-042): a route of the browser context and `unrouteAll`, which they never built, and a URL pattern, each
- * the one error naming `routes` and `driver`; and, as `usage` in the words they always used, an empty glob, a glob that is not a whole
- * address, which starts with `*` or a scheme such as `https://`, and a status outside 200 to 599. The parent asks it for
- * every page without the Playwright driver's routes, so nothing changes on those drivers. `refuse` words what they
- * never built, as the one error of the driver's declaration: what it cannot do, and what to do instead.
- *
- * @example ownDriverRoute({ kind: 'add', pattern: '/api/tasks', answer: {} }, refuse) // { ok: false, failure: { class: 'usage', message: "page.route() matches the whole address, received '/api/tasks'. …" } }
- */
-export function ownDriverRoute(request: RouteRequest, refuse: RouteRefusing): { ok: true; request: OwnDriverRouteRequest } | { ok: false; failure: Failure } {
-  const call = routeCallOf(request)
-  if (request.kind === 'removeAll') return { ok: false, failure: playwrightOnly(refuse, call, 'Take the routes away one pattern at a time with page.unroute().') }
-  if (request.scope === 'context') return { ok: false, failure: playwrightOnly(refuse, call, `Use page.${call.slice('context.'.length)}() on each page instead.`) }
-  const { pattern } = request
-  if (typeof pattern !== 'string' && 'urlPattern' in pattern) return { ok: false, failure: playwrightOnly(refuse, call, 'Write the pattern as a glob of the whole address or as a regular expression.', 'with a URL pattern') }
-  const problem = ownDriverGlobProblem(pattern, request.kind === 'add' ? 'route' : 'unroute') ?? (request.kind === 'add' ? ownDriverStatusProblem(request.answer) : undefined)
-  if (problem !== undefined) return { ok: false, failure: { class: 'usage', message: problem } }
-  return { ok: true, request: request.kind === 'add' ? { kind: 'add', pattern, answer: request.answer } : { kind: 'remove', pattern } }
-}
-
-function ownDriverGlobProblem(pattern: string | TextPattern, method: 'route' | 'unroute'): string | undefined {
-  if (typeof pattern !== 'string') return undefined
-  if (pattern === '') return `page.${method}() takes a pattern of the whole address, received an empty one.`
-  if (pattern.startsWith('*') || scheme.test(pattern)) return undefined
-  return `page.${method}() matches the whole address, received ${describeRoutePattern(pattern)}. Start it with ** or a scheme, such as '**/${pattern.replace(/^\/+/, '')}'.`
-}
-
-function ownDriverStatusProblem(answer: RouteAnswerRecord): string | undefined {
-  if ('abort' in answer || answer.status === undefined || (answer.status >= 200 && answer.status <= 599)) return undefined
-  return `page.route() takes status as a whole number from 200 to 599, received ${answer.status}.`
-}
-
-/** Words the refusal of a route call a driver never built, from what it cannot do and what to do instead. */
-export type RouteRefusing = (cannot: string, instead: string) => Failure
-
-// A call Retest's own drivers never built, with what they take instead.
-function playwrightOnly(refuse: RouteRefusing, call: RouteCall, instead: string, form?: string): Failure {
-  const what = form === undefined ? `${call}()` : `${call}() ${form}`
-  return refuse(`run ${what}, which only the Playwright driver runs`, instead)
-}
-
 /**
  * A route's pattern as a test writes it, whole: a glob as a string, a regular expression as its literal, and a URL pattern
  * by the parts that are not `*`. Whoever writes it down redacts it before cutting it, so no part of a secret is left
@@ -304,39 +256,6 @@ export function describeRoutePattern(pattern: RoutePattern): string {
 export function routeBodyBytes(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): number {
   if (answer.base64 !== undefined) return Buffer.byteLength(answer.base64, 'base64')
   return Buffer.byteLength(answer.body ?? '', 'utf8')
-}
-
-/**
- * The regular expression source of a glob of the whole address: `**` matches any run of characters, `*` any run without
- * a `/`, and every other character itself.
- *
- * @example new RegExp(globSource('https://example.com/api/**')).test('https://example.com/api/tasks/7') // true
- */
-export function globSource(glob: string): string {
-  let source = '^'
-  for (let index = 0; index < glob.length; index += 1) {
-    const character = glob[index] ?? ''
-    if (character !== '*') {
-      source += character.replace(/[\\^$.|?+()[\]{}/-]/g, '\\$&')
-      continue
-    }
-    const deep = glob[index + 1] === '*'
-    while (glob[index + 1] === '*') index += 1
-    source += deep ? '.*' : '[^/]*'
-  }
-  return `${source}$`
-}
-
-/**
- * Whether a route's pattern matches an address by the rules of Retest's own drivers: a glob the whole address, a regular
- * expression anywhere in it, and a URL pattern, which only the Playwright driver is given, by its parts.
- *
- * @example routeMatches({ pattern: '/tasks/\\d+$', flags: '' }, 'http://127.0.0.1:4173/api/tasks/7') // true
- */
-export function routeMatches(pattern: RoutePattern, url: string): boolean {
-  if (typeof pattern === 'string') return new RegExp(globSource(pattern)).test(url)
-  if ('urlPattern' in pattern) return new URLPattern(pattern.urlPattern).test(url)
-  return new RegExp(pattern.pattern, pattern.flags).test(url)
 }
 
 /**

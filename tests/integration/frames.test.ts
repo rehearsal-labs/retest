@@ -6,7 +6,6 @@ import { test } from 'node:test'
 import { readPng } from '../../src/shared/png.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, eventsOf, filesHolding, onlyEvent, repositoryRoot, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // A project whose tests find, act and check inside frames through page.frame(): a payment form in a frame of another
 // site, filled with a secret its origin may take and posted to its own server; an order form and a notes frame inside
@@ -170,15 +169,8 @@ test('looks inside a frame of the window', async ({ page }) => {
   const root = await writeProject(t, { 'retest.config.ts': config, 'tests/frame.retest.ts': tests })
   const run = await runProject(t, root, { timeouts: budgets({ test: 20_000 }) })
   const refused = testNamed(run, 'looks inside a frame of the window')
-  if (drivenByPlaywright()) {
-    // On the Playwright driver an Electron window's frames are found as a browser page's are (C-036, filled), so a
-    // window with no frame finds none, and nothing is sent.
-    assert.deepEqual([run.exit.code, refused.status, refused.failure?.class], [1, 'failed', 'not_found'], JSON.stringify(refused))
-    assert.match(refused.failure?.message ?? '', /^Could not click frame\(locator\('iframe'\)\)\.getByRole\('button', \{ name: 'Pay' \}\): no element matched within \d+ ms\. frame\(locator\('iframe'\)\) found no frame\.$/)
-    return
-  }
-  assert.deepEqual([run.exit.code, refused.status, refused.failure?.class], [2, 'error', 'unsupported'], JSON.stringify(refused))
-  // Retest's own driver of an Electron app declares no frames, so the runner refuses the click before the app is asked.
-  assert.equal(refused.failure?.message, "Not supported: frames\nRetest's own driver of an Electron app cannot reach inside a frame.\nRun this test on a target whose driver can reach inside a frame.")
-  assert.deepEqual(refused.failure?.details, { capability: 'frames', driver: 'retest', drives: 'electron', inputSent: false })
+  // On the Playwright driver an Electron window's frames are found as a browser page's are (C-036, filled), so a
+  // window with no frame finds none, and nothing is sent.
+  assert.deepEqual([run.exit.code, refused.status, refused.failure?.class], [1, 'failed', 'not_found'], JSON.stringify(refused))
+  assert.match(refused.failure?.message ?? '', /^Could not click frame\(locator\('iframe'\)\)\.getByRole\('button', \{ name: 'Pay' \}\): no element matched within \d+ ms\. frame\(locator\('iframe'\)\) found no frame\.$/)
 })

@@ -1,10 +1,9 @@
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { assertOk, browserPath, closeMs, goto, scratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane B10, finding 8 of the second review, on Chromium, Firefox and WebKit: every answer of one host check's reading
 // comes from one moment of the page. The page shows both of its messages, then neither, over and over, each state for
@@ -12,7 +11,6 @@ import { drivenByPlaywright } from './engines.ts'
 // the page never showed.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? undefined : "These cases are the Playwright driver's; set RETEST_DRIVER=playwright to run them."
 
 const flipping = `<!doctype html><title>Order</title><p id="placed"></p><p id="declined"></p><script>
 let both = false
@@ -26,7 +24,7 @@ flip()
 </script>`
 
 for (const engine of engines) {
-  test(`${engine}: every answer of a host check's reading comes from one moment of the page`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: every answer of a host check's reading comes from one moment of the page`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': flipping })
     const folder = await scratchFolder(t)
     const browser = await launchPlaywright({ engine, ...(engine === 'chromium' ? { executablePath: browserPath() } : {}), headless: true, logFile: join(folder, 'browser.log') }, setupMs)

@@ -242,19 +242,11 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(problems({ apps: { web: { browser: 'chromium', start: { command: 'npm run dev' } } } }), ['apps.web.start.ready: missing required key'])
   })
 
-  test('emulation: an unknown device lists the known ones, and a screen of your own is checked', () => {
-    // Retest's own drivers know four devices; the Playwright driver reads Playwright's table as a page opens (C-076,
-    // tests/unit/config-context-settings.test.ts), so the switch is held off for this one.
-    const switched = process.env['RETEST_DRIVER']
-    process.env['RETEST_DRIVER'] = ''
-    try {
-      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 99' } } }), [
-        'apps.phone.emulate: expected one of "Pixel 9", "Galaxy S24", "iPhone 17", "iPad Pro 11" or object, received "Pixel 99"',
-      ])
-    } finally {
-      if (switched === undefined) delete process.env['RETEST_DRIVER']
-      else process.env['RETEST_DRIVER'] = switched
-    }
+  test('emulation: an unknown device names the nearest known one, and a screen of your own is checked', () => {
+    // Playwright's table names the devices (C-076, tests/unit/config-context-settings.test.ts).
+    assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 99' } } }), [
+      'apps.phone.emulate: expected one of Playwright\'s devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?',
+    ])
     assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 } } } }), [
       'apps.phone.emulate.touch: missing required key',
     ])

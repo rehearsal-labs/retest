@@ -4,7 +4,7 @@ import type { AgentSession } from '../../src/agent/session.ts'
 import type { AgentFakeOptions, AgentFakePage, FakeElement } from './agent-fakes.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { AgentHost, openProblem } from '../../src/agent/host.ts'
+import { AgentHost, openProblem, withStandInBrowsers } from '../../src/agent/host.ts'
 import { readCommand } from '../../src/agent/session.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { AgentFramedPage, agentFakeLauncher } from './agent-fakes.ts'
@@ -20,14 +20,13 @@ type Opened = { session: AgentSession; page: AgentFakePage; host: AgentHost }
 
 async function openSession(t: TestContext, options: { fake?: AgentFakeOptions; request?: Partial<AgentOpenRequest>; host?: Partial<AgentHostOptions> } = {}): Promise<Opened> {
   const { launch, browsers } = agentFakeLauncher(options.fake)
-  const host = new AgentHost({
+  const host = withStandInBrowsers(new AgentHost({
     targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } },
     budget: new SessionBudget({ perOwner: 4, host: 8 }),
     logFolder: '/tmp/retest-agent-unit-logs',
-    launchers: { chromium: launch },
     timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 },
     ...options.host,
-  })
+  }), { chromium: launch })
   t.after(() => host.close())
   const opened = await host.open({ owner: 'agent-1', app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', baseUrl: 'http://127.0.0.1:4173', ...options.request })
   assert.ok(opened.ok, opened.ok ? '' : opened.failure.message)
@@ -62,7 +61,7 @@ describe('looks and references', () => {
 
   // Run on a driver that keys elements: on one that cannot, a reference into a list of three is refused by name (below).
   test('an action on a reference reads the look again, then acts on that element by its place', async (t) => {
-    const { session, page } = await openSession(t, { fake: { identity: true } })
+    const { session, page } = await openSession(t)
     page.show(toolbar)
     const observed = await session.observe(buttons)
     assert.ok(observed.ok)
@@ -137,7 +136,7 @@ describe('looks and references', () => {
 describe('actions without an element', () => {
   // On a driver that keys elements, so the reference into a list of three is pinned rather than refused.
   test('a press and a scroll take a reference, a locator or neither, and a navigation takes none', async (t) => {
-    const { session, page } = await openSession(t, { fake: { identity: true } })
+    const { session, page } = await openSession(t)
     page.show(toolbar)
     const observed = await session.observe(buttons)
     assert.ok(observed.ok)
@@ -161,7 +160,7 @@ describe('actions without an element', () => {
 describe('durable recipes from references', () => {
   // On a driver that keys elements, so the recipe is proven by the node it finds, not by the text it shows.
   test('a reference becomes a recipe by naming what it matched', async (t) => {
-    const { session, page } = await openSession(t, { fake: { identity: true } })
+    const { session, page } = await openSession(t)
     page.show(toolbar)
     const observed = await session.observe(buttons)
     assert.ok(observed.ok)
@@ -182,7 +181,8 @@ describe('durable recipes from references', () => {
     page.show(toolbar)
     const observed = await session.observe(buttons)
     assert.ok(observed.ok)
-    page.show([...toolbar, { role: 'button', name: 'Archive', text: 'Archive' }])
+    // Another button takes the first place, so the node the look listed there is no longer at it.
+    page.show([{ role: 'button', name: 'Archive', text: 'Archive' }, ...toolbar])
     const ref = observed.look.elements[0]?.ref
     assert.ok(ref !== undefined)
     const recipe = await session.recipe(ref, { by: 'testId', value: 'save-task' })
@@ -324,7 +324,7 @@ describe('secrets', () => {
     const newer = await session.observe({ by: 'filter', hasText: 'Saved', within: [{ by: 'role', role: 'paragraph' }] })
     assert.ok(!newer.ok)
     assert.equal(newer.failure.class, 'unsupported')
-    assert.match(newer.failure.message, /^Not supported: locatorForms\n.+ cannot find with filter\(\)\.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\.$/)
+    assert.match(newer.failure.message, /^Not supported: locatorForms\n.+ cannot find with filter\(\)\.\nFind the element by test id, role, label or text\.$/)
     assert.equal(newer.failure.details?.['capability'], 'locatorForms')
     const action = await session.act({ kind: 'click', locator: { by: 'altText', text: 'Logo' } })
     assert.ok(!action.result.ok)
@@ -398,72 +398,8 @@ async function heldCommand(page: AgentFakePage, kind: string): Promise<void> {
 }
 
 describe('a reference acts only on the element it names', () => {
-  test('on a driver that cannot pin, a reference into fields that show the same is refused by name after a re-sort, and nothing is typed', async (t) => {
+  test('a reference into fields that show the same acts on its own node', async (t) => {
     const { session, page } = await openSession(t)
-    assert.equal(session.pinsElements, false)
-    const { all, sorted } = fields()
-    page.show(all)
-    const look = await session.observe(textboxes)
-    assert.ok(look.ok)
-    const second = look.look.elements[1]
-    assert.ok(second !== undefined)
-    page.show(sorted)
-    const acted = await session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' })
-    assert.ok(!acted.result.ok)
-    assert.equal(acted.input, 'not_sent')
-    assert.deepEqual(acted.result.failure.details, { refused: 'unpinned', ref: 'o1.e1', sessionId: session.sessionId, engine: 'chromium' })
-    assert.match(acted.result.failure.message, /^o1\.e1 of [a-z0-9]{10}:owner is one of 3 elements o1 lists of getByRole\('textbox'\), and the chromium driver cannot hold one element from a look to an action, so the page could put another of them in its place before the input goes\. Retest sent nothing\./)
-    assert.deepEqual(page.typed, [])
-  })
-
-  test('on a driver that cannot pin, a reference into a longer list is refused by name, even with every element showing its own text', async (t) => {
-    const { session, page } = await openSession(t)
-    page.show(toolbar)
-    const look = await session.observe(buttons)
-    assert.ok(look.ok)
-    const cancel = look.look.elements[1]
-    assert.ok(cancel !== undefined)
-    const acted = await session.act({ kind: 'click', ref: cancel.ref })
-    assert.ok(!acted.result.ok)
-    assert.equal(acted.result.failure.details?.['refused'], 'unpinned')
-    assert.deepEqual(page.commands.map((command) => command.kind), ['observe', 'observe'], 'no click went')
-  })
-
-  test('on a driver that cannot pin, a reference to a look that keeps a match by its place is refused by name', async (t) => {
-    const { session, page } = await openSession(t)
-    page.show(toolbar)
-    const look = await session.observe({ ...buttons, pick: 'first' })
-    assert.ok(look.ok)
-    const first = look.look.elements[0]
-    assert.ok(first !== undefined)
-    const acted = await session.act({ kind: 'click', ref: first.ref })
-    assert.ok(!acted.result.ok)
-    assert.equal(acted.result.failure.details?.['refused'], 'unpinned')
-    assert.match(acted.result.failure.message, /^o1 keeps a match of getByRole\('button'\)\.first\(\) by its place/)
-  })
-
-  test("a reference to the only element its look listed acts through the look's own locator, so an element that appears beside it before the input goes refuses the action instead of moving it", async (t) => {
-    const { session, page } = await openSession(t, { fake: { hold: 'click' } })
-    const save = { role: 'button', name: 'Save', testId: 'save-task', text: 'Save' }
-    page.show([save])
-    const look = await session.observe({ by: 'role', role: 'button', name: 'Save' })
-    assert.ok(look.ok)
-    const only = look.look.elements[0]
-    assert.ok(only !== undefined)
-    const clicking = session.act({ kind: 'click', ref: only.ref })
-    await heldCommand(page, 'click')
-    page.show([{ role: 'button', name: 'Save', testId: 'save-draft', text: 'Save' }, save])
-    page.release()
-    const acted = await clicking
-    assert.ok(!acted.result.ok)
-    assert.equal(acted.result.failure.class, 'ambiguous')
-    assert.equal(acted.input, 'not_sent')
-    assert.deepEqual(acted.locator, { by: 'role', role: 'button', name: 'Save' }, "the look's own locator, keeping no place")
-  })
-
-  test('on a driver that pins, a reference into fields that show the same acts on its own node', async (t) => {
-    const { session, page } = await openSession(t, { fake: { identity: true } })
-    assert.equal(session.pinsElements, true)
     const { all } = fields()
     page.show(all)
     const look = await session.observe(textboxes)
@@ -475,8 +411,8 @@ describe('a reference acts only on the element it names', () => {
     assert.deepEqual(page.typed, [{ testId: 'f-2', value: 'meant for f-2' }])
   })
 
-  test('on a driver that pins, a re-sort before the action is refused as stale, and one while the action waits is refused as moved; nothing is typed', async (t) => {
-    const { session, page } = await openSession(t, { fake: { identity: true, hold: 'fill' } })
+  test('a re-sort before the action is refused as stale, and one while the action waits is refused as moved; nothing is typed', async (t) => {
+    const { session, page } = await openSession(t, { fake: { hold: 'fill' } })
     const { all, sorted } = fields()
     page.show(all)
     const before = await session.observe(textboxes)
@@ -511,22 +447,8 @@ describe('a recipe is proven, never guessed from text', () => {
     { testId: 'row-2-delete', role: 'button', name: 'Delete', text: 'Delete' },
   ]
 
-  test('on a driver that cannot compare elements, a recipe naming another element that shows the same text is refused by name', async (t) => {
+  test('a recipe finding another node is refused, and one finding the referenced node is proven', async (t) => {
     const { session, page } = await openSession(t)
-    page.show(rows())
-    const row2 = await session.observe({ by: 'testId', value: 'row-2-delete' })
-    assert.ok(row2.ok)
-    const ref = row2.look.elements[0]?.ref
-    assert.ok(ref !== undefined)
-    const recipe = await session.recipe(ref, { by: 'testId', value: 'row-1-delete' })
-    assert.ok(!recipe.ok)
-    assert.deepEqual(recipe.failure.details, { refused: 'unproven', engine: 'chromium' })
-    const own = await session.recipe(ref, { by: 'testId', value: 'row-2-delete' })
-    assert.deepEqual(own, { ok: true, locator: { by: 'testId', value: 'row-2-delete' }, described: "getByTestId('row-2-delete')" }, "the look's own locator, finding one element, is the recipe")
-  })
-
-  test('on a driver that keys elements, a recipe finding another node is refused, and one finding the referenced node is proven', async (t) => {
-    const { session, page } = await openSession(t, { fake: { identity: true } })
     page.show(rows())
     const row2 = await session.observe({ by: 'testId', value: 'row-2-delete' })
     assert.ok(row2.ok)
@@ -550,7 +472,7 @@ describe("the caller's lease and the host's hold", () => {
   test("an open asking to stay longer than the host's hold is refused by name, holding nothing", async (t) => {
     const { launch, browsers } = agentFakeLauncher()
     const budget = new SessionBudget({ perOwner: 4, host: 8 })
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget, logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, timeouts: { hold: 1000 } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget, logFolder: '/tmp/retest-agent-unit-logs', timeouts: { hold: 1000 } }), { chromium: launch })
     t.after(() => host.close())
     const opened = await host.open({ owner: 'agent-1', app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', holdMs: 2_147_483_647 })
     assert.ok(!opened.ok)
@@ -613,7 +535,7 @@ describe('what a session may take from its host', () => {
   // C-113: one owner's hiding is its own, so a placeholder never tells one owner that a text is another owner's secret.
   test("a value one owner's session read is hidden from that owner, and no placeholder of it reaches another owner", async (t) => {
     const { launch, browsers } = agentFakeLauncher()
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 }, secrets: { values: { token: { read: async () => 'the first owner token' } } } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 }, secrets: { values: { token: { read: async () => 'the first owner token' } } } }), { chromium: launch })
     t.after(() => host.close())
     const request = { app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', baseUrl: 'http://127.0.0.1:4173' } as const
     const first = await host.open({ ...request, owner: 'agent-1' })
@@ -638,7 +560,7 @@ describe('what a session may take from its host', () => {
 
   test('an open naming a secret the host does not hold is refused by name', async (t) => {
     const { launch } = agentFakeLauncher()
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, secrets: { values: { password: { value: 'correct horse battery staple' } } } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', secrets: { values: { password: { value: 'correct horse battery staple' } } } }), { chromium: launch })
     t.after(() => host.close())
     const opened = await host.open({ owner: 'agent-1', app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', secrets: ['password', 'admin-password'] })
     assert.ok(!opened.ok)

@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { ChildEvent, EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { LocatorCheckRecord } from '../../src/protocol/locator-checks.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'

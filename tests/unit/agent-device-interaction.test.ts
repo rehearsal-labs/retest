@@ -1,4 +1,4 @@
-import type { InputDispatch } from '../../src/browser/contract.ts'
+import type { InputDispatch } from '../../src/driver/contract.ts'
 import type { AgentDeviceInteractionOptions } from '../../src/native/agent-device/interaction.ts'
 import type { AgentDeviceAnswer, AgentDeviceMethod, AgentDevicePort } from '../../src/native/agent-device/package.ts'
 import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'

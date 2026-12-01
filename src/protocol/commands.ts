@@ -180,7 +180,16 @@ export type Observation = {
    * process or the door, as `valueWithheldFromRecord` says.
    */
   valueWithheld?: WithheldValue
+  /**
+   * R1 (D143): the one match's `text` and each listed match's text as every record writes them, when a field Retest
+   * typed a secret into, or anything inside one, made up part of them: that part reads `[withheld]`. Retest's own process
+   * judges `text` and `items` as they are, and writes, and hands the test file's process and the door, only these.
+   */
+  textWithheld?: TextWithheld
 }
+
+/** A look's text and listed texts as a record writes them (R1, D143). */
+export type TextWithheld = { text: string | null; items: string[] }
 
 /** A part of a look at the page: its address or its title. */
 export type PageLookPart = 'url' | 'title'
@@ -386,6 +395,7 @@ export const observationSchema: Schema<Observation> = s.object({
   emptyStep: s.optional(emptyStepSchema),
   facts: s.optional(observedFactsSchema),
   valueWithheld: s.optional(s.enum(withheldValues)),
+  textWithheld: s.optional(s.object({ text: s.nullable(s.string()), items: s.array(s.string()) })),
 })
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
@@ -453,7 +463,8 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
 
 /**
  * Names a page command the way a test writes it. A `fill` value is never shown; a secret shows its name, and a code
- * or a link from an inbox its placeholder. A long `press` key or option is cut short, as messages cut any text.
+ * or a link from an inbox its placeholder. Text typed on the page's keyboard shows only its length, as its record does.
+ * A long `press` key or option is cut short, as messages cut any text.
  *
  * @example describeCommand({ kind: 'click', locator: { by: 'testId', value: 'save-task' } }) // "getByTestId('save-task').click()"
  */
@@ -485,9 +496,15 @@ export function describeCommand(command: PageCommand): string {
     case 'hover':
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
-      const key = stringLiteral(shorten(command.key)) + (command.delay === undefined ? '' : `, { delay: ${command.delay} }`)
+      const delay = command.delay === undefined ? '' : `, { delay: ${command.delay} }`
+      const key = stringLiteral(shorten(command.key)) + delay
       if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
-      if (command.typed !== undefined) return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(${key})`
+      // Text typed on the page's keyboard is named by its length, as the step's record names it, never by its text, which
+      // every failure that names the command would otherwise carry (review 3, finding 9).
+      if (command.typed !== undefined) {
+        const characters = [...command.key].length
+        return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(text of ${characters} ${characters === 1 ? 'character' : 'characters'}${delay})`
+      }
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`
     }
     case 'select': {

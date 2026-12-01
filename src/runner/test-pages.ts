@@ -1,6 +1,6 @@
 import { NativePageAdapter } from './native-pool.ts'
 import { NativeError } from '../native/session.ts'
-import type { NewPageOptions, OwnedBrowser, OwnedPage, RuntimeIdentity, SessionIdentity } from '../browser/contract.ts'
+import type { NewPageOptions, OwnedBrowser, OwnedPage, RuntimeIdentity, SessionIdentity } from '../driver/contract.ts'
 import type { CaptureSpan, PixelDecision, PixelRequest } from '../media/policy.ts'
 import type { EventBody } from '../protocol/events.ts'
 import type { EvidenceReference } from '../protocol/evidence.ts'
@@ -10,7 +10,7 @@ import type { Evidence } from '../protocol/result.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { Opened } from './browser-pool.ts'
-import { BrowserError } from '../browser/browser-error.ts'
+import { BrowserError } from '../driver/browser-error.ts'
 import { openingCapabilities, undeclared } from '../driver/capabilities.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { settleWaitMs } from '../media/policy.ts'
@@ -80,19 +80,12 @@ export async function openPage(context: PagesContext, browser: OwnedBrowser, opt
 }
 
 /**
- * How the test a failure screenshot is for ended: it ran out of its time, or it failed otherwise. A test out of time
- * waits for the picture of a page still opening another document only as long as its stopped process gets to answer;
- * every other failure waits for its picture within the cleanup budget.
- */
-export type FailureEnding = 'timed_out' | 'failed'
-
-/**
  * Takes a screenshot of each page still reachable. Evidence never replaces the failure it illustrates; when it
  * cannot be taken, the reason is recorded.
  */
-export async function captureFailure(context: PagesContext, pages: readonly AppPage[], ending: FailureEnding): Promise<Evidence[]> {
+export async function captureFailure(context: PagesContext, pages: readonly AppPage[]): Promise<Evidence[]> {
   const evidence: Evidence[] = []
-  for (const page of pages) evidence.push(...(await screenshot(context, page, ending)))
+  for (const page of pages) evidence.push(...(await screenshot(context, page)))
   return evidence
 }
 
@@ -155,7 +148,7 @@ export async function disposePages(context: PagesContext, pages: readonly AppPag
 
 // The screenshot's event and its entry in the result name the session that took it, what took it, and when it came
 // back, as an ISO time and on the run's clock.
-async function screenshot(context: PagesContext, { app, page, browser, session, popup }: AppPage, ending: FailureEnding): Promise<Evidence[]> {
+async function screenshot(context: PagesContext, { app, page, browser, session, popup }: AppPage): Promise<Evidence[]> {
   if (context.interruption() !== undefined) return []
   const { testId, attemptId, named } = context
   const { sessionId } = session
@@ -174,21 +167,14 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   const askedUs = context.pixels?.clock()
   const before = withheldBy(context, { testId, attemptId, app, sessionId }, source)
   if (before !== undefined && before.pending !== true) return withheld(before)
-  // A page on its way to another document may have no picture to give: on a fresh macOS machine in CI, a capture asked
-  // for then went unanswered for 9999 ms, though the next document had painted a second in (17 November 2026). A test
-  // out of time waits for that picture only the second its stopped process gets to answer, and keeps it when it comes.
-  // That is Retest's own Chromium driver's capture; the Playwright driver's picture gets the cleanup budget, and no more
-  // (C-062): it is taken of the document the page still shows, or of the next once it commits.
-  const opening = ending === 'timed_out' && page.openingDocument?.() === true && page.capabilities.driver !== 'playwright'
-  const onPlaywright = page.capabilities.driver === 'playwright'
-  const captureMs = opening ? abortGraceMs : cleanup
+  // A web page's picture gets the cleanup budget, and no more (C-062): the Playwright driver takes it of the document
+  // the page still shows, or of the next once it commits. A native target's capture is given the second a stopped
+  // process gets to answer besides.
+  const native = page instanceof NativePageAdapter
   let nativeCapture: Awaited<ReturnType<NativePageAdapter['capture']>> | undefined
-  const capturing = page instanceof NativePageAdapter ? page.capture(captureMs).then((captured) => { nativeCapture = captured; if (!captured.ok) throw new NativeError(captured.failure); return captured.capture.png }) : page.screenshot(captureMs)
-  const shot = await bounded(capturing, timerMs(opening ? abortGraceMs : onPlaywright ? cleanup : cleanup + abortGraceMs), context.stopped)
+  const capturing = page instanceof NativePageAdapter ? page.capture(cleanup).then((captured) => { nativeCapture = captured; if (!captured.ok) throw new NativeError(captured.failure); return captured.capture.png }) : page.screenshot(cleanup)
+  const shot = await bounded(capturing, timerMs(native ? cleanup + abortGraceMs : cleanup), context.stopped)
   if (shot.status === 'stopped') return []
-  if (opening && shot.status !== 'done' && context.connected(browser)) {
-    return unavailable(`The page was still opening another document when the test ran out of time, and gave no picture within ${abortGraceMs} ms.`)
-  }
   if (shot.status === 'timed_out') return unavailable(`Taking a screenshot took longer than ${cleanup} ms.`)
   if (shot.status === 'failed') return unavailable(`Retest could not take a screenshot: ${errorMessage(shot.error)}`)
   // A screenshot asked for before a stretch began and back after it may show the secret, so it is asked about again.

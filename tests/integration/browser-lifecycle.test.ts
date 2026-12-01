@@ -1,22 +1,14 @@
-import type { ChildProcess } from 'node:child_process'
-import type { TestContext } from 'node:test'
-import type { Pages } from './browser-harness.ts'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Failure } from '../../src/protocol/failures.ts'
-import { BrowserError } from '../../src/browser/browser-error.ts'
-import { holdLaunch, launchOwnership, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
-import { closeGraceMs } from '../../src/browser/contract.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
+import { launchOwnership } from '../../src/shared/process-system.ts'
+import { closeGraceMs } from '../../src/driver/contract.ts'
 import {
   assertOk,
   awaitPosts,
-  browserPath,
   byTestId,
   click,
   closeMs,
@@ -30,18 +22,14 @@ import {
   openPage,
   processesUsing,
   profileOf,
-  scratchFolder,
   servePages,
   setupMs,
   timed,
   waitForGroupEnd,
   within,
 } from './browser-harness.ts'
-import { crashBrowser, drivenByPlaywright } from './engines.ts'
+import { crashBrowser } from './engines.ts'
 import { killBrowserFromOutside } from './outside-kill.ts'
-
-// A profile path ends in its folder's name after the platform's own separator.
-const pathSeparator = process.platform === 'win32' ? '\\\\' : '/'
 
 // Posts to /pressed with a synchronous request, so the server knows the press arrived, then never returns.
 const FREEZE_ON_PRESS = `<!doctype html><button data-testid="freeze" style="width: 200px; height: 60px">Freeze</button><script>
@@ -97,15 +85,14 @@ const BUSY_ON_PRESS = `<!doctype html><button data-testid="hold" style="width: 2
 
 const interrupted: Failure = { class: 'interrupted', message: 'The run was interrupted.' }
 
-// How long a click on the disabled button has waited when the Playwright driver's case acts on it. Retest's own driver
-// scrolls the button into view on its first look, which the page reports; Playwright waits for the button to be enabled
-// before it scrolls, so nothing in the page says the wait began, and a pause well inside the click's time stands in.
+// How long a click on the disabled button has waited when the case acts on it. Playwright waits for the button to be
+// enabled before it scrolls, so nothing in the page says the wait began, and a pause well inside the click's time
+// stands in.
 const playwrightWaitMs = 500
 
 // Waits until the click on the disabled button has begun to wait for it.
-async function clickWaits(site: Pages): Promise<void> {
-  if (drivenByPlaywright()) await delay(playwrightWaitMs) // nothing in the page tells that Playwright's wait began
-  else await awaitPosts(site, '/looked', 1)
+async function clickWaits(): Promise<void> {
+  await delay(playwrightWaitMs) // nothing in the page tells that Playwright's wait began
 }
 
 const STORAGE = `<!doctype html><p data-testid="before"></p><script>
@@ -164,7 +151,7 @@ test('a killed browser tells each disconnect listener once, including one added 
   // Retest's own driver hears the pipe close or the process end; the Playwright driver hears its connection end or the
   // process end, whichever comes first, and on Windows the connection's end comes first (C-140, the Chromium page
   // code's reason for a lost page, rebuilt in the new driver).
-  const killed = drivenByPlaywright() ? /^first: the browser (disconnected|process ended with .+)$/ : /^first: the browser (closed the pipe|process ended with signal SIGKILL)$/
+  const killed = /^first: the browser (disconnected|process ended with .+)$/
   assert.match(reasons[0] ?? '', killed)
 })
 
@@ -178,17 +165,13 @@ test('killing the browser while an action waits for its element ends the wait: l
   const page = await openPage(t, browser, site.url)
   assertOk(await goto(page, '/'))
   const clicking = timed(click(page, 'far', 10_000))
-  await clickWaits(site)
+  await clickWaits()
   await crashBrowser(browser)
   const { value, ms } = await clicking
   const failure = failureOf(value)
-  if (drivenByPlaywright()) {
-    assert.equal(failure.class, 'outcome_unknown', failure.message)
-    assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('far'\), so it cannot tell whether that took effect: /)
-  } else {
-    assert.equal(failure.class, 'session_lost', failure.message)
-    assert.match(failure.message, /^Retest lost the page before it could click getByTestId\('far'\): /)
-  }
+  assert.equal(failure.class, 'outcome_unknown', failure.message)
+  assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('far'\), so it cannot tell whether that took effect: /)
+
   assert.ok(ms < 3000, `the loss should end the wait, took ${ms} ms`)
 })
 
@@ -213,7 +196,7 @@ test('a click stopped before it pressed ends at once, sends nothing and says so'
   assertOk(await goto(page, '/'))
   const stop = new AbortController()
   const clicking = timed(page.execute({ kind: 'click', locator: byTestId('far') }, 10_000, stop.signal))
-  await clickWaits(site)
+  await clickWaits()
   stop.abort(interrupted)
   const { value, ms } = await clicking
   assert.deepEqual(failureOf(value), {
@@ -232,7 +215,7 @@ test('a click stopped before it pressed ends at once, sends nothing and says so'
 // Retest's own driver sends a click as its own steps and sends nothing after a stop. On the Playwright driver the click
 // is one call to Playwright's server, which finishes a click it has begun, so the page may hear the release and the
 // click after the stop (V5, D168). Either way the failure says the press went and may have taken effect (R4).
-test("a click stopped after its press was sent says the press was sent, and on Retest's own driver is never released", async (t) => {
+test('a click stopped after its press was sent says the press was sent', async (t) => {
   const site = await servePages(t, { '/': BUSY_ON_PRESS })
   const browser = await launch(t)
   const page = await openPage(t, browser, site.url)
@@ -253,12 +236,7 @@ test("a click stopped after its press was sent says the press was sent, and on R
   assert.ok(ms < 1500, `the click should end while the page is still busy, took ${ms} ms`)
   // The page answers once its press handler returns; a release sent before the stop would have been handled first.
   const status = (await observe(page, 'status')).text
-  if (drivenByPlaywright()) {
-    assert.ok(status === 'pressed' || status === 'pressed released clicked', `the page shows ${status}`)
-    return
-  }
-  assert.equal(status, 'pressed')
-  assert.equal((await observe(page, 'status')).text, 'pressed')
+  assert.ok(status === 'pressed' || status === 'pressed released clicked', `the page shows ${status}`)
 })
 
 test('a command stopped before it starts sends nothing', async (t) => {
@@ -294,7 +272,7 @@ test('a page that cannot open within its budget fails as a setup failure, and th
   assert.equal(refused.failure.class, 'setup_failed')
   // Retest's own driver names the protocol call that got no answer; the Playwright driver has none to name (C-137,
   // Retest's client for Chrome's protocol, deleted with the old drivers).
-  const tooLong = drivenByPlaywright() ? /^Opening a new page took longer than 1 ms\.$/ : /^Could not open a page: \S+ got no response within 1 ms$/
+  const tooLong = /^Opening a new page took longer than 1 ms\.$/
   assert.match(refused.failure.message, tooLong)
   const site = await servePages(t, { '/': '<!doctype html><p data-testid="text">Here</p>' })
   const page = await openPage(t, browser, site.url)
@@ -419,7 +397,7 @@ test('disposing a page ends only that page, and is safe to repeat', async (t) =>
     assert.deepEqual(error.failure, {
       class: 'session_lost',
       message: 'Retest lost the page before it could take a screenshot: the page was closed.',
-      details: { reason: 'the page was closed' },
+      details: { reason: 'the page was closed', lost: true },
     })
     return true
   })
@@ -436,92 +414,4 @@ test('each page starts with empty storage and cookies', async (t) => {
   const second = await openPage(t, browser, site.url)
   assertOk(await goto(second, '/'))
   assert.equal((await observe(second, 'before')).text, 'nothing no cookie')
-})
-
-/**
- * What a child prints first, failing by name if it exits first or prints nothing within `timeoutMs`, so a child that
- * dies without printing ends the test rather than holding the file open.
- */
-async function firstOutput(child: ChildProcess, exited: Promise<unknown[]>, timeoutMs: number): Promise<string> {
-  const { stdout } = child
-  assert.ok(stdout !== null, 'the child has a stdout pipe')
-  const printed = once(stdout, 'data').then(([chunk]: unknown[]) => String(chunk))
-  const ended = exited.then(([code, signal]: unknown[]) => assert.fail(`the child exited with ${String(code ?? signal)} before it printed anything`))
-  return within(Promise.race([printed, ended]), timeoutMs, `the child printed nothing within ${timeoutMs} ms`)
-}
-
-test('a child that exits before printing fails its first-output wait at once, naming the exit', async () => {
-  const child = spawn(process.execPath, ['-e', 'process.exit(4)'], { stdio: ['ignore', 'pipe', 'ignore'] })
-  const exited = once(child, 'exit')
-  await assert.rejects(within(firstOutput(child, exited, 10_000), 5000, 'the wait outlived the child'), /the child exited with 4 before it printed anything/)
-})
-
-test('a child that prints nothing fails its first-output wait within its bound', async (t) => {
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'ignore'] })
-  t.after(() => { child.kill('SIGKILL') })
-  const exited = once(child, 'exit')
-  await assert.rejects(firstOutput(child, exited, 300), /the child printed nothing within 300 ms/)
-})
-
-async function launchInChild(t: TestContext, mode: 'exit' | 'wait') {
-  const folder = await scratchFolder(t)
-  const launchModule = new URL('../../src/browser/launch.ts', import.meta.url).href
-  const script = `
-    import { launchBrowser } from ${JSON.stringify(launchModule)}
-    const browser = await launchBrowser({ executablePath: process.env.RETEST_BROWSER, logFile: process.env.RETEST_LOG, headless: true })
-    process.stdout.write(browser.pid + '\\n')
-    if (process.env.RETEST_MODE === 'exit') process.stdin.once('data', () => process.exit(3))
-    else setInterval(() => {}, 1000)
-  `
-  // On Windows the child is held in a job of this test's own, which holds the browser it launches too.
-  prepareOwnedLaunch()
-  const child = spawn(process.execPath, ['--conditions=retest-source', '--input-type=module', '-e', script], {
-    stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, RETEST_BROWSER: browserPath(), RETEST_LOG: join(folder, 'browser.log'), RETEST_MODE: mode },
-  })
-  const exited = once(child, 'exit')
-  assert.ok(child.pid !== undefined)
-  const ownership = holdLaunch(child)
-  assert.deepEqual(ownership.capture(), [])
-  t.after(() => assert.deepEqual(ownership.signal('SIGKILL'), []))
-  const line = await firstOutput(child, exited, 30_000)
-  const pid = Number(line.trim())
-  assert.ok(Number.isInteger(pid) && pid > 0, `the child printed ${line}`)
-  assert.deepEqual(ownership.capture(), [])
-  const browserOwnership = ownership.groupFor(pid)
-  assert.ok(browserOwnership !== undefined, 'the reported browser was recorded as a descendant of the launched child')
-  const profile = await profileOf(pid)
-  t.after(async () => {
-    assert.deepEqual(browserOwnership.signal('SIGKILL'), [])
-    await rm(profile, { recursive: true, force: true })
-  })
-  t.diagnostic(`child ${child.pid} launched browser ${pid} with profile ${profile}`)
-  return { child, exited, pid, profile, ownership }
-}
-
-test('when the owning process exits without closing the browser, the browser group is killed', async (t) => {
-  const { child, exited, pid, profile } = await launchInChild(t, 'exit')
-  assert.equal(groupExists(pid), true)
-  child.stdin?.write('go\n')
-  const [code] = await exited
-  assert.equal(code, 3, 'the exit code the process chose is kept')
-  await waitForGroupEnd(pid, 2000)
-  assert.equal(existsSync(profile), false)
-})
-
-test('when the owning process is killed outright, the browser exits because its pipe closed, and the next launch retains its profile', async (t) => {
-  const { child, exited, pid, profile, ownership } = await launchInChild(t, 'wait')
-  assert.match(profile, new RegExp(`[${pathSeparator}]retest-profile-${child.pid}-[A-Za-z0-9]+$`), 'the profile names the process that owns it')
-  assert.ok(child.pid !== undefined && ownership.verifiedIdentity(child.pid) !== undefined, 'the launched Retest process still has its recorded identity')
-  child.kill('SIGKILL')
-  await exited
-  await waitForGroupEnd(pid, 10_000)
-  assert.deepEqual(await processesUsing(profile), [])
-  assert.equal(existsSync(profile), true, 'nothing was left to remove it')
-  const next = await launch(t)
-  assert.equal(existsSync(profile), true, 'a later launch cannot prove the old profile is still disposable')
-  // Retest's own driver names a profile after the process that owns it; Playwright names its own temporary folder
-  // (C-132, Retest's own records and removal of a browser's profile, deleted for browsers).
-  const ownProfile = drivenByPlaywright() ? new RegExp(`[${pathSeparator}]playwright_chromiumdev_profile-[A-Za-z0-9]+$`) : new RegExp(`[${pathSeparator}]retest-profile-${process.pid}-[A-Za-z0-9]+$`)
-  assert.match(await profileOf(next.pid), ownProfile)
 })

@@ -1,4 +1,4 @@
-import type { NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../browser/contract.ts'
+import type { NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../driver/contract.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { DesktopLock } from './desktop-lock.ts'
 import type { ExecutorBuild, NativePinSet } from './executors.ts'

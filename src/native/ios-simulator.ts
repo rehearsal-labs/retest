@@ -1,4 +1,4 @@
-import type { AppBuild, NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../browser/contract.ts'
+import type { AppBuild, NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../driver/contract.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ExecutorBuild, NativePinSet } from './executors.ts'
 import type { AppBundle, PinnedExecutionIdentity, SimulatorDevice } from './identity.ts'

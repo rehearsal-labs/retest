@@ -10,7 +10,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { isRecord } from '../../src/browser/cdp/message.ts'
+import { isPlainObject } from '../../src/protocol/schema.ts'
 import { errorMessage } from '../../src/protocol/failures.ts'
 
 // What every capture proof shares: the media binary and ffmpeg it needs, a page whose pixels say what time it is, an
@@ -457,7 +457,7 @@ export class ChromiumTickerProof {
     queueMicrotask(() => {
       if (!this.#accepting) return
       const params = message['params']
-      if (!isRecord(params) || typeof params['data'] !== 'string') return
+      if (!isPlainObject(params) || typeof params['data'] !== 'string') return
       this.#seen += 1
       // Two bytes per character conservatively bounds the retained JavaScript strings without scanning or decoding.
       const stringBytes = params['data'].length * 2
@@ -465,7 +465,7 @@ export class ChromiumTickerProof {
       this.#stringBytes += stringBytes
       const sessionId = params['sessionId']
       const metadata = params['metadata']
-      const timestamp = isRecord(metadata) ? metadata['timestamp'] : undefined
+      const timestamp = isPlainObject(metadata) ? metadata['timestamp'] : undefined
       this.#wire.push({
         ordinal: this.#seen,
         diagnosticObservedAtUs: this.#clock(),

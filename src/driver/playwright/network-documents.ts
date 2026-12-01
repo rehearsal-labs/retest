@@ -1,4 +1,5 @@
 import type { BrowserContext, Frame, Page, Request, Response } from './library.ts'
+import { Listeners } from './listeners.ts'
 
 // Which documents of a browser context a made-up response served: the fact a secret fill reads before it types (R1,
 // decisions D84 and D117). A secret is refused when any document that can read its field is made up: the field's own
@@ -27,7 +28,12 @@ import type { BrowserContext, Frame, Page, Request, Response } from './library.t
 // suffix list that errs only towards counting a document. An address by IP is its own site.
 //
 // From the moment a secret is typed into a page, no route serves a document of the field's site to that page's group
-// of windows for the rest of the test (D150, review finding 2): `refusesDocument` says which secret refuses it.
+// of windows for the rest of the test (D150, review finding 2): `refusesDocument` says which secret refuses it. A
+// service worker's own request carries no frame and, on Chromium, is no navigation even when it fetches a frame's
+// document, so a route's answer to it that a browser could show as a document is refused while a secret's page of its
+// site is open (review 3's finding 5). A document a service worker answers into the field's group of windows after the
+// secret is typed cannot be told from a made-up one, since a route may have filled the worker's cache before; nothing
+// can stop it then, so `onWorkerDocument` tells of it, and the test fails under R1 as for a made-up one.
 
 /** A document that can read a secret's field and that a made-up response served, or that Retest cannot tell from one. */
 export type MadeUpReader = {
@@ -45,8 +51,14 @@ export type MadeUpReader = {
   readonly untold?: 'served-before' | Untold
 }
 
-/** Why Retest cannot tell where a document came from: no answer it saw, a service worker's, or a script's `blob:` or `data:`. */
-export type Untold = 'unanswered' | 'service-worker' | 'created'
+/** A document a service worker answered after a secret was typed into a page of its group of windows and its site. */
+export type WorkerDocument = { readonly page: Page | undefined; readonly url: string; readonly secret: string }
+
+/**
+ * Why Retest cannot tell where a document came from: no answer it saw, a service worker's, or a script's `blob:` or
+ * `data:`; or, for `site-worker`, what a service worker of the field's site will serve into its windows (D186).
+ */
+export type Untold = 'unanswered' | 'service-worker' | 'created' | 'site-worker'
 
 /** What Retest knows of the document a frame shows, as of the latest commit it heard. */
 type Standing = {
@@ -97,10 +109,20 @@ export class ContextDocuments {
   #routed = false
   // Pages a secret was typed into, the site of the field, and the secret's name (D150).
   readonly #typed: { readonly page: Page; readonly site: string; readonly secret: string }[] = []
+  readonly #workerDocuments: Listeners<WorkerDocument>
 
   constructor(context: BrowserContext, onListenerError: (error: unknown) => void) {
     this.#context = context
     this.#onListenerError = onListenerError
+    this.#workerDocuments = new Listeners(onListenerError)
+  }
+
+  /**
+   * Tells of each document a service worker answered into the group of windows of a page a secret was typed into, of
+   * the field's site, after the secret was typed (review 3's finding 5). Returns a function that stops listening.
+   */
+  onWorkerDocument(listener: (document: WorkerDocument) => void): () => void {
+    return this.#workerDocuments.add(listener)
   }
 
   /** Takes a page Retest set up in the context: followed at once once the context has had a route, and from its first route otherwise. */
@@ -144,17 +166,14 @@ export class ContextDocuments {
   /**
    * The name of the secret whose typing refuses a route's answer to `request` (D150): a navigation of the site of a
    * field a secret was typed into, in that page or a page of its group of windows. A navigation whose page Playwright
-   * cannot name yet, such as a popup's first, is refused too, since Retest cannot tell which group it joins.
+   * cannot name yet, such as a popup's first, is refused too, since Retest cannot tell which group it joins. So is a
+   * service worker's request answered with what a browser could show as a document (`asDocument`), since the worker
+   * may hand it to any window of its site (review 3's finding 5).
    */
-  async refusesDocument(request: Request): Promise<string | undefined> {
-    if (!request.isNavigationRequest()) return undefined
-    const page = frameOf(request)?.page()
-    for (const typed of this.#typed) {
-      if (typed.page.isClosed() || !sameSite(typed.site, request.url())) continue
-      if (page === undefined || page === typed.page) return typed.secret
-      if ((await groupOf(typed.page)).some(({ member }) => member === page)) return typed.secret
-    }
-    return undefined
+  refusesDocument(request: Request, asDocument: boolean): Promise<string | undefined> {
+    const ofWorker = request.serviceWorker() !== null
+    if (!request.isNavigationRequest() && !(ofWorker && asDocument)) return Promise.resolve(undefined)
+    return this.#typedFor(frameOf(request)?.page(), request.url())
   }
 
   /** Notes that a route answered `request` with a response, as `route` names it. */
@@ -201,7 +220,30 @@ export class ContextDocuments {
         if (madeUp !== undefined) return madeUp
       }
     }
+    // D186: a service worker of the field's site, which may serve what a route put in its cache into the field's
+    // windows after the secret. Playwright names a context's workers on Chromium alone, the one engine where a route
+    // reaches a worker's own requests; a worker stays named once it stops. With no frame for the field, any counts.
+    const worker = this.#context.serviceWorkers().find((each) => origin === undefined || sameSite(each.url(), origin))
+    if (worker !== undefined) return { frame: field ?? page.mainFrame(), url: worker.url(), whose: 'field', untold: 'site-worker' }
     return undefined
+  }
+
+  // The secret typed into a page whose group of windows `page` is in, of the site of `url`. With no page, any open page
+  // a secret was typed into on that site counts.
+  async #typedFor(page: Page | undefined, url: string): Promise<string | undefined> {
+    for (const typed of this.#typed) {
+      if (typed.page.isClosed() || !sameSite(typed.site, url)) continue
+      if (page === undefined || page === typed.page) return typed.secret
+      if ((await groupOf(typed.page)).some(({ member }) => member === page)) return typed.secret
+    }
+    return undefined
+  }
+
+  // A document a service worker answered, with no route of its own: told when a secret's page of its group and site is open.
+  async #workerAnswered(request: Request): Promise<void> {
+    const page = frameOf(request)?.page()
+    const secret = await this.#typedFor(page, request.url())
+    if (secret !== undefined) this.#workerDocuments.emit({ page, url: request.url(), secret })
   }
 
   #listen(page: Page): void {
@@ -270,6 +312,7 @@ export class ContextDocuments {
     arrival.answered = true
     arrival.route = this.#served.get(request)
     arrival.fromWorker = response.fromServiceWorker()
+    if (arrival.fromWorker && arrival.route === undefined) this.#workerAnswered(request).catch(this.#onListenerError)
     this.#place()
     // A document that committed before its answer arrived is settled by it.
     const frame = frameOf(request)

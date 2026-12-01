@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { LookingPage } from '../../src/runner/before-action.ts'
 import type { CommandResult, Observation, PageCommand } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
@@ -108,6 +108,19 @@ describe('the look before an action', () => {
     assert.ok(looks > 0)
     assert.equal(looked.ok ? undefined : looked.failure.class, 'not_actionable')
     assert.equal(looked.ok ? undefined : looked.failure.details?.['rule'], 'R7')
+  })
+
+  // Lane G1 (this file on Windows): a look handed what was left of the time can answer that its time ran out a moment
+  // before the action's own time is up, where timers are coarse. It keeps what the looks before it saw, and the answer
+  // waits for the action's whole time.
+  test("a look whose own time runs out before the action's keeps what the looks before it saw, once the whole time is up", async () => {
+    const late: CommandResult = { ok: false, failure: { class: 'timeout', message: "The page did not answer within 1 ms while Retest tried to read getByTestId('field').", details: { inputSent: false } } }
+    const page = fakePage(() => seen(1, { visible: false }))
+    const startedAt = performance.now()
+    const early: LookingPage = { ...page, execute: async (command, timeoutMs, signal) => (performance.now() - startedAt >= 60 ? late : page.execute(command, timeoutMs, signal)) }
+    const looked = await look(early, { kind: 'press', locator: field, key: 'Enter' }, 200) // the look's own time runs out well within the action's
+    assert.equal(looked.ok ? undefined : looked.failure.class, 'not_actionable')
+    assert.ok(performance.now() - startedAt >= 199, 'answered once the whole time was up')
   })
 
   test("gives a look's own failure back as it is, and sends nothing after it", async () => {

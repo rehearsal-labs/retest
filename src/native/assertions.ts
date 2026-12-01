@@ -1,10 +1,11 @@
-import type { NativeKind } from '../browser/contract.ts'
+import type { NativeKind } from '../driver/contract.ts'
 import type { RunTime } from '../api/run-time.ts'
 import type { Observation } from '../protocol/commands.ts'
 import type { Failure, TruncatedText } from '../protocol/failures.ts'
 import type { LocatorCheck, LocatorCheckRecord } from '../protocol/locator-checks.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { NativeElement, NativeTree, StateReading } from './locators.ts'
+import type { SecureFieldMemory } from './secure-fields.ts'
 import type { NativeReference } from './session.ts'
 import { hostTime } from '../api/run-time.ts'
 import { pollDelay } from '../assertions/look-until.ts'
@@ -42,7 +43,7 @@ export type NativeLook = { readonly observation: NativeObservation; readonly mat
  *
  * @example observeTree(tree, { by: 'testId', value: 'created-task-state' }).ok // true
  */
-export function observeTree(tree: NativeTree, recipe: LocatorRecipe): { readonly ok: true; readonly observation: NativeObservation; readonly matches: readonly NativeElement[] } | { readonly ok: false; readonly failure: Failure } {
+export function observeTree(tree: NativeTree, recipe: LocatorRecipe, secureFields?: SecureFieldMemory): { readonly ok: true; readonly observation: NativeObservation; readonly matches: readonly NativeElement[] } | { readonly ok: false; readonly failure: Failure } {
   const located = locate(tree, recipe)
   if (!located.ok) return located
   const { matches } = located
@@ -64,8 +65,9 @@ export function observeTree(tree: NativeTree, recipe: LocatorRecipe): { readonly
     itemsTruncated: matches.length > observedItemLimit,
     ...(located.emptyStep === undefined ? {} : { emptyStep: located.emptyStep }),
     // R1 (D143): a secure text field's value is withheld from every record whatever the platform gave for it, plain
-    // text, bullets or nothing; the check is judged on it as it is.
-    ...(single?.type === 'SecureTextField' ? { valueWithheld: 'secure' as const } : {}),
+    // text, bullets or nothing, and so is the value of a field that was one at an earlier look of the session, which a
+    // password toggle turned into an ordinary field (secure-fields.ts); the check is judged on it as it is.
+    ...(single !== undefined && (single.type === 'SecureTextField' || secureFields?.wasSecure(single, tree) === true) ? { valueWithheld: 'secure' as const } : {}),
   }
   return { ok: true, observation, matches }
 }

@@ -1,4 +1,4 @@
-import type { BrowserCommand, DispatchedCommand, PageNavigation } from '../../src/browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, PageNavigation } from '../../src/driver/contract.ts'
 import type { Locator } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
@@ -116,7 +116,7 @@ describe('a look the main frame commits during', () => {
 
   // A page whose one look commits the next document while it reads, then answers as the document being left once
   // `hold` returns; every later look reads the new document at once.
-  type FakeLocator = { locator(): FakeLocator; or(): FakeLocator; textContent(): Promise<string> }
+  type FakeLocator = { locator(): FakeLocator; or(): FakeLocator; textContent(): Promise<string>; frames(): FakeLocator[] }
 
   function committingPage(hold: () => void): { session: PageSession; locator: Locator } {
     const listeners = new Set<(navigation: PageNavigation) => void>()
@@ -124,6 +124,8 @@ describe('a look the main frame commits during', () => {
     const fake: FakeLocator = {
       locator: () => fake,
       or: () => fake,
+      // A page of one frame, whose look notes its own password fields (R1).
+      frames: () => [fake],
       textContent: async (): Promise<string> => {
         looks += 1
         if (looks > 1) return answer('http://127.0.0.1:4173/new')

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { wheelDelta, wheelUnits } from '../../src/browser/wheel-delta.ts'
+import { wheelDelta, wheelUnits } from '../../src/driver/playwright/wheel-delta.ts'
 
 // How a Chromium browser reads a wheel's delta, by the version it reports: in CSS pixels from Chrome 158.0.8111.0, the
 // first build that scales the delta by the page's zoom itself, and in the viewport's own pixels before it.
