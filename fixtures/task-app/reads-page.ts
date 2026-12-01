@@ -119,14 +119,18 @@ const passwordPage = `<!doctype html>
 </body></html>`
 
 // Fields that remake what is typed into them once it is done, as checkout and sign-in pages do: the card number in
-// groups of four, kept in its value attribute as React keeps it and in a data- mirror; a code upper-cased; an editable
-// note upper-cased; and a textarea whose text holds its value upper-cased, as React keeps a textarea's text.
+// groups of four, kept in its value attribute as React keeps it and in a data- mirror; a code upper-cased, in the field
+// and in a data- copy, beside a data-state of its own; a key reversed into a data- copy; a PIN field whose maxlength is
+// the PIN typed; an editable note upper-cased; and a textarea whose text holds its value upper-cased, as React keeps a
+// textarea's text.
 const typedPage = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Typed</title></head>
 <body>
   <div data-testid="box">
     <label>Card <input data-testid="card" name="card"></label>
-    <label>Code <input data-testid="code" name="code"></label>
+    <label>Code <input data-testid="code" name="code" data-state="ready"></label>
+    <label>Reversed <input data-testid="rev" name="rev"></label>
+    <label>PIN <input data-testid="pin" name="pin" inputmode="numeric" maxlength="7391"></label>
     <div data-testid="note" contenteditable="true"></div>
     <label>Key <textarea data-testid="key"></textarea></label>
     <p data-testid="saved">Saved</p>
@@ -141,7 +145,12 @@ const typedPage = `<!doctype html>
       card.setAttribute('data-value', card.value)
     })
     const code = byTestId('code')
-    code.addEventListener('change', () => { code.value = code.value.toUpperCase() })
+    code.addEventListener('change', () => {
+      code.value = code.value.toUpperCase()
+      code.setAttribute('data-upper', code.value)
+    })
+    const rev = byTestId('rev')
+    rev.addEventListener('change', () => { rev.setAttribute('data-reversed', [...rev.value].reverse().join('')) })
     const note = byTestId('note')
     note.addEventListener('blur', () => { note.textContent = note.textContent.toUpperCase() })
     const key = byTestId('key')
@@ -149,12 +158,13 @@ const typedPage = `<!doctype html>
   </script>
 </body></html>`
 
-// A password field the page filled, which its "show" button swaps for a new text field, as Vue's v-if, Svelte's {#if}
-// and Angular's @if do: the new field has the old one's id, name and label.
+// A password field the page filled and marks invalid, as a form's validation does, which its "show" button swaps for a
+// new text field, as Vue's v-if, Svelte's {#if} and Angular's @if do: the new field has the old one's id, name and
+// label.
 const swapPage = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Swap</title></head>
 <body>
-  <div><label for="secret">Secret</label><input id="secret" name="secret" type="password" value="${PASSWORD_CANARY}"></div>
+  <div><label for="secret">Secret</label><input id="secret" name="secret" type="password" value="${PASSWORD_CANARY}" data-state="invalid" data-invalid=""></div>
   <button data-testid="show">Show secret</button>
   <p data-testid="status">Hidden</p>
   <script>

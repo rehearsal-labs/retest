@@ -114,12 +114,13 @@ export const readFactsSource: string = String.raw`
     return false
   }
   // R1 (D143): what a password field, or a field Retest typed a secret into, gives of what was typed, beside its value
-  // and its text: the attributes a page keeps in step with it (value, as React does, aria-valuetext, aria-valuenow, a
-  // data- mirror) and any attribute, class attribute, style property or id that holds its value as it now is, letters
-  // and digits compared in any case. Each is withheld, so no record holds a secret in a form the page made of it.
+  // and its text: the attributes whose purpose is its value (value, which React keeps in step, aria-valuetext and
+  // aria-valuenow), always; and any other attribute, a data- one among them, class attribute, style property or id
+  // that holds its value as it now is, letters and digits compared in any case (D190). Each is withheld, and one that
+  // holds the value says so (holdsFieldValue), so no record holds a secret in a form the page made of it.
   const mirroredAttribute = (name) => {
     const lower = name.toLowerCase()
-    return lower === 'value' || lower === 'aria-valuetext' || lower === 'aria-valuenow' || lower.startsWith('data-')
+    return lower === 'value' || lower === 'aria-valuetext' || lower === 'aria-valuenow'
   }
   const lettersAndDigits = (text) => String(text).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
   const typedTextOf = (field) => (typeof field.value === 'string' ? field.value : field.textContent || '')
@@ -131,14 +132,21 @@ export const readFactsSource: string = String.raw`
   const withholdTyped = (facts, wanted, element) => {
     const why = typedFieldOf(element)
     if (why === undefined) return facts
-    if (typeof wanted.attribute === 'string' && typeof facts.attribute === 'string' && (mirroredAttribute(wanted.attribute) || holdsTypedValue(facts.attribute, element))) {
-      delete facts.attribute
-      facts.withheld = why
+    if (typeof wanted.attribute === 'string' && typeof facts.attribute === 'string') {
+      if (mirroredAttribute(wanted.attribute)) {
+        delete facts.attribute
+        facts.withheld = why
+      } else if (holdsTypedValue(facts.attribute, element)) {
+        delete facts.attribute
+        facts.withheld = why
+        facts.holdsFieldValue = true
+      }
     }
     for (const fact of ['css', 'id']) {
       if (fact in facts && holdsTypedValue(facts[fact], element)) {
         delete facts[fact]
         facts.withheld = why
+        facts.holdsFieldValue = true
       }
     }
     return facts

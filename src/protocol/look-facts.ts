@@ -73,7 +73,8 @@ export type WithheldValue = (typeof withheldValues)[number]
  * one that is neither an `<input>`, a `<textarea>` nor a `<select>`, nor the label of one. `box` is null for an element
  * the page lays out nowhere. `classes` holds the class attribute of each listed match, in order, as `items` lists them;
  * `texts` every match's `textContent`, in document order. `withheld` names the one fact the look did not read, and why
- * (R1); the fact itself is then left out.
+ * (R1); the fact itself is then left out. `holdsFieldValue` says it was left out because it holds what the field holds,
+ * rather than because it is the field's value or an attribute a page keeps in step with it (D190).
  */
 export type ObservedFacts = {
   editable?: 'editable' | 'disabled' | 'read-only' | null
@@ -82,6 +83,7 @@ export type ObservedFacts = {
   viewportRatio?: number
   attribute?: string | null
   withheld?: WithheldFact
+  holdsFieldValue?: true
   css?: string
   id?: string
   classes?: string[]
@@ -134,6 +136,7 @@ export const observedFactsSchema: Schema<ObservedFacts> = s.object({
   viewportRatio: s.optional(s.number({ min: 0 })),
   attribute: s.optional(s.nullable(s.string())),
   withheld: s.optional(s.enum(['password', 'secret'])),
+  holdsFieldValue: s.optional(s.literal(true)),
   css: s.optional(s.string()),
   id: s.optional(s.string()),
   classes: s.optional(s.array(s.string())),
