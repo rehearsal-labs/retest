@@ -8,7 +8,7 @@ import type { AgentLaunchers, AgentTarget } from './targets.ts'
 import type { AgentState, AgentTimeouts, SessionHost } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
-import { LaunchError } from '../driver/contract.ts'
+import { closeGraceMs, LaunchError } from '../driver/contract.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { isName } from '../protocol/names.ts'
@@ -435,10 +435,11 @@ export class AgentHost {
   }
 
   // Closes a browser within the cleanup budget and says what went wrong, if anything. Never rejects, even for a close
-  // that throws before it returns a promise.
+  // that throws before it returns a promise. A browser's close may wait `closeGraceMs` past its budget for its processes
+  // to go, so the host waits that and a grace of its own beyond it, as the run's browser pool does.
   async #closeNow(browser: OwnedBrowser): Promise<string | undefined> {
     const { cleanup } = this.#timeouts
-    const closed = await bounded(closing(browser, cleanup), timerMs(cleanup + graceMs))
+    const closed = await bounded(closing(browser, cleanup), timerMs(cleanup + closeGraceMs + graceMs))
     if (closed.status === 'failed') return `Closing a browser failed: ${errorMessage(closed.error)}`
     if (closed.status === 'timed_out') return `A browser did not close within the ${cleanup} ms cleanup budget.`
     return undefined
