@@ -21,7 +21,7 @@ as a session. See "A run that keeps its screen" below.
 | `settings.ts` | How long a session waits for a call, and how long it may stay open |
 | `targets.ts` | From a loaded config to the holder's browsers, and from `open({ app, target })` to one of them |
 | `holder.ts` | The holder: one `AgentHost`, the calls, one call at a time per session, the screens runs kept, and when it ends |
-| `look.ts` | The look: the page's address and title, its tree on the Playwright driver, and what came since the last look |
+| `look.ts` | The look: the page's address and title, its tree, and what came since the last look |
 | `try-line.ts` | The try: one line of test code on a session's page through the runner's `runLine`, and the line to keep |
 | `screen-watch.ts` | What a session's page did between two looks: dialogs, console errors and failed requests |
 | `answer-text.ts` | The words both doors print for every call's answer |
@@ -207,11 +207,11 @@ connection closes, as a cancelled MCP request does, stops its call.
 `look({ session, in? })` reads the screen once and sends no input (`look.ts`):
 
 - The address, cut to its origin and path with no query (`?…` stands for one), and the title.
-- The tree, on the Playwright driver only: its accessibility snapshot of the page, or of the one part `in` names, kept
+- The tree: Playwright's accessibility snapshot of the page, or of the one part `in` names, kept
   to what a person can act on and what announces itself, at most sixty lines and a count of the rest
   (`src/driver/playwright/tree.ts`). A password field's value is never in it: the driver reads which fields are
-  password fields in Playwright's utility world, where the page's scripts cannot fake an input's type, and takes their
-  values out of every line. A page whose driver reads no tree, as a stand-in browser of Retest's own tests, gets a
+  password fields, now or at any earlier look, in Playwright's utility world, where the page's scripts cannot fake an
+  input's type, and writes `value withheld` for each, whatever it holds. A page whose driver reads no tree, as a stand-in browser of Retest's own tests, gets a
   `not-read` tree with the reason.
 - `in` names a part as a line of the look writes it, a role and its name in quotes, such as `region "Cookies"`, or as
   the short trace writes a locator: `testId "notice"`, `label "Email"`, `text "Saved"`, `placeholder "…"`,
@@ -337,7 +337,7 @@ runs, waits for that holder to leave its place, at most ten seconds, before it s
 one; so a call right after the last session closed never reads an ending holder as one that died. A holder removes only
 its own record.
 
-The holder launches browsers as a run does, through the same drivers:
+The holder launches browsers as a run does, through the same driver:
 
 - On macOS and Linux each browser leads a process group of its own and talks to the holder over a pipe. A holder that
   is killed outright closes that pipe, and the browser ends with it.
