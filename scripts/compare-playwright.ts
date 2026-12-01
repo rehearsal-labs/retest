@@ -999,17 +999,26 @@ function driverNotes(comparison: Comparison): string[] {
   const other: DeclaringDriver | undefined = comparison.retest.driver === 'playwright' ? undefined : 'playwright'
   const differing = comparison.verdicts.filter((verdict) => supportOn(verdict.testCase, other).supported !== claimOf(comparison, verdict).supported)
   if (differing.length === 0) return []
-  const ids = differing.map((verdict) => verdict.testCase.id)
-  const listed = ids.length === 1 ? (ids[0] ?? '') : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1) ?? ''}`
-  const [first] = differing
-  const there = first === undefined ? supported() : supportOn(first.testCase, other)
-  const said = there.supported ? 'are declared supported.' : `are declared gaps. ${there.gap}`
   const drivers = other === 'playwright' ? 'On the Playwright driver' : "On Retest's own drivers, which go in this release,"
-  return [`${drivers} ${listed} ${said}`, '']
+  // One sentence for each claim the other driver makes, naming the cases that make it, so each gap keeps its reason.
+  const claims = new Map<string, { readonly support: Support; readonly ids: string[] }>()
+  for (const verdict of differing) {
+    const there = supportOn(verdict.testCase, other)
+    const key = there.supported ? '' : there.gap
+    const group = claims.get(key) ?? { support: there, ids: [] }
+    group.ids.push(verdict.testCase.id)
+    claims.set(key, group)
+  }
+  return [...claims.values()].flatMap(({ support, ids }) => [`${drivers} ${listedIds(ids)} ${declared(support, ids.length)}`, ''])
 }
 
-function supported(): Support {
-  return { supported: true }
+function listedIds(ids: readonly string[]): string {
+  return ids.length === 1 ? (ids[0] ?? '') : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1) ?? ''}`
+}
+
+function declared(support: Support, count: number): string {
+  if (support.supported) return count === 1 ? 'is declared supported.' : 'are declared supported.'
+  return count === 1 ? `is a declared gap. ${support.gap}` : `are declared gaps. ${support.gap}`
 }
 
 function caseRow(verdict: CaseVerdict, claim: Support): string {
