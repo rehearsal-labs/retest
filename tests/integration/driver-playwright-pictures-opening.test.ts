@@ -93,6 +93,10 @@ test('runs out of time while the page opens another document', async ({ page }) 
     const failed = eventsOf(run.events, 'evidence.failed').filter((event) => event.attemptId === result.attemptId && event.kind === 'screenshot')
     assert.deepEqual(failed.map((event) => event.message), [], 'no failure picture was given up on')
     assert.equal(captured.length, 1, 'the failure picture was kept')
-    t.diagnostic(`${engine}: the run took ${Math.round(tookMs)} ms with a test budget of 4000 ms and a cleanup budget of ${defaultTimeouts.cleanup} ms`)
+    const stoppedAt = eventsOf(run.events, 'action.failed').find((event) => event.attemptId === result.attemptId)?.elapsedMs
+    assert.ok(stoppedAt !== undefined, 'the goto the test was in failed')
+    const pictureMs = Math.round((captured[0]?.elapsedMs ?? Number.POSITIVE_INFINITY) - stoppedAt)
+    assert.ok(pictureMs < defaultTimeouts.cleanup, `the picture came ${pictureMs} ms after the test ran out of time, within the cleanup budget`)
+    t.diagnostic(`${engine}: the picture came ${pictureMs} ms after the test ran out of time; the run took ${Math.round(tookMs)} ms with a test budget of 4000 ms and a cleanup budget of ${defaultTimeouts.cleanup} ms`)
   })
 }
