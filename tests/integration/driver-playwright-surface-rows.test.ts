@@ -134,7 +134,7 @@ test('C-037: setInputFiles gives an input inside a frame its file, and the frame
 type Captured = { readonly records: readonly DiagnosticRecord[]; readonly summary: DiagnosticsSummary }
 
 // Opens `body` with the collector on the page from before its first document, runs `until`, and ends the capture.
-async function captured(t: TestContext, body: string, others: Readonly<Record<string, string>>, until: (page: OwnedPage) => Promise<void>): Promise<Captured> {
+async function captured(t: TestContext, body: string, others: Readonly<Record<string, string>>, until: (page: OwnedPage) => Promise<unknown>): Promise<Captured> {
   const site = await servePages(t, { '/': `<!doctype html><meta charset="utf-8">${body}`, ...others })
   const owned = browser()
   const page = await openPage(t, owned, site.url)
@@ -220,8 +220,9 @@ test('C-105: a rejection the page handles later counts as a runtime error, and n
   assert.equal(error.kind, engineUnderTest().name === 'webkit' ? 'unhandled_rejection' : 'uncaught')
   assert.match(error.message.text, /rejected first, handled later/)
   assert.equal(Object.hasOwn(error, 'handledLater'), false, 'no error is marked handledLater')
-  assert.ok(summary.console.state !== 'unavailable', JSON.stringify(summary.console))
-  assert.deepEqual([summary.console.runtimeErrors, summary.console.handledLater], [1, 0])
+  const consoleCapture = summary.console
+  assert.ok(consoleCapture.state === 'complete' || consoleCapture.state === 'partial', JSON.stringify(consoleCapture))
+  assert.deepEqual([consoleCapture.runtimeErrors, consoleCapture.handledLater], [1, 0])
 })
 
 // What each engine's user agent says of itself, as the browser gave it.
@@ -265,7 +266,7 @@ test('records', async ({ page }) => {
   await page.getByTestId('go').click()
   await expect(page.getByTestId('heading')).toHaveText('Second')
   await expect(page).toHaveScreenshot('second')
-  await expect(page.getByTestId('heading')).toHaveText('Third', { timeout: 500 })
+  await expect(page.getByTestId('heading')).toHaveText('Third', { timeout: 500 }) // the check is meant to fail, for a failure picture
 })
 `,
   })
