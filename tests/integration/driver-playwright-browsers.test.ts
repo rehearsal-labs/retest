@@ -49,7 +49,7 @@ test("Chrome's stable channel starts through Playwright's channel, where Chrome 
 
 test("Edge's stable channel starts where it is installed, and says how to install it where it is not (C-168)", async (t) => {
   if (process.platform === 'linux') {
-    assert.equal(await launchFailure(t, 'msedge'), "Chromium did not start on the Playwright driver: Chromium distribution 'msedge' is not found at /opt/microsoft/msedge/msedge. Install it with npx playwright@1.65.1 install msedge.")
+    assert.equal(await launchFailure(t, 'msedge'), "Chromium did not start on the Playwright driver: Chromium distribution 'msedge' is not found at /opt/microsoft/msedge/msedge. Install it with npx retest install msedge.")
     return
   }
   const browser = await onChannel(t, 'msedge')
@@ -59,6 +59,6 @@ test("Edge's stable channel starts where it is installed, and says how to instal
 test("Chrome's canary channel, which Playwright's installer cannot install, says where to get it (C-168)", { skip: (process.platform === 'linux' ? false : 'Only the Linux image is known to have no Chrome Canary') }, async (t) => {
   assert.equal(
     await launchFailure(t, 'chrome-canary'),
-    "Chromium did not start on the Playwright driver: Chromium distribution 'chrome-canary' is not found at /opt/google/chrome-canary/chrome. Install it from Google's own download page; Playwright's installer does not install chrome-canary.",
+    "Chromium did not start on the Playwright driver: Chromium distribution 'chrome-canary' is not found at /opt/google/chrome-canary/chrome. Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.",
   )
 })
