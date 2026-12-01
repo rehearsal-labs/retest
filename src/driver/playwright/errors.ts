@@ -1,3 +1,5 @@
+import type { InputDispatch } from '../../browser/contract.ts'
+import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { failureSchema } from '../../protocol/failures.ts'
@@ -184,3 +186,17 @@ export function failureFromPlaywright(error: unknown, context: ErrorContext): Fa
   }
   return { class: 'not_actionable', message: `Could not ${command}: ${said}`, details: { inputSent: false } }
 }
+
+/**
+ * A failed action's answer with how far its input got, `details.inputSent`, which every such answer carries (lane C1's
+ * closed list), taken from the call when the failure's own words left it out; a look's answer, and one that already
+ * says, as they are. Conformance X1 on WebKit on macOS recorded a click the run stopped after its press with none, so
+ * the field is made certain where every answer leaves the page.
+ *
+ * @example withInputSaid('click', { ok: false, failure: { class: 'interrupted', message: '…' } }, 'unknown').failure.details // { inputSent: true }
+ */
+export function withInputSaid(kind: string, result: CommandResult, input: InputDispatch): CommandResult {
+  if (result.ok || kind.startsWith('observe') || typeof result.failure.details?.['inputSent'] === 'boolean') return result
+  return { ok: false, failure: { ...result.failure, details: { ...result.failure.details, inputSent: input !== 'not_sent' } } }
+}
+
