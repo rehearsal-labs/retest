@@ -67,11 +67,13 @@ Browsers come the same way: where there is a network, run `npx playwright@1.65.1
 `PLAYWRIGHT_BROWSERS_PATH` set to a folder, copy that folder to the machine, and set `PLAYWRIGHT_BROWSERS_PATH` to it
 there.
 
-### Media recording prerequisites and installation
+### Recording
 
-Recording needs `retest-media` and a host-installed ffmpeg. Retest ships no ffmpeg. The source build path is exercised on macOS arm64, on Linux x64 with the GNU Rust host target, and on Windows x64 with the MSVC Rust host target. Hosted Linux x64 checks also build the npm package's source offline into a fresh target and cache, and verify its protocol and recorded checksum. No media build path is provided for macOS x64, Linux arm64 or Windows on Arm.
+A web app or an Electron app is recorded in Retest's own process, with the ffmpeg that Playwright's installer puts beside its browsers. `retest install chromium` installs it, and a run needs nothing else to record those apps. The videos are WebM with VP9.
 
-The crate uses Rust edition 2024, which requires Rust 1.85 or later. Its pinned image dependency and the crate itself require Rust 1.88 or later. Put both `cargo` and `rustc` from a matching host toolchain on `PATH`. On Windows that toolchain is `x86_64-pc-windows-msvc`, which links with the Visual Studio Build Tools. Install ffmpeg with the host's package manager, such as `brew install ffmpeg` on macOS, `sudo apt-get install ffmpeg` on Debian or `winget install Gyan.FFmpeg` on Windows. ffmpeg must provide the rawvideo demuxer and either libx264 with the MP4 muxer or libvpx with the WebM muxer. The optional encoded input route also needs image2pipe and the PNG or MJPEG decoder. The media process's own probe decides which route is available.
+A phone app or a Mac app is recorded from its screen by `retest-media`, Retest's own media process, with ffmpeg from the machine. Retest ships no ffmpeg. `retest-media` is built from its source on macOS arm64 and on Linux x64, the machines those apps run on. Hosted Linux x64 checks also build the npm package's source offline into a fresh target and cache, and verify its protocol and recorded checksum. No media build path is provided for macOS x64, Linux arm64 or Windows, where no phone or Mac app runs.
+
+The crate uses Rust edition 2024, which requires Rust 1.85 or later. Its pinned image dependency and the crate itself require Rust 1.88 or later. Put both `cargo` and `rustc` from a matching host toolchain on `PATH`. Install ffmpeg with the host's package manager, such as `brew install ffmpeg` on macOS or `sudo apt-get install ffmpeg` on Debian. ffmpeg must provide the rawvideo demuxer and either libx264 with the MP4 muxer or libvpx with the WebM muxer. The optional encoded input route also needs image2pipe and the PNG or MJPEG decoder. The media process's own probe decides which route is available.
 
 ```sh
 npx retest install media
@@ -83,9 +85,9 @@ npx retest install media --offline
 
 `install media` explicitly builds the source carried in the package. No install script runs it automatically. It checks the shipped crate, lock and notices against their source pin, builds with `cargo build --release --locked` in fresh staging and target folders, refuses a changed lock, checks the release binary's version and protocol, and records its source digest, target triple, rustc version and binary SHA-256. Cargo may fetch only the dependencies selected by the pinned lock. Offline mode needs those crates cached already. The package does not vendor crates.
 
-The binary goes under `~/Library/Caches/retest/media` on macOS, `$XDG_CACHE_HOME/retest/media` or `~/.cache/retest/media` on Linux, and `%LOCALAPPDATA%\retest\media` on Windows, where it is `retest-media.exe`. It uses the same generation lock as the browser installer. A damaged or unverifiable folder is named and left alone; remove that named folder only after its install has ended, then install again. `--list` checks the binary and licence hashes without launching anything; `--verify` also refuses unrecorded entries.
+The binary goes under `~/Library/Caches/retest/media` on macOS, and `$XDG_CACHE_HOME/retest/media` or `~/.cache/retest/media` on Linux. It uses the same generation lock as the browser installer. A damaged or unverifiable folder is named and left alone; remove that named folder only after its install has ended, then install again. `--list` checks the binary and licence hashes without launching anything; `--verify` also refuses unrecorded entries.
 
-The media discovery function checks the caller's explicit executable setting first, then `RETEST_MEDIA_BINARY`, then the checked cache record. `RETEST_FFMPEG` names ffmpeg when the caller gives none; otherwise `PATH` is searched. An explicit but unusable name refuses setup. No Cargo target folder is searched. To use a developer build, set `RETEST_MEDIA_BINARY` to its release binary. A run that requests no recording needs neither tool. When the config asks for recording, doctor reports the binary, protocol and checksum, Rust build tools when needed, ffmpeg's version and licence line, and the input, encoder and muxer requirements with fixes.
+The media discovery function checks the caller's explicit executable setting first, then `RETEST_MEDIA_BINARY`, then the checked cache record. `RETEST_FFMPEG` names ffmpeg when the caller gives none; otherwise `PATH` is searched. An explicit but unusable name refuses setup. No Cargo target folder is searched. To use a developer build, set `RETEST_MEDIA_BINARY` to its release binary. A run that records no phone or Mac app needs neither tool. When the config records a web or Electron app, doctor checks that Playwright's ffmpeg is installed and can write VP9 in WebM. When it records a phone or Mac app, doctor reports the binary, protocol and checksum, Rust build tools when needed, ffmpeg's version and licence line, and the input, encoder and muxer requirements with fixes.
 
 `install media --media-binary <path>` and `install media --media-mirror <url>` accept only an exact prebuilt build with a checksum already pinned by Retest. No published media artifact has such a pin yet, so both commands refuse before reading or downloading a binary. A user-provided checksum cannot make an unverified build trusted. Shipping platform binaries in the package remains a separate release choice.
 
@@ -119,12 +121,12 @@ retest install electron           # downloads, checks and records the pinned Ele
 Retest runs on Windows x64. It was checked on Windows Server 2025, on GitHub's `windows-2025` runner. It needs Node.js 24.12 or later, as everywhere, and one program of its own, the process supervisor:
 
 ```sh
-npx retest install supervisor chromium firefox electron media
+npx retest install supervisor chromium firefox electron
 ```
 
 - Only Windows needs `supervisor`. Elsewhere `retest install supervisor` refuses and exits 2, so leave it out of a script that also runs on macOS or Linux. Retest holds every process a run starts in a Job Object through it, so nothing a run starts outlives Retest. Without it, Retest starts no process and says how to install it.
-- `retest install supervisor` builds `retest-supervisor.exe` from the source in the package, as `install media` builds `retest-media.exe`. Both need Rust 1.88 or later for `x86_64-pc-windows-msvc`, with the Visual Studio Build Tools, and `cargo` and `rustc` on `PATH`. Retest builds the supervisor first, whatever order the command names it in, since the other installs run their tools through it.
-- Recordings also need ffmpeg on `PATH`, such as from `winget install Gyan.FFmpeg`.
+- `retest install supervisor` builds `retest-supervisor.exe` from the source in the package. It needs Rust 1.88 or later for `x86_64-pc-windows-msvc`, with the Visual Studio Build Tools, and `cargo` and `rustc` on `PATH`. Retest builds the supervisor first, whatever order the command names it in, since the other installs run their tools through it.
+- Recordings use the ffmpeg Playwright's installer puts beside its browsers, as on macOS and Linux. `retest install media` refuses on Windows: no phone or Mac app runs there.
 - Retest killed outright, as by `taskkill /F`, leaves nothing it started running: no browser, app server, test file process or helper.
 - When the run ends, Retest names a helper a test left running as a cleanup failure. The helper ends when Retest exits. Start a program that must outlive the run outside Retest.
 - The cache is `%LOCALAPPDATA%\retest`.
@@ -2557,7 +2559,7 @@ export default defineConfig({
 
 `record` asks for every configured app. An `apps` entry overrides it for that app: `false` excludes an app, and `true` records only that app when `record` is false. `pixels.<app>.recordings: 'never'` forbids its recording. Naming that app as `true` is a configuration error. `required: true` with no recorded app is also an error. Frame rate is an integer from 1 to 30; width and height are even integers from 16 to 4096. Defaults are 10 fps, 1280 by 720, and `keep: 'all'`. `keep: 'failures'` removes a passed attempt's recording under [the retention rules](#what-is-kept). `RunOptions.recording` replaces the whole config block for a programmatic run.
 
-The runner currently accepts `RunOptions.media: { executable, ffmpeg? }`, or `RETEST_MEDIA_BINARY` and `RETEST_FFMPEG`. It starts no media process or discovery when recording is off. Automatic use of the install cache is awaiting the media discovery interface; an installed binary can be named explicitly. ffmpeg is a host prerequisite. No tool is downloaded by a run.
+A web page's recording uses Playwright's ffmpeg and needs no setting. For a phone or Mac app the runner accepts `RunOptions.media: { executable, ffmpeg? }`, or `RETEST_MEDIA_BINARY` and `RETEST_FFMPEG`, and otherwise finds the binary `retest install media` recorded. A run starts each recorder only when it records an app of its kind, and none when recording is off. No tool is downloaded by a run.
 
 Each recorded app session has one recording for its attempt. Another attempt has another id and path. Capture starts before the first action and ends after the last assertion and host check. The runner then saves the recording before closing its pages, media process and browsers. An interruption, timeout or lost browser follows the same bounded finalization path. A lost media worker is restarted once for a later recording; losing that replacement refuses further recordings.
 

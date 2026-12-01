@@ -15,7 +15,7 @@ npm run build    # writes dist/, with the JSON Schemas of events and results
 
 Run the command line from source with `node --conditions=retest-source src/cli/main.ts`, or from the build with `node dist/cli/main.js`.
 
-You need Rust only to change `media/`, the process that records video. It builds with Rust 1.88 or later, and recording also needs ffmpeg on the machine. Run its tests with `cargo test` in that folder.
+You need Rust only to change `media/`, the process that records the screens of phone and Mac apps, or `supervisor/`, which holds what Retest starts on Windows. Both build with Rust 1.88 or later. `media/` runs on macOS and Linux, and needs ffmpeg on the machine. Run a crate's tests with `cargo test` in its folder.
 
 ## Run the checks
 
