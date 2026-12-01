@@ -13,8 +13,9 @@ import { Timeline } from './playwright-timeline.ts'
 // One recording of the recorder in Retest's own process (decision D37): frames come in from a source as it captured
 // them, are placed on the ticks of a constant-rate video by `Timeline`, and go to Playwright's ffmpeg one frame per
 // tick in a Matroska stream, which encodes VP9 in WebM at `<output>.webm.partial` and is linked to `<output>.webm` once
-// it is whole. Each frame taken from the queue is kept as it came in `<output>.frames`, so an AI check can ask for the
-// frames of an interval while the recording runs and after it ends. It answers as the Rust recorder's recordings do:
+// it is whole. Each frame admitted to the queue is kept as it came in `<output>.frames` at once, before ffmpeg takes it,
+// so an AI check can ask for the frames of an interval while the recording runs, however far the encoder is behind, and
+// after it ends. A frame the full queue drops is left out of what a check is given. It answers as the Rust recorder's recordings do:
 // one `Ended` per recording, with every frame's fate, the gaps, the evidence and the encoder's exit.
 
 /** Defaults a start names none of, as the Rust recorder has them (`StartRecording`). */
@@ -227,7 +228,9 @@ export class PlaywrightRecording {
     if (this.#firstUs !== undefined && frame.timestampUs - this.#firstUs > this.#limits.maxDurationMs * 1000) return this.#skip(entry, 'out_of_range')
     this.#firstUs ??= frame.timestampUs
     this.#lastUs = frame.timestampUs
-    this.#queue.push({ entry, bytes: frame.bytes })
+    const queued = { entry, bytes: frame.bytes }
+    this.#store(queued)
+    this.#queue.push(queued)
     this.#queuedBytes += frame.bytes.byteLength
     while (this.#queue.length > this.#limits.queueFrames || this.#queuedBytes > this.#limits.queueBytes) {
       const oldest = this.#queue.shift()
@@ -294,7 +297,8 @@ export class PlaywrightRecording {
     if (this.started.framesPath === undefined) return { ...base, ...empty, status: 'not_kept', message: 'This recording keeps no frames.' }
     if (this.#released) return { ...base, ...empty, status: 'released', message: "This recording's kept frames were removed." }
     const inside = this.#entries.filter((entry) => entry.captureUs >= request.fromUs && entry.captureUs <= request.toUs)
-    const kept = inside.filter((entry) => entry.kept !== undefined)
+    // A frame the full queue dropped never reached the video, so no check is given it.
+    const kept = inside.filter((entry) => entry.kept !== undefined && entry.fate !== 'dropped')
     const chosen = choose(kept, request)
     const maxBytes = request.maxBytes ?? 16 * 1024 * 1024
     const frames: SequenceFrame[] = []
@@ -351,7 +355,6 @@ export class PlaywrightRecording {
   }
 
   async #place(next: Queued): Promise<void> {
-    this.#store(next)
     const size = imageSize('jpeg', next.bytes)
     if (size !== undefined && (size.width !== this.#start.width || size.height !== this.#start.height)) this.#counts.resized += 1
     const { placement, shortenedUs } = this.#timeline.place(next.entry.captureUs)
@@ -547,7 +550,7 @@ export class PlaywrightRecording {
     else this.#counts.unprocessed += 1
   }
 
-  // Keeps a frame taken from the queue, as it came, while the kept frames' file has room.
+  // Keeps a frame admitted to the queue, as it came, while the kept frames' file has room.
   #store(next: Queued): void {
     const fd = this.#storeFd
     if (fd === undefined) {
