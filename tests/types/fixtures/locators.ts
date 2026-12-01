@@ -23,6 +23,7 @@ export async function keepShown(page: Page): Promise<void> {
   await page.getByTestId('save').filter({ visible: true }).click()
   await page.getByRole('listitem').filter({ hasText: /milk/i, visible: false }).first().hover()
   await page.locator('li', { hasText: 'Milk' }).click()
+  await page.getByTestId(/^task-/).first().click()
 }
 
 test('refuses what a locator does not take', async ({ page }) => {
