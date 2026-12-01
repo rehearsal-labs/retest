@@ -28,14 +28,16 @@ with its own browsers.
 ### One command gets a browser
 
 Installing Retest downloads no browser, and `retest install chromium`, `firefox` and `webkit` no longer fetch Retest's own
-pinned builds. Playwright's installer does, for the release Retest pins:
+pinned builds. They run Playwright's installer, for the release Retest pins, and print one line each:
 
 ```sh
-npx playwright@1.65.1 install --with-deps chromium
+npx retest install --with-deps chromium
 ```
 
-Name `firefox` or `webkit` in the same way. A run whose browser is missing fails at setup with that command, and
-`retest init` names it for the target it writes. TODO(gates): what `retest install chromium` itself does in 0.6.0, which the deletion of the old drivers decides.
+`--with-deps` also installs the system's libraries the browser needs, as on a fresh CI machine. Name `firefox`,
+`webkit`, `chrome` or `msedge` in the same way; `chrome` and `msedge` install Google Chrome and Microsoft Edge where each
+installs itself. A run whose browser is missing fails at setup with that command, and `retest init` names it for the
+target it writes. `npx playwright@1.65.1 install` does the same.
 
 **What to do:** run that command once on each machine and in CI, for each engine your targets use.
 
@@ -53,8 +55,18 @@ chromium({ executablePath: '/opt/chromium/chrome' })
 **What to do:** remove those variables from your CI. To keep browsers in a folder of your own, set Playwright's
 `PLAYWRIGHT_BROWSERS_PATH` when you install them and when you run.
 
-TODO(gates): which program a headless `chromium()` target runs on 0.6.0, and what a target's `headlessShell` option
-does there, which the deletion of the old drivers decides.
+### A headless `chromium()` target runs Playwright's Chromium
+
+A `chromium()` target that names no program runs Playwright's own Chromium, and when it is headless Playwright runs its
+headless shell, a build of the same release. The `headlessShell` option is refused by name, since Playwright makes the
+choice itself:
+
+```
+headlessShell is no longer needed: Playwright picks the headless build of Chromium itself. Leave out headlessShell
+```
+
+**What to do:** remove `headlessShell` from your targets. A target that names `executablePath` runs that program, as
+before.
 
 ### A TypeScript project needs Node's types
 
