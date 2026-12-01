@@ -193,11 +193,14 @@ test('element identity on a real page of the engine under test', async (outer) =
       observing.mock.restore()
     }
     t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
+    // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
     assert.ok(!typed.result.ok)
-    assert.deepEqual([typed.result.failure.class, typed.result.failure.details, typed.input], ['not_actionable', { refused: 'moved', inputSent: false }, 'not_sent'], typed.result.failure.message)
+    assert.equal(typed.input, 'not_sent', typed.result.failure.message)
     const [after] = await keysOf(page, [textboxes])
     assert.deepEqual(after?.keys, [before.keys[2], before.keys[0], before.keys[1]], 'the page sorted the fields after the first read, while the fill waited')
     for (const field of ['f-1', 'f-2', 'f-3']) assert.equal((await observe(page, { by: 'testId', value: field })).value, '', `${field} holds nothing`)
+    // Then why: the pinned field was moved from the fill's place.
+    assert.deepEqual([typed.result.failure.class, typed.result.failure.details, typed.input], ['not_actionable', { refused: 'moved', inputSent: false }, 'not_sent'], typed.result.failure.message)
   })
 
   await outer.test('a key read in an earlier document names nothing in the next, even on the same page showing the same', async (t) => {

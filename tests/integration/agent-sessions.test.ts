@@ -269,16 +269,18 @@ test('on a driver that pins, fields put in another order while an action waits f
     observing.mock.restore()
   }
   t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
+  // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
   assert.ok(!typed.result.ok)
   assert.equal(typed.input, 'not_sent')
-  assert.equal(typed.result.failure.class, 'not_actionable', typed.result.failure.message)
-  assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false })
   await waitForOrder(session, ['f-3', 'f-1', 'f-2'])
   for (const field of ['f-1', 'f-2', 'f-3']) {
     const value = await session.observe({ by: 'testId', value: field })
     assert.ok(value.ok)
     assert.equal(value.look.observation.value, '', `${field} holds nothing`)
   }
+  // Then why: the pinned field was moved from the fill's place.
+  assert.equal(typed.result.failure.class, 'not_actionable', typed.result.failure.message)
+  assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false }, typed.result.failure.message)
 })
 
 test('a stale reference is refused and sends nothing: another document, a changed list, an expired look', async (t) => {
