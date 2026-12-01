@@ -1,8 +1,11 @@
 import type { ElementRef } from '../../src/agent/looks.ts'
-import type { AgentSession } from '../../src/agent/session.ts'
+import type { AgentAction, AgentSession } from '../../src/agent/session.ts'
 import type { CaptureMode, CapturedFrame } from '../../src/media/capture.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isRecord } from '../../src/browser/cdp/message.ts'
@@ -312,6 +315,88 @@ test('C-024 and C-025: a session clicks twice fast and at a point, or is refused
     assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['capability'], answer.input], ['unsupported', capability, 'not_sent'], answer.result.failure.message)
   }
   await waitForText(session, { by: 'testId', value: 'said' }, 'nothing yet')
+})
+
+// C-111 in sessions: a session gives a file input files by path, gives the picker a click opens its files, and drags one
+// element to another, through the same commands a test sends, each refused by name where its driver lacks it. The
+// files' bytes never cross the session's calls: an answer names each file by its name, size and type.
+const files = `<!doctype html><title>Files and drag</title>
+<label>Report <input type="file" data-testid="report" onchange="document.querySelector('[data-testid=report-name]').textContent = this.files[0]?.name ?? 'none'"></label>
+<p data-testid="report-name">none</p>
+<input type="file" id="hidden-upload" hidden onchange="document.querySelector('[data-testid=uploaded]').textContent = [...this.files].map((file) => file.name).join(', ')">
+<button type="button" data-testid="upload" onclick="document.getElementById('hidden-upload').click()">Upload</button>
+<p data-testid="uploaded">none</p>
+<div data-testid="card" draggable="true" style="width: 120px; height: 40px; background: #cde">Card</div>
+<div data-testid="slot" style="width: 200px; height: 80px; margin-top: 40px; background: #eee" ondragover="event.preventDefault()" ondrop="event.preventDefault(); this.textContent = 'dropped'">Drop here</div>`
+
+test('C-111: a session gives an input files by path, gives the picker a click opens its files, and drags, or is refused by name where its driver has none', async (t) => {
+  const site = await servePages(t, { '/files': files })
+  const { host } = await agentHost(t)
+  const folder = mkdtempSync(join(tmpdir(), 'retest-agent-files-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const report = join(folder, 'quarterly-report.txt')
+  writeFileSync(report, 'files-canary-6613 for the session test')
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/files' }), 'opened the page')
+  const declared = session.page.capabilities.capabilities
+  const refusedAs = (answer: Awaited<ReturnType<AgentSession['act']>>, capability: string): void => {
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['capability'], answer.input], ['unsupported', capability, 'not_sent'], answer.result.failure.message)
+  }
+
+  const input = await onlyElement(session, { by: 'testId', value: 'report' })
+  const given = await session.act({ kind: 'setInputFiles', ref: input, files: [report] })
+  if (declared.has('setInputFiles')) {
+    assertActed(given, 'gave the input a file')
+    await waitForText(session, { by: 'testId', value: 'report-name' }, 'quarterly-report.txt')
+    assert.ok(given.result.ok && given.result.kind === 'setInputFiles')
+    assert.deepEqual(given.result.files?.map((file) => [file.name, file.size]), [['quarterly-report.txt', 38]], 'the answer names the file by its name and size')
+  } else refusedAs(given, 'setInputFiles')
+
+  const chosen = await session.act({ kind: 'chooseFiles', locator: { by: 'testId', value: 'upload' }, files: report })
+  if (declared.has('filePicker')) {
+    assertActed(chosen, 'gave the picker a file')
+    await waitForText(session, { by: 'testId', value: 'uploaded' }, 'quarterly-report.txt')
+  } else refusedAs(chosen, 'filePicker')
+
+  const dragged = await session.act({ kind: 'dragTo', ref: await onlyElement(session, { by: 'testId', value: 'card' }), target: { by: 'testId', value: 'slot' } })
+  if (declared.has('dragTo')) {
+    assertActed(dragged, 'dragged the card to the slot')
+    await waitForText(session, { by: 'testId', value: 'slot' }, 'dropped')
+  } else refusedAs(dragged, 'dragTo')
+
+  for (const answer of [given, chosen, dragged]) assert.equal(JSON.stringify(answer).includes('files-canary-6613'), false, "no answer holds the file's bytes")
+})
+
+// An action as an agent's JSON can hold it, outside AgentCommand's type: act reads every action it is given.
+function actAsJson(session: AgentSession, action: Record<string, unknown>): Promise<AgentAction> {
+  return Reflect.apply(session.act, session, [action])
+}
+
+// C-111: what a test's page takes and a session does not is refused by name, before anything reaches the page: closing
+// the page, a screenshot comparison, and a code or a link from an inbox.
+test('C-111: a session refuses by name to close its page, to compare a screenshot, and to use an inbox value', async (t) => {
+  const site = await servePages(t, { '/files': files })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/files' }), 'opened the page')
+  for (const [action, refused, words] of [
+    [{ kind: 'close' }, 'close', /does not close its page: the page stays open for its lease/],
+    [{ kind: 'observeScreenshot', name: 'files' }, 'observeScreenshot', /does not compare screenshots/],
+  ] as const) {
+    const answer = await actAsJson(session, action)
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['refused'], answer.input], ['unsupported', refused, 'not_sent'])
+    assert.match(answer.result.failure.message, words)
+  }
+  const code = await actAsJson(session, { kind: 'fill', locator: { by: 'testId', value: 'report' }, value: { inbox: 'web', message: 'm1', code: 1 } })
+  const link = await actAsJson(session, { kind: 'goto', url: { inbox: 'web', message: 'm1', link: 1 } })
+  for (const [answer, words] of [[code, /holds no inbox, so Retest typed no code from one/], [link, /holds no inbox, so Retest opened no link from one/]] as const) {
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.input], ['unsupported', 'not_sent'])
+    assert.match(answer.result.failure.message, words)
+  }
+  assert.equal(session.state, 'open', 'the page is still open')
 })
 
 test('a stale reference is refused and sends nothing: another document, a changed list, an expired look', async (t) => {
