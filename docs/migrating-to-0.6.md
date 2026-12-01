@@ -35,7 +35,7 @@ npx playwright@1.65.1 install --with-deps chromium
 ```
 
 Name `firefox` or `webkit` in the same way. A run whose browser is missing fails at setup with that command, and
-`retest init` names it for the target it writes. TODO(orchestrator): what `retest install chromium` itself does in 0.6.0.
+`retest init` names it for the target it writes. TODO(gates): what `retest install chromium` itself does in 0.6.0, which the deletion of the old drivers decides.
 
 **What to do:** run that command once on each machine and in CI, for each engine your targets use.
 
@@ -53,8 +53,8 @@ chromium({ executablePath: '/opt/chromium/chrome' })
 **What to do:** remove those variables from your CI. To keep browsers in a folder of your own, set Playwright's
 `PLAYWRIGHT_BROWSERS_PATH` when you install them and when you run.
 
-TODO(orchestrator): which program a headless `chromium()` target runs on 0.6.0, and what a target's `headlessShell`
-option does there.
+TODO(gates): which program a headless `chromium()` target runs on 0.6.0, and what a target's `headlessShell` option
+does there, which the deletion of the old drivers decides.
 
 ### A TypeScript project needs Node's types
 
@@ -89,8 +89,8 @@ artifacts/<attempt>/<app>/thumbnail-recording-1.png
 ```
 
 **What to do:** nothing for browsers. A program that opens these files by name reads `.png` thumbnails, and a player
-must play VP9. A native app keeps Retest's own recorder. TODO(orchestrator): whether `retest install media` and the
-`media` option of `runFiles` stay for native apps.
+must play VP9. Phones and Mac apps keep Retest's own recorder, so `retest install media` and the `media` option of
+`runFiles` stay for them.
 
 ## What runs differently, with no change to a test
 
@@ -327,6 +327,18 @@ handled it later. A strict `runtimeErrors` rule counts it, where 0.5.2 left out 
 message's text is Playwright's preview of each argument, and Firefox writes a logged object only as an object.
 
 **What to do:** a test under a strict `runtimeErrors` rule that now fails points at a promise the page rejects.
+
+### A member Retest leaves out fails by name
+
+A member of Playwright's page, locator, context, frame locator or test object that Retest leaves out fails as
+`unsupported` at the line that used it, with why and what to use instead. 0.5.2 failed such a call as "is not a
+function".
+
+```
+page.evaluate() is not in Retest: a script in the page could read a typed secret. Check what the page shows with expect() instead. Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().
+```
+
+**What to do:** use what the sentence names, or raw Playwright access, which a strict run refuses.
 
 ### A refusal reads in three lines
 
