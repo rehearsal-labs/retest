@@ -38,6 +38,17 @@ test('a check still looking when the process says the test passed fails it as no
   assert.match(report.observed?.[0]?.message ?? '', /^Refused: R2 must-check\n.*was still running when the test's process said the test had ended\.\nAdd await before it\.$/)
 })
 
+test("a process that says the test failed keeps its own words for work still running, and the runner adds none of its own", async () => {
+  const run = await scriptedTest()
+  run.process.deliver({ type: 'check', testId: run.testId, attemptId: run.attemptId, id: 1, app: scriptedApp, check: { matcher: 'toBeVisible' }, locator: missing, timeoutMs: 5000 })
+  await nextTurn()
+  const own = { class: 'not_awaited', message: "expect(getByTestId('never-there')).toBeVisible() was still running when the test returned." } as const
+  run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'failed', failure: own, assertionCount: 0, durationMs: 0 })
+  const report = await run.report
+  assert.equal(report.failure?.message, own.message)
+  assert.deepEqual((report.observed ?? []).filter((failure) => failure.message.includes("the test's process said the test had ended")), [])
+})
+
 test("a second word that the body ended changes nothing, and an honest end with nothing in flight passes as before", async () => {
   const run = await scriptedTest()
   const look = await run.command(1, { kind: 'observe', locator: save })

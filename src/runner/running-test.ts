@@ -1286,7 +1286,9 @@ export class RunningTest {
     this.#bodyEnded = true
     // The body ended in its time: what the runner does after it, as asking the pages, is never the test's time.
     clearTimeout(this.#testTimer)
-    this.#unfinishedAtEnd()
+    // A process that says the test failed has named its own failure, as one that saw work still running when the test
+    // returned; only a pass is never written over work the runner still holds (review finding 1).
+    if (message.status === 'passed') this.#unfinishedAtEnd()
     void this.#endBody(message)
   }
 
