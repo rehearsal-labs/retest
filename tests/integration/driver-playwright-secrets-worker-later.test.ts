@@ -158,17 +158,23 @@ for (const engine of engines) {
     })
     const run = await runProject(t, root, { env: { RETEST_WORKER_PASSWORD: value }, reporter: 'human', args: ['--no-agent'] })
 
-    await t.test('a route that makes up the page a network-first worker fetches after the secret fails the test', () => {
-      const name = 'a network-first worker fetches the help frame after the secret, and a route makes it up'
-      const failure = refusedAfterSecret(run, name)
-      t.diagnostic(`${engine}: ${JSON.stringify(failure.message.split('\n')[1])}; the made-up page arrived ${JSON.stringify(arrived.filter((each) => each.startsWith('case=network')))}`)
+    // What each case ended as, and what the made-up page told the server, before anything is asserted.
+    const network = 'a network-first worker fetches the help frame after the secret, and a route makes it up'
+    const cache = 'a cache-first worker answers the help frame after the secret from what a route made up before it'
+    for (const [name, label] of [[network, 'network'], [cache, 'cache']] as const) {
+      const result = testNamed(run, name)
+      t.diagnostic(`${engine}, ${label}: ${result.status} ${JSON.stringify(result.failure?.message.split('\n')[1] ?? '')}; the made-up page arrived ${JSON.stringify(arrived.filter((each) => each.startsWith(`case=${label}&`)))}`)
+    }
+
+    await t.test('a route that makes up the page a network-first worker fetches after the secret fails the test, and the page never reads the field', () => {
+      refusedAfterSecret(run, network)
       assert.deepEqual(arrived.filter((each) => each === 'case=network&filled=true'), [], 'no made-up page read a filled field')
     })
 
+    // On WebKit the route answers the frame's own navigation, before the worker, so the refusal names the route.
     await t.test('a page a worker answers from a cache a route filled before the secret fails the test, naming the worker', () => {
-      const name = 'a cache-first worker answers the help frame after the secret from what a route made up before it'
-      const failure = refusedAfterSecret(run, name)
-      t.diagnostic(`${engine}: the made-up page arrived ${JSON.stringify(arrived.filter((each) => each.startsWith('case=cache')))}`)
+      const failure = refusedAfterSecret(run, cache)
+      if (engine === 'webkit') return assert.match(failure.message.split('\n')[1] ?? '', /^context\.route\('\*\*\/help'\) made up /)
       assert.equal(failure.details?.['reader'], 'service-worker')
       assert.deepEqual(failure.message.split('\n').slice(1), [
         `A service worker answered ${baseUrl}/help after {{password}} was typed into a page whose fields a document there could read. A route of this test may have filled the worker's cache, so Retest cannot tell whether a made-up response served it.`,
