@@ -195,9 +195,12 @@ function article(name: string): string {
 // Playwright finds any two of the kind equal. An instance of a class with no tag of its own is compared as Playwright
 // compares it (D167), and so is any object that shows keys, as AbortSignal and Event do in Node.
 function refuseInternal(actual: object, expected: object, path: string): void {
-  const tag = kindOf(actual)
-  if (tag === 'Object' || tag === 'Arguments' || Array.isArray(actual) || isTypedArray(actual)) return
-  if (keysOf(actual).length > 0 || keysOf(expected).length > 0) return
+  const byClass = internalClassOf(actual) ?? internalClassOf(expected)
+  const tag = byClass ?? tagOf(actual)
+  if (byClass === undefined) {
+    if (tag === 'Object' || tag === 'Arguments' || Array.isArray(actual) || isTypedArray(actual)) return
+    if (keysOf(actual).length > 0 || keysOf(expected).length > 0) return
+  }
   throw new NotCompared({
     kind: 'internal state',
     what: `${article(tag)} ${tag}`,
@@ -207,13 +210,13 @@ function refuseInternal(actual: object, expected: object, path: string): void {
   })
 }
 
-// The kind a value shows: its tag, or, for the built-ins Node 24.12 gives no tag of their own, the class it is made by.
-function kindOf(value: object): string {
-  const tag = tagOf(value)
-  if (tag !== 'Object') return tag
+// The built-ins whose state is internal on every Node but which Node 24.12, the oldest Retest takes, does not mark: it
+// gives URLPattern and KeyObject no tag of their own, and a KeyObject keys whose values are internal handles that
+// compare equal. They are told by their class.
+function internalClassOf(value: object): string | undefined {
   if (value instanceof URLPattern) return 'URLPattern'
   if (value instanceof KeyObject) return 'KeyObject'
-  return tag
+  return undefined
 }
 
 function internalTodo(tag: string): string {
