@@ -1,7 +1,6 @@
 import { formatValue } from '../api/format-value.ts'
 import { shorten } from '../protocol/text.ts'
-import { equalComparison, firstDifference } from './deep-equal.ts'
-import { strictComparison, strictDifference } from './strict-equal.ts'
+import { equalComparison, looseDifference, NotCompared, strictComparison, strictDifference } from './equality.ts'
 
 /** What a value matcher checks, for `expect` and for each look of `expect.poll`. */
 export type ValueCheck = {
@@ -60,9 +59,25 @@ export function sameCheck(expected: unknown): ValueCheck {
   }
 }
 
+/**
+ * Why `check` does not compare `actual` at all, as its refusal by name, or undefined when it compares it: a value whose
+ * equality Playwright Test would decide on its own keys alone, such as an instance of a class (C-051, equality.ts).
+ *
+ * @example notComparedBy(equalCheck(new Point(1, 2)), new Point(1, 2)) // 'toEqual does not compare an instance of Point in Retest: …'
+ */
+export function notComparedBy(check: ValueCheck, actual: unknown): string | undefined {
+  try {
+    check.mismatch(actual)
+    return undefined
+  } catch (error) {
+    if (error instanceof NotCompared) return error.sentence(check.matcher.replace(/^not\./, ''))
+    throw error
+  }
+}
+
 /** Passes when the value equals `expected` under `equalComparison`, and says where they first differ. */
 export function equalCheck(expected: unknown): ValueCheck {
-  return deepCheck('toEqual', expected, equalComparison, firstDifference)
+  return deepCheck('toEqual', expected, equalComparison, looseDifference)
 }
 
 /** Passes when the value equals `expected` under `strictComparison`, as Playwright Test's `toStrictEqual` (C-050). */
@@ -119,7 +134,7 @@ export function containCheck(expected: unknown): ValueCheck {
 /** Passes when an array or another iterable holds an item equal to `expected` under `equalComparison` (C-050). */
 export function containEqualCheck(expected: unknown): ValueCheck {
   const written = formatValue(expected)
-  const holds = (actual: unknown): boolean => (itemsOf(actual) ?? []).some((item) => firstDifference(item, expected) === undefined)
+  const holds = (actual: unknown): boolean => (itemsOf(actual) ?? []).some((item) => looseDifference(item, expected) === undefined)
   return {
     matcher: 'toContainEqual',
     expected: written,
@@ -306,7 +321,7 @@ export function propertyCheck(path: PropertyPath, ...wanted: [] | [unknown]): Va
   const expected = compared ? `${written} equal to ${formatValue(wanted[0])}` : written
   const holds = (actual: unknown): boolean => {
     const at = valueAt(actual, keys)
-    return at.found && (!compared || firstDifference(at.value, wanted[0]) === undefined)
+    return at.found && (!compared || looseDifference(at.value, wanted[0]) === undefined)
   }
   return {
     matcher: 'toHaveProperty',
@@ -335,7 +350,7 @@ function subsetDifference(actual: unknown, expected: unknown, path: string): str
     }
     return undefined
   }
-  if (typeof expected !== 'object' || expected === null || !isPlainObject(expected)) return firstDifference(actual, expected) === undefined ? undefined : path
+  if (typeof expected !== 'object' || expected === null || !isPlainObject(expected)) return looseDifference(actual, expected) === undefined ? undefined : path
   if (typeof actual !== 'object' || actual === null) return path
   for (const key of Object.keys(expected)) {
     const at = `${path}.${key}`
