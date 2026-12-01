@@ -1,4 +1,3 @@
-import type { WebEngine } from '../driver/contract.ts'
 import type { Observation } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -7,7 +6,7 @@ import type { ServedLook } from './looks.ts'
 import { failure } from '../protocol/failures.ts'
 import { describeLocator, locatorProblem } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
-import { keepsPlace, sameRecipe } from './identity.ts'
+import { keepsPlace } from './identity.ts'
 
 // A durable recipe is what a saved test keeps: how to find an element by what it is, a test id, a role and name, a
 // label, a text, a placeholder or a CSS selector, never by where a look happened to list it. An agent turns a reference
@@ -57,25 +56,6 @@ export function keyedRecipeProblem({ look, element, lookRead, recipeRead, locato
   const names = referenced === undefined ? '' : `, which shows ${quoteText(referenced.text)}`
   const message = `${describeLocator(locator)} finds ${shows}, and it is not the element ${ref} names${names}. Showing the same text does not make two elements one.`
   return { ...failure('usage', message), details: { refused: 'other-element' } }
-}
-
-/** What one read of a reference's look saw on a driver that cannot compare two elements. */
-export type OneReadRecipe = { readonly look: ServedLook; readonly element: number; readonly fresh: Observation; readonly locator: LocatorRecipe; readonly engine: WebEngine }
-
-/**
- * Whether one read proves a recipe on a driver that cannot compare two elements: only when the recipe is the look's own
- * locator, so the read of the look is the read of the recipe, and that read finds exactly one element. Any other
- * recipe is refused by name, since nothing the driver says ties the element it finds to the referenced one.
- *
- * @example oneReadRecipeProblem({ look, element: 0, fresh, locator: look.locator, engine: 'firefox' }) // undefined when the look lists one element
- */
-export function oneReadRecipeProblem({ look, element, fresh, locator, engine }: OneReadRecipe): Failure | undefined {
-  const ref = `${look.observationId}.e${element}`
-  if (!sameRecipe(locator, look.locator)) {
-    const message = `Retest cannot tell whether ${describeLocator(locator)} finds the element ${ref} names: the ${engine} driver cannot compare two elements. On ${engine} a recipe from a reference is the locator of the look that listed it, and only when that look listed it alone. Look with ${describeLocator(locator)}, then ask for the recipe of the element that look lists.`
-    return { ...failure('usage', message), details: { refused: 'unproven', engine } }
-  }
-  return countProblem(fresh, locator, ref)
 }
 
 function countProblem(found: Observation, locator: LocatorRecipe, ref: string): Failure | undefined {

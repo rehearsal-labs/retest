@@ -27,7 +27,7 @@ export type ElementRef = { readonly sessionId: string; readonly observationId: s
  * Why a reference was refused: another session's, a look never served, one no longer kept, another document, a list
  * that changed or is shorter, or, on a driver that cannot hold an element, one of several elements or a place.
  */
-export type RefRefusal = 'other-session' | 'unknown-look' | 'expired' | 'new-document' | 'changed' | 'no-element' | 'malformed' | 'unpinned'
+export type RefRefusal = 'other-session' | 'unknown-look' | 'expired' | 'new-document' | 'changed' | 'no-element' | 'malformed'
 
 /**
  * A look a session served: its id, the document it read (counted from 0 as the session's page opens new ones), the
@@ -39,7 +39,7 @@ export type ServedLook = {
   readonly generation: number
   readonly locator: LocatorRecipe
   readonly observation: Observation
-  readonly keys?: readonly string[]
+  readonly keys: readonly string[]
 }
 
 /** A reference resolved against its look: the look, and the element's place in its list. */
@@ -85,11 +85,11 @@ export class SessionLooks {
    * the page was on when the look was sent: a look that saw the page open another document meanwhile is kept as stale,
    * so none of its references can be used. `keys` are the driver's keys of the elements the observation lists.
    */
-  serve(locator: LocatorRecipe, observation: Observation, startedOn: number, keys?: readonly string[]): ServedLook {
+  serve(locator: LocatorRecipe, observation: Observation, startedOn: number, keys: readonly string[]): ServedLook {
     this.#served += 1
     const observationId = formatObservationId(this.#served)
     const generation = startedOn === this.#generation ? startedOn : bornStale
-    const look: ServedLook = { observationId, generation, locator, observation, ...(keys === undefined ? {} : { keys: [...keys] }) }
+    const look: ServedLook = { observationId, generation, locator, observation, keys: [...keys] }
     this.#keep(observationId, look)
     return look
   }

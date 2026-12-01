@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { SessionLooks } from '../../src/agent/looks.ts'
-import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem } from '../../src/agent/recipes.ts'
+import { durableRecipeProblem, keyedRecipeProblem } from '../../src/agent/recipes.ts'
 import { observationOf } from '../support/observation.ts'
 
 // A reference becomes a durable recipe only when a read proves the recipe finds the referenced element itself: a recipe
@@ -67,23 +67,3 @@ describe('a recipe a keyed read proves', () => {
   })
 })
 
-describe('a recipe one read proves, on a driver that cannot compare elements', () => {
-  const single = { by: 'testId', value: 'row-2-delete' } as const
-  const look = new SessionLooks('k3v9q0x2mb:owner').serve(single, observationOf([{ text: 'Delete', visible: true }]), 0)
-
-  test("the look's own locator, finding one element, is proven by the read of the look", () => {
-    assert.equal(oneReadRecipeProblem({ look, element: 0, fresh: look.observation, locator: { value: 'row-2-delete', by: 'testId' }, engine: 'firefox' }), undefined)
-  })
-
-  test('any other recipe is refused by name, even one that would find an element showing the same text', () => {
-    const problem = oneReadRecipeProblem({ look, element: 0, fresh: look.observation, locator: { by: 'testId', value: 'row-1-delete' }, engine: 'webkit' })
-    assert.equal(problem?.class, 'usage')
-    assert.deepEqual(problem?.details, { refused: 'unproven', engine: 'webkit' })
-    assert.match(problem?.message ?? '', /^Retest cannot tell whether getByTestId\('row-1-delete'\) finds the element o1\.e0 names: the webkit driver cannot compare two elements\./)
-  })
-
-  test("the look's own locator finding several is not a recipe", () => {
-    const twins = new SessionLooks('k3v9q0x2mb:owner').serve(buttons, observationOf([{ text: 'Delete', visible: true }, { text: 'Delete', visible: true }]), 0)
-    assert.equal(oneReadRecipeProblem({ look: twins, element: 1, fresh: twins.observation, locator: buttons, engine: 'chromium' })?.class, 'ambiguous')
-  })
-})

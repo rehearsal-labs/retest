@@ -38,19 +38,6 @@ export function engineName(): WebEngine {
   return engineUnderTest().name
 }
 
-/** The engines whose driver tells one element from another (`ElementIdentity` in the browser contract): Chromium's and Firefox's. */
-export const pinningEngines: ReadonlySet<WebEngine> = new Set(['chromium', 'firefox', 'webkit'])
-
-/**
- * Whether the engine under test pins elements, asserted against what `session` says, so an engine that gains or loses
- * element identity fails here instead of moving quietly from the cases of one rule to the other's.
- */
-export function pinsOn(session: AgentSession): boolean {
-  const expected = pinningEngines.has(engineName())
-  assert.equal(session.pinsElements, expected, `the ${engineName()} driver ${expected ? 'pins elements' : 'pins no element yet'}`)
-  return expected
-}
-
 /** An agent host on the engine under test, with its own log folder, closed after the test. */
 export async function agentHost(t: TestContext, options: Partial<AgentHostOptions> = {}): Promise<{ host: AgentHost; logFolder: string }> {
   const folder = await mkdtemp(join(tmpdir(), 'retest-agent-test-'))

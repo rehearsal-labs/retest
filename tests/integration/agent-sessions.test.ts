@@ -10,16 +10,15 @@ import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
-import { agentHost, assertActed, engineName, onlyElement, openOn, pinsOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
+import { agentHost, assertActed, engineName, onlyElement, openOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
 
 // Agent sessions on a real browser, the engine tests/integration/engines.ts names (Chrome unless a file of an engine of
 // its own imports this one): distinct discovery and reproduction sessions, saved sign-in reused only where the host
 // restores it and only for the owner and app that saved it, references good only in their own session, while their look
 // holds and for the one element they name, durable recipes made only when a read proves they find the referenced
-// element, frames of the session's page, and one identity for a required check in every session. Chromium's driver
-// pins elements, as Firefox and WebKit now do: a reference acts on the node its look listed, wherever that look listed
-// it, and a recipe is proven by comparing nodes. Each case asserts which rule the engine is under (`pinsOn`), so an
-// engine that loses element identity fails here rather than moving between cases quietly.
+// element, frames of the session's page, and one identity for a required check in every session. Every engine's page
+// pins elements: a reference acts on the node its look listed, wherever that look listed it, and a recipe is proven by
+// comparing nodes.
 
 const toolbar = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Toolbar</title></head>
@@ -142,31 +141,23 @@ test('a reference acts only on the one element its look listed, with the driver 
   assert.deepEqual(look.look.elements.map((element) => element.text), ['Save', 'Cancel', 'Archive'])
   const cancel = look.look.elements[1]
   assert.ok(cancel !== undefined)
-  if (pinsOn(session)) {
-    const pinned = await session.act({ kind: 'click', ref: cancel.ref })
-    assertActed(pinned, 'the reference reaches its pinned Cancel node')
-    await posted(site, '/clicked/cancel', 1)
-    assert.deepEqual(clicks(site), { save: 0, cancel: 1, archive: 0, 'delete-1': 0, 'delete-2': 0 })
-  } else {
-    const refused = await session.act({ kind: 'click', ref: cancel.ref })
-    assert.ok(!refused.result.ok)
-    assert.equal(refused.input, 'not_sent')
-    assert.deepEqual(refused.result.failure.details, { refused: 'unpinned', ref: `${cancel.ref.observationId}.e1`, sessionId: session.sessionId, engine: engineName() })
-  }
+  const pinned = await session.act({ kind: 'click', ref: cancel.ref })
+  assertActed(pinned, 'the reference reaches its pinned Cancel node')
+  await posted(site, '/clicked/cancel', 1)
+  assert.deepEqual(clicks(site), { save: 0, cancel: 1, archive: 0, 'delete-1': 0, 'delete-2': 0 })
 
   const named: LocatorRecipe = { by: 'role', role: 'button', name: 'Cancel', within: [{ by: 'testId', value: 'toolbar' }] }
   const action = await session.act({ kind: 'click', ref: await onlyElement(session, named) })
   assertActed(action, 'clicked the only element its look listed')
-  assert.deepEqual(action.locator, pinsOn(session) ? { ...named, pick: 0 } : named, "the pinned recipe names its exact node; the unpinned rule keeps the look's own locator")
-  await posted(site, '/clicked/cancel', pinsOn(session) ? 2 : 1)
-  assert.deepEqual(clicks(site), { save: 0, cancel: pinsOn(session) ? 2 : 1, archive: 0, 'delete-1': 0, 'delete-2': 0 })
+  assert.deepEqual(action.locator, { ...named, pick: 0 }, 'the pinned recipe names its exact node')
+  await posted(site, '/clicked/cancel', 2)
+  assert.deepEqual(clicks(site), { save: 0, cancel: 2, archive: 0, 'delete-1': 0, 'delete-2': 0 })
 })
 
-test('on a driver that pins, a reference to one of several elements, twins among them, acts on exactly that node', async (t) => {
+test('a reference to one of several elements, twins among them, acts on exactly that node', async (t) => {
   const site = await servePages(t, { '/': toolbar, '/other': other })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  assert.equal(pinsOn(session), true, 'every verified browser driver pins its element references')
   assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the toolbar')
   const toolbarButtons: LocatorRecipe = { by: 'role', role: 'button', within: [{ by: 'testId', value: 'toolbar' }] }
   const look = await session.observe(toolbarButtons)
@@ -197,8 +188,7 @@ test('fields that show the same, put in another order, are never typed into thro
   const site = await servePages(t, { '/fields': fields })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  // A driver that pins reads the node gone from its place before it sends anything; one that cannot refuses any of three.
-  const refusal = pinsOn(session) ? 'changed' : 'unpinned'
+  // The driver reads the node gone from its place before it sends anything.
   assertActed(await session.act({ kind: 'goto', url: '/fields' }), 'opened the fields')
   const look = await session.observe({ by: 'role', role: 'textbox' })
   assert.ok(look.ok)
@@ -210,7 +200,7 @@ test('fields that show the same, put in another order, are never typed into thro
   const typed = await session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' })
   assert.ok(!typed.result.ok)
   assert.equal(typed.input, 'not_sent')
-  assert.equal(typed.result.failure.details?.['refused'], refusal)
+  assert.equal(typed.result.failure.details?.['refused'], 'changed')
   for (const field of ['f-1', 'f-2', 'f-3']) {
     const value = await session.observe({ by: 'testId', value: field })
     assert.ok(value.ok)
@@ -218,15 +208,11 @@ test('fields that show the same, put in another order, are never typed into thro
   }
 })
 
-test('on a driver that pins, fields put in another order while an action waits for its field are refused as moved, and nothing is typed', async (t) => {
+test('fields put in another order while an action waits for its field are refused as moved, and nothing is typed', async (t) => {
   const pages = { '/fields': fields, '/sort-permitted': 'wait' }
   const site = await servePages(t, pages)
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  if (!pinsOn(session)) {
-    t.skip(`the ${engineName()} driver pins no element yet, so a reference into three fields is refused before it waits; the case before this one shows it`)
-    return
-  }
   assertActed(await session.act({ kind: 'goto', url: '/fields' }), 'opened the fields')
   // The page sorts only after the fill actually finds its field read-only.
   assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'sort-later' } }), 'asked the page to sort later')
@@ -302,7 +288,6 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   const site = await servePages(t, { '/': toolbar, '/other': other })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
-  const pins = pinsOn(session)
   assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the toolbar')
   const look = await session.observe({ by: 'role', role: 'button' })
   assert.ok(look.ok)
@@ -310,8 +295,8 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   const [save, , archive, firstDelete] = look.look.elements
   assert.ok(save !== undefined && archive !== undefined && firstDelete !== undefined)
 
-  // A recipe other than the look's own locator. A driver that pins compares the node each finds, and each of these
-  // finds the referenced node; on one that cannot, nothing the driver says ties the element found to the referenced one.
+  // A recipe other than the look's own locator: the driver compares the node each finds, and each of these finds the
+  // referenced node.
   const others: [ElementRef, LocatorRecipe][] = [
     [archive.ref, { by: 'testId', value: 'archive' }],
     [save.ref, { by: 'role', role: 'button', name: 'Save' }],
@@ -319,20 +304,13 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   ]
   for (const [ref, locator] of others) {
     const recipe = await session.recipe(ref, locator)
-    if (pins) {
-      assert.ok(recipe.ok, recipe.ok ? '' : recipe.failure.message)
-      assert.deepEqual(recipe.locator, locator)
-      continue
-    }
-    assert.ok(!recipe.ok, JSON.stringify(locator))
-    assert.deepEqual(recipe.failure.details, { refused: 'unproven', engine: engineName() })
+    assert.ok(recipe.ok, recipe.ok ? '' : recipe.failure.message)
+    assert.deepEqual(recipe.locator, locator)
   }
-  if (pins) {
-    // The second row's Delete shows what the first row's does, and is another node.
-    const twin = await session.recipe(firstDelete.ref, { by: 'role', role: 'button', name: 'Delete', within: [{ by: 'testId', value: 'row-2' }] })
-    assert.ok(!twin.ok)
-    assert.equal(twin.failure.details?.['refused'], 'other-element', twin.failure.message)
-  }
+  // The second row's Delete shows what the first row's does, and is another node.
+  const twin = await session.recipe(firstDelete.ref, { by: 'role', role: 'button', name: 'Delete', within: [{ by: 'testId', value: 'row-2' }] })
+  assert.ok(!twin.ok)
+  assert.equal(twin.failure.details?.['refused'], 'other-element', twin.failure.message)
   const placed = await session.recipe(save.ref, { by: 'role', role: 'button', pick: 0 })
   assert.ok(!placed.ok)
   assert.equal(placed.failure.details?.['refused'], 'placed')
@@ -353,7 +331,7 @@ test('a reference becomes a durable recipe only when one read proves the recipe 
   const ref = await onlyElement(session, rowDelete)
   const wrongRow = await session.recipe(ref, { by: 'role', role: 'button', name: 'Delete', within: [{ by: 'testId', value: 'row-1' }] })
   assert.ok(!wrongRow.ok)
-  assert.equal(wrongRow.failure.details?.['refused'], pins ? 'other-element' : 'unproven')
+  assert.equal(wrongRow.failure.details?.['refused'], 'other-element')
   const scoped = await session.recipe(ref, rowDelete)
   assert.ok(scoped.ok, scoped.ok ? '' : scoped.failure.message)
   assert.deepEqual(scoped.locator, rowDelete)
