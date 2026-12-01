@@ -215,7 +215,7 @@ test('a click stopped before it pressed ends at once, sends nothing and says so'
 // Retest's own driver sends a click as its own steps and sends nothing after a stop. On the Playwright driver the click
 // is one call to Playwright's server, which finishes a click it has begun, so the page may hear the release and the
 // click after the stop (V5, D168). Either way the failure says the press went and may have taken effect (R4).
-test("a click stopped after its press was sent says the press was sent, and on Retest's own driver is never released", async (t) => {
+test('a click stopped after its press was sent says the press was sent', async (t) => {
   const site = await servePages(t, { '/': BUSY_ON_PRESS })
   const browser = await launch(t)
   const page = await openPage(t, browser, site.url)
