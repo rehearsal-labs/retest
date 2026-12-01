@@ -219,7 +219,9 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     await ok(run(page, { kind: 'fill', locator: byTestId('password'), value: 'hunter2-not-real', secret: 'password', allowedOrigins: [new URL(url).origin] }), 'a watched secret fill')
     assert.deepEqual(found.map(({ fact }) => fact), [{ kind: 'web', engine, element: 'input', inputType: 'password' }], 'the field read before the first key')
     assert.ok((found[0]?.readUs ?? 0) >= before, 'read on the clock it was given')
-    const after = await Promise.race([read, delay(actionMs).then(() => assert.fail('no read of the field came after the last key'))])
+    const bound = new AbortController()
+    const after = await Promise.race([read, delay(actionMs, undefined, { signal: bound.signal }).then(() => assert.fail('no read of the field came after the last key'))]) // a bound on the wait for the read, which comes at once
+    bound.abort()
     // A field that holds nothing reads as empty, so masks also says the keys went in.
     assert.deepEqual([after.state, after.changed], ['masks', false])
     assert.ok(after.sentUs <= after.answeredUs, JSON.stringify(after))
