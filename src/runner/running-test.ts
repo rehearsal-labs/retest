@@ -55,7 +55,7 @@ import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
 import { isScriptedField } from '../protocol/real-input.ts'
 import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
-import { observedRecord, valueWithheldFromRecord } from '../protocol/observation-record.ts'
+import { observedRecord, withValueWithheld } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
@@ -1877,11 +1877,10 @@ function isCheckLook(command: PageCommand): boolean {
   return isLook(command) && command.kind !== 'observeLoadState' && command.check === true
 }
 
-// R1 (lane D6): the test file's process never holds the value of a password field, nor of a field Retest typed a secret
-// into, unless it is empty or only the placeholders of secrets Retest knows; the parent's own checks judge it as it is.
+// R1 (D143): the test file's process never holds the value of a password field, nor of a field Retest typed a secret
+// into (withValueWithheld); the parent's own checks judge it as it is.
 function forTestProcess(result: CommandResult): CommandResult {
-  if (!result.ok || result.kind !== 'observe' || valueWithheldFromRecord(result.observation) === undefined) return result
-  return { ...result, observation: { ...result.observation, value: null } }
+  return result.ok && result.kind === 'observe' ? { ...result, observation: withValueWithheld(result.observation) } : result
 }
 
 // The commands a driver takes through `executeAdded` alone (lane D6).

@@ -102,23 +102,37 @@ export function observedRecord(observation: Observation): ObservedRecord {
   }
 }
 
-// A value Retest may write down although it is a password field's or a secret's field's: none at all, or only the
+// A value Retest may write down although it is a field's Retest typed a secret into: none at all, or only the
 // placeholders of secrets Retest knows, as the redactor writes them.
 const placeholdersOnly = /^(?:\{\{[^{}]+\}\})*$/
 
 /**
- * Lane D6, R1: why a look's value must not be written down, into an observation, an assertion's `actual`, a failure or
- * the test file's process, or undefined when it may be. The value of a password field, and of a field Retest typed a
- * secret into, is withheld unless it is empty or only the `{{name}}` of secrets Retest knows, since a page may hold a
- * value of its own there or a secret changed into a form no redactor finds. Retest's own process still judges it.
+ * R1 (D143): why a look's value must not be written down, into an observation, an assertion's `actual`, a failure, the
+ * test file's process or the door's answer, or undefined when it may be. The value of a password field is withheld
+ * whatever it holds, the page's own value, plain text the test typed, a placeholder or nothing, since Retest knows a
+ * secret only by what it typed. The value of a field Retest typed a secret into is withheld unless it is empty or only
+ * the `{{name}}` of secrets Retest knows, since the page may have changed the secret into a form no redactor finds.
+ * Retest's own process still judges the value as it is.
  *
  * @example valueWithheldFromRecord({ value: 'retupmoc', valueWithheld: 'secret' }) // 'secret'
- * @example valueWithheldFromRecord({ value: '{{password}}', valueWithheld: 'password' }) // undefined
+ * @example valueWithheldFromRecord({ value: '{{card}}', valueWithheld: 'secret' }) // undefined
+ * @example valueWithheldFromRecord({ value: '', valueWithheld: 'password' }) // 'password'
  */
 export function valueWithheldFromRecord(observation: Pick<Observation, 'value' | 'valueWithheld'>): WithheldFact | undefined {
   const { value, valueWithheld } = observation
-  if (valueWithheld === undefined || value === null || placeholdersOnly.test(value)) return undefined
-  return valueWithheld
+  if (valueWithheld === undefined || value === null) return undefined
+  if (valueWithheld === 'password') return 'password'
+  return placeholdersOnly.test(value) ? undefined : valueWithheld
+}
+
+/**
+ * R1 (D143): an observation as it may leave Retest's own process, to the test file's process or the door: the value
+ * `valueWithheldFromRecord` withholds is none, and `valueWithheld` says why.
+ *
+ * @example withValueWithheld({ ...look, value: 'pw-canary', valueWithheld: 'password' }).value // null
+ */
+export function withValueWithheld(observation: Observation): Observation {
+  return valueWithheldFromRecord(observation) === undefined ? observation : { ...observation, value: null }
 }
 
 // The facts a read asked for, as the record keeps them; none when the look read none of the read's own.

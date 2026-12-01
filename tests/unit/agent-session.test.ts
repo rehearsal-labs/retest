@@ -265,6 +265,18 @@ describe('secrets', () => {
     assert.equal(JSON.stringify(echoed).includes('correct horse'), false)
   })
 
+  test("R1 (D143): a look never hands the door a password field's value, whatever the page put there", async (t) => {
+    const { session, page } = await openSession(t)
+    page.show([{ testId: 'password', text: '', value: 'pw-canary-4471-xj', password: true }, { testId: 'name', text: '', value: 'Ada' }])
+    const password = await session.observe({ by: 'testId', value: 'password' })
+    assert.ok(password.ok)
+    assert.deepEqual([password.look.observation.value, password.look.observation.valueWithheld], [null, 'password'])
+    assert.equal(JSON.stringify(password).includes('pw-canary'), false)
+    const name = await session.observe({ by: 'testId', value: 'name' })
+    assert.ok(name.ok)
+    assert.equal(name.look.observation.value, 'Ada', 'a plain field keeps its value')
+  })
+
   test('a locator holding a secret never reaches the page', async (t) => {
     const { session, page } = await openSession(t, { host: { secrets } })
     const look = await session.observe({ by: 'text', text: 'correct horse battery staple' })

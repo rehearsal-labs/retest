@@ -6,7 +6,7 @@ import { observedItemLimit } from '../../protocol/commands.ts'
 import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
-import { readFactsSource } from './finders-reads-source.ts'
+import { passwordFieldsSource, readFactsSource } from './finders-reads-source.ts'
 import { checkStatesSource } from './finders-states.ts'
 import { frameViewSchema, inViewSchema } from './finders-viewport.ts'
 
@@ -37,6 +37,7 @@ export const lookEngineName: string = `retest-look-${randomBytes(8).toString('he
  * are written into it; nothing a test or a page gives ever is.
  */
 export const lookEngineSource: string = String.raw`(() => {
+  ${passwordFieldsSource}
   ${checkStatesSource}
   ${readFactsSource}
   const limit = ${observedItemLimit}
@@ -99,6 +100,10 @@ export const lookEngineSource: string = String.raw`(() => {
   // The value and the enabled state are read as Playwright's checks read them (finders-states.ts), and the facts a check
   // or a read asked for in 'wanted' besides (finders-states.ts, finders-reads-source.ts).
   const readOf = (found, flags, wanted) => {
+    // R1 (D143): every password field of the document, and every element this look found, is noted before anything is
+    // read, so a field that was a password field at any look keeps its value out of every record.
+    notePasswordFields()
+    for (const element of found) isPasswordField(retarget(element))
     const hidden = flags.includes('h')
     const shown = (element) => !hidden && isVisible(element)
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: shown(element) }))

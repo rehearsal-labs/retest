@@ -422,6 +422,32 @@ describe('a chain of steps', () => {
   })
 })
 
+describe('R1 (D143): the value of a password field in a look', () => {
+  test("is marked withheld for the parent, which judges it and writes none of it, and stays so once the field shows as text", async () => {
+    const page = fakePage()
+    const query = { steps: [{ by: 'elements', from: 0, count: 1, pick: null }] }
+    const observationOf = async (element: FakeInput): Promise<Record<string, unknown>> => {
+      const observed = await page.call(observeFunction, 5, query, element)
+      const observation = isRecord(observed) ? observed['observation'] : undefined
+      assert.ok(isRecord(observation), JSON.stringify(observed))
+      return observation
+    }
+    const field = Object.assign(new FakeInput(page.document, 'password', { 'data-testid': 'password' }), { value: 'pw-canary-4471-xj' })
+    const first = await observationOf(field)
+    assert.deepEqual([first['value'], first['valueWithheld']], ['pw-canary-4471-xj', 'password'])
+    field.type = 'text'
+    assert.equal((await observationOf(field))['valueWithheld'], 'password', 'a look saw it as a password field, so it stays one')
+    const plain = Object.assign(new FakeInput(page.document, 'text', { 'data-testid': 'name' }), { value: 'Ada' })
+    const name = await observationOf(plain)
+    assert.deepEqual([name['value'], name['valueWithheld']], ['Ada', undefined])
+    const keyed = await page.call(keyedObserveFunction, 5, [query], field)
+    const reads = isRecord(keyed) ? keyed['reads'] : undefined
+    const keyedLook = Array.isArray(reads) && isRecord(reads[0]) ? reads[0]['observation'] : undefined
+    assert.ok(isRecord(keyedLook))
+    assert.equal(keyedLook['valueWithheld'], 'password', 'the keyed look reads alike')
+  })
+})
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
