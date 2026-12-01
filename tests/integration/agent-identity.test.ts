@@ -8,12 +8,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { hasElementIdentity } from '../../src/agent/identity.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { launch, observe, openPage, servePages } from './browser-harness.ts'
-import { engineName, pinningEngines } from './agent-harness.ts'
+import { engineName } from './agent-harness.ts'
 
 // Element identity on a real browser, through the driver's page alone: the keyed read and the pinned dispatch the agent
-// sessions consume (`ElementIdentity` in the browser contract). Every case asserts which engines offer it, so an engine
-// that gains or loses it fails here, and a driver that does not offer it skips each case by name. The cases share one
-// browser, launched and closed by the test that holds them.
+// sessions consume (`ElementIdentity` in the browser contract), which every engine's page offers: each case asserts it,
+// so an engine that loses it fails here. The cases share one browser, launched and closed by the test that holds them.
 
 const rows = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Rows</title></head>
@@ -47,13 +46,11 @@ async function stillWaiting(typing: Promise<unknown>): Promise<void> {
   assert.equal(settled, false, 'The pinned fill ended before it waited for its read-only field.')
 }
 
-// The page under test with its element identity, or undefined after skipping the case by name.
-async function identityPage(t: TestContext, browser: OwnedBrowser, baseUrl: string): Promise<(OwnedPage & ElementIdentity) | undefined> {
+// The page under test, with the element identity every page of the driver offers.
+async function identityPage(t: TestContext, browser: OwnedBrowser, baseUrl: string): Promise<OwnedPage & ElementIdentity> {
   const page = await openPage(t, browser, baseUrl)
-  assert.equal(hasElementIdentity(page), pinningEngines.has(engineName()), `the ${engineName()} page ${pinningEngines.has(engineName()) ? 'offers' : 'does not yet offer'} element identity`)
-  if (hasElementIdentity(page)) return page
-  t.skip(`the ${engineName()} driver offers no element identity yet`)
-  return undefined
+  assert.ok(hasElementIdentity(page), `the ${engineName()} page offers element identity`)
+  return page
 }
 
 async function keysOf(page: ElementIdentity, locators: readonly LocatorRecipe[]): Promise<{ observation: Observation; keys: readonly string[] }[]> {
@@ -75,7 +72,6 @@ test('element identity on a real page of the engine under test', async (outer) =
   await outer.test('a keyed read lists each locator as observe does, all at once, and keys each node alike in every read of its document', async (t) => {
     const site = await servePages(t, { '/': rows })
     const page = await identityPage(t, browser, site.url)
-    if (page === undefined) return
     assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
     const locators: LocatorRecipe[] = [{ by: 'role', role: 'button', within: [{ by: 'testId', value: 'toolbar' }] }, deletes, { ...deletes, within: [{ by: 'testId', value: 'row-2' }] }]
     const [toolbar, both, second] = await keysOf(page, locators)
@@ -90,7 +86,6 @@ test('element identity on a real page of the engine under test', async (outer) =
   await outer.test('an action pinned to one of two twins goes to that node; pinned to the other, it is refused as moved and sends nothing', async (t) => {
     const site = await servePages(t, { '/': rows })
     const page = await identityPage(t, browser, site.url)
-    if (page === undefined) return
     assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
     const [both] = await keysOf(page, [deletes])
     const [firstKey, secondKey] = both?.keys ?? []
@@ -111,7 +106,6 @@ test('element identity on a real page of the engine under test', async (outer) =
   await outer.test('a pinned check and a pinned select reach their own row of two that show the same', async (t) => {
     const site = await servePages(t, { '/': rows })
     const page = await identityPage(t, browser, site.url)
-    if (page === undefined) return
     assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
     const boxes: LocatorRecipe = { by: 'css', selector: 'input[type=checkbox]' }
     const owners: LocatorRecipe = { by: 'css', selector: 'select' }
@@ -134,7 +128,6 @@ test('element identity on a real page of the engine under test', async (outer) =
   await outer.test('a pinned check whose element the page moves before Retest reads its state is not confirmed by the element now in its place', async (t) => {
     const site = await servePages(t, { '/': swapping })
     const page = await identityPage(t, browser, site.url)
-    if (page === undefined) return
     assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
     const boxes: LocatorRecipe = { by: 'css', selector: '[data-testid=boxes] input' }
     const [read] = await keysOf(page, [boxes])
@@ -156,7 +149,6 @@ test('element identity on a real page of the engine under test', async (outer) =
     const pages = { '/': rows, '/sort-permitted': 'wait' }
     const site = await servePages(t, pages)
     const page = await identityPage(t, browser, site.url)
-    if (page === undefined) return
     assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
     assert.ok((await page.execute({ kind: 'click', locator: { by: 'testId', value: 'sort-later' } }, defaultTimeouts.action)).ok)
     const [before] = await keysOf(page, [textboxes])
@@ -181,7 +173,6 @@ test('element identity on a real page of the engine under test', async (outer) =
   await outer.test('a key read in an earlier document names nothing in the next, even on the same page showing the same', async (t) => {
     const site = await servePages(t, { '/': rows })
     const page = await identityPage(t, browser, site.url)
-    if (page === undefined) return
     const save: LocatorRecipe = { by: 'testId', value: 'save' }
     assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
     const [earlier] = await keysOf(page, [save])
@@ -201,7 +192,6 @@ test('element identity on a real page of the engine under test', async (outer) =
   await outer.test('a pinned dispatch of a command that names no element is refused, and a keyed read names a selector the page cannot read', async (t) => {
     const site = await servePages(t, { '/': rows })
     const page = await identityPage(t, browser, site.url)
-    if (page === undefined) return
     assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
     const unpinnable = await page.dispatchTo({ kind: 'press', key: 'Enter' }, 'any-key', 5000)
     assert.deepEqual([unpinnable.input, unpinnable.result.ok ? undefined : unpinnable.result.failure.class], ['not_sent', 'usage'])
