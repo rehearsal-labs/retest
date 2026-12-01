@@ -63,7 +63,7 @@ describe('observedRecord', () => {
   })
 
   test("R1 (D143): a password field's value is left out whatever it holds, and a secret field's unless it is empty or only placeholders", () => {
-    const field = (value: string | null, valueWithheld?: 'password' | 'secret') => ({ ...observationOf([{ text: '', visible: true }], value), ...(valueWithheld === undefined ? {} : { valueWithheld }) })
+    const field = (value: string | null, valueWithheld?: 'password' | 'secret' | 'secure') => ({ ...observationOf([{ text: '', visible: true }], value), ...(valueWithheld === undefined ? {} : { valueWithheld }) })
     const reversed = observedRecord(field('eulav-2424-drac', 'secret'))
     assert.equal(reversed.value, null)
     assert.equal(reversed.valueWithheld, 'secret')
@@ -78,9 +78,14 @@ describe('observedRecord', () => {
       const kept = observedRecord(field(value, 'secret'))
       assert.deepEqual([kept.value?.text, kept.valueWithheld], [value, undefined], value)
     }
+    // A native secure text field's too, whatever its platform gave, even nothing, so the record says so either way.
+    for (const value of ['pw-canary-4471-xj', '\u2022\u2022\u2022\u2022', '', null]) {
+      const record = observedRecord(field(value, 'secure'))
+      assert.deepEqual([record.value, record.valueWithheld], [null, 'secure'], String(value))
+    }
     assert.deepEqual(
-      [field('Ada'), field('Ada {{card}}', 'secret'), field('{{card', 'secret'), field(null, 'password'), field('', 'password')].map(valueWithheldFromRecord),
-      [undefined, 'secret', 'secret', undefined, 'password'],
+      [field('Ada'), field('Ada {{card}}', 'secret'), field('{{card', 'secret'), field(null, 'password'), field('', 'password'), field(null, 'secure'), field(null, 'secret')].map(valueWithheldFromRecord),
+      [undefined, 'secret', 'secret', 'password', 'password', 'secure', undefined],
     )
     assert.equal(parse(observedRecordSchema, { ...reversed, valueWithheld: 'other' }).ok, false)
   })

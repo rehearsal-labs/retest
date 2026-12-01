@@ -88,7 +88,8 @@ const secretsPage = `<!doctype html>
 export const PASSWORD_CANARY = 'pw-canary-4471-xj'
 
 // Two password fields the page filled itself, and a button that shows the second as text, as a "show password" button
-// does. A status line says when it did.
+// does; and a web component with a filled password field and its own such button in an open shadow root. A status line
+// says when either button did.
 const passwordPage = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Password</title></head>
 <body>
@@ -96,7 +97,20 @@ const passwordPage = `<!doctype html>
   <label>Shown <input type="password" data-testid="shown" value="${PASSWORD_CANARY}"></label>
   <button data-testid="show">Show</button>
   <p data-testid="status">Hidden</p>
+  <password-box></password-box>
   <script>
+    // A web component whose password field and its own button sit in an open shadow root.
+    customElements.define('password-box', class extends HTMLElement {
+      constructor() {
+        super()
+        const root = this.attachShadow({ mode: 'open' })
+        root.innerHTML = '<label>Inner <input type="password" data-testid="inner" value="${PASSWORD_CANARY}"></label><button data-testid="reveal">Reveal</button>'
+        root.querySelector('[data-testid="reveal"]').addEventListener('click', () => {
+          root.querySelector('[data-testid="inner"]').type = 'text'
+          document.querySelector('[data-testid="status"]').textContent = 'Revealed'
+        })
+      }
+    })
     document.querySelector('[data-testid="show"]').addEventListener('click', () => {
       document.querySelector('[data-testid="shown"]').type = 'text'
       document.querySelector('[data-testid="status"]').textContent = 'Shown'

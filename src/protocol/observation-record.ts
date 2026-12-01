@@ -1,6 +1,6 @@
 import type { Observation } from './commands.ts'
 import type { EmptyStep } from './locator.ts'
-import type { ElementBox, ObservedFacts, WithheldFact } from './look-facts.ts'
+import type { ElementBox, ObservedFacts, WithheldFact, WithheldValue } from './look-facts.ts'
 import { observedItemLimit } from './commands.ts'
 import { truncateText, truncatedTextSchema, type TruncatedText } from './failures.ts'
 import { emptyStepSchema } from './locator.ts'
@@ -29,10 +29,11 @@ export type ObservedRecord = {
   /** What a look read for a read of the test's, beyond what every look reads (lane D6, C-069). Absent for any other look. */
   read?: ReadRecord
   /**
-   * Lane D6, R1: the one match's value was a password field's, or a field's Retest typed a secret into, and held more
-   * than the placeholders of secrets Retest knows, so `value` is null and this says why. Absent otherwise.
+   * R1 (D143): the one match was a password field or a native secure text field, whatever it held, or a field Retest
+   * typed a secret into holding more than the placeholders of secrets Retest knows, so `value` is null and this says
+   * why. Absent otherwise.
    */
-  valueWithheld?: WithheldFact
+  valueWithheld?: WithheldValue
 }
 
 /**
@@ -74,7 +75,7 @@ export const observedRecordSchema: Schema<ObservedRecord> = s.object({
   itemsTruncated: s.boolean(),
   emptyStep: s.optional(emptyStepSchema),
   read: s.optional(readRecordSchema),
-  valueWithheld: s.optional(s.enum(['password', 'secret'])),
+  valueWithheld: s.optional(s.enum(withheldValues)),
 })
 
 /**
@@ -108,21 +109,23 @@ const placeholdersOnly = /^(?:\{\{[^{}]+\}\})*$/
 
 /**
  * R1 (D143): why a look's value must not be written down, into an observation, an assertion's `actual`, a failure, the
- * test file's process or the door's answer, or undefined when it may be. The value of a password field is withheld
- * whatever it holds, the page's own value, plain text the test typed, a placeholder or nothing, since Retest knows a
- * secret only by what it typed. The value of a field Retest typed a secret into is withheld unless it is empty or only
- * the `{{name}}` of secrets Retest knows, since the page may have changed the secret into a form no redactor finds.
- * Retest's own process still judges the value as it is.
+ * test file's process or the door's answer, or undefined when it may be. The value of a password field, and of a phone's
+ * or a Mac app's secure text field, is withheld whatever it holds, the page's or the app's own value, plain text the
+ * test typed, bullets, a placeholder or nothing, since Retest knows a secret only by what it typed; so the record says
+ * so whatever the platform chose to give. The value of a field Retest typed a secret into is withheld unless it is empty
+ * or only the `{{name}}` of secrets Retest knows, since the page may have changed the secret into a form no redactor
+ * finds. Retest's own process still judges the value as it is.
  *
  * @example valueWithheldFromRecord({ value: 'retupmoc', valueWithheld: 'secret' }) // 'secret'
  * @example valueWithheldFromRecord({ value: '{{card}}', valueWithheld: 'secret' }) // undefined
  * @example valueWithheldFromRecord({ value: '', valueWithheld: 'password' }) // 'password'
+ * @example valueWithheldFromRecord({ value: null, valueWithheld: 'secure' }) // 'secure'
  */
-export function valueWithheldFromRecord(observation: Pick<Observation, 'value' | 'valueWithheld'>): WithheldFact | undefined {
+export function valueWithheldFromRecord(observation: Pick<Observation, 'value' | 'valueWithheld'>): WithheldValue | undefined {
   const { value, valueWithheld } = observation
-  if (valueWithheld === undefined || value === null) return undefined
-  if (valueWithheld === 'password') return 'password'
-  return placeholdersOnly.test(value) ? undefined : valueWithheld
+  if (valueWithheld === undefined) return undefined
+  if (valueWithheld !== 'secret') return valueWithheld
+  return value === null || placeholdersOnly.test(value) ? undefined : 'secret'
 }
 
 /**

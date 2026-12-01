@@ -84,8 +84,11 @@ A screenshot check while a typed secret may still show on screen is refused unde
 
 A read never gives the test the value of a password field, nor what a field Retest typed a secret into holds, whatever
 the page made of the secret: `inputValue()` and the other reads of such a field are refused under R1. A check of such a
-field's value, as `toHaveValue()`, judges the real value. Retest writes the value down only when it is empty or holds
-only `{{name}}` placeholders, and otherwise writes that it is withheld.
+field's value, as `toHaveValue()`, judges the real value. Retest never writes down the value of a password field, or of
+a secure text field of a phone or Mac app, whatever it holds, even nothing: the record says the value is withheld. A
+field Retest typed a secret into is written down only when it is empty or holds only `{{name}}` placeholders. A field
+that was a password field at any look stays one for every later look, so a "show password" button does not let its
+value out, in an open shadow root too.
 
 Retest also refuses a secret where a document a made-up response served can read the field, such as a page a route
 answered. `details.check` is then `made-up-reader`, `details.reader` says which document, and `details.address` is its
@@ -123,6 +126,10 @@ before: only a document counts.
 What R1 cannot do:
 
 - It cannot stop an app from showing a password on screen, where a picture holds it.
+- A field that becomes a password field only after a look recorded its value as a plain field keeps that earlier record:
+  Retest cannot take back an event it has written.
+- A password field in a closed shadow root is out of Retest's reach: no locator finds it and no look reads it. A picture
+  still shows what the browser draws there.
 - It cannot stop test code that sets out to read a secret through a page the test controls.
 - A real page that runs a script a made-up response served is not refused.
 - A page whose opener has closed looks like a page of its own, though the browser may still let the two reach each
