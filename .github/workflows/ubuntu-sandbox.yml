@@ -158,7 +158,7 @@ jobs:
             const named = /the two commands below write one for (\S+?)(?:,| and load it)/.exec(first)?.[1]
             if (named === undefined) throw new Error(`The message names no program: ${first}`)
             const file = realpathSync(named)
-            if (file !== named || !file.includes("/ms-playwright/")) throw new Error(`The message names ${named}, not a program of Playwright's: ${first}`)
+            if (file !== named || !file.includes("/ms-playwright/")) throw new Error(`The message names ${named}, which is not a Playwright program: ${first}`)
             if (commands.length !== 2) throw new Error(`Expected two commands, found ${commands.length}.`)
             if (!commands[1].endsWith(`/etc/apparmor.d/${file.slice(1).replaceAll("/", ".")}`)) throw new Error(`The last command does not load the profile for ${file}.`)
             console.log(commands.join("\n"))
