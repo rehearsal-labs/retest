@@ -1,3 +1,4 @@
+import type { BrowserCommand } from '../../src/browser/contract.ts'
 import type { LookingPage } from '../../src/runner/before-action.ts'
 import type { CommandResult, Observation, PageCommand } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
@@ -334,6 +335,77 @@ describe('an element that changed after the look (stale, lane C2)', () => {
     const result = await sendLooked({ page, command: { kind: 'click', locator: save }, deadline: new Deadline(400), signal: stop.signal, touch: false }, (ms) => page.execute({ kind: 'click', locator: save }, ms))
     assert.deepEqual(result, stale(0))
     assert.equal(page.sent.filter((command) => command.kind === 'observe').length, 0)
+  })
+})
+
+// Review finding 7: on a page that offers element identity, the look at the action's own element is keyed, and the
+// action is pinned to the key of the element the runner judged. The fake page gives each keyed look the next key, and
+// answers each pinned action from a script.
+function identityPage(answers: readonly CommandResult[], looks: readonly Observation[] = [seen(1)]): LookingPage & { readonly keyedLooks: LocatorRecipe[]; readonly pinned: (readonly [BrowserCommand['kind'], string])[]; readonly unpinned: PageCommand[] } {
+  const keyedLooks: LocatorRecipe[] = []
+  const pinned: (readonly [BrowserCommand['kind'], string])[] = []
+  const unpinned: PageCommand[] = []
+  let answered = 0
+  return {
+    keyedLooks,
+    pinned,
+    unpinned,
+    runnerLooks: true,
+    lookToAct: async (recipe) => {
+      keyedLooks.push(recipe)
+      const observation = looks[Math.min(keyedLooks.length - 1, looks.length - 1)] ?? seen(1)
+      return { result: { ok: true, kind: 'observe', observation }, keys: observation.count === 1 ? [`k${keyedLooks.length}`] : [] }
+    },
+    execute: async (command) => {
+      unpinned.push(command)
+      return command.kind === 'observe' ? { ok: true, kind: 'observe', observation: seen(1) } : { ok: true, kind: 'click' }
+    },
+    dispatchTo: async (command, key) => {
+      pinned.push([command.kind, key])
+      const answer = answers[Math.min(answered, answers.length - 1)]
+      answered += 1
+      if (answer === undefined) throw new Error('the fake page has no answer to give')
+      return { result: answer, input: answer.ok ? 'sent' : 'not_sent' }
+    },
+  }
+}
+
+const moved: CommandResult = { ok: false, failure: { class: 'not_actionable', message: "Could not click getByTestId('save'): it finds another element than the one Retest was asked to act on, which the page moved or replaced, and Retest sent nothing to it.", details: { refused: 'moved', inputSent: false } } }
+
+describe('the element the runner judged is the element the action reaches (review finding 7)', () => {
+  test('the look is keyed, and the action goes pinned to the key of the element the look judged', async () => {
+    const page = identityPage([{ ok: true, kind: 'click' }])
+    assert.deepEqual(await sendAction(page, { kind: 'click', locator: save }, 400), { ok: true, kind: 'click' })
+    assert.deepEqual(page.keyedLooks, [save])
+    assert.deepEqual(page.pinned, [['click', 'k1']])
+    assert.deepEqual(page.unpinned, [], 'nothing went unpinned')
+  })
+
+  test('an action whose element the page replaced after the look is looked at again, and pinned to what that look found', async () => {
+    const page = identityPage([moved, { ok: true, kind: 'click' }])
+    assert.deepEqual(await sendAction(page, { kind: 'click', locator: save }, 400), { ok: true, kind: 'click' })
+    assert.deepEqual(page.pinned, [['click', 'k1'], ['click', 'k2']])
+  })
+
+  test("a drag is pinned to its source, and its target is looked at as before", async () => {
+    const target: LocatorRecipe = { by: 'testId', value: 'column' }
+    const page = identityPage([{ ok: true, kind: 'dragTo', through: 'mouse' }])
+    assert.deepEqual(await sendAction(page, { kind: 'dragTo', locator: save, target }, 400), { ok: true, kind: 'dragTo', through: 'mouse' })
+    assert.deepEqual(page.keyedLooks, [save])
+    assert.deepEqual(page.unpinned, [{ kind: 'observe', locator: target }])
+    assert.deepEqual(page.pinned, [['dragTo', 'k1']])
+  })
+
+  test('a stale or moved answer after the page heard Retest focus the element is final: the runner neither looks nor sends again', async () => {
+    const focused: CommandResult = { ok: false, failure: { class: 'not_actionable', message: '… The page heard Retest focus the element once.', details: { refused: 'moved', inputSent: false, focusSent: true } } }
+    assert.equal(isStale(moved), true)
+    assert.equal(isStale(focused), false)
+    assert.equal(isStale({ ok: false, failure: { class: 'not_actionable', message: '…', details: { stale: true, count: 2, inputSent: false, focusSent: true } } }), false)
+    const page = identityPage([focused])
+    const result = await sendAction(page, { kind: 'fill', locator: field, value: 'Ada' }, 400)
+    assert.deepEqual(result, focused)
+    assert.deepEqual(page.pinned, [['fill', 'k1']], 'sent once')
+    assert.deepEqual(page.keyedLooks, [field], 'looked once')
   })
 })
 

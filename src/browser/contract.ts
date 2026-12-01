@@ -378,6 +378,20 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   readonly runnerLooks?: true
   /**
+   * Lane C4, review finding 2: whether this page's context emulates a touch screen, as Retest opened it; a popup shares
+   * its opener's context and answers the same. On a driver that leaves the look to the runner, a click on such a page is
+   * sent as a tap (R7), so the runner asks the page the action is for, every time. Absent on drivers that tap by
+   * themselves.
+   */
+  emulatesTouch?(timeoutMs: number): Promise<boolean>
+  /**
+   * Lane C4, review finding 7: the runner's look before an action at the element the action is for, on a driver that
+   * leaves the look to the runner and offers element identity. It is `execute({ kind: 'observe' })` in every way, held
+   * as every look is, and it also gives the key of each element it lists, as a keyed read does, so the runner hands the
+   * action to the element it judged through `dispatchTo`.
+   */
+  lookToAct?(recipe: LocatorRecipe, timeoutMs: number, signal?: AbortSignal): Promise<KeyedLook>
+  /**
    * What the driver's guard on input did for the command whose answer `result` is, read in the same process as the
    * answer arrives: how many input events it stopped before the page heard them, and whether it was in place in every
    * document the input went to (D28, D46). Undefined for a command that sent no input through a guard. The runner writes
@@ -524,6 +538,9 @@ export interface FilesCapability {
  * lists, in the same order.
  */
 export type KeyedRead = { readonly observation: Observation; readonly keys: readonly string[] }
+
+/** A look's answer, as `observe` gives it, and the key of each element it lists; no key when it failed. */
+export type KeyedLook = { readonly result: CommandResult; readonly keys: readonly string[] }
 
 /** A keyed read of several locators, taken at once, and the page it read; or why there is none. */
 export type KeyedReading = { readonly ok: true; readonly reads: readonly KeyedRead[]; readonly page?: PageFacts } | { readonly ok: false; readonly failure: Failure }

@@ -65,10 +65,11 @@ export function lastFailedCheck(lines: readonly string[]): Check | undefined {
 export type Subject = { readonly role: 'source' | 'target'; readonly named: string }
 
 /**
- * Which element a failure speaks of, when not the action's only one (`subject`), and the point of it the action
- * presses, when the test named one (`at`, lane D3), in place of its centre.
+ * Which element a failure speaks of, when not the action's only one (`subject`), the point of it the action presses,
+ * when the test named one (`at`, lane D3), in place of its centre, and whether its input is a key (`key`), whose checks
+ * are Retest's own, so R7 names them (D151).
  */
-export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined }
+export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined; readonly key?: true }
 
 /**
  * The failure for an element that failed `check` until the time ran out, having been sent nothing. `covering` names the
@@ -77,8 +78,8 @@ export type Where = { readonly subject?: Subject | undefined; readonly at?: Elem
  * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500).message // "Could not click getByTestId('save') within 500 ms: another element, <div>, covers its centre."
  * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500, { at: { x: 4, y: 2 } }).message // "… another element, <div>, covers its point { x: 4, y: 2 }."
  */
-export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, { subject, at }: Where = {}): Failure {
-  // Lane D3: a press at a point of the element the test named, said with the point, in R7's form.
+export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, { subject, at, key }: Where = {}): Failure {
+  // Lane D3: a press at a point of the element the test named, said with the point, in R7's form for a cover (D151).
   if (at !== undefined && check === 'hit-target') {
     const spot = `point { x: ${at.x}, y: ${at.y} }`
     const said = covering === null ? `no element is at its ${spot}` : `another element, ${covering}, covers its ${spot}`
@@ -87,8 +88,8 @@ export function notReady(action: string, check: Check, covering: string | null, 
   const reason = covering === null ? unreachedReasons[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
-  // R7's form, in the words every web driver shares (lane C4).
-  return unreachedFailure({ action, check, said, covered: covering !== null, waitedMs, details })
+  // In the words every web driver shares, in R7's form where Retest itself refused the input (lane C4, D151).
+  return unreachedFailure({ action, check, said, covered: covering !== null, ...(key === true ? { key } : {}), waitedMs, details })
 }
 
 /**

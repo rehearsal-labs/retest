@@ -124,7 +124,8 @@ test('scoped locators, picks, CSS, placeholders, patterns, state and page matche
   assert.deepEqual([covered.status, covered.failure?.class, covered.failure?.details], [
     'failed',
     'not_actionable',
-    { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 1500 },
+    // A cover R7 names (D151).
+    { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 1500, rule: 'R7' },
   ])
 
   const reloads = eventsOf(run.events, 'action.completed').filter((event) => ['reload', 'goBack', 'goForward', 'hover'].includes(event.command))
