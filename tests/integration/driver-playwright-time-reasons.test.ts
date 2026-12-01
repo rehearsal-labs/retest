@@ -40,7 +40,7 @@ test(`${engine}: a check on a covered checkbox whose time runs out names the cov
 
 // The same for an element in a frame the page hides, which its own document shows, so the reason is read by the look
 // that knows the frames on its way (driver-playwright-finders-frames-firefox on Linux arm64 answered a bare timeout).
-test(`${engine}: a click on an element in a frame the page hides whose time runs out says it is hidden at every time`, { skip }, async (t) => {
+test(`${engine}: a click on an element in a frame the page hides whose time runs out says it is hidden at every time`, async (t) => {
   const page = await pageOf(t, `<div style="visibility: hidden"><iframe data-testid="frame" srcdoc="<button data-testid=inside>Inside</button>"></iframe></div>`)
   const inside: LocatorRecipe = { by: 'testId', value: 'inside', frame: [{ by: 'testId', value: 'frame' }] }
   for (const timeoutMs of times) {

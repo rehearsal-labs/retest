@@ -1,4 +1,4 @@
-import type { InputDispatch } from '../../browser/contract.ts'
+import type { InputDispatch } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import { originAndPath } from '../../shared/page-url.ts'
