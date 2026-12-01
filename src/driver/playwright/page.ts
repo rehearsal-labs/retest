@@ -185,7 +185,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
     try {
       const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
-      return { result: withInputSaid(command.kind, heardFocus(result, call), call.input), input: call.input }
+      return { result: withInputSaid(command.kind, heardFocus(result, call), { input: call.input, stopped: call.signal?.aborted === true }), input: call.input }
     } finally {
       stopHearing?.()
     }
@@ -232,7 +232,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     const session = this.#session
     const stand = wrappedAs(command)
     const run = (): Promise<CommandResult> => (command.kind === 'observeLoadState' ? waitForLoadState(session, command, call) : focusCommand(session, command, call))
-    const work = async (): Promise<CommandResult> => withInputSaid(command.kind, await this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run)), call.input)
+    const work = async (): Promise<CommandResult> => withInputSaid(command.kind, await this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run)), { input: call.input, stopped: call.signal?.aborted === true })
     if (key === undefined) return work()
     return (await dispatchPinned(stand, key, async () => ({ result: await work(), input: call.input }))).result
   }

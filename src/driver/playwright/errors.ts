@@ -188,15 +188,14 @@ export function failureFromPlaywright(error: unknown, context: ErrorContext): Fa
 }
 
 /**
- * A failed action's answer with how far its input got, `details.inputSent`, which every such answer carries (lane C1's
- * closed list), taken from the call when the failure's own words left it out; a look's answer, and one that already
- * says, as they are. Conformance X1 on WebKit on macOS recorded a click the run stopped after its press with none, so
- * the field is made certain where every answer leaves the page.
+ * The answer for an action its caller stopped, with how far its input got, `details.inputSent`, which every answer for a
+ * cut action carries (lane C1's closed list), taken from the call when the failure's own words left it out. Any other
+ * answer is as it is: a refusal before input or at a point says what it says. Conformance X1 on WebKit on macOS recorded
+ * a click the run stopped after its press with none, so the field is made certain where every answer leaves the page.
  *
- * @example withInputSaid('click', { ok: false, failure: { class: 'interrupted', message: '…' } }, 'unknown').failure.details // { inputSent: true }
+ * @example withInputSaid('click', { ok: false, failure: { class: 'interrupted', message: '…' } }, { input: 'unknown', stopped: true }).failure.details // { inputSent: true }
  */
-export function withInputSaid(kind: string, result: CommandResult, input: InputDispatch): CommandResult {
-  if (result.ok || kind.startsWith('observe') || typeof result.failure.details?.['inputSent'] === 'boolean') return result
-  return { ok: false, failure: { ...result.failure, details: { ...result.failure.details, inputSent: input !== 'not_sent' } } }
+export function withInputSaid(kind: string, result: CommandResult, call: { readonly input: InputDispatch; readonly stopped: boolean }): CommandResult {
+  if (result.ok || !call.stopped || kind.startsWith('observe') || typeof result.failure.details?.['inputSent'] === 'boolean') return result
+  return { ok: false, failure: { ...result.failure, details: { ...result.failure.details, inputSent: call.input !== 'not_sent' } } }
 }
-

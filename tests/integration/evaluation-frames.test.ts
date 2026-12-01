@@ -57,6 +57,12 @@ const shown: Criterion = { id: 'shown', requirement: 'A notification says the ta
 
 type Harness = { evaluations: AttemptEvaluations; calls: EvaluationRequest[]; store: RunStore }
 
+// The checks here are of what a recording holds, not of the default bound on frames a judge is sent (16): a loop of
+// screenshots, as Firefox and WebKit on macOS record by, keeps a frame each tick whether the page changed or not, so its
+// 2.4 s step holds about 24 frames where Chrome's screencast, which sends a frame on each paint, holds a few. The bound
+// is the media process's own, 64, so every engine's step fits, and a step left partial by the bound is no case here.
+const limits = { ...defaultEvaluationLimits, maxFrames: 64 }
+
 // Each check gets a run folder of its own, on the one clock, as each attempt's checks number from evaluation-1.
 function harness(t: TestContext, page: AppPage, recordings: AttemptRecordings, clockMs: () => number): Harness {
   const store = RunStore.create(newRunFolder())
@@ -71,7 +77,7 @@ function harness(t: TestContext, page: AppPage, recordings: AttemptRecordings, c
       return { criteria: request.criteria.map(({ id }) => ({ id, verdict: 'pass', citations: [cited] })), justification: 'Scripted pass over whatever it was sent.' }
     },
   })
-  const evaluation: LoadedEvaluation = { judges: new Map([['visual', { name: 'visual', adapter: { kind: 'factory', factory }, credentials: new Map(), options: {}, accepts: ['text', 'images', 'frames'] }]]), defaultJudge: 'visual', timeoutMs: 10_000, limits: defaultEvaluationLimits }
+  const evaluation: LoadedEvaluation = { judges: new Map([['visual', { name: 'visual', adapter: { kind: 'factory', factory }, credentials: new Map(), options: {}, accepts: ['text', 'images', 'frames'] }]]), defaultJudge: 'visual', timeoutMs: 10_000, limits }
   const redactor = new Redactor()
   const judges = new Judges({ evaluation, redactor, env: {} })
   t.after(() => judges.close(defaultTimeouts.cleanup))
@@ -88,7 +94,7 @@ function harness(t: TestContext, page: AppPage, recordings: AttemptRecordings, c
     testId: identity.testId,
     attemptId: identity.attemptId,
   }
-  const evaluations = new AttemptEvaluations({ context, pages: [page], evaluation, judges, budget: new CallBudget(defaultEvaluationLimits), hostChecks: [], runSignal: new AbortController().signal, recordings })
+  const evaluations = new AttemptEvaluations({ context, pages: [page], evaluation, judges, budget: new CallBudget(limits), hostChecks: [], runSignal: new AbortController().signal, recordings })
   return { evaluations, calls, store }
 }
 
