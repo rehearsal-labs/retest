@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
@@ -26,7 +26,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { check, click, fill, hover, tap } from './actions.ts'
+import { check, click, fill, heardFocus, hover, tap, touchScreen } from './actions.ts'
 import { dragTo } from './actions-drag.ts'
 import { setInputFiles } from './actions-files.ts'
 import { press, select } from './actions-keys.ts'
@@ -37,7 +37,7 @@ import { playwrightCapabilities } from './capabilities.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
-import { observe, observePage, readElements } from './finders.ts'
+import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
 import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
@@ -80,6 +80,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #guarded: Promise<void>
   // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
   readonly runnerLooks = true as const
+
+  /** Lane C4, review finding 2: whether the page's context emulates a touch screen, a popup's as its opener's. */
+  emulatesTouch(timeoutMs: number): Promise<boolean> {
+    return touchScreen(this.#session, new Call({ timeoutMs }))
+  }
 
   /** Lane C2 and B2: what the guard on input did for the command whose answer `result` is, for the step's record. */
   inputGuardOf(result: CommandResult): InputGuardFacts | undefined {
@@ -172,10 +177,34 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
     try {
       const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
-      return { result, input: call.input }
+      return { result: heardFocus(result, call), input: call.input }
     } finally {
       stopHearing?.()
     }
+  }
+
+  /**
+   * The runner's look before an action (review finding 7): `observe` of the element the action is for, held as every
+   * look is, which also gives the key of each element it lists, so the action goes to the element the runner judged.
+   */
+  async lookToAct(recipe: LocatorRecipe, timeoutMs: number, signal?: AbortSignal): Promise<KeyedLook> {
+    const command: BrowserCommand = { kind: 'observe', locator: recipe }
+    const described = describeCommand(command, this.#session.baseUrl)
+    let call: Call
+    try {
+      call = new Call({ timeoutMs, signal })
+    } catch (error) {
+      return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, keys: [] }
+    }
+    let keys: readonly string[] = []
+    const keyed = async (): Promise<CommandResult> => {
+      const looked = await observeKeyed(this.#session, recipe, call)
+      if (!looked.ok) return looked
+      keys = looked.keys
+      return looked.result
+    }
+    const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described, keyed))
+    return { result, keys: result.ok ? keys : [] }
   }
 
   /** Element identity's keyed read (lane B1, finders.ts). */
@@ -312,7 +341,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
   }
 
-  async #execute(command: BrowserCommand, call: Call, described: string): Promise<CommandResult> {
+  // A command run as every command is, through `run`, which runs the command itself unless a caller gives its own way.
+  async #execute(command: BrowserCommand, call: Call, described: string, run: () => Promise<CommandResult> | CommandResult = () => this.#run(command, call)): Promise<CommandResult> {
     const timeoutMs = call.deadline.budgetMs
     try {
       await call.within(this.#guarded)
@@ -320,7 +350,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       call.signal?.throwIfAborted()
       const lost = this.#loss.reason
       if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
-      const result = await this.#run(command, call)
+      const result = await run()
       if (!result.ok && result.failure.class === 'timeout') await call.outlast()
       return result
     } catch (error) {

@@ -253,6 +253,22 @@ export function staleMatch(recipe: LocatorRecipe, count: number, end?: 'source' 
   return { class: 'not_actionable', message, details: { stale: true, count, ...(end === undefined ? {} : { element: end }), inputSent: false } }
 }
 
+/**
+ * An answer that the element changed since the runner's look (`stale`, or an action pinned to an element its locator no
+ * longer finds), given after Retest focused the element for a key or a fill (review finding 7): nothing was typed, but
+ * the page heard the focus, so the answer says so and carries `focusSent`, and the runner does not look and send again,
+ * which would focus the element a second time. Any other answer is given back as it is.
+ *
+ * @example heardFocus({ ok: false, failure: staleMatch(recipe, 2) }, call).failure.details // { stale: true, count: 2, inputSent: false, focusSent: true } once the call focused
+ */
+export function heardFocus(result: CommandResult, call: Call): CommandResult {
+  if (result.ok || !call.focusSent) return result
+  const { failure } = result
+  const details = failure.details
+  if (details === undefined || details['inputSent'] !== false || (details['stale'] !== true && details['refused'] !== 'moved')) return result
+  return { ok: false, failure: { ...failure, message: `${failure.message} The page heard Retest focus the element once.`, details: { ...details, focusSent: true } } }
+}
+
 // `stale` for a frame on the way to the element that matched several elements at the hand-over, with the frame's place.
 function staleFrame(recipe: LocatorRecipe, ambiguous: Failure): Failure {
   const message = `A frame on the way to ${describeLocator(recipe)} matched more than one element as Retest came to act, not the one the look before it found, so Retest sent nothing.`
@@ -469,21 +485,24 @@ type ReadinessAnswer = { readonly ok: true; readonly point: { readonly x: number
 
 /**
  * Reads until the element passes every check `ask` names, or the time runs out, and fails then with the check it last
- * failed. These are Retest's own checks, for what Playwright's wait does not check before this action.
+ * failed. These are Retest's own checks, for what Playwright's wait does not check before this action. `where` says
+ * which end of a drag the element is, and whether the input is a key (R7).
  */
-export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
+export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, where: Where = {}): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
   let last: ReadinessAnswer | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     if (session.navigation.opening() === undefined) {
       const read = await readOrNothing(locator, { read: 'ready', ask }, readinessSchema, call)
+      // A read that came as far as the focus focused the element, and the page heard it, whether it kept the focus or not.
+      if (ask.focus && read !== undefined && (read.ok || read.check === 'focused')) call.noteFocus()
       if (read?.ok === true) return read
       if (read !== undefined) last = read
     }
     if (finalRead) {
       const check = last === undefined || last.ok ? 'attached' : last.check
       const covering = last === undefined || last.ok ? null : last.covering
-      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, { subject }) }
+      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, where) }
     }
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
