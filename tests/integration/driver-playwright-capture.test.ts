@@ -481,9 +481,8 @@ test('chromium: an encoder that stops taking frames is stopped after the start\'
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
-// How many frames the page hands on while the encoder is stalled, so a queue of two must let at least ten go: the frame
-// being placed and the two queued take three, one more can land on the tick of the frame before it and replace it, and
-// two are a margin. A Linux run with 14 dropped exactly 10.
+// How many frames the page hands on while the encoder is stalled. A queue of two kept four of them in every Linux run,
+// the two queued among them, and let the rest go, so sixteen leave two to spare over the ten the case asks for.
 const stallFrames = 16
 
 test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { timeout: 120_000 }, async (t) => {
