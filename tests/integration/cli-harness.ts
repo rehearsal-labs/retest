@@ -851,7 +851,7 @@ export type HostScript = {
  */
 export function hostScript(script: HostScript): string {
   return `import type { Reporter } from '@rehearsal-labs/retest/runner'
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
+import { chrome, defineConfig, firefox, webkit } from '@rehearsal-labs/retest'
 import { resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
 
 const outputDir = process.argv.at(-1) ?? ''
