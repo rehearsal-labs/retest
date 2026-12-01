@@ -185,11 +185,17 @@ export const lookEngineSource: string = String.raw`(() => {
       // A filter's visible: the element itself, when it is shown as a look reads it for toBeVisible, or hidden for v:0.
       if (kind === 'v') return root instanceof Element && isVisible(root) === (request === '1') ? [root] : []
       if (kind === 'n') return [answerElement({ reads: [], page: facts() })]
-      // The door's tree (tree.ts): every field under the root that is a password field now or was one at any look of this
-      // document (R1, D143), noting the document's password fields first, as every look does.
+      // The door's tree (tree.ts): every field under the root, open shadow roots included, that is a password field now
+      // or was one at any look of this document (R1, D143), noting the document's password fields first, as every look does.
       if (kind === 'w') {
         notePasswordFields()
-        return typeof root.querySelectorAll === 'function' ? [...root.querySelectorAll('input')].filter(isPasswordField) : []
+        const fields = []
+        const roots = typeof root.querySelectorAll === 'function' ? [root] : []
+        for (let index = 0; index < roots.length; index += 1) {
+          for (const field of roots[index].querySelectorAll('input')) if (isPasswordField(field)) fields.push(field)
+          for (const element of roots[index].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
+        }
+        return fields
       }
       throw new Error('Retest asked its look engine for something it does not know')
     },

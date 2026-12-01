@@ -49,10 +49,21 @@ const form = `<!doctype html><html><head><title>Sign in · Tree test</title><scr
 <iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
 </main></body></html>`
 
-// A sign-in form whose "show password" button turns the password field to text, as many apps' forms do.
+// A sign-in form whose "show password" button turns the password field to text, as many apps' forms do, and a web
+// component with a password field of its own in an open shadow root, which its own button turns to text.
 const toggle = `<!doctype html><title>Toggle</title>
 <label>Password <input id="pw" type="password" value="${password}"></label>
-<button type="button" onclick="document.getElementById('pw').type = 'text'">Show password</button>`
+<button type="button" onclick="document.getElementById('pw').type = 'text'">Show password</button>
+<pin-field></pin-field>
+<script>
+  customElements.define('pin-field', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' })
+      root.innerHTML = '<label>PIN <input id="pin" type="password" value="${framePassword}"></label><button type="button">Show PIN</button>'
+      root.querySelector('button').addEventListener('click', () => { root.getElementById('pin').type = 'text' })
+    }
+  })
+</script>`
 
 const many = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}`
 
@@ -124,12 +135,14 @@ for (const engine of engines) {
       const before = await page.readTree({ limit: 60 }, 10_000)
       assert.ok(before.ok, before.ok ? '' : before.failure.message)
       assert.ok(before.tree.nodes.map(line).includes('textbox "Password" value withheld (password)'))
+      assert.ok(before.tree.nodes.map(line).includes('textbox "PIN" value withheld (password)'), 'a password field in an open shadow root is one')
       assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show password' } }, 10_000))
+      assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show PIN' } }, 10_000))
       const after = await page.readTree({ limit: 60 }, 10_000)
       assert.ok(after.ok, after.ok ? '' : after.failure.message)
       const lines = after.tree.nodes.map(line)
-      assert.ok(lines.includes('textbox "Password" value withheld (password)'), `the field shown as text is still a password field:\n${lines.join('\n')}`)
-      assert.equal(JSON.stringify([before, after]).includes(password), false, 'no look holds its value')
+      for (const field of ['Password', 'PIN']) assert.ok(lines.includes(`textbox "${field}" value withheld (password)`), `the field shown as text is still a password field:\n${lines.join('\n')}`)
+      for (const value of [password, framePassword]) assert.equal(JSON.stringify([before, after]).includes(value), false, `no look holds ${value}`)
     })
 
     test("a look's part named by its test id reads the attribute the config names, and data-testid with none (C-004)", async (t) => {
