@@ -955,7 +955,8 @@ Frames:
 - Reports, events and failures write a frame as the test wrote it: `frame(locator('iframe#pay')).getByLabel('Card number').fill(secret('card'))`. An event's `locator` holds the frame's path in `frame`.
 - A file picker that a click in a frame opens goes to `page.fileChooser()`, as the page's own do, in a frame of another site too. With nothing waiting for it, the click fails, as on the page.
 - A failure screenshot is of the page's view. A frame in that view is in the picture, and one below it is not: a check scrolls nothing.
-- `setInputFiles` and a screenshot comparison of an element in a frame fail as `unsupported`. A layout matcher that compares two elements in different frames fails `usage`, since one look reads one document.
+- On Retest's own drivers, `setInputFiles` and a screenshot comparison of an element in a frame fail as `unsupported`. On the Playwright driver both work. A screenshot comparison of an element in a frame, or in a frame inside a frame, is taken as on the page, with the same options and masks. The element is scrolled into view inside its frames. Its box is read in the page's view once the animations of every frame have stopped, and must lie inside each frame it is in. A frame of another site works the same way.
+- A layout matcher that compares two elements in different frames fails `usage`, since one look reads one document.
 - Frames work on Chrome and Chromium. On Firefox, on WebKit and in an Electron window, a locator inside a frame fails as `unsupported`, naming where it ran.
 
 ### Actions
@@ -1532,7 +1533,7 @@ await expect(page).toHaveScreenshot('inbox', { mask: [page.getByTestId('clock')]
 
 How the picture is taken, on the Playwright driver:
 
-- `mask` lists elements of the same page to paint over before the comparison, such as a clock or an ad. Each locator may match any number of elements, and each is painted over its box. A locator that matches nothing masks nothing. A mask inside a frame is refused by name.
+- `mask` lists elements of the same page to paint over before the comparison, such as a clock or an ad. Each locator may match any number of elements, and each is painted over its box. A locator that matches nothing masks nothing. A mask inside a frame is painted over the part of its box that its frames show.
 - `maskColor` is the mask's colour, as `'#rrggbb'` or `'#rgb'`. It is `'#ff00ff'` when left out, as in Playwright.
 - A mask can hide the very part of the page that broke. Mask only what changes on its own, and keep the mask small.
 - Retest paints the masks itself, on the picture's pixels in its own process, at the boxes Playwright's own isolated world reads. Playwright's own `mask` option puts an element into the page, which the page's styles and scripts can reach. Here the page can change neither the boxes Retest reads nor what it paints.
@@ -2259,7 +2260,7 @@ Every wait answers to one of these budgets. The defaults are collection 10000, s
 - `setup`: launching a browser, opening each test's pages, and starting an app server without its own `timeoutMs`.
 - `action`, `navigation` and `assertion`: one command each, and never more than the test has left. `goto` and every action take `{ timeout }` in milliseconds, as in `click({ timeout: 2000 })`, which sets that call's time, shorter or longer than its budget, as Playwright's does. `page.setDefaultTimeout(ms)` sets the time of every later call on that page that gives none of its own: each action, each wait such as `page.dialog()`, and each navigation. `page.setDefaultNavigationTimeout(ms)` sets the time of `goto`, `reload`, `goBack` and `goForward` alone, ahead of `setDefaultTimeout`. A popup starts with neither. Each takes a whole number of milliseconds from 1; Playwright's `0`, no limit at all, is refused, since every call stays inside the test's time. The parent keeps that time, whatever the test file's process claims, and cuts it to what the test has left. The call's `action.completed` or `action.failed` records what it asked for in `callTimeoutMs`, its own timeout or the page's default, and in `timeoutMs` the time it was given, which is shorter when the test's time left was. A failure card names the call as the limit only when its timeout was the one applied.
 - `test`: one test.
-- `cleanup`: commands a test left running, the failure screenshots, closing each test's pages, and closing the browsers at the end. A test that ran out of its time while its Chromium page was still opening another document waits one second for that page's failure screenshot, not the cleanup budget. A picture that comes within the second is kept; when none comes, its `evidence.failed` event says so.
+- `cleanup`: commands a test left running, the failure screenshots, closing each test's pages, and closing the browsers at the end. A test that ran out of its time while its Chromium page was still opening another document waits one second for that page's failure screenshot on Retest's own Chromium driver, not the cleanup budget. A picture that comes within the second is kept; when none comes, its `evidence.failed` event says so. On the Playwright driver that picture gets the cleanup budget, as every failure screenshot does, and a Chromium page there is pictured by Chrome's own capture of what it shows while it opens the document.
 
 Two fixed graces of one second sit on top:
 

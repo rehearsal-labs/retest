@@ -28,6 +28,7 @@ import { describeExit } from '../../shared/process-exit.ts'
 import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { Call } from './call.ts'
 import { playwrightCapabilities } from './capabilities.ts'
+import { holdChromeSession } from './chrome-capture.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
@@ -373,8 +374,16 @@ export class PlaywrightBrowser implements WebRuntime {
         return giving
       }
       if (fixed) context.on('page', (opened) => void give(opened).catch((error: unknown) => this.#note(`Retest could not set the fixed font of a page the page opened: ${playwrightErrorText(error)}`)))
+      // Every Chromium page is given its session to Chrome as it appears, before it opens any document (chrome-capture.ts).
+      const chromium = this.#engine === 'chromium'
+      const hold = (opened: Page): Promise<void> => holdChromeSession(context, opened).then(
+        () => undefined,
+        (error: unknown) => this.#note(`Retest could not attach to a page for its picture while it opens a document: ${playwrightErrorText(error)}`),
+      )
+      if (chromium) context.on('page', (opened) => void hold(opened))
       const page = await context.newPage()
       if (fixed) await give(page)
+      if (chromium) await hold(page)
       return { context, page }
     } catch (error) {
       await context.close().catch(() => undefined)
