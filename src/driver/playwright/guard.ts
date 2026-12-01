@@ -720,20 +720,27 @@ function letFramesGo(frames: readonly ArmedFrame[]): void {
 }
 
 const unloadsSchema = s.object({ status: s.literal('unloads'), count: count() })
+const absentSchema = s.object({ status: s.literal('absent') })
+
+/** What the page answered of its `beforeunload` events: the count its guard keeps, or that no guard answered. */
+export type UnloadCount = { readonly kind: 'counted'; readonly count: number } | { readonly kind: 'absent' }
 
 /**
  * How many `beforeunload` events the window of the page's main document has dispatched since Retest first asked, or
- * undefined when its guard gave no answer within `timeoutMs`. The guard answers on the page's main thread, in a task of
- * its own, so an answer that counts a dispatch comes after the whole of it: the page's handlers, and the dialog one of
- * them asked for. The first read starts the count. A close on WebKit reads it (page-events-popups.ts).
+ * `absent` when no guard answered there; undefined when the page gave no answer within `timeoutMs`, as while a handler
+ * runs. The finder and the guard answer on the page's main thread, in a task of their own, so an answer comes after the
+ * whole of a dispatch already begun: the page's handlers, and the dialog one of them asked for. The first read starts
+ * the count. A close on WebKit reads it (page-events-popups.ts).
  *
- * @example await readUnloads(page, 1000) // 0
+ * @example await readUnloads(page, 1000) // { kind: 'counted', count: 0 }
  */
-export async function readUnloads(page: Page, timeoutMs: number): Promise<number | undefined> {
+export async function readUnloads(page: Page, timeoutMs: number): Promise<UnloadCount | undefined> {
   const asked = guardRead(page, { op: 'unloads' })
   try {
-    const read = parse(unloadsSchema, answerOf(await asked.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })))
-    return read.ok ? read.value.count : undefined
+    const answer = answerOf(await asked.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) }))
+    const counted = parse(unloadsSchema, answer)
+    if (counted.ok) return { kind: 'counted', count: counted.value.count }
+    return parse(absentSchema, answer).ok ? { kind: 'absent' } : undefined
   } catch {
     return undefined
   }

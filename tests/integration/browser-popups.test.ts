@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, check, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, servePages, setupMs, sharedBrowser, within } from './browser-harness.ts'
+import { assertOk, check, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, servePages, setupMs, sharedBrowser, timed, within } from './browser-harness.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -207,6 +207,29 @@ test("an opener cannot keep Retest's guard out of its popup's next document, or 
   assert.equal(popup.page.inputGuardOf?.(pressed)?.inPlace, true, 'a guard judged the key')
   assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelac', 'the key reached the field')
   await popup.page.dispose(defaultTimeouts.cleanup)
+})
+
+// An opener that drops every custom event of its popup's window, in the task of its window.open, leaves no guard there
+// that can answer on WebKit, where its code runs before the guard takes its functions (docs/rules.md, R7). Such a popup
+// still closes when asked: on WebKit two seconds on, since no guard counts its beforeunload events, and at once elsewhere
+// (the guard review of lane E, finding 4).
+const deafeningOpener = `<!doctype html><title>Opener</title><script>
+function openDeafened() {
+  const opened = window.open('/form')
+  const send = opened.EventTarget.prototype.dispatchEvent
+  opened.EventTarget.prototype.dispatchEvent = function (event) { return event instanceof opened.CustomEvent ? true : send.call(this, event) }
+}
+</script><button data-testid="open" onclick="openDeafened()">Open</button>`
+
+test('a popup whose opener kept its guard from answering still closes when asked, with no dialog', async (t) => {
+  const site = await servePages(t, { '/': deafeningOpener, '/form': '<!doctype html><title>Form</title><input data-testid="name" autocomplete="off">' })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const { popup } = await popupFrom(page, 'open')
+  const { value: closed, ms } = await timed(popup.page.execute({ kind: 'close' }, defaultTimeouts.action))
+  t.diagnostic(`the popup closed in ${Math.round(ms)} ms`)
+  assert.deepEqual(closed, { ok: true, kind: 'close' })
+  assert.deepEqual(await within(popup.gone, defaultTimeouts.cleanup, 'the closed popup is not gone'), { kind: 'closed' })
 })
 
 test('a popup has the viewport of the page that opened it from its first document, and its opener stays shown', async (t) => {
