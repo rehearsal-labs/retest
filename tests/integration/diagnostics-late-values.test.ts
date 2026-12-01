@@ -67,7 +67,7 @@ test('a code learned in the last test is gone from the diagnostics the first tes
   inboxes: { owner: async ({ signal }) => (await fetch(${JSON.stringify(`${url}/outbox`)}, { signal })).json() },
 }`
   // The test browser, as the browser tests use it, so the run needs no Google Chrome of its own.
-  const host = hostScript({ config, files: [file] }).replace('import { chrome, defineConfig }', 'import { chromium, defineConfig }')
+  const host = hostScript({ config, files: [file] }).replace('import { chrome, defineConfig, firefox, webkit }', 'import { chromium, defineConfig }')
   assert.ok(host.includes('import { chromium, defineConfig }'), 'the host imports the target it names')
   const root = await writeProject(t, { 'package.json': '{ "type": "module" }\n', 'host.ts': host, [file]: tests })
   const run = await runHost(t, { cwd: root, command: [process.execPath, '--conditions=retest-source', 'host.ts'] })
