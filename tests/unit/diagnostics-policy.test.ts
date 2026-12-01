@@ -5,6 +5,7 @@ import type { EventBody } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseArtifact, redactArtifactText } from '../../src/diagnostics/artifact.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy, policyFailure, resolveDiagnostics, strictMatches, withDiagnosticsFailure, type DiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
@@ -173,6 +174,24 @@ function scriptedPage(options: { refuse?: string } = {}): { page: Pick<OwnedPage
   }
 }
 
+/** A page whose collector answers only after `delayMs`, with whether it was made and how many listeners it still holds. */
+function latePage(delayMs: number): { page: Pick<OwnedPage, 'collectDiagnostics'>; made: () => boolean; listening: () => number } {
+  let made = false
+  let listening = 0
+  return {
+    page: {
+      collectDiagnostics: async () => {
+        await delay(delayMs)
+        made = true
+        listening += 1
+        return { scope: pageScope, stop: () => void (listening -= 1) }
+      },
+    },
+    made: () => made,
+    listening: () => listening,
+  }
+}
+
 function session(app: string): SessionIdentity {
   return { sessionId: `k3v9q0x2mb:${app}`, owner: { runId: 'run', testId: identity.testId, attemptId: identity.attemptId, app }, runtime: { kind: 'web', engine: 'chromium', product: 'Chrome', version: '154', executablePath: '/chrome', processIds: [1] } }
 }
@@ -210,6 +229,17 @@ describe('an attempt\'s diagnostics', () => {
     ])
     assert.deepEqual(events.map((event) => event.type), ['diagnostics.finished', 'diagnostics.finished'], 'no start marker for a capture that never started')
     assert.equal(written.size, 0)
+  })
+
+  test('that answers after the parent stopped waiting is stopped at once, keeps no listener, and the capture is unavailable', async () => {
+    const { diagnostics } = attempt()
+    const late = latePage(1400)
+    await diagnostics.start([{ app: 'web', page: late.page, session: session('web') }], 200)
+    const [summary] = diagnostics.finish('attempt_ended').summaries
+    assert.deepEqual(summary?.console, { state: 'unavailable', reason: 'Retest could not start capture: the page did not answer within 200 ms.' })
+    await delay(800)
+    assert.ok(late.made(), 'the collector answered in the end')
+    assert.equal(late.listening(), 0, 'the late collector was stopped when it answered')
   })
 
   test('waits for no page once the run stops, and stops a collector that answers afterwards', async () => {
