@@ -351,7 +351,8 @@ export class PlaywrightBrowser implements WebRuntime {
    * profile, then every process left in the group. Firefox is ended at once instead of asked to quit: as it quits it
    * writes its session, the addresses of the pages it was closing among it on Linux and Windows, into its profile
    * (R1, runtime-firefox.ts), and a test browser has nothing to save. Waits up to `closeGraceMs` for the group to go,
-   * however small the budget is. A second call waits for the first.
+   * however small the budget is, and on Windows the rest of the budget, at least `jobEndWaitMs`, for the processes the
+   * browser started, before its folder is removed. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -368,24 +369,28 @@ export class PlaywrightBrowser implements WebRuntime {
     const closed = graceful ? await settledWithin(this.#server.close(), budget.remainingMs) : 'ended'
     if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
     endGroup(this.pid)
-    const ended = (await groupEnded(this.pid, closeGraceMs)) && (await this.#jobEmptied(closeGraceMs))
+    const ended = await groupEnded(this.pid, closeGraceMs)
     // The browser's profile and artifacts folders go once nothing of it can write there (D118).
-    if (ended) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
+    if (ended && (await this.#jobEmptied(Math.max(budget.remainingMs, jobEndWaitMs)))) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')
     this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
     if (!ended) throw new BrowserError({ class: 'cleanup_failed', message: `The browser's process group ${this.pid} was still there ${closeGraceMs} ms after Retest ended it.` })
   }
 
   // On Windows the browser's own process can end before the processes it started, its GPU, network and page processes,
-  // which hold files in its profile a moment longer, so a removal of the folder then fails. They are in the launch's job,
-  // which is ended whole and read until it holds nothing, as the process group is on macOS and Linux.
+  // which hold files in its profile a while longer, so a removal of the folder then fails. They are in the launch's job,
+  // which is ended whole and read until it holds nothing, as the process group is on macOS and Linux. A job still holding
+  // something at the end of the wait leaves the folder to be removed as Retest exits; the close itself stands.
   async #jobEmptied(waitMs: number): Promise<boolean> {
     if (!this.#held.heldByJob) return true
     const deadline = new Deadline(waitMs)
     const report = await this.#held.signalReportAsync('SIGKILL', deadline)
     for (const problem of [...report.problems, ...report.identityRefusals]) this.#note(problem)
     while (await this.#held.remainsAsync(deadline)) {
-      if (deadline.expired) return false
+      if (deadline.expired) {
+        this.#note(`The processes the browser started were still there ${waitMs} ms after Retest ended them, so its folder ${this.#folder.path} is removed as Retest exits.`)
+        return false
+      }
       await sleep(20)
     }
     return true
@@ -559,6 +564,10 @@ export async function groupEnded(pid: number, waitMs: number): Promise<boolean> 
   }
   return true
 }
+
+// The least a close waits on Windows for the processes a browser started to end, once its own process has: on a loaded
+// Windows runner one second was not enough for Chrome's or Firefox's.
+const jobEndWaitMs = 5000
 
 // How a promise ended within `waitMs`: done, failed, or still going. A failure after that is dropped.
 async function settledWithin(work: Promise<unknown>, waitMs: number): Promise<'done' | 'failed' | 'timed_out'> {
