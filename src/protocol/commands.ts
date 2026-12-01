@@ -4,11 +4,11 @@ import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileR
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
 import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFacts } from './look-facts.ts'
-import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, type EmptyStep, type LocatorRecipe } from './locator.ts'
+import { defaultTestIdAttribute, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, testIdStepsNamed, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
 import { clickCountSchema, delaySchema, describePointerOptions, elementPointSchema, modifiersSchema, mouseButtonSchema, type PointerOptions } from './pointer.ts'
-import { s, type Schema } from './schema.ts'
+import { parse, s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
@@ -181,10 +181,12 @@ export type PageObservation = { url: string | null; title: string | null; cut?: 
 export type CommandResult =
   | { ok: true; kind: NavigationKind; url: string; page?: PageFacts }
   /**
-   * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, range or
-   * colour field, which the step's record then says; on any other action the runner refuses it as no real input.
+   * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, month,
+   * week, range or colour field, which the step's record then says, and `field` the input's type, as the page names it,
+   * which the runner judges against the exception (review finding 10). The runner refuses a script on any other field,
+   * on a fill that names none, and on any other action, as no real input.
    */
-  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; page?: PageFacts }
+  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; values?: string[]; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -358,7 +360,7 @@ const page = s.optional(pageFactsSchema)
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), field: s.optional(s.string()), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), values: s.optional(s.array(s.string())), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
@@ -505,4 +507,17 @@ export function commandLocators(command: PageCommand): LocatorRecipe[] {
   const layout = command.kind === 'observeLayout' ? [...(command.other === undefined ? [] : [command.other]), ...(command.also ?? [])] : []
   const named = command.kind === 'observeLayout' ? [...own, ...layout] : command.kind === 'dragTo' ? [...own, command.target] : [...own, ...masked]
   return named.flatMap((locator) => [...(locator.frame ?? []), locator])
+}
+
+/**
+ * The command with each test id step of every locator it carries reading `attribute`, the config's `testIdAttribute`
+ * (C-004); the command itself for the default attribute. The runner writes it in for a web page before its own checks,
+ * so they see the attribute the driver will read.
+ *
+ * @example withTestIdAttributeIn({ kind: 'click', locator: { by: 'testId', value: 'save' } }, 'data-test').locator // { by: 'testId', value: 'save', attribute: 'data-test' }
+ */
+export function withTestIdAttributeIn(command: PageCommand, attribute: string): PageCommand {
+  if (attribute === defaultTestIdAttribute) return command
+  const read = parse(pageCommandSchema, testIdStepsNamed(command, attribute))
+  return read.ok ? read.value : command
 }

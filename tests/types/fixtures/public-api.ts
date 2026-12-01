@@ -56,7 +56,7 @@ test('type mismatch', async ({ page }) => {
 
 test('wrong arguments', async ({ page }) => {
   await page.getByTestId('task-title').fill(42) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type 'string | Secret'
-  page.getByTestId(7) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type 'string'
+  page.getByTestId(7) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type 'string | RegExp'
   await page.goto() // type-error TS2554 Expected 1-2 arguments, but got 0.
   await page.getByTestId('save-task').click('twice') // type-error TS2559 Type '"twice"' has no properties in common with type 'ClickOptions'.
   const text: string = await test.step('Count', async () => 2) // type-error TS2322 Type 'number' is not assignable to type 'string'

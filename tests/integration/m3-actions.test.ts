@@ -27,7 +27,7 @@ function afterwards(run: FinishedRun, name: string): [string | undefined, string
   const { testId } = testNamed(run, name)
   return eventsOf(run.events, 'assertion.passed')
     .filter((event) => event.testId === testId)
-    .map((event) => [event.locator?.by === 'testId' ? event.locator.value : undefined, event.actual?.text])
+    .map((event) => [event.locator?.by === 'testId' && typeof event.locator.value === 'string' ? event.locator.value : undefined, event.actual?.text])
 }
 
 test('select chooses by label, by value and from a list with the keyboard; check and uncheck click once, through a label when the control is hidden; failures send nothing the page hears', async (t) => {
@@ -93,12 +93,13 @@ test('select chooses by label, by value and from a list with the keyboard; check
   assert.deepEqual([covered.status, covered.failure?.class, covered.failure?.details], [
     'failed',
     'not_actionable',
-    { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 2000 },
+    // A cover R7 names (D151).
+    { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 2000, rule: 'R7' },
   ])
   const taken = testNamed(run, 'stops the click on a checkbox a cover takes as the pointer arrives')
   // On the Playwright driver Playwright's own wait then found the cover still there until the time ran out, which the
-  // details say too, with the count of events the guard stopped.
-  const stopped = drivenByPlaywright() ? { covering: '<span class="cover" data-testid="hover-cover">', waitedMs: taken.failure?.details?.['waitedMs'], stoppedEvents: taken.failure?.details?.['stoppedEvents'] } : {}
+  // details say too, with the count of events the guard stopped: a cover that stays, which R7 names (D151).
+  const stopped = drivenByPlaywright() ? { covering: '<span class="cover" data-testid="hover-cover">', waitedMs: taken.failure?.details?.['waitedMs'], stoppedEvents: taken.failure?.details?.['stoppedEvents'], rule: 'R7' } : {}
   if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(taken.failure?.details))
   assert.deepEqual([taken.status, taken.failure?.class, taken.failure?.details], [
     'failed',
@@ -155,7 +156,7 @@ test('the wheel scrolls the page, which loads more items, and the terms, which e
   assert.deepEqual([covered.status, covered.failure?.class, covered.failure?.details], [
     'failed',
     'not_actionable',
-    { check: 'hit-target', covering: '<div class="cover" data-testid="list-cover">', waitedMs: 2000 },
+    { check: 'hit-target', covering: '<div class="cover" data-testid="list-cover">', waitedMs: 2000, rule: 'R7' },
   ])
   assert.deepEqual(afterwards(run, covered.name), [['wheels-heard', '']], 'the page heard no wheel')
 })

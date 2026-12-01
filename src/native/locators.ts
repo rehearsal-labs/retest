@@ -483,7 +483,7 @@ export function locate(tree: NativeTree, recipe: LocatorRecipe): Located {
   for (const [index, step] of steps.entries()) {
     const candidates = scope === undefined ? tree.elements : descendantsOf(scope)
     const found = findStep(candidates, step, tree.platform)
-    if (found.unverified > 0 && step.by === 'testId') unverified = { value: step.value, count: found.unverified }
+    if (found.unverified > 0 && step.by === 'testId' && typeof step.value === 'string') unverified = { value: step.value, count: found.unverified }
     const kept = pick(found.matches, step.pick)
     if (kept.length === 0) return { ok: true, matches: [], emptyStep: { step: index, matched: found.matches.length }, ...(unverified === undefined ? {} : { unverified }) }
     scope = kept
@@ -526,15 +526,18 @@ type StepMatches = { readonly matches: readonly NativeElement[]; readonly unveri
 function findStep(candidates: readonly NativeElement[], step: LocatorStep, platform: NativeKind): StepMatches {
   switch (step.by) {
     case 'testId': {
+      // A pattern is refused by name first (`nativeLocatorProblem`); a native element has test ids, not an attribute.
+      const id = step.value
+      if (typeof id !== 'string') return { matches: [], unverified: 0 }
       let unverified = 0
       const matches = candidates.filter((element) => {
         if (element.testIds !== undefined) {
-          if (element.testIds.unverifiable.includes(step.value) && !element.testIds.verified.includes(step.value)) unverified += 1
-          return element.testIds.verified.includes(step.value)
+          if (element.testIds.unverifiable.includes(id) && !element.testIds.verified.includes(id)) unverified += 1
+          return element.testIds.verified.includes(id)
         }
         const reading = identifierOf(element, platform)
-        if (reading.kind === 'unverifiable' && reading.candidate === step.value) unverified += 1
-        return reading.kind === 'verified' && reading.identifier === step.value
+        if (reading.kind === 'unverifiable' && reading.candidate === id) unverified += 1
+        return reading.kind === 'verified' && reading.identifier === id
       })
       return { matches, unverified }
     }

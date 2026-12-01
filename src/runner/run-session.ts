@@ -1638,6 +1638,7 @@ export class RunSession {
       screenshots,
       // Lane D9: only a test that asked for raw access has a browser of its own to share, and is typed no secret.
       ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
+      ...this.#testIdAttribute(),
     })
     // The test is known as running only while its body runs, as before: a browser lost while it settles is the
     // next test's problem, not this one's.
@@ -2253,6 +2254,12 @@ export class RunSession {
   // Whether a test that passed with a warning stops the run: the caller's word, else the config's.
   #isStrict(): boolean {
     return this.#options.strict ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.strict === true)
+  }
+
+  // The config's attribute for test ids, when it names one other than data-testid (C-004).
+  #testIdAttribute(): { testIdAttribute?: string } {
+    const attribute = this.#options.apps.kind === 'config' ? this.#options.apps.config.testIdAttribute : undefined
+    return attribute === undefined ? {} : { testIdAttribute: attribute }
   }
 
   #result(facts: ResultFacts): RunResult {

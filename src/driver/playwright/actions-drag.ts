@@ -42,7 +42,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   if (!to.ok) return to
   const ends = await bothStill(session, { from, to }, command, call)
   if (!ends.ok) return ends
-  const clear = await awaitReady(session, to.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { role: 'target', named: target })
+  const clear = await awaitReady(session, to.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { subject: { role: 'target', named: target } })
   if (!clear.ok) return clear
   const watch = await startWatch(from.locator, call)
   // The guard on input is armed for the source's press and for the release, or the HTML drop, on the target: one that

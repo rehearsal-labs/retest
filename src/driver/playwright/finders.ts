@@ -13,7 +13,7 @@ import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, xpathProblem } from '../../protocol/locator.ts'
+import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, testIdAttributeProblem, xpathProblem } from '../../protocol/locator.ts'
 import { noLookFacts } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { isWebUrl } from '../../protocol/url.ts'
@@ -24,6 +24,7 @@ import { visiblePart } from './finders-engine.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { inViewRatio } from './finders-viewport.ts'
+import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
@@ -55,7 +56,7 @@ const retryPauseMs = 20
 export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
-      return scope.getByTestId(step.value)
+      return testIdFinder(scope, step)
     case 'css':
     case 'xpath':
       return scope.locator(selectorOf(step))
@@ -230,6 +231,15 @@ function withText<L>(text: TextMatch, exact: boolean | undefined, dialect: Locat
   return typeof matched === 'string' ? find(matched, exactOf(exact, dialect)) : find(matched, undefined)
 }
 
+// A test id by Playwright's own getByTestId for the default attribute, and by the selector it builds for one the config
+// names (C-004). The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
+function testIdFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Extract<FinderStep, { by: 'testId' }>): L {
+  if (step.attribute === undefined) return scope.getByTestId(textOf(step.value))
+  const problem = testIdAttributeProblem(step.attribute)
+  if (problem !== undefined) throw new Refusal('A test id attribute that is not a plain name', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
+  return scope.locator(testIdSelector(step.attribute, textOf(step.value)))
+}
+
 function textOf(text: TextMatch): string | RegExp {
   return typeof text === 'string' ? text : new RegExp(text.pattern, text.flags)
 }
@@ -275,6 +285,21 @@ export async function readLook(session: PageSession, located: { readonly locator
   if (pinned !== undefined && read.observation.count === 1 && read.keys[0] !== pinned) throw movedRefusal()
   const { page, changes } = looked.value
   return { ok: true, look: { observation: read.observation, page, ...(changes === undefined ? {} : { changes }) } }
+}
+
+/**
+ * `observe` as the runner's look before an action takes it (review finding 7): the same look, keyed as a keyed read is,
+ * so it also gives the key of each element it lists, to which the runner then pins the action (`dispatchPinned`).
+ */
+export async function observeKeyed(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<{ readonly ok: true; readonly result: CommandResult; readonly keys: readonly string[] } | { readonly ok: false; readonly failure: Failure }> {
+  const located = locate(session.page, recipe)
+  if (!located.ok) return located
+  const looked = await lookAt(session, [{ located, recipe }], true, `read ${describeLocator(recipe)}`, call)
+  if (!looked.ok) return looked
+  const [read] = looked.value.reads
+  if (read === undefined) throw new Error('A look answered no read for its locator')
+  const { page, changes } = looked.value
+  return { ok: true, result: { ok: true, kind: 'observe', observation: read.observation, page, ...(changes === undefined ? {} : { changes }) }, keys: read.keys }
 }
 
 // One look at every recipe of `reads`, which share their frames, as `readLook` reads one: keyed when `keyed`.

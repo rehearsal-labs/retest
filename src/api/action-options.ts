@@ -9,7 +9,8 @@ import { formatValue } from './format-value.ts'
 
 // The options a pointer action or a key takes in phase D (C-017): `button`, `modifiers`, `position`, `clickCount` and
 // `delay`, each on the actions that take it in Playwright, beside `timeout`. `force` stays refused under R7, and
-// `trial`, `noWaitAfter` and `signal` are left out (V13), each refused by name with what to do instead.
+// `trial`, `noWaitAfter`, `signal`, `steps` and `scroll` are left out (V13), each refused by name with what Retest does
+// instead.
 
 /** A name of a pointer option. */
 export type PointerOptionName = keyof PointerOptions
@@ -24,6 +25,8 @@ const leftOut: Readonly<Record<string, (method: string) => string>> = {
   trial: (method) => `${method}() takes no trial option: Retest runs an action only for real. Check that the element is ready with expect(), such as toBeVisible() or toBeEnabled(). ${rawAccessHas('trial')}`,
   noWaitAfter: (method) => `${method}() takes no noWaitAfter option: a navigation the action starts is the action's own, and the next look waits for its document. ${rawAccessHas('noWaitAfter')}`,
   signal: (method) => `${method}() takes no signal option: an action ends when its time does, and the test's own time ends it. ${rawAccessHas('signal')}`,
+  steps: (method) => `${method}() takes no steps option: Retest moves the mouse to the element's point in one move. ${rawAccessHas('steps')}`,
+  scroll: (method) => `${method}() takes no scroll option: Retest scrolls the element into view when it is not, as a person would. To check that it is in view already, use expect(locator).toBeInViewport(). ${rawAccessHas('scroll')}`,
 }
 
 /**

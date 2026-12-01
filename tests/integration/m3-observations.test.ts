@@ -146,7 +146,7 @@ test('a test file that claims toBeVisible on a look that matched nothing ends in
   assert.deepEqual([forged.status, forged.failure?.class], ['failed', 'test_error'])
   assert.equal(
     forged.failure?.message,
-    "The process for this file sent assertion.passed for expect(getByTestId('missing')).toBeVisible(), which fails on o1, the look it named, where nothing matched.",
+    "Refused: R6 runner-judges\nThe process for this file sent assertion.passed for expect(getByTestId('missing')).toBeVisible(), which fails on o1, the look it named, where nothing matched.\nCheck the page with Retest's expect(), whose look Retest judges itself.",
   )
   assert.deepEqual(eventsOf(run.events, 'assertion.passed'), [], 'no pass is written for the claim')
   assert.deepEqual(
