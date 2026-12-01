@@ -121,6 +121,8 @@ function pageStep(step: Exclude<LocatorStep, RoleStep>): PageStep {
   const pick = step.pick ?? null
   switch (step.by) {
     case 'testId':
+      // A pattern or another attribute is a newer form, refused by name before it reaches these drivers.
+      if (typeof step.value !== 'string' || step.attribute !== undefined) throw new Error(`Retest's own drivers do not find by ${describeStep(step)} with a RegExp or another attribute.`)
       return { by: 'testId', value: step.value, pick }
     case 'css':
       return { by: 'css', selector: step.selector, pick }

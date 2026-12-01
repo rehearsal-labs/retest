@@ -1,5 +1,5 @@
 import { failure } from '../protocol/failures.ts'
-import { rawAccessHas } from '../protocol/raw-access.ts'
+import { leftOutSentence } from '../protocol/left-out.ts'
 import { currentScope } from './context.ts'
 import { RetestError } from './failure.ts'
 import { collectionRoot } from './registry.ts'
@@ -18,7 +18,7 @@ import { callerLocation } from './source-location.ts'
 // types; the `--playwright` compatibility's types and its guard keep their own wording for them (`isLeftOut`).
 
 /** The objects whose left-out members Retest refuses by name. */
-export type LeftOutOwner = 'page' | 'locator' | 'frameLocator' | 'context' | 'test' | 'test.describe' | 'test.step'
+export type LeftOutOwner = 'page' | 'locator' | 'frameLocator' | 'context' | 'download' | 'fileChooser' | 'test' | 'test.describe' | 'test.step'
 
 /** One member Retest leaves out: why, when the reason helps, and what to use instead, when Retest has something. */
 export type LeftOutMember = {
@@ -97,6 +97,17 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'exposeFunction', why: pageScript },
     { name: 'exposeBinding', why: pageScript },
   ],
+  // C-030: the rarer members of a download and a file picker. Retest's own have `suggestedFilename` and `multiple` as
+  // properties, `path()`, `saveAs()` and `setFiles()`.
+  download: [
+    { name: 'url' },
+    { name: 'failure' },
+    { name: 'cancel' },
+    { name: 'createReadStream', instead: 'Read the saved file at download.path().' },
+    { name: 'delete' },
+    { name: 'page' },
+  ],
+  fileChooser: [{ name: 'element' }, { name: 'page' }, { name: 'isMultiple', instead: 'Read chooser.multiple.' }],
   // Raw access gives Playwright's page, not Playwright Test's runner, so these say what to write instead and nothing of
   // raw access.
   test: [
@@ -113,7 +124,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
   'test.step': [{ name: 'skip', instead: 'Leave the step out, or skip the test with test.skip().' }],
 }
 
-const rawOwners: ReadonlySet<LeftOutOwner> = new Set(['page', 'locator', 'frameLocator', 'context'])
+const rawOwners: ReadonlySet<LeftOutOwner> = new Set(['page', 'locator', 'frameLocator', 'context', 'download', 'fileChooser'])
 
 /**
  * What a left-out member's refusal says: that it is not in Retest, why when the reason helps, what to use instead, and
@@ -123,21 +134,89 @@ const rawOwners: ReadonlySet<LeftOutOwner> = new Set(['page', 'locator', 'frameL
  * // "page.dragAndDrop() is not in Retest. Drag with a locator's dragTo(). Raw Playwright access has page.dragAndDrop(): …"
  */
 export function leftOutMessage(owner: LeftOutOwner, member: LeftOutMember): string {
-  const call = `${owner}.${member.name}${member.read === true ? '' : '()'}`
-  const why = member.why === undefined ? '.' : `: ${member.why}.`
-  const instead = member.instead === undefined ? '' : ` ${member.instead}`
-  const raw = rawOwners.has(owner) ? ` ${rawAccessHas(call)}` : ''
-  return `${call} is not in Retest${why}${instead}${raw}`
+  return leftOutSentence({ what: `${owner}.${member.name}${member.read === true ? '' : '()'}`, why: member.why, instead: member.instead, raw: rawOwners.has(owner) })
 }
 
 // A refusal inside a test is the test's failure at the line that made it; while a file loads, at its caller.
 function refusal(owner: LeftOutOwner, member: LeftOutMember): RetestError {
-  const message = leftOutMessage(owner, member)
-  const details = { member: `${owner}.${member.name}` }
+  return refusalOf(leftOutMessage(owner, member), `${owner}.${member.name}`)
+}
+
+function refusalOf(message: string, named: string): RetestError {
+  const details = { member: named }
   const run = currentScope()?.run
   if (run !== undefined) return run.fail({ ...failure('unsupported', message, run.location()), details })
   const root = collectionRoot()
   return new RetestError({ ...failure('unsupported', message, root === undefined ? undefined : callerLocation(root)), details })
+}
+
+/** An option of one of Retest's members that Playwright has and Retest leaves out, and what to do instead. */
+export type LeftOutOption = {
+  readonly member: string
+  readonly option: string
+  /** How the call is written when it is not `member({ option })`. */
+  readonly form?: string
+  readonly instead?: string
+  readonly raw: boolean
+}
+
+const fromCentre = "Retest presses at the element's centre and drops at the target's centre."
+const frameByElement = "Open the frame by its element, as in page.frame(page.locator('iframe[name=\"payment\"]'))."
+
+/**
+ * Every option Retest leaves out of a member it has: C-034's `runBeforeUnload`, C-028's drag positions and `trial`,
+ * C-136's `test.step` options, and C-167's `page.frame({ name, url })`. Raw access gives Playwright's page, so the step's
+ * options, which belong to Playwright's test runner, say nothing of it.
+ */
+export const leftOutOptions: readonly LeftOutOption[] = [
+  { member: 'page.close', option: 'runBeforeUnload', instead: "Retest's close() runs the page's beforeunload handlers first, as a person closing it would. Leave the option out.", raw: true },
+  { member: 'locator.dragTo', option: 'sourcePosition', instead: fromCentre, raw: true },
+  { member: 'locator.dragTo', option: 'targetPosition', instead: fromCentre, raw: true },
+  { member: 'locator.dragTo', option: 'trial', instead: 'Check the element with expect() instead.', raw: true },
+  { member: 'test.step', option: 'timeout', form: 'test.step(name, body, { timeout })', instead: 'Leave the option out: the step has the time its test has left.', raw: false },
+  { member: 'test.step', option: 'box', form: 'test.step(name, body, { box })', instead: 'Leave the option out.', raw: false },
+  { member: 'page.frame', option: 'name', instead: frameByElement, raw: true },
+  { member: 'page.frame', option: 'url', instead: frameByElement, raw: true },
+  // The frame's name given as a string, as Playwright's page.frame('payment') takes it; found by its form, after the
+  // object's entries, so an object's name is named as the object it is.
+  { member: 'page.frame', option: 'name', form: 'page.frame(name)', instead: frameByElement, raw: true },
+]
+
+/**
+ * What a left-out option's refusal says, in the words of a left-out member's, ending with the raw access sentence.
+ *
+ * @example leftOutOptionMessage(leftOutOptions[0]) // "page.close({ runBeforeUnload }) is not in Retest. Leave the option out. Raw Playwright access has …"
+ */
+export function leftOutOptionMessage(entry: LeftOutOption): string {
+  return leftOutSentence({ what: optionCall(entry), instead: entry.instead, raw: entry.raw })
+}
+
+function optionCall(entry: LeftOutOption): string {
+  return entry.form ?? `${entry.member}({ ${entry.option} })`
+}
+
+/**
+ * The refusal for the first option of `member`'s options Retest leaves out, or undefined when it holds none. Any value
+ * is refused, so a test says what it means without it.
+ *
+ * @example leftOutOptionIn('page.close', { runBeforeUnload: true })?.failure.class // 'unsupported'
+ */
+export function leftOutOptionIn(member: string, options: unknown): RetestError | undefined {
+  if (typeof options !== 'object' || options === null) return undefined
+  const entry = leftOutOptions.find((each) => each.member === member && each.option in options)
+  return entry === undefined ? undefined : refusalOf(leftOutOptionMessage(entry), optionCall(entry))
+}
+
+/**
+ * The refusal of a left-out call by the form it is written in, as `page.frame(name)` for a frame's name given as a
+ * string.
+ *
+ * @example leftOutForm('page.frame(name)').failure.class // 'unsupported'
+ */
+export function leftOutForm(form: string): RetestError {
+  const entry = leftOutOptions.find((each) => each.form === form)
+  if (entry === undefined) throw new Error(`No left-out call is written ${form}.`)
+  return refusalOf(leftOutOptionMessage(entry), form)
 }
 
 const installed = new WeakMap<object, Set<string>>()

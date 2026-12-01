@@ -2,7 +2,7 @@ import type { CssToken, CssTokens } from './css-tokens.ts'
 import type { Failure } from './failures.ts'
 import { ariaRoles, type AriaRole } from './aria-role.ts'
 import { cssTokens } from './css-tokens.ts'
-import { s, type Schema } from './schema.ts'
+import { parse, s, type Schema } from './schema.ts'
 import { rawAccessHas } from './raw-access.ts'
 import { quoteText } from './text.ts'
 import { ruleMessage, usageFailure } from './rules.ts'
@@ -40,10 +40,12 @@ export const roleStateKeys: readonly (keyof RoleStates)[] = ['checked', 'disable
  * the default, is a case-sensitive match on the whole string, and `exact: false` a case-insensitive substring match. A
  * pattern is searched for in the text with its own flags, and takes no `exact`. `css` is a CSS selector, matched as
  * `querySelectorAll` matches it; `xpath` an XPath expression, read from the elements the step before kept, as
- * Playwright reads it.
+ * Playwright reads it. A test id matches the whole value of its attribute, case and all, or a pattern is searched for
+ * in it; `attribute` names the attribute when the config's `testIdAttribute` names one other than `data-testid`, as
+ * the runner writes it in (C-004).
  */
 export type FinderStep =
-  | { by: 'testId'; value: string; pick?: LocatorPick }
+  | { by: 'testId'; value: TextMatch; attribute?: string; pick?: LocatorPick }
   | {
       by: 'role'
       role: AriaRole
@@ -126,7 +128,7 @@ export const textPatternSchema: Schema<TextPattern> = s.object({ pattern: s.stri
 
 const textMatch = s.union([s.string(), textPatternSchema])
 
-const testIdStep = { by: s.literal('testId'), value: s.string(), pick }
+const testIdStep = { by: s.literal('testId'), value: textMatch, attribute: s.optional(s.string()), pick }
 const roleStep = {
   by: s.literal('role'),
   role: s.enum(ariaRoles),
@@ -354,7 +356,7 @@ export function describeStep(step: LocatorStep, dialect?: LocatorDialect): strin
 function describeFinder(step: Exclude<LocatorStep, PickStep>, dialect: LocatorDialect | undefined): string {
   switch (step.by) {
     case 'testId':
-      return `getByTestId(${stringLiteral(step.value)})`
+      return `getByTestId(${describeTextMatch(step.value)})`
     case 'role':
       return `getByRole(${stringLiteral(step.role)}${describeRoleOptions(step, dialect)})`
     case 'css':
@@ -531,6 +533,9 @@ export function newerFinder(recipe: LocatorRecipe): string | undefined {
 
 function newerMember(step: LocatorStep): string | undefined {
   switch (step.by) {
+    case 'testId':
+      if (step.attribute !== undefined) return 'testIdAttribute'
+      return typeof step.value === 'string' ? undefined : 'a RegExp in getByTestId()'
     case 'xpath':
       return 'XPath'
     case 'altText':
@@ -636,6 +641,7 @@ function stepProblem(step: LocatorStep): string | undefined {
   }
   switch (step.by) {
     case 'testId':
+      return (step.attribute === undefined ? undefined : testIdAttributeProblem(step.attribute)) ?? textMatchProblem('getByTestId', step.value, undefined)
     case 'pick':
     case 'and':
     case 'or':
@@ -877,6 +883,48 @@ export function xpathProblem(expression: string): string | undefined {
   if (expression.trim() === '') return 'locator() takes an XPath expression after xpath=, received none.'
   if (playwrightParts(`xpath=${expression}`).length === 1) return undefined
   return `locator() takes a CSS or XPath selector, received ${quoteText(expression)}. Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). ${rawAccessHas('>>')}`
+}
+
+/** The attribute Playwright reads a test id from unless the config names another (`testIdAttribute`). */
+export const defaultTestIdAttribute = 'data-testid'
+
+// A plain attribute name: letters, digits, `-` and `_`, starting with a letter. It goes inside a selector, so nothing a
+// config writes can close the attribute, start another selector or hide a comment.
+const plainAttribute = /^[A-Za-z][A-Za-z0-9_-]*$/
+
+/**
+ * Why a test id's attribute is refused, or undefined for a plain attribute name, such as `data-test`, `data-cy` or
+ * `data-qa`.
+ *
+ * @example testIdAttributeProblem('data-cy') // undefined
+ * @example testIdAttributeProblem('data-test"]') // 'testIdAttribute takes a plain attribute name, …'
+ */
+export function testIdAttributeProblem(attribute: string): string | undefined {
+  if (plainAttribute.test(attribute)) return undefined
+  return `testIdAttribute takes a plain attribute name of letters, digits, - and _, such as 'data-test', received ${quoteText(attribute)}.`
+}
+
+/**
+ * The recipe with every test id step reading `attribute`, in its frames, its steps and the locators they hold; the
+ * recipe itself when `attribute` is the default. A step that names an attribute already keeps it.
+ *
+ * @example withTestIdAttribute({ by: 'testId', value: 'save' }, 'data-test') // { by: 'testId', value: 'save', attribute: 'data-test' }
+ */
+export function withTestIdAttribute(recipe: LocatorRecipe, attribute: string): LocatorRecipe {
+  if (attribute === defaultTestIdAttribute) return recipe
+  const read = parse(locatorRecipeSchema, testIdStepsNamed(recipe, attribute))
+  return read.ok ? read.value : recipe
+}
+
+/**
+ * Data holding recipes, a recipe or a command, with each test id step at any depth given `attribute` unless it names
+ * one. A pattern's own object has no `by`, so it is left as it is. The caller reads the result with its own schema.
+ */
+export function testIdStepsNamed(value: unknown, attribute: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => testIdStepsNamed(item, attribute))
+  if (typeof value !== 'object' || value === null) return value
+  const step = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, testIdStepsNamed(item, attribute)]))
+  return step['by'] === 'testId' && step['attribute'] === undefined ? { ...step, attribute } : step
 }
 
 /**

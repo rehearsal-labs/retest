@@ -399,6 +399,8 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  * - `inboxes`: test mailboxes by name, each read by a function in Retest's own process. A code is typed, and a link
  *   opens, only on the origins of the test's apps' base URLs and the inbox's own `origins`.
  * - `testIds`, `tags` and `states` name what tests may use; each is optional, and without it any name type-checks.
+ * - `testIdAttribute`: the attribute `getByTestId` reads on a web page, a plain attribute name such as `data-test`,
+ *   `data-cy` or `data-qa`; `data-testid` by default. Another attribute needs the Playwright driver.
  * - `locks` names the shared state tests may hold with `locks`. Without it, a test may hold none.
  * - `evaluation` declares the judges `test.evaluate` uses. Without it, a run has no AI checks.
  * - `diagnostics` sets console and network capture, a strict policy and its limits. Without it, capture is on and
@@ -418,6 +420,7 @@ export type RetestConfig = {
   readonly secretOrigins?: Readonly<Record<string, readonly string[]>> | undefined
   readonly inboxes?: Readonly<Record<string, InboxSource>> | undefined
   readonly testIds?: Readonly<Record<string, string>> | readonly string[] | undefined
+  readonly testIdAttribute?: string | undefined
   readonly tags?: readonly string[] | undefined
   readonly states?: readonly string[] | undefined
   readonly locks?: readonly string[] | undefined

@@ -391,6 +391,14 @@ describe('validateConfig: what it rejects', () => {
   test('test ids, tags, states and timeouts', () => {
     assert.deepEqual(problems({ apps: web, testIds: { save: 1 } }), ['testIds.save: expected string, received 1'])
     assert.deepEqual(problems({ apps: web, testIds: 'save-task' }), ['testIds: expected object or array, received "save-task"'])
+    // C-004: the attribute test ids are read from goes into a selector, so it is a plain attribute name.
+    assert.equal(loaded({ apps: web, testIdAttribute: 'data-test' }).testIdAttribute, 'data-test')
+    assert.equal(loaded({ apps: web, testIdAttribute: 'data-testid' }).testIdAttribute, undefined)
+    assert.equal(loaded({ apps: web }).testIdAttribute, undefined)
+    assert.deepEqual(problems({ apps: web, testIdAttribute: 3 }), ['testIdAttribute: expected string, received 3'])
+    for (const name of ['data-test"]', 'data test', 'data>>x', 'data/**/x', '']) {
+      assert.deepEqual(problems({ apps: web, testIdAttribute: name }), [`testIdAttribute: expected a plain attribute name of letters, digits, - and _, such as 'data-test', received ${JSON.stringify(name)}`], name)
+    }
     assert.deepEqual(problems({ apps: web, tags: ['smoke', 'or', 'not', 'smoke', 'two words'] }), [
       'tags[3]: repeats tags[0]',
       'tags[4]: expected a name of letters, digits, "_" and "-" that starts with a letter, received "two words"',
