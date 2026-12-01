@@ -82,7 +82,7 @@ export function edge<const Options extends BrandedOptions & AppSettings = {}>(
 
 /**
  * Firefox: Playwright's own Firefox build, on every system, or the build at `executablePath`. Install it with
- * `npx playwright install firefox`.
+ * `npx retest install firefox`.
  *
  * @example firefox({ baseUrl: 'http://localhost:3000' })
  */
@@ -94,7 +94,7 @@ export function firefox<const Options extends EngineOptions & AppSettings = {}>(
 
 /**
  * WebKit: Playwright's own WebKit build, on every system, or the build at `executablePath`. Install it with
- * `npx playwright install webkit`.
+ * `npx retest install webkit`.
  *
  * @example webkit({ emulate: 'iPhone 17' })
  */
