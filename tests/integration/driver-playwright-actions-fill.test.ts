@@ -139,9 +139,12 @@ test("an empty fill whose Delete key the page cancels keeps the field's text, an
 })
 
 test('a fill whose text a listener of the page cancels is not done, and a secret is named by its placeholder alone', async (t) => {
-  const { page } = await pageWith(t, `<input data-testid="name" aria-label="Name"><input type="password" data-testid="pass" aria-label="Password"><script>
+  const { page } = await pageWith(t, `<input data-testid="refusing" aria-label="Refusing"><input data-testid="name" aria-label="Name"><input type="password" data-testid="pass" aria-label="Password"><script>
     for (const field of document.querySelectorAll('input')) field.addEventListener('beforeinput', (event) => event.preventDefault())
   </script>`)
+  // The way such a failure names, to check that a field refuses a text: typed key by key, the page hears each key.
+  assertOk(await page.execute({ kind: 'fill', locator: byTestId('refusing'), value: 'Ada', sequentially: true }, defaultTimeouts.action))
+  assert.equal((await observe(page, 'refusing')).value, '')
   const text = await fill(page, 'name', 'Ada')
   const secret = await page.execute({ kind: 'fill', locator: byTestId('pass'), value: 'pin-7f3a', secret: 'password' }, defaultTimeouts.action)
   if (engineUnderTest().name === 'firefox') {

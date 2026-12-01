@@ -343,6 +343,20 @@ Retest's own drivers keep 0.5.2's rule: every secret is withheld until the page 
 
 **What to do:** nothing, unless a test took a screenshot while a code from an inbox was on screen.
 
+### A fill fails when its field does not take the text
+
+`fill()` now reads the field back. A page that cancels the text, as a `beforeinput` listener that refuses letters does,
+fails the step: "the page received the text, but the field did not take it". In 0.5.2 the step passed and the field
+stayed as it was. A field that formats the text, changes its case or cuts it to its length passes as before.
+
+**What to do:** a test that types a text a field should refuse, to check that it refuses it, types it key by key and
+then checks the field:
+
+```ts
+await page.getByLabel('Amount').pressSequentially('abc')
+await expect(page.getByLabel('Amount')).toHaveValue('')
+```
+
 ### A check after an action reads the box the page left
 
 After `check()`, `uncheck()`, `setChecked()`, `selectOption()`, a date-like fill or `setInputFiles()`, Retest reads the
