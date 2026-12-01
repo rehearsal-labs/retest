@@ -78,19 +78,6 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
   },
 }
 
-/**
- * A member Playwright names otherwise for some of its arguments: Retest's name for it, the arguments it takes there
- * (`applies`), and Playwright's arguments read in Retest's terms. Any other call goes to Retest's member of the same name.
- */
-type Renamed = { readonly to: string; readonly applies: (args: readonly unknown[]) => boolean; readonly translate: (args: readonly unknown[]) => unknown[] }
-
-// Lane D3: Retest's own selectOption takes Playwright's forms and answers the values it chose, on the Playwright driver.
-// One option named by its label or its value alone still goes to select(), which every driver takes, so a test that
-// names an option so runs on Retest's own drivers too until they go in this release.
-const renamed: Readonly<Record<string, Renamed>> = {
-  'locator.selectOption': { to: 'select', applies: ([values]) => plainChoice(values) !== undefined, translate: ([values, ...rest]) => [plainChoice(values), ...rest] },
-}
-
 // What a Playwright call answers where Retest's answers nothing, named as a test would read it.
 const unanswered: Readonly<Record<string, string>> = {
   'page.goto': 'The response page.goto() returns',
@@ -151,44 +138,19 @@ export function guard<T extends object>(target: T, label: string): T {
     get(_shell, property) {
       if (typeof property === 'symbol' || passedThrough.has(property)) return Reflect.get(target, property, target)
       const member = `${label}.${property}`
-      const alias = renamed[member]
-      // Lane D3: a member Retest has under Playwright's name answers for itself; the renamed member stands in for the
-      // arguments it takes (`renamed`). A member Retest leaves out refuses by name on Retest's own objects; a Playwright
-      // file keeps this wording for it.
-      const name = property in target ? property : (alias?.to ?? property)
-      if (!(name in target) || refused.has(member) || isLeftOut(target, name)) throw notYet(member)
-      const value: unknown = Reflect.get(target, name, target)
+      // A member Retest leaves out refuses by name on Retest's own objects; a Playwright file keeps this wording for it.
+      if (!(property in target) || refused.has(member) || isLeftOut(target, property)) throw notYet(member)
+      const value: unknown = Reflect.get(target, property, target)
       if (typeof value !== 'function') return guardResult(value)
       return (...args: unknown[]): unknown => {
         const given = playwrightArguments(label, property, value.length, args)
-        if (alias === undefined) return answering(member, guardResult(Reflect.apply(value, target, given.map(unguardedArgument))))
-        // Retest's own member of the same name answers for itself, as selectOption answers the values it chose.
-        if (!alias.applies(given)) return guardResult(Reflect.apply(value, target, given.map(unguardedArgument)))
-        const renamedValue: unknown = Reflect.get(target, alias.to, target)
-        if (typeof renamedValue !== 'function') throw notYet(member)
-        return answering(member, guardResult(Reflect.apply(renamedValue, target, alias.translate(given).map(unguardedArgument))))
+        return answering(member, guardResult(Reflect.apply(value, target, given.map(unguardedArgument))))
       }
     },
-    has: (_shell, property) => (property in target && !(typeof property === 'string' && isLeftOut(target, property))) || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
+    has: (_shell, property) => property in target && !(typeof property === 'string' && isLeftOut(target, property)),
   })
   wrapped.set(proxy, target)
   return proxy
-}
-
-/**
- * One option named by its label or its value alone, as Retest's `select` takes it: `{ label }` as the label itself
- * and `{ value }` as it is; undefined for any other form, which Retest's own `selectOption` takes.
- *
- * @example plainChoice({ label: 'High' }) // 'High'
- */
-function plainChoice(values: unknown): unknown {
-  if (!isPlainObject(values)) return undefined
-  const keys = Object.entries(values).flatMap(([key, value]) => (value === undefined ? [] : [key]))
-  const [only] = keys
-  const named = only === undefined ? undefined : values[only]
-  if (keys.length !== 1 || typeof named !== 'string') return undefined
-  if (only === 'label') return named
-  return only === 'value' ? { value: named } : undefined
 }
 
 /**
