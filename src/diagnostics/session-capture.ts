@@ -513,42 +513,9 @@ export class SessionCapture implements DiagnosticSink {
   }
 }
 
-// The events each collector reads, by the kind of record they feed, in each engine's own names: Chrome's and WebKit's
-// protocol events, Firefox's WebDriver BiDi ones, and the Playwright driver's page events. A frame that leaves for another
-// site's process ends the requests it held, so Chrome's `Page.frameDetached` feeds the network records whatever its name
-// says.
-const networkEvents: ReadonlySet<string> = new Set([
-  'Network.requestWillBeSent',
-  'Network.requestServedFromCache',
-  'Network.requestServedFromMemoryCache',
-  'Network.responseReceived',
-  'Network.dataReceived',
-  'Network.loadingFinished',
-  'Network.loadingFailed',
-  'Page.frameDetached',
-  'network.beforeRequestSent',
-  'network.responseStarted',
-  'network.responseCompleted',
-  'network.fetchError',
-  'request',
-  'response',
-  'requestfinished',
-  'requestfailed',
-])
-const consoleEvents: ReadonlySet<string> = new Set([
-  'Runtime.consoleAPICalled',
-  'Runtime.exceptionThrown',
-  'Runtime.exceptionRevoked',
-  'Runtime.executionContextCreated',
-  'Runtime.executionContextDestroyed',
-  'Runtime.executionContextsCleared',
-  'Log.entryAdded',
-  'Console.messageAdded',
-  'Console.messageRepeatCountUpdated',
-  'log.entryAdded',
-  'console',
-  'pageerror',
-])
+// The page events the Playwright driver's collector reads, by the kind of record they feed, in Playwright's own names.
+const networkEvents: ReadonlySet<string> = new Set(['request', 'response', 'requestfinished', 'requestfailed'])
+const consoleEvents: ReadonlySet<string> = new Set(['console', 'pageerror'])
 
 // An event of a kind Retest does not know may have fed either, so neither kind can stay complete.
 function kindsFed(method: string): readonly ('console' | 'network')[] {
