@@ -36,8 +36,7 @@ export const enterFrameEngine = 'internal:control'
 
 /**
  * The parts Playwright reads of the selector `value` carries: a locator's own, a frame locator's with the part that
- * enters the frame, none for a page or a frame, which carry no selector, and undefined for a value that is not one of
- * Playwright's, such as a test's stand-in, which carries no string to check.
+ * enters the frame, and undefined for a value that carries no selector string, a page or a frame, or a test's stand-in.
  *
  * @example joinedParts(page.getByRole('list').getByText('Milk')) // ['internal:role=list', 'internal:text="Milk"s']
  */
@@ -47,13 +46,13 @@ export function joinedParts(value: unknown): readonly string[] | undefined {
   if (typeof selector === 'string') return playwrightParts(selector)
   const frameSelector: unknown = Reflect.get(value, '_frameSelector')
   if (typeof frameSelector === 'string') return [...playwrightParts(frameSelector), `${enterFrameEngine}=enter-frame`]
-  return []
+  return undefined
 }
 
 /**
  * Checks that `built` is `base` with exactly the parts `engines` names after it, as Playwright's splitter reads them;
- * throws a refusal, Retest's own fault, otherwise. A value that carries no selector string Retest can read is not
- * checked.
+ * throws a refusal, Retest's own fault, otherwise. A base with no selector, a page or a frame, has no parts before the
+ * step's, and a built value with no selector string, a test's stand-in, is not checked.
  *
  * @example checkJoined(page.getByRole('list'), page.getByRole('list').nth(1), ['nth'])
  */

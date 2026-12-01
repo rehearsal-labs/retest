@@ -1,6 +1,7 @@
 import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Refusal } from '../../src/driver/playwright/errors.ts'
 import { lookEngineName } from '../../src/driver/playwright/finders-engine.ts'
 import { locateIn } from '../../src/driver/playwright/locators.ts'
 import { frameLocator, locatorProblem, locatorSteps } from '../../src/protocol/locator.ts'
@@ -121,7 +122,8 @@ function recipe(): LocatorRecipe {
   return { ...last, ...(within.length === 0 ? {} : { within }), ...(frames.length === 0 ? {} : { frame: frames }), ...(dialect === undefined ? {} : { dialect }) }
 }
 
-// The engines Retest means each step to be read by, in the order Playwright's client joins them.
+// The engines Retest means each step to be read by, in the order Playwright's client joins them. A pick step's one part
+// is its pick.
 function engines(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
   const joinsText = (value: unknown): boolean => value !== undefined && !(dialect === 'playwright' && value === '')
   const own = ((): string[] => {
@@ -131,7 +133,8 @@ function engines(step: LocatorStep, dialect: LocatorDialect | undefined): string
       case 'role':
         return ['internal:role']
       case 'label':
-        return ['internal:label']
+        // A whole or patterned label under Retest's rules also finds a control inside its own label, as an `or`.
+        return dialect === 'playwright' || (typeof step.text === 'string' && step.exact === false) ? ['internal:label'] : ['internal:label', 'internal:or']
       case 'text':
         return ['internal:text']
       case 'placeholder':
@@ -143,7 +146,7 @@ function engines(step: LocatorStep, dialect: LocatorDialect | undefined): string
       case 'xpath':
         return ['xpath']
       case 'pick':
-        return ['nth']
+        return []
       case 'and':
         return ['internal:and']
       case 'or':
@@ -191,7 +194,8 @@ test(`every chain Retest joins is read by Playwright 1.65.1 as exactly the steps
       if (!located.ok) throw new Error(located.failure.message)
       selector = located.locator._selector
     } catch (error) {
-      wrong.push(`${JSON.stringify(chain)}: the driver refused it: ${error instanceof Error ? error.message : String(error)}`)
+      const said = error instanceof Refusal ? error.failureFor({ command: 'observe', timeoutMs: 0, inputSent: false }).message : error instanceof Error ? error.message : String(error)
+      wrong.push(`${JSON.stringify(chain)}: the driver refused it: ${said}`)
       continue
     }
     built += 1

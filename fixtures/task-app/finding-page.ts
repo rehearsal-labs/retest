@@ -79,7 +79,7 @@ img { width: 8px; height: 8px; }
 <ul aria-label="Quotes">
 <li>Ada's task Done</li>
 <li>Say "hi" Done</li>
-<li>Run `make` Done</li>
+<li>Run &#96;make&#96; Done</li>
 <li>Pipe a &gt;&gt; b Done</li>
 </ul>
 

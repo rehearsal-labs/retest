@@ -139,9 +139,10 @@ function isFinder(step: LocatorStep): boolean {
 }
 
 /**
- * The engines of the parts a step joins to the selector before it, in the order Playwright's client joins them: one
- * for a finder, `nth` for a pick, and for a filter one for each of `hasText`, `hasNotText`, `has` and `hasNot` it holds,
- * in that order, then Retest's own look engine for `visible`. Playwright joins no part for an empty text, which only
+ * The engines of the parts a step joins to the selector before it, before its pick, in the order Playwright's client
+ * joins them: one for a finder, two for a label Retest also finds a control inside of, none for a pick step, whose one
+ * part is its pick, and for a filter one for each of `hasText`, `hasNotText`, `has` and `hasNot` it holds, in that
+ * order, then Retest's own look engine for `visible`. Playwright joins no part for an empty text, which only
  * Playwright's dialect hands it as it is; Retest's own makes a pattern of it.
  *
  * @example stepEngines({ by: 'filter', hasText: 'Milk', visible: true }, undefined) // ['internal:has-text', 'retest-look-…']
@@ -153,7 +154,9 @@ export function stepEngines(step: LocatorStep, dialect: LocatorDialect | undefin
     case 'role':
       return ['internal:role']
     case 'label':
-      return ['internal:label']
+      // Under Retest's rules a label matched whole or by a pattern also finds a control inside its own label, joined as
+      // an `or` after Playwright's own finder (`byLabel` in finders.ts).
+      return dialect === 'playwright' || (typeof step.text === 'string' && step.exact === false) ? ['internal:label'] : ['internal:label', 'internal:or']
     case 'text':
       return ['internal:text']
     case 'placeholder':
@@ -165,7 +168,7 @@ export function stepEngines(step: LocatorStep, dialect: LocatorDialect | undefin
     case 'xpath':
       return ['xpath']
     case 'pick':
-      return ['nth']
+      return []
     case 'and':
       return ['internal:and']
     case 'or':
