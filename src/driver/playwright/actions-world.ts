@@ -142,7 +142,7 @@ const engineSource = String.raw`(() => {
       if (!keepsFocus(element)) return blocked('focused')
       watchKeys(element)
     }
-    return { ok: true, point, scale: visualViewport.scale }
+    return { ok: true, point, scale: visualViewport.scale, view: { left: visualViewport.offsetLeft, top: visualViewport.offsetTop } }
   }
   const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }

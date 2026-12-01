@@ -102,13 +102,13 @@ for (const engine of engines) {
       assert.deepEqual(left, [], `${named}: processes left after the program exited`)
     })
 
-    test(`${named}: a program killed outright leaves none of the browser's processes`, { skip }, async (t) => {
+    test(`${named}: a program killed outright ${outlivesKill(engine) ? 'leaves Chrome running on macOS' : "leaves none of the browser's processes"}`, { skip }, async (t) => {
       const started = await startProgram(t, engine, route)
       await recordTree(t, started)
       started.child.kill('SIGKILL')
       await started.exited
       const left = await leftAfter(t, started, endWaitMs)
-      assert.deepEqual(left, [], `${named}: processes left after the program was killed`)
+      assertLeftAfterKill(engine, left, named)
     })
 
     test(`${named}: a browser that stops answering is ended by the close, and says how long that took`, { timeout: 120_000, skip }, async (t) => {
@@ -129,7 +129,10 @@ for (const engine of engines) {
 }
 
 // Chrome on macOS outlived a program killed outright through either of Playwright's routes, where Chrome started by
-// Retest's own driver ends with its pipe. Two variants tell which of Playwright's switches keeps it: Retest's own
+// Retest's own driver ends with its pipe. The cases with a page open assert that on macOS, as the record of why the
+// Playwright driver starts a watcher that ends the browser when Retest is killed (D94), which
+// driver-playwright-runtime-killed.test.ts holds on every system: if Chrome stops outliving its owner, these fail and
+// say so. Two variants tell which of Playwright's switches keeps it: Retest's own
 // switches in place of Playwright's, and Playwright's with the one feature Playwright turns off that a browser's close
 // hangs on, DestroyProfileOnBrowserClose, left on. Playwright 1.65.1 turns these features off, in this order.
 const playwrightDisabledFeatures = ['AvoidUnnecessaryBeforeUnloadCheckSync', 'DestroyProfileOnBrowserClose', 'HttpsUpgrades', 'HttpsFirstBalancedModeAutoEnable', 'LensOverlay', 'MediaRouter', 'PaintHolding', 'ThirdPartyStoragePartitioning', 'AvoidCorsURLLoaderRestartOnRedirect', 'TcpPortRandomizationWin', 'OptimizationHints', 'NetworkTimeServiceQuerying', 'AimEnabled', 'PreconnectToSearch', 'msForceBrowserSignIn', 'msEdgeUpdateLaunchServicesPreferredVersion']
@@ -157,7 +160,7 @@ test("chromium through launch() with no page open: a program killed outright lea
 })
 
 for (const variant of chromeVariants) {
-  test(`chromium through launch() with ${variant.named}: a program killed outright leaves none of the browser's processes`, async (t) => {
+  test(`chromium through launch() with ${variant.named}: a program killed outright ${outlivesKill('chromium') ? 'leaves Chrome running on macOS' : "leaves none of the browser's processes"}`, async (t) => {
     const profile = await mkdtemp(join(tmpdir(), 'retest-measure-profile-'))
     t.after(() => rm(profile, { recursive: true, force: true }))
     const started = await startProgram(t, 'chromium', 'launch', variant.launch(profile))
@@ -166,8 +169,18 @@ for (const variant of chromeVariants) {
     await started.exited
     const left = await leftAfter(t, started, endWaitMs)
     t.diagnostic(`chromium with ${variant.named}: ${left.length} processes left after the program was killed`)
-    assert.deepEqual(left, [], `chromium with ${variant.named}: processes left after the program was killed`)
+    assertLeftAfterKill('chromium', left, `chromium with ${variant.named}`)
   })
+}
+
+// Whether a browser with a page open outlives a program killed outright on this system (lane B7's measurement).
+function outlivesKill(engine: Engine): boolean {
+  return engine === 'chromium' && process.platform === 'darwin'
+}
+
+function assertLeftAfterKill(engine: Engine, left: readonly string[], named: string): void {
+  if (outlivesKill(engine)) assert.ok(left.length > 0, `${named}: Chrome on macOS ended with the killed program, which lane B7 measured it did not; the watcher of D94 may no longer be needed there`)
+  else assert.deepEqual(left, [], `${named}: processes left after the program was killed`)
 }
 
 async function startProgram(t: TestContext, engine: Engine, route: Route, launch: Readonly<Record<string, unknown>> = {}, page = true): Promise<Started> {
