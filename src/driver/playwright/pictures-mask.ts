@@ -16,8 +16,12 @@ import { clippedTo, placedElement } from './pictures-frames.ts'
 // Lane D7, C-061: `toHaveScreenshot`'s `mask`. Retest paints the masks itself, in its own process, on the picture's
 // pixels once Playwright has handed them over, at the boxes of the masked elements as Playwright's utility world reads
 // them. With animations stopped for the picture, they are stopped first, as Playwright's own `animations: 'disabled'`
-// stops them (finite ones finished, endless ones cancelled and played again after), in every frame of the page, so the
-// boxes are read on the page the picture shows (review finding 4). Playwright's own `mask` option draws an overlay
+// stops them (finite ones finished, endless ones cancelled and played again after), in every frame of the page and in
+// every open shadow root of each, so the boxes are read on the page the picture shows (review finding 4; review 3's
+// finding 7). Playwright 1.65.1's pass is `inPagePrepareForScreenshots` in `playwright-core/lib/coreBundle.js`, lines
+// 23057 to 23150: it collects the open roots by `shadowRoot` (23067 to 23078) and holds `transitionrun` and
+// `animationstart` listeners on each until its cleanup (23107 to 23140). An animation inside a closed shadow root is
+// reached by neither pass, so it keeps moving and its picture never settles, as with Playwright's own. Playwright's own `mask` option draws an overlay
 // element into the page's document, which the page's own styles and scripts can reach and change; here nothing the page
 // does after the read changes what is painted, and the page's scripts cannot change the read itself, since they cannot
 // reach that world (probe A1). Each masked locator may match any number of elements, each painted over, as Playwright
@@ -33,27 +37,57 @@ const engineSource = String.raw`(() => {
   const rect = Element.prototype.getBoundingClientRect
   const reads = new Map()
   const stopped = new Map()
-  // As Playwright stops them for a picture: a finite animation is finished, an endless one cancelled, to play again after.
+  const shadowRootOf = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get
+  // The document and every open shadow root in it, as Playwright's own pass collects them: a closed root is out of reach.
+  const rootsOf = (root, roots = []) => {
+    roots.push(root)
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+    do {
+      const node = walker.currentNode
+      const shadow = node instanceof Element ? shadowRootOf.call(node) : null
+      if (shadow) rootsOf(shadow, roots)
+    } while (walker.nextNode())
+    return roots
+  }
+  // As Playwright stops them for a picture: a finite animation is finished, an endless one cancelled, to play again
+  // after; in the document and in each open shadow root, whose animations the document's own list leaves out, and again
+  // for each animation or transition that starts in one of them until the thaw.
   const freeze = (id) => {
-    const cancelled = []
-    for (const animation of document.getAnimations()) {
-      if (!animation.effect || animation.playbackRate === 0) continue
-      const end = animation.effect.getComputedTiming().endTime
-      try {
-        if (Number.isFinite(end)) animation.finish()
-        else {
-          animation.cancel()
-          cancelled.push(animation)
-        }
-      } catch {}
+    const cancelled = new Set()
+    const stop = (root) => {
+      for (const animation of root.getAnimations()) {
+        if (!animation.effect || animation.playbackRate === 0 || cancelled.has(animation)) continue
+        const end = animation.effect.getComputedTiming().endTime
+        try {
+          if (Number.isFinite(end)) animation.finish()
+          else {
+            animation.cancel()
+            cancelled.add(animation)
+          }
+        } catch {}
+      }
     }
-    stopped.set(id, cancelled)
+    const listening = []
+    for (const root of rootsOf(document)) {
+      const again = () => stop(root)
+      stop(root)
+      root.addEventListener('transitionrun', again)
+      root.addEventListener('animationstart', again)
+      listening.push([root, again])
+    }
+    stopped.set(id, { cancelled, listening })
   }
   const thaw = (id) => {
-    for (const animation of stopped.get(id) ?? []) {
+    const held = stopped.get(id)
+    stopped.delete(id)
+    if (held === undefined) return
+    for (const [root, again] of held.listening) {
+      root.removeEventListener('transitionrun', again)
+      root.removeEventListener('animationstart', again)
+    }
+    for (const animation of held.cancelled) {
       try { animation.play() } catch {}
     }
-    stopped.delete(id)
   }
   const decode = (body) => JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')))
   const forgetOld = () => {
