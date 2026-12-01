@@ -75,8 +75,9 @@ const times = Number(query.get('times') ?? '1')
 const opened = []
 const open = () => {
   opened.push(window.open('/opened-unasked?app=' + query.get('app') + '&test=' + query.get('test') + '&n=' + opened.length))
-  if (opened.length === times) document.querySelector('[data-testid="unasked"]').textContent = opened.length + ' windows'
-  else if (query.has('apart')) setTimeout(open)
+  document.querySelector('[data-testid="unasked"]').textContent = opened.length + ' windows'
+  if (opened.length === times) return
+  if (query.has('apart')) setTimeout(open)
   else open()
 }
 if (query.has('unasked')) setTimeout(open, 300)
@@ -87,6 +88,8 @@ if (query.has('unasked')) setTimeout(open, 300)
 // 100 opened as soon as the page was free, and none of 50 opened one after another in one task. At 4 in 260, three
 // hundred apart miss it in about one run in a hundred: three rounds of a hundred, each on a page of its own, so each
 // round's check is done within the assertion's default time. The fifty together keep many blocked windows waiting at once.
+// A busy macOS runner took longer than that for a hundred on full Chrome, so each check waits 15 s, and the page counts
+// its windows as it opens them, so a check that runs out says how far it got.
 const together = 50
 const apart = 100
 const rounds = [1, 2, 3]
@@ -137,14 +140,14 @@ for (const app of ['full', 'shell']) {
   test(\`\${app} carries on past windows the page opens with no click, one after another\`, { apps: [app] }, async (apps) => {
     const page = apps[app]
     await page.goto(\`/opener?unasked&app=\${app}&test=together&times=${together}\`)
-    await expect(page.getByTestId('unasked')).toHaveText('${together} windows')
+    await expect(page.getByTestId('unasked')).toHaveText('${together} windows', { timeout: 15_000 })
   })
 
   for (const round of ${JSON.stringify(rounds)}) {
     test(\`\${app} carries on past windows the page opens with no click, each in a task of its own, round \${round}\`, { apps: [app] }, async (apps) => {
       const page = apps[app]
       await page.goto(\`/opener?unasked&app=\${app}&test=apart-\${round}&times=${apart}&apart\`)
-      await expect(page.getByTestId('unasked')).toHaveText('${apart} windows')
+      await expect(page.getByTestId('unasked')).toHaveText('${apart} windows', { timeout: 15_000 })
     })
   }
 }

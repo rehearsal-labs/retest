@@ -11,7 +11,7 @@ import { pngSize } from '../../src/evaluation/evidence.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // AI checks over each engine's own screenshots, through a real `retest run` on Chrome, Firefox and WebKit, with judges
 // that call no model: the fake judge answers the verdict its criterion names, and a pixel judge decodes the PNG it is
@@ -38,10 +38,13 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
+// C-056: Playwright's Firefox and WebKit builds run on every system, so on the Playwright driver their AI checks run
+// wherever the suite does; the limits below are Retest's own drivers'.
+const onPlaywright = drivenByPlaywright()
 const cases: readonly EngineCase[] = [
   { engine: engineNamed('chromium'), unavailable: undefined },
-  { engine: engineNamed('firefox'), unavailable: firefoxPlatformProblem() },
-  { engine: engineNamed('webkit'), unavailable: process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}` },
+  { engine: engineNamed('firefox'), unavailable: onPlaywright ? undefined : firefoxPlatformProblem() },
+  { engine: engineNamed('webkit'), unavailable: onPlaywright || process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}` },
 ]
 
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))

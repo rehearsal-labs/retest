@@ -102,8 +102,10 @@ const releaseWaitMs = 5000
 export async function scratchFolder(t: TestContext, prefix = 'retest-cli-'): Promise<string> {
   const folder = tempFolder(prefix)
   // On Windows a file in the folder can still be held for a moment after the command and what it started have ended,
-  // and refuses removal meanwhile (EBUSY), so the removal is asked again then.
-  t.after(() => rm(folder, { recursive: true, force: true, ...(process.platform === 'win32' ? { maxRetries: 10 } : {}) }))
+  // and refuses removal meanwhile (EBUSY). Everywhere, a test's process left by a run killed outright writes Node's
+  // compile cache into the folder as it exits, which can land while the folder is removed (ENOTEMPTY, seen on macOS).
+  // The removal is asked again then.
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10 }))
   return folder
 }
 
@@ -851,7 +853,7 @@ export type HostScript = {
  */
 export function hostScript(script: HostScript): string {
   return `import type { Reporter } from '@rehearsal-labs/retest/runner'
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
+import { chrome, defineConfig, firefox, webkit } from '@rehearsal-labs/retest'
 import { resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
 
 const outputDir = process.argv.at(-1) ?? ''
