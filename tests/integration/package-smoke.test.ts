@@ -79,6 +79,7 @@ describe('package smoke test', () => {
     const outside = published.filter((path) => !path.startsWith('dist/'))
     assert.deepEqual(outside.sort(), [
       'LICENSE',
+      'NOTICE',
       'README.md',
       'media/Cargo.lock',
       'media/Cargo.toml',
