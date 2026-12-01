@@ -8,6 +8,7 @@ import { describe, test } from 'node:test'
 import { LaunchError } from '../../src/browser/contract.ts'
 import { BrowserError } from '../../src/browser/browser-error.ts'
 import { ProcessLaunchError } from '../../src/browser/chromium-process.ts'
+import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { fakeExecutable } from '../support/project.ts'
@@ -123,14 +124,14 @@ describe('BrowserPool', () => {
     assert.equal(browsers.started.length, 3)
   })
 
-  test('an emulated target is a browser of its own, and its pages get the emulation for that browser version', async () => {
+  test("an emulated target is a browser of its own, and its pages get the emulation of Playwright's device", async () => {
     const { pool: browsers, started, launched } = pool()
     const web = appOf('web', stable, phone)
     await browsers.ensure(web, stable)
     const emulated = await browsers.ensure(web, phone)
     assert.ok(emulated.ok)
     assert.equal(launched.browsers.length, 2)
-    assert.match(emulated.value.emulation?.userAgent ?? '', /Chrome\/140\.0\.0\.0 Mobile/)
+    assert.deepEqual(emulated.value.emulation, (await playwrightDevice('Pixel 9'))?.emulation)
     assert.deepEqual(started[1]?.info.target, { name: 'phone', emulation: emulated.value.emulation, device: 'Pixel 9' })
   })
 

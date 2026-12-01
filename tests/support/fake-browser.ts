@@ -63,6 +63,8 @@ export type FakeOptions = {
   /** A screenshot never answers, as a capture Chromium is asked for while its page is between documents can. */
   screenshotHangs?: boolean
   launchFails?: string
+  /** Fails the launch of one program alone, with the words it returns for that program's path; others launch. */
+  launchFailsAt?: (executablePath: string) => string | undefined
   /** A launch waits for this before its browser is up, as a browser slow to start does. */
   holdLaunch?: () => Promise<void>
   /** The version each browser reports, which an emulated device's user agent carries. */
@@ -678,6 +680,8 @@ export function fakeLauncher(options: FakeOptions = {}): { launch: LaunchBrowser
   const launch: LaunchBrowser = async (launchOptions) => {
     await options.holdLaunch?.()
     if (options.launchFails !== undefined) throw new LaunchError(options.launchFails)
+    const failedAt = options.launchFailsAt?.(launchOptions.executablePath)
+    if (failedAt !== undefined) throw new LaunchError(failedAt)
     const browser = new FakeBrowser(options, launchOptions, firstFakePid - browsers.length)
     browsers.push(browser)
     return browser

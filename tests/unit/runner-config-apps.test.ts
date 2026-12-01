@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
+import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { lastRunFile, lastRunSchema } from '../../src/protocol/last-run.ts'
 import { targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -184,7 +185,7 @@ test('shares a task', { apps: ['owner', 'member'] }, async ({ owner, member }) =
 })
 
 describe('targets that emulate a device', () => {
-  test('the page gets the emulation, its user agent carries the browser version, and events say it is emulated', async () => {
+  test("the page gets the emulation of Playwright's device, and events say it is emulated", async () => {
     const config = `${imports}
 export default defineConfig({
   apps: {
@@ -214,10 +215,10 @@ test('misses', async ({ page }) => {
     const recorded = eventsOfType(record.events, 'action.completed').filter((event) => event.command !== 'goto')
     assert.deepEqual(recorded.map((event) => [event.session, event.command]), [['phone', 'tap'], ['desk', 'click']], 'a click on a touch screen is recorded as a tap')
     assert.deepEqual(eventsOfType(record.events, 'action.failed').map((event) => [event.session, event.command, event.failure.class]), [['phone', 'tap', 'not_found']])
-    const emulation = record.browsers[0]?.pages[0]?.options.emulation
-    assert.deepEqual(emulation?.viewport, { width: 412, height: 923 })
-    assert.match(emulation?.userAgent ?? '', /Chrome\/154\.0\.0\.0 Mobile/)
-    assert.equal(record.browsers[1]?.pages[0]?.options.emulation, undefined)
+    const emulated = record.browsers.filter((browser) => browser.pages[0]?.options.emulation !== undefined)
+    assert.equal(emulated.length, 1, 'one browser emulates the phone, and the other none')
+    const emulation = emulated[0]?.pages[0]?.options.emulation
+    assert.deepEqual(emulation, (await playwrightDevice('Pixel 9'))?.emulation)
     const [phone, desk] = eventsOfType(record.events, 'browser.started')
     assert.equal(phone?.target?.device, 'Pixel 9')
     assert.deepEqual(phone?.target?.emulation, emulation)

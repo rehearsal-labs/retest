@@ -311,7 +311,7 @@ describe('a run whose media process cannot start', async () => {
   })
 })
 
-describe('a passing run that requires evidence it cannot have', { skip: unpinnedMedia }, async () => {
+describe('a passing run that requires evidence it cannot have', async () => {
   const passing = `import { expect, test } from '@rehearsal-labs/retest'
 
 test('saves a task', async ({ page }) => {
@@ -322,13 +322,15 @@ test('saves a task', async ({ page }) => {
 })
 `
   const root = tempProject({ 'retest.config.ts': config('recording: { record: true, required: true },'), 'tests/tasks.retest.ts': passing })
-  const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], media: { executable: join(root, 'missing-retest-media') } })
+  // The recorder finds no encoder, as a machine without Playwright's ffmpeg has none.
+  const noEncoder = "Recording uses Playwright's own ffmpeg, and it is not there."
+  const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], discoverMedia: () => Promise.resolve(noEncoder) })
 
   test('passes its test and ends with exit 2 and its own named failure', () => {
     const [result] = allTests(run.result)
     assert.equal(result?.status, 'passed')
     assert.equal(result?.recordings?.[0]?.gaps[0]?.code, 'media_unavailable')
-    assert.match(result?.recordings?.[0]?.gaps[0]?.message ?? '', /^The explicit media setting or RETEST_MEDIA_BINARY does not name an executable\./)
+    assert.match(result?.recordings?.[0]?.gaps[0]?.message ?? '', /Recording uses Playwright's own ffmpeg, and it is not there\./)
     assert.deepEqual({ exitCode: run.result.exitCode, status: run.result.status, failure: run.result.failure?.class }, { exitCode: 2, status: 'error', failure: 'evidence_incomplete' })
   })
 })
