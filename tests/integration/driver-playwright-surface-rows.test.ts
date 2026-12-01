@@ -13,15 +13,13 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { assertOk, byText, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, scratchFolder, servePages, setupMs, sharedBrowser } from './browser-harness.ts'
 import { budgets, eventsOf, runRetest, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Rows of bucket C (SURFACE.md part 3) that no case proved on the Playwright driver: one case each, named after its row,
 // on the engine RETEST_TEST_ENGINE names; the firefox- and webkit- twins of this file run it on those engines (the step's
 // fifth gate, lane G5).
 
-const skip = drivenByPlaywright() ? false : "these rows are the Playwright driver's; run with RETEST_DRIVER=playwright"
-// With the switch off every case here skips, so no browser starts for them.
-const browser = skip === false ? sharedBrowser() : () => assert.fail('these cases run on the Playwright driver')
+const browser = sharedBrowser()
 
 async function pageOf(t: TestContext, body: string, others: Readonly<Record<string, string>> = {}): Promise<OwnedPage> {
   const site = await servePages(t, { '/': `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">${body}`, ...others })
@@ -31,7 +29,7 @@ async function pageOf(t: TestContext, body: string, others: Readonly<Record<stri
 }
 
 // C-005: getByText finds a button by its text and a submit input by its value, as Playwright's text finder does.
-test('C-005: getByText finds a submit input by its value and a button by its text, and each takes its click', { skip }, async (t) => {
+test('C-005: getByText finds a submit input by its value and a button by its text, and each takes its click', async (t) => {
   const page = await pageOf(
     t,
     `<form onsubmit="event.preventDefault(); document.querySelector('[data-testid=done]').textContent = 'sent'"><input type="submit" value="Send order"></form>
@@ -47,7 +45,7 @@ test('C-005: getByText finds a submit input by its value and a button by its tex
 
 // C-011: a click waits for an element marked aria-disabled="true" to be enabled, as Playwright's click does, and sends
 // nothing while it is marked.
-test('C-011: a click on an element marked aria-disabled is not sent, and fails as not ready once its time is up', { skip }, async (t) => {
+test('C-011: a click on an element marked aria-disabled is not sent, and fails as not ready once its time is up', async (t) => {
   const page = await pageOf(t, `<button data-testid="pay" aria-disabled="true" onclick="document.querySelector('[data-testid=done]').textContent = 'clicked'">Pay</button><p data-testid="done"></p>`)
   const failure = failureOf(await click(page, 'pay', 1000))
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
@@ -57,7 +55,7 @@ test('C-011: a click on an element marked aria-disabled is not sent, and fails a
 
 // C-012: fill reads aria-readonly where Playwright's fill does, on an element of a role that takes it, and types nothing
 // there; the same element without the mark takes the text.
-test('C-012: fill refuses a text box marked aria-readonly and types nothing, and fills the same box unmarked', { skip }, async (t) => {
+test('C-012: fill refuses a text box marked aria-readonly and types nothing, and fills the same box unmarked', async (t) => {
   const page = await pageOf(
     t,
     `<div data-testid="kept" role="textbox" contenteditable="true" aria-readonly="true">kept</div>
@@ -73,7 +71,7 @@ test('C-012: fill refuses a text box marked aria-readonly and types nothing, and
 
 // C-013: fill no longer waits for its field to stand still or to be in view, as Playwright's fill does not. What still
 // holds it is Playwright's own wait, and a disabled field's wait ends not_actionable with no rule (D151).
-test('C-013: fill types into a field that never stops moving and one far below, and a disabled field ends not_actionable with no rule', { skip }, async (t) => {
+test('C-013: fill types into a field that never stops moving and one far below, and a disabled field ends not_actionable with no rule', async (t) => {
   const page = await pageOf(
     t,
     `<style>@keyframes slide { from { transform: translateX(0) } to { transform: translateX(160px) } } .moving { animation: slide 0.3s linear infinite alternate }</style>
@@ -91,7 +89,7 @@ test('C-013: fill types into a field that never stops moving and one far below, 
 
 // C-015: a fill reaches the field as one input holding the whole text, with no key events, so no Shift for capitals, on
 // every engine, Firefox's included.
-test('C-015: a fill arrives as one input with the whole text and no key, capitals and signs included', { skip }, async (t) => {
+test('C-015: a fill arrives as one input with the whole text and no key, capitals and signs included', async (t) => {
   const page = await pageOf(
     t,
     `<input data-testid="name"><p data-testid="heard"></p><script>
@@ -112,7 +110,7 @@ test('C-015: a fill arrives as one input with the whole text and no key, capital
 
 // C-037: setInputFiles reaches an input inside a frame, and the frame's page hears its change with the file. The picture
 // half, an element's picture inside a frame, is driver-playwright-pictures-frames.
-test('C-037: setInputFiles gives an input inside a frame its file, and the frame hears the change', { skip }, async (t) => {
+test('C-037: setInputFiles gives an input inside a frame its file, and the frame hears the change', async (t) => {
   const path = join(await scratchFolder(t), 'report.txt')
   writeFileSync(path, 'twelve bytes')
   const inner = `<!doctype html><input type="file" data-testid="upload"><p data-testid="heard"></p><script>
@@ -179,7 +177,7 @@ const fetching = `<p data-testid="done"></p><script>
 
 // C-104: a field Playwright does not give stays out of the record, on every engine: a response names no protocol and no
 // cache, and a finished request no transferred bytes, rather than a value Retest made up.
-test('C-104: a response record names no protocol and no cache, which Playwright does not give, on every engine', { skip }, async (t) => {
+test('C-104: a response record names no protocol and no cache, which Playwright does not give, on every engine', async (t) => {
   const { records } = await captured(t, fetching, { '/data': 'data' }, (page) => observeUntil(page, 'done', (seen) => seen.text === 'fetched'))
   const responses = records.filter((record) => record.type === 'network.response')
   assert.ok(responses.length >= 3, `the page, its data and the missing path answered: ${JSON.stringify(responses)}`)
@@ -190,7 +188,7 @@ test('C-104: a response record names no protocol and no cache, which Playwright 
 })
 
 // C-106: a size Playwright does not give is left out, never zero, and a duration comes from Playwright's own timing.
-test('C-106: a finished request carries no transferred bytes rather than zero, and its duration from Playwright\'s timing', { skip }, async (t) => {
+test('C-106: a finished request carries no transferred bytes rather than zero, and its duration from Playwright\'s timing', async (t) => {
   const { records } = await captured(t, fetching, { '/data': 'data' }, (page) => observeUntil(page, 'done', (seen) => seen.text === 'fetched'))
   const finished = records.filter((record) => record.type === 'network.finished')
   assert.ok(finished.length > 0, `requests finished: ${JSON.stringify(records)}`)
@@ -203,7 +201,7 @@ test('C-106: a finished request carries no transferred bytes rather than zero, a
 })
 
 // C-105: a rejection the page handles later counts as a runtime error, never marked handledLater any more.
-test('C-105: a rejection the page handles later counts as a runtime error, and nothing is marked handled later', { skip }, async (t) => {
+test('C-105: a rejection the page handles later counts as a runtime error, and nothing is marked handled later', async (t) => {
   const page = `<p data-testid="done"></p><script>
   const later = Promise.reject(new Error('rejected first, handled later'))
   setTimeout(() => {
@@ -230,7 +228,7 @@ const ownUserAgent: Readonly<Record<'chromium' | 'firefox' | 'webkit', RegExp>> 
 
 // C-083: the record of a browser's start names what Playwright read of the browser: its product and version, Chromium's
 // build, the user agent the browser itself gave, its engine, and the process id of the browser Retest started.
-test("C-083: browser.started names the product, version, build and user agent read from the browser, and the browser's process", { skip }, async (t) => {
+test("C-083: browser.started names the product, version, build and user agent read from the browser, and the browser's process", async (t) => {
   const engine = engineUnderTest().name
   const app = await openApp(t)
   const root = await writeProject(t, { 'tests/open.retest.ts': "import { test } from '@rehearsal-labs/retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n})\n" })
@@ -252,7 +250,7 @@ test("C-083: browser.started names the product, version, build and user agent re
 
 // C-071: what a run records of a step and its pictures comes from Playwright: the page an action went to, its address
 // and its title; a baseline's scale; a failure picture's source; and the engine a console and network capture names.
-test("C-071: a run records the page an action went to, a baseline's scale, a failure picture's source and the capture's engine", { skip }, async (t) => {
+test("C-071: a run records the page an action went to, a baseline's scale, a failure picture's source and the capture's engine", async (t) => {
   const engine = engineUnderTest().name
   const site = await servePages(t, {
     '/': '<!doctype html><title>First page</title><a data-testid="go" href="/second">Go on</a>',

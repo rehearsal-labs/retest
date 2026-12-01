@@ -1,30 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { webDriverChoice } from '../../src/driver/choice.ts'
 import { Call, DeadlineReached } from '../../src/driver/playwright/call.ts'
 import { inputAfterFailure } from '../../src/driver/playwright/input-state.ts'
 import { quietPlaywright, withoutPlaywrightDebug } from '../../src/driver/playwright/library.ts'
 import { describeCommand } from '../../src/driver/playwright/page.ts'
 import { browserEnvironment } from '../../src/driver/playwright/runtime.ts'
-
-describe('the switch between the drivers', () => {
-  test("unset or empty, Retest's own drivers run the web targets", () => {
-    assert.deepEqual(webDriverChoice({}), { ok: true, driver: 'retest' })
-    assert.deepEqual(webDriverChoice({ RETEST_DRIVER: '' }), { ok: true, driver: 'retest' })
-  })
-
-  test('playwright moves them onto the Playwright driver', () => {
-    assert.deepEqual(webDriverChoice({ RETEST_DRIVER: 'playwright' }), { ok: true, driver: 'playwright' })
-  })
-
-  test('any other value names no driver and is refused by name, never read as the old drivers', () => {
-    const choice = webDriverChoice({ RETEST_DRIVER: 'Playwright' })
-    assert.equal(choice.ok, false)
-    if (choice.ok) return
-    assert.equal(choice.message, 'RETEST_DRIVER is "Playwright", and the only driver it can name is playwright. Set RETEST_DRIVER=playwright, or leave it unset to run Retest\'s own drivers.')
-  })
-})
 
 describe("Playwright's own logs and inspector, kept shut (R1)", () => {
   test('every pw: entry leaves DEBUG, and -pw:* keeps a wildcard from turning them back on', () => {

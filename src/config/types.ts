@@ -76,10 +76,9 @@ export type HttpCredentialsSettings = {
 }
 
 /**
- * A browser context's settings beside its screen and proxy, by Playwright's names, on the Playwright driver
- * (RETEST_DRIVER=playwright): the language, time zone and place the page reads, the permissions it holds, the media
- * features it sees, the screen `window.screen` reads, whether it is offline, whether service workers register, and the
- * HTTP credentials a site asks for. Retest's own drivers refuse each by name.
+ * A browser context's settings beside its screen and proxy, by Playwright's names: the language, time zone and place
+ * the page reads, the permissions it holds, the media features it sees, the screen `window.screen` reads, whether it is
+ * offline, whether service workers register, and the HTTP credentials a site asks for.
  */
 export type ContextSettingsConfig = {
   readonly locale?: string | undefined
@@ -96,8 +95,8 @@ export type ContextSettingsConfig = {
 }
 
 /**
- * A device by name: one of Retest's own four, or, on the Playwright driver, any of Playwright's devices, such as
- * 'Pixel 7'. On the Playwright driver every name takes Playwright's sizes, Retest's own four among them.
+ * A device by name: any of Playwright's devices, such as 'Pixel 7', with Playwright's sizes. `DeviceName` keeps the
+ * four names Retest 0.5 had, each of which Playwright's table holds.
  */
 export type EmulatedDevice = DeviceName | PlaywrightDeviceName
 

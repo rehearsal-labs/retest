@@ -14,7 +14,7 @@ import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { drivenByPlaywright, engineUnderTest, firefoxPath, webKitPath } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // What the agent session integration tests share: an agent host on the engine under test, as tests/integration/engines.ts
 // names it, with the task app's password as its one secret, and the steps an agent takes to sign in through looks and
@@ -30,8 +30,7 @@ export { TASK_APP_PASSWORD }
 export async function agentTarget(): Promise<AgentTarget> {
   const engine = engineUnderTest().name
   if (engine === 'chromium') return { engine, executablePath: browserPath() }
-  if (drivenByPlaywright()) return { engine, executablePath: await playwrightExecutable(engine) }
-  return { engine, executablePath: engine === 'firefox' ? firefoxPath() : webKitPath() }
+  return { engine, executablePath: await playwrightExecutable(engine) }
 }
 
 /** The engine the agent tests run on. */

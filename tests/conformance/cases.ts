@@ -2,7 +2,6 @@ import type { ExitCode } from '../../src/protocol/events.ts'
 import type { FailureClass, FailureDetail } from '../../src/protocol/failures.ts'
 import type { NavigationCause, NavigationDocument } from '../../src/protocol/page-facts.ts'
 import type { Timeouts } from '../../src/protocol/timeouts.ts'
-import { drivenByPlaywright } from '../integration/engines.ts'
 
 // The fixed list of conformance cases for the first release's browser scope, run on Chrome, Firefox and WebKit by
 // `tests/conformance/run.ts` and checked by `tests/integration/conformance-<engine>.test.ts`. Each case is a test in a
@@ -383,21 +382,12 @@ const navigation: TestCase[] = inFile('Navigation', 'web', 'navigation.retest.ts
   },
   // C-065 and D143: with no page that way, the Playwright driver's goBack sends nothing, leaves the page where it is and
   // passes, as Playwright's does, and its step records `stayed`; Retest's own drivers fail it and send nothing.
-  drivenByPlaywright()
-    ? {
+  {
         test: 'goBack with no earlier entry sends nothing',
         outcome: passes,
         facts: [
           { kind: 'navigations', navigations: [] },
           { kind: 'stayed', command: 'goBack' },
-        ],
-      }
-    : {
-        test: 'goBack with no earlier entry sends nothing',
-        outcome: fails('goBack', 'not_actionable', { at: { holding: 'goBack()' }, message: /no earlier entry in its history, so Retest sent nothing\.$/ }),
-        facts: [
-          { kind: 'at-once', withinMs: 1000 },
-          { kind: 'navigations', navigations: [] },
         ],
       },
   {
@@ -1057,15 +1047,7 @@ const workflow: TestCase[] = [
       // Retest's own drivers, whose tree gives a row no name, refuse it by name at once. Both hold until those drivers go.
       {
         test: 'a table row found by its name is refused by name at once',
-        ...(drivenByPlaywright()
-          ? { outcome: passes }
-          : {
-              outcome: errs('toBeVisible', 'unsupported', {
-                at: { holding: "getByRole('row', { name: secondRow })" },
-                message: /^getByRole\('row', \{ name \}\) finds no row on a web page: /,
-              }),
-              facts: [{ kind: 'at-once', withinMs: 1000 }],
-            }),
+        ...({ outcome: passes }),
       },
       { test: 'sorts the table by name one way and then the other', outcome: passes },
       {

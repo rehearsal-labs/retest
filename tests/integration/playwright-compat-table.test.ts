@@ -35,7 +35,7 @@ test('every case the Playwright table declares supported runs under Retest as un
   for (const verdict of comparison.verdicts) {
     // Lane D3: a case may claim otherwise on Retest's own drivers until they go in this release.
     const { id } = verdict.testCase
-    const support = claimOf(comparison, verdict)
+    const support = claimOf(verdict)
     const why = verdict.problems.join(' ')
     assert.ok(verdict.playwrightAsDeclared, `${id}: Playwright did not do what the case declares, so the case is wrong. ${why}`)
     if (support.supported) assert.ok(verdict.equivalent, `${id} is declared supported, and the two runs differ. ${why}`)

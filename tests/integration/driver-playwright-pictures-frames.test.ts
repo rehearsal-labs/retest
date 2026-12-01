@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { readPng } from '../../src/shared/png.ts'
 import { budgets, configSource, eventsOf, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane G5, C-037, the picture half: `toHaveScreenshot` of an element inside a frame, and inside a frame inside a frame,
 // on the Playwright driver. Its clip and its masks are measured in the top page's coordinates by Playwright's own reads,
@@ -18,7 +17,6 @@ import { drivenByPlaywright } from './engines.ts'
 // frame's element. A first run writes the baselines of the cases whose names say "baseline", a second compares.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane G5 tests the Playwright driver, and RETEST_DRIVER is not playwright'
 const timeouts = budgets()
 const file = 'tests/frames.retest.ts'
 const platform = `${process.platform}-${process.arch}`
@@ -147,7 +145,7 @@ function withheld(run: FinishedRun, name: string): void {
 }
 
 for (const engine of engines) {
-  test(`${engine}: toHaveScreenshot of an element inside frames, measured in the top page's coordinates`, { skip, timeout: 300_000 }, async (t) => {
+  test(`${engine}: toHaveScreenshot of an element inside frames, measured in the top page's coordinates`, { timeout: 300_000 }, async (t) => {
     const baseUrl = await serve(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, baseUrl)} }, secrets: { password: env('RETEST_FRAMES_PASSWORD') } }`),

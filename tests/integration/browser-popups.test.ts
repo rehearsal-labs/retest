@@ -12,7 +12,6 @@ import { PipeTransport } from '../../src/browser/cdp/transport.ts'
 import { launchBrowser } from '../../src/browser/launch.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, browserPath, check, click, closeMs, failureOf, fill, goto, groupExists, observe, observeUntil, openApp, openPage, scratchFolder, setupMs, sharedBrowser, timed, within } from './browser-harness.ts'
-import { protocolOnly } from './engines.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -150,42 +149,6 @@ test('a page opened while nothing waited runs on, and a later wait is given only
   assert.equal(pathOf(first?.url), '/popups/terms')
   assert.equal((await observe(popup.page, 'email')).count, 1)
   await popup.page.dispose(defaultTimeouts.cleanup)
-})
-
-// Both cases read Chrome's own list of targets over Retest's DevTools pipe. On the Playwright driver,
-// driver-playwright-page-events.test.ts shows a page nothing waited for closing with its opener on every engine.
-test("a page opened while nothing waited is kept: its dialog is answered and told as its opener's, and it closes with its opener", async (t) => {
-  if (!protocolOnly(t, 'chromium', "the case reads Chrome's own list of targets")) return
-  const { browser: owned, targets } = await launchWithTargets(t)
-  const { app, page } = await popupsPage(t, owned)
-  const heard: UnwaitedDialog[] = []
-  page.onUnwaitedDialog?.((dialog) => heard.push(dialog))
-  assertOk(await click(page, 'alerting'))
-  await signalAlerting(app.url)
-  assert.deepEqual(heard, [{ type: 'alert', message: 'From the page it opened', answered: 'dismissed', during: false, popup: true }])
-  // The page it opened shares its renderer, which the alert would hold until answered; the opener goes on at once.
-  const { value: status, ms } = await timed(observe(page, 'status'))
-  assert.equal(status.text, 'Ready')
-  assert.ok(ms < 1000, `the opener answered in ${ms} ms`)
-  assert.deepEqual((await popupTargets(targets)).map(pathOf), ['/popups/alerting'])
-  await page.dispose(defaultTimeouts.cleanup)
-  await waitFor(async () => (await popupTargets(targets)).length === 0, 'the page it opened to close with it')
-})
-
-test('disposing pages leaves no popup target behind: a popup closes its own target, and an opener takes the rest with its context', async (t) => {
-  if (!protocolOnly(t, 'chromium', "the case reads Chrome's own list of targets")) return
-  const { browser: owned, targets } = await launchWithTargets(t)
-  const { page } = await popupsPage(t, owned)
-  const handed = await popupFrom(page, 'help')
-  // One more popup nobody waited for, opened in a renderer of its own, whose target has an address once its first
-  // document commits.
-  assertOk(await click(page, 'terms'))
-  await waitFor(async () => (await popupTargets(targets)).map(pathOf).sort().join(' ') === '/popups/help /popups/terms', 'the two popups to open their first documents')
-  await handed.popup.page.dispose(defaultTimeouts.cleanup)
-  await within(handed.popup.gone, defaultTimeouts.cleanup, 'the disposed popup is not gone')
-  assert.deepEqual((await popupTargets(targets)).map(pathOf), ['/popups/terms'])
-  await page.dispose(defaultTimeouts.cleanup)
-  await waitFor(async () => (await popupTargets(targets)).length === 0, 'the popups of a disposed page to go')
 })
 
 test('a popup is a web session of its own: it can be named and pictured, apart from its opener', async (t) => {

@@ -53,14 +53,11 @@ WORKDIR /home/node/retest
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-# Built with RETEST_DRIVER=playwright, as docker/linux/run.sh builds it when the switch is set, the image adds Playwright's
-# own Firefox and WebKit builds and the system libraries they need; Chromium runs at RETEST_TEST_BROWSER on either
-# driver. Without the switch these steps add nothing.
-ARG RETEST_DRIVER=
+# Playwright's own Firefox and WebKit builds and the system libraries they need; Chromium runs at RETEST_TEST_BROWSER.
 USER root
-RUN if [ "$RETEST_DRIVER" = playwright ]; then npx playwright install-deps firefox webkit && rm -rf /var/lib/apt/lists/*; fi
+RUN npx playwright install-deps firefox webkit && rm -rf /var/lib/apt/lists/*
 USER node
-RUN if [ "$RETEST_DRIVER" = playwright ]; then npx playwright install firefox webkit; fi
+RUN npx playwright install firefox webkit
 COPY --chown=node:node . .
 
 # The installer test builds a fresh npm-packed copy offline, so its locked crates must already be cached.

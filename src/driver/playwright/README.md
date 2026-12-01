@@ -1,14 +1,9 @@
 # The Playwright driver
 
-Playwright, the `playwright` library, as a fourth web driver beside Retest's own Chromium, Firefox and WebKit drivers. It
-answers today's contract, `WebRuntime` and `WebSession` in `src/browser/contract.ts`, so the runner does not know which
-driver it talks to. Nothing of the old drivers changes.
-
-One switch chooses the driver. `RETEST_DRIVER=playwright` runs every web target on this driver; unset or empty, every
-target runs on Retest's own drivers as before. Any other value is refused by name. The switch is read in
-`src/driver/choice.ts`, by the runner for a run on Retest's own launchers (`runFiles` without a `launch`), by the agent
-host for an engine it has no launcher for, and by `tests/integration/engines.ts` for the integration tests. A launcher a
-caller hands in stays the caller's choice.
+Playwright, the `playwright` library, is Retest's one web driver: Chromium, Firefox and WebKit, and Electron apps through
+Playwright's Electron support. It answers the contract, `WebRuntime` and `WebSession` in `src/browser/contract.ts`. The
+runner and the agent host start it through `launchPlaywright` in `index.ts`; Retest's own tests may hand the runner a
+stand-in in its place.
 
 ## Who owns which file
 
@@ -363,8 +358,7 @@ types. `clear()` reaches the driver as the `fill('')` it is.
 ## Electron (lane B8)
 
 An Electron app runs on Playwright's Electron support, `_electron.launch` with the app's own binary (`launchElectron` in
-`electron.ts`). With `RETEST_DRIVER=playwright` the browser pool starts every Electron target with it, as it started
-them on Retest's own Chromium driver before.
+`electron.ts`). The browser pool starts every Electron target with it.
 
 ### What Retest adds to Playwright's launch
 

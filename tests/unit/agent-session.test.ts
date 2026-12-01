@@ -308,7 +308,7 @@ describe('secrets', () => {
     const newer = await session.observe({ by: 'filter', hasText: 'Saved', within: [{ by: 'role', role: 'paragraph' }] })
     assert.ok(!newer.ok)
     assert.equal(newer.failure.class, 'unsupported')
-    assert.match(newer.failure.message, /^Not supported: locatorForms\n.+ cannot find with filter\(\)\.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\.$/)
+    assert.match(newer.failure.message, /^Not supported: locatorForms\n.+ cannot find with filter\(\)\.\nFind the element by test id, role, label or text\.$/)
     assert.equal(newer.failure.details?.['capability'], 'locatorForms')
     const action = await session.act({ kind: 'click', locator: { by: 'altText', text: 'Logo' } })
     assert.ok(!action.result.ok)

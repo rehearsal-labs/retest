@@ -1739,15 +1739,15 @@ function openedDocument(result: Extract<CommandResult, { url: string }>): PageDo
 }
 
 // A page changes its viewport's size only on a driver that can: the Playwright driver's pages. A native app declares no
-// emulation, so the runner refused it before; a page of Retest's own drivers declares it and keeps the size it opened
-// with, so it says so with the one error and sends nothing.
+// emulation, so the runner refused it before; a page that declares emulation and cannot resize says so with the one
+// error and sends nothing.
 function resizeViewport(page: OwnedPage, command: Extract<PageCommand, { kind: 'setViewportSize' }>, call: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
   const size = { width: command.width, height: command.height }
   if (page.setViewportSize !== undefined) return page.setViewportSize(size, call.timeoutMs, call.signal)
   const failure = notSupported(page.capabilities, {
     capability: 'emulation',
     cannot: `run ${describeCommand(command)}, since it keeps the size a page opened with`,
-    instead: 'Run on the Playwright driver with RETEST_DRIVER=playwright, or give the target a viewport.',
+    instead: 'Give the target a viewport.',
   })
   return Promise.resolve({ ok: false, failure })
 }
@@ -1976,11 +1976,11 @@ function isAdded(command: PageCommand): command is AddedCommand {
   return command.kind === 'focus' || command.kind === 'blur' || command.kind === 'scrollIntoView' || command.kind === 'observeLoadState'
 }
 
-// A page that declares a capability an added command needs and has no way to run it, as Retest's own drivers declare
-// a wheel and have no way to scroll an element into view, says so with the one error, for that one case.
+// A page that declares a capability an added command needs and has no way to run it says so with the one error, for
+// that one case.
 function notAdded(page: OwnedPage, command: AddedCommand): Failure {
   const [capability = 'focus'] = commandCapabilities(command)
-  return notSupported(page.capabilities, { capability, cannot: `run ${describeCommand(command)}`, instead: 'Run this test with RETEST_DRIVER=playwright.' })
+  return notSupported(page.capabilities, { capability, cannot: `run ${describeCommand(command)}` })
 }
 
 // A clear is the fill('') it is; its answer and its failure name it as the test wrote it.

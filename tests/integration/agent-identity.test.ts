@@ -12,7 +12,6 @@ import { prepareFunction } from '../../src/browser/page-scripts.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { launch, observe, openPage, servePages } from './browser-harness.ts'
 import { engineName, pinningEngines } from './agent-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Element identity on a real browser, through the driver's page alone: the keyed read and the pinned dispatch the agent
 // sessions consume (`ElementIdentity` in the browser contract). Every case asserts which engines offer it, so an engine
@@ -151,7 +150,7 @@ test('element identity on a real page of the engine under test', async (outer) =
     assert.deepEqual(checked.result.failure.details, { check: 'state', inputSent: true })
     // Retest's own drivers say the pinned box went from its place; the Playwright driver reads the pinned box itself,
     // which stayed unchecked. Neither confirms the check by the box now in its place.
-    assert.match(checked.result.failure.message, drivenByPlaywright() ? /Retest clicked it once, and it stayed unchecked\./ : /no longer found the element it clicked/)
+    assert.match(checked.result.failure.message, /Retest clicked it once, and it stayed unchecked\./)
     assert.equal((await observe(page, { by: 'testId', value: 'box-b' })).checked, false, 'the pinned box stayed unchecked')
     assert.equal((await observe(page, { by: 'testId', value: 'box-a' })).checked, true)
   })
@@ -181,12 +180,7 @@ test('element identity on a real page of the engine under test', async (outer) =
     let typed: Awaited<ReturnType<ElementIdentity['dispatchTo']>>
     const typing = page.dispatchTo({ kind: 'fill', locator: { ...textboxes, pick: 1 }, value: 'meant for f-2' }, secondKey, 5000)
     try {
-      if (drivenByPlaywright()) await stillWaiting(typing)
-      else {
-        await Promise.race([waited.promise, typing.then(() => {
-          assert.ok(observedWaiting, 'The pinned fill ended before it waited for its read-only field.')
-        })])
-      }
+      await stillWaiting(typing)
       pages['/sort-permitted'] = 'sort'
       typed = await typing
     } finally {

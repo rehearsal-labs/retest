@@ -5,7 +5,6 @@ import { test } from 'node:test'
 import { browserPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Mocked responses through a whole run on Chrome: a test file answers the routes page's requests itself, refuses one,
 // matches one by a regular expression, takes a route away again, and a popup the page opens shares the routes. Each
@@ -14,7 +13,6 @@ import { drivenByPlaywright } from './engines.ts'
 
 // On the Playwright driver a popup has routes of its own, as in Playwright (C-042), and a secret is never typed into a
 // page a route served (R1, C-040), so those two tests ask for that instead.
-const onPlaywright = drivenByPlaywright()
 
 const password = 'route-secret-7b2e91'
 // A secret with the characters a regular expression escapes, slashes among them.
@@ -22,9 +20,9 @@ const token = 'tok.en$7/q'
 
 const names = {
   stubs: 'stubs the task list, refuses the slow request and answers a task by its id',
-  popup: onPlaywright ? 'a popup has routes of its own, apart from those of the page that opened it' : 'a popup shares the routes of the page that opened it',
+  popup: 'a popup has routes of its own, apart from those of the page that opened it',
   unknown: 'unroute of a pattern no route was added with fails',
-  secret: onPlaywright ? 'a secret is not typed into a page a route served' : 'a secret typed into a page a route served stays a secret',
+  secret: 'a secret is not typed into a page a route served',
   written: 'a secret written into a long pattern or a regular expression stays a secret',
 } as const
 
@@ -73,7 +71,7 @@ test(${JSON.stringify(names.stubs)}, async ({ page }) => {
   await expect(page.getByTestId('tasks')).toHaveText('Real task')
 })
 
-${onPlaywright ? popupOwnRoutes : popupSharesRoutes}
+${popupOwnRoutes}
 
 test(${JSON.stringify(names.unknown)}, async ({ page }) => {
   await page.route('**/api/tasks', { body: '[]' })
@@ -135,19 +133,15 @@ test('a run answers requests with its routes, and its events, diagnostics and re
   assert.deepEqual([unknown.status, unknown.failure?.class], ['failed', 'usage'])
   assert.equal(unknown.failure?.message, "page.unroute('**/api/task') matches no route of this page. Pass the pattern the route was added with, as it was written.")
   // The Playwright popup test is two lines longer, so the line after it moves down by two.
-  assert.equal(unknown.failure?.location?.line, onPlaywright ? 32 : 30)
+  assert.equal(unknown.failure?.location?.line, 32)
   const refused = eventsOf(run.events, 'route').filter((event) => event.testId === unknown.testId && event.operation === 'remove')
   assert.deepEqual(refused.map((event) => event.failure?.class), ['usage'])
 
   const secretTest = testNamed(run, names.secret)
-  if (onPlaywright) {
-    // Lane B6 refuses the fill under R1 with the fact the routes keep (madeUpDocuments); the page never got the secret.
-    assert.notEqual(secretTest.status, 'passed', JSON.stringify(secretTest.failure))
-    assert.doesNotMatch(secretTest.failure?.message ?? '', /typed/)
-  } else {
-    assert.deepEqual([secretTest.status, secretTest.failure?.class], ['failed', 'check_failed'])
-    assert.match(secretTest.failure?.message ?? '', /typed \{\{password\}\}/)
-  }
+  // Lane B6 refuses the fill under R1 with the fact the routes keep (madeUpDocuments); the page never got the secret.
+  assert.notEqual(secretTest.status, 'passed', JSON.stringify(secretTest.failure))
+  assert.doesNotMatch(secretTest.failure?.message ?? '', /typed/)
+
   assert.deepEqual(filesHolding(run.output, password), [], 'the secret reached no file of the run')
 
   // A pattern is redacted whole before it is cut, so no start of a secret is left at the cut, and a secret a regular

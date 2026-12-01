@@ -10,7 +10,7 @@ import { hasElementIdentity } from '../../src/agent/identity.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { assertOk, byTestId, click, failureOf as commandFailure, goto, launch, observe, openApp, openPage, scratchFolder, servePages } from './browser-harness.ts'
 import { configSource, eventsOf, hostScript, runCli, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Lane C2: the rules the runner judges before and after an action, through whole runs on the engine under test. On the
 // Playwright driver the runner looks before every action and words each refusal, with the rule's id in its details; on
@@ -19,7 +19,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // those engines.
 
 const engine = engineUnderTest()
-const playwright = drivenByPlaywright()
 
 const names = {
   several: 'one match: an action whose locator matches several elements is refused, and the page hears no click',
@@ -111,7 +110,7 @@ test(`the rules before and after an action hold through a whole run on ${engine.
     const refused = failureOf(run, names.several)
     assert.equal(refused.class, 'ambiguous')
     assert.equal(refused.details['count'], 2)
-    if (playwright) assert.equal(refused.message, "Could not click getByRole('button', { name: 'Save' }): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+    assert.equal(refused.message, "Could not click getByRole('button', { name: 'Save' }): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
     assert.equal(site.posts('/clicked'), 0, 'no click reached the page')
   })
 
@@ -146,7 +145,7 @@ test(`the rules before and after an action hold through a whole run on ${engine.
     // R9: a name matches whole and case-sensitive unless the test says otherwise, so 'saved' finds no "Not saved yet".
     const refused = failureOf(run, names.partial)
     assert.equal(refused.class, 'not_found')
-    if (playwright) assert.match(refused.message, /^Could not click getByRole\('button', \{ name: 'saved' \}\): no element matched within 500 ms\./)
+    assert.match(refused.message, /^Could not click getByRole\('button', \{ name: 'saved' \}\): no element matched within 500 ms\./)
     assert.equal(site.posts('/partial'), 0, 'nothing was clicked')
   })
 
@@ -154,9 +153,7 @@ test(`the rules before and after an action hold through a whole run on ${engine.
     // Playwright's role finder names a row from its cells (lane B1), so the runner no longer refuses it there. Retest's
     // own drivers still refuse it, since their accessibility trees give a row no name.
     const found = testNamed(run, names.row)
-    if (playwright) return assert.equal(found.status, 'passed')
-    // A refusal by name is Retest's own, which ends the test as an error, not as a failure of the app.
-    assert.deepEqual([found.status, found.failure?.class], ['error', 'unsupported'])
+    assert.equal(found.status, 'passed')
   })
 })
 
@@ -164,8 +161,6 @@ test(`the rules before and after an action hold through a whole run on ${engine.
 // it is leaving. The save answers after 600 ms with an error page that does not show the edit page's heading, so a check
 // for that heading passes only on the page being left.
 test(`a host check right after a click that posts a form reads the page the server answers, on ${engine.label}`, async (t) => {
-  // C-054: Retest's own Firefox and WebKit drivers never say a document is on its way, so nothing holds their looks.
-  if (!playwright && engine.name !== 'chromium') return t.skip("Retest's own Firefox and WebKit drivers read the document they hold while another is on its way (C-054)")
   const app = await openApp(t)
   const file = 'tests/leaving.retest.ts'
   const source = `import { test } from '@rehearsal-labs/retest'
@@ -235,7 +230,6 @@ test('a fill into a page that rewrote itself', async ({ page }) => {
 `
 
 test(`the guard's facts reach the step and both reports, on ${engine.label}`, async (t) => {
-  if (!playwright) return t.skip("Retest's own drivers do not say what their guard on input did")
   const site = await servePages(t, { '/cover': coverPage, '/rewritten': rewrittenPage })
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
@@ -275,7 +269,6 @@ for (const button of document.querySelectorAll('button')) button.addEventListene
 </html>`
 
 test(`the driver answers stale at the hand-over when the element is not the one a look found, and the runner words it, on ${engine.label}`, async (t) => {
-  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
   const site = await servePages(t, { '/': handOverPage })
   const opened = await openPage(t, await launch(t), site.url)
   assertOk(await goto(opened, '/'))
@@ -333,7 +326,6 @@ function heardTimes(text: string | null | undefined, what: string): number {
 }
 
 test(`review finding 7: an action reaches the element the runner judged, a key is judged again as it goes, and a page hears one focus, on ${engine.label}`, async (t) => {
-  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
   const site = await servePages(t, { '/': identityPage })
   const opened = await openPage(t, await launch(t), site.url)
   assertOk(await goto(opened, '/'))
@@ -421,7 +413,6 @@ function second(list: string): LocatorRecipe {
 }
 
 test(`an action pinned to an element that moves while it waits ends as moved, and the page hears nothing, on ${engine.label}`, async (t) => {
-  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
   const site = await servePages(t, { '/': movingPage })
   const opened = await openPage(t, await launch(t), site.url)
   assert.ok(hasElementIdentity(opened), 'the page offers element identity')
@@ -514,7 +505,6 @@ drawSizes('Small')
 </html>`
 
 test(`a box or a select the page draws again as it changes is read through the test's locator after the one input, on ${engine.label}`, async (t) => {
-  if (!playwright) return t.skip("Retest's own drivers read the box through the test's locator already")
   const site = await servePages(t, { '/': redrawPage, '/unchecked': redrawPage, '/twice': redrawPage, '/moved-busy': redrawPage, '/redraw-busy': redrawPage })
   const opened = await openPage(t, await launch(t), site.url)
   const done: LocatorRecipe = { by: 'role', role: 'checkbox', name: 'Done' }
@@ -599,7 +589,6 @@ test('R7: a click in a popup of a touch screen goes as a tap', async ({ page }) 
 `
 
 test(`R7: a click in a popup of a touch screen goes as a tap, and its step says so, on ${engine.label}`, async (t) => {
-  if (!playwright) return t.skip("Retest's own drivers decide a tap themselves")
   const site = await servePages(t, { '/': touchOpener, '/popup': touchPopup })
   const screen = 'emulate: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true }'
   const root = await writeProject(t, {

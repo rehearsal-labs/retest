@@ -16,15 +16,14 @@ import { configKey } from './problems.ts'
 import { folderKey } from '../runner/resources.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { resolve } from 'node:path'
-import { describeChoices, describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
+import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { suggest } from '../cli/suggest.ts'
-import { deviceNames, isDeviceName } from './devices.ts'
 import { playwrightDeviceNames } from './playwright-devices.ts'
 import { nativeRuntimeKey } from './native-targets.ts'
 import { colorSchemes, forcedColorsModes, reducedMotions, serviceWorkerModes } from '../protocol/context-settings.ts'
-import { loadContextSettings, playwrightDevicesAccepted, withoutRefusedKeys } from './read-context.ts'
+import { loadContextSettings, withoutRefusedKeys } from './read-context.ts'
 import { channels } from './types.ts'
 
 /** Where problems go, and the config's folder, which relative paths start from. */
@@ -56,8 +55,7 @@ const contextSettingsShape = {
   serviceWorkers: s.optional(s.enum(serviceWorkerModes)),
   httpCredentials: s.optional(s.object({ username: s.union([s.string(), namedSecret]), password: namedSecret, origin: s.optional(s.string()) })),
 }
-// A device's name is checked once the schema has read the target: Retest's own drivers know four devices, and the
-// Playwright driver every device of Playwright's table (`checkedDeviceName`).
+// A device's name is checked once the schema has read the target, against Playwright's table (`checkedDeviceName`).
 const targetSettings = {
   headless: s.optional(s.boolean()),
   emulate: s.optional(s.union([s.string(), customEmulationSchema])),
@@ -315,17 +313,15 @@ export function withoutProxySignIn(shape: Record<string, unknown>, path: Path, p
 }
 
 /**
- * A browser target's own keys, with a device name the driver does not know taken out after its problem. Retest's own
- * drivers know four devices and refuse any other name in the words the schema used before the Playwright driver; the
- * Playwright driver knows Playwright's devices, and suggests the nearest for a name it lacks.
+ * A browser target's own keys, with a device name Playwright does not know taken out after its problem, which suggests
+ * the nearest name Playwright has.
  */
 function checkedDeviceName(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
   const { emulate, ...rest } = shape
   if (emulate === undefined || isPlainObject(emulate)) return shape
-  const playwright = playwrightDevicesAccepted()
-  if (typeof emulate === 'string' && (playwright ? isPlaywrightDevice(emulate) : isDeviceName(emulate))) return shape
-  if (!playwright || typeof emulate !== 'string') {
-    problems.add([...path, 'emulate'], `expected ${playwright ? "one of Playwright's devices" : describeChoices(deviceNames)} or object, received ${describeValue(emulate)}`)
+  if (typeof emulate === 'string' && isPlaywrightDevice(emulate)) return shape
+  if (typeof emulate !== 'string') {
+    problems.add([...path, 'emulate'], `expected one of Playwright's devices or object, received ${describeValue(emulate)}`)
     return rest
   }
   const near = suggest(emulate, playwrightDeviceNames)

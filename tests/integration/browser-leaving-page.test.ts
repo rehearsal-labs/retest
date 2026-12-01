@@ -7,8 +7,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { EDIT_HEADING, RELEASE_PATH, TELL_PATH } from '../../fixtures/task-app/leaving-page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, awaitFirstLook, byTestId, click, failureOf, goto, launchGated, openApp, openPage, sharedBrowser, timed, within } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
+import { assertOk, awaitFirstLook, byTestId, click, failureOf, goto, openApp, openPage, sharedBrowser, timed, within } from './browser-harness.ts'
 
 // A check right after an action that leaves the page must read the page the action opens, never the one it leaves: a
 // look reads nothing while the main frame has another document on its way, and reads the new one once it is there. The
@@ -33,16 +32,7 @@ async function openEdit(t: TestContext, from: OwnedBrowser, query = 'wait=600'):
 // Chromium driver as Chrome tells it, through a gate on its protocol; on the Playwright driver, which speaks no such
 // gate, once the page says it is opening another document, which it says from the save's request.
 function savingBrowser(t: TestContext): { browser: Promise<OwnedBrowser>; requested: (page: OwnedPage) => Promise<void> } {
-  if (drivenByPlaywright()) return { browser: Promise.resolve(browser()), requested: openingSave }
-  const asked = Promise.withResolvers<void>()
-  const gated = launchGated(t, {
-    watch: (message) => {
-      const params = message['params']
-      const named = typeof params === 'object' && params !== null && 'url' in params ? String(params.url) : ''
-      if (message['method'] === 'Page.frameRequestedNavigation' && named.includes('/leaving/save')) asked.resolve()
-    },
-  })
-  return { browser: gated, requested: () => asked.promise }
+  return { browser: Promise.resolve(browser()), requested: openingSave }
 }
 
 // Settles once the page says it is opening another document, or is already on the save, which an answer that came
@@ -194,7 +184,7 @@ test("a host check's read right after the form's click reads nothing, and says t
   // Retest's own driver ends the click once its input went, so the read meets the page on its way. On the Playwright
   // driver the click's call ends once the browser has the page the server answered, as Chrome holds a call into a
   // document that has set off for another, so the read may read that page instead. Either way it never reads the form.
-  if (drivenByPlaywright() && !reading.navigating) assert.deepEqual([reading.url, reading.found], [`${url}/leaving/save`, [false]])
+  if (!reading.navigating) assert.deepEqual([reading.url, reading.found], [`${url}/leaving/save`, [false]])
   else assert.deepEqual([reading.navigating, reading.found], [true, []])
 })
 

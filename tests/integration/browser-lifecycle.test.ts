@@ -37,7 +37,7 @@ import {
   waitForGroupEnd,
   within,
 } from './browser-harness.ts'
-import { crashBrowser, drivenByPlaywright } from './engines.ts'
+import { crashBrowser } from './engines.ts'
 import { killBrowserFromOutside } from './outside-kill.ts'
 
 // A profile path ends in its folder's name after the platform's own separator.
@@ -104,9 +104,7 @@ const playwrightWaitMs = 500
 
 // Waits until the click on the disabled button has begun to wait for it.
 async function clickWaits(site: Pages): Promise<void> {
-  if (drivenByPlaywright()) await delay(playwrightWaitMs) // nothing in the page tells that Playwright's wait began
-  else await awaitPosts(site, '/looked', 1)
-}
+  await delay(playwrightWaitMs) // nothing in the page tells that Playwright's wait began}
 
 const STORAGE = `<!doctype html><p data-testid="before"></p><script>
   document.querySelector('[data-testid="before"]').textContent = (localStorage.getItem('seen') ?? 'nothing') + ' ' + (document.cookie || 'no cookie')
@@ -164,7 +162,7 @@ test('a killed browser tells each disconnect listener once, including one added 
   // Retest's own driver hears the pipe close or the process end; the Playwright driver hears its connection end or the
   // process end, whichever comes first, and on Windows the connection's end comes first (C-140, the Chromium page
   // code's reason for a lost page, rebuilt in the new driver).
-  const killed = drivenByPlaywright() ? /^first: the browser (disconnected|process ended with .+)$/ : /^first: the browser (closed the pipe|process ended with signal SIGKILL)$/
+  const killed = /^first: the browser (disconnected|process ended with .+)$/
   assert.match(reasons[0] ?? '', killed)
 })
 
@@ -182,13 +180,9 @@ test('killing the browser while an action waits for its element ends the wait: l
   await crashBrowser(browser)
   const { value, ms } = await clicking
   const failure = failureOf(value)
-  if (drivenByPlaywright()) {
-    assert.equal(failure.class, 'outcome_unknown', failure.message)
-    assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('far'\), so it cannot tell whether that took effect: /)
-  } else {
-    assert.equal(failure.class, 'session_lost', failure.message)
-    assert.match(failure.message, /^Retest lost the page before it could click getByTestId\('far'\): /)
-  }
+  assert.equal(failure.class, 'outcome_unknown', failure.message)
+  assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('far'\), so it cannot tell whether that took effect: /)
+
   assert.ok(ms < 3000, `the loss should end the wait, took ${ms} ms`)
 })
 
@@ -253,12 +247,7 @@ test("a click stopped after its press was sent says the press was sent, and on R
   assert.ok(ms < 1500, `the click should end while the page is still busy, took ${ms} ms`)
   // The page answers once its press handler returns; a release sent before the stop would have been handled first.
   const status = (await observe(page, 'status')).text
-  if (drivenByPlaywright()) {
-    assert.ok(status === 'pressed' || status === 'pressed released clicked', `the page shows ${status}`)
-    return
-  }
-  assert.equal(status, 'pressed')
-  assert.equal((await observe(page, 'status')).text, 'pressed')
+  assert.ok(status === 'pressed' || status === 'pressed released clicked', `the page shows ${status}`)
 })
 
 test('a command stopped before it starts sends nothing', async (t) => {
@@ -294,7 +283,7 @@ test('a page that cannot open within its budget fails as a setup failure, and th
   assert.equal(refused.failure.class, 'setup_failed')
   // Retest's own driver names the protocol call that got no answer; the Playwright driver has none to name (C-137,
   // Retest's client for Chrome's protocol, deleted with the old drivers).
-  const tooLong = drivenByPlaywright() ? /^Opening a new page took longer than 1 ms\.$/ : /^Could not open a page: \S+ got no response within 1 ms$/
+  const tooLong = /^Opening a new page took longer than 1 ms\.$/
   assert.match(refused.failure.message, tooLong)
   const site = await servePages(t, { '/': '<!doctype html><p data-testid="text">Here</p>' })
   const page = await openPage(t, browser, site.url)
@@ -522,6 +511,6 @@ test('when the owning process is killed outright, the browser exits because its 
   assert.equal(existsSync(profile), true, 'a later launch cannot prove the old profile is still disposable')
   // Retest's own driver names a profile after the process that owns it; Playwright names its own temporary folder
   // (C-132, Retest's own records and removal of a browser's profile, deleted for browsers).
-  const ownProfile = drivenByPlaywright() ? new RegExp(`[${pathSeparator}]playwright_chromiumdev_profile-[A-Za-z0-9]+$`) : new RegExp(`[${pathSeparator}]retest-profile-${process.pid}-[A-Za-z0-9]+$`)
+  const ownProfile = new RegExp(`[${pathSeparator}]playwright_chromiumdev_profile-[A-Za-z0-9]+$`)
   assert.match(await profileOf(next.pid), ownProfile)
 })

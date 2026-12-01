@@ -10,7 +10,7 @@ import { PROXY_HEADER, startProxy } from '../../fixtures/proxy/server.ts'
 import { MOCKED_IMAGE } from '../../fixtures/task-app/routes-page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, click, goto, launch, observe, observeUntil, openApp, openPage, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright, engineAbsence, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Mocked responses on Chrome, driven at the driver: a route answers the page's request, or refuses it, before it leaves
 // the browser, and the server counts what reached it, so a test sees both sides. Routes answer the page and the frames
@@ -21,7 +21,6 @@ import { drivenByPlaywright, engineAbsence, engineUnderTest } from './engines.ts
 // (C-040), a popup has routes of its own (C-042), and a status with no phrase of its own reads as Playwright names it.
 
 const browser = sharedBrowser()
-const onPlaywright = drivenByPlaywright()
 // How a fetch the network failed reads to the page's own code: each engine's own words for the same TypeError.
 const fetchFailed = { chromium: 'Failed to fetch', firefox: 'NetworkError when attempting to fetch resource.', webkit: 'Load failed' }[engineUnderTest().name]
 
@@ -123,19 +122,19 @@ test("a frame of the page's own process is answered by the page's routes", async
 })
 
 // Retest's own Chromium driver answers no frame of another site; Playwright answers every frame of the page (C-040).
-test(onPlaywright ? "a frame of another site is answered by the page's routes, as Playwright answers every frame" : "a frame of another site makes its requests past the page's routes", async (t) => {
+test("a frame of another site is answered by the page's routes, as Playwright answers every frame", async (t) => {
   const { page, app, counts } = await routesPage(t)
   await addRoute(page, '**/api/frame', { body: 'mocked frame' })
   // localhost is another site than 127.0.0.1, which Chrome keeps apart from the page's own.
   const other = `${app.url.replace('127.0.0.1', 'localhost')}/routes/frame`
   assertOk(await goto(page, `/routes/cross?frame=${encodeURIComponent(other)}`))
-  await observeUntil(page, 'frame-status', (seen) => seen.text === (onPlaywright ? 'frame got mocked frame' : 'frame got from the server'))
-  assert.equal((await counts())['GET /routes/api/frame'], onPlaywright ? undefined : 1)
+  await observeUntil(page, 'frame-status', (seen) => seen.text === ('frame got mocked frame'))
+  assert.equal((await counts())['GET /routes/api/frame'], undefined)
 })
 
 // WebKit on macOS takes no proxy on the Playwright driver (webkit-browser-proxy checks its refusal), so this case runs
 // on every other engine and system.
-test('a request no route matches goes on through the proxy, and one a route answers reaches neither the proxy nor the server', { skip: onPlaywright && engineUnderTest().name === 'webkit' && process.platform === 'darwin' ? 'WebKit on macOS takes no proxy on the Playwright driver; webkit-browser-proxy checks its refusal.' : false }, async (t) => {
+test('a request no route matches goes on through the proxy, and one a route answers reaches neither the proxy nor the server', { skip: engineUnderTest().name === 'webkit' && process.platform === 'darwin' ? 'WebKit on macOS takes no proxy on the Playwright driver; webkit-browser-proxy checks its refusal.' : false }, async (t) => {
   const proxy = await startProxy()
   t.after(() => proxy.close())
   const { page, app, counts } = await routesPage(t, { proxy: proxy.url })
@@ -188,14 +187,9 @@ test("a service worker that answers for the page fetches past the page's routes,
 
 // On the Playwright driver Firefox and WebKit answer routes as Chromium does, and firefox- and webkit-browser-routes run
 // this whole suite on them (C-040); this case runs once, from the Chromium suite.
-test(onPlaywright ? 'Firefox and WebKit answer routes too, and take them away again' : 'Firefox and WebKit refuse routes by name, and hold none', { skip: engineUnderTest().name === 'chromium' ? false : 'The Chromium suite runs this case for every engine.' }, async (t) => {
+test('Firefox and WebKit answer routes too, and take them away again', { skip: engineUnderTest().name === 'chromium' ? false : 'The Chromium suite runs this case for every engine.' }, async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
-      const absent = engineAbsence(engine)
-      if (absent !== undefined) {
-        t.skip(absent)
-        return
-      }
       // The harness launches the engine RETEST_TEST_ENGINE names, read as it launches.
       const previous = process.env['RETEST_TEST_ENGINE']
       process.env['RETEST_TEST_ENGINE'] = engine
@@ -204,15 +198,8 @@ test(onPlaywright ? 'Firefox and WebKit answer routes too, and take them away ag
         else process.env['RETEST_TEST_ENGINE'] = previous
       })
       const page = await openPage(t, owned)
-      if (onPlaywright) {
-        assert.deepEqual(await page.addRoute?.('**/api/tasks', stubbed, 1000), { ok: true })
-        assert.deepEqual(await page.removeRoute?.('**/api/tasks', 1000), { ok: true, removed: 1 })
-        return
-      }
-      // Retest's own Firefox and WebKit drivers declare no routes: the one error, naming the capability.
-      const refusal = { ok: false, failure: { class: 'unsupported', message: `Not supported: routes\nRetest's own ${label} driver cannot answer a page's requests with routes.\nRun this test on Chromium, Chrome or Edge.`, details: { capability: 'routes', driver: 'retest', drives: engine, inputSent: false } } }
-      assert.deepEqual(await page.addRoute?.('**/api/tasks', stubbed, 1000), refusal)
-      assert.deepEqual(await page.removeRoute?.('**/api/tasks', 1000), refusal)
+      assert.deepEqual(await page.addRoute?.('**/api/tasks', stubbed, 1000), { ok: true })
+      assert.deepEqual(await page.removeRoute?.('**/api/tasks', 1000), { ok: true, removed: 1 })
     })
   }
 })
@@ -224,7 +211,7 @@ test('a status Chrome has no phrase of its own for still answers the request, wi
   for (const status of [299, 520, 599]) {
     await addRoute(page, '**/api/status', { status, body: 'mocked' })
     assertOk(await click(page, 'status'))
-    await observeUntil(page, 'status-status', (seen) => seen.text === `${status} ${onPlaywright ? 'Unknown' : `Status ${status}`}`)
+    await observeUntil(page, 'status-status', (seen) => seen.text === `${status} ${'Unknown'}`)
   }
   await addRoute(page, '**/api/status', { status: 404, body: 'mocked' })
   assertOk(await click(page, 'status'))
@@ -266,7 +253,7 @@ test('a redirect a route answers is marked on its own hop, and the page that fol
 
 // A popup shares its opener's routes on Retest's own Chromium driver. On Playwright a page's routes answer that page alone,
 // and a popup has routes of its own (C-042), so its task list comes from the server.
-test(onPlaywright ? 'a page the page opens has routes of its own, so its requests go past the routes of the page that opened it' : 'a page the page opens while nothing waits for it shares its routes, as a popup a test waited for does', async (t) => {
+test('a page the page opens has routes of its own, so its requests go past the routes of the page that opened it', async (t) => {
   const { page, counts } = await routesPage(t)
   await addRoute(page, '**/api/tasks', { abort: 'connectionrefused' })
   assertOk(await goto(page, '/routes'))
@@ -275,11 +262,11 @@ test(onPlaywright ? 'a page the page opens has routes of its own, so its request
   // The popup is the routes page again: it fetches its frame's text from the server, and its task list is refused.
   const opened = async (): Promise<boolean> => {
     const reached = await counts()
-    return reached['GET /routes/api/frame'] === 2 && (!onPlaywright || reached['GET /routes/api/tasks'] === 1)
+    return reached['GET /routes/api/frame'] === 2 && (reached['GET /routes/api/tasks'] === 1)
   }
   for (let tries = 0; !(await opened()); tries += 1) {
     assert.ok(tries < 100, 'the page the link opened never fetched its frame')
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  assert.equal((await counts())['GET /routes/api/tasks'], onPlaywright ? 1 : undefined)
+  assert.equal((await counts())['GET /routes/api/tasks'], 1)
 })

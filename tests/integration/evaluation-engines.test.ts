@@ -11,7 +11,7 @@ import { pngSize } from '../../src/evaluation/evidence.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // AI checks over each engine's own screenshots, through a real `retest run` on Chrome, Firefox and WebKit, with judges
 // that call no model: the fake judge answers the verdict its criterion names, and a pixel judge decodes the PNG it is
@@ -22,8 +22,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // It proves Retest's
 // evidence and verdict path on each engine's captures, not any model's judgement; the live provider gates are in
 // evaluation-ai-sdk.test.ts.
-
-type EngineCase = { engine: TestEngine; unavailable: string | undefined }
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives all three in one process, so it
 // reads each one's entry by name once, before any test runs, and puts the variable back as it found it.
@@ -38,14 +36,8 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
-// C-056: Playwright's Firefox and WebKit builds run on every system, so on the Playwright driver their AI checks run
-// wherever the suite does; the limits below are Retest's own drivers'.
-const onPlaywright = drivenByPlaywright()
-const cases: readonly EngineCase[] = [
-  { engine: engineNamed('chromium'), unavailable: undefined },
-  { engine: engineNamed('firefox'), unavailable: onPlaywright ? undefined : firefoxPlatformProblem() },
-  { engine: engineNamed('webkit'), unavailable: onPlaywright || process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}` },
-]
+// C-056: Playwright's Firefox and WebKit builds run on every system, so their AI checks run wherever the suite does.
+const cases: readonly TestEngine[] = [engineNamed('chromium'), engineNamed('firefox'), engineNamed('webkit')]
 
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
 const viewport = { width: 800, height: 600 }
@@ -238,12 +230,8 @@ async function judged(t: TestContext, engine: TestEngine): Promise<void> {
   t.diagnostic(`${engine.label} screenshots: ${JSON.stringify({ source: testNamed(finished, 'scripted pass').evaluations?.[0]?.evidence[0]?.source ?? null, shares: [fixedShare, brokenShare] })}`)
 }
 
-for (const { engine, unavailable } of cases) {
+for (const engine of cases) {
   test(`${engine.label}: AI checks over the engine's own screenshots keep the same result contract, judge a controlled visible defect from real pixels, and send images only to a judge that takes them`, async (t) => {
-    if (unavailable !== undefined) {
-      t.skip(unavailable)
-      return
-    }
     await judged(t, engine)
   })
 }

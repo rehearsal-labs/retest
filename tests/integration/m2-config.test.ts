@@ -17,7 +17,6 @@ import {
   scratchFolder,
   writeProject,
 } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Acceptance check 1: a config is found, checked and named when it is wrong, and milestone 1's mode still runs.
 
@@ -64,9 +63,7 @@ test('an invalid config is a usage error that names the file and each key at fau
   assert.ok(named !== undefined && isAbsolute(named) && basename(named) === 'retest.config.ts', lines[0])
   assert.deepEqual(lines.slice(1, 5).sort(), [
     // Retest's own drivers know four phones; the Playwright driver knows Playwright's, and names the nearest (C-076).
-    drivenByPlaywright()
-      ? `  apps.admin.emulate: expected one of Playwright's devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?`
-      : '  apps.admin.emulate: expected one of "Pixel 9", "Galaxy S24", "iPhone 17", "iPad Pro 11" or object, received "Pixel 99"',
+    `  apps.admin.emulate: expected one of Playwright's devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?`,
     '  apps.web.baseUrl: expected an http or https URL, received "ftp://tasks.example"',
     '  defaultApp: expected one of "web", "admin", received "mobile"',
     '  retries: unknown key',

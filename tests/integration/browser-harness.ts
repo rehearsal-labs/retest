@@ -1,5 +1,4 @@
 import type { TestContext } from 'node:test'
-import type { OutgoingMessage, Transport } from '../../src/browser/cdp/transport.ts'
 import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
@@ -20,13 +19,11 @@ import { promisify } from 'node:util'
 import { startTaskApp } from '../../fixtures/task-app/server.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { isRecord } from '../../src/browser/cdp/message.ts'
-import { PipeTransport } from '../../src/browser/cdp/transport.ts'
 import { signalGroup } from '../../src/browser/chromium-process.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 /**
  * The budgets these tests give opening a page and closing the browser: the ones users get. A step that works ends when
@@ -65,35 +62,8 @@ export async function scratchFolder(t: TestContext): Promise<string> {
 /** Launches a headless browser of the engine under test that is closed, and its process group checked, after the test. */
 export async function launch(t: TestContext): Promise<OwnedBrowser> {
   const engine = engineUnderTest()
-  if (engine.name === 'chromium' && !drivenByPlaywright()) return launchThrough(t, (pipe) => new PipeTransport(pipe))
   const folder = await scratchFolder(t)
   return closedAfter(t, await engine.launch({ logFile: join(folder, 'browser.log'), headless: true }, setupMs))
-}
-
-/**
- * What a test may do to the messages between Retest and the browser: hold a command back, and watch everything
- * the browser sends. It lets a test put a message exactly where a race would.
- */
-export type Gate = {
-  /** A promise to hold the command back for, by method and parameters, or undefined to let it go at once. */
-  hold?: (method: string, params: unknown) => Promise<void> | undefined
-  /** Sees every message from the browser before Retest does. */
-  watch?: (message: Record<string, unknown>) => void
-}
-
-/**
- * Launches a headless browser whose messages pass through `gate`, closed and checked after the test. The gate holds
- * DevTools messages of Retest's own Chromium driver, so with RETEST_DRIVER=playwright it fails by name rather than test
- * the old driver in the Playwright driver's place.
- */
-export function launchGated(t: TestContext, gate: Gate): Promise<OwnedBrowser> {
-  if (drivenByPlaywright()) return Promise.reject(new Error("This case holds back DevTools messages of Retest's own Chromium driver, which the Playwright driver does not speak; it runs without RETEST_DRIVER=playwright."))
-  return launchThrough(t, (pipe) => gatedTransport(new PipeTransport(pipe), gate))
-}
-
-async function launchThrough(t: TestContext, transport: Parameters<typeof launchBrowser>[2]): Promise<OwnedBrowser> {
-  const folder = await scratchFolder(t)
-  return closedAfter(t, await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'browser.log'), headless: true }, undefined, transport))
 }
 
 function closedAfter(t: TestContext, browser: OwnedBrowser): OwnedBrowser {
@@ -103,48 +73,6 @@ function closedAfter(t: TestContext, browser: OwnedBrowser): OwnedBrowser {
     assert.equal(groupExists(browser.pid), false, `process group ${browser.pid} should be gone`)
   })
   return browser
-}
-
-function gatedTransport(inner: Transport, gate: Gate): Transport {
-  return {
-    listen(handlers) {
-      inner.listen({
-        ...handlers,
-        message(text) {
-          const message: unknown = JSON.parse(text)
-          if (!isRecord(message)) return handlers.message(text)
-          gate.watch?.(message)
-          handlers.message(text)
-        },
-      })
-    },
-    send(text) {
-      const message: unknown = JSON.parse(text)
-      const method = isRecord(message) ? message['method'] : undefined
-      const held = typeof method === 'string' && isRecord(message) ? gate.hold?.(method, message['params']) : undefined
-      if (held === undefined) return inner.send(text)
-      return heldMessage(held, () => inner.send(text))
-    },
-    close: () => inner.close(),
-  }
-}
-
-// A message that goes out once the hold ends, unless it was withdrawn by then.
-function heldMessage(held: Promise<void>, send: () => OutgoingMessage): OutgoingMessage {
-  let sent: OutgoingMessage | undefined
-  let withdrawn = false
-  void held.then(() => {
-    if (!withdrawn) sent = send()
-  })
-  return {
-    get written() {
-      return sent?.written ?? false
-    },
-    withdraw() {
-      withdrawn = true
-      sent?.withdraw()
-    },
-  }
 }
 
 /** One browser for every test in a file, as a run has, closed and checked after the last test. */
@@ -169,13 +97,11 @@ export function sharedBrowser(): () => OwnedBrowser {
 }
 
 /**
- * Launches a headless browser of the engine under test, as `sharedBrowser` and a file of its own launch one: Chromium at
- * the test browser's path, any other engine as its entry in `engines.ts` says.
+ * Launches a headless browser of the engine under test, as `sharedBrowser` and a file of its own launch one, as its
+ * entry in `engines.ts` says.
  */
 export function launchEngine(logFile: string): Promise<OwnedBrowser> {
-  const engine = engineUnderTest()
-  if (engine.name === 'chromium' && !drivenByPlaywright()) return launchBrowser({ executablePath: browserPath(), logFile, headless: true })
-  return engine.launch({ logFile, headless: true }, setupMs)
+  return engineUnderTest().launch({ logFile, headless: true }, setupMs)
 }
 
 export async function openPage(t: TestContext, browser: OwnedBrowser, baseUrl?: string, options: Omit<NewPageOptions, 'baseUrl'> = {}): Promise<OwnedPage> {

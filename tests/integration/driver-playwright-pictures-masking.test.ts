@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane D7, C-063: what "a field that masks what is typed" can be trusted to mean, measured on each engine and system the
 // suite runs on. Two values of one length are typed into the same field, and the field masks when every picture of the
@@ -13,7 +12,6 @@ import { drivenByPlaywright } from './engines.ts'
 // still counts as showing its text, since the page can drop the style at any moment and no read can tell.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane D7 measures the engines the Playwright driver runs, and RETEST_DRIVER is not playwright'
 const values = ['Secret123', 'Zq9Wm8Xk7'] as const
 
 const fields: readonly { readonly name: string; readonly html: string; readonly masks: boolean }[] = [
@@ -26,7 +24,7 @@ const fields: readonly { readonly name: string; readonly html: string; readonly 
 ]
 
 for (const engine of engines) {
-  test(`${engine}: a password input draws nothing of what is typed, whatever its style; a text input draws it`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a password input draws nothing of what is typed, whatever its style; a text input draws it`, { timeout: 120_000 }, async (t) => {
     const library = await loadPlaywright()
     const browser = await library[engine].launch(engine === 'chromium' ? { executablePath: browserPath() } : {})
     t.after(() => browser.close())
@@ -63,7 +61,7 @@ for (const engine of engines) {
 // Review finding 10: Edge draws its own button in a password field that has been typed into, and shows the text on a
 // click on it or on Alt+F8, without changing the field's type. Measured where Edge's channel is installed, as on GitHub's
 // Windows runner; Retest counts a password field on Edge's channels as one that shows its text whatever this finds.
-test("msedge: Edge's own reveal shows a password field's text with its type unchanged", { skip, timeout: 120_000 }, async (t) => {
+test("msedge: Edge's own reveal shows a password field's text with its type unchanged", { timeout: 120_000 }, async (t) => {
   const library = await loadPlaywright()
   let browser: Awaited<ReturnType<typeof library.chromium.launch>>
   try {

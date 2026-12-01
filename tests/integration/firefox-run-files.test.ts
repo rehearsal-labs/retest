@@ -6,13 +6,9 @@ import { TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright, firefoxHostSkip, firefoxPath, testFirefoxRoute } from './engines.ts'
 
-// Uploads, the file picker, downloads and popups through a whole run on Firefox 158: a test file takes them as it does
-// on Chrome, and the events and the run folder say what happened. Elements are found by test id, since Firefox refuses
-// a button looked up by its role on the files page (docs/compatibility/firefox.md, item 6).
-
-const skip = firefoxHostSkip()
+// Uploads, the file picker, downloads and popups through a whole run on Playwright's Firefox: a test file takes them as
+// it does on Chrome, and the events and the run folder say what happened.
 
 const names = {
   flow: 'uploads by path, by content and through a picker, then downloads a CSV',
@@ -80,17 +76,17 @@ test(${JSON.stringify(names.closing)}, async ({ page }) => {
 })
 `
 
-test('a Firefox run uploads, catches a picker, keeps downloads and drives a popup, and its events say so', { skip }, async (t) => {
+test('a Firefox run uploads, catches a picker, keeps downloads and drives a popup, and its events say so', async (t) => {
   const app = await openApp(t)
   const root = await writeProject(t, {
-    // On the Playwright driver Firefox is Playwright's own build, so the target names no program.
-    'retest.config.ts': configSource(`{ apps: { web: { browser: 'firefox', ${drivenByPlaywright() ? '' : `executablePath: ${JSON.stringify(firefoxPath())}, `}baseUrl: ${JSON.stringify(app.url)} } } }`),
+    // Firefox is Playwright's own build, so the target names no program.
+    'retest.config.ts': configSource(`{ apps: { web: { browser: 'firefox', baseUrl: ${JSON.stringify(app.url)} } } }`),
     'tests/files.retest.ts': tests(`${app.url}/files/received`),
     'fixtures/report.pdf': '%PDF-1.4 a small report\n',
     'fixtures/a.png': 'first picture',
     'fixtures/b.png': 'second',
   })
-  const run = await runProject(t, root, { env: { RETEST_FIREFOX_ROUTE: testFirefoxRoute() }, timeouts: budgets({ assertion: 3000, action: defaultTimeouts.action }) })
+  const run = await runProject(t, root, { timeouts: budgets({ assertion: 3000, action: defaultTimeouts.action }) })
   assert.equal(run.exit.code, 1, run.stderr)
 
   const flow = testNamed(run, names.flow)
@@ -115,11 +111,9 @@ test('a Firefox run uploads, catches a picker, keeps downloads and drives a popu
   assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.\nTo give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
 
   const broken = testNamed(run, names.broken)
-  // Retest's own Firefox driver hears no reason for a stopped download. Playwright's Firefox gives one on Windows
-  // (NS_ERROR_NET_PARTIAL_TRANSFER) and none on Linux, and the failure quotes it where given (C-085, download bytes).
-  const stoppedWords = drivenByPlaywright()
-    ? /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
-    : /^The browser stopped the download of broken\.csv, and says neither why nor how much of it had arrived\. Retest saved nothing\.$/
+  // Playwright's Firefox gives a reason for a stopped download on Windows (NS_ERROR_NET_PARTIAL_TRANSFER) and none on
+  // Linux, and the failure quotes it where given (C-085, download bytes).
+  const stoppedWords = /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
   assert.equal(broken.status, 'failed')
   assert.match(broken.failure?.message ?? '', stoppedWords)
   const stopped = downloads.find((event) => event.testId === broken.testId)

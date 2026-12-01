@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { LONG_TITLE, PLAYWRIGHT_PAGE, SHADOW_PAGE } from '../../fixtures/task-app/lookup-routes.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, click, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 const browser = sharedBrowser()
 
@@ -16,7 +15,7 @@ test("a label by Playwright's rules also finds what aria-label or aria-labelledb
   assertOk(await goto(page, '/'))
   // C-003, filled: on the Playwright driver Retest's own label finder is Playwright's, which finds any labelled element;
   // Retest's own drivers found form controls only.
-  const ownFinds = drivenByPlaywright() ? 1 : 0
+  const ownFinds = 1
   const unread: LocatorRecipe = { by: 'label', text: 'unread', exact: false }
   assert.deepEqual([(await observe(page, playwright(unread))).count, (await observe(page, playwright(unread))).text], [1, '3'])
   assert.equal((await observe(page, unread)).count, ownFinds)

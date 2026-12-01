@@ -9,7 +9,6 @@ import { BrowserError } from '../../src/browser/browser-error.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { endGroup, groupAlive } from '../../src/driver/playwright/runtime.ts'
 import { assertOk, awaitPosts, browserPath, click, closeMs, failureOf, goto, observe, scratchFolder, servePages, setupMs, timed, within } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // What the Playwright driver does when it loses what a test runs on, on each of its three engines (R4, what Retest could
 // not finish never reads as a pass): a browser that dies tells its loss once and every later command answers lost, a
@@ -18,7 +17,6 @@ import { drivenByPlaywright } from './engines.ts'
 // the command waiting on it at once and every later one, while its browser goes on.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 
 // Posts to /pressed with a synchronous request, so the server knows the press arrived, then never returns.
 const freezeOnPress = `<!doctype html><button data-testid="freeze" style="width: 200px; height: 60px">Freeze</button><script>
@@ -47,7 +45,7 @@ async function opened(t: TestContext, browser: WebRuntime, baseUrl: string): Pro
 }
 
 for (const engine of engines) {
-  test(`${engine}: a browser that dies tells its loss once, and its page answers each later command as lost, having sent nothing`, { skip }, async (t) => {
+  test(`${engine}: a browser that dies tells its loss once, and its page answers each later command as lost, having sent nothing`, async (t) => {
     const site = await servePages(t, { '/': here })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
@@ -68,7 +66,7 @@ for (const engine of engines) {
     assert.deepEqual(told, [reason, `late: ${reason}`])
   })
 
-  test(`${engine}: a click handed over when the browser dies leaves its outcome unknown, never as not sent (R4)`, { skip }, async (t) => {
+  test(`${engine}: a click handed over when the browser dies leaves its outcome unknown, never as not sent (R4)`, async (t) => {
     const site = await servePages(t, { '/': freezeOnPress })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
@@ -82,7 +80,7 @@ for (const engine of engines) {
     assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
   })
 
-  test(`${engine}: a browser that stops answering lets a look answer within its time, and the close ends it within its own`, { skip, timeout: 60_000 }, async (t) => {
+  test(`${engine}: a browser that stops answering lets a look answer within its time, and the close ends it within its own`, { timeout: 60_000 }, async (t) => {
     const site = await servePages(t, { '/': here })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
@@ -98,7 +96,7 @@ for (const engine of engines) {
     assert.equal(groupAlive(browser.pid), false, `process group ${browser.pid} is gone once the close returned`)
   })
 
-  const crashSkip = skip !== false ? skip : contentProcessSkip(engine)
+  const crashSkip = contentProcessSkip(engine)
   test(`${engine}: a page whose content process crashes fails the look waiting on it at once, and every later command, while the browser goes on`, { skip: crashSkip }, async (t) => {
     const site = await servePages(t, { '/': here })
     const browser = await started(t, engine)

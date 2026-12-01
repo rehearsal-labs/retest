@@ -11,7 +11,6 @@ import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // The windows an Electron app opens after its first, given to a test by page.popup() on a real Electron binary: a window
 // the first window's document opens by window.open, one a link with a target opens, a popup of that popup, and a
@@ -188,7 +187,7 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
       [names.early]: ['passed', null],
       [names.secret]: ['failed', 'not_actionable'],
       // On the Playwright driver a window opens an address as a browser's page does (C-090), and this one has no server.
-      [names.goto]: drivenByPlaywright() ? ['failed', 'not_actionable'] : ['error', 'unsupported'],
+      [names.goto]: ['failed', 'not_actionable'],
     },
     JSON.stringify(Object.fromEntries(Object.values(names).map((name) => [name, outcome(name)])), null, 2),
   )
@@ -251,7 +250,7 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
   // The Electron rule holds in a popup window: no base URL counts, and a file address has no origin.
   assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Refused: R1 secret-stays-out\nRetest did not type the secret "password": the window has not opened a web address yet, and in an Electron app it may be typed only on an origin secretOrigins lists for it/)
   assert.deepEqual(filesHolding(run.output, password), [])
-  assert.match(testNamed(run, names.goto).failure?.message ?? '', drivenByPlaywright() ? /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/ : /^Not supported: navigate\nRetest's own driver of an Electron app cannot open an address in a window of the Electron app desktop \(target electron\): the app has no address/)
+  assert.match(testNamed(run, names.goto).failure?.message ?? '', /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/)
 
   // Every window is recorded with the window that opened it, or none for the main process's, and the page it became.
   const records = windowsRecords(run)

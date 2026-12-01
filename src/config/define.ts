@@ -83,9 +83,8 @@ export function edge<const Options extends BrandedOptions & AppSettings = {}>(
 }
 
 /**
- * Firefox. On the Playwright driver (RETEST_DRIVER=playwright) it is Playwright's own Firefox build, on every system;
- * install it with `npx playwright install firefox`. On Retest's own Firefox driver it is the Firefox at
- * `executablePath`, or where macOS installs it.
+ * Firefox: Playwright's own Firefox build, on every system, or the build at `executablePath`. Install it with
+ * `npx playwright install firefox`.
  *
  * @example firefox({ baseUrl: 'http://localhost:3000' })
  */
@@ -96,9 +95,8 @@ export function firefox<const Options extends EngineOptions & AppSettings = {}>(
 }
 
 /**
- * WebKit, as Playwright builds it. On the Playwright driver (RETEST_DRIVER=playwright) it is Playwright's own WebKit
- * build, on every system; install it with `npx playwright install webkit`. On Retest's own WebKit driver it runs on
- * macOS, from `executablePath`.
+ * WebKit: Playwright's own WebKit build, on every system, or the build at `executablePath`. Install it with
+ * `npx playwright install webkit`.
  *
  * @example webkit({ emulate: 'iPhone 17' })
  */

@@ -28,7 +28,7 @@ describe('init with Firefox or WebKit', () => {
       assert.match(config, new RegExp(`^import \\{ defineConfig, ${browser} \\} from '@rehearsal-labs/retest'$`, 'm'))
       assert.match(config, new RegExp(`^    web: ${browser}\\(\\{$`, 'm'))
       assert.match(readFileSync(join(project, '.github/workflows/retest.yml'), 'utf8'), new RegExp(`^      - run: npx playwright@1\\.65\\.1 install --with-deps ${browser}$`, 'm'))
-      assert.ok(stdout.includes(`${browser}() runs Playwright's ${named} on the Playwright driver. Install it with npx playwright@1.65.1 install --with-deps ${browser}, and set RETEST_DRIVER=playwright.`), stdout)
+      assert.ok(stdout.includes(`${browser}() runs Playwright's ${named}. Install it with npx playwright@1.65.1 install --with-deps ${browser}.`), stdout)
     })
   }
 })

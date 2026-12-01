@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { PASSWORD_CANARY } from '../../fixtures/task-app/reads-page.ts'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, runCli, runProject, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
 // R1 (D143, D190), on the Playwright driver: what a page makes of a secret Retest typed, and of a password field's
@@ -19,8 +19,6 @@ import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 // page reversed into a data- attribute is not recognised, so a read gives it and the events hold it; the search finds
 // exactly that and nothing else in any event, file of the run, report or `retest inspect`. Retest's own drivers cover
 // none of these but a password field's own value (docs/rules.md), so this file runs with the driver only.
-
-const onPlaywright = drivenByPlaywright()
 
 function engineNamed(name: EngineName): TestEngine {
   const saved = process.env['RETEST_TEST_ENGINE']
@@ -178,7 +176,7 @@ const passwordActual = 'withheld: the value of a password field (R1)'
 const withheldNote = 'Retest writes [withheld] in place of the text of a field it typed a secret into (R1).'
 
 for (const engine of engines) {
-  test(`${engine.label}: what a page makes of a typed secret or a password reaches no record`, { skip: onPlaywright ? false : 'the Playwright driver only' }, async (t) => {
+  test(`${engine.label}: what a page makes of a typed secret or a password reaches no record`, { skip: false}, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app)
     assert.equal(finished.exit.code, 1, finished.stderr)

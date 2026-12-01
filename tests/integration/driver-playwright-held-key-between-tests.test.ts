@@ -5,7 +5,6 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { budgets, configSource, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane R3 (review 3): a key a test holds down with keyboard.down() and never lets up stays down to the test's end, and
 // Retest lets nothing up for it (D152). What carries over to the next test of the same file in the same browser: nothing.
@@ -13,7 +12,6 @@ import { drivenByPlaywright } from './engines.ts'
 // no key it did not send. The page notes every key it hears with whether Shift was down.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'keyboard.down() is the Playwright driver one; run with RETEST_DRIVER=playwright'
 const timeouts = budgets()
 
 const page = `<!doctype html><meta charset="utf-8"><input aria-label="Name"><p data-testid="heard"></p><script>
@@ -65,7 +63,7 @@ function targetOf(engine: WebEngine, baseUrl: string): string {
 }
 
 for (const engine of engines) {
-  test(`${engine}: a key one test leaves down is down in no later test of the file, whose page hears only its own keys`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a key one test leaves down is down in no later test of the file, whose page hears only its own keys`, { timeout: 120_000 }, async (t) => {
     const baseUrl = await serve(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, baseUrl)} } }`),

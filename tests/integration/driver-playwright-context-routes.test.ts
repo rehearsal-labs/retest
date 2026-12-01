@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, filesHolding, runProject, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Lane D4, C-041 and C-042: routes of a page's browser context, `unrouteAll`, and Playwright's own patterns, through
 // whole runs of `retest run`, on Chromium, Firefox and WebKit on the Playwright driver. A route of the context answers a
@@ -15,8 +15,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // run. A relative glob is read against the app's base URL, a glob takes braces, and a URLPattern is taken. Each change is
 // a `route` event, a context's marked as such. With the switch off, Retest's own Chromium driver refuses what it never
 // built by name, and checks a relative glob in the words it always used.
-
-const onPlaywright = drivenByPlaywright()
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.
@@ -31,7 +29,7 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
-const engines: readonly TestEngine[] = (onPlaywright ? (['chromium', 'firefox', 'webkit'] as const) : (['chromium'] as const)).map(engineNamed)
+const engines: readonly TestEngine[] = ((['chromium', 'firefox', 'webkit'] as const)).map(engineNamed)
 
 const password = 'context-route-secret-4d91'
 
@@ -110,17 +108,6 @@ for (const engine of engines) {
     const finished = await run(t, engine)
     assert.equal(finished.exit.code, 1, finished.stderr)
     assert.deepEqual(filesHolding(finished.output, password), [], 'the secret reached no file of the run')
-    if (!onPlaywright) {
-      // Retest's own driver refuses by name what it never built, and checks a relative glob in the words it always used.
-      const refused = (name: string): string => testNamed(finished, name).failure?.message ?? ''
-      // The one error, naming routes, which Retest's own Chromium driver declares and cannot do for a context.
-      const contextRefused = "Not supported: routes\nRetest's own Chromium driver cannot run context.route(), which only the Playwright driver runs.\nUse page.route() on each page instead."
-      assert.equal(refused(names.secret), contextRefused)
-      assert.equal(refused(names.popups), "page.route() matches the whole address, received '/popups/help'. Start it with ** or a scheme, such as '**/popups/help'.")
-      assert.equal(refused(names.order), contextRefused)
-      assert.equal(refused(names.patterns), contextRefused)
-      return
-    }
 
     // R1: the popup showed the made-up document, and Retest refused the secret there by name; the page heard nothing.
     const secretTest = testNamed(finished, names.secret)

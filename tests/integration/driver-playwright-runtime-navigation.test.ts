@@ -7,14 +7,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { assertOk, browserPath, closeMs, failureOf, goto, scratchFolder, setupMs, timed } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Opening an address the browser gets an answer for and opens no document for, on each of the Playwright driver's
 // three engines: an answer with no content and a download fail the goto at once, naming the address and the page that
 // stayed, and tell no navigation; the page that stayed is the page every later command reads.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 
 async function serve(t: TestContext): Promise<string> {
   const server = createServer((request, response) => {
@@ -62,7 +60,7 @@ function gaveUp(url: string, path: string) {
 
 for (const engine of engines) {
   for (const [path, what] of [['/empty', 'an answer with no content'], ['/report', 'a download']] as const) {
-    test(`${engine}: a goto onto ${what} fails at once, naming it and the page that stayed, and tells no navigation`, { skip }, async (t) => {
+    test(`${engine}: a goto onto ${what} fails at once, naming it and the page that stayed, and tells no navigation`, async (t) => {
       const url = await serve(t)
       const { page } = await started(t, engine, url)
       assertOk(await goto(page, '/'))

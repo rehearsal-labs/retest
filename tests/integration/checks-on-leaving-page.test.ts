@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { HELD_PATH, TELL_PATH } from '../../fixtures/task-app/leaving-page.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // A check on the line after a click that posts a form must judge the page the server answers with, here a server error
 // page, not the form the click left: each case below passes on the form and fails on the error page. The save answers
@@ -107,7 +106,7 @@ test('a check on the line after a click that posts a form reads the page the ser
   // C-066: on the Playwright driver page.url() reads the whole address at once, as Playwright's does: the page the click
   // is leaving, which a value check of the test's own then finds wrong. A check of the page, toHaveURL, waits for the next.
   // On Retest's own drivers it is read with a look, held while the next document is on its way.
-  assert.equal(testNamed(run, 'the address read').status, drivenByPlaywright() ? 'failed' : 'passed')
+  assert.equal(testNamed(run, 'the address read').status, 'failed')
 
   const waiting = testNamed(run, 'the check while the save is still on its way')
   assert.deepEqual(outcome(run, 'the check while the save is still on its way'), ['failed', 'timeout', checkLine('the check while the save is still on its way')])

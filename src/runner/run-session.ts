@@ -41,7 +41,6 @@ import type { SessionLease } from './sessions.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
 import type { FilesPage } from './files.ts'
 import type { HeldPage, KeepPages } from './held-page.ts'
-import type { WebDriverChoice } from '../driver/choice.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -121,18 +120,17 @@ import { captureFailure, disposePages, openPage, saveState } from './test-pages.
 export type RunSessionOptions = {
   options: RunOptions
   reporters: readonly Reporter[]
-  launch: LaunchBrowser
+  /** Starts every browser in the Playwright driver's place: tests pass a stand-in; absent, the driver starts it. */
+  launch?: LaunchBrowser
   findExecutable: FindExecutable
   store: RunStore
-  /** Starts an Electron app: Retest's own launcher when absent; tests pass a fake. */
+  /** Starts an Electron app: the Playwright driver's Electron launcher when absent; tests pass a fake. */
   launchElectron?: LaunchElectron
   /** Starts a native runtime, and launches a native app with its standard output kept: Retest's own when absent; tests pass stand-ins. */
   native?: { readonly start?: StartNative; readonly launchWithLogs?: LaunchWithLogs }
   /** Starts the media process of a run that records: Retest's own `retest-media` when absent; tests pass a stand-in. */
   startMedia?: StartMedia
   discoverMedia?: import('./run-media.ts').DiscoverMedia
-  /** Which driver runs the web targets, as RETEST_DRIVER chose it for a run on Retest's own launchers; Retest's own when absent. */
-  webDriver?: WebDriverChoice
   /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
   keep?: KeepPages
 }
@@ -331,7 +329,6 @@ export class RunSession {
   readonly #native: NativePool
   readonly #browsers: BrowserPool
   /** Lane D9: whether the run's web targets run on the Playwright driver, the only one that shares a browser with a raw test. */
-  readonly #playwrightDriver: boolean
   readonly #servers: AppServers
   readonly #secrets: SecretFiller
   readonly #hiddenVariables: string[]
@@ -411,7 +408,7 @@ export class RunSession {
   #nativeEntryField: { sessionId: string; secret: string; field: NativeSecretField; exposedFromUs?: number } | undefined
   #mediaReleased = false
 
-  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia, webDriver, keep }: RunSessionOptions) {
+  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
     const { apps, timeouts } = options
     this.#options = options
     this.#workers = options.workers ?? defaultWorkers()
@@ -457,11 +454,9 @@ export class RunSession {
       ...(native?.start === undefined ? {} : { start: native.start }),
       ...(native?.launchWithLogs === undefined ? {} : { launchWithLogs: native.launchWithLogs }),
     })
-    this.#playwrightDriver = webDriver?.ok === true && webDriver.driver === 'playwright'
     this.#browsers = new BrowserPool({
-      launch,
+      ...(launch === undefined ? {} : { launch }),
       ...(launchElectron === undefined ? {} : { launchElectron }),
-      ...(webDriver === undefined ? {} : { webDriver }),
       hiddenVariables: this.#hiddenVariables,
       redact: (text) => this.#redactor.redact(text),
       redactStream: () => this.#redactor.stream(),
@@ -522,10 +517,9 @@ export class RunSession {
     this.#clockUs = microsecondsSince(this.#start)
     const inboxes = apps.kind === 'config' ? (apps.config.inboxes?.size ?? 0) : 0
     this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 || inboxes > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
-    // On the Playwright driver a run records in its own process over Playwright's ffmpeg, unless it records a native app;
-    // Retest's own drivers keep retest-media.
+    // A run records in its own process over Playwright's ffmpeg, unless it records a native app, which keeps retest-media.
     const recordedTargets = apps.kind === 'config' ? [...apps.config.apps].filter(([app]) => recordsApp(this.#recording, app, pixels)).flatMap(([, loaded]) => [...loaded.targets.values()]) : []
-    const playwrightMedia = runRecorder({ driver: webDriver?.ok === true ? webDriver.driver : undefined, targets: recordedTargets }) === 'playwright'
+    const playwrightMedia = runRecorder(recordedTargets) === 'playwright'
     this.#media = this.#recordsApps
       ? new RunMedia({
           location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? (playwrightMedia ? discoverPlaywrightMedia : discoverMediaLocation))(options.media, process.env, timeouts.setup, signal),
@@ -660,7 +654,7 @@ export class RunSession {
       attempts: attempts.filter((attempt) => {
         const refusal =
           attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true }) ??
-          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), playwrightDriver: this.#playwrightDriver, targets: attempt.targets, apps: planned.config.apps })
+          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), targets: attempt.targets, apps: planned.config.apps })
         if (refusal === undefined) return true
         refused = true
         this.#record(file).tests.push(this.#notRun(this.#describe(attempt, planned), refusal))

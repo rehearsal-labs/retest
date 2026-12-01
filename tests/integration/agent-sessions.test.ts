@@ -14,7 +14,6 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
 import { agentHost, assertActed, engineName, onlyElement, openOn, pinsOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Agent sessions on a real browser, the engine tests/integration/engines.ts names (Chrome unless a file of an engine of
 // its own imports this one): distinct discovery and reproduction sessions, saved sign-in reused only where the host
@@ -66,8 +65,7 @@ function clicks(site: { posts(path: string): number }): Record<string, number> {
 // The mode a page's frames come in: Chrome's screencast on Retest's own Chromium driver and a loop of screenshots on its
 // Firefox and WebKit drivers; on the Playwright driver the route lane B5 chose for the engine and the system.
 function captureMode(): CaptureMode {
-  if (drivenByPlaywright()) return frameRoute(engineName())
-  return engineName() === 'chromium' ? 'screencast' : 'screenshot-loop'
+  return frameRoute(engineName())
 }
 
 test('discovery and reproduction are distinct sessions: saved sign-in reaches only the session the host restores it into', async (t) => {
@@ -254,16 +252,11 @@ test('on a driver that pins, fields put in another order while an action waits f
   let typed: Awaited<ReturnType<AgentSession['act']>>
   const typing = session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' }, { timeoutMs: defaultTimeouts.action })
   try {
-    if (drivenByPlaywright()) {
-      // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second
-      // after it began, its field read-only all that while, is one that waits for that field.
-      const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
-      assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
-    } else {
-      await Promise.race([waited.promise, typing.then((result) => {
-        assert.ok(observedWaiting, `the fill ended before it waited for its read-only field: ${JSON.stringify(result)}`)
-      })])
-    }
+    // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second
+    // after it began, its field read-only all that while, is one that waits for that field.
+    const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
+    assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
+
     pages['/sort-permitted'] = 'sort'
     typed = await typing
   } finally {
@@ -419,13 +412,8 @@ test("the browser frame source carries the session's identity and keeps its fram
   assert.ok(frame !== undefined, 'the source handed over a frame')
   assert.deepEqual(frame.identity, { testId: 'discovery', attemptId: session.identity.owner.attemptId, app: 'web', sessionId: session.sessionId })
   // Every frame of the Playwright driver is a JPEG, from its stream or its screenshots.
-  if (drivenByPlaywright() || engineName() === 'chromium') {
-    assert.equal(frame.format, 'jpeg')
-    assert.deepEqual([...frame.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'a JPEG as the browser encoded it')
-  } else {
-    assert.equal(frame.format, 'png')
-    assert.deepEqual([...frame.bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-  }
+  assert.equal(frame.format, 'jpeg')
+  assert.deepEqual([...frame.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'a JPEG as the browser encoded it')
 })
 
 test('ending a session stops its granted frame source and refuses another source', async (t) => {

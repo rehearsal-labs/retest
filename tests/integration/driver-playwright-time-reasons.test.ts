@@ -3,15 +3,13 @@ import type { OwnedPage } from '../../src/browser/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertOk, byTestId, failureOf, goto, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // An action whose time runs out on the Playwright driver says why, whatever its time and however busy the machine
 // (lane G1): conformance A12 on macOS answered a covered checkbox as a bare timeout, since Playwright's wait gave up
 // before its log named the cover. The firefox- and webkit- twins of this file run it on those engines.
 
-const skip = drivenByPlaywright() ? false : 'these cases are the Playwright driver\'s; run with RETEST_DRIVER=playwright'
-// With the switch off every case here skips, so no browser starts for them.
-const browser = skip === false ? sharedBrowser() : () => assert.fail('these cases run on the Playwright driver')
+const browser = sharedBrowser()
 const engine = engineUnderTest().name
 
 async function pageOf(t: TestContext, body: string): Promise<OwnedPage> {
@@ -24,7 +22,7 @@ async function pageOf(t: TestContext, body: string): Promise<OwnedPage> {
 // The shortest times end before Playwright's wait has found the cover, as a busy machine's longer ones did.
 const times = [20, 40, 80, 160, 500] as const // short on purpose: each is to run out
 
-test(`${engine}: a check on a covered checkbox whose time runs out names the cover at every time, never a bare timeout`, { skip }, async (t) => {
+test(`${engine}: a check on a covered checkbox whose time runs out names the cover at every time, never a bare timeout`, async (t) => {
   const page = await pageOf(t, `<div style="position: relative">
 <input type="checkbox" data-testid="covered" aria-label="Covered" style="width: 40px; height: 40px; margin: 0">
 <span data-testid="cover" style="position: absolute; left: 0; top: 0; width: 60px; height: 60px; background: rgb(200, 200, 200)"></span></div>

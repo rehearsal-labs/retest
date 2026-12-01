@@ -5,7 +5,6 @@ import { test } from 'node:test'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { assertOk, browserPath, closeMs, goto, scratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // A measurement for lane B7, on macOS: which font each CSS generic family resolves to on each engine, headless as the
 // driver runs it and in a window, as a person's browser shows it. Lane B5 found that headless Chrome under Playwright
@@ -15,7 +14,7 @@ import { drivenByPlaywright } from './engines.ts'
 // driver, so its line shows the fix; every other way through Playwright itself. Nothing is asserted of which font a
 // family is: the case reports it, and asserts only that Chromium through the driver measures as its window does.
 
-const skip = !drivenByPlaywright() ? 'These cases measure the Playwright driver; set RETEST_DRIVER=playwright.' : process.platform !== 'darwin' ? 'The question is of macOS, where lane B5 found the difference.' : false
+const skip = process.platform !== 'darwin' ? 'The question is of macOS, where lane B5 found the difference.' : false
 
 const generics = ['monospace', 'serif', 'sans-serif', 'system-ui', 'cursive', 'fantasy', 'ui-monospace'] as const
 const named = ['Menlo', 'Monaco', 'Courier', 'Courier New', 'SF Mono', 'Times', 'Times New Roman', 'Helvetica', 'Helvetica Neue', 'Arial', 'Apple Chancery', 'Papyrus', 'Comic Sans MS', '-apple-system', 'Lucida Grande'] as const

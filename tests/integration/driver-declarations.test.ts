@@ -18,7 +18,7 @@ import { playwrightCapabilities } from '../../src/driver/playwright/capabilities
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { readPng } from '../../src/shared/png.ts'
 import { byTestId, byText, closeMs, observe, openApp, scratchFolder, servePages, setupMs, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // What a web driver declares is what it does (SURFACE.md part 5), on the engine under test, with the driver the switch
 // chooses: every declared capability is called on a real page and works, and every capability it does not declare,
@@ -31,8 +31,7 @@ const actionMs = defaultTimeouts.action
 
 // The driver's own declaration on this engine and system, as the driver exports it.
 function expectedDeclaration(): DriverDeclaration {
-  if (drivenByPlaywright()) return playwrightCapabilities(engine)
-  return engine === 'firefox' ? retestFirefoxCapabilities : engine === 'webkit' ? retestWebKitCapabilities : retestChromiumCapabilities
+  return playwrightCapabilities(engine)
 }
 
 const page = String.raw`<!doctype html><title>Capabilities</title>

@@ -2,20 +2,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Acceptance check 10: every new matcher passes and fails as it should, expect.poll reads again without repeating
 // an action, and expect.soft lets the test go on and fails it at the end with each failure kept.
 
-// D77 (C-001): Playwright's role finder also finds the Delete button inside `inert`, so the page has two on the
-// Playwright driver, where Retest's own drivers count one.
-const deleteButtons = drivenByPlaywright() ? 2 : 1
-// C-003, filled: Playwright's label finder also finds the button whose aria-label is Email, so on the Playwright driver
-// the field is the first of the two.
-const emailField = drivenByPlaywright() ? "page.getByLabel('Email').first()" : "page.getByLabel('Email')"
-// Playwright's role finder lists the button inside the open shadow root after the page's own, where Retest's own
-// drivers list it at its host's place. No row of SURFACE names this yet (lane B9's report asks for a ruling).
-const trees = drivenByPlaywright() ? ['one', 'three', 'two'] : ['one', 'two', 'three']
+// D77 (C-001): Playwright's role finder also finds the Delete button inside `inert`, so the page has two.
+const deleteButtons = 2
+// C-003: Playwright's label finder also finds the button whose aria-label is Email, so the field is the first of the two.
+const emailField = "page.getByLabel('Email').first()"
+// D146: Playwright's role finder lists the button inside the open shadow root after the page's own.
+const trees = ['one', 'three', 'two']
 
 function matcherTests(baseUrl: string): string {
   return `import { expect, test } from '@rehearsal-labs/retest'

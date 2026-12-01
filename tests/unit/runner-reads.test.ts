@@ -64,7 +64,7 @@ describe('which driver serves a read', () => {
     assert.equal(read?.class, 'unsupported')
     assert.equal(
       read?.message,
-      "Not supported: elementReads\nRetest's own Chromium driver cannot read an element for the test: its text, value, attributes, box or state.\nCheck the element with expect(), or run this test with RETEST_DRIVER=playwright.",
+      "Not supported: elementReads\nRetest's own Chromium driver cannot read an element for the test: its text, value, attributes, box or state.\nCheck the element with expect().",
     )
     assert.deepEqual(read?.details, { capability: 'elementReads', driver: 'retest', drives: 'chromium', inputSent: false })
     assert.match(readRefusal({ kind: 'waitForURL', url: '**/done', waitUntil: 'load' }, retestChromiumCapabilities)?.message ?? '', /cannot wait for the page's address with page\.waitForURL\(\)\./)

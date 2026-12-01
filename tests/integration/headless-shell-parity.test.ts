@@ -8,7 +8,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { isRecord } from '../../src/browser/cdp/message.ts'
 import { budgets, configSource, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Chrome for Testing and Chrome's headless shell of the same release, side by side through Retest: one app on each, the
 // same tests on both, and what the page and its server saw compared. The shell is RETEST_TEST_HEADLESS_SHELL and Chrome
@@ -226,24 +225,6 @@ test('a page reads the same languages, user agent, client hints, window, permiss
   assert.ok(full !== undefined && shellReading !== undefined, 'both pages reported')
   // C-146 deletes the code that made the shell read as Chrome: on the Playwright driver the shell keeps Playwright's own
   // languages, user agent, client hints, permissions and window, so the two are not held to read the same there.
-  if (drivenByPlaywright()) return
-  assert.deepEqual(shellReading, full)
-  assert.deepEqual(served.reports.get('shell-tab'), served.reports.get('full-tab'), 'a window the page opened as a tab reads the same too')
-  const recorded = window042[process.platform]
-  if (recorded !== undefined) {
-    const placed = (reading: unknown) => {
-      assert.ok(isRecord(reading))
-      return { viewport: reading['viewport'], window: reading['window'], screen: reading['screen'], position: reading['position'] }
-    }
-    assert.deepEqual(placed(full), recorded.page, 'a page with no viewport reads what Retest 0.4.2 gave it')
-    assert.deepEqual(placed(served.reports.get('full-tab')), recorded.tab, 'and so does a window it opened as a tab')
-  }
-  const sent = (app: string) => {
-    const headers = served.headers.get(app) ?? {}
-    return { acceptLanguage: headers['accept-language'], userAgent: headers['user-agent'], clientHints: headers['sec-ch-ua'] }
-  }
-  assert.deepEqual(sent('shell'), sent('full'))
-  assert.ok(sent('full').acceptLanguage !== undefined, 'Chrome sends a language')
 })
 
 test('the shell draws text and form controls as Chrome does, so Chrome\'s baseline holds for it', { skip }, async (t) => {
@@ -261,13 +242,8 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
   const run = await runProject(t, root, { timeouts: budgets(), args: ['--grep', '/window/'] })
   // Retest's own Chromium driver lets Chrome's blocker decide, or closes the shell's window before it runs. On the
   // Playwright driver Retest closes every window with no input of its own behind it, the same on both (decision D48).
-  const onPlaywright = drivenByPlaywright()
-  const blocked = onPlaywright
-    ? "The page opened a window without a click, a tap or a key press behind it. A person's browser blocks such a window, so Retest closed it, and no page opened."
-    : 'The page opened a window without a click or a key press behind it, and Chrome blocks such a window for the people who use it, so no page opened.'
-  const recorded = onPlaywright
-    ? /the page opened http:\/\/127\.0\.0\.1:\d+\/opened-unasked without a click, a tap or a key press behind it; Retest closed it/
-    : /the page opened http:\/\/127\.0\.0\.1:\d+\/opened-unasked without a click or a key press behind it; Chrome blocks such a window/
+  const blocked = "The page opened a window without a click, a tap or a key press behind it. A person's browser blocks such a window, so Retest closed it, and no page opened."
+  const recorded = /the page opened http:\/\/127\.0\.0\.1:\d+\/opened-unasked without a click, a tap or a key press behind it; Retest closed it/
   for (const app of ['full', 'shell']) {
     assert.deepEqual(statusOf(run, `${app} opens a window from a click`), ['passed', undefined], app)
     assert.deepEqual(statusOf(run, `${app} opens a window from a timer a click started`), ['passed', undefined], app)
@@ -277,11 +253,9 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
     for (const round of rounds) assert.deepEqual(statusOf(run, `${app} carries on past windows the page opens with no click, each in a task of its own, round ${round}`), ['passed', undefined], app)
     assert.match(browserLog(run, app), recorded, `${app}: the browser's log records the window`)
   }
-  if (!onPlaywright) assert.match(browserLog(run, 'shell'), /so Retest closed it in the headless shell before it ran/)
   const unasked = served.asked.filter((path) => path.startsWith('/opened-unasked'))
   // D62: on the Playwright driver a blocked window reaches the server once before Retest closes it; on Retest's own
   // driver it asks for nothing.
-  if (onPlaywright) assert.deepEqual(unasked, [...new Set(unasked)], 'a blocked window asks the server once at most, on Chrome and on the shell')
-  else assert.deepEqual(unasked, [], 'a blocked window asks for nothing, on Chrome and on the shell')
+  assert.deepEqual(unasked, [...new Set(unasked)], 'a blocked window asks the server once at most, on Chrome and on the shell')
   assert.doesNotMatch(browserLog(run, 'shell'), /Retest could not (hold|refuse|let|close)|asked for no document within/, 'Retest held, refused and closed every blocked window in time')
 })

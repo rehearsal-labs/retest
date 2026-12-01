@@ -362,7 +362,7 @@ describe("the forms Retest's own drivers do not find", () => {
     assert.equal(locatorFormUndeclared(playwrightElectronCapabilities, [filtered]), undefined)
     assert.deepEqual(locatorFormUndeclared(retestChromiumCapabilities, [{ by: 'testId', value: 'save' }, filtered]), {
       class: 'unsupported',
-      message: "Not supported: locatorForms\nRetest's own Chromium driver cannot find with filter().\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.",
+      message: "Not supported: locatorForms\nRetest's own Chromium driver cannot find with filter().\nFind the element by test id, role, label or text.",
       details: { finder: 'filter()', capability: 'locatorForms', driver: 'retest', drives: 'chromium', inputSent: false },
     })
     assert.deepEqual(commandCapabilities({ kind: 'observe', locator: filtered }), ['locatorForms'])

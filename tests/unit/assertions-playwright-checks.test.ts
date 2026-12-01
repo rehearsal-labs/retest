@@ -4,7 +4,6 @@ import type { ImageState, ObservedFacts } from '../../src/protocol/look-facts.ts
 import type { LocatorCheckRecord, PageCheckRecord } from '../../src/protocol/locator-checks.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { isNotSupported } from '../../src/driver/capabilities.ts'
 import { expect } from '../../src/index.ts'
 import { webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
@@ -237,17 +236,17 @@ describe('C-049: matchers that read one more fact of the element', () => {
     )
   })
 
-  test('a page that does not read these facts refuses such a check by name, and a native app names why', () => {
+  test("a native app's page refuses such a check by name, saying why", () => {
     const title = { by: 'testId', value: 'title' } as const
-    const refused = lookFactsRefusal({ matcher: 'toBeFocused' }, title, retestChromiumCapabilities)
+    const refused = lookFactsRefusal({ matcher: 'toBeFocused' }, title, webDriverAgentCapabilities)
     assert.deepEqual(refused, {
       class: 'unsupported',
-      message: "expect(getByTestId('title')).toBeFocused() runs on the Playwright driver, and this page runs on Retest's own driver. Run the test with RETEST_DRIVER=playwright.",
-      details: { matcher: 'toBeFocused', driver: 'retest' },
+      message: "expect(getByTestId('title')).toBeFocused() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.",
+      details: { matcher: 'toBeFocused', target: 'native' },
     })
     assert.equal(isNotSupported(refused ?? { class: 'unsupported', message: '' }), false, 'not the one error of an undeclared capability')
     assert.equal(lookFactsRefusal({ matcher: 'toBeFocused' }, title, { driver: 'playwright', who: 'The Playwright driver on Firefox' }), undefined)
-    assert.equal(lookFactsRefusal({ matcher: 'toBeVisible' }, title, retestChromiumCapabilities), undefined, 'a check every look serves')
+    assert.equal(lookFactsRefusal({ matcher: 'toBeVisible' }, title, webDriverAgentCapabilities), undefined, 'a check every look serves')
     assert.equal(
       lookFactsRefusal({ matcher: 'toHaveCSS', name: 'color', value: 'red' }, title, webDriverAgentCapabilities)?.message,
       "expect(getByTestId('title')).toHaveCSS() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.",
@@ -598,9 +597,9 @@ describe('the alignment check (toBeMisaligned)', () => {
     }
   })
 
-  test("Retest's own drivers refuse it by name before any look", () => {
-    const refused = lookFactsRefusal({ matcher: misaligned, edge: 'top' }, titles, retestChromiumCapabilities)
-    assert.equal(refused?.message, "expect(getByTestId('card-title')).toBeMisaligned() runs on the Playwright driver, and this page runs on Retest's own driver. Run the test with RETEST_DRIVER=playwright.")
-    assert.equal(lookFactsRefusal({ matcher: imageLoaded }, titles, retestChromiumCapabilities)?.class, 'unsupported')
+  test("a native app's page refuses it by name before any look", () => {
+    const refused = lookFactsRefusal({ matcher: misaligned, edge: 'top' }, titles, webDriverAgentCapabilities)
+    assert.equal(refused?.message, "expect(getByTestId('card-title')).toBeMisaligned() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.")
+    assert.equal(lookFactsRefusal({ matcher: imageLoaded }, titles, webDriverAgentCapabilities)?.class, 'unsupported')
   })
 })

@@ -11,13 +11,11 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { startProxy } from '../../fixtures/proxy/server.ts'
 import { openApp } from './browser-harness.ts'
 import { appServerCommand, childLog, eventsOf, filesHolding, freePort, runCli, runHost, scratchFolder, testNamed, textHolds, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // On the Playwright driver a loopback address goes through the proxy too (C-080), so the proxy the pages load through
 // is the fixture's, and Playwright takes a proxy's user name and password out of its address before the browser sees it,
 // so Chrome reaches the closed port and says it could not connect, where Retest's own driver gave Chrome the address
 // whole and Chrome refused it.
-const onPlaywright = drivenByPlaywright()
 
 // One run on real Chrome that carries every credential Phase 1 handles at once: a proxy password a host put into
 // the config it built itself (the config reader refuses one), two judge keys read from the variables the live
@@ -147,7 +145,7 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   const app = await openApp(t)
   const asidePort = await freePort()
   const asideUrl = `http://127.0.0.1:${asidePort}`
-  const loopbackProxy = onPlaywright ? await startProxy() : undefined
+  const loopbackProxy = await startProxy()
   if (loopbackProxy !== undefined) t.after(() => loopbackProxy.close())
   const proxyPort = loopbackProxy === undefined ? await freePort() : Number(new URL(loopbackProxy.url).port)
   const closedPort = await freePort()
@@ -189,7 +187,7 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   assert.deepEqual([through.status, through.failure?.class], ['error', 'setup_failed'])
   // Chrome refuses a proxy address with a user name in it before it connects, so the error is that it has no usable
   // proxy, and the failure still names the address alone.
-  const chromeSaid = onPlaywright ? 'net::ERR_PROXY_CONNECTION_FAILED' : 'net::ERR_NO_SUPPORTED_PROXIES'
+  const chromeSaid = 'net::ERR_PROXY_CONNECTION_FAILED'
   assert.equal(through.failure?.message, `Could not open ${app.url}/ through the proxy http://127.0.0.1:${closedPort}/: ${chromeSaid}. The proxy failed, not the app.`)
   assert.equal(through.failure?.details?.['proxy'], `http://127.0.0.1:${closedPort}/`)
   const evaluations: EvaluationRecord[] = result.evaluations ?? []
@@ -199,17 +197,13 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   assert.deepEqual(
     evaluations.map((each) => [each.checkId, each.source, each.judge, each.verdict]),
     [
-      ['evaluation-1', 'test', 'anthropic', onPlaywright ? 'pass' : 'error'],
+      ['evaluation-1', 'test', 'anthropic', 'pass'],
       ['evaluation-2', 'test', 'anthropic', 'pass'],
       ['evaluation-3', 'test', 'openai', 'pass'],
       ['host-greeting', 'host', 'openai', 'pass'],
     ],
   )
-  if (onPlaywright) assert.deepEqual(evaluations[0]?.evidence.map((evidence) => evidence.kind), ['screenshot'], 'the masked fields are kept for the judge')
-  else {
-    assert.equal(evaluations[0]?.reason, 'Retest withheld this capture of web by policy: the secret "password" was typed into a field Retest could not read, and the field had not been seen to stop showing it.')
-    assert.deepEqual(evaluations[0]?.evidence, [], 'the refused secret scene supplies no pixels to the judge')
-  }
+  assert.deepEqual(evaluations[0]?.evidence.map((evidence) => evidence.kind), ['screenshot'], 'the masked fields are kept for the judge')
   const web = result.diagnostics?.find((summary) => summary.app === 'web')
   assert.ok(web?.path !== undefined && web.console.state === 'complete' && web.network.state === 'complete', JSON.stringify(result.diagnostics))
 
@@ -242,7 +236,7 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   assert.ok(artifact.includes('"the secret is {{password}}"'), 'the console message names the secret')
   assert.ok(artifact.includes('/diagnostics/echo/{{password}}'), 'the request path names the secret')
   // Retest's own driver cuts each long value of a preview; on Playwright the object Chrome shortened is cut whole (C-152).
-  const cut = onPlaywright ? '"(cut)"' : JSON.stringify('{token: (cut), note: (cut), quoted: "{{password}}"}')
+  const cut = '"(cut)"'
   assert.ok(artifact.includes(cut), 'a preview Chrome cut is written (cut), none of it kept')
 
   // No credential, whole or in part, in the run folder, nor in what the host printed: its events and its result.

@@ -9,28 +9,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { readBidi } from '../../src/browser/firefox/bidi-client.ts'
-import { parseBidiMessage } from '../../src/browser/firefox/bidi-message.ts'
-import { firefoxPlatformProblem, testedFirefox } from '../../src/browser/firefox/executable.ts'
-import { launchFirefox } from '../../src/browser/firefox/launch.ts'
-import { FirefoxPage } from '../../src/browser/firefox/page.ts'
-import { subscribedSchema, unsubscribeParameters } from '../../src/browser/firefox/subscriptions.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
-import { firefoxConsoleUnavailable } from '../../src/diagnostics/firefox-collector.ts'
 import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { s } from '../../src/protocol/schema.ts'
 import { closeMs, observeUntil, setupMs } from './browser-harness.ts'
-import { drivenByPlaywright, firefoxPath, testFirefoxRoute } from './engines.ts'
 
-// Network capture on the real Firefox, alone: a page's requests through the attempt that owns its capture, with the
-// console kind unavailable, and the page's own getter on a logged object never run by Retest's capture. On the Playwright
-// driver, which runs Firefox on every system, Firefox's console is captured as well (C-101, D33): the page's messages
-// are recorded, a logged object reads only as JSHandle@object, and its getter still never runs.
-
-const onPlaywright = drivenByPlaywright()
-const skip = onPlaywright ? false : (firefoxPlatformProblem() ?? false)
+// Capture on Playwright's Firefox, alone: a page's requests through the attempt that owns its capture, and its console
+// (C-101, D33): the page's messages are recorded, a logged object reads only as JSHandle@object, and the page's own
+// getter on it is never run by Retest's capture.
 const secret = 'kestrel-4417-orchid'
 
 type Site = { url: string; refused: string; hits: (path: string) => number }
@@ -83,15 +71,13 @@ async function site(t: TestContext): Promise<Site> {
   return { url, refused, hits: (path) => seen.get(path) ?? 0 }
 }
 
-const consoleSaid = onPlaywright ? 'records the console, an object as an object only' : 'says the console was unavailable'
+const consoleSaid = 'records the console, an object as an object only'
 
-test(`Firefox's capture records a page's requests, a 404 and a 500 apart from a refused connection, both redirect hops and the request that never ended, holds no secret, ${consoleSaid}, and never runs the page's getter`, { skip }, async (t) => {
+test(`Firefox's capture records a page's requests, a 404 and a 500 apart from a refused connection, both redirect hops and the request that never ended, holds no secret, ${consoleSaid}, and never runs the page's getter`, async (t) => {
   const folder = await probeFolder()
   const served = await site(t)
   const logFile = join(folder, 'browser.log')
-  const browser: OwnedBrowser = onPlaywright
-    ? await launchPlaywright({ engine: 'firefox', headless: true, logFile }, setupMs)
-    : await launchFirefox({ executablePath: firefoxPath(), route: testFirefoxRoute(), headless: true, folderRoot: folder, logFile }, setupMs)
+  const browser: OwnedBrowser = await launchPlaywright({ engine: 'firefox', headless: true, logFile }, setupMs)
   t.after(async () => { await browser.close(closeMs); await rm(folder, { recursive: true, force: true }) })
   const page = await browser.newPage({ baseUrl: served.url }, setupMs)
   t.after(() => page.dispose(closeMs))
@@ -121,20 +107,16 @@ test(`Firefox's capture records a page's requests, a 404 and a 500 apart from a 
   assert.equal(looked.observation.title, 'untouched', "capture never ran the getter of the object the page logged")
   const finished = diagnostics.finish('attempt_ended')
   const [summary] = finished.summaries
-  if (onPlaywright) assert.equal(summary?.console.state, 'complete', JSON.stringify(summary?.console))
-  else assert.deepEqual(summary?.console, { state: 'unavailable', reason: firefoxConsoleUnavailable })
+  assert.equal(summary?.console.state, 'complete', JSON.stringify(summary?.console))
   assert.equal(summary?.network.state, 'complete', JSON.stringify(summary?.network))
   const artifact = [...written.values()].join('')
   assert.doesNotMatch(artifact, new RegExp(secret), 'no secret reaches the artifact')
   assert.doesNotMatch(artifact, /token=/, 'no query reaches the artifact')
   const records = artifact.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
   const messages = records.filter((record) => record['type'] === 'console').map((record) => (record['text'] as { text: string }).text)
-  if (onPlaywright) {
-    assert.ok(messages.includes('object JSHandle@object'), `the logged object reads as an object only: ${JSON.stringify(messages)}`)
-    assert.ok(messages.includes('a page error with {{password}}'), 'the message holds the secret by its name')
-  } else {
-    assert.deepEqual(records.filter((record) => record['type'] === 'console' || record['type'] === 'runtime_error'), [], 'no console record or runtime error is kept')
-  }
+  assert.ok(messages.includes('object JSHandle@object'), `the logged object reads as an object only: ${JSON.stringify(messages)}`)
+  assert.ok(messages.includes('a page error with {{password}}'), 'the message holds the secret by its name')
+
   const requests = records.filter((record) => record['type'] === 'network.request')
   const idOf = (path: string, nth = 0) => requests.filter((record) => new URL(String(record['url'])).pathname === path)[nth]?.['requestId']
   const of = (type: string, id: unknown) => records.find((record) => record['type'] === type && record['requestId'] === id)
@@ -170,146 +152,4 @@ test(`Firefox's capture records a page's requests, a 404 and a 500 apart from a 
     assert.ok(kept !== undefined)
     assert.match(String(kept['url']), /\/items\/\{\{password\}\}\?…$/, 'the secret is named by its placeholder, and the query is cut and marked')
   })
-})
-
-// This test deliberately subscribes to the unsafe source to establish why production must not. It never asks for a
-// logged object's properties after delivery. The browser changes a title and a marker while preparing the event.
-const loggedSchema = s.object({ source: s.object({ context: s.string() }), args: s.array(s.object({ type: s.string() })) })
-type Logged = { source: { context: string }; args: { type: string }[] }
-
-class ConsoleProbeSocket extends WebSocket {
-  readonly entries: Logged[] = []
-  readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>()
-  #nextId = 1_000_000_000
-
-  constructor(url: string) {
-    super(url)
-    this.addEventListener('message', (event) => {
-      if (typeof event.data !== 'string') return
-      const message = parseBidiMessage(event.data)
-      if (message.kind === 'event') {
-        if (message.method === 'log.entryAdded') this.entries.push(readBidi(loggedSchema, message.params, message.method))
-        return
-      }
-      if (message.id === undefined) return
-      const pending = this.#pending.get(message.id)
-      if (pending === undefined) return
-      clearTimeout(pending.timer)
-      this.#pending.delete(message.id)
-      if (message.kind === 'success') pending.resolve(message.result)
-      else pending.reject(new Error(message.kind === 'error' ? `${message.error}: ${message.message}` : message.problem))
-    })
-    this.addEventListener('close', () => {
-      for (const pending of this.#pending.values()) {
-        clearTimeout(pending.timer)
-        pending.reject(new Error('The console probe socket closed.'))
-      }
-      this.#pending.clear()
-    })
-  }
-
-  async command<T>(method: string, params: object, schema: Schema<T>): Promise<T> {
-    const id = this.#nextId++
-    const result = await new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`${method} did not answer the console probe.`)) }, setupMs)
-      this.#pending.set(id, { resolve, reject, timer })
-      try { this.send(JSON.stringify({ id, method, params })) }
-      catch (error) { clearTimeout(timer); this.#pending.delete(id); reject(error) }
-    })
-    return readBidi(schema, result, method)
-  }
-}
-
-// It speaks WebDriver BiDi to Retest's own Firefox driver; the Playwright driver's Firefox is checked by the case above.
-test('Firefox console serialization runs logged enumerable getters before a primitive filter could see the entry, and log subscription depth options do not prevent it', { skip: onPlaywright ? "It reads WebDriver BiDi's console source, which the Playwright driver does not use." : skip }, async (t) => {
-  const folder = await probeFolder()
-  const server = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'text/html' })
-    response.end(`<!doctype html><title>untouched</title><div id="node">node</div><script>
-      globalThis.getterReads = 0;
-      const mark = () => { getterReads++; document.title = 'getter ran'; return 2 };
-      const unlogged = { get tripwire() { return mark() } };
-      globalThis.probeValue = name => {
-        if (name === 'string') return 'safe text';
-        if (name === 'number') return 37;
-        if (name === 'plain') return { plain: 1 };
-        if (name === 'getter') return { plain: 1, get tripwire() { return mark() } };
-        if (name === 'nested') return { inner: { get tripwire() { return mark() } } };
-        const node = document.getElementById('node');
-        Object.defineProperty(node, 'tripwire', { enumerable: true, get: mark });
-        return node;
-      };
-    </script>`)
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); server.close() })
-  const address = server.address()
-  assert.ok(typeof address === 'object' && address !== null)
-  const baseUrl = `http://127.0.0.1:${address.port}`
-  let socket: ConsoleProbeSocket | undefined
-  const browser = await launchFirefox({ executablePath: firefoxPath(), route: testFirefoxRoute(), headless: true, folderRoot: folder, logFile: join(folder, 'browser.log') }, setupMs, (url) => { socket = new ConsoleProbeSocket(url); return socket })
-  t.after(async () => { await browser.close(closeMs); await rm(folder, { recursive: true, force: true }) })
-  const tested = testedFirefox()
-  assert.equal(browser.version, tested.version, 'the refusal is verified against the pinned Firefox')
-  assert.equal(browser.buildId, tested.buildId, 'the serialization evidence belongs to the pinned build')
-  assert.ok(socket !== undefined)
-  const wire = socket
-  const empty = s.object({})
-  const evaluated = s.object({ type: s.literal('success') })
-  const scriptResult = s.object({ type: s.literal('success'), result: s.object({ type: s.literal('string'), value: s.string() }) })
-  const modes = [
-    { name: 'none', events: [], options: {} },
-    { name: 'network', events: ['network.beforeRequestSent'], options: {} },
-    { name: 'log', events: ['log.entryAdded'], options: {} },
-    { name: 'log serializationOptions maxObjectDepth 0', events: ['log.entryAdded'], options: { serializationOptions: { maxObjectDepth: 0 } } },
-    { name: 'log maxObjectDepth 0', events: ['log.entryAdded'], options: { maxObjectDepth: 0 } },
-    { name: 'log primitive filter', events: ['log.entryAdded'], options: { filter: { argumentTypes: ['string', 'number'] } } },
-  ] as const
-  for (const mode of modes) {
-    for (const value of ['string', 'number', 'plain', 'getter', 'dom', 'nested'] as const) {
-      for (let trial = 1; trial <= 2; trial++) {
-        await t.test(`${mode.name}, ${value}, trial ${trial}`, async () => {
-          const page = await browser.newPage({ baseUrl }, setupMs)
-          try {
-            assert.ok(page instanceof FirefoxPage, 'the probe uses the actual Firefox browsing context')
-            const subscribed = mode.events.length > 0 ? await wire.command('session.subscribe', { events: mode.events, contexts: [page.context], ...mode.options }, subscribedSchema) : undefined
-            assert.ok((await page.execute({ kind: 'goto', url: '/' }, setupMs)).ok)
-            wire.entries.length = 0
-            const target = { context: page.context }
-            await wire.command('script.evaluate', { expression: `console.log(probeValue(${JSON.stringify(value)}))`, target, awaitPromise: false, serializationOptions: { maxObjectDepth: 0 } }, evaluated)
-            const logging = mode.events.some((event) => event === 'log.entryAdded')
-            if (logging) {
-              const bound = performance.now() + setupMs
-              while (wire.entries.length === 0 && performance.now() < bound) await delay(10)
-              assert.equal(wire.entries.length, 1, 'the entry arrived before reading the marker')
-              assert.equal(wire.entries[0]?.source.context, page.context)
-              assert.deepEqual(wire.entries[0]?.args.map((arg) => arg.type), [value === 'plain' || value === 'getter' || value === 'nested' ? 'object' : value === 'dom' ? 'node' : value])
-            } else await delay(150)
-            const read = await wire.command('script.evaluate', { expression: `JSON.stringify({ title: document.title, getterReads })`, target, awaitPromise: false }, scriptResult)
-            const mutation = logging && (value === 'getter' || value === 'nested')
-            assert.equal(read.result.value, JSON.stringify({ title: mutation ? 'getter ran' : 'untouched', getterReads: mutation ? 1 : 0 }))
-            if (mode.name === 'log primitive filter' && mutation) {
-              const primitiveEntries = wire.entries.filter((entry) => entry.args.every((arg) => arg.type === 'string' || arg.type === 'number'))
-              assert.deepEqual(primitiveEntries, [], 'discarding the object entry did not prevent its already-observed getter mutation')
-            }
-            assert.equal(wire.entries.length, logging ? 1 : 0)
-            if (subscribed !== undefined) await wire.command('session.unsubscribe', unsubscribeParameters({ id: subscribed.subscription, events: mode.events, contexts: [page.context] }), empty)
-          } finally { await page.dispose(closeMs) }
-        })
-      }
-    }
-  }
-  for (const maxObjectDepth of [0, 1]) {
-    await t.test(`script result depth ${maxObjectDepth} is honoured independently of log events`, async () => {
-      const page = await browser.newPage({ baseUrl }, setupMs)
-      try {
-        assert.ok(page instanceof FirefoxPage)
-        assert.ok((await page.execute({ kind: 'goto', url: '/' }, setupMs)).ok)
-        const target = { context: page.context }
-        await wire.command('script.evaluate', { expression: `probeValue('getter')`, target, awaitPromise: false, serializationOptions: { maxObjectDepth } }, evaluated)
-        const read = await wire.command('script.evaluate', { expression: `JSON.stringify({ title: document.title, getterReads })`, target, awaitPromise: false }, scriptResult)
-        assert.equal(read.result.value, JSON.stringify({ title: maxObjectDepth === 0 ? 'untouched' : 'getter ran', getterReads: maxObjectDepth === 0 ? 0 : 1 }))
-      } finally { await page.dispose(closeMs) }
-    })
-  }
 })

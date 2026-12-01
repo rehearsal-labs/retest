@@ -38,7 +38,7 @@ describe("a locator form Retest's own drivers do not find", () => {
       for (const answer of [look, click]) {
         assert.ok(!answer.ok, member)
         assert.equal(answer.failure.class, 'unsupported', member)
-        assert.equal(answer.failure.message, `Not supported: locatorForms\nThe fake browser cannot find with ${member}.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.`)
+        assert.equal(answer.failure.message, `Not supported: locatorForms\nThe fake browser cannot find with ${member}.\nFind the element by test id, role, label or text.`)
         assert.deepEqual(answer.failure.details, { finder: member, capability: 'locatorForms', driver: 'retest', drives: 'chromium', inputSent: false })
       }
     }
@@ -83,7 +83,7 @@ describe("the config's test id attribute", () => {
     const look = await run.command(2, { kind: 'observe', locator: { by: 'testId', value: 'save' } })
     await run.finish()
     assert.ok(!look.ok)
-    assert.equal(look.failure.message, 'Not supported: locatorForms\nThe fake browser cannot find with testIdAttribute.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.')
+    assert.equal(look.failure.message, 'Not supported: locatorForms\nThe fake browser cannot find with testIdAttribute.\nFind the element by test id, role, label or text.')
     assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'])
   })
 })

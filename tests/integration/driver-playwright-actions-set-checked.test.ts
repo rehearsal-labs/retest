@@ -5,13 +5,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // setChecked on the Playwright driver (lane D3: C-018), on the engine RETEST_TEST_ENGINE names: a check or an uncheck
 // marked setChecked goes as check() and uncheck() go, through the guard and the read-back. A box already as asked gets no
 // input, and a box that stays as it was after its click fails once its time is up, clicked once and never again.
 
-const skip = drivenByPlaywright() ? false : 'setChecked is the Playwright driver one; run with RETEST_DRIVER=playwright'
 const browser = sharedBrowser()
 const box = byTestId('box')
 
@@ -29,7 +27,7 @@ function setChecked(page: OwnedPage, checked: boolean, timeoutMs: number = defau
   return page.execute({ kind: checked ? 'check' : 'uncheck', locator: box, method: 'setChecked' }, timeoutMs)
 }
 
-test('setChecked ticks and unticks, and sends nothing to a box already as asked', { skip }, async (t) => {
+test('setChecked ticks and unticks, and sends nothing to a box already as asked', async (t) => {
   const page = await pageWith(t, `<input type="checkbox" data-testid="box" aria-label="Box">`)
   const ticked = await setChecked(page, true)
   assert.deepEqual(ticked.ok && ticked.kind === 'check' ? ticked.changed : ticked, true)
@@ -42,7 +40,7 @@ test('setChecked ticks and unticks, and sends nothing to a box already as asked'
   assert.equal((await observe(page, 'clicks')).text, '2')
 })
 
-test('a box that stays as it was after its click fails, clicked once and never again', { skip }, async (t) => {
+test('a box that stays as it was after its click fails, clicked once and never again', async (t) => {
   // The page cancels the click, so the box is unticked again before the click's events end, on every engine.
   const page = await pageWith(t, `<input type="checkbox" data-testid="box" aria-label="Box" onclick="event.preventDefault()">`)
   const failure = failureOf(await setChecked(page, true, 1500))

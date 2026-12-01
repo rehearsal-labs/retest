@@ -33,17 +33,15 @@ import { closeMs, scratchFolder, servePages, setupMs } from './browser-harness.t
 import { browserPath } from '../support/test-browser.ts'
 import { resumeProcess, suspendProcess } from '../support/windows-suspend.ts'
 import { killedExit, readFinishedRun, waitFor } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { recordingRun, recordingSkip } from './recording-harness.ts'
 
 // Lane B5 on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
 // layout measure read where the page's own scripts cannot fake it, frames by each engine's route, a recording made in
-// Retest's own process with Playwright's ffmpeg, and the pause around a secret, proven with canary colours as
-// recording-pixels.test.ts proves it: the page is blue, red while its field holds text, green once the field is empty.
-// No kept frame and no frame of the video may be red. The cases run only with RETEST_DRIVER=playwright.
+// Retest's own process with Playwright's ffmpeg, and the pause around a secret, proven with canary colours: the page is
+// blue, red while its field holds text, green once the field is empty. No kept frame and no frame of the video may be
+// red.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane B5 tests the Playwright driver, and RETEST_DRIVER is not playwright'
 
 const bar = [43, 93, 138]
 const swatch = [217, 79, 48]
@@ -110,7 +108,7 @@ async function layoutOf(page: OwnedPage, command: { locator?: { by: 'testId'; va
 }
 
 for (const engine of engines) {
-  test(`${engine}: the viewport is pictured whole at the page's scale, and one element clipped to its box`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: the viewport is pictured whole at the page's scale, and one element clipped to its box`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': stablePage })
     const page = await openOn(t, await launchOn(t, engine), site.url)
     await goto(page, '/')
@@ -134,7 +132,7 @@ for (const engine of engines) {
     assert.ok(several.ok && 'target' in several && several.target.count === 2 && several.target.refused === undefined, JSON.stringify(several))
   })
 
-  test(`${engine}: the layout measure reads the page where its own scripts cannot change what it reads`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: the layout measure reads the page where its own scripts cannot change what it reads`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': stablePage, '/hostile': hostilePage })
     const page = await openOn(t, await launchOn(t, engine), site.url)
     await goto(page, '/')
@@ -152,7 +150,7 @@ for (const engine of engines) {
 
   // Lane B10, finding 12 of the second review: the measure makes the elements it reads and answers with, and a name of
   // its own could be one the page defined as a custom element, whose constructor the page wrote.
-  test(`${engine}: the layout measure makes no element the page can define, so none of the page's code runs as it reads`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: the layout measure makes no element the page can define, so none of the page's code runs as it reads`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<!doctype html><p data-testid="box" style="width:50px">Box</p><p data-testid="seen">none</p><script>
 for (const name of ['retest-answer', 'retest-read']) customElements.define(name, class extends HTMLElement { constructor() { super(); document.querySelector('[data-testid=seen]').textContent = 'made ' + name } })
 </script>` })
@@ -169,7 +167,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
 
   // Lane B10, finding 7 of the second review: a layout look waits for the page's next change, as every look of the
   // driver does, and answers with the change count its next wait reads.
-  test(`${engine}: a layout look answers with the page's change count, and the next one waits only until the page changes`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a layout look answers with the page's change count, and the next one waits only until the page changes`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<body style="margin:0"><div data-testid="box" style="position:absolute;left:10px;top:10px;width:50px;height:50px;background:rgb(0,0,255)"></div><script>setTimeout(() => { document.querySelector('[data-testid=box]').style.left = '200px' }, 1500)</script>` })
     const browser = await launchOn(t, engine)
     const page = await openOn(t, browser, site.url)
@@ -187,7 +185,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     t.diagnostic(`${engine}: the layout look waited ${waited.waitedMs} ms for the page's change; counts ${first.changes} then ${waited.changes}`)
   })
 
-  test(`${engine}: frames come by the engine's route, stamped in order, and none after the stop`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: frames come by the engine's route, stamped in order, and none after the stop`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<body style="margin:0"><div id="moving" style="width:100px;height:100px;background:rgb(0,128,0)"></div><script>let x = 0; setInterval(() => { x = (x + 7) % 400; document.getElementById('moving').style.marginLeft = x + 'px' }, 16)</script>` })
     const browser = await launchOn(t, engine)
     const page = await openOn(t, browser, site.url)
@@ -216,7 +214,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     t.diagnostic(`${engine} ${stats.mode}: ${frames.length} frames handed over, ${stats.superseded} superseded, ${stats.dropped} dropped`)
   })
 
-  test(`${engine}: a recording in Retest's own process is VP9 in WebM, and keeps its frames for AI checks`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a recording in Retest's own process is VP9 in WebM, and keeps its frames for AI checks`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<body style="margin:0;background:rgb(0,0,255)"><script>setTimeout(() => { document.body.style.background = 'rgb(0,255,0)' }, 700)</script>` })
     const { recorder, media, page, clock, runFolder } = await recordingOn(t, engine, site.url, undefined)
     const openedUs = clock()
@@ -241,7 +239,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     assert.equal(await media.close(), undefined)
   })
 
-  test(`${engine}: no frame from inside a secret's stretch is kept or encoded, and frames start again after the field is empty`, { skip, timeout: 180_000 }, async (t) => {
+  test(`${engine}: no frame from inside a secret's stretch is kept or encoded, and frames start again after the field is empty`, { timeout: 180_000 }, async (t) => {
     const site = await servePages(t, {
       '/': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="document.body.style.background = this.value === '' ? 'rgb(0,255,0)' : 'rgb(255,0,0)'">`,
       // The page goes green 150 ms after its field is empty, a lag shorter than the stream's hold after a stretch.
@@ -297,7 +295,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
   // Lane B10, finding 3 of the second review: two secrets typed 100 ms apart, the second inside the hold that follows the
   // first. On the stream the page paints late, so a stream that started again 300 ms after the first stretch, and not
   // after the second, would keep a red frame; on the loop every picture is asked for after the stretch it follows.
-  test(`${engine}: two secrets typed 100 ms apart keep no frame of either stretch, and the recording goes on after the second`, { skip, timeout: 180_000 }, async (t) => {
+  test(`${engine}: two secrets typed 100 ms apart keep no frame of either stretch, and the recording goes on after the second`, { timeout: 180_000 }, async (t) => {
     const site = await servePages(t, {
       '/': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="document.body.style.background = this.value === '' ? 'rgb(0,255,0)' : 'rgb(255,0,0)'">`,
       '/late': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="if (this.value === '') setTimeout(() => { document.body.style.background = 'rgb(0,255,0)' }, 150); else document.body.style.background = 'rgb(255,0,0)'">`,
@@ -349,7 +347,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
 
   // The same rule where the stream holds itself, as an agent session's live frames do: a stretch that begins and ends
   // inside the hold after another moves the stream's start to 300 ms after its own end.
-  test(`${engine}: a held stream starts again ${restartHoldMs} ms after the last of two stretches 100 ms apart, not the first`, { skip: skip || (frameRoute(engine) === 'screencast' ? false : 'this engine records here with a loop of screenshots, which asks for no picture during a stretch and has no hold'), timeout: 120_000 }, async (t) => {
+  test(`${engine}: a held stream starts again ${restartHoldMs} ms after the last of two stretches 100 ms apart, not the first`, { skip: (frameRoute(engine) === 'screencast' ? false : 'this engine records here with a loop of screenshots, which asks for no picture during a stretch and has no hold'), timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<body style="margin:0"><div id="moving" style="width:100px;height:100px;background:rgb(0,128,0)"></div><script>let x = 0; setInterval(() => { x = (x + 7) % 400; document.getElementById('moving').style.marginLeft = x + 'px' }, 16)</script>` })
     const browser = await launchOn(t, engine)
     const page = await openOn(t, browser, site.url)
@@ -386,7 +384,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
   })
 }
 
-test('chromium: pictures and the layout measure are what the old Chromium driver takes, pixel for pixel and number for number', { skip, timeout: 120_000 }, async (t) => {
+test('chromium: pictures and the layout measure are what the old Chromium driver takes, pixel for pixel and number for number', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': stablePage })
   const playwright = await openOn(t, await launchOn(t, 'chromium'), site.url)
   const folder = await scratchFolder(t)
@@ -420,8 +418,8 @@ test('chromium: pictures and the layout measure are what the old Chromium driver
   }
 })
 
-// The recorder's own failures, as evidence-failures.test.ts and evidence-queue.test.ts test retest-media's: each ends
-// the recording with the record a reader already knows, leaves no ffmpeg behind, and keeps no partial file as a video.
+// The recorder's own failures: each ends the recording with the record a reader already knows, leaves no ffmpeg behind,
+// and keeps no partial file as a video.
 const flickering = '<body style="margin:0"><script>let n = 0; setInterval(() => { document.body.style.background = (n++ % 2) ? "#0000ff" : "#00ff00" }, 20)</script>'
 // A page of fresh noise every 50 ms, so each frame is a large JPEG and a stalled encoder's pipe fills at once.
 const noisy = '<body style="margin:0"><canvas id="noise" width="1280" height="720"></canvas><script>const drawn = document.getElementById("noise").getContext("2d"); setInterval(() => { const image = drawn.createImageData(1280, 720); const pixels = new Uint32Array(image.data.buffer); for (let at = 0; at < pixels.length; at++) pixels[at] = (Math.random() * 0xffffff) | 0xff000000; drawn.putImageData(image, 0, 0) }, 50)</script>'
@@ -457,7 +455,7 @@ function noWholeVideo(runFolder: string, recording: RecordingRecord): void {
   if (recording.partialPath !== undefined) assert.match(recording.partialPath, /\.webm\.partial$/)
 }
 
-test('chromium: an encoder killed mid-run ends its recording unavailable, names the failure and keeps no partial file as a video', { skip, timeout: 120_000 }, async (t) => {
+test('chromium: an encoder killed mid-run ends its recording unavailable, names the failure and keeps no partial file as a video', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': flickering })
   const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined)
   const openedUs = clock()
@@ -476,7 +474,7 @@ test('chromium: an encoder killed mid-run ends its recording unavailable, names 
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
-test('chromium: an encoder that stops taking frames is stopped after the start\'s stall time, and its recording names it', { skip, timeout: 120_000 }, async (t) => {
+test('chromium: an encoder that stops taking frames is stopped after the start\'s stall time, and its recording names it', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': flickering })
   const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { stallMs: 2000 } })
   const openedUs = clock()
@@ -500,7 +498,7 @@ test('chromium: an encoder that stops taking frames is stopped after the start\'
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
-test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { skip, timeout: 120_000 }, async (t) => {
+test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': noisy })
   const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2 } })
   const openedUs = clock()
@@ -525,7 +523,7 @@ test('chromium: a queue that backs up while the encoder is stalled drops its old
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
-test('chromium: a run interrupted mid-recording finishes the video it has, says the attempt ended it, and leaves no encoder', { skip, timeout: 120_000 }, async (t) => {
+test('chromium: a run interrupted mid-recording finishes the video it has, says the attempt ended it, and leaves no encoder', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': flickering })
   const interruption = new AbortController()
   const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { runSignal: interruption.signal })
@@ -560,7 +558,7 @@ function encodersOf(parent: number): number[] {
   })
 }
 
-test('chromium: a run killed outright mid-recording leaves no encoder, and the next run removes its partial video and kept frames', { skip: skip || recordingSkip, timeout: 120_000 }, async (t) => {
+test('chromium: a run killed outright mid-recording leaves no encoder, and the next run removes its partial video and kept frames', { skip: recordingSkip, timeout: 120_000 }, async (t) => {
   const started = await recordingRun(t, waitingTest) // the test waits ten seconds, long enough to be killed while it records
   const media = await started.retest.waitForEvent('media.started')
   const browser = await started.retest.waitForEvent('browser.started')

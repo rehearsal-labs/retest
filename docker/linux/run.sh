@@ -7,9 +7,7 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 image=${RETEST_LINUX_IMAGE:-retest-linux:dev}
 
-# RETEST_DRIVER=playwright, as the CI workflow's driver input sets it, builds the image with the Playwright driver's
-# browsers and runs the command with the same switch. Unset or empty, nothing changes.
-docker build ${RETEST_DRIVER:+--build-arg "RETEST_DRIVER=$RETEST_DRIVER"} --file "$root/docker/linux/Dockerfile" --tag "$image" "$root"
+docker build --file "$root/docker/linux/Dockerfile" --tag "$image" "$root"
 
 # --init reaps the processes a browser leaves behind as it ends; without it they stay as zombies and Retest reports
 # the browser as still there. The seccomp profile is Docker's default plus the calls Chrome's sandbox makes, which
@@ -33,8 +31,7 @@ if [ -n "${RETEST_LINUX_RESULTS:-}" ]; then
   fi
   exec docker run --rm --init --cap-drop ALL --security-opt "seccomp=$root/docker/linux/chromium-seccomp.json" \
     --env "RETEST_CI_EARLIER_RESULTS=$earlier_results" --env "GITHUB_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT:-1}" \
-    ${RETEST_DRIVER:+--env "RETEST_DRIVER=$RETEST_DRIVER"} \
     ${earlier_mount:+--mount "$earlier_mount"} \
     --mount "type=bind,source=$RETEST_LINUX_RESULTS,target=/home/node/ci-results" "$image" "$@"
 fi
-exec docker run --rm --init --cap-drop ALL --security-opt "seccomp=$root/docker/linux/chromium-seccomp.json" ${RETEST_DRIVER:+--env "RETEST_DRIVER=$RETEST_DRIVER"} "$image" "$@"
+exec docker run --rm --init --cap-drop ALL --security-opt "seccomp=$root/docker/linux/chromium-seccomp.json" "$image" "$@"

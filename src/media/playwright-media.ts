@@ -10,11 +10,10 @@ import { MEDIA_PROTOCOL_VERSION } from './protocol.ts'
 import { findPlaywrightFfmpeg, probeFfmpeg } from './playwright-ffmpeg.ts'
 import { PlaywrightRecording } from './playwright-recording.ts'
 
-// The recorder a run uses on the Playwright driver (RETEST_DRIVER=playwright), in Retest's own process over Playwright's
-// own ffmpeg (decision D37 of the round). It answers what the run asks of its media process, as `retest-media` does:
-// its greeting and encoder probe, recordings, the kept frames of an interval, their release, what killed runs left, and
-// its close. It starts no program of its own: each recording starts one ffmpeg, which ends with it. With the switch
-// unset, a run never reaches this file and records through `retest-media` as before.
+// The recorder a run uses for its browsers and Electron apps, in Retest's own process over Playwright's own ffmpeg
+// (decision D37 of the round). It answers what the run asks of its media process, as `retest-media` does: its greeting
+// and encoder probe, recordings, the kept frames of an interval, their release, what killed runs left, and its close.
+// It starts no program of its own: each recording starts one ffmpeg, which ends with it.
 
 /** Where the recorder's ffmpeg is: Playwright's own, named as a media location is. */
 export type PlaywrightMediaLocation = { readonly executable: string; readonly ffmpeg?: string }
@@ -26,16 +25,14 @@ const probeTimeoutMs = 10_000
 export type RunRecorder = 'playwright' | 'retest-media'
 
 /**
- * Which recorder a run records with. On the Playwright driver a run records in Retest's own process, unless an app it
- * records has a native target: a phone's or a Mac app's frames are PNG, which Playwright's ffmpeg cannot decode, so such
- * a run keeps `retest-media`, which records the web frames of the Playwright driver too. On Retest's own drivers it is
- * always `retest-media`. Phase E of the round decides the recorder for native targets.
+ * Which recorder a run records with, from the targets of every app it records: Retest's own process, unless an app it
+ * records has a native target. A phone's or a Mac app's frames are PNG, which Playwright's ffmpeg cannot decode, so
+ * such a run keeps `retest-media`, which records the browsers' frames too.
  *
- * @example runRecorder({ driver: 'playwright', targets: [{ name: 'iphone', platform: 'ios-simulator', appPath, device, runtime }] }) // 'retest-media'
+ * @example runRecorder([{ name: 'iphone', platform: 'ios-simulator', appPath, device, runtime }]) // 'retest-media'
  */
-export function runRecorder(options: { readonly driver: 'retest' | 'playwright' | undefined; readonly targets: Iterable<LoadedTarget> }): RunRecorder {
-  if (options.driver !== 'playwright') return 'retest-media'
-  for (const target of options.targets) if ('platform' in target) return 'retest-media'
+export function runRecorder(targets: Iterable<LoadedTarget>): RunRecorder {
+  for (const target of targets) if ('platform' in target) return 'retest-media'
   return 'playwright'
 }
 

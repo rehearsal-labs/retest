@@ -18,7 +18,6 @@ import { describeLocator } from '../../src/protocol/locator.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { browserPath, closeMs, scratchFolder, servePages, setupMs } from './browser-harness.ts'
 import { playwrightContracts, playwrightRoleTable } from './driver-playwright-finders-roles.ts'
-import { drivenByPlaywright, firefoxPath, testFirefoxRoute } from './engines.ts'
 
 // Role membership and names on Chrome and Firefox, read side by side (review F-2): every element kind of the WebKit
 // table, the review's probes and the cases Firefox's own differences call for, each on a page of its own, looked up by
@@ -552,81 +551,12 @@ function caseAt(index: number): Case {
   return entry
 }
 
-if (drivenByPlaywright()) {
-  test("on the Playwright driver, Firefox answers every lookup of every element kind as Playwright's Chromium does, and each lookup Chrome's own tree answered otherwise is written down", async (t) => {
-    const url = await serveCases(t)
-    await playwrightRoleTable(t, 'firefox', { url, pages: allCases.length, lookups: (index) => lookupsOf(caseAt(index)), html: (index) => caseAt(index).html }, firefoxPages)
-  })
+test("on the Playwright driver, Firefox answers every lookup of every element kind as Playwright's Chromium does, and each lookup Chrome's own tree answered otherwise is written down", async (t) => {
+  const url = await serveCases(t)
+  await playwrightRoleTable(t, 'firefox', { url, pages: allCases.length, lookups: (index) => lookupsOf(caseAt(index)), html: (index) => caseAt(index).html }, firefoxPages)
+})
 
-  test('on the Playwright driver, the fixed role and label contracts find their elements on Firefox, and the lookups its old driver refused are answered', async (t) => {
-    const site = await servePages(t, { '/': contractPage, '/native': contractPage + nativeSelect })
-    await playwrightContracts(t, 'firefox', { url: site.url, refusedAt: `${site.url}/native` }, contractRows, contractRefusals)
-  })
-} else if (unsupported !== undefined) {
-  test('the role table of Chrome and Firefox', (t) => t.skip(unsupported))
-} else {
-  test('every lookup of every element kind read beside Chrome is answered on Firefox as Chrome answers it, or refused by name, never answered differently', async (t) => {
-    const { chrome, firefox, url } = await openBoth(t)
-    const indexes = allCases.map((_, index) => index)
-    const expected = await answersOn(chrome, url, indexes)
-    const seen = await answersOn(firefox, url, indexes)
-    const differences: string[] = []
-    const refusals = new Map<string, number>()
-    let answered = 0
-    let lookups = 0
-    for (const [index, entry] of allCases.entries()) {
-      for (const [at, locator] of lookupsOf(entry).entries()) {
-        lookups += 1
-        const reference = expected.get(index)?.[at]
-        const answer = seen.get(index)?.[at]
-        const where = `case ${index} ${JSON.stringify(entry.html.slice(0, 70))} ${describeLocator(locator)}`
-        assert.ok(reference !== undefined && 'count' in reference, `Chrome answers ${where}: ${JSON.stringify(reference)}`)
-        assert.ok(answer !== undefined)
-        if ('count' in answer && answer.count === reference.count) {
-          answered += 1
-          continue
-        }
-        if (refusedByName(answer, locator) && 'failure' in answer) {
-          const role = String(answer.role)
-          refusals.set(role, (refusals.get(role) ?? 0) + 1)
-          continue
-        }
-        differences.push(`${where}: Chrome ${reference.count}, Firefox ${JSON.stringify(answer)}`)
-      }
-    }
-    t.diagnostic(`${lookups} lookups in ${allCases.length} pages: ${answered} answered alike, ${lookups - answered - differences.length} refused by name on Firefox (${[...refusals].map(([role, count]) => `${role} ${count}`).join(', ')}), ${differences.length} answered differently`)
-    for (const difference of differences) t.diagnostic(difference)
-    assert.deepEqual(differences, [])
-  })
-
-  test('fixed role and label contracts select the intended element and keep explicit refusal boundaries', async (t) => {
-    const html = contractPage
-    const site = await servePages(t, { '/': html, '/native': html + '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>' })
-    const folder = await scratchFolder(t)
-    const chrome = await opened(t, await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'fixed-chrome.log'), headless: true }))
-    const other = await opened(t, await launchFirefox({ executablePath: firefoxPath(), route: testFirefoxRoute(), logFile: join(folder, 'fixed-firefox.log'), headless: true }, setupMs))
-    const supported = contractRows
-    for (const page of [chrome, other]) {
-      assert.ok((await page.execute({ kind: 'goto', url: site.url }, defaultTimeouts.navigation)).ok)
-      for (const row of supported) {
-        const result = await page.execute({ kind: 'observe', locator: row.locator }, 10_000)
-        assert.ok(result.ok && result.kind === 'observe', `${page === chrome ? 'Chrome' : 'Firefox'} ${describeLocator(row.locator)}: ${JSON.stringify(result)}`)
-        assert.equal(result.observation.count, 1, describeLocator(row.locator))
-        if (row.text !== undefined) assert.equal(result.observation.text, row.text, describeLocator(row.locator))
-        if (row.value !== undefined) assert.equal(result.observation.value, row.value, describeLocator(row.locator))
-      }
-      const missing = await page.execute({ kind: 'observe', locator: { by: 'role', role: 'button', name: 'Missing task' } }, 10_000)
-      assert.ok(missing.ok && missing.kind === 'observe')
-      assert.equal(missing.observation.count, 0, 'a supported missing lookup is answered, not refused')
-    }
-    assert.ok((await other.execute({ kind: 'goto', url: `${site.url}/native` }, defaultTimeouts.navigation)).ok)
-    const refused = contractRefusals
-    for (const locator of refused) {
-      const result = await other.execute({ kind: 'observe', locator }, 10_000)
-      assert.ok(!result.ok, `${describeLocator(locator)} must retain its explicit refusal`)
-      assert.equal(result.failure.class, 'unsupported')
-      assert.equal(result.failure.details?.['role'], locator.by === 'role' ? locator.role : undefined)
-      assert.ok(result.failure.message.startsWith(`Could not look up ${describeLocator(locator)}: `))
-    }
-  })
-}
+test('on the Playwright driver, the fixed role and label contracts find their elements on Firefox, and the lookups its old driver refused are answered', async (t) => {
+  const site = await servePages(t, { '/': contractPage, '/native': contractPage + nativeSelect })
+  await playwrightContracts(t, 'firefox', { url: site.url, refusedAt: `${site.url}/native` }, contractRows, contractRefusals)
+})

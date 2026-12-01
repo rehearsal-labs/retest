@@ -5,7 +5,6 @@ import { after, before, test } from 'node:test'
 import { locateIn } from '../../src/driver/playwright/locators.ts'
 import { JoinedPage } from '../support/joined-locators.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Third review, finding 2: the stand-in the selector fuzz joins with (tests/support/joined-locators.ts) is held to
 // Playwright's own client. Each recipe here is built by the driver on a real page of the pinned release, and the
@@ -37,13 +36,10 @@ const recipes: readonly LocatorRecipe[] = [
   { by: 'filter', hasText: 'milk', dialect: 'playwright', within: [{ by: 'role', role: 'listitem' }] },
   { by: 'filter', hasText: '', dialect: 'playwright', visible: false, within: [{ by: 'role', role: 'listitem' }] },
 ]
-
-const playwright = drivenByPlaywright()
 let browser: Browser | undefined
 let page: Page | undefined
 
 before(async () => {
-  if (!playwright) return
   const library = await import('playwright')
   browser = await library.chromium.launch({ executablePath: browserPath(), headless: true })
   page = await browser.newPage()
@@ -53,7 +49,7 @@ after(async () => {
   await browser?.close()
 })
 
-test("the stand-in joins each recipe's selector as Playwright's own client joins it", { skip: playwright ? false : 'this is about the Playwright driver, and runs with RETEST_DRIVER=playwright' }, () => {
+test("the stand-in joins each recipe's selector as Playwright's own client joins it", { skip: false}, () => {
   assert.ok(page !== undefined)
   const standIn = new JoinedPage()
   for (const recipe of recipes) {

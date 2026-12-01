@@ -3,7 +3,6 @@ import type { LoadedApp, LoadedContextSettings, LoadedHttpCredentials, LoadedSec
 import type { Problems } from './problems.ts'
 import type { ColorScheme, ForcedColorsMode, ReducedMotion, ServiceWorkerMode } from '../protocol/context-settings.ts'
 import { isPlainObject } from '../protocol/schema.ts'
-import { webDriverChoice } from '../driver/choice.ts'
 import { leftOutSentence, leftOutTargetKeys } from '../protocol/left-out.ts'
 
 // A target's browser context settings beside its screen and proxy, by Playwright's names: read from the config, checked,
@@ -105,17 +104,6 @@ export function checkContextSecrets(apps: ReadonlyMap<string, LoadedApp>, entrie
       }
     }
   }
-}
-
-/**
- * Whether a device the config names may be one of Playwright's: only on the Playwright driver, which reads Playwright's
- * table when the page opens. Retest's own drivers know their four devices alone.
- *
- * @example playwrightDevicesAccepted({ RETEST_DRIVER: 'playwright' }) // true
- */
-export function playwrightDevicesAccepted(environment: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  const choice = webDriverChoice(environment)
-  return choice.ok && choice.driver === 'playwright'
 }
 
 function checkLocale(locale: string, path: Path, problems: Problems): void {

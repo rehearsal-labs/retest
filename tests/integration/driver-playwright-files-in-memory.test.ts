@@ -5,7 +5,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { servePages } from './browser-harness.ts'
 import { configSource, eventsOf, filesHolding, runRetest, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane D3 (C-029), in a real run on each engine: a file given in memory as Playwright writes it, `{ name, mimeType,
 // buffer }`, reaches the page as a file of that name, size and text; the step's record names the file and its size,
@@ -13,7 +12,6 @@ import { drivenByPlaywright } from './engines.ts'
 // sentence. The cases need RETEST_DRIVER=playwright.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane D3 tests the Playwright driver, and RETEST_DRIVER is not playwright'
 // Made up, with spaces, so its encoded forms differ.
 const text = 'Qz7 in-memory Wk4 payload Rt9'
 
@@ -54,7 +52,7 @@ async function run(t: TestContext, engine: WebEngine): Promise<FinishedRun> {
 }
 
 for (const engine of engines) {
-  test(`${engine}: a file given in memory reaches the page, its record names it and its size, and nothing keeps its bytes; a folder is refused by name`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a file given in memory reaches the page, its record names it and its size, and nothing keeps its bytes; a folder is refused by name`, { timeout: 120_000 }, async (t) => {
     const finished = await run(t, engine)
     const given = testNamed(finished, 'a file given in memory as a buffer reaches the page')
     assert.equal(given.status, 'passed', JSON.stringify(given.failure))

@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { readPng } from '../../src/shared/png.ts'
 import { budgets, configSource, eventsOf, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane R3, review 3's finding 7: the animations Retest stops before it reads a mask's boxes or an element's clip are
 // those of the document and of every open shadow root in it, in every frame, as Playwright's own pass for a picture stops
@@ -18,7 +17,6 @@ import { drivenByPlaywright } from './engines.ts'
 // writes the baselines of the cases whose names say "baseline", a second compares.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane R3 tests the Playwright driver, and RETEST_DRIVER is not playwright'
 const timeouts = budgets()
 const file = 'tests/shadow.retest.ts'
 const platform = `${process.platform}-${process.arch}`
@@ -114,7 +112,7 @@ function passed(run: FinishedRun, name: string): EventOf<'assertion.passed'> {
 const closedName = 'an animation inside a closed shadow root keeps moving, so no baseline is written'
 
 for (const engine of engines) {
-  test(`${engine}: animations inside shadow roots are stopped before a mask or a clip is read`, { skip, timeout: 300_000 }, async (t) => {
+  test(`${engine}: animations inside shadow roots are stopped before a mask or a clip is read`, { timeout: 300_000 }, async (t) => {
     const baseUrl = await serve(t)
     const root = await writeProject(t, { 'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, baseUrl)} } }`), [file]: tests })
     const written = await runProject(t, root, { timeouts, args: ['--grep', '/baseline/', '--update-screenshots'] })

@@ -12,7 +12,7 @@ import { playwrightDevice } from '../../src/driver/playwright/index.ts'
 import { assertOk, closeMs, failureOf, goto, observe, observeUntil, scratchFolder, setupMs } from './browser-harness.ts'
 import { serveBrowsersSite } from './browsers-site.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Lane D5 on the Playwright driver, a shared suite of the engine under test, which driver-playwright-browsers-firefox and
 // -webkit run on Firefox and WebKit: a page with no viewport of its own (C-077), the browser context settings by
@@ -21,7 +21,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // otherwise declares it in engine-differences.ts with `driver: 'playwright'`. Retest's own drivers refuse every one of
 // these by name (driver-playwright-browsers-run.test.ts), so without RETEST_DRIVER=playwright the suite runs nothing.
 
-const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 const engineCase = engineExpectations('browser-context')
 const account = { username: 'ada', password: 'pass-of-ada-1234' }
 
@@ -56,14 +55,14 @@ async function refusal(work: Promise<unknown>): Promise<BrowserError['failure']>
   return assert.fail('the page opened')
 }
 
-test('a page with no viewport of its own is 1280 by 720 (C-077)', { skip }, async (t) => {
+test('a page with no viewport of its own is 1280 by 720 (C-077)', async (t) => {
   const site = await serveBrowsersSite(t)
   const page = await opened(t, await started(t), { baseUrl: site.url })
   assertOk(await goto(page, '/probe'))
   assert.equal(await text(page, 'viewport'), '1280x720')
 })
 
-test('the language, time zone, colour scheme, motion, forced colors and screen a target sets are what the page reads (C-082)', { skip }, async (t) => {
+test('the language, time zone, colour scheme, motion, forced colors and screen a target sets are what the page reads (C-082)', async (t) => {
   const site = await serveBrowsersSite(t)
   const context: ContextSettings = { locale: 'de-DE', timezoneId: 'Europe/Berlin', colorScheme: 'dark', reducedMotion: 'reduce', forcedColors: 'active', screen: { width: 1600, height: 900 } }
   const page = await opened(t, await started(t), { baseUrl: site.url, context })
@@ -80,7 +79,7 @@ test('the language, time zone, colour scheme, motion, forced colors and screen a
   assert.deepEqual(read, { language: 'de-DE', zone: 'Europe/Berlin', offset: '-60', dark: 'true', reduce: 'true', forced: 'true', screen: '1600x900' })
 })
 
-test('a place and the permission to read it reach the page (C-082)', { skip }, async (t) => {
+test('a place and the permission to read it reach the page (C-082)', async (t) => {
   const site = await serveBrowsersSite(t)
   const page = await opened(t, await started(t), { baseUrl: site.url, context: { geolocation: { latitude: 52.52, longitude: 13.4 }, permissions: ['geolocation'] } })
   assertOk(await goto(page, '/place'))
@@ -88,7 +87,7 @@ test('a place and the permission to read it reach the page (C-082)', { skip }, a
   engineCase.assertOutcome(t, observed, { place: '52.52,13.4', permission: 'granted' })
 })
 
-test('a permission the engine does not know fails the page by name (C-082)', { skip }, async (t) => {
+test('a permission the engine does not know fails the page by name (C-082)', async (t) => {
   const engine = engineUnderTest().name
   const failure = await refusal((await started(t)).newPage({ context: { permissions: ['no-such-permission'] } }, setupMs))
   assert.equal(failure.class, 'unsupported')
@@ -96,7 +95,7 @@ test('a permission the engine does not know fails the page by name (C-082)', { s
   assert.match(failure.message, /^Not supported: emulation\nThe Playwright driver on \w+ cannot open the page with the permission "no-such-permission", which \w+ does not know: [^\n]*\nLeave it out of permissions for this target\.$/)
 })
 
-test('an offline page sends nothing, and a page that blocks service workers registers none (C-082)', { skip }, async (t) => {
+test('an offline page sends nothing, and a page that blocks service workers registers none (C-082)', async (t) => {
   const site = await serveBrowsersSite(t)
   const browser = await started(t)
   const offline = await opened(t, browser, { baseUrl: site.url, context: { offline: true } })
@@ -110,7 +109,7 @@ test('an offline page sends nothing, and a page that blocks service workers regi
   assert.equal(await settled(blocked, 'worker', 'asking'), 'blocked')
 })
 
-test('HTTP credentials sign in on their one origin and reach no other site that asks (C-082, R1)', { skip }, async (t) => {
+test('HTTP credentials sign in on their one origin and reach no other site that asks (C-082, R1)', async (t) => {
   const site = await serveBrowsersSite(t, account)
   const elsewhere = await serveBrowsersSite(t, account)
   const page = await opened(t, await started(t), { baseUrl: site.url, context: { httpCredentials: { ...account, origin: site.url } } })
@@ -122,7 +121,7 @@ test('HTTP credentials sign in on their one origin and reach no other site that 
   assert.deepEqual(elsewhere.authorizations().filter(Boolean), [], 'the other site was never sent the credentials')
 })
 
-test("one of Playwright's phones by name lays the page out at its screen (C-076)", { skip }, async (t) => {
+test("one of Playwright's phones by name lays the page out at its screen (C-076)", async (t) => {
   const site = await serveBrowsersSite(t)
   const device = await playwrightDevice('Pixel 7')
   assert.ok(device !== undefined && device.screen !== undefined)
@@ -140,7 +139,7 @@ test("one of Playwright's phones by name lays the page out at its screen (C-076)
   engineCase.assertOutcome(t, observed, { viewport: '412x839', ratio: '2.625', screen: '412x915' })
 })
 
-test("an open page changes its viewport's size and keeps its pixel ratio (C-163)", { skip }, async (t) => {
+test("an open page changes its viewport's size and keeps its pixel ratio (C-163)", async (t) => {
   const site = await serveBrowsersSite(t)
   const emulation = { viewport: { width: 800, height: 600 }, deviceScaleFactor: 2, touch: false, isMobile: false }
   const page = await opened(t, await started(t), { baseUrl: site.url, emulation })
@@ -152,7 +151,7 @@ test("an open page changes its viewport's size and keeps its pixel ratio (C-163)
   assert.equal(await text(page, 'ratio'), '2')
 })
 
-test('a saved state keeps IndexedDB, restores it into a new page, and sends the site nothing (C-084)', { skip }, async (t) => {
+test('a saved state keeps IndexedDB, restores it into a new page, and sends the site nothing (C-084)', async (t) => {
   const site = await serveBrowsersSite(t)
   const browser = await started(t)
   const first = await opened(t, browser, { baseUrl: site.url })
@@ -169,7 +168,7 @@ test('a saved state keeps IndexedDB, restores it into a new page, and sends the 
   assert.equal(await settled(second, 'token', 'reading'), 'token-of-ada since 2026-11-30')
 })
 
-test('a shown browser opens a page of 1280 by 720 too (C-075)', { skip }, async (t) => {
+test('a shown browser opens a page of 1280 by 720 too (C-075)', async (t) => {
   const display = await displayFor(t)
   if (display !== undefined) {
     t.skip(display)

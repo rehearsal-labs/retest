@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, runProject, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Lane D2, C-043 to C-050: Playwright's checks as Retest judges them, through whole runs of `retest run`, on Chromium,
 // Firefox and WebKit on the Playwright driver. A check about one element fails ambiguous on the first look that finds
@@ -12,8 +12,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // only on roles that take it; the options Playwright's checks take; the matchers that read one more fact of the element,
 // each read where the page's scripts cannot reach; the value matchers; and what is refused by name. With the switch off,
 // Retest's own Chromium driver judges the same checks that need no new fact alike, and refuses the others by name.
-
-const onPlaywright = drivenByPlaywright()
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.
@@ -28,7 +26,7 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
-const engines: readonly TestEngine[] = (onPlaywright ? (['chromium', 'firefox', 'webkit'] as const) : (['chromium'] as const)).map(engineNamed)
+const engines: readonly TestEngine[] = ((['chromium', 'firefox', 'webkit'] as const)).map(engineNamed)
 
 // The page every check reads. Its own script replaces the browser's functions a look could ask, so a look that read
 // through the page's world would see a focused, empty, editable element with every attribute and class it asked for.
@@ -457,24 +455,6 @@ for (const engine of engines) {
       /^The page is at "http:\/\/[^"]+\/checks", which matches new URLPattern\(\{ pathname: '\/CHECKS' \}\) only in another case\. Retest cannot read whether a URLPattern ignores case, so it judges this address neither way\. Pass a RegExp instead, with the i flag to ignore case\. Looked \d+ times? in 1000 ms\.$/,
     )
 
-    if (!onPlaywright) {
-      // Retest's own driver reads a label and aria-disabled as Retest 0.5.2 did, and refuses each check that needs a new
-      // fact by name before any look.
-      assertFailed(finished, names.label, 'check_failed', /^getByText\('Title'\) is not a field with a value\./)
-      assertFailed(finished, names.plainInside, 'check_failed', /is disabled\./)
-      assertPassed(finished, names.roleInside)
-      assertFailed(finished, names.insideButton, 'check_failed', /is enabled\./)
-      const refusal = /^expect\(getBy[A-Za-z]+\('[a-z-]+'\)\)\.to[A-Za-z]+\(\) runs on the Playwright driver, and this page runs on Retest's own driver\. Run the test with RETEST_DRIVER=playwright\.$/
-      for (const name of [names.facts, names.viewport, names.password, names.imagesLoaded, names.imageBroken, names.imageBackground, names.imageInput, names.aligned, names.misalignedFails, names.alignOne, names.lazyDeferred, names.lazyScrolled]) {
-        assertFailed(finished, name, 'unsupported', refusal)
-      }
-      for (const name of [names.framesInView, names.frameBelowFold]) {
-        assertFailed(finished, name, 'unsupported', /\)\.toBeInViewport\(\) runs on the Playwright driver, and this page runs on Retest's own driver\. Run the test with RETEST_DRIVER=playwright\.$/)
-      }
-      // Retest's own driver reads the match itself for toBeChecked, as 0.5.2 did.
-      assertFailed(finished, names.checkedLabel, 'check_failed', /^getByTestId\('agree-label'\) is not a checkbox, a radio button or an element with a checkable role\./)
-      return
-    }
 
     // C-046, C-047: the Playwright driver reads a value through a label and aria-disabled as Playwright's checks do.
     assertPassed(finished, names.label)

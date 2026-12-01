@@ -7,8 +7,6 @@
  * the comparison, and so does a case declared a gap that has stopped being one.
  */
 
-import type { DeclaringDriver } from '../../tests/integration/engine-expectations.ts'
-
 /** What a case is written to do. A failing case names its step and the text of the check it fails at. */
 export type DeclaredOutcome =
   | { readonly status: 'passed' }
@@ -16,13 +14,6 @@ export type DeclaredOutcome =
 
 /** Whether Retest claims the case runs as Playwright runs it, or the gap that keeps it from doing so. */
 export type Support = { readonly supported: true } | { readonly supported: false; readonly gap: string }
-
-/**
- * What Retest claims for a case on one driver, where it differs from the case's `support`, which is the Playwright
- * driver's (lane D3). `driver` names the driver as the engines' declarations do (tests/integration/engine-expectations.ts):
- * `playwright` for the Playwright driver, absent for Retest's own drivers, which go in this release.
- */
-export type DriverSupport = { readonly driver?: DeclaringDriver; readonly support: Support }
 
 export type CompatibilityCase = {
   readonly id: string
@@ -32,8 +23,6 @@ export type CompatibilityCase = {
   readonly name: string
   readonly outcome: DeclaredOutcome
   readonly support: Support
-  /** Claims for one driver that differ from `support`, until Retest's own drivers go in this release. */
-  readonly onDriver?: readonly DriverSupport[]
   /** For a case that writes another case again in a form Playwright takes and Retest refuses: that case's id. */
   readonly variantOf?: string
 }
@@ -57,15 +46,6 @@ export const corpusSources = {
 
 const passes: DeclaredOutcome = { status: 'passed' }
 const supported: Support = { supported: true }
-
-/**
- * What Retest claims for a case on `driver`: that driver's own claim, or the case's.
- *
- * @example supportOn(textCase, undefined).supported // false: Retest's own drivers refuse a bare string
- */
-export function supportOn(testCase: CompatibilityCase, driver: DeclaringDriver | undefined): Support {
-  return testCase.onDriver?.find((each) => each.driver === driver)?.support ?? testCase.support
-}
 
 function failsAt(step: string, operation: string): DeclaredOutcome {
   return { status: 'failed', step, operation, failure: 'assertion' }
@@ -165,15 +145,6 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
     name: 'reads the table row by row and finds a member by name',
     outcome: passes,
     support: supported,
-    // D163: the Playwright driver finds a row by its cells' text, as Playwright does; Retest's own drivers refuse it.
-    onDriver: [
-      {
-        support: {
-          supported: false,
-          gap: "These drivers refuse getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.",
-        },
-      },
-    ],
   },
   { id: 'F8.2', file: 'tests/lists.spec.ts', name: 'sorts the table by name one way and then the other', outcome: passes, support: supported },
   { id: 'F8.3', file: 'tests/lists.spec.ts', name: 'finds an invoice far down a long list and opens it', outcome: passes, support: supported },
@@ -232,14 +203,6 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
       name,
       outcome: passes,
       support: supported,
-      onDriver: [
-        {
-          support: {
-            supported: false,
-            gap: 'These drivers refuse selectOption with a bare string by name: they choose an option by its label or its value, never by either.',
-          },
-        },
-      ],
       variantOf: id,
     }),
   ),

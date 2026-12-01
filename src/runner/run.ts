@@ -9,8 +9,6 @@ import type { CollectedTests, Plan, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { launchBrowser } from '../browser/launch.ts'
-import { webDriverChoice } from '../driver/choice.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { withAlso } from '../protocol/failures.ts'
 import { variantKey } from '../protocol/variant.ts'
@@ -35,10 +33,9 @@ export { RunFolderError } from '../store/run-store.ts'
 
 /**
  * Runs the tests in each file, up to `workers` files at once, and writes the run folder and `.retest/last-run.json`.
- * Throws `RunFolderError` when the output folder cannot be used; every other problem is part of the result. A
- * service that launches its own browsers passes `launch`, and `findExecutable` when the executables it launches
- * are not on this machine. A run on Retest's own launchers reads RETEST_DRIVER: `playwright` runs every web target on
- * the Playwright driver; a launcher handed in stays the caller's choice.
+ * Throws `RunFolderError` when the output folder cannot be used; every other problem is part of the result. Every web
+ * target runs on the Playwright driver; Retest's own tests pass `launch`, a stand-in that starts each browser in the
+ * driver's place, and `findExecutable` when the executables it launches are not on this machine.
  *
  * With `keep`, the run is of one test, and the page it failed on stays open past the run's end: the answer is the
  * result, final and written, beside the page held (`held-page.ts`).
@@ -55,9 +52,8 @@ export async function runFiles(
   findExecutable: FindExecutable = findTargetExecutable,
 ): Promise<RunResult | KeptRun> {
   const store = RunStore.create(options.outputDir)
-  const webDriver = launch === undefined ? { webDriver: webDriverChoice(process.env) } : {}
   try {
-    const session = new RunSession({ options, reporters, launch: launch ?? launchBrowser, findExecutable, store, ...webDriver, ...(keeps(options) ? { keep: options.keep } : {}) })
+    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), findExecutable, store, ...(keeps(options) ? { keep: options.keep } : {}) })
     const result = await asOneRun(() => session.run())
     if (!keeps(options)) return result
     const handed = await session.handOver()

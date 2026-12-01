@@ -6,7 +6,6 @@ import { test } from 'node:test'
 import { BrowserError } from '../../src/browser/browser-error.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { assertOk, browserPath, closeMs, goto, observe, openApp, scratchFolder, setupMs } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // The screens a page emulates on the Playwright driver, on each of its three engines: the viewport, the pixel ratio, a
 // touch screen and a user agent of its own hold for every document the page opens, and a phone's layout, which
@@ -14,7 +13,6 @@ import { drivenByPlaywright } from './engines.ts'
 // hints among them, are in browser-emulation.test.ts.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 
 const ownScreen: Emulation = { viewport: { width: 800, height: 600 }, deviceScaleFactor: 1, touch: false, isMobile: false }
 const touchScreen: Emulation = { viewport: { width: 700, height: 500 }, deviceScaleFactor: 2, touch: true, isMobile: false, userAgent: 'Retest touch screen/1.0' }
@@ -42,13 +40,13 @@ async function readScreen(page: WebSession) {
 }
 
 for (const engine of engines) {
-  test(`${engine}: a screen of its own sets the viewport and the pixel ratio, with the browser's own user agent and no touch screen`, { skip }, async (t) => {
+  test(`${engine}: a screen of its own sets the viewport and the pixel ratio, with the browser's own user agent and no touch screen`, async (t) => {
     const browser = await started(t, engine)
     const { page } = await screenOf(t, browser, ownScreen)
     assert.deepEqual(await readScreen(page), { width: '800', pixelRatio: '1', touch: 'false', userAgent: browser.userAgent, userAgentHeader: browser.userAgent })
   })
 
-  test(`${engine}: a touch screen with a user agent of its own holds for every document the page opens`, { skip }, async (t) => {
+  test(`${engine}: a touch screen with a user agent of its own holds for every document the page opens`, async (t) => {
     const browser = await started(t, engine)
     const { page } = await screenOf(t, browser, touchScreen)
     const expected = { width: '700', pixelRatio: '2', touch: 'true', userAgent: 'Retest touch screen/1.0', userAgentHeader: 'Retest touch screen/1.0' }
@@ -57,7 +55,7 @@ for (const engine of engines) {
     assert.deepEqual(await readScreen(page), expected)
   })
 
-  test(`${engine}: a phone's layout is ${engine === 'firefox' ? 'refused by name as the page opens' : 'laid out at its width'}`, { skip }, async (t) => {
+  test(`${engine}: a phone's layout is ${engine === 'firefox' ? 'refused by name as the page opens' : 'laid out at its width'}`, async (t) => {
     const browser = await started(t, engine)
     if (engine !== 'firefox') {
       const { page } = await screenOf(t, browser, phone)

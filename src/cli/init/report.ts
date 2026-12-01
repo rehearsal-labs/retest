@@ -86,7 +86,7 @@ function reportNotes(report: InitReport): string[] {
   }
   if (answers?.browser === 'firefox' || answers?.browser === 'webkit') {
     const named = answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
-    notes.push(`${answers.browser}() runs Playwright's ${named} on the Playwright driver. Install it with ${browserInstallCommand(answers.browser)}, and set RETEST_DRIVER=playwright.`)
+    notes.push(`${answers.browser}() runs Playwright's ${named}. Install it with ${browserInstallCommand(answers.browser)}.`)
   }
   return notes
 }

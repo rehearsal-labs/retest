@@ -175,18 +175,13 @@ describe('which recorder a run records with', () => {
   const iphone: LoadedTarget = { name: 'iphone', platform: 'ios-simulator', appPath: '/apps/Tasks.app', device: 'iPhone 16', runtime: 'iOS-18-0' }
   const mac: LoadedTarget = { name: 'mac', platform: 'macos', appPath: '/Applications/Tasks.app' }
 
-  test('on the Playwright driver, the recorder in Retest\'s own process for web targets only', () => {
-    assert.equal(runRecorder({ driver: 'playwright', targets: [chrome, firefox] }), 'playwright')
-    assert.equal(runRecorder({ driver: 'playwright', targets: [] }), 'playwright')
+  test("the recorder in Retest's own process for web targets only", () => {
+    assert.equal(runRecorder([chrome, firefox]), 'playwright')
+    assert.equal(runRecorder([]), 'playwright')
   })
 
-  test('on the Playwright driver, retest-media as soon as a recorded app has a native target, whose frames are PNG', () => {
-    assert.equal(runRecorder({ driver: 'playwright', targets: [chrome, iphone] }), 'retest-media')
-    assert.equal(runRecorder({ driver: 'playwright', targets: [mac] }), 'retest-media')
-  })
-
-  test('on Retest\'s own drivers, always retest-media', () => {
-    assert.equal(runRecorder({ driver: 'retest', targets: [chrome] }), 'retest-media')
-    assert.equal(runRecorder({ driver: undefined, targets: [chrome] }), 'retest-media')
+  test('retest-media as soon as a recorded app has a native target, whose frames are PNG', () => {
+    assert.equal(runRecorder([chrome, iphone]), 'retest-media')
+    assert.equal(runRecorder([mac]), 'retest-media')
   })
 })

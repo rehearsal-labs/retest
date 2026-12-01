@@ -13,7 +13,6 @@ import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { blockedWindow } from '../../src/driver/playwright/page-events-windows.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, browserPath, click, closeMs, failureOf, goto, observe, observeUntil, scratchFolder, setupMs, timed, within } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane B3 of the Playwright driver through real pages, on Chromium, Firefox and WebKit: R8's window rule, which Retest
 // holds from its own record of the input it sent (probe A4, decision D48), a picker nobody waited for, a download, a
@@ -123,10 +122,7 @@ const engines: readonly { readonly engine: WebEngine; readonly label: string }[]
 ]
 
 for (const { engine, label } of engines) {
-  // Playwright's own Firefox and WebKit are installed where the run has the switch on; Chromium is the test browser.
-  const skip = engine !== 'chromium' && !drivenByPlaywright() ? `${label} on the Playwright driver runs with RETEST_DRIVER=playwright, which installs Playwright's ${label}` : false
-
-  test(`${label}: a window a click opens is kept, as the one the click's handler opens at once`, { skip }, async (t) => {
+  test(`${label}: a window a click opens is kept, as the one the click's handler opens at once`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')
@@ -137,7 +133,7 @@ for (const { engine, label } of engines) {
     await stateOf(page, 'closed')
   })
 
-  test(`${label}: a window the page opens with no input of Retest behind it is closed at once, recorded, and a wait for it fails`, { skip }, async (t) => {
+  test(`${label}: a window the page opens with no input of Retest behind it is closed at once, recorded, and a wait for it fails`, async (t) => {
     const site = await serve(t)
     const { browser, log } = await launched(t, engine)
     const page = await browser.newPage({ baseUrl: site.url }, setupMs)
@@ -153,7 +149,7 @@ for (const { engine, label } of engines) {
     t.diagnostic(`the blocked window asked the server for its document ${site.asked('/opened-unasked')} time(s)`)
   })
 
-  test(`${label}: two windows from one click, the first is kept and the second closed`, { skip }, async (t) => {
+  test(`${label}: two windows from one click, the first is kept and the second closed`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')
@@ -162,7 +158,7 @@ for (const { engine, label } of engines) {
   })
 
   // Lane G5, C-089: several waits for a window at once, each taking its own, the oldest first, with R8 intact.
-  test(`${label}: two waits armed together take their own windows, the oldest the first window to open`, { skip }, async (t) => {
+  test(`${label}: two waits armed together take their own windows, the oldest the first window to open`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')
@@ -186,7 +182,7 @@ for (const { engine, label } of engines) {
     await stateOf(page, 'open open')
   })
 
-  test(`${label}: with two waits armed, a window with no input behind it is closed and fails the oldest, and the other takes the next window`, { skip }, async (t) => {
+  test(`${label}: with two waits armed, a window with no input behind it is closed and fails the oldest, and the other takes the next window`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await browser.newPage({ baseUrl: site.url }, setupMs)
@@ -205,7 +201,7 @@ for (const { engine, label } of engines) {
     await stateOf(page, 'closed open')
   })
 
-  test(`${label}: a window seven seconds after its click is closed`, { skip }, async (t) => {
+  test(`${label}: a window seven seconds after its click is closed`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')
@@ -215,7 +211,7 @@ for (const { engine, label } of engines) {
     await stateOf(page, 'closed', 6000)
   })
 
-  test(`${label}: a page nothing waited for is kept beside its opener, and closes with it`, { skip }, async (t) => {
+  test(`${label}: a page nothing waited for is kept beside its opener, and closes with it`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await browser.newPage({ baseUrl: site.url }, setupMs)
@@ -232,7 +228,7 @@ for (const { engine, label } of engines) {
     assert.equal(site.asked('/beat-ping'), after, 'the page it opened went with it')
   })
 
-  test(`${label}: a picker nobody waited for fails the click that opened it, and the next picker is caught`, { skip }, async (t) => {
+  test(`${label}: a picker nobody waited for fails the click that opened it, and the next picker is caught`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/picker')
@@ -253,7 +249,7 @@ for (const { engine, label } of engines) {
     assert.match((await observe(page, 'heard')).text ?? '', /input change $/)
   })
 
-  test(`${label}: a download is saved into the page's folder whole`, { skip }, async (t) => {
+  test(`${label}: a download is saved into the page's folder whole`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const folder = join(await scratchFolder(t), 'downloads')
@@ -272,7 +268,7 @@ for (const { engine, label } of engines) {
     assert.deepEqual(readdirSync(folder), [download.guid])
   })
 
-  test(`${label}: a dialog a popup shows while its opener is asked something: the opener answers, or its look ends within its time`, { skip }, async (t) => {
+  test(`${label}: a dialog a popup shows while its opener is asked something: the opener answers, or its look ends within its time`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')
@@ -293,7 +289,7 @@ for (const { engine, label } of engines) {
     assert.equal((await observe(popup.page, 'said')).text, 'Answered')
   })
 
-  test(`${label}: a popup whose beforeunload handler is slow is closed through its dialog, or without one, and never left open`, { skip }, async (t) => {
+  test(`${label}: a popup whose beforeunload handler is slow is closed through its dialog, or without one, and never left open`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')

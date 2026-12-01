@@ -8,7 +8,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { servePages } from './browser-harness.ts'
 import { configSource, eventsOf, runRetest, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane D7, C-063 and C-064 (R1): in a real run that records, the driver reads the field a secret goes into, so the
 // pixel policy keeps a password field's frames, withholds a field that shows its text, and ends a stretch when the field
@@ -20,7 +19,6 @@ import { drivenByPlaywright } from './engines.ts'
 // pressSequentially (lane D3) is held to the same rule. The cases need RETEST_DRIVER=playwright.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? false : 'lane D7 tests the Playwright driver, and RETEST_DRIVER is not playwright'
 // Made up, with spaces so its encoded forms differ.
 const value = 'Mv4q Hx8t-Lp3w 7Rk2'
 
@@ -187,7 +185,7 @@ function stretchesOf(run: FinishedRun, name: string): { withheld: unknown[]; res
 }
 
 for (const engine of engines) {
-  test(`${engine}: the frames around a secret are kept where the field hides it, and withheld while it could show it`, { skip, timeout: 240_000 }, async (t) => {
+  test(`${engine}: the frames around a secret are kept where the field hides it, and withheld while it could show it`, { timeout: 240_000 }, async (t) => {
     const run = await recordedRun(t, engine)
 
     await t.test('the policy read each field and ended each stretch when the field stopped showing the secret', () => {

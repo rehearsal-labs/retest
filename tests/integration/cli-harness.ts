@@ -31,7 +31,7 @@ import { readEvents as readInterruptedEvents } from '../../src/store/read-run-fo
 import { npmCommand } from '../support/npm-command.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { browserPath, groupExists, processesUsing, waitForGroupEnd } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest, type TestEngine } from './engines.ts'
+import { engineUnderTest, type TestEngine } from './engines.ts'
 
 export const repositoryRoot: string = fileURLToPath(new URL('../../', import.meta.url))
 
@@ -621,7 +621,7 @@ export async function assertReleased(retest: RetestProcess, events: readonly Ret
 
 /** The browser profiles a run of Retest made in a folder: its own, and on the Playwright driver Playwright's. */
 export function profilesIn(folder: string): string[] {
-  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix) || (drivenByPlaywright() && holdsPlaywrightProfile(join(folder, name))))
+  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix) || (holdsPlaywrightProfile(join(folder, name))))
 }
 
 // On the Playwright driver a browser's profile is the folder Playwright makes for it, inside the folder of its launch,

@@ -8,7 +8,6 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { configSource, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Lane R3, review 3's finding 5 (D150) and D186, R1 on the Playwright driver: a service worker of the field's site in a
 // test with a route. The field's page is the network's; the worker answers /help alone.
@@ -21,7 +20,6 @@ import { drivenByPlaywright } from './engines.ts'
 // A real `retest run` per engine.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
-const skip = drivenByPlaywright() ? undefined : "These cases are the Playwright driver's; set RETEST_DRIVER=playwright to run them."
 // Made up, with spaces so its encoded forms differ.
 const value = 'Rk4p Zx7m-Hd2w 6Tq9'
 
@@ -186,7 +184,7 @@ function refusedAfterSecret(run: FinishedRun, name: string): { readonly message:
 }
 
 for (const engine of engines) {
-  test(`${engine}: a document a service worker answers after the secret is typed fails the test under R1`, { skip, timeout: 240_000 }, async (t) => {
+  test(`${engine}: a document a service worker answers after the secret is typed fails the test under R1`, { timeout: 240_000 }, async (t) => {
     const { baseUrl, arrived } = await serve(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, baseUrl)} }, secrets: { password: env('RETEST_WORKER_PASSWORD') } }`),
@@ -243,7 +241,7 @@ for (const engine of engines) {
   })
 }
 
-test("chromium: with the site's worker off, serviceWorkers: 'block', the secret is typed in a test with a route (D186)", { skip, timeout: 120_000 }, async (t) => {
+test("chromium: with the site's worker off, serviceWorkers: 'block', the secret is typed in a test with a route (D186)", { timeout: 120_000 }, async (t) => {
   const { baseUrl, arrived } = await serve(t)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${targetOf('chromium', baseUrl, ", serviceWorkers: 'block'")} }, secrets: { password: env('RETEST_WORKER_PASSWORD') } }`),

@@ -17,8 +17,8 @@ import type { Channel, InboxContext, SecretContext } from './types.ts'
 export type LoadedStart = { readonly command: string; readonly ready: string; readonly cwd: string; readonly timeoutMs?: number }
 
 /**
- * A named device, or a screen of the config's own with `isMobile` filled in. A name is one of Retest's own devices, or,
- * on the Playwright driver, one of Playwright's, which the driver reads from Playwright's table.
+ * A named device, or a screen of the config's own with `isMobile` filled in. A name is one of Playwright's devices,
+ * which the driver reads from Playwright's table.
  */
 export type LoadedEmulation = DeviceName | (string & {}) | Emulation
 

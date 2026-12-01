@@ -30,7 +30,6 @@ import {
   timed,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { observationOf } from '../support/observation.ts'
 import { earlyClock } from '../unit/early-waits-clock.ts'
 
@@ -93,15 +92,10 @@ test('names are compared with the ends trimmed and each run of whitespace read a
 // C-001: the title says both drivers' outcomes; Retest's own leave an inert element out, the Playwright driver finds it.
 test('role leaves out what aria-hidden, display, hidden and visibility hide, and an inert element on Retest\'s own drivers; the Playwright driver finds the inert one (C-001)', async (t) => {
   const page = await locatorsPage(t)
-  if (drivenByPlaywright()) {
-    // Playwright's role finder leaves out what aria-hidden, display, hidden and visibility hide, but not what inert
-    // hides, which the browser's own tree leaves out (SURFACE C-001).
-    assert.deepEqual(await observe(page, byRole('button', 'Delete')), observationOf([{ text: 'shown', visible: true }, { text: 'inert', visible: true }]))
-    assertOk(await click(page, { ...byRole('button', 'Delete'), pick: 'first' }))
-    return
-  }
-  assert.deepEqual(await observe(page, byRole('button', 'Delete')), observationOf([{ text: 'shown', visible: true }]))
-  assertOk(await click(page, byRole('button', 'Delete')))
+  // Playwright's role finder leaves out what aria-hidden, display, hidden and visibility hide, but not what inert
+  // hides, which the browser's own tree leaves out (SURFACE C-001).
+  assert.deepEqual(await observe(page, byRole('button', 'Delete')), observationOf([{ text: 'shown', visible: true }, { text: 'inert', visible: true }]))
+  assertOk(await click(page, { ...byRole('button', 'Delete'), pick: 'first' }))
 })
 
 test('a name is passed to the page as a value, never read as code', async (t) => {
@@ -134,7 +128,7 @@ test('role finds through an open shadow root, in the order the page shows, and s
   const observed = { trees: await lookup(byRole('button', 'tree', false)), inRoot: await lookup(byRole('button', 'Tree two')) }
   // On the Playwright driver the order is Playwright's: the document's matches, then each open shadow root's (SURFACE
   // C-001, C-038).
-  const trees = drivenByPlaywright() ? ['one', 'three', 'two'] : ['one', 'two', 'three']
+  const trees = ['one', 'three', 'two']
   engineCase.assertOutcome(t, observed, { trees, inRoot: ['two'] })
   assert.equal((await observe(page, byRole('button', 'Tree framed'))).count, 0)
 })
@@ -165,10 +159,9 @@ test('label finds a form control by each source of its name, and reads its value
   // Playwright's getByLabel reads a <label>, aria-label and aria-labelledby, never a title or a placeholder, which
   // Chrome's tree also names a field by, and it finds the button whose aria-label says Email too, after the field
   // (SURFACE C-003).
-  const playwright = drivenByPlaywright()
-  const notLabels = playwright ? ['Search tasks', 'City'] : []
+  const notLabels = ['Search tasks', 'City']
   for (const [label, value] of values) {
-    const observation = await observe(page, playwright && label === 'Email' ? { ...byLabel(label), pick: 'first' } : byLabel(label))
+    const observation = await observe(page, label === 'Email' ? { ...byLabel(label), pick: 'first' } : byLabel(label))
     if (notLabels.includes(label)) {
       assert.equal(observation.count, 0, label)
       continue
@@ -182,15 +175,10 @@ test('label finds a form control by each source of its name, and reads its value
 test('label finds form controls; Retest\'s own drivers skip a button with the same name and a hidden field, the Playwright driver finds both (C-003, C-170)', async (t) => {
   const page = await locatorsPage(t)
   assert.equal((await observe(page, byRole('button', 'Email'))).count, 1)
-  if (drivenByPlaywright()) {
-    // Playwright's getByLabel finds any element an aria-label names, the button too (SURFACE C-003), and a field that is
-    // hidden (C-170).
-    assert.deepEqual(await texts(page, byLabel('Email')), ['', 'email button'])
-    assert.equal((await observe(page, byLabel('Hidden field'))).count, 1)
-    return
-  }
-  assert.equal((await observe(page, byLabel('Email'))).value, 'email by label for')
-  assert.equal((await observe(page, byLabel('Hidden field'))).count, 0)
+  // Playwright's getByLabel finds any element an aria-label names, the button too (SURFACE C-003), and a field that is
+  // hidden (C-170).
+  assert.deepEqual(await texts(page, byLabel('Email')), ['', 'email button'])
+  assert.equal((await observe(page, byLabel('Hidden field'))).count, 1)
 })
 
 test('label follows the same exact rule: case and whole name, or any part in any case', async (t) => {
@@ -198,14 +186,14 @@ test('label follows the same exact rule: case and whole name, or any part in any
   assert.equal((await observe(page, byLabel('email'))).value, 'email in lower case')
   const both = await observe(page, byLabel('EMAIL', false))
   // On the Playwright driver the button whose aria-label says Email is named by the label too (SURFACE C-003).
-  const emails = drivenByPlaywright() ? 3 : 2
+  const emails = 3
   assert.equal(both.count, emails)
   const { value: result, ms } = await timed(fill(page, byLabel('EMAIL', false), 'new@example.test', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
   assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false }): it matches ${emails} elements, and a locator must match exactly one. Retest did not fill any of them.`)
   assert.ok(ms < 1000, `ambiguity should fail at once, took ${ms} ms`)
-  const field = drivenByPlaywright() ? { ...byLabel('Email'), pick: 'first' as const } : byLabel('Email')
+  const field = { ...byLabel('Email'), pick: 'first' as const }
   assert.equal((await observe(page, field)).value, 'email by label for')
 })
 
@@ -279,31 +267,9 @@ test('an action on a locator that matches nothing fails as not found when the ti
   assertOk(await goto(page, '/'))
   for (const locator of [byRole('button', 'Missing'), byLabel('Missing'), byText('Missing')]) {
     await t.test(describeLocator(locator), async (each) => {
-      if (drivenByPlaywright()) {
-        // The early clock follows the old drivers' own look in the page; the Playwright driver's look is its engine's,
-        // so the case runs on the real clock.
-        const failure = failureOf(await click(page, locator, 300))
-        assert.equal(failure.class, 'not_found')
-        assert.match(failure.message, /no element matched within 300 ms/)
-        return
-      }
-      const clock = earlyClock(each, 300)
-      let missing = false
-      const enter = IsolatedWorld.prototype.enter
-      each.mock.method(IsolatedWorld.prototype, 'enter', async function (this: IsolatedWorld, ...args: Parameters<IsolatedWorld['enter']>) {
-        const seen = await enter.call(this, ...args)
-        if (!missing && args[0] === prepareFunction && isRecord(seen.value) && seen.value['status'] === 'missing') {
-          missing = true
-          clock.spend(300)
-        }
-        return seen
-      })
-      // Advance the deadline only after the real browser answered the missing lookup. Host scheduling must not turn
-      // a test of not_found into a test of an unanswered page; the driver's final read still uses the real browser.
-      const result = await clock.run(click(page, locator, 300), () => missing)
-      clock.restore()
-      assert.ok(missing, 'the browser confirmed the locator matched nothing')
-      const failure = failureOf(result)
+      // The early clock follows the old drivers' own look in the page; the Playwright driver's look is its engine's,
+      // so the case runs on the real clock.
+      const failure = failureOf(await click(page, locator, 300))
       assert.equal(failure.class, 'not_found')
       assert.match(failure.message, /no element matched within 300 ms/)
     })

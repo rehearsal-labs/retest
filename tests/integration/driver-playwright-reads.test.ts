@@ -7,7 +7,7 @@ import { HELD_IMAGE_MS, READS_TITLE } from '../../fixtures/task-app/reads-page.t
 import { leftOutMembers, leftOutMessage } from '../../src/api/left-out.ts'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, filesHolding, runProject, testNamed, textHolds, writeProject, type FinishedRun } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Lane D6, C-065 to C-070b: navigation options, the whole address and title, the reads of an element, the waits, and
 // clear, focus, blur and a scroll into view, through whole runs of `retest run` on Chromium, Firefox and WebKit on the
@@ -15,8 +15,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // with only such checks passes with R2's warning. A password field's value and a field a secret was typed into are
 // never read (R1). focus() goes only to an element a person could reach (R7). With the switch off, Retest's own
 // Chromium driver refuses each new member by name with the one error, and what it already did stays as it was.
-
-const onPlaywright = drivenByPlaywright()
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.
@@ -31,7 +29,7 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
-const engines: readonly TestEngine[] = (onPlaywright ? (['chromium', 'firefox', 'webkit'] as const) : (['chromium'] as const)).map(engineNamed)
+const engines: readonly TestEngine[] = ((['chromium', 'firefox', 'webkit'] as const)).map(engineNamed)
 
 // The secrets the runs declare. Each is made of characters an address writes as they are.
 const cardSecret = 'card-4242-value'
@@ -327,7 +325,7 @@ function testIdOf(finished: FinishedRun, name: string): string {
 }
 
 for (const engine of engines) {
-  test(`${engine.label}: navigation and page reads on the Playwright driver`, { skip: onPlaywright ? false : 'the Playwright driver only' }, async (t) => {
+  test(`${engine.label}: navigation and page reads on the Playwright driver`, { skip: false}, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app, playwrightTests(app))
     assert.equal(finished.exit.code, 1, finished.stderr)
@@ -435,7 +433,7 @@ for (const engine of engines) {
     }
   })
 
-  test(`${engine.label}: Retest's own driver refuses each new member by name and keeps what it did`, { skip: onPlaywright ? "Retest's own drivers only" : false }, async (t) => {
+  test(`${engine.label}: Retest's own driver refuses each new member by name and keeps what it did`, { skip: "Retest's own drivers only"}, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app, ownDriverTests())
     // A refusal by name ends its test as Retest's own error, and a run with one exits 2.

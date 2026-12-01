@@ -21,7 +21,6 @@ import { browserEnvironment, NavigationTracker } from '../../src/driver/playwrig
 import { fillSecret } from '../../src/driver/playwright/secrets.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { browserPath, setupMs } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // The guard on input (R7) and the last check before a secret (R1), on Chromium, Firefox and WebKit, through
 // Playwright's own calls, before lane B2's actions call the guard. Each page listens on its window in the capture phase
@@ -29,7 +28,7 @@ import { drivenByPlaywright } from './engines.ts'
 // stopped. Firefox and WebKit run with the Playwright driver's switch, whose image carries their builds.
 
 const runFile = promisify(execFile)
-const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const canary = 'guard-canary-5d1e7c3a9b'
 
 const browsers = new Map<WebEngine, Promise<Browser>>()
@@ -421,7 +420,7 @@ const stackReader = String.raw`<script>
   window.__keep = () => { window.__found.push(new Error().stack.filter(Boolean).map(String).join('\n')) }
 </script>`
 
-test('chromium: a page that reads the functions on its stack, from a focus listener or a prototype trap, holds no function of the guard and no name of its bridge', { skip: drivenByPlaywright() ? false : 'the guard runs on the Playwright driver' }, async (t) => {
+test('chromium: a page that reads the functions on its stack, from a focus listener or a prototype trap, holds no function of the guard and no name of its bridge', { skip: false}, async (t) => {
   const site = await serve(t, {
     // A focus listener: a secret fill focuses the field inside the guard's own arming.
     '/focus': `<!doctype html><meta charset="utf-8">${stackReader}<input id="a" data-testid="a"><script>document.getElementById('a').addEventListener('focus', () => window.__keep())</script>`,

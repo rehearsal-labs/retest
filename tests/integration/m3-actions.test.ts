@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import { openApp } from './browser-harness.ts'
 import { assertStdoutIsEvents, eventsOf, runCli, runRetest, scenario, testNamed } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Acceptance check 1, the rest of wave 1: select, check, uncheck and scroll through the command line, against real
 // Chrome and the task app's choices and scroll pages, which show every change, click and wheel event they hear.
@@ -100,8 +99,8 @@ test('select chooses by label, by value and from a list with the keyboard; check
   // On the Playwright driver Playwright's own wait then found the cover still there until the time ran out, which the
   // details say too, with the count of events the guard stopped: a cover that stays. The guard's stop is R7's on every
   // driver (D151, review 3 finding 7).
-  const stopped = drivenByPlaywright() ? { covering: '<span class="cover" data-testid="hover-cover">', waitedMs: taken.failure?.details?.['waitedMs'], stoppedEvents: taken.failure?.details?.['stoppedEvents'] } : {}
-  if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(taken.failure?.details))
+  const stopped = { covering: '<span class="cover" data-testid="hover-cover">', waitedMs: taken.failure?.details?.['waitedMs'], stoppedEvents: taken.failure?.details?.['stoppedEvents'] }
+  assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(taken.failure?.details))
   assert.deepEqual([taken.status, taken.failure?.class, taken.failure?.details], [
     'failed',
     'not_actionable',

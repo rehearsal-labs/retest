@@ -25,7 +25,6 @@ import {
   sharedBrowser,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Every finder against the shadow checkout fixture, whose controls and text live in open shadow roots nested two deep,
 // with slots and one closed root: what each finder finds through the roots, in the order the page shows them, and each
@@ -65,7 +64,7 @@ const css = (selector: string): LocatorRecipe => ({ by: 'css', selector })
 
 // The three tasks in the order a look lists them: as the page shows them, or on the Playwright driver as Playwright's
 // finders list them, the document's matches first and then each open shadow root's (SURFACE C-001, C-038).
-const tasks = drivenByPlaywright() ? ['Task two', 'Task one', 'Task three'] : ['Task one', 'Task two', 'Task three']
+const tasks = ['Task two', 'Task one', 'Task three']
 const status = byTestId('status')
 const buyStatus = byTestId('buy-status')
 

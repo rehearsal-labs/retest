@@ -13,12 +13,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
+import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptFiles } from '../../src/runner/files.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { agentHost, openOn } from './agent-harness.ts'
 import { assertOk, byLabel, byRole, byTestId, click, failureOf, goto, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, within } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest, launchTestElectron } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // File inputs, the file picker and downloads on Chrome, driven at the driver: what reaches the page and the server, what
 // the page hears, and what the browser saves. The runner's half, the files given by content and the downloads it keeps,
@@ -61,13 +62,13 @@ function giveChooser(page: OwnedPage, chooser: string, paths: readonly string[])
 // the page hears `cancel`. On the Playwright driver Firefox's picker sends `cancel` as it closes, and Chromium's and
 // WebKit's tell the page nothing.
 function closedPickerHeard(input: string): string {
-  return drivenByPlaywright() && engineUnderTest().name !== 'firefox' ? '' : `${input} cancel\n`
+  return engineUnderTest().name !== 'firefox' ? '' : `${input} cancel\n`
 }
 
 // What the page hears as a picker opens: Playwright's Firefox closes each picker as it opens, so on the Playwright driver
 // a Firefox page hears `cancel` before the files arrive, as on Retest's own Firefox driver.
 function pickerOpenHeard(input: string): string {
-  return drivenByPlaywright() && engineUnderTest().name === 'firefox' ? `${input} cancel\n` : ''
+  return engineUnderTest().name === 'firefox' ? `${input} cancel\n` : ''
 }
 
 async function writeReport(t: TestContext, name = 'report.pdf', bytes: Buffer = report): Promise<string> {
@@ -305,7 +306,7 @@ test('a download a script starts from a blob is saved too, under a name a file c
   const signal = new AbortController().signal
   // Playwright's WebKit on Linux suggests the name with an underscore for its space; the page suggested "tasks report.csv",
   // which WebKit on macOS keeps.
-  const webKitName = drivenByPlaywright() && engineUnderTest().name === 'webkit' && process.platform === 'linux'
+  const webKitName = engineUnderTest().name === 'webkit' && process.platform === 'linux'
   for (const expected of webKitName ? ['tasks_report.csv', 'tasks_report-2.csv'] : ['tasks-report.csv', 'tasks-report-2.csv']) {
     const waiting = files.download('web', { timeoutMs: defaultTimeouts.action, signal })
     assertOk(await click(page, 'export-script'))
@@ -335,13 +336,11 @@ test('a download the server breaks off fails, saying how much arrived, and leave
   assert.equal(saved.failure.class, 'not_actionable')
   // Playwright tells no bytes of a download: on its driver the failure says the browser's own words, where it gives
   // some, and that it does not say how much arrived.
-  const stoppedWords = drivenByPlaywright()
-    ? /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
-    : /^The browser stopped the download of broken\.csv after \d+ of 100000 bytes had arrived, and gives no reason\. Retest saved nothing\.$/
+  const stoppedWords = /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
   assert.match(saved.failure.message, stoppedWords)
   const [event] = events
   assert.ok(event?.type === 'download' && event.state === 'canceled', JSON.stringify(event))
-  assert.equal(event.totalBytes, drivenByPlaywright() ? undefined : 100000)
+  assert.equal(event.totalBytes, undefined)
   assert.deepEqual(existsSync(folder) ? readdirSync(folder) : [], [])
 })
 
@@ -361,7 +360,7 @@ test('a download nobody waits for is still saved and written down, and one still
   files.close()
   // The server breaks this download 50 ms in. Chrome still holds it when the test ends; Playwright's Firefox and WebKit
   // may have given it up by then, and the record then says it was stopped. Neither is ever a saved file.
-  const ended = drivenByPlaywright() && engineUnderTest().name !== 'chromium' ? ['unfinished', 'canceled'] : ['unfinished']
+  const ended = engineUnderTest().name !== 'chromium' ? ['unfinished', 'canceled'] : ['unfinished']
   const unfinished = events.at(-1)
   assert.ok(unfinished?.type === 'download' && ended.includes(unfinished.state), JSON.stringify(unfinished))
   assert.equal(unfinished.suggestedFilename, 'broken.csv')
@@ -428,7 +427,7 @@ test('a download a target=_blank link starts in a new tab is the page\'s, saved 
   const [event] = await downloadEvents(events, 1)
   // Playwright tells such a download as the page's own on every engine: the tab the link opened for it never becomes a
   // page of its own, which Retest's own Chromium driver saw.
-  assert.deepEqual([event?.state, event?.startedIn, event?.awaited], ['completed', drivenByPlaywright() ? undefined : 'popup', true])
+  assert.deepEqual([event?.state, event?.startedIn, event?.awaited], ['completed', undefined, true])
 })
 
 test('a download a frame of another site starts is the page\'s own, and one from a frame of a page it opened is taken as begun in a popup', async (t) => {
@@ -497,7 +496,7 @@ test('an Electron window takes files by label and through a caught picker, as a 
   writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-files-electron', private: true, main: 'main.mjs' }))
   writeFileSync(join(appPath, 'main.mjs'), ELECTRON_FILES_MAIN)
   writeFileSync(join(appPath, 'index.html'), ELECTRON_FILES_PAGE)
-  const electron = await launchTestElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
+  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 }, defaultTimeouts.setup)
   t.after(() => electron.close(defaultTimeouts.cleanup))
   const page = await electron.newPage({}, defaultTimeouts.setup)
   const path = await writeReport(t)

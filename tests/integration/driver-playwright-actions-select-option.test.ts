@@ -7,14 +7,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 
 // Playwright's forms of selectOption on the Playwright driver (lane D3: C-020), on the engine RETEST_TEST_ENGINE names:
 // a string that names an option by its value or its label, an object of value, label and index, each of which must
 // match, and a list of these for a select that takes several. Each choice is made with keys, as select() makes it, and
 // the answer names the values of the options chosen.
 
-const skip = drivenByPlaywright() ? false : "selectOption's forms are the Playwright driver's; run with RETEST_DRIVER=playwright"
 const browser = sharedBrowser()
 const country = byTestId('country')
 const toppings = byTestId('toppings')
@@ -42,7 +40,7 @@ function valuesOf(result: CommandResult): readonly string[] | undefined {
   return result.ok && result.kind === 'select' ? result.values : undefined
 }
 
-test('each form chooses its option with keys and answers with its value', { skip }, async (t) => {
+test('each form chooses its option with keys and answers with its value', async (t) => {
   const owned = await opened(t)
   assert.deepEqual(valuesOf(await selectOption(owned, country, [{ label: 'Chile' }])), ['cl'])
   assert.deepEqual(valuesOf(await selectOption(owned, country, [{ value: 'mx' }])), ['mx'])
@@ -54,7 +52,7 @@ test('each form chooses its option with keys and answers with its value', { skip
 })
 
 // The choices reach Retest's engine in its selector part, written with a quote as %27 (third review, finding 2).
-test('an option whose label or value holds a quote, a double quote, a backtick or >> is chosen by it', { skip }, async (t) => {
+test('an option whose label or value holds a quote, a double quote, a backtick or >> is chosen by it', async (t) => {
   const owned = await opened(t)
   assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ label: "Ada's task" }])), ["it's"])
   assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ value: 'say "hi"' }])), ['say "hi"'])
@@ -63,14 +61,14 @@ test('an option whose label or value holds a quote, a double quote, a backtick o
   assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ value: "it's" }])), ["it's"])
 })
 
-test('an option already chosen sends nothing and still answers with its value', { skip }, async (t) => {
+test('an option already chosen sends nothing and still answers with its value', async (t) => {
   const owned = await opened(t)
   assertOk(await selectOption(owned, country, [{ label: 'Mexico' }]))
   const again = await selectOption(owned, country, [{ value: 'mx' }])
   assert.deepEqual(again.ok && again.kind === 'select' ? [again.changed, again.values] : again, [false, ['mx']])
 })
 
-test('a list chooses exactly those options of a select that takes several, and answers with their values', { skip }, async (t) => {
+test('a list chooses exactly those options of a select that takes several, and answers with their values', async (t) => {
   // One unbroken run of options, which WebKit's list box can be given with keys too.
   const owned = await opened(t)
   assert.deepEqual(valuesOf(await selectOption(owned, toppings, [{ index: 1 }, { label: 'Peppers' }, { text: 'on' }], true)), ['ol', 'pe', 'on'])
@@ -78,7 +76,7 @@ test('a list chooses exactly those options of a select that takes several, and a
   t.diagnostic(JSON.stringify(held))
 })
 
-test('a string that names one option by its value and another by its label fails as ambiguous, and keys that match no option fail as not found', { skip }, async (t) => {
+test('a string that names one option by its value and another by its label fails as ambiguous, and keys that match no option fail as not found', async (t) => {
   const owned = await opened(t)
   const ambiguous = failureOf(await selectOption(owned, country, [{ text: 'b' }]))
   assert.equal(ambiguous.class, 'ambiguous', JSON.stringify(ambiguous))

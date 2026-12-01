@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { INVOICE_COUNT, invoiceAmountOf, TEAM } from '../../fixtures/task-app/workflow-lists-page.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
 import { failedAtIn, lineOf } from './workflow-harness.ts'
 
 // Release 1 workflow family 8, find items in lists and tables, against real Chrome and the task app's team table
@@ -96,10 +95,9 @@ test('workflow family 8: the rows read in order, cells are found by name, a colu
   // and both checks fail where the row is shown (D122). Neither driver passes them.
   for (const name of [namedRowCount, namedRowHidden]) {
     const ended = testNamed(run, name)
-    if (drivenByPlaywright()) {
-      assert.deepEqual([ended.status, ended.failure?.class], ['failed', 'check_failed'], `${name}: ${JSON.stringify(ended.failure)}`)
-      continue
-    }
+    assert.deepEqual([ended.status, ended.failure?.class], ['failed', 'check_failed'], `${name}: ${JSON.stringify(ended.failure)}`)
+    continue
+
     assert.deepEqual([ended.status, ended.failure?.class], ['error', 'unsupported'], name)
     assert.match(ended.failure?.message ?? '', /gives a table row no name from its cells/)
   }

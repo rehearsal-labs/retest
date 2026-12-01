@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
 import { openApp } from './browser-harness.ts'
 import { configSource, runProject, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Lane D4, C-032: `page.waitForEvent()` set up before its action, through whole runs of `retest run`, on Chromium, Firefox
 // and WebKit on the Playwright driver. A dialog, a popup, a file picker and a download are each waited for before the
@@ -13,8 +13,6 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // dialog: a dialog nothing waited for still fails the click that opened it (R8). A wait nothing awaits fails as
 // `not_awaited`, and one that sees nothing fails when its time runs out. With the switch off, Retest's own Chromium
 // driver refuses each wait by name, and the wrapping forms stay its own.
-
-const onPlaywright = drivenByPlaywright()
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.
@@ -31,7 +29,7 @@ function engineNamed(name: EngineName): TestEngine {
 
 // The Playwright driver runs every engine on every system; Retest's own drivers are held to Chromium here, where the
 // refusal is the same on each.
-const engines: readonly TestEngine[] = (onPlaywright ? (['chromium', 'firefox', 'webkit'] as const) : (['chromium'] as const)).map(engineNamed)
+const engines: readonly TestEngine[] = ((['chromium', 'firefox', 'webkit'] as const)).map(engineNamed)
 
 const names = {
   dialog: 'a dialog waited for before the click is handed over, and its answer lets the click end',
@@ -145,19 +143,6 @@ for (const engine of engines) {
   test(`${engine.label}: page.waitForEvent() set up before its action`, async (t) => {
     const finished = await run(t, engine)
     assert.equal(finished.exit.code, 1, finished.stderr)
-    if (!onPlaywright) {
-      // Retest's own driver refuses each wait set up before its action by name. The refusal is Retest's own, so a failure
-      // of the test's that followed it, such as the click left running, leads the result, and the refusal is among its lines.
-      for (const [name, event] of [[names.dialog, 'dialog'], [names.unwaited, 'popup'], [names.popup, 'popup'], [names.together, 'popup'], [names.two, 'popup'], [names.chooser, 'filechooser'], [names.download, 'download'], [names.nothing, 'popup']] as const) {
-        const failure = testNamed(finished, name).failure
-        // The one error is three lines, and may follow the test's own failure in `also`: look for it in the whole text.
-        const text = `${failure?.class ?? ''}: ${failure?.message ?? ''}\n${String(failure?.details?.['also'] ?? '')}`
-        const capability = { dialog: 'dialogs', popup: 'windows', filechooser: 'filePicker', download: 'downloads' }[event]
-        const refusal = `unsupported: Not supported: ${capability}\nRetest's own Chromium driver cannot wait for one with page.waitForEvent('${event}'), set up before its action.\nWrap the action that opens it instead: `
-        assert.ok(text.includes(refusal), `${name}: ${JSON.stringify(failure)}`)
-      }
-      return
-    }
     for (const name of [names.dialog, names.popup, names.together, names.two, names.chooser, names.download]) assert.deepEqual(ending(finished, name), { status: 'passed' }, name)
 
     const unwaited = ending(finished, names.unwaited)
