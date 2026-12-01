@@ -30,7 +30,7 @@ import { readLook } from './finders.ts'
 import { pinnedKey } from './finders-identity.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
-import { buildSteps, locate } from './locators.ts'
+import { buildSteps, locate, locateIn } from './locators.ts'
 import { notSupported } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
@@ -175,26 +175,67 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   const pointed = { action: touch ? 'tap' : 'click', options: pointerOptionsOf(command) } as const
   const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action, pointer: pointed })
   if (failure !== undefined) return { ok: false, failure }
-  const stayed = await awaitChecked(found.locator, wanted, call)
-  if (stayed !== undefined) {
+  // The state is read through the test's own locator as it finds the control now: a page that draws the box again as
+  // it changes shows the tick in the box now in its place. Retest never clicks again, whatever it reads.
+  const after = await awaitChecked(afterInput(session, command.locator, found.locator), wanted, call)
+  const verb = touch ? 'tap' : 'click'
+  const done = touch ? 'tapped' : 'clicked'
+  if (after.kind === 'stayed') {
     const said = wanted ? 'unchecked' : 'checked'
-    return {
-      ok: false,
-      failure: { class: 'not_actionable', message: `Could not ${action}: Retest ${touch ? 'tapped' : 'clicked'} it once, and it stayed ${said}. Retest does not ${touch ? 'tap' : 'click'} again.`, details: { check: 'state', inputSent: true } },
-    }
+    return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest ${done} it once, and it stayed ${said}. Retest does not ${verb} again.`, details: { check: 'state', inputSent: true } } }
   }
+  if (after.kind === 'unread') return { ok: false, failure: stateUnread({ action, done, verb, recipe: command.locator, count: after.count, wanted: kind === 'check' ? 'checked' : 'unchecked' }) }
   return { ok: true, kind, changed: true, ...(via === undefined ? {} : { via }), page: found.page }
 }
 
+/** What reading a control after its one click found: as asked, still not as asked, or no one control to read. */
+type CheckedAfter = { readonly kind: 'as-asked' } | { readonly kind: 'stayed' } | { readonly kind: 'unread'; readonly count: number | undefined }
+
 // Reads the control until it is as asked, or the time runs out. A read the page answers with no single control, as
-// while it replaces the box, waits for the next. Undefined once it is as asked.
-async function awaitChecked(locator: Locator, wanted: boolean, call: Call): Promise<'stayed' | undefined> {
+// while it draws the box again, waits for the next. Once the time is up, a control read as not asked stayed so; a
+// locator that then finds none or several, or one Retest could not read, leaves the state unknown, with the count.
+async function awaitChecked(locator: Locator, wanted: boolean, call: Call): Promise<CheckedAfter> {
+  let last: { readonly checked: boolean | null } | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     const read = await readOrNothing(locator, { read: 'checked' }, checkedSchema, call)
-    if (read?.checked === wanted) return undefined
-    if (finalRead) return 'stayed'
+    if (read?.checked === wanted) return { kind: 'as-asked' }
+    if (finalRead) {
+      const count = read === undefined ? await countAfter(locator) : 1
+      return count === 1 && (read ?? last) !== undefined ? { kind: 'stayed' } : { kind: 'unread', count }
+    }
+    if (read !== undefined) last = read
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
+// The failure for a control Retest clicked once and could then read no single one of: input went, and whether it took
+// is unknown (R4). It names how many the test's locator matched, and Retest never clicks again.
+function stateUnread({ action, done, verb, recipe, count, wanted }: { readonly action: string; readonly done: string; readonly verb: string; readonly recipe: LocatorRecipe; readonly count: number | undefined; readonly wanted: string }): Failure {
+  const found = count === undefined || count === 1 ? `Retest could not read the control ${describeLocator(recipe)} matched` : `${describeLocator(recipe)} matched ${count === 0 ? 'no element' : `${count} elements`}, not one`
+  return { class: 'outcome_unknown', message: `Could not ${action}: Retest ${done} it once, and then ${found}, so it cannot tell whether it is ${wanted}. Retest does not ${verb} again.`, details: { check: 'state', count: count ?? null, inputSent: true } }
+}
+
+/**
+ * The locator a read after input goes through: the test's own, as it resolves now, never the pin. The pin holds the
+ * input to the element the runner judged; after it, the question is what the element the test named shows, and a page
+ * that draws that element again as it changes shows it in the element now in its place. `pinned` stands in only for a
+ * recipe that builds no locator, which the input's own found.
+ *
+ * @example const now = afterInput(session, command.locator, found.locator)
+ */
+export function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator): Locator {
+  const located = locateIn(session.page, recipe)
+  return located.ok ? located.locator : pinned
+}
+
+// How many elements a locator matches, read once the call's time is up, with a short time of its own; undefined when
+// the page did not answer.
+async function countAfter(locator: Locator): Promise<number | undefined> {
+  try {
+    return await new Call({ timeoutMs: explainingMs }).within(locator.count())
+  } catch {
+    return undefined
   }
 }
 

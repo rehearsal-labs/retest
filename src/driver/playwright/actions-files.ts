@@ -6,7 +6,7 @@ import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { s } from '../../protocol/schema.ts'
-import { deliverUnguarded, endWatch, findOne, nextPause, pinnedGone, readAnswered, readOrNothing, startWatch, thrownFailure } from './actions.ts'
+import { afterInput, deliverUnguarded, endWatch, findOne, nextPause, pinnedGone, readAnswered, readOrNothing, startWatch, thrownFailure } from './actions.ts'
 import { notReady } from './actions-failures.ts'
 
 // Files given to a file input, through Playwright's `setInputFiles`, so the page hears the browser's own `input` and
@@ -65,7 +65,8 @@ export async function setInputFiles(session: PageSession, command: Extract<Resol
   // the call's time, as the read before the call is: a page busy as the files arrive, as one a browser just started
   // draws, answers a first read late. A heard change already says it, and its input may be gone, so that is read once.
   const read = heard.changes.length === 0 ? readAnswered : readOrNothing
-  const now = await read(found.locator, { read: 'files' }, filesSchema, call)
+  // Read through the test's own locator as it finds the input now, never the pin: what the page shows after the files.
+  const now = await read(afterInput(session, command.locator, found.locator), { read: 'files' }, filesSchema, call)
   const held = now?.status === 'ok' ? now.files : undefined
   const carried = heard.changes.at(-1) ?? held
   if (carried === undefined) return { ok: true, kind: 'setInputFiles', page: found.page }
