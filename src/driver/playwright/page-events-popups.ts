@@ -207,9 +207,19 @@ async function titleOf(popup: Page, shown: string): Promise<string | undefined> 
 export type Closing = { readonly page: Page; readonly engine: WebEngine; readonly dialogs: PageDialogs; readonly call: Call }
 
 // Playwright's WebKit runs a page's beforeunload handlers when asked to close with them, and then leaves open a page whose
-// handlers asked nothing, popup or not (playwright-core 1.65.1, measured on Linux). How long a close waits there for a
-// beforeunload dialog before it takes the page as asking nothing and closes it without its handlers, which have run.
-const unaskedCloseMs = 2000
+// handlers asked nothing, popup or not (playwright-core 1.65.1, measured on Linux). A script call sent after the close
+// request is answered only once the page has run those handlers, and a dialog one of them asks for comes before that
+// answer. So a page that answers with no beforeunload dialog asked nothing, and is closed without its handlers, which
+// have run. A page that never answers keeps the close waiting until the command's time is up, and one that answers after
+// the command ended is left as it is.
+function afterHandlers(page: Page, unasked: () => boolean): void {
+  page.evaluate('true').then(
+    () => {
+      if (unasked() && !page.isClosed()) page.close().catch(() => undefined)
+    },
+    () => undefined,
+  )
+}
 
 /**
  * `close`: closes a page as a person closing it would, its `beforeunload` handlers first,
@@ -227,9 +237,7 @@ export async function closePage({ page, engine, dialogs, call }: Closing): Promi
     if (dialog.type() === 'beforeunload') asked = true
   }
   page.on('dialog', heard)
-  const unasked = engine !== 'webkit' ? undefined : setTimeout(() => {
-    if (!asked && !page.isClosed()) page.close().catch(() => undefined)
-  }, unaskedCloseMs)
+  let ended = false
   const stopDialog = dialogs.onClosed(({ type, accepted }) => {
     if (type === 'beforeunload' && !accepted) resolve({ ok: false, failure: keptByBeforeunload('close the page', true) })
   })
@@ -241,13 +249,14 @@ export async function closePage({ page, engine, dialogs, call }: Closing): Promi
       // A page that went as it was asked to close may take the answer with it.
       if (!page.isClosed()) throw error
     }
+    if (engine === 'webkit') afterHandlers(page, () => !asked && !ended)
     return await promise
   } finally {
+    ended = true
     page.off('close', closed)
     page.off('dialog', heard)
     stopDialog()
     clearTimeout(timer)
-    clearTimeout(unasked)
   }
 }
 
