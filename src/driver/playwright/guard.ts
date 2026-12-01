@@ -97,14 +97,15 @@ export type GuardRecord = {
   readonly inPlace: boolean
   /** For a drag: whether the page began an HTML drag, which the guard hears before any listener of the page. */
   readonly dragStarted?: boolean
-  /**
-   * For a fill the guard saw arrive: whether its field heard an input event, which the browser sends only once the field
-   * took the text. Undefined where the guard said nothing of it (no guard in place, or a document that replaced its own)
-   * and where the fill sent the page to another document. A fill is done by what its field holds (actions-text-held.ts);
-   * this only excuses a field that took the text and then changed it.
-   */
-  readonly heardInput?: boolean
 }
+
+/**
+ * For a fill the guard saw arrive: whether its field heard an input event, which the browser sends only once the field
+ * took the text. Undefined where the guard said nothing of it (no guard in place, or a document that replaced its own)
+ * and where the fill sent the page to another document. A fill is done by what its field holds (actions-text-held.ts);
+ * this only excuses a field that took the text and then changed it.
+ */
+export type HeardInput = { readonly heardInput?: boolean }
 
 const recordsOfResults = new WeakMap<CommandResult, GuardRecord>()
 
@@ -137,7 +138,7 @@ export function keepGuardRecord(result: CommandResult, record: GuardRecord | und
 }
 
 /** What `guardedInput` answers. */
-export type Guarded<T> = { readonly ok: true; readonly value: T; readonly guard: GuardRecord; readonly page: PageFacts | undefined } | { readonly ok: false; readonly failure: Failure }
+export type Guarded<T> = ({ readonly ok: true; readonly value: T; readonly guard: GuardRecord; readonly page: PageFacts | undefined } & HeardInput) | { readonly ok: false; readonly failure: Failure }
 
 /** How a fill of a secret arms the guard on top of what any input does. */
 export type SecretArming = {
@@ -529,7 +530,7 @@ class GuardedRun {
       const filled = seen.status === 'seen' && arming.action === 'fill' && seen.navigated === null ? { heardInput: seen.inputs > 0 } : {}
       if (judged.kind === 'reached') {
         if (seen.status === 'seen' && seen.navigated !== null) this.#tellNavigation(seen.navigated, armed.facts.href)
-        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged, ...filled }, page: pageFactsOf(armed.facts) }
+        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts), ...filled }
       }
       if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
       taken = judged

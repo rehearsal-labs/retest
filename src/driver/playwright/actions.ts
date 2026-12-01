@@ -8,7 +8,7 @@ import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
-import type { Between, GuardRecord, GuardTarget } from './guard.ts'
+import type { Between, GuardRecord, GuardTarget, HeardInput } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { ModifierName } from '../../protocol/keys.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
@@ -149,7 +149,7 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   const failure = await sentFailure(session, call, sent, { action, located: found.locator })
   if (failure !== undefined) return { ok: false, failure }
   if (!sent.ok) throw new Error('Retest answered a fill whose input failed as sent')
-  const untaken = await untakenText(session, call, { recipe: command.locator, located: found.locator, value: command.value, shown: stringLiteral(shorten(command.value)), guard: sent.guard })
+  const untaken = await untakenText(session, call, { recipe: command.locator, located: found.locator, value: command.value, shown: stringLiteral(shorten(command.value)), guard: sent.guard, heardInput: sent.heardInput })
   return untaken === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure: untaken }
 }
 
@@ -589,7 +589,7 @@ function mayStillHold(failure: Failure, modifiers: readonly ModifierName[]): Fai
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
-export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guard?: GuardRecord } | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
+export type Delivered<T> = ({ readonly ok: true; readonly value: T; readonly guard?: GuardRecord } & HeardInput) | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
 
 /**
  * Hands one input to Playwright through the guard on input (`guardedInput`, lane B6): within the time left, with a
@@ -604,7 +604,7 @@ export async function deliver<T>(session: PageSession, call: Call, target: Guard
     const sent = await guardedInput(session, call, target, (between) => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending((given) => send(given, between), limits)), action))
     if (!sent.ok) return { ok: false, failure: sent.failure }
     call.noteGuard(sent.guard)
-    return { ok: true, value: sent.value, guard: sent.guard }
+    return { ok: true, value: sent.value, guard: sent.guard, ...(sent.heardInput === undefined ? {} : { heardInput: sent.heardInput }) }
   } catch (error) {
     return { ok: false, error }
   } finally {

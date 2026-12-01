@@ -32,6 +32,8 @@ export type FilledText = {
   readonly shown: string
   /** What the guard did for the fill; undefined when its delivery kept no record. */
   readonly guard: GuardRecord | undefined
+  /** Whether the field heard an input event from the text, as the guard saw it (`HeardInput` in guard.ts). */
+  readonly heardInput: boolean | undefined
 }
 
 /**
@@ -39,16 +41,16 @@ export type FilledText = {
  * fill whose document went, replaced or sent on by the fill itself, is left as the guard judged it, since its field went
  * with it.
  *
- * @example await untakenText(session, call, { recipe, located, value: 'Ada', shown: "'Ada'", guard: sent.guard }) // undefined
+ * @example await untakenText(session, call, { recipe, located, value: 'Ada', shown: "'Ada'", guard: sent.guard, heardInput: sent.heardInput }) // undefined
  */
 export async function untakenText(session: PageSession, call: Call, filled: FilledText): Promise<Failure | undefined> {
-  const { guard } = filled
-  if (guard?.inPlace === true && guard.heardInput === undefined) return undefined
+  const { guard, heardInput } = filled
+  if (guard?.inPlace === true && heardInput === undefined) return undefined
   const at = await afterInputAnswered(session, filled.recipe, filled.located, call)
   const held = 'locator' in at ? await readAnswered(at.locator, { read: 'text-held' }, heldSchema, call) : undefined
   if (held !== undefined && holds(held, filled.value)) return undefined
-  if (guard?.heardInput === true) return undefined
-  return untaken(filled, held, guard?.heardInput === false)
+  if (heardInput === true) return undefined
+  return untaken(filled, held, heardInput === false)
 }
 
 // A field's value is compared as it is; the text of an element a person types into with its runs of white space as one,

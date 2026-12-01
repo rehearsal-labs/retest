@@ -107,7 +107,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (typed.ok) {
       // The field is read back, compared here and never shown (actions-text-held.ts).
       // An empty text sends nothing at all: the runner refuses an empty secret, and an empty text bound to origins types none.
-      const untaken = command.value === '' ? undefined : await untakenText(session, call, { recipe, located: located.locator, value: command.value, shown: shownOf(command.secret), guard: typed.guard })
+      const untaken = command.value === '' ? undefined : await untakenText(session, call, { recipe, located: located.locator, value: command.value, shown: shownOf(command.secret), guard: typed.guard, heardInput: typed.heardInput })
       return untaken === undefined ? { ok: true, kind: 'fill', page: typed.page ?? found.page } : { ok: false, failure: untaken }
     }
     // A field the page removed between the look and the arming is looked for again while time is left.
