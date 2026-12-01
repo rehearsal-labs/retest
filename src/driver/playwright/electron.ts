@@ -46,7 +46,7 @@ import { endGroup, groupAlive } from './runtime.ts'
 import { watchGroup } from './runtime-watch.ts'
 
 // Lane B8, Electron (V2): an Electron app on Playwright's Electron support, `_electron.launch` with the app's own
-// binary, in place of Retest's own Chromium driver over a private debugging pipe. What Playwright leaves out when it is
+// binary. What Playwright leaves out when it is
 // given a binary, Retest adds (electron-launch.ts): its own environment, never the whole of this process's; a data
 // folder for each launch, or the one the config names; the sandbox on, on Linux too; Chromium's fake keychain on
 // macOS; and a binary that is not Electron, or one built with its inspector fuse off, refused by name before anything

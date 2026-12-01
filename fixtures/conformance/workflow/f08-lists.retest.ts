@@ -2,7 +2,7 @@ import { expect, test } from '@rehearsal-labs/retest'
 import { INVOICE_COUNT, invoiceAmountOf, TEAM } from '../../task-app/workflow-lists-page.ts'
 
 // Workflow family 8, find items in lists and tables: F8.1 to F8.4, as tests/integration/workflow-lists.test.ts runs
-// them on Chrome, with F8.1 as two tests: the table read by position and its cells by name, and a row by name refused.
+// them on Chrome, with F8.1 as two tests: the table read by position and its cells by name, and a row found by its name.
 
 const byName = TEAM.map((member) => member.name).sort((first, second) => first.localeCompare(second, 'en'))
 const byTasks = TEAM.map((member) => member.tasks).sort((first, second) => first - second)
@@ -22,10 +22,9 @@ test('reads the table row by row and finds a member by name', async ({ page }) =
   await expect(page.getByRole('columnheader', { name: 'Role' })).toBeVisible()
 })
 
-// Chrome's accessibility tree gives a table row no name from its cells and Retest computes none, so a row found by its
-// name would match nothing, and a check that it is hidden would pass beside a row on screen. Retest refuses the lookup
-// by name before the page is asked, on every engine; a row is taken by position, as above.
-test('a table row found by its name is refused by name at once', async ({ page }) => {
+// Playwright's role engine names a table row from its cells, so a row is found by its name, as Playwright finds it
+// (D163).
+test('a table row is found by its name', async ({ page }) => {
   await page.goto('/workflow/team')
   await expect(page.getByRole('row', { name: secondRow })).toBeVisible()
 })

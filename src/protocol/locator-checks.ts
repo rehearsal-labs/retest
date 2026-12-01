@@ -1284,16 +1284,3 @@ function titlePatternRule(pattern: TextPattern): PageRule {
 }
 
 const titleUnread = 'The page was opening another document, so Retest could not read its title.'
-
-/**
- * A page address as Retest records one: origin and path, with no credentials, query or fragment, and only the
- * scheme of an address without a host. The browser's `originAndPath` writes the page's own address the same way.
- *
- * @example pageAddress(new URL('https://app.test/tasks?page=2#top')) // 'https://app.test/tasks'
- */
-export function pageAddress(url: URL): string {
-  if (url.host !== '') return `${url.protocol}//${url.host}${url.pathname}`
-  if (url.protocol === 'file:') return `file://${url.pathname}`
-  if (url.protocol === 'about:') return `about:${url.pathname}`
-  return url.protocol
-}

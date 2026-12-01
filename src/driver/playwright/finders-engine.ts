@@ -75,7 +75,7 @@ export const lookEngineSource: string = String.raw`(() => {
   }
   const childrenOf = (node) => (node instanceof Element && node.shadowRoot ? [...node.childNodes, ...node.shadowRoot.childNodes] : [...node.childNodes])
   // An element's text is that of its text nodes, outside script, style, template and noscript, then its open shadow
-  // root's, as the old drivers' looks read it.
+  // root's.
   const textOf = (element) => {
     let text = ''
     for (const child of childrenOf(element)) {

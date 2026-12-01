@@ -9,7 +9,7 @@ import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { smallestBudget } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
-import { describeRoutePattern, describeRouteRequest, ownDriverRoute, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
+import { describeRoutePattern, describeRouteRequest, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { madeUpAfterSecretCheck, secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
@@ -26,9 +26,7 @@ type RouteMessage = Extract<ChildMessage, { type: 'route' }>
  * ends, and Retest removes nothing before then. A refused change is the parent's own failure, as a refused wait for a
  * file is, which fails the test whatever its process claims; so is a request whose route's answer the browser refused,
  * which the page failed in its place. A pattern is redacted whole before it is cut, so no part of a secret is left at
- * the cut. A page of the Playwright driver takes routes by Playwright's rules, of the page or of its browser context
- * (C-041, C-042); on a page of Retest's own drivers, what they never built is refused by name, and what they take is
- * checked in the words they always used, so nothing changes there.
+ * the cut. A page takes routes by Playwright's rules, of the page or of its browser context (C-041, C-042).
  */
 export class TestRoutes {
   readonly #host: TestHost
@@ -69,16 +67,8 @@ export class TestRoutes {
     // gives the same error.
     const refused = undeclared(page.capabilities, ['routes'])
     if (refused !== undefined) return { ok: false, failure: refused }
-    if (page.addRouteIn !== undefined && page.removeRoutesIn !== undefined) return byPlaywright({ add: page.addRouteIn.bind(page), remove: page.removeRoutesIn.bind(page) }, request, budget)
-    if (page.addRoute === undefined || page.removeRoute === undefined) return { ok: false, failure: notSupported(page.capabilities, { capability: 'routes' }) }
-    const own = ownDriverRoute(request, (cannot, instead) => notSupported(page.capabilities, { capability: 'routes', cannot, instead }))
-    if (!own.ok) return own
-    if (own.request.kind === 'add') {
-      const added = await page.addRoute(own.request.pattern, own.request.answer, budget)
-      return added.ok ? { ok: true, kind: 'added' } : added
-    }
-    const removed = await page.removeRoute(own.request.pattern, budget)
-    return removedReply({ kind: 'remove', pattern: own.request.pattern }, removed)
+    if (page.addRouteIn === undefined || page.removeRoutesIn === undefined) return { ok: false, failure: notSupported(page.capabilities, { capability: 'routes' }) }
+    return byPlaywright({ add: page.addRouteIn.bind(page), remove: page.removeRoutesIn.bind(page) }, request, budget)
   }
 
   // A change is written down whether it was made or refused, then answered, its failure redacted, if anyone still waits.

@@ -8,7 +8,7 @@
 // runs on it. The guard never reads the text that is typed: no `data`, no field's value, and a key's name only to compare
 // it with the modifiers a pointer action holds, such as Shift for a Shift-click (lane D3), never to keep or tell it.
 //
-// Retest compiles without the DOM's types, so the page's code is text, as the old drivers' page scripts are.
+// Retest compiles without the DOM's types, so the page's code is text.
 
 /** The two event names of one process's bridge: the request the finder sends, and the guard's reply. */
 export type BridgeNames = { readonly request: string; readonly reply: string; readonly report: string }

@@ -45,31 +45,24 @@ describe("page.url() and page.title() (C-066, C-067)", () => {
     assert.deepEqual(commandsOf(messages), [])
   })
 
-  check("on a page whose driver tells no whole address, Retest's own drivers', page.url() reads the page as before and is awaited", async () => {
+  check('on a page that tells no address, as a native app\'s, page.url() is refused by name, and nothing is sent', async () => {
     const { runPage, commands } = inProcessRun('a.retest.ts', pageWithText('Saved'))
-    let address: string | undefined
-    const verdict = await runPage(async ({ page }) => {
-      address = await page.url()
+    const verdict = await runPage(({ page }) => {
+      page.url()
     })
-    assert.equal(verdict.status, 'passed', JSON.stringify(verdict.failure))
-    assert.equal(address, 'http://127.0.0.1:4173/')
-    assert.deepEqual(commands, [{ kind: 'observePage' }])
+    assert.equal(verdict.failure?.class, 'unsupported')
+    assert.equal(verdict.failure?.message, "page.url() reads a web page's address, and this app's page has none.")
+    assert.deepEqual(commands, [])
   })
 
-  check('page.title() gives the whole title on a page that tells its whole address, and the cut title on any other', async () => {
+  check('page.title() gives the whole title, however long', async () => {
     const long = `Report ${'x'.repeat(400)}`
-    const titled: (page: string) => ReturnType<typeof inProcessRun> = (address) => inProcessRun('a.retest.ts', (command) => (command.kind === 'observePage' ? { ok: true, kind: 'observePage', observation: { url: address, title: long } } : undefined), { addresses: { page: address } })
-    const whole = titled('http://127.0.0.1:4173/')
+    const { runPage } = inProcessRun('a.retest.ts', (command) => (command.kind === 'observePage' ? { ok: true, kind: 'observePage', observation: { url: 'http://127.0.0.1:4173/', title: long } } : undefined), { addresses: { page: 'http://127.0.0.1:4173/' } })
     let read = ''
-    await whole.runPage(async ({ page }) => {
+    await runPage(async ({ page }) => {
       read = await page.title()
     })
     assert.equal(read, long)
-    const own = inProcessRun('a.retest.ts', (command) => (command.kind === 'observePage' ? { ok: true, kind: 'observePage', observation: { url: 'http://127.0.0.1:4173/', title: long } } : undefined))
-    await own.runPage(async ({ page }) => {
-      read = await page.title()
-    })
-    assert.equal(read.length, 300)
   })
 })
 

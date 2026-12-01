@@ -91,7 +91,7 @@ const anyLabel = /(?:)/
  * inside its own label, such as `<label>Size <select>…</select></label>`, whose label is read without the control's own
  * words. Playwright compares the whole text of such a label, the select's options included, so a whole match never
  * finds it; the control's name, which Playwright reads from its labels leaving the control's content out, holds the
- * label's words alone, as Retest's own drivers read them from the browser's names. A select and a text area are the
+ * label's words alone. A select and a text area are the
  * controls with words of their own. Under Playwright's dialect, and for a match on any part, Playwright's own finder
  * answers alone.
  *

@@ -141,6 +141,9 @@ export class FakePage implements OwnedPage {
   /** The options the runner opened the page with. */
   readonly options: NewPageOptions
   readonly #navigation = new Set<(navigation: PageNavigation) => void>()
+  readonly #addressListeners = new Set<(address: string) => void>()
+  /** The whole address of the latest commit, as the driver tells it; a new page is at about:blank. */
+  #address = 'about:blank'
   /** Settles the title of each navigation told whose title has not settled yet. */
   #unsettledTitles: (() => void)[] = []
   title = ''
@@ -345,6 +348,16 @@ export class FakePage implements OwnedPage {
     return () => this.#navigation.delete(listener)
   }
 
+  /** The main frame's whole address as of its latest commit, as the Playwright driver tells it. */
+  get address(): string {
+    return this.#address
+  }
+
+  onAddress(listener: (address: string) => void): () => void {
+    this.#addressListeners.add(listener)
+    return () => this.#addressListeners.delete(listener)
+  }
+
   async dispose(): Promise<void> {
     await this.#browser.options.holdClosing?.(this.#browser.pages.indexOf(this))
     await sleep(this.#browser.options.disposeDelayMs ?? 0)
@@ -365,6 +378,8 @@ export class FakePage implements OwnedPage {
     this.#settleTitles()
     const address = `${url.origin}${url.pathname}`
     this.url = address
+    this.#address = url.href
+    for (const listener of this.#addressListeners) listener(url.href)
     this.documentTitle = this.#browser.options.titles?.[url.pathname] ?? ''
     const title = Promise.withResolvers<string | undefined>()
     const settle = (): void => title.resolve(this.#rawTitle())

@@ -48,8 +48,7 @@ const longestPauseMs = 200
 /**
  * Looks before the action until every element it names matches exactly one element and R7 allows the input, within the
  * action's time, on a page whose driver leaves the look to the runner (`runnerLooks`). Any other page, and any action
- * that names no element, passes at once: Retest's own drivers and the phone and Mac drivers look for themselves this
- * round. A look the page fails, as one whose time ran out while a document was on its way, fails the action with the
+ * that names no element, passes at once: the phone and Mac drivers look for themselves this round. A look the page fails, as one whose time ran out while a document was on its way, fails the action with the
  * look's own failure, and nothing is sent.
  *
  * @example const looked = await lookBeforeAction({ page, command: { kind: 'click', locator }, deadline, signal, touch: false })
@@ -147,7 +146,7 @@ async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutM
 /**
  * The action as the runner tells the page to send it (R7, lane C2): on a page whose driver leaves the look to the
  * runner, a click on an app whose target emulates a touch screen is a tap, and a check or an uncheck taps. Any other
- * page or action goes as it is; Retest's own drivers decide a tap themselves until they are deleted.
+ * page or action goes as it is.
  *
  * @example toldInput(page, { kind: 'click', locator }, true) // { kind: 'tap', locator }
  */
@@ -412,7 +411,7 @@ export function stillOpening(failure: Failure, action: { readonly command: PageC
   }
 }
 
-// The verb an action held for a document is refused with, as Retest's own drivers name it.
+// The verb an action held for a document is refused with.
 function openingVerb(command: PageCommand, touch: boolean): string {
   if (command.kind === 'click') return touch ? 'tap' : 'click'
   if (command.kind === 'dragTo') return 'drag'

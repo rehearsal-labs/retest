@@ -51,7 +51,7 @@ import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 //
 // The browser is started through Playwright's browser server, on the loopback address and a path nobody can guess, and
 // Retest connects to it in the same process: Playwright gives the browser's process, which Retest needs to own and end
-// its process group, only through the server. The browser gets the old drivers' environment, every hidden variable left
+// its process group, only through the server. The browser gets this process's environment, every hidden variable left
 // out, and Chrome's sandbox stays on. Playwright's handlers for Ctrl-C and SIGTERM are off, so Retest's own run ends its
 // browsers. No trace, HAR or video is ever started: Playwright records none unless asked. The browser's own output is
 // read from the server's process, redacted line by line, into the browser's log.
@@ -413,8 +413,8 @@ export function runtimeRefusal(options: NewPageOptions, engine: WebEngine): Fail
 export { captureState, contextOptionsFor } from './runtime-context.ts'
 
 /**
- * The environment a browser starts with: this process's, every variable `hidden` names left out, as the old drivers
- * start Chrome and Firefox, and Playwright's own debug switches taken out.
+ * The environment a browser starts with: this process's, every variable `hidden` names left out, and Playwright's own
+ * debug switches taken out.
  *
  * @example browserEnvironment(['RETEST_PASSWORD'], { PATH: '/usr/bin', RETEST_PASSWORD: 'x' }) // { PATH: '/usr/bin' }
  */
@@ -911,7 +911,7 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
 // Whether the browser named a reason of its own for a navigation it had an answer to: a Chromium code other than its
 // word for an aborted load, as for a proxy that asks for credentials or an error answer with no body, or a Firefox error
 // code. Such a navigation was not given up: the browser opens its error page for it, which Chromium may tell only after
-// the navigation's failure, so its words are quoted, as Retest's own drivers quote them. Chromium's `net::ERR_ABORTED`
+// the navigation's failure, so its words are quoted. Chromium's `net::ERR_ABORTED`
 // and Firefox's `NS_BINDING_ABORTED` are their words for an answer with no content; a download is Playwright's
 // "Download is starting" on every engine (Playwright 1.65.1, measured by lane B9 on Linux).
 function namesItsReason(errorText: string): boolean {

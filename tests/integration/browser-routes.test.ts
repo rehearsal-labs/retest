@@ -35,13 +35,13 @@ async function routesPage(t: TestContext, options: { proxy?: string } = {}): Pro
 }
 
 async function addRoute(page: OwnedPage, pattern: RoutePattern, answer: RouteAnswerRecord): Promise<void> {
-  assert.ok(page.addRoute !== undefined, 'a Chrome page answers requests with routes')
-  assert.deepEqual(await page.addRoute(pattern, answer, defaultTimeouts.action), { ok: true })
+  assert.ok(page.addRouteIn !== undefined, 'a Chrome page answers requests with routes')
+  assert.deepEqual(await page.addRouteIn('page', pattern, answer, defaultTimeouts.action), { ok: true })
 }
 
 async function removeRoute(page: OwnedPage, pattern: RoutePattern): Promise<number> {
-  assert.ok(page.removeRoute !== undefined)
-  const removed = await page.removeRoute(pattern, defaultTimeouts.action)
+  assert.ok(page.removeRoutesIn !== undefined)
+  const removed = await page.removeRoutesIn('page', pattern, defaultTimeouts.action)
   assert.ok(removed.ok, JSON.stringify(removed))
   return removed.removed
 }
@@ -198,8 +198,8 @@ test('Firefox and WebKit answer routes too, and take them away again', { skip: e
         else process.env['RETEST_TEST_ENGINE'] = previous
       })
       const page = await openPage(t, owned)
-      assert.deepEqual(await page.addRoute?.('**/api/tasks', stubbed, 1000), { ok: true })
-      assert.deepEqual(await page.removeRoute?.('**/api/tasks', 1000), { ok: true, removed: 1 })
+      assert.deepEqual(await page.addRouteIn?.('page', '**/api/tasks', stubbed, 1000), { ok: true })
+      assert.deepEqual(await page.removeRoutesIn?.('page', '**/api/tasks', 1000), { ok: true, removed: 1 })
     })
   }
 })
@@ -224,7 +224,7 @@ test('a status Chrome has no phrase of its own for still answers the request, wi
 test('a redirect a route answers is marked on its own hop, and the page that follows it is not', async (t) => {
   const { page, counts } = await routesPage(t)
   if (engineUnderTest().name === 'webkit') {
-    const refused = await page.addRoute?.('**/api/jump', { status: 302, headers: { location: '/routes/api/tasks' } }, defaultTimeouts.action)
+    const refused = await page.addRouteIn?.('page', '**/api/jump', { status: 302, headers: { location: '/routes/api/tasks' } }, defaultTimeouts.action)
     assert.equal(refused?.ok === false ? refused.failure.class : undefined, 'unsupported', JSON.stringify(refused))
     assert.match(refused?.ok === false ? refused.failure.message : '', /^Not supported: routes\nThe Playwright driver on WebKit cannot answer page\.route\(\) with a made-up redirect: Playwright's WebKit never follows a made-up 302/)
     assert.equal(await removeRoute(page, '**/api/jump'), 0, 'no route was added')

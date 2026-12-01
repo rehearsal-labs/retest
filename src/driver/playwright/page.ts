@@ -41,7 +41,7 @@ import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { markSecretField } from './finders-reads.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
-import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
+import { addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -314,14 +314,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   armPopup(options: PopupWaitOptions): Promise<PopupArming> {
     return this.#events.armPopup(options)
-  }
-
-  addRoute(pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-    return addRoute(this.#session, pattern, answer, timeoutMs)
-  }
-
-  removeRoute(pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval> {
-    return removeRoute(this.#session, pattern, timeoutMs)
   }
 
   onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {

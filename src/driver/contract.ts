@@ -225,7 +225,7 @@ export type BrowserCommand =
 /**
  * A `check` or `uncheck` as the page runs it. `tap` says the runner decided that its click is a tap, since the app's
  * target emulates a touch screen (R7, lane C2). A driver that leaves the look to the runner (`runnerLooks`) taps or
- * clicks as told; Retest's own drivers decide it themselves until they are deleted.
+ * clicks as told.
  */
 export type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
 
@@ -376,8 +376,7 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * runner looks once and again through `execute({ kind: 'observe' })` until each element the action names matches
    * exactly one, judges what R7 asks of it, words every refusal, and only then hands the action over with what is left of
    * its time. Such a driver's look returns every match and never picks one, and its finder names a table row from its
-   * cells. Absent on Retest's own web drivers until they are deleted, and on the phone and Mac drivers, which keep their
-   * own looks this round.
+   * cells. Absent on the phone and Mac drivers, which keep their own looks this round.
    */
   readonly runnerLooks?: true
   /**
@@ -441,22 +440,14 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   armPopup?(options: PopupWaitOptions): Promise<PopupArming>
   /** File pickers and downloads, a capability of Chromium, Firefox and WebKit pages. Absent on a driver that has neither. */
   readonly files?: FilesCapability | undefined
-  /**
-   * Mocked responses, a capability of Chromium pages: adds a route, which answers every request of the page whose
-   * address `pattern` matches with `answer` from then on, before every route added earlier, within `timeoutMs`. A popup
-   * shares the routes of the page that opened it. A page that cannot answers `unsupported`, naming where it runs.
-   */
-  addRoute?(pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult>
-  /** Removes every route added with `pattern`, within `timeoutMs`, and says how many went. */
-  removeRoute?(pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval>
   /** Tells of each request a route matched whose answer Chrome refused, which the page failed in its place. */
   onRouteRefused?(listener: (refusal: RouteRefusal) => void): () => void
   /**
    * Routes by Playwright's rules, a capability of the Playwright driver (C-041, C-042): adds a route of this page, or with
    * `scope` 'context' of its browser context, which answers every page of the context, the popups it opens included,
    * after a page's own routes. A glob follows Playwright's rules, and one that starts with neither `*` nor a scheme is
-   * read against the page's base address; a regular expression and a URL pattern are taken too. On a page without it,
-   * the runner gives `addRoute` what it takes and refuses the rest by name.
+   * read against the page's base address; a regular expression and a URL pattern are taken too. A page without it
+   * changes no route, and the runner refuses each change by name.
    */
   addRouteIn?(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult>
   /**
@@ -487,7 +478,7 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   /**
    * The main frame's whole address as of its latest commit, query and fragment included, as the driver has it now, on a
    * driver that tells it (lane D6, C-066). The runner hands it, redacted, to the test's `page.url()`, which reads it at
-   * once. Absent on Retest's own drivers, whose `page.url()` reads the page as before.
+   * once. Absent on the phone and Mac drivers, whose apps have no address.
    */
   readonly address?: string | undefined
   /**

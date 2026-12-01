@@ -204,7 +204,7 @@ async function titleOf(popup: Page): Promise<string | undefined> {
 export type Closing = { readonly page: Page; readonly dialogs: PageDialogs; readonly call: Call }
 
 /**
- * `close`: closes a page as a person closing it would, its `beforeunload` handlers first, as Retest's own drivers do,
+ * `close`: closes a page as a person closing it would, its `beforeunload` handlers first,
  * and waits for it to go. Playwright's `close()` runs them only when asked. A `beforeunload` dialog dismissed keeps the
  * page open, and the close fails at once, saying so. A page still open once the command's time is up fails as a timeout,
  * with its input sent.

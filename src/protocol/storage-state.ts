@@ -30,7 +30,7 @@ export type StoredDatabase = { name: string; version: number; stores: StoredObje
 
 /**
  * One origin's `localStorage`, as name and value pairs, and its IndexedDB databases, when the driver that saved the
- * state reads them: the Playwright driver does, and Retest's own drivers leave `indexedDB` out.
+ * state reads them, as the Playwright driver does.
  */
 export type StoredOrigin = { origin: string; localStorage: { name: string; value: string }[]; indexedDB?: StoredDatabase[] }
 

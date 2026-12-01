@@ -697,12 +697,10 @@ export class RunningTest {
     // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
     const testIdAttribute = this.#options.testIdAttribute
     const command = testIdAttribute === undefined || page instanceof NativePageAdapter ? message.command : withTestIdAttributeIn(message.command, testIdAttribute)
-    // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
-    const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
     // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
     // a locator form it lacks is named by the member that needs it (lane D1).
     const forms = locatorFormUndeclared(page.capabilities, commandLocators(command))
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor)
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -809,7 +807,7 @@ export class RunningTest {
     if (read.answer === 'fault') return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
     // R4 (SURFACE part 5): a driver's own time that ran out once, as the driver says, its input was sent or may have been
     // leaves the action's outcome unknown, which is never the app's failure. One that sent nothing fails the step as a
-    // timeout, and so does one that says nothing of its input, as Retest's own drivers answer, which stay as they were.
+    // timeout, and so does one that says nothing of its input.
     const said = result.ok ? undefined : inputSaid(result.failure)
     if (read.answer === 'timeout' && !result.ok && (said === 'sent' || said === 'unknown')) return { ok: false, failure: { ...result.failure, class: 'outcome_unknown' } }
     return result
@@ -1359,7 +1357,7 @@ export class RunningTest {
     const answer = (sent: FilesAnswer): void => process.send({ type: 'files-result', id, answer: sent.ok ? sent : { ok: false, failure: this.#options.redactor?.redactFailure(sent.failure) ?? sent.failure } })
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest waited for nothing.')
     if (refusal !== undefined) return answer({ ok: false, failure: withLocation(refusal, location) })
-    // A wait set up before its action is the Playwright driver's; Retest's own drivers refuse it by name (C-032).
+    // A wait set up before its action is the Playwright driver's; a page that cannot is refused it by name (C-032).
     const waited = request.kind === 'saved' ? undefined : this.#options.pages.get(request.app)
     if (request.kind !== 'saved' && request.waitForEvent === true && waited !== undefined && waited.waitsForEvents !== true) {
       const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download', waited.capabilities), location)
@@ -1789,19 +1787,6 @@ function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefin
   if (held === undefined) return undefined
   const happened = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret.`
   return ruleRefusal('R1', { class: 'usage', happened, todo: 'Find the element by its test id, or by text that holds no secret.' })
-}
-
-/**
- * A web command whose locator finds a table row by its name, in any step, which no browser engine answers truly:
- * Chrome's accessibility tree gives a row no name from its cells, and Retest computes none, so such a lookup finds
- * nothing and a check that the row is hidden, or that none match, would pass beside a row on screen. It is refused for
- * every action and every check before the page is asked. A native app's tree names its rows, so it is not refused there.
- */
-function namedRowProblem(command: PageCommand): Failure | undefined {
-  const named = commandLocators(command).some((locator) => locatorSteps(locator).some((step) => step.by === 'role' && step.role === 'row' && step.name !== undefined))
-  if (!named) return undefined
-  const message = "getByRole('row', { name }) finds no row on a web page: the browser's accessibility tree gives a table row no name from its cells, so the lookup would match nothing and a check that the row is hidden would pass while it is on screen. Find the row by its test id, or find the cell by its own text, such as getByText('Grace Hopper') or getByRole('cell', { name: 'Grace Hopper' })."
-  return failure('unsupported', message)
 }
 
 type ActionDetails = Pick<

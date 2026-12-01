@@ -661,8 +661,7 @@ export async function sentFailure<T>(session: PageSession, call: Call, sent: Del
 
 /**
  * The failure for what a Playwright action threw. A page lost meanwhile ends the command as lost. A check Playwright's
- * wait gave up on before any input fails as Retest's own drivers fail it, naming the check, and the element at its
- * centre when another covers it.
+ * wait gave up on before any input fails naming the check, and the element at its centre when another covers it.
  */
 export async function thrownFailure(session: PageSession, call: Call, error: unknown, action: string, located: Locator | undefined, where: Where = {}): Promise<Failure> {
   const lost = session.lost()

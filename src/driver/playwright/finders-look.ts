@@ -200,7 +200,7 @@ function withoutFragment(address: string): string {
 
 /**
  * The first step of a recipe that kept no element, and how many it matched before its pick; none when that is the last
- * step and it matched nothing, which the count of none already says, as the old drivers' looks leave it out.
+ * step and it matched nothing, which the count of none already says.
  */
 export async function firstEmptyStep(steps: readonly LocatedStep[], call: Call): Promise<EmptyStep | undefined> {
   // A single step with no pick that matched nothing says no more than the count of none.

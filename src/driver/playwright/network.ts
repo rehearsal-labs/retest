@@ -115,14 +115,6 @@ export function networkContextOptions(options: NewPageOptions): Pick<BrowserCont
 }
 
 /**
- * `page.route()`: adds a route, which answers every request of the page whose address `pattern` matches with `answer`
- * from then on, before every route added earlier, within `timeoutMs`. Sends no input.
- */
-export function addRoute(session: PageSession, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-  return addRouteIn(session, 'page', pattern, answer, timeoutMs)
-}
-
-/**
  * `page.route()` or `context.route()`: adds a route of the page, or of its browser context, which answers every request
  * there whose address `pattern` matches by Playwright's rules with `answer` from then on, before every route added
  * earlier there, and a page's before its context's, within `timeoutMs`. Sends no input. A route of the context answers
@@ -158,11 +150,6 @@ export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: Route
     cannot: `answer ${scope}.route() with a made-up redirect: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting`,
     instead: 'Answer with the page the redirect leads to, or run this test on Chromium or Firefox.',
   })
-}
-
-/** `page.unroute()`: takes away every route added with `pattern`, within `timeoutMs`, and says how many went. */
-export function removeRoute(session: PageSession, pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval> {
-  return removeRoutesIn(session, 'page', pattern, timeoutMs)
 }
 
 /**

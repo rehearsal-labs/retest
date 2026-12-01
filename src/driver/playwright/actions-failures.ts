@@ -6,11 +6,11 @@ import { originAndPath } from '../../shared/page-url.ts'
 import { unreachedFailure, unreachedReasons, type ReachCheck } from '../../protocol/real-input.ts'
 import { notSupported } from '../capabilities.ts'
 
-// The failures of the actions lane, in the words Retest's own drivers use, so a test reads the same failure whichever
-// driver ran it. A check Playwright's wait gave up on is read from its call log; one Retest checks itself is read from
-// the page (actions-world.ts).
+// The failures of the actions lane, in Retest's own words, so a test reads the same failure on every engine. A check
+// Playwright's wait gave up on is read from its call log; one Retest checks itself is read from the page
+// (actions-world.ts).
 
-/** A check an element can fail before it takes input, named as Retest's own drivers name it. */
+/** A check an element can fail before it takes input, as Retest names it. */
 export type Check = ReachCheck
 
 // The lines Playwright's wait logs when an element fails one of its checks, in the words of release 1.65.1, which

@@ -64,8 +64,8 @@ export class AppWindows {
   }
 
   /**
-   * Marks the app as quitting, or gone: a window that closes from now on closes with the app, and keeps no `closedMs`,
-   * as Retest's own driver records it. Call it before Retest asks the app to quit, and once the app is lost.
+   * Marks the app as quitting, or gone: a window that closes from now on closes with the app, and keeps no `closedMs`.
+   * Call it before Retest asks the app to quit, and once the app is lost.
    */
   ending(): void {
     this.#ending = true

@@ -161,16 +161,14 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   reload(options?: HistoryOptions): Promise<void>
   /**
-   * Goes back one entry in the page's history and waits for that page, as the browser's back button does. On the
-   * Playwright driver a page with no earlier entry stays where it is and the call passes, as Playwright's does, and the
-   * step records that it stayed; on Retest's own drivers it fails, and nothing is sent.
+   * Goes back one entry in the page's history and waits for that page, as the browser's back button does. A page with
+   * no earlier entry stays where it is and the call passes, as Playwright's does, and the step records that it stayed.
    *
    * @example await page.goBack()
    */
   goBack(options?: HistoryOptions): Promise<void>
   /**
-   * Goes forward one entry in the page's history and waits for that page. A page with no later entry stays where it is
-   * on the Playwright driver, and fails on Retest's own drivers.
+   * Goes forward one entry in the page's history and waits for that page. A page with no later entry stays where it is.
    *
    * @example await page.goForward()
    */
@@ -196,15 +194,14 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * The page's whole address, at once, as Playwright's `page.url()` gives it: the address the page last committed, query
    * and fragment included, with every value Retest knows as a secret hidden as `{{name}}`. A token in the address that
    * no secret or inbox declares is readable by the test. It is a value of the test's own: to check the address, use
-   * `expect(page).toHaveURL()`. On Retest's own drivers it is the origin and path, read with a look, and must be awaited.
+   * `expect(page).toHaveURL()`.
    *
    * @example expect(page.url()).toContain('/tasks')
    */
   url(): string
   /**
    * Reads the page's whole title, with every value Retest knows as a secret hidden, waiting for a document on its way to
-   * arrive. It is empty for a page with no title. Records keep their cut of 300 code units. On Retest's own drivers the
-   * title is trimmed and cut to 300 code units.
+   * arrive. It is empty for a page with no title. Records keep their cut of 300 code units.
    *
    * @example const title = await page.title()
    */
@@ -304,10 +301,9 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
   /**
    * Answers every request of the page whose address `pattern` matches with `answer`, in the network's place, from now
    * on: a response, or a refusal. A later route answers before an earlier one, and a route of the page before a route
-   * of its context. It resolves once the page holds the route, so the next `goto` meets it. On the Playwright driver a
-   * glob follows Playwright's rules, `/api/tasks` is read against the app's base URL, and a `URLPattern` is taken too; a
-   * popup has routes of its own, and `page.context().route()` answers popups. On Retest's own drivers a glob is a whole
-   * address, and a popup shares the routes of the page that opened it.
+   * of its context. It resolves once the page holds the route, so the next `goto` meets it. A glob follows Playwright's
+   * rules, `/api/tasks` is read against the app's base URL, and a `URLPattern` is taken too; a popup has routes of its
+   * own, and `page.context().route()` answers popups.
    *
    * @example await page.route('/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Stubbed' }]) })
    */
@@ -537,10 +533,9 @@ export type InputFiles = string | FilePayload | readonly (string | FilePayload)[
 
 /**
  * Which requests a route answers: a glob of the address, query included, a `RegExp` searched for in the address, or a
- * `URLPattern`. On the Playwright driver a glob follows Playwright's rules: `*` matches any run without a `/`, `**` any
- * run, `{a,b}` either word, and a glob that starts with neither `*` nor a scheme is read against the app's base URL.
- * A `URLPattern` is matched by its parts, case and all. On Retest's own drivers a glob is a whole address, starting with
- * `*` or a scheme, and a `URLPattern` is refused.
+ * `URLPattern`. A glob follows Playwright's rules: `*` matches any run without a `/`, `**` any run, `{a,b}` either word,
+ * and a glob that starts with neither `*` nor a scheme is read against the app's base URL. A `URLPattern` is matched by
+ * its parts, case and all.
  */
 export type RoutePattern = string | RegExp | UrlPatternObject
 
@@ -581,8 +576,7 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
    * opens, by `window.open` or a link with a target, or a `BrowserWindow` the app's main process makes once the action's
    * command reached the app. Its commands, checks and failure screenshot are its own, and it closes when the
    * test ends, or with `close()`. The wait starts before the action, and lasts the action budget or its own
-   * `{ timeout }`. On the Playwright driver several waits may be armed at once, each taking its own window in the order
-   * the windows open; on Retest's own driver one window of an app waits at a time.
+   * `{ timeout }`. Several waits may be armed at once, each taking its own window in the order the windows open.
    *
    * @example const settings = await page.popup(() => page.getByRole('button', { name: 'Settings' }).click())
    */

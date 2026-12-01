@@ -184,8 +184,8 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   frames: async ({ page }) => assert.equal((await observe(page, framed)).count, 1),
   shadowRoots: async ({ page }) => assert.equal((await observe(page, byText('Shadow text'))).count, 1),
   routes: async ({ page }) => {
-    await ok(await (page.addRoute?.('**/never', { status: 204 }, actionMs) ?? { ok: false }), 'addRoute')
-    await ok(await (page.removeRoute?.('**/never', actionMs) ?? { ok: false }), 'removeRoute')
+    await ok(await (page.addRouteIn?.('page', '**/never', { status: 204 }, actionMs) ?? { ok: false }), 'addRouteIn')
+    await ok(await (page.removeRoutesIn?.('page', '**/never', actionMs) ?? { ok: false }), 'removeRoutesIn')
   },
   proxy: async (context) => {
     // WebKit on Windows keeps one proxy for its whole browser, so a page with another proxy than an open page's is refused
@@ -306,7 +306,7 @@ const asked: Readonly<Partial<Record<NamedCapability, (context: Context) => Prom
     assert.ok(arming !== undefined && !arming.ok, JSON.stringify(arming))
     return arming.failure
   },
-  routes: async ({ page }) => refusedBy(page.addRoute?.('**/never', { status: 204 }, actionMs) ?? Promise.resolve({ ok: true as const })),
+  routes: async ({ page }) => refusedBy(page.addRouteIn?.('page', '**/never', { status: 204 }, actionMs) ?? Promise.resolve({ ok: true as const })),
   frames: async ({ page }) => refusedBy(run(page, { kind: 'click', locator: framed })),
   layout: async ({ page }) => refusedBy(run(page, { kind: 'observeLayout', locator: byTestId('button') })),
   proxy: (context) => refusedOpening(context, { proxy: { server: 'http://127.0.0.1:9', bypass: [] } }),

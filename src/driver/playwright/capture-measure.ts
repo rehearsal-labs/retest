@@ -193,7 +193,7 @@ export async function measurePage(scope: FinderScope<Locator>, targets: readonly
 }
 
 // The first step of a target that kept no element, and how many it matched before its pick; none when that is the last
-// step and it matched nothing, which the count of none already says, as the old drivers' looks leave it out.
+// step and it matched nothing, which the count of none already says.
 function emptyStepOf(steps: number, target: number, counts: Readonly<Record<string, number>>): EmptyStep | undefined {
   for (let place = 0; place < steps; place++) {
     if ((counts[`t${target}s${place}kept`] ?? 0) > 0) continue

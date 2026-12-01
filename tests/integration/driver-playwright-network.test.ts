@@ -121,10 +121,10 @@ for (const engine of engines) {
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
     const { sink, observations } = hearing()
-    assert.ok(page.collectDiagnostics !== undefined && page.addRoute !== undefined)
+    assert.ok(page.collectDiagnostics !== undefined && page.addRouteIn !== undefined)
     const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
-    for (const name of abortReasons) assert.deepEqual(await page.addRoute(`**/refused/${name}`, { abort: name }, defaultTimeouts.action), { ok: true })
+    for (const name of abortReasons) assert.deepEqual(await page.addRouteIn('page', `**/refused/${name}`, { abort: name }, defaultTimeouts.action), { ok: true })
     assertOk(await goto(page, '/'))
     await observeUntil(page, 'status', (seen) => seen.text === 'Done')
     await observeUntil(page, 'ended', (seen) => seen.text === abortReasons.map((name) => `${name} failed`).join(', '))
@@ -147,9 +147,9 @@ for (const engine of engines) {
     const outer = `<!doctype html><title>Outer</title><iframe src="${other}/inner"></iframe>`
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
-    assert.ok(page.addRoute !== undefined)
-    assert.deepEqual(await page.addRoute('**/outer', { contentType: 'text/html', body: outer }, defaultTimeouts.action), { ok: true })
-    assert.deepEqual(await page.addRoute('http://localhost:*/inner', { contentType: 'text/html', body: '<!doctype html><p>From the route</p>' }, defaultTimeouts.action), { ok: true })
+    assert.ok(page.addRouteIn !== undefined)
+    assert.deepEqual(await page.addRouteIn('page', '**/outer', { contentType: 'text/html', body: outer }, defaultTimeouts.action), { ok: true })
+    assert.deepEqual(await page.addRouteIn('page', 'http://localhost:*/inner', { contentType: 'text/html', body: '<!doctype html><p>From the route</p>' }, defaultTimeouts.action), { ok: true })
     const { sink, observations, until } = hearing()
     assert.ok(page.collectDiagnostics !== undefined)
     const collection = await page.collectDiagnostics(sink, setupMs)
@@ -175,10 +175,10 @@ for (const engine of engines) {
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
     const { sink, observations } = hearing()
-    assert.ok(page.collectDiagnostics !== undefined && page.addRoute !== undefined)
+    assert.ok(page.collectDiagnostics !== undefined && page.addRouteIn !== undefined)
     const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
-    const added = await page.addRoute('**/jump', { status: 302, headers: { location: '/landing' } }, defaultTimeouts.action)
+    const added = await page.addRouteIn('page', '**/jump', { status: 302, headers: { location: '/landing' } }, defaultTimeouts.action)
     // Playwright's WebKit never follows a made-up redirect, whether a fetch or a navigation asked: the request waits for
     // good. WebKit refuses such a route by name.
     if (engine === 'webkit') {
@@ -252,9 +252,9 @@ for (const engine of engines) {
     const site = await servePages(t, { '/real': real })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
-    assert.ok(page.addRoute !== undefined)
-    assert.deepEqual(await page.addRoute('**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><input data-testid="field">' }, defaultTimeouts.action), { ok: true })
-    assert.deepEqual(await page.addRoute('**/api/data', { body: 'made-up data' }, defaultTimeouts.action), { ok: true })
+    assert.ok(page.addRouteIn !== undefined)
+    assert.deepEqual(await page.addRouteIn('page', '**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><input data-testid="field">' }, defaultTimeouts.action), { ok: true })
+    assert.deepEqual(await page.addRouteIn('page', '**/api/data', { body: 'made-up data' }, defaultTimeouts.action), { ok: true })
     const fill = { kind: 'fill' as const, locator: { by: 'testId' as const, value: 'field' }, value: canary, secret: 'password', allowedOrigins: [site.url] }
 
     assertOk(await goto(page, '/made-up'))
