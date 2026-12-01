@@ -16,6 +16,8 @@ Each case reaches the part of Retest that holds its rule, so it fails if that pa
 | R5 | rules.test.ts | R5: a failed check the test caught still fails the test |
 | R6 | rules.test.ts | R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner |
 | R6 | rules.test.ts | R6: toHaveURL() with a function is refused, since only the runner judges the page |
+| R6 | rules.test.ts | R6: a click the test's process sends after it said the test had ended is refused, and the test fails |
+| R6 | runner-end-of-body.test.ts (unit) | a command the process sends after it said the test passed fails the test under R6, and the page hears nothing of it |
 | R7 | rules.test.ts | R7: force is refused by name, and the page hears no click |
 | R7 | runner-before-action.test.ts | R7: a key on a hidden element is refused, and the page hears no key |
 | R7 | runner-before-action.test.ts | R7: a key the driver is handed for a field that is not enabled, as one the page disabled after the look, is refused as it goes |
@@ -39,7 +41,7 @@ When a rule stops a step, the failure starts with the rule and ends with what to
 
 ```
 Refused: R7 real-input
-Could not click getByRole('button', { name: 'Pay now' }) within 5000 ms: another element, <div class="cookie-banner">, covers its centre.
+Could not click getByRole('button', { name: 'Pay now' }): another element, <div class="cookie-banner">, was on top of it each time Retest pressed. Retest stopped each press before the page received it.
 Close what covers it first, or check that it belongs there.
 ```
 
@@ -216,6 +218,9 @@ A check that takes the test's own function as its judge is refused, as `toHaveUR
 `page.waitForEvent()` or `page.waitForURL()`. A pass the test's process sends for a check of the page that Retest did
 not judge, or on a look where the check fails, is refused too, and the test ends with `test_error`.
 
+Only Retest decides when a test has ended. Once the test's process says the test ended, Retest takes nothing more for
+it. A command, a check or anything else the process sends after that is refused, and the test ends with `test_error`.
+
 ```
 Refused: R6 runner-judges
 toHaveURL() takes no function. Only Retest's own process judges the page, on an address it read itself.
@@ -237,11 +242,12 @@ R7 names what Retest itself refuses or stops:
 - Input to a field that does not keep the keyboard focus.
 - Text or a key that would have landed in another element, or in a frame, because the keyboard focus moved before it
   arrived. Retest's guard stops it before the page hears it.
-- Input at an element another element covers. Retest's guard stops a press that lands on the cover.
+- A press, a release or a click that another element takes. Retest's guard stops it before the page hears it.
 - A value set by script outside the two exceptions below.
 
-A click, a fill or another action whose element stays hidden, disabled, read-only or moving fails as `not_actionable`
-with its reason and no rule. Playwright's own wait holds it back the same way, as a person's browser would.
+A click, a fill or another action whose element stays covered, hidden, disabled, read-only or moving fails as
+`not_actionable` with its reason and no rule. The wait before the input holds it back, as a person's browser would. A
+cover gets R7 only once the guard has stopped a press there.
 
 ```
 Refused: R7 real-input

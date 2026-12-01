@@ -99,8 +99,9 @@ test('an observed cover remains the refusal when the final read times out at the
     ok: false,
     failure: {
       class: 'not_actionable',
-      message: `Refused: R7 real-input\nCould not check getByTestId('covered') within 300 ms: another element, <span class="cover" data-testid="cover">, covers its centre.\nClose what covers it first, or check that it belongs there.`,
-      details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 300, rule: 'R7' },
+      // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
+      message: `Could not check getByTestId('covered') within 300 ms: another element, <span class="cover" data-testid="cover">, covers its centre.`,
+      details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 300 },
     },
   })
   assert.equal(reads, 2)

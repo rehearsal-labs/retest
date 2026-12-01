@@ -616,7 +616,8 @@ function unreadyFailure(last: Unready, command: DragCommand, deadline: Deadline)
     case 'blocked': {
       const locator = describeLocator(last.role === 'source' ? command.locator : command.target)
       const said = last.covering === null ? `${locator} ${checkWords[last.check]}` : `another element, ${last.covering}, covers the centre of ${locator}`
-      // R7's form, in the words every web driver shares (lane C4).
+      // In the words every web driver shares (lane C4): a cover the wait found is the wait failing, with no rule (review 3,
+      // finding 7).
       const action = `drag ${describeLocator(command.locator)} to ${describeLocator(command.target)}`
       return unreachedFailure({ action, check: last.check, said, covered: last.covering !== null, waitedMs, details: { element: last.role, check: last.check, covering: last.covering, waitedMs } })
     }

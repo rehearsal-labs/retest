@@ -8,7 +8,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
-import { focusMovedRefusal } from '../protocol/real-input.ts'
+import { coveredAdvice, focusMovedRefusal } from '../protocol/real-input.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { describeAction, pageSelectionSchema, selectionOf } from './element-queries.ts'
@@ -409,9 +409,11 @@ export function selectKeyFailure(verdict: GuardVerdict, intent: Extract<ActionIn
   }
 }
 
+// The guard stopped the input another element took, so R7 names it, as the Playwright driver's guard does (D151, review 3
+// finding 7).
 function pointerTaken({ verb, pointer }: PointerInput, target: string, { event, by }: Interception): Failure {
   const details = { check: 'hit-target', interceptedBy: by, event }
-  const failure = (reason: string): Failure => ({ class: 'not_actionable', message: `Could not ${verb} ${target}: ${reason}`, details })
+  const failure = (reason: string): Failure => ruleRefusal('R7', { class: 'not_actionable', happened: `Could not ${verb} ${target}: ${reason}`, todo: coveredAdvice, details })
   const { noun, done } = pointerWords[pointer]
   switch (pointerStages[pointer][event]) {
     case 'press':

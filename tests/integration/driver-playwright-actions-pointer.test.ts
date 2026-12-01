@@ -141,8 +141,9 @@ test('a click at a point another element covers is never pressed, and fails by n
   const failure = failureOf(await run(page, { kind: 'click', locator: target, position: { x: 10, y: 10 } }, 1500))
   t.diagnostic(`${engineUnderTest().label}: ${failure.class}: ${failure.message}`)
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
-  assert.equal(failure.message, `Refused: R7 real-input\nCould not click getByTestId('target') within 1500 ms: another element, <div data-testid="cover">, covers its point { x: 10, y: 10 }.\nClose what covers it first, or check that it belongs there.`)
-  assert.equal(failure.details?.['rule'], 'R7')
+  // A cover Playwright's own wait found is that wait failing, with no rule (D151, review 3 finding 7).
+  assert.equal(failure.message, `Could not click getByTestId('target') within 1500 ms: another element, <div data-testid="cover">, covers its point { x: 10, y: 10 }.`)
+  assert.equal(failure.details?.['rule'], undefined)
   assert.deepEqual([failure.details?.['atX'], failure.details?.['atY']], [10, 10])
   assert.deepEqual(await clicksOf(page), [])
   assertOk(await run(page, { kind: 'click', locator: target, position: { x: 150, y: 10 } }))
