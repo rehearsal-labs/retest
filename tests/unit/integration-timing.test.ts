@@ -47,6 +47,7 @@ const known: Readonly<Record<string, number>> = {
   'electron-popups.test.ts': 3,
   'electron-web-flow.test.ts': 2,
   'electron.test.ts': 3,
+  'evaluation-frames.test.ts': 9,
   'evaluation-handovers.test.ts': 2,
   'evaluation.test.ts': 1,
   'evidence-browsers.test.ts': 3,
