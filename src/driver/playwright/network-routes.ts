@@ -51,6 +51,8 @@ export type RouteTableOptions = {
   readonly baseUrl: string | undefined
   readonly onListenerError: (error: unknown) => void
   readonly onAnswered?: (request: Request, mark: RouteMark) => void
+  /** The name of the secret whose typing refuses a made-up answer to `request` (D150), or undefined when none does. */
+  readonly refusedBySecret?: (request: Request) => Promise<string | undefined>
 }
 
 /**
@@ -138,6 +140,9 @@ export class RouteTable {
     if (held === undefined) return void (await route.fallback().catch(ignore))
     const { answer } = held
     const scope = this.#options.scope === 'context' ? { scope: 'context' as const } : {}
+    // R1, D150: once a secret is typed into a page, no made-up document that could read its fields is served there.
+    const secret = 'abort' in answer ? undefined : await this.#options.refusedBySecret?.(request)
+    if (secret !== undefined) return this.#withheld(route, request, held, secret)
     const mark: RouteMark = 'abort' in answer ? { route: held.described, ...scope } : { route: held.described, status: answer.status ?? 200, ...scope }
     this.#marks.set(request, mark)
     this.#options.onAnswered?.(request, mark)
@@ -147,6 +152,18 @@ export class RouteTable {
     } catch (error) {
       await this.#refused(route, request, held, error)
     }
+  }
+
+  // A made-up answer a typed secret refuses: the request fails, and the refusal names the secret, for the runner to word.
+  async #withheld(route: Route, request: Request, held: HeldRoute, secret: string): Promise<void> {
+    try {
+      await route.abort('blockedbyclient')
+    } catch {
+      return
+    }
+    const scope = this.#options.scope === 'context' ? { scope: 'context' as const } : {}
+    this.#marks.set(request, { route: held.described, refused: 'R1', ...scope })
+    this.#refusals.emit({ refusal: { pattern: held.described, url: request.url(), reason: 'R1', secret, ...scope }, request })
   }
 
   async #refused(route: Route, request: Request, held: HeldRoute, error: unknown): Promise<void> {

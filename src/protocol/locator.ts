@@ -674,6 +674,12 @@ function textMatchProblem(call: string, text: TextMatch, exactness: boolean | un
   return undefined
 }
 
+// The block from here to `cssPartProblem` ports Playwright 1.65.1's selector parser: `parseSelectorString` from
+// `packages/isomorphic/selectorParser.ts`, and the name check of `parseCSS` with its `customCSSNames` from
+// `packages/isomorphic/cssParser.ts` and `selectorParser.ts` (https://github.com/microsoft/playwright).
+// Copyright (c) Microsoft Corporation.
+// Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). See NOTICE.
+//
 // How Playwright 1.65.1 reads a selector string (`parseSelectorString`, `playwright-core/lib/coreBundle.js` lines 2808 to
 // 2876): it splits the string into parts at each `>>` outside quotes, and reads a part as an engine when the words before
 // its first `=` are an engine's name, as its text engine when the part is a quoted string, as XPath when it starts with

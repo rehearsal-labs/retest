@@ -59,3 +59,35 @@ for (const engine of engines) {
     t.diagnostic(`${engine} ${browser.version()} on ${process.platform}: password inputs masked in every picture`)
   })
 }
+
+// Review finding 10: Edge draws its own button in a password field that has been typed into, and shows the text on a
+// click on it or on Alt+F8, without changing the field's type. Measured where Edge's channel is installed, as on GitHub's
+// Windows runner; Retest counts a password field on Edge's channels as one that shows its text whatever this finds.
+test("msedge: Edge's own reveal shows a password field's text with its type unchanged", { skip, timeout: 120_000 }, async (t) => {
+  const library = await loadPlaywright()
+  let browser: Awaited<ReturnType<typeof library.chromium.launch>>
+  try {
+    browser = await library.chromium.launch({ channel: 'msedge' })
+  } catch (error) {
+    t.skip(`Edge's channel is not installed here: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
+    return
+  }
+  t.after(() => browser.close())
+  const pictures: Buffer[] = []
+  let typeAfter = ''
+  for (const typed of values) {
+    const page = await browser.newPage({ viewport: { width: 320, height: 80 } })
+    await page.setContent('<!doctype html><body style="margin:8px"><input id="f" type="password" style="width:280px">')
+    await page.locator('#f').focus()
+    await page.keyboard.insertText(typed)
+    await page.keyboard.press('Alt+F8')
+    await page.waitForTimeout(300)
+    pictures.push(await page.screenshot({ caret: 'hide' }))
+    typeAfter = (await page.locator('#f').getAttribute('type')) ?? ''
+    await page.close()
+  }
+  const [first, second] = pictures
+  const revealed = first !== undefined && second !== undefined && !first.equals(second)
+  t.diagnostic(`Edge ${browser.version()} on ${process.platform}: after Alt+F8 the text ${revealed ? 'shows' : 'stays dots'}, and the field's type is ${typeAfter}`)
+  assert.equal(typeAfter, 'password', "Edge's reveal leaves the field's type as it was, so no read of the type can see it")
+})

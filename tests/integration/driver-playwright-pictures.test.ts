@@ -35,6 +35,10 @@ const pages = {
   '/spin': `<!doctype html><style>@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
 #spinner { position: absolute; left: 40px; top: 40px; width: 80px; height: 80px; background: linear-gradient(90deg, rgb(255,0,0), rgb(0,0,255)); animation: spin 1s linear infinite }</style>
 <body style="margin:0;background:#fff"><div id="spinner"></div></body>`,
+  // Review finding 4: a red box that slides endlessly, masked; stopped for the picture, it is at its start.
+  '/ticker': `<!doctype html><style>@keyframes slide { from { left: 10px } to { left: 300px } }
+#ticker { position: absolute; top: 40px; left: 10px; width: 60px; height: 60px; background: rgb(255,0,0); animation: slide 2s linear infinite }</style>
+<body style="margin:0;background:#fff"><div id="ticker" data-testid="ticker"></div></body>`,
   '/caret': `<!doctype html><body style="margin:0;background:#fff">
 <input data-testid="field" style="position:absolute;left:10px;top:10px;width:300px;font:40px monospace;color:rgb(0,0,0);caret-color:rgb(255,0,0);border:0;outline:none;background:#fff">
 <script>document.querySelector('[data-testid="field"]').focus()</script></body>`,
@@ -60,6 +64,11 @@ test('a masked clock matches its baseline', { apps: ['web'] }, async ({ web }) =
 test('an unmasked clock, written as its baseline, differs on the next load', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/clock')
   await expect(web).toHaveScreenshot('clock-plain')
+})
+
+test('a masked element that moves is painted over where the picture shows it, and matches its baseline', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/ticker')
+  await expect(web).toHaveScreenshot('ticker', { mask: [web.getByTestId('ticker')], maskColor: '#0f0' })
 })
 
 test('an endless animation is stopped for each picture and matches its baseline', { apps: ['web'] }, async ({ web }) => {
@@ -148,6 +157,7 @@ for (const engine of engines) {
       ['sharp', 400, 300, 1],
       ['sharp-device', 800, 600, 2],
       ['spin', 400, 300, 1],
+      ['ticker', 400, 300, 1],
     ])
 
     const run = await runProject(t, root, { timeouts })
@@ -165,6 +175,13 @@ for (const engine of engines) {
       assert.ok(pixelsOf(clock, (red, green, blue) => red === 0 && green === 255 && blue === 0) > 400, 'the baseline holds the mask in its colour')
       const plain = failedAssertion(run, 'an unmasked clock, written as its baseline, differs on the next load')
       assert.match(plain.failure.message, /pixels? differs? from the baseline "clock-plain"/)
+    })
+
+    await t.test('C-061, review finding 4: the mask of a moving element is read on the page the picture shows', () => {
+      passedAssertion(run, 'a masked element that moves is painted over where the picture shows it, and matches its baseline')
+      const ticker = baselineOf(root, engine, 'ticker')
+      assert.equal(pixelsOf(ticker, (red, green, blue) => red > 200 && green < 60 && blue < 60), 0, 'no pixel of the red box shows outside its mask')
+      assert.ok(pixelsOf(ticker, (red, green, blue) => red === 0 && green === 255 && blue === 0) >= 3600, 'the mask covers the whole box')
     })
 
     await t.test('C-060: an endless animation is stopped for the picture, and allowed it never settles', () => {

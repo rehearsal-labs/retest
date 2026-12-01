@@ -1,3 +1,12 @@
+// Ported from Playwright 1.65.1, `packages/isomorphic/cssTokenizer.ts` (https://github.com/microsoft/playwright).
+// Playwright is Copyright (c) Microsoft Corporation and licensed under the Apache License, Version 2.0; this file of it
+// states its own licence and origin, quoted here as its header writes them:
+//   "The code in this file is licensed under the CC0 license.
+//   http://creativecommons.org/publicdomain/zero/1.0/
+//   It is free to use for any purpose. No attribution, permission, or reproduction of this license is required."
+//   "Original at https://github.com/tabatkins/parse-css"
+// See NOTICE.
+
 // How Playwright reads the CSS part of a selector, so Retest can read a test's CSS the way Playwright will before
 // anything reaches it. This is a port of the CSS tokenizer Playwright 1.65.1 runs in `parseCSS` (its bundle
 // `playwright-core/lib/coreBundle.js`, `packages/isomorphic/cssTokenizer.ts`: the functions at lines 1507 to 2040 and
