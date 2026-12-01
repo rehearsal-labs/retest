@@ -1,7 +1,7 @@
 import type { WebEngine } from '../contract.ts'
 import type { CaptureAvailability, CaptureMode, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GrabbedImage, StartCapture } from '../../media/capture.ts'
 import type { CaptureSourceName, RecordIdentity } from '../../protocol/identity.ts'
-import type { Frame, Page } from './library.ts'
+import type { Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ScreenshotLoopSource } from '../../media/capture.ts'
@@ -22,10 +22,7 @@ export const restartHoldMs = 300
 const grabTimeoutMs = 5000
 const keptProblems = 8
 
-/**
- * How long the stream may hand on nothing of a page after its main frame commits a document or loads it, before Retest
- * takes a picture of the page itself (the floor under the stream, lane E, 2 December 2026).
- */
+/** Probe only, never merged: the floor's time, which the capture cases read, with no floor behind it. */
 export const paintFloorMs = 500
 
 /**
@@ -66,20 +63,6 @@ export function pageFrameSource(session: PageSession, own: RecordIdentity | unde
 
 function sameSession(own: RecordIdentity, asked: RecordIdentity): boolean {
   return own.testId === asked.testId && own.attemptId === asked.attemptId && own.app === asked.app && own.sessionId === asked.sessionId
-}
-
-// Listens for the page's main frame committing a document or loading one, and returns a function that stops listening.
-function onPageChange(page: Page, listener: () => void): () => void {
-  const navigated = (frame: Frame): void => {
-    if (frame.parentFrame() === null) listener()
-  }
-  const loaded = (): void => listener()
-  page.on('framenavigated', navigated)
-  page.on('load', loaded)
-  return () => {
-    page.off('framenavigated', navigated)
-    page.off('load', loaded)
-  }
 }
 
 // Listens for the page going away, once, and returns a function that stops listening.
@@ -157,13 +140,7 @@ type StreamFrame = { readonly data: Buffer; readonly timestamp: number }
  * refused without a word, so a stream with no first frame within the start's time did not start. Withholding stops the
  * stream; it starts again `restartHoldMs` after the last stretch ends, however many begin and end in the hold (D40). A
  * source that starts inside a stretch, or again after one, counts as started with its frames withheld until then.
- *
- * Chrome sends a frame only when the page paints, and can send none of a new document's first paint: the page then
- * stays as the recording last saw it, for good if it never paints again. So the stream has a floor. Each time the main
- * frame commits a document or loads it, the stream must hand on a frame Chrome painted since, within `paintFloorMs`;
- * else Retest takes a picture of the page and hands it on as a frame, by the same path, with its read window from the
- * request to the answer. No picture is asked for while frames are withheld or before the stream may start again after
- * a stretch, and one a stretch began during is dropped. Sends no input.
+ * Sends no input.
  */
 export class PlaywrightStreamSource implements FrameSource {
   readonly name: CaptureSourceName
@@ -203,13 +180,6 @@ export class PlaywrightStreamSource implements FrameSource {
   // How many times the stream started, and how many frames it handed on since the latest start.
   #streamStarts = 0
   #framesSinceStart = 0
-  // The floor: the wall time of the latest change of the page no frame has answered yet, its check, whether a picture is
-  // being taken, how many were handed on, and how many stretches began, so a picture one began during is dropped.
-  #changedAtWall: number | undefined
-  #floorTimer: NodeJS.Timeout | undefined
-  #picturing = false
-  #pictures = 0
-  #stretches = 0
 
   constructor(session: PageSession, identity: RecordIdentity, options: { readonly holdMs: number; readonly refused: string | undefined }) {
     this.#session = session
@@ -235,7 +205,6 @@ export class PlaywrightStreamSource implements FrameSource {
     this.#intervalUs = Math.round(1_000_000 / capture.fps)
     this.#startedAtUs = capture.clock()
     this.#listeners.push(onPageLost(this.#session.page, (reason) => this.#end(reason)))
-    this.#listeners.push(onPageChange(this.#session.page, () => this.#pageChanged()))
     if (capture.onWithholdingChange !== undefined) this.#listeners.push(capture.onWithholdingChange((held) => this.#withholding(held)))
     // Inside a stretch, or again after one, the source counts as started with its frames withheld, and its stream starts
     // `restartHoldMs` after the last stretch it hears of ends (D40). So a stretch that begins and ends in the hold, which
@@ -269,8 +238,6 @@ export class PlaywrightStreamSource implements FrameSource {
     }
     this.#state = 'running'
     if (this.#paused && capture.withheld?.() !== true) this.#withholding(false)
-    // The page changed while the stream started, and that change's check found it not yet running.
-    if (this.#changedAtWall !== undefined && this.#floorTimer === undefined) this.#scheduleFloor()
     return { ok: true, mode: 'screencast' }
   }
 
@@ -362,64 +329,7 @@ export class PlaywrightStreamSource implements FrameSource {
     }
     const timestampUs = capture.clock()
     this.#firstFrame.resolve()
-    // Chrome painted this frame after the page last changed, so the floor has its answer.
-    if (this.#changedAtWall !== undefined && frame.timestamp >= this.#changedAtWall) this.#floorAnswered()
     this.#offer({ identity: this.identity, timestampUs, earliestUs: Math.min(timestampUs, this.#streamStartedUs ?? this.#startedAtUs ?? timestampUs), format: 'jpeg', bytes: frame.data })
-  }
-
-  // The page's main frame committed a document or loaded one: a frame painted since must come within `paintFloorMs`.
-  #pageChanged(): void {
-    if (this.#state !== 'starting' && this.#state !== 'running') return
-    this.#changedAtWall = Date.now()
-    this.#scheduleFloor()
-  }
-
-  #scheduleFloor(): void {
-    clearTimeout(this.#floorTimer)
-    this.#floorTimer = setTimeout(() => {
-      this.#floorTimer = undefined
-      void this.#floor()
-    }, paintFloorMs)
-    // Capture never keeps the process alive on its own.
-    this.#floorTimer.unref()
-  }
-
-  #floorAnswered(): void {
-    this.#changedAtWall = undefined
-    clearTimeout(this.#floorTimer)
-    this.#floorTimer = undefined
-  }
-
-  // No frame came since the page changed: a picture of the page is taken and handed on as a frame. While frames are
-  // withheld nothing is asked for; the stream's start after the stretch brings a frame of its own, and the floor waits
-  // again from then. A picture is dropped when a stretch began while it was taken or frames are withheld once it comes.
-  async #floor(): Promise<void> {
-    const capture = this.#capture
-    const changedAtWall = this.#changedAtWall
-    if (capture === undefined || changedAtWall === undefined || this.#state !== 'running' || this.#picturing) return
-    if (this.#paused || capture.withheld?.() === true) return
-    this.#picturing = true
-    const stretches = this.#stretches
-    const requestedUs = capture.clock()
-    try {
-      const taking = this.#session.page.screenshot({ type: 'jpeg', scale: 'css', caret: 'initial', animations: 'allow', timeout: grabTimeoutMs })
-      taking.catch(() => undefined)
-      const bytes = await untilAborted(taking, this.#giveUp.signal)
-      if (this.#state !== 'running' || this.#paused || this.#stretches !== stretches || capture.withheld?.() === true) {
-        this.#dropped += 1
-        return
-      }
-      this.#pictures += 1
-      if (this.#changedAtWall === changedAtWall) this.#floorAnswered()
-      const timestampUs = capture.clock()
-      this.#offer({ identity: this.identity, timestampUs, earliestUs: requestedUs, format: 'jpeg', bytes })
-    } catch (error) {
-      if (this.#session.lost() === undefined && !this.#giveUp.signal.aborted) this.#problem(`A picture of the page, taken because its stream sent no frame after it changed, failed: ${playwrightErrorText(error)}`)
-    } finally {
-      this.#picturing = false
-      // The page changed again while the picture was taken, and that change's check found a picture under way.
-      if (this.#changedAtWall !== undefined && this.#floorTimer === undefined && this.#state === 'running') this.#scheduleFloor()
-    }
   }
 
   // The stream stops at the stretch's start; it starts again `restartHoldMs` after the stretch ends. A stretch that ends
@@ -432,7 +342,6 @@ export class PlaywrightStreamSource implements FrameSource {
       this.#scheduleResume()
       return
     }
-    this.#stretches += 1
     if (this.#paused) return
     this.#paused = true
     this.#withheldFromUs = capture.clock()
@@ -466,7 +375,6 @@ export class PlaywrightStreamSource implements FrameSource {
     this.#paused = false
     const started = await this.#startStream(capture.timeoutMs)
     if (started !== undefined) return this.#end(`the stream could not start again after a withheld stretch: ${started}`, false)
-    if (this.#changedAtWall !== undefined) this.#scheduleFloor()
     void this.#confirmFrames(this.#streamStarts, capture.timeoutMs)
   }
 
@@ -584,8 +492,6 @@ export class PlaywrightStreamSource implements FrameSource {
   #release(state: 'ended' | 'stopped'): void {
     this.#state = state
     this.#clearTimer()
-    clearTimeout(this.#floorTimer)
-    this.#floorTimer = undefined
     for (const stop of this.#listeners.splice(0)) stop()
   }
 
@@ -610,7 +516,6 @@ export class PlaywrightStreamSource implements FrameSource {
       delivered: this.#delivered,
       superseded: this.#superseded,
       dropped: this.#dropped,
-      ...(this.#pictures === 0 ? {} : { pictures: this.#pictures }),
       ...(started === undefined ? {} : { startedAtUs: started }),
       ...(stopped === undefined ? {} : { stoppedAtUs: stopped }),
       ...(achievedFps === undefined ? {} : { achievedFps }),
