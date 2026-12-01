@@ -39,6 +39,7 @@ import { bounded } from '../runner/bounded.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
 import { hasElementIdentity, keepsPlace } from './identity.ts'
+import { frameOptionsProblem, refuseLeftOutSessionMembers } from './left-out.ts'
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
 import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem } from './recipes.ts'
 
@@ -482,6 +483,8 @@ export class AgentSession {
 
   /** One frame of the page, a PNG exactly as the driver encoded it, taken beside any other call. Sends no input. */
   async frame(options: CallOptions = {}): Promise<AgentFramed> {
+    const asked = frameOptionsProblem(options)
+    if (asked !== undefined) return { ok: false, failure: asked }
     const refusal = this.#refusal()
     if (refusal !== undefined) return { ok: false, failure: refusal }
     this.#renewLease()
@@ -846,6 +849,9 @@ export class AgentSession {
     return answer
   }
 }
+
+// C-118 and C-119: a session's downloads() and diagnostics() answer a refusal by name, never a TypeError.
+refuseLeftOutSessionMembers(AgentSession.prototype)
 
 /**
  * Reads an action as an agent sent it, from JSON as much as from code: one of the commands a test's page takes, with a

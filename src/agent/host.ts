@@ -1,6 +1,7 @@
 import type { NewPageOptions, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine } from '../browser/contract.ts'
 import type { LoadedSecret } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { LeftOut } from '../protocol/left-out.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
 import type { ResourceLease, ResourceNeed } from '../runner/resources.ts'
 import type { SessionLease } from '../runner/sessions.ts'
@@ -24,6 +25,7 @@ import { acquireResources, compareNeeds, hostResources } from '../runner/resourc
 import { SecretFiller, secretValuesProblem } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
+import { leftOutLaunchKeys, leftOutLine, leftOutOpenKeys, targetOnlyKeys } from './left-out.ts'
 import { AgentSession } from './session.ts'
 import { driverLaunchers, runtimeIdentity, statedEngine } from './targets.ts'
 
@@ -502,7 +504,7 @@ export class AgentHost {
 export function openProblem(request: unknown, targets: ReadonlyMap<string, AgentTarget>): Failure | undefined {
   if (!isPlainObject(request)) return failure('usage', `An open request is { owner, app, purpose, target, engine }, received ${describeValue(request)}.`)
   const problems: string[] = []
-  for (const key of Object.keys(request)) if (!openKeys.has(key) && request[key] !== undefined) problems.push(`${key}: unknown key`)
+  for (const key of Object.keys(request)) if (!openKeys.has(key) && request[key] !== undefined) problems.push(keyProblem(key, key, leftOutOpenKeys))
   const owner = request['owner']
   if (typeof owner !== 'string' || owner.trim() === '' || owner.length > longestOwner || /[\u0000-\u001f\u007f]/.test(owner)) {
     problems.push(`owner: expected the owner's name, up to ${longestOwner} characters on one line, received ${describeValue(owner)}`)
@@ -540,7 +542,7 @@ export function openProblem(request: unknown, targets: ReadonlyMap<string, Agent
 export function hostOptionsProblem(options: unknown): Failure | undefined {
   if (!isPlainObject(options)) return failure('usage', `An agent host takes { targets, budget, logFolder }, received ${describeValue(options)}.`)
   const problems: string[] = []
-  for (const key of Object.keys(options)) if (!['targets', 'budget', 'logFolder', 'timeouts', 'launchers', 'secrets', 'hiddenVariables'].includes(key) && options[key] !== undefined) problems.push(`${key}: unknown key`)
+  for (const key of Object.keys(options)) if (!['targets', 'budget', 'logFolder', 'timeouts', 'launchers', 'secrets', 'hiddenVariables'].includes(key) && options[key] !== undefined) problems.push(hostKeyProblem(key))
   const { targets, budget, logFolder, timeouts, launchers, secrets, hiddenVariables } = options
   if (!isPlainObject(targets) || Object.keys(targets).length === 0) problems.push(`targets: expected at least one target by name, received ${describeValue(targets)}`)
   else for (const [name, target] of Object.entries(targets)) problems.push(...targetProblems(name, target))
@@ -564,12 +566,25 @@ function targetProblems(name: string, target: unknown): string[] {
   if (!isName(name)) return [`targets.${name}: a target's name is letters, digits, "_" and "-", starting with a letter`]
   if (!isPlainObject(target)) return [`targets.${name}: expected { engine, executablePath }, received ${describeValue(target)}`]
   const problems: string[] = []
-  for (const key of Object.keys(target)) if (!['engine', 'executablePath', 'headless'].includes(key) && target[key] !== undefined) problems.push(`targets.${name}.${key}: unknown key`)
+  for (const key of Object.keys(target)) if (!targetOnlyKeys.has(key) && target[key] !== undefined) problems.push(keyProblem(`targets.${name}.${key}`, key, leftOutLaunchKeys))
   const { engine, executablePath, headless } = target
   if (typeof engine !== 'string' || !engines.some((each) => each === engine)) problems.push(`targets.${name}.engine: expected chromium, firefox or webkit, received ${describeValue(engine)}`)
   if (typeof executablePath !== 'string' || executablePath === '') problems.push(`targets.${name}.executablePath: expected the path of the browser to start, received ${describeValue(executablePath)}`)
   if (headless !== undefined && typeof headless !== 'boolean') problems.push(`targets.${name}.headless: expected true or false, received ${describeValue(headless)}`)
   return problems
+}
+
+// An option an agent meets left out is named with why and what to use instead; "unknown key" is left for a name that
+// is nobody's (C-109, C-115, C-118).
+function keyProblem(label: string, key: string, leftOut: Readonly<Record<string, LeftOut>>): string {
+  const named = Object.hasOwn(leftOut, key) ? leftOut[key] : undefined
+  return named === undefined ? `${label}: unknown key` : leftOutLine(label, named)
+}
+
+// A host's own key: a launch option is left out, and a target's key belongs on each target.
+function hostKeyProblem(key: string): string {
+  if (targetOnlyKeys.has(key)) return `${key}: a target takes it, under targets.<name>.${key}`
+  return keyProblem(key, key, leftOutLaunchKeys)
 }
 
 function secretsProblems(secrets: unknown): string[] {
