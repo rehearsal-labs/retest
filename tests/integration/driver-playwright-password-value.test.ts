@@ -126,7 +126,8 @@ for (const engine of engines) {
   test(`${engine.label}: a password field's value reaches no record, on ${onPlaywright ? 'the Playwright driver' : "Retest's own driver"}`, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app)
-    assert.equal(finished.exit.code, 2, finished.stderr)
+    // On Retest's own driver a member refused by name ends its test as Retest's own error, and the run exits 2.
+    assert.equal(finished.exit.code, onPlaywright ? 1 : 2, finished.stderr)
 
     // Each failing value check fails on the value as it is, and says the value is withheld.
     for (const name of [names.failing, names.typed, names.shown]) {
