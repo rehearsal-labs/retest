@@ -18,10 +18,12 @@ const skip = drivenByPlaywright() ? false : "selectOption's forms are the Playwr
 const browser = sharedBrowser()
 const country = byTestId('country')
 const toppings = byTestId('toppings')
+const quoted = byTestId('quoted')
 
 const page = `<!doctype html><meta charset="utf-8"><body>
 <select data-testid="country" aria-label="Country"><option value="">Choose</option><option value="ca">Canada</option><option value="cl">Chile</option><option value="mx">Mexico</option><option value="b">Brazil</option><option value="br">b</option></select>
 <select data-testid="toppings" aria-label="Toppings" multiple size="4"><option value="ch">Cheese</option><option value="ol">Olives</option><option value="pe">Peppers</option><option value="on">Onions</option></select>
+<select data-testid="quoted" aria-label="Quoted"><option value="">Choose</option><option value="it's">Ada's task</option><option value='say "hi"'>Say "hi"</option><option value="run \`make\`">Run \`make\`</option><option value="a &gt;&gt; b">Pipe a &gt;&gt; b</option></select>
 </body>`
 
 async function opened(t: TestContext): Promise<OwnedPage> {
@@ -49,6 +51,16 @@ test('each form chooses its option with keys and answers with its value', { skip
   assert.deepEqual(valuesOf(await selectOption(owned, country, [{ text: 'mx' }])), ['mx'])
   assert.deepEqual(valuesOf(await selectOption(owned, country, [{ label: 'Canada', value: 'ca', index: 1 }])), ['ca'])
   assert.equal((await observe(owned, 'country')).value, 'ca')
+})
+
+// The choices reach Retest's engine in its selector part, written with a quote as %27 (third review, finding 2).
+test('an option whose label or value holds a quote, a double quote, a backtick or >> is chosen by it', { skip }, async (t) => {
+  const owned = await opened(t)
+  assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ label: "Ada's task" }])), ["it's"])
+  assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ value: 'say "hi"' }])), ['say "hi"'])
+  assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ label: 'Run `make`' }])), ['run `make`'])
+  assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ text: 'Pipe a >> b' }])), ['a >> b'])
+  assert.deepEqual(valuesOf(await selectOption(owned, quoted, [{ value: "it's" }])), ["it's"])
 })
 
 test('an option already chosen sends nothing and still answers with its value', { skip }, async (t) => {

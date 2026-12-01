@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { describe, test } from 'node:test'
+import { selectorPattern } from '../../src/driver/playwright/selector-patterns.ts'
 import { testIdSelector } from '../../src/driver/playwright/test-id-selector.ts'
 
 // The selector Retest builds for a test id read from the attribute the config names (C-004), held to the Playwright
@@ -38,6 +39,7 @@ const values: readonly (string | RegExp)[] = [
   /a>>b/,
   /say "hi"/,
   /it's/u,
+  /it's "a" >> `b`/v,
   /[\]"]/,
 ]
 
@@ -52,8 +54,12 @@ function onlyPart(selector: string): { readonly name: unknown; readonly body: un
 
 describe('a test id selector for another attribute', () => {
   for (const attribute of ['data-test', 'data-cy', 'data-qa']) {
-    test(`writes each value as Playwright's own getByTestId would for ${attribute}`, () => {
-      for (const value of values) assert.equal(testIdSelector(attribute, value), `internal:testid=[${attribute}=${String(escapeForAttributeSelector(value, true))}]`, String(value))
+    test(`writes text as Playwright's own getByTestId would for ${attribute}, and a pattern with no character its splitter reads`, () => {
+      for (const value of values) {
+        // A pattern is not Playwright's escaping, which leaves one with the u or v flag as it is (third review, finding 2).
+        const written = typeof value === 'string' ? String(escapeForAttributeSelector(value, true)) : String(selectorPattern(value))
+        assert.equal(testIdSelector(attribute, value), `internal:testid=[${attribute}=${written}]`, String(value))
+      }
     })
   }
 

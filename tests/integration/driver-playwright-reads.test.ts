@@ -55,6 +55,8 @@ const names = {
   secretCheck: 'a value check on a field a secret was typed into judges its value and writes neither form of the secret',
   waits: 'waitFor, waitForURL, waitForLoadState and waitForTimeout wait in the runner',
   waitHidden: 'waitFor hidden fails when the element stays visible',
+  later: 'waitForURL waits for an address the page changes a while later, so a check of it right after passes',
+  notWaited: 'a check of an address the page changes a while later, made right after the click, fails without the wait',
   predicate: 'waitForURL refuses a function by name',
   clearFocus: 'clear, focus, blur and scrollIntoViewIfNeeded act as a person would',
   focusHidden: 'focus on a hidden element is refused under R7',
@@ -189,6 +191,19 @@ test(${JSON.stringify(names.waits)}, async ({ page }) => {
   await page.waitForURL(/page=3#moved$/, { waitUntil: 'domcontentloaded' })
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('moved')).toHaveText('Moved')
+})
+
+test(${JSON.stringify(names.later)}, async ({ page }) => {
+  await page.goto('/reads/later')
+  await page.getByTestId('later').click()
+  await page.waitForURL(/\\?done=1$/)
+  expect(page.url()).toMatch(/\\?done=1$/)
+})
+
+test(${JSON.stringify(names.notWaited)}, async ({ page }) => {
+  await page.goto('/reads/later')
+  await page.getByTestId('later').click()
+  expect(page.url()).toMatch(/\\?done=1$/) // the page changes its address a while after the click
 })
 
 test(${JSON.stringify(names.waitHidden)}, async ({ page }) => {
@@ -343,6 +358,13 @@ for (const engine of engines) {
     const looks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, names.reads))
     assert.ok(looks.some((look) => look.observed.read?.textContent?.text === "Shown hidden/* a script's text */"), 'the textContent read is recorded')
     assert.ok(looks.some((look) => look.observed.read?.box?.width === 100), 'the boundingBox read is recorded')
+
+    // The page changes its address 1.5 seconds after the click (reads-page.ts): the check after waitForURL passes, and
+    // the same check made at once fails on the address as it still was. Its only check is of a read, so R2 may warn.
+    assert.equal(ending(finished, names.later).status, 'passed', JSON.stringify(ending(finished, names.later)))
+    const notWaited = ending(finished, names.notWaited)
+    assert.deepEqual([notWaited.status, notWaited.class], ['failed', 'check_failed'], JSON.stringify(notWaited))
+    assert.ok(notWaited.message?.includes('/reads/later') === true && !notWaited.message.includes('done=1"'), notWaited.message)
 
     // R2: a value check on a read is the test's own.
     const valueOnly = testNamed(finished, names.valueOnly)

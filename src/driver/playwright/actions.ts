@@ -27,9 +27,10 @@ import { connectionEnded, failureFromPlaywright, isTimeout, Refusal } from './er
 import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { scriptedTypes, setByScript } from './actions-script.ts'
 import { frameScope, readLook } from './finders.ts'
-import { pinnedAnywherePart } from './finders-engine.ts'
+import { lookEngineName, pinnedAnywherePart } from './finders-engine.ts'
 import { isPinGone, pinnedKey } from './finders-identity.ts'
 import { guardedInput } from './guard.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
 import { buildSteps, locate, locateIn } from './locators.ts'
 import { notSupported } from '../capabilities.ts'
@@ -254,7 +255,7 @@ export async function afterInput(session: PageSession, recipe: LocatorRecipe, pi
   const key = pinnedKey(recipe)
   const framed = key === undefined ? undefined : frameScope<Locator>(session.page, recipe)
   if (key !== undefined && framed?.ok === true) {
-    const there = framed.scope.locator(pinnedAnywherePart(key))
+    const there = ownPartIn(framed.scope, lookEngineName, pinnedAnywherePart(key))
     const count = await countNow(there, call)
     if (count === undefined) return { unanswered: true }
     if (count > 0) return { locator: there }

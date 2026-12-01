@@ -71,8 +71,9 @@ test('a wheel another element took fails naming it, and nothing scrolled', async
     ok: false,
     failure: {
       class: 'not_actionable',
-      message: `Could not scroll getByTestId('terms'): another element, <div class="overlay">, took the wheel. Retest stopped it before the page received it, and nothing scrolled.`,
-      details: { check: 'hit-target', interceptedBy: '<div class="overlay">', event: 'wheel' },
+      // The guard stopped the wheel another element took, so R7 names it (D151, review 3 finding 7).
+      message: `Refused: R7 real-input\nCould not scroll getByTestId('terms'): another element, <div class="overlay">, took the wheel. Retest stopped it before the page received it, and nothing scrolled.\nClose what covers it first, or check that it belongs there.`,
+      details: { check: 'hit-target', interceptedBy: '<div class="overlay">', event: 'wheel', rule: 'R7' },
     },
   })
 })

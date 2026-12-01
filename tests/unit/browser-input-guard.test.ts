@@ -534,8 +534,8 @@ test('a hover whose move reached the element succeeds; one another element took 
   assert.equal(guardFailure(seen({ reached: ['pointermove', 'mousemove'] }), hover, menu), undefined, 'a pointer already over the element only moves')
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'pointerover', by: '<div class="cover">' } }), hover, menu), {
     class: 'not_actionable',
-    message: `Could not hover getByTestId('menu'): another element, <div class="cover">, was at its centre when the mouse arrived. Retest stopped the mouse events before the page's listeners heard them.`,
-    details: { check: 'hit-target', interceptedBy: '<div class="cover">', event: 'pointerover' },
+    message: ruleMessage('R7', 'refused', { happened: `Could not hover getByTestId('menu'): another element, <div class="cover">, was at its centre when the mouse arrived. Retest stopped the mouse events before the page's listeners heard them.`, todo: coveredAdvice }),
+    details: { check: 'hit-target', interceptedBy: '<div class="cover">', event: 'pointerover', rule: 'R7' },
   })
   assert.equal(guardFailure(seen({ landed: '<iframe>' }), hover, menu)?.class, 'outcome_unknown')
   assert.equal(guardFailure({ kind: 'replaced' }, hover, menu)?.class, 'outcome_unknown')

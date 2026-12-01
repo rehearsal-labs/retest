@@ -201,8 +201,9 @@ test('a cover the mouse brings up over the source takes the press: Retest stops 
   } else {
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2'): another element, ${cover}, was on top of getByTestId('shy-handle') when Retest pressed. Retest stopped the press and its release before the page received them.`,
-      details: { check: 'hit-target', interceptedBy: cover, event: 'pointerdown' },
+      // The guard stopped the press another element took, so R7 names it (D151, review 3 finding 7).
+      message: `Refused: R7 real-input\nCould not drag getByTestId('shy-handle') to getByTestId('slot-2'): another element, ${cover}, was on top of getByTestId('shy-handle') when Retest pressed. Retest stopped the press and its release before the page received them.\nClose what covers it first, or check that it belongs there.`,
+      details: { check: 'hit-target', interceptedBy: cover, event: 'pointerdown', rule: 'R7' },
     })
   }
   assert.equal(await textOf(page, 'cover-status'), 'Untouched', 'the cover heard no press, release or click')

@@ -22,6 +22,7 @@ import { frameScope } from './finders.ts'
 import { frameNavigationsOf } from './finders-look.ts'
 import { guardFinderSource, guardInitSource, guardStraysPassSource } from './guard-source.ts'
 import { callLog } from './input-state.ts'
+import { ownPart, ownPartIn } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 import { buildSteps } from './locators.ts'
 
@@ -157,6 +158,9 @@ export type RefusedArming = Exclude<ArmAnswer, { status: 'armed' } | { status: '
 // Made once per process, as the bridge's event names are, so no test's string can name the guard's finder.
 const engineName = `retestguard${randomBytes(8).toString('hex')}`
 
+/** The name of the guard's selector engine in this process. */
+export const guardEngineName: string = engineName
+
 // The bridge's two event names, made once per process and written into both halves. No page script can learn them:
 // they are in no global, no element and no event a page listener can ask for by name.
 const names: BridgeNames = { request: `retest-${randomBytes(12).toString('hex')}`, reply: `retest-${randomBytes(12).toString('hex')}`, report: `retest-${randomBytes(12).toString('hex')}` }
@@ -246,8 +250,9 @@ const passingSchema = s.object({ status: s.literal('passing') })
 // Whether the guard of the frame's document took `strays-pass`. A document with no guard, or one that answers anything
 // else, did not.
 async function passStrays(frame: Frame, timeoutMs: number): Promise<boolean> {
+  const asked = guardRead(frame, { op: 'strays-pass' })
   try {
-    const text = await frame.locator(selectorFor({ op: 'strays-pass' })).textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })
+    const text = await asked.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })
     return parse(passingSchema, answerOf(text)).ok
   } catch {
     return false
@@ -526,8 +531,9 @@ class GuardedRun {
     const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true, held: heldKeys ?? null, keyEvent: keyEvent ?? 'keydown', texts: texts ?? 1 }
     const scope: Scope = locator ?? this.#documentScope(recipe)
     const call = this.#call
+    const asked = guardRead(scope, command)
     try {
-      return readArmAnswer(await call.within(scope.locator(selectorFor(command)).textContent({ timeout: call.deadline.commandTimeoutMs })))
+      return readArmAnswer(await call.within(asked.textContent({ timeout: call.deadline.commandTimeoutMs })))
     } catch (error) {
       if (!isStrictViolation(error)) throw error
       // Two matches answered no arming id: the finder has told each document to disarm, within its own query.
@@ -537,8 +543,9 @@ class GuardedRun {
   }
 
   async #ready(documentId: string): Promise<ArmAnswer> {
+    const asked = guardRead(this.#documentScope(this.#arming.recipe), { op: 'ready', documentId })
     try {
-      return readArmAnswer(await this.#documentScope(this.#arming.recipe).locator(selectorFor({ op: 'ready', documentId })).textContent({ timeout: this.#beforeInputMs() }))
+      return readArmAnswer(await asked.textContent({ timeout: this.#beforeInputMs() }))
     } catch {
       return { status: 'absent' }
     }
@@ -547,8 +554,9 @@ class GuardedRun {
   // Before each part of text typed key by key after the first: the same check, which also stops at a document the page
   // has set off to leave, and for the page's keyboard asks nothing of the focus, which the keys follow.
   async #readyForMore(documentId: string): Promise<ArmAnswer> {
+    const asked = guardRead(this.#documentScope(this.#arming.recipe), { op: 'ready', documentId, between: true })
     try {
-      return readArmAnswer(await this.#documentScope(this.#arming.recipe).locator(selectorFor({ op: 'ready', documentId, between: true })).textContent({ timeout: this.#beforeInputMs() }))
+      return readArmAnswer(await asked.textContent({ timeout: this.#beforeInputMs() }))
     } catch {
       return { status: 'absent' }
     }
@@ -572,8 +580,9 @@ class GuardedRun {
   // Names a drag's target to the guard armed for its source, and says whether that guard took it: only the guard of the
   // target's own document answers, and it took it only when it is the one armed for the drag.
   async #aim(target: Locator): Promise<boolean> {
+    const asked = guardRead(target, { op: 'aim' })
     try {
-      return readArmAnswer(await this.#call.within(target.locator(selectorFor({ op: 'aim' })).textContent({ timeout: this.#beforeInputMs() }))).status === 'ready'
+      return readArmAnswer(await this.#call.within(asked.textContent({ timeout: this.#beforeInputMs() }))).status === 'ready'
     } catch {
       return false
     }
@@ -587,8 +596,9 @@ class GuardedRun {
     const command = { op: 'arm', action: 'press', whole: true, focus: false, origins: null, secret: false, multiline: false }
     const budget = this.#beforeInputMs()
     const armed = await Promise.all(frames.map(async (frame) => {
+      const asked = guardRead(frame, command)
       try {
-        const answer = readArmAnswer(await frame.locator(selectorFor(command)).textContent({ timeout: Math.max(1, Math.ceil(budget)) }))
+        const answer = readArmAnswer(await asked.textContent({ timeout: Math.max(1, Math.ceil(budget)) }))
         return answer.status === 'armed' ? { frame, arming: answer.arming } : undefined
       } catch {
         return undefined
@@ -615,8 +625,9 @@ class GuardedRun {
     if (recipe === undefined || outer === undefined || (action !== 'click' && action !== 'tap' && action !== 'hover')) return undefined
     const element = buildSteps<Locator>(this.#session.page, frameLocator(outer, recipe)).locator
     const command = { op: 'arm', action, whole: false, focus: false, origins: null, secret: false, multiline: false, report: null, held: heldKeys ?? null }
+    const asked = guardRead(element, command)
     try {
-      const answer = readArmAnswer(await this.#call.within(element.locator(selectorFor(command)).textContent({ timeout: this.#call.deadline.commandTimeoutMs })))
+      const answer = readArmAnswer(await this.#call.within(asked.textContent({ timeout: this.#call.deadline.commandTimeoutMs })))
       return answer.status === 'armed' ? { documentId: answer.documentId, arming: answer.arming } : undefined
     } catch {
       return undefined
@@ -654,15 +665,26 @@ class GuardedRun {
   }
 }
 
-/** The selector that sends one command to the guard of the document a query reaches. */
-function selectorFor(command: Record<string, unknown>): string {
-  const body = Buffer.from(JSON.stringify({ id: randomUUID(), command })).toString('base64url')
-  return `${engineName}=${body}`
+/**
+ * The part that sends one command to the guard of the document a query reaches: the command as JSON in base64url, which
+ * holds no character Playwright's splitter reads.
+ *
+ * @example guardPart({ op: 'aim' }) // 'retestguard3f9c…=eyJpZCI6…'
+ */
+export function guardPart(command: Record<string, unknown>): string {
+  return ownPart(engineName, Buffer.from(JSON.stringify({ id: randomUUID(), command })).toString('base64url'))
+}
+
+// The guard's read of `command` in `scope`, held to what Retest joined. Each caller builds it before the `try` that reads
+// it, so a selector Playwright would read otherwise fails as Retest's own fault and is never taken for an absent guard.
+function guardRead(scope: Scope, command: Record<string, unknown>): Locator {
+  return ownPartIn(scope, engineName, guardPart(command))
 }
 
 async function ask(scope: Scope, command: Record<string, unknown>, timeoutMs: number): Promise<Verdict> {
+  const asked = guardRead(scope, command)
   try {
-    return readVerdict(await scope.locator(selectorFor(command)).textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) }))
+    return readVerdict(await asked.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) }))
   } catch (error) {
     if (isStrictViolation(error)) return { status: 'ambiguous' }
     return { status: 'absent' }
