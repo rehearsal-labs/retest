@@ -100,3 +100,32 @@ export const FINDING_FRAME: string = String.raw`<!doctype html>
 </body>
 </html>
 `
+
+/**
+ * A page for C-004 and C-005, served at `/test-ids`: test ids in `data-test`, the attribute its project's config names,
+ * beside one in `data-testid` and near misses in another case and as a part, and a submit button found by its value.
+ */
+export const TEST_ID_PAGE: string = String.raw`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Test ids</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<main>
+<button data-test="save" onclick="said.textContent = 'Saved'">Save</button>
+<button data-testid="save">Save by data-testid</button>
+<button data-test="Save">Save in capitals</button>
+<ul>
+<li data-test="task-1">Write notes</li>
+<li data-test="task-2">Send notes</li>
+<li data-test="TASK-3">Read notes</li>
+<li data-test="subtask-4">Check notes</li>
+</ul>
+<p data-test='say "hi"'>Hello</p>
+<form onsubmit="return false"><input type="submit" value="Send form"></form>
+<p role="status" id="said">Nothing said</p>
+</main>
+</body>
+</html>`
