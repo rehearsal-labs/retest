@@ -4,7 +4,7 @@ import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CaptureSuspension } from '../../src/media/capture.ts'
-import { defaultAppPixelRules, PixelCapturePolicy, refusedNow } from '../../src/media/policy.ts'
+import { defaultAppPixelRules, fieldMasking, PixelCapturePolicy, refusedNow } from '../../src/media/policy.ts'
 import { PolicedSource } from '../../src/runner/policed-source.ts'
 
 // Lane D7 (C-063, C-064): a fill whose driver reads its field. A password field's captures are kept once a read after
@@ -250,4 +250,11 @@ describe('frames that wait for a read', () => {
     assert.deepEqual(delivered, [])
     assert.equal(policed.withheld, 1)
   })
+})
+
+// Review finding 10: Edge draws its own button in a password field that shows its text, the type unchanged.
+test("a password field in a browser whose own button shows its text, as Edge's, counts as one that shows it", () => {
+  const masking = fieldMasking({ kind: 'web', engine: 'chromium', element: 'input', inputType: 'password', reveals: true })
+  assert.deepEqual([masking.masks, masking.masks ? undefined : masking.shows], [false, 'text'])
+  assert.equal(fieldMasking({ kind: 'web', engine: 'chromium', element: 'input', inputType: 'password' }).masks, true)
 })

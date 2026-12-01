@@ -53,7 +53,11 @@ const answerMs = 10_000
  * address, and Chrome's reason. Retest failed the request in its place, so it was not left held. `scope` is `context`
  * for a route of the page's browser context, which only the Playwright driver has.
  */
-export type RouteRefusal = { readonly pattern: string; readonly url: string; readonly reason: string; readonly scope?: 'context' }
+/**
+ * `secret` names the secret whose typing refused the answer (R1, D150): the answer would have brought a made-up document
+ * of the site of a field that secret was typed into, into that page's group of windows, so the driver did not serve it.
+ */
+export type RouteRefusal = { readonly pattern: string; readonly url: string; readonly reason: string; readonly scope?: 'context'; readonly secret?: string }
 
 /** What a route did to one hop of a request, for the page's diagnostics: its pattern, and Chrome's reason when it refused the route's answer. */
 export type RouteMark = { readonly route: string; readonly refused?: string }

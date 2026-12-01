@@ -274,7 +274,7 @@ function tableOf(session: PageSession, scope: RouteScope): RouteTable {
 }
 
 function pageTable(session: PageSession): RouteTable {
-  const made = new RouteTable({ interceptor: session.page, scope: 'page', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session) })
+  const made = new RouteTable({ interceptor: session.page, scope: 'page', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session), refusedBySecret: refusedBySecretOf(session) })
   pageRoutes.set(session.page, made)
   return made
 }
@@ -288,12 +288,18 @@ function servedTo(session: PageSession): (request: Request, mark: RouteMark) => 
   }
 }
 
+// Lane D7, D150: the secret whose typing refuses a route's made-up answer to a request, as the context's documents tell it.
+function refusedBySecretOf(session: PageSession): (request: Request) => Promise<string | undefined> {
+  const documents = documentsOf(session.context, session.onListenerError)
+  return (request) => documents.refusesDocument(request)
+}
+
 // A context's routes, made the first time a page of it asks. A refused answer is told to the page that made the request.
 function contextOf(session: PageSession): ContextRoutes {
   const known = contextRoutes.get(session.context)
   if (known !== undefined) return known
   const listeners: ContextRoutes['listeners'] = []
-  const table = new RouteTable({ interceptor: session.context, scope: 'context', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session) })
+  const table = new RouteTable({ interceptor: session.context, scope: 'context', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session), refusedBySecret: refusedBySecretOf(session) })
   table.onRefused(({ refusal, request }) => {
     const page = frameOf(request)?.page()
     const told = listeners.filter((each) => each.page === page)

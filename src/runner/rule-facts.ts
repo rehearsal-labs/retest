@@ -48,7 +48,7 @@ function secretFillWords(command: Extract<BrowserCommand, { kind: 'fill' }>, fai
 }
 
 // Which document can read the field, as a sentence names it, with its address where the sentence puts it.
-const readerWords: Readonly<Record<Exclude<MadeUpReaderKind, 'served-before' | 'untold'>, (at: string) => string>> = {
+const readerWords: Readonly<Record<Exclude<MadeUpReaderKind, 'served-before' | 'untold' | 'service-worker' | 'created'>, (at: string) => string>> = {
   field: (at) => `the field's own document${at}`,
   frame: (at) => `a frame of the page${at}`,
   opener: (at) => `a document of a page that opened this one${at}`,
@@ -66,5 +66,18 @@ function madeUpWords(typed: string, reader: MadeUpReaderKind, address: string | 
     }
   }
   if (reader === 'untold') return { happened: `${typed}: Retest saw no answer for the document${at}, which can read the field, so it cannot tell whether a made-up response served it. Retest did not type it.`, todo: elsewhere }
+  // Lane D7, review findings 3 and 7: a document a service worker answered in a test with routes, and one a script made.
+  if (reader === 'service-worker') {
+    return {
+      happened: `${typed}: a service worker answered the document${at}, which can read the field, and a route of this test may have filled the worker's cache, so Retest cannot tell whether a made-up response served it. Retest did not type it.`,
+      todo: "Type the secret in a test with no route, or give this target serviceWorkers: 'block'.",
+    }
+  }
+  if (reader === 'created') {
+    return {
+      happened: `${typed}: a script made the document${at}, which can read the field, as a blob: or data: address, and Retest cannot tell which document wrote it in a test with routes. Retest did not type it.`,
+      todo: elsewhere,
+    }
+  }
   return { happened: `${typed}: ${readerWords[reader](at)} shows a made-up response, and Retest never types a secret where one can read it. Retest did not type it.`, todo: elsewhere }
 }

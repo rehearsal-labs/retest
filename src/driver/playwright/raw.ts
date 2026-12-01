@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { errorCode } from '../../shared/error-code.ts'
 import { playwrightErrorText } from './errors.ts'
+import { folderOwner, ownedHere, processGone } from './runtime-folders.ts'
 
 // Lane D9, raw Playwright access on the driver, by the route probe A5 measured on Chromium, Firefox and WebKit, on Linux,
 // macOS and Windows (D31): a browser launched for one raw test alone is bound with `browser.bind()` in Retest's process,
@@ -171,7 +171,7 @@ const ownedSocketFolder = /^rr-(\d+)-[A-Za-z0-9]{6}$/
 function privateFolder(): string | undefined {
   if (process.platform === 'win32') return undefined
   const folder = mkdtempSync(join(socketParent, `rr-${process.pid}-`))
-  writeFileSync(join(folder, socketOwnerFile), JSON.stringify({ version: 1, pid: process.pid }), { flag: 'wx', mode: 0o600 })
+  writeFileSync(join(folder, socketOwnerFile), JSON.stringify(folderOwner()), { flag: 'wx', mode: 0o600 })
   return folder
 }
 
@@ -192,7 +192,7 @@ export function sweepSocketFolders(parent: string = socketParent): string[] {
   const problems: string[] = []
   for (const name of names) {
     const pid = Number(ownedSocketFolder.exec(name)?.[1])
-    if (!Number.isSafeInteger(pid) || pid < 1 || pid === process.pid || processAlive(pid)) continue
+    if (!Number.isSafeInteger(pid) || pid < 1 || pid === process.pid || !processGone(pid)) continue
     const folder = join(parent, name)
     if (!ownedBy(folder, pid)) continue
     try {
@@ -204,26 +204,15 @@ export function sweepSocketFolders(parent: string = socketParent): string[] {
   return problems
 }
 
-// Whether a socket folder is one Retest made for process `pid`: a folder, not a link, this user's, with the owner's file
-// naming the same process.
+// Whether a socket folder is one Retest made for process `pid` here: a folder, not a link, this user's, with the owner's
+// file naming the same process on this host, namespace and boot (lane D7, review finding 9).
 function ownedBy(folder: string, pid: number): boolean {
   try {
     const stat = lstatSync(folder)
     if (!stat.isDirectory() || (process.getuid !== undefined && stat.uid !== process.getuid())) return false
-    const owner: unknown = JSON.parse(readFileSync(join(folder, socketOwnerFile), 'utf8'))
-    return typeof owner === 'object' && owner !== null && Reflect.get(owner, 'pid') === pid
+    return ownedHere(JSON.parse(readFileSync(join(folder, socketOwnerFile), 'utf8')), pid)
   } catch {
     return false
-  }
-}
-
-// Signal 0 only asks whether a process exists. EPERM means it does, and belongs to someone else.
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return errorCode(error) === 'EPERM'
   }
 }
 

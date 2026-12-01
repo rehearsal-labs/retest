@@ -65,4 +65,6 @@ test('a read of a watched field tells the policy whether it masks, shows, holds 
   assert.equal(stateOf({ ...field, connected: false }), 'gone')
   assert.equal(stateOf({ ...field, connected: false, empty: true }), 'empty')
   assert.equal(stateOf({ known: false }), 'ended')
+  // Review finding 10: on Edge's channels a password field counts as one that shows its text.
+  assert.equal(stateOf(field, { reveals: true }), 'shows')
 })
