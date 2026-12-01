@@ -39,6 +39,10 @@ const pages = {
   '/ticker': `<!doctype html><style>@keyframes slide { from { left: 10px } to { left: 300px } }
 #ticker { position: absolute; top: 40px; left: 10px; width: 60px; height: 60px; background: rgb(255,0,0); animation: slide 2s linear infinite }</style>
 <body style="margin:0;background:#fff"><div id="ticker" data-testid="ticker"></div></body>`,
+  // Review finding 4's remainder: a red box that slides endlessly, pictured by itself; stopped, it is at its start.
+  '/slider': `<!doctype html><style>@keyframes slide { from { left: 10px } to { left: 300px } }
+#slider { position: absolute; top: 40px; left: 10px; width: 60px; height: 60px; background: rgb(255,0,0); animation: slide 2s linear infinite }</style>
+<body style="margin:0;background:#fff"><div id="slider" data-testid="slider"></div></body>`,
   '/caret': `<!doctype html><body style="margin:0;background:#fff">
 <input data-testid="field" style="position:absolute;left:10px;top:10px;width:300px;font:40px monospace;color:rgb(0,0,0);caret-color:rgb(255,0,0);border:0;outline:none;background:#fff">
 <script>document.querySelector('[data-testid="field"]').focus()</script></body>`,
@@ -69,6 +73,11 @@ test('an unmasked clock, written as its baseline, differs on the next load', { a
 test('a masked element that moves is painted over where the picture shows it, and matches its baseline', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/ticker')
   await expect(web).toHaveScreenshot('ticker', { mask: [web.getByTestId('ticker')], maskColor: '#0f0' })
+})
+
+test('a moving element pictured by itself is clipped where the picture shows it, and matches its baseline', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/slider')
+  await expect(web.getByTestId('slider')).toHaveScreenshot('slider')
 })
 
 test('an endless animation is stopped for each picture and matches its baseline', { apps: ['web'] }, async ({ web }) => {
@@ -156,6 +165,7 @@ for (const engine of engines) {
       ['low', 120, 80, 1],
       ['sharp', 400, 300, 1],
       ['sharp-device', 800, 600, 2],
+      ['slider', 60, 60, 1],
       ['spin', 400, 300, 1],
       ['ticker', 400, 300, 1],
     ])
@@ -182,6 +192,13 @@ for (const engine of engines) {
       const ticker = baselineOf(root, engine, 'ticker')
       assert.equal(pixelsOf(ticker, (red, green, blue) => red > 200 && green < 60 && blue < 60), 0, 'no pixel of the red box shows outside its mask')
       assert.ok(pixelsOf(ticker, (red, green, blue) => red === 0 && green === 255 && blue === 0) >= 3600, 'the mask covers the whole box')
+    })
+
+    await t.test("review finding 4: a moving element's own clip is measured on the page the picture shows", () => {
+      passedAssertion(run, 'a moving element pictured by itself is clipped where the picture shows it, and matches its baseline')
+      const slider = baselineOf(root, engine, 'slider')
+      const red = pixelsOf(slider, (redness, green, blue) => redness > 200 && green < 60 && blue < 60)
+      assert.equal(red, slider.width * slider.height, `every pixel is the box: ${red} of ${slider.width * slider.height}`)
     })
 
     await t.test('C-060: an endless animation is stopped for the picture, and allowed it never settles', () => {

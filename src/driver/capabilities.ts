@@ -213,8 +213,11 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       // Lane D3: Playwright's forms of selectOption and the values it chose (C-020).
       return command.method === 'selectOption' ? ['selectOption', selectOptionFormsCapability] : ['selectOption']
     case 'check':
-    case 'uncheck':
-      return ['check', ...pointerCapabilities(command)]
+    case 'uncheck': {
+      // Lane D3: setChecked() is a member of its own, which only a driver that declares it takes (C-018).
+      const setChecked: readonly Capability[] = command.method === 'setChecked' ? [setCheckedCapability] : []
+      return ['check', ...pointerCapabilities(command), ...setChecked]
+    }
     case 'setChooserFiles':
       return ['filePicker']
     case 'nativeKeyboard':
@@ -275,6 +278,9 @@ export const clickModifiersCapability = 'extra.clickModifiers'
 
 /** A wait between each press and its release, of a mouse button or a key. */
 export const inputDelayCapability = 'extra.inputDelay'
+
+/** A tick or an untick written as `setChecked(checked)`, as Playwright writes it (C-018). */
+export const setCheckedCapability = 'extra.setChecked'
 
 /** Options chosen by Playwright's forms of `selectOption`, with the values chosen in the answer (C-020). */
 export const selectOptionFormsCapability = 'extra.selectOptionForms'
@@ -405,6 +411,7 @@ const extraWords: Readonly<Record<string, Words>> = {
   [mouseButtonCapability]: { cannot: 'press the right or the middle mouse button', instead: 'Click with the left button.' },
   [clickModifiersCapability]: { cannot: 'hold keys such as Shift through a click or a hover' },
   [inputDelayCapability]: { cannot: 'wait between a press and its release', instead: 'Leave out delay.' },
+  [setCheckedCapability]: { cannot: 'tick or untick with setChecked()', instead: 'Use check() or uncheck().' },
   [selectOptionFormsCapability]: { cannot: "choose options by selectOption()'s forms and tell the values it chose", instead: "Use select() with an option's label or { value }." },
   [everyKeyCapability]: { cannot: 'press the keys Playwright names beyond its own, such as F1, Insert, KeyA or Shift+a', instead: 'Press a key it names, such as Enter, Tab or ArrowDown, or one character.' },
 }

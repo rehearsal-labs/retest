@@ -197,11 +197,14 @@ function readInputFile(item: unknown, folder: string): InputFileRecord | string 
   if (typeof item === 'string') return { path: item, folder }
   if (!isPlainObject(item)) return undefined
   const given = Object.entries(item).filter(([, entry]) => entry !== undefined)
-  const unknown = given.find(([key]) => key !== 'name' && key !== 'mimeType' && key !== 'content')
-  if (unknown !== undefined) return `has no file option ${JSON.stringify(unknown[0])}. A file by content takes name, mimeType and content.`
-  const { name, mimeType, content } = Object.fromEntries(given)
+  const unknown = given.find(([key]) => key !== 'name' && key !== 'mimeType' && key !== 'content' && key !== 'buffer')
+  if (unknown !== undefined) return `has no file option ${JSON.stringify(unknown[0])}. A file by content takes name, mimeType, and content or buffer.`
+  const { name, mimeType, content, buffer } = Object.fromEntries(given)
   if (typeof name !== 'string') return `takes a file's name as text, received ${formatValue(name)}.`
   if (mimeType !== undefined && typeof mimeType !== 'string') return `takes mimeType as text, such as 'text/plain', received ${formatValue(mimeType)}.`
+  // Lane D3 (C-029): `buffer` is Playwright's name for the bytes; a file takes one or the other.
+  if (content !== undefined && buffer !== undefined) return `takes a file's bytes as content or as buffer, not both, received both for ${JSON.stringify(name)}.`
+  if (buffer !== undefined) return buffer instanceof Uint8Array ? { name, ...(mimeType === undefined ? {} : { mimeType }), base64: Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString('base64') } : `takes a file's buffer as bytes, such as Buffer.from('hello'), received ${formatValue(buffer)}.`
   const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content instanceof Uint8Array ? Buffer.from(content.buffer, content.byteOffset, content.byteLength) : undefined
   if (bytes === undefined) return `takes a file's content as text or bytes, received ${formatValue(content)}.`
   return { name, ...(mimeType === undefined ? {} : { mimeType }), base64: bytes.toString('base64') }

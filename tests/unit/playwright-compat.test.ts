@@ -46,7 +46,7 @@ describe("a page under Retest's Playwright compatibility", () => {
   })
 
   check('says what to use instead where Retest has an answer', async () => {
-    assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill().`)
+    assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill(), or pressSequentially() to type key by key.`)
     assert.equal(
       await failureOf((page) => Reflect.get(guard(page, 'page'), 'url')),
       `${notYet('page.url')} Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().`,
