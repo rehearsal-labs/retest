@@ -93,7 +93,7 @@ test('the files argument is read whatever a JavaScript caller passed, and what i
   assert.deepEqual(readInputFiles([{ name: 'n.txt', mimeType: 'text/plain', content: 'hello', extra: undefined }], '/work', 'setFiles'), { files: [{ name: 'n.txt', mimeType: 'text/plain', base64: 'aGVsbG8=' }], list: true })
   assert.equal(readInputFiles(3, '/work', 'setInputFiles'), "setInputFiles() takes a path, a file such as { name: 'notes.txt', content: 'hello' }, or a list of them, received 3.")
   assert.equal(readInputFiles(['./a.png', 7], '/work', 'setInputFiles'), "setInputFiles() takes a path, a file such as { name: 'notes.txt', content: 'hello' }, or a list of them, received a list holding 7.")
-  assert.equal(readInputFiles({ name: 'a.txt', content: 'x', path: './b' }, '/work', 'setFiles'), 'setFiles() has no file option "path". A file by content takes name, mimeType and content.')
+  assert.equal(readInputFiles({ name: 'a.txt', content: 'x', path: './b' }, '/work', 'setFiles'), 'setFiles() has no file option "path". A file by content takes name, mimeType, and content or buffer.')
   assert.equal(readInputFiles({ name: 'a.txt' }, '/work', 'setFiles'), 'setFiles() takes a file\'s content as text or bytes, received undefined.')
   assert.equal(readInputFiles({ name: 'a/b.txt', content: '' }, '/work', 'setFiles'), `setFiles() takes a file's name without a folder, such as 'notes.txt', received "a/b.txt".`)
 })

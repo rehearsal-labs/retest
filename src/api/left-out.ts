@@ -73,7 +73,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'elementHandles', why: 'a handle acts on the element outside the record', instead: 'Act through the locator itself.' },
     { name: 'highlight' },
     { name: 'screenshot' },
-    { name: 'type', instead: 'Use fill().' },
+    { name: 'type', instead: 'Use fill(), or pressSequentially() to type key by key.' },
   ],
   // A frame locator names one frame: its selector chooses it, and its element has a locator of its own.
   frameLocator: [
