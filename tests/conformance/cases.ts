@@ -86,6 +86,8 @@ export type AppCounter = { readonly of: 'saves'; readonly title: string } | { re
  * - `choices`: each select, check and uncheck the test completed, in order, with whether it changed the control and
  *   how its input reached the page, `null` where the record leaves either out.
  * - `not-completed`: no action with this command completed.
+ * - `stayed`: one action with this command completed, and its record says it went nowhere, as a `goBack` or `goForward`
+ *   with no page that way does on the Playwright driver (C-065).
  * - `sent-nothing`: no action of the test was started at all.
  * - `own-sessions`: every look names its app's session, and no look of one app shows another app's account.
  * - `steps`: the test's steps in order, each with how it finished; a hook's step is named by its hook.
@@ -108,6 +110,7 @@ export type Fact =
   | { readonly kind: 'fills'; readonly secrets: readonly (string | null)[] }
   | { readonly kind: 'choices'; readonly choices: readonly (readonly [command: string, changed: boolean | null, input: string | null])[] }
   | { readonly kind: 'not-completed'; readonly command: string }
+  | { readonly kind: 'stayed'; readonly command: string }
   | { readonly kind: 'sent-nothing' }
   | { readonly kind: 'own-sessions'; readonly accounts: Readonly<Record<string, string>> }
   | { readonly kind: 'steps'; readonly steps: readonly (readonly [name: string, status: string])[] }
@@ -378,14 +381,25 @@ const navigation: TestCase[] = inFile('Navigation', 'web', 'navigation.retest.ts
     }),
     facts: [{ kind: 'deadline', ms: 300 }],
   },
-  {
-    test: 'goBack with no earlier entry fails and sends nothing',
-    outcome: fails('goBack', 'not_actionable', { at: { holding: 'goBack()' }, message: /no earlier entry in its history, so Retest sent nothing\.$/ }),
-    facts: [
-      { kind: 'at-once', withinMs: 1000 },
-      { kind: 'navigations', navigations: [] },
-    ],
-  },
+  // C-065 and D143: with no page that way, the Playwright driver's goBack sends nothing, leaves the page where it is and
+  // passes, as Playwright's does, and its step records `stayed`; Retest's own drivers fail it and send nothing.
+  drivenByPlaywright()
+    ? {
+        test: 'goBack with no earlier entry sends nothing',
+        outcome: passes,
+        facts: [
+          { kind: 'navigations', navigations: [] },
+          { kind: 'stayed', command: 'goBack' },
+        ],
+      }
+    : {
+        test: 'goBack with no earlier entry sends nothing',
+        outcome: fails('goBack', 'not_actionable', { at: { holding: 'goBack()' }, message: /no earlier entry in its history, so Retest sent nothing\.$/ }),
+        facts: [
+          { kind: 'at-once', withinMs: 1000 },
+          { kind: 'navigations', navigations: [] },
+        ],
+      },
   {
     test: 'a page that never finishes loading fails when its navigation time runs out',
     outcome: fails('goto', 'timeout', { at: { holding: "goto('/hang'" } }),

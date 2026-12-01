@@ -6,7 +6,7 @@ import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { s } from '../../protocol/schema.ts'
-import { deliverUnguarded, endWatch, findOne, nextPause, readAnswered, readOrNothing, startWatch, thrownFailure } from './actions.ts'
+import { deliverUnguarded, endWatch, findOne, nextPause, pinnedGone, readAnswered, readOrNothing, startWatch, thrownFailure } from './actions.ts'
 import { notReady } from './actions-failures.ts'
 
 // Files given to a file input, through Playwright's `setInputFiles`, so the page hears the browser's own `input` and
@@ -33,6 +33,9 @@ export async function setInputFiles(session: PageSession, command: Extract<Resol
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     const read = await readOrNothing(found.locator, { read: 'files' }, filesSchema, call)
+    // A pinned input the read no longer finds at its place may have been moved or replaced: the wait ends at once.
+    const gone = read === undefined ? await pinnedGone(session, command.locator, call) : undefined
+    if (gone !== undefined) return { ok: false, failure: gone }
     if (read?.status === 'ok') seen = 'enabled'
     if (read?.status === 'unsupported') {
       return {

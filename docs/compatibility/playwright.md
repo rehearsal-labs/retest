@@ -21,11 +21,11 @@ Any count here describes this corpus only.
 - The fixed list holds 48 cases: 2 from the starter, 41 workflow cases, and 5 of those written again in the form a Playwright test most often takes. The corpus holds 44; 4 are not in it, and each is a declared gap.
 - Collected: Playwright 44, Retest 44.
 - Playwright did what the case declares: 44 of 44.
-- Retest did what the case declares: 43 of 44.
-- Same file and the same steps, actions and checks at the same lines: 43 of 44.
-- Equivalent: 43 of 44; of the passing cases 32 of 33, of the intended failures 11 of 11.
-- Declared supported: 43 of 48 cases, of which equivalent 43.
-- Declared gaps: 5 of 48 cases: 1 in the corpus, of which still gaps 1, and the 4 cases not in the corpus.
+- Retest did what the case declares: 44 of 44.
+- Same file and the same steps, actions and checks at the same lines: 44 of 44.
+- Equivalent: 44 of 44; of the passing cases 33 of 33, of the intended failures 11 of 11.
+- Declared supported: 44 of 48 cases, of which equivalent 44.
+- Declared gaps: 4 of 48 cases: 0 in the corpus, of which still gaps 0, and the 4 cases not in the corpus.
 - Retried: Playwright 0, Retest 0. Skipped: Playwright 0, Retest 0.
 - Exit codes: Playwright 1, Retest 1.
 - The runs as wholes agree: neither failed outside a test, and both exited alike.
@@ -60,7 +60,7 @@ Any count here describes this corpus only.
 | F7.2 | unticks a ticked box, chooses by value, and a second radio replaces the first | passes | passed | passed | yes |  | yes |
 | F7.3 | the Business plan shows a seats choice that the other plans hide | passes | passed | passed | yes |  | yes |
 | F7.4 | a save that ignores a checkbox fails at the saved summary | fails at line 53 in "the saved preferences match the form" | failed: assertion at line 53 in "the saved preferences match the form" | failed: assertion at line 53 in "the saved preferences match the form" | yes | both, on the same values | yes |
-| F8.1 | reads the table row by row and finds a member by name | passes | passed | error: unsupported at line 24 | no |  | no, declared gap |
+| F8.1 | reads the table row by row and finds a member by name | passes | passed | passed | yes |  | yes |
 | F8.2 | sorts the table by name one way and then the other | passes | passed | passed | yes |  | yes |
 | F8.3 | finds an invoice far down a long list and opens it | passes | passed | passed | yes |  | yes |
 | F8.4 | a sort that compares numbers as text fails at the sorted column | fails at line 47 in "the open tasks go from fewest to most" | failed: assertion at line 47 in "the open tasks go from fewest to most" | failed: assertion at line 47 in "the open tasks go from fewest to most" | yes | both, on the same values | yes |
@@ -79,6 +79,8 @@ Any count here describes this corpus only.
 | F7.3-text | the Business plan shows a seats choice that the other plans hide, naming each option by its text | passes | passed | passed | yes |  | yes |
 | F9.3-text | a genre filter narrows a search, naming the genre by its text | passes | passed | passed | yes |  | yes |
 
+On Retest's own drivers, which go in this release, F8.1 is a declared gap. These drivers refuse getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.
+
 On Retest's own drivers, which go in this release, F4.1-text, F5.1-text, F7.1-text, F7.3-text and F9.3-text are declared gaps. These drivers refuse selectOption with a bare string by name: they choose an option by its label or its value, never by either.
 
 ## Not in the corpus
@@ -89,10 +91,6 @@ On Retest's own drivers, which go in this release, F4.1-text, F5.1-text, F7.1-te
 | F3.2 | starts signed out without a state, after a test that was signed in | Playwright reuses a signed-in state through a setup project, storageState and project dependencies in playwright.config.ts, and page.context().storageState(); Retest's compatibility reads no playwright.config.ts and refuses test.use and page.context by name. |
 | F3.3 | pins a project while signed in; starts from the saved state, not from what the test before it changed | Playwright reuses a signed-in state through a setup project, storageState and project dependencies in playwright.config.ts, and page.context().storageState(); Retest's compatibility reads no playwright.config.ts and refuses test.use and page.context by name. |
 | F3.4 | admin (setup); opens the admin tools | Playwright reuses a signed-in state through a setup project, storageState and project dependencies in playwright.config.ts, and page.context().storageState(); Retest's compatibility reads no playwright.config.ts and refuses test.use and page.context by name. |
-
-## Differences
-
-- F8.1, reads the table row by row and finds a member by name. Declared gap: Retest refuses getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them. Retest refused it as unsupported at line 24: page.getByRole(row, { name }) is not supported yet by Retest's Playwright compatibility. Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them. Take the row by position with nth(), or find a cell by name. Operation 10: Playwright ran a check at line 24, Retest ran nothing more.
 
 ## How a case is judged
 

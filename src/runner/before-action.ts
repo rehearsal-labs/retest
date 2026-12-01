@@ -168,6 +168,12 @@ export async function sendLooked({ page, command, deadline, signal, touch, key }
   for (let attempt = 0; ; attempt += 1) {
     const handedMs = deadline.commandTimeoutMs
     const result = inWholeTime(await send(handedMs, pinned), handedMs, deadline.budgetMs)
+    // The page waits out the time it was handed, what was left cut down to a whole millisecond, so up to a millisecond
+    // less than the action's own: the rest is waited here, so an action out of time, or refused once its time ran out
+    // (as one whose element stayed hidden, which says how long it waited), never answers before its time.
+    if (!result.ok && (result.failure.class === 'timeout' || typeof result.failure.details?.['waitedMs'] === 'number')) {
+      while (!deadline.reached && !signal.aborted) await pause(deadline.waitToEndMs, deadline, signal)
+    }
     if (!isStale(result) || signal.aborted) return result
     // A page still changing gets a moment before the next look, as a look that found nothing does.
     await pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs), deadline, signal)
@@ -251,6 +257,10 @@ export function heldElements(command: PageCommand): HeldElement[] {
     case 'uncheck':
     case 'select':
     case 'setInputFiles':
+    case 'clear':
+    case 'focus':
+    case 'blur':
+    case 'scrollIntoView':
       return [{ recipe: command.locator }]
     case 'press':
     case 'scroll':
@@ -301,6 +311,12 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
     }
     case 'setInputFiles':
       return on('set the files of', command.locator)
+    case 'clear':
+    case 'focus':
+    case 'blur':
+      return on(command.kind, command.locator)
+    case 'scrollIntoView':
+      return on('scroll into view', command.locator)
     case 'dragTo':
       return { verb: 'drag', described: `drag ${describeLocator(command.locator)} to ${describeLocator(command.target)}` }
     default:
@@ -322,8 +338,9 @@ export type JudgedLook = {
 
 /**
  * Judges one look before an action, a pure function of what the look saw. Several matches refuse the action at once.
- * No match waits for the next look, and so does a key's element that is not visible or is disabled (R7: a key needs an
- * element a person could reach); each waiting judgement carries the failure the action ends with when the time runs out.
+ * No match waits for the next look, and so does the element of a key or of `focus()` that is not visible or is disabled
+ * (R7: a key and the focus need an element a person could reach); each waiting judgement carries the failure the action
+ * ends with when the time runs out.
  *
  * @example judgeLook({ command, phrase, held, observations: [{ count: 2, … }], waitedMs: 500 }).kind // 'refused'
  */
@@ -338,7 +355,8 @@ export function judgeLook({ command, phrase, held, observations, waitedMs }: Jud
   const missing = held.findIndex((_element, index) => (observations[index]?.count ?? 0) === 0)
   if (missing !== -1) return { kind: 'waiting', failure: notFound({ phrase, element: held[missing], observation: observations[missing], drag, waitedMs }) }
   const [first] = observations
-  if (command.kind === 'press' && first !== undefined) {
+  // R7: the focus goes, as a key does, only to an element a person could reach (lane D6, C-070b).
+  if ((command.kind === 'press' || command.kind === 'focus') && first !== undefined) {
     const unreachable = first.visible !== true ? 'visible' : first.enabled !== true ? 'enabled' : undefined
     if (unreachable !== undefined) return { kind: 'waiting', failure: keyUnreachable(phrase, unreachable, waitedMs) }
   }

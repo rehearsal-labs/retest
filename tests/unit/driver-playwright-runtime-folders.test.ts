@@ -1,9 +1,10 @@
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os, { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { folderOwner, launchingInto, makeLaunchFolder, ownedHere, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
@@ -128,6 +129,40 @@ describe("a launch's folder", () => {
       throw new Error('no browser')
     }), /no browser/)
     assert.equal(os.tmpdir(), system)
+  })
+
+  // A program that exits without Retest's close, at a second Ctrl+C or with a held page nobody released, has its launch
+  // folder removed as it exits. On Windows the browser that just ended holds its files for a moment and the removal is
+  // refused meanwhile; here a folder nobody may empty until another process unlocks it, 300 ms after the program starts
+  // to exit, stands in for it. A removal that tries only once, or again without waiting, leaves the folder.
+  test('is removed as the program exits, waiting for what still holds its files to let go', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'a folder locked by its mode, which Windows and root ignore' : false }, (t) => {
+    const parent = mkdtempSync(join(tmpdir(), 'b10-folders-'))
+    let held: string | undefined
+    t.after(() => {
+      if (held !== undefined && existsSync(held)) chmodSync(held, 0o700)
+      rmSync(parent, { recursive: true, force: true })
+    })
+    const folders = pathToFileURL(join(import.meta.dirname, '../../src/driver/playwright/runtime-folders.ts')).href
+    const program = join(parent, 'exits.mjs')
+    writeFileSync(program, `import { spawn } from 'node:child_process'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { makeLaunchFolder, removeAtExit } from ${JSON.stringify(folders)}
+const folder = await makeLaunchFolder()
+const held = join(folder.path, 'playwright_chromiumdev_profile-Kl90Mn')
+mkdirSync(held)
+writeFileSync(join(held, 'Cookies'), 'session')
+chmodSync(held, 0o500)
+removeAtExit(folder)
+spawn(process.execPath, ['-e', 'setTimeout(() => require("node:fs").chmodSync(' + JSON.stringify(held) + ', 0o700), 300)'], { detached: true, stdio: 'ignore' }).unref()
+process.stdout.write(folder.path)
+process.exit(0)
+`)
+    const exited = spawnSync(process.execPath, [program], { env: { ...process.env, TMPDIR: parent }, encoding: 'utf8' })
+    assert.equal(exited.status, 0, exited.stderr)
+    assert.match(exited.stdout, new RegExp(`retest-browser-${exited.pid}-[A-Za-z0-9]{6}$`))
+    held = join(exited.stdout, 'playwright_chromiumdev_profile-Kl90Mn')
+    assert.equal(existsSync(exited.stdout), false, 'the folder went as the program exited')
   })
 
   test('stays at the close while it holds something not Playwright\'s', async (t) => {

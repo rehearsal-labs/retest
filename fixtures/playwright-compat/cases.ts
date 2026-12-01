@@ -164,10 +164,16 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
     file: 'tests/lists.spec.ts',
     name: 'reads the table row by row and finds a member by name',
     outcome: passes,
-    support: {
-      supported: false,
-      gap: "Retest refuses getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.",
-    },
+    support: supported,
+    // D163: the Playwright driver finds a row by its cells' text, as Playwright does; Retest's own drivers refuse it.
+    onDriver: [
+      {
+        support: {
+          supported: false,
+          gap: "These drivers refuse getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.",
+        },
+      },
+    ],
   },
   { id: 'F8.2', file: 'tests/lists.spec.ts', name: 'sorts the table by name one way and then the other', outcome: passes, support: supported },
   { id: 'F8.3', file: 'tests/lists.spec.ts', name: 'finds an invoice far down a long list and opens it', outcome: passes, support: supported },

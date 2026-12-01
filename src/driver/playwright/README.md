@@ -27,6 +27,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. `runtime-folders.ts`: the folder each launch's profile and artifacts go in, and the sweep of a killed run's. |
 | `browsers-context.ts`, `browsers-state.ts` | D5 browsers and targets | A page's browser context settings by Playwright's names (`browsersContextOptions`) and a context the browser would not open for one of them (`browsersOpenFailure`), Playwright's devices by name (`playwrightDevice`, `nearDevices`), a new viewport size on an open page (`setViewportSize`), and IndexedDB in a saved state (`storedDatabases`, `playwrightDatabases`). The channel of a Chrome or Edge target is passed to the launch in `runtime.ts`. |
 | `finders-states.ts` | D2 checks | What a check reads of the one match, written into the look engine as Playwright 1.65.1's own rules: the value through a label (C-046), enabled and disabled by Playwright's role table (C-047), and the facts a check asks for (`LookFacts`): editable, empty, focused, the part in the viewport, an attribute, a CSS property and the id (C-049). |
+| `actions-focus.ts`, `finders-reads.ts`, `finders-reads-source.ts`, `runtime-load-states.ts` | D6 navigation and page reads | `focus`, `blur` and `scrollIntoView` (`focusCommand`), which the page runs through `executeAdded`; the facts a read of the test's asks of a look (`readFactsSource`, run by the look engine), the note of a field a secret was typed into (`markSecretField`) and an element's box (`withBox`); and the wait for a load state (`waitForLoadState`). |
 | `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 | `tree.ts` | D3 the door's look | The page as a short tree of roles and names, with no password field's value (`readTree`), which the session holder's look reads. |
 
@@ -330,6 +331,30 @@ Playwright release the driver runs.
 Never asked for: `extraHTTPHeaders`, which Playwright sends to every site a page asks; `clientCertificates`, which
 Playwright serves through a proxy of its own that makes the browser accept every site's certificate; `recordHar`,
 `recordVideo` and a trace. The config refuses each by name.
+
+## Navigation and page reads (lane D6)
+
+`goto`, `reload`, `goBack` and `goForward` take Playwright's `waitUntil`, and `goto` its `referer` (C-065). A move through
+history with no entry that way stays where it is and passes, as Playwright's does, and its answer says `stayed`. Each new
+document's navigation carries the HTTP status of the response it came from. The page tells its whole address, as
+Playwright's `page.url()` gives it, as `address`, and each time it changes through `onAddress`, a new query or fragment
+alone included, which is no navigation; the runner hands it, redacted, to the test's `page.url()` (C-066).
+
+A read of the test's (C-069) is a look like any other, through the look engine, with the facts it needs asked for in the
+same selector and read in the same task, in Playwright's own world: an attribute, `textContent`, `innerText`, a field's
+value, every match's text. Only an element's box is Playwright's own measure, `boundingBox()`, taken right after the
+look, since it is relative to the main frame's viewport whatever frame the element is in. R1: a password field's value,
+and the value or the text of a field a secret was typed into, are never read; after every secret fill the driver notes
+the field in its document's look engine (`markSecretField`), and a read of it answers `withheld` in place of the fact,
+and keeps the field's value out of its own look too. The waits are the runner's; the driver keeps one of them, a load
+state of the page's document, with Playwright's `waitForLoadState`, which the runner sends once no other document is on
+its way.
+
+`focus()` goes only where a person could put the focus (R7, C-070b): the readiness read of the actions lane, in
+Playwright's own world, waits until the element is visible, enabled and not covered at its centre; then one more such
+read checks it again, moves the focus in the same task and reads that the element kept it. `blur()` and
+`scrollIntoViewIfNeeded()` are Playwright's own. None of these goes through the guard on input, since none clicks or
+types. `clear()` reaches the driver as the `fill('')` it is.
 
 ## Electron (lane B8)
 

@@ -315,7 +315,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     options.passive = false
     return options
   }
-  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false }
+  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [] }
   // The first event another element took is the one a failure names, except that a press another element took names
   // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
@@ -473,10 +473,25 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     if (armed === null || armed.report === null || targetOf(event) !== armed.element) return
     reportChoice(armed, apply(P.eventType, event, []), event)
   }
+  // The keys this document heard go down and not yet up, so the release of a key pressed in the document before it is
+  // told apart from a key that went astray.
+  const heardDown = (type, event) => {
+    if (type !== 'keydown' && type !== 'keyup') return false
+    const key = apply(P.keyName, event, [])
+    const heard = has(state.downs, key)
+    if (type === 'keydown' && !heard) state.downs[state.downs.length] = key
+    if (type === 'keyup' && heard) {
+      const left = []
+      for (let index = 0; index < state.downs.length; index += 1) if (state.downs[index] !== key) left[left.length] = state.downs[index]
+      state.downs = left
+    }
+    return heard
+  }
   const onEvent = (event) => {
     if (event.isTrusted !== true) return
     const type = apply(P.eventType, event, [])
     const target = targetOf(event)
+    const pressedHere = heardDown(type, event)
     const armed = state.armed
     if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
     // A modifier a pointer action holds goes down and up as a key of its own, where the focus is, as a person's does.
@@ -485,6 +500,9 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       if (!isTyping(event, type) || straysPass === true) return
       stop(event)
       blurIfComposing(type, target)
+      // A release whose key went down in the document before this one, as a key that submits a form opens this one before
+      // its release (conformance F9.1 on WebKit), carries no text: the key reached what it was sent to there.
+      if (type === 'keyup' && !pressedHere) return
       state.strayCount += 1
       if (state.stray === null) state.stray = make([['event', type], ['by', describe(target)], ['origin', P.location.origin]])
       return

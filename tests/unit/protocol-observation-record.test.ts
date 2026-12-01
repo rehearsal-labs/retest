@@ -7,6 +7,7 @@ import {
   observedRecord,
   observedRecordSchema,
   observedTextLimit,
+  valueWithheldFromRecord,
 } from '../../src/protocol/observation-record.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { observationOf } from '../support/observation.ts'
@@ -58,6 +59,25 @@ describe('observedRecord', () => {
       truncated: true,
       length: 513,
     })
+  })
+
+  test('R1: the value of a password field or a secret field is left out unless it is empty or only placeholders', () => {
+    const field = (value: string | null, valueWithheld?: 'password' | 'secret') => ({ ...observationOf([{ text: '', visible: true }], value), ...(valueWithheld === undefined ? {} : { valueWithheld }) })
+    const reversed = observedRecord(field('eulav-2424-drac', 'secret'))
+    assert.equal(reversed.value, null)
+    assert.equal(reversed.valueWithheld, 'secret')
+    assert.equal(JSON.stringify(reversed).includes('eulav'), false)
+    assert.deepEqual(parse(observedRecordSchema, JSON.parse(JSON.stringify(reversed))), { ok: true, value: reversed })
+    assert.equal(observedRecord(field('typed-by-the-page', 'password')).valueWithheld, 'password')
+    for (const value of ['', '{{password}}', '{{card}}{{password}}']) {
+      const kept = observedRecord(field(value, 'password'))
+      assert.deepEqual([kept.value?.text, kept.valueWithheld], [value, undefined], value)
+    }
+    assert.deepEqual(
+      [field('Ada'), field('Ada {{card}}', 'secret'), field('{{card', 'secret'), field(null, 'password')].map(valueWithheldFromRecord),
+      [undefined, 'secret', 'secret', undefined],
+    )
+    assert.equal(parse(observedRecordSchema, { ...reversed, valueWithheld: 'other' }).ok, false)
   })
 
   test('the schema refuses a record that is not what a look saw', () => {

@@ -129,27 +129,27 @@ describe("what Playwright's calls answer and Retest's do not", () => {
 })
 
 describe("a row by name under Retest's Playwright compatibility", () => {
-  check('is refused by name on a page and on a locator, and says what to do instead; a row by position and other roles by name are not', async () => {
-    const hint = "Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them. Take the row by position with nth(), or find a cell by name."
-    for (const [member, use] of [
-      ['page.getByRole(row, { name })', (page: GuardedPage) => page.getByRole('row', { name: 'Grace Hopper' })],
-      ['locator.getByRole(row, { name })', (page: GuardedPage) => page.getByTestId('team').getByRole('row', { name: /Grace/ })],
-    ] as const) {
-      const { runPage, commands } = inProcessRun(file, saved)
-      const verdict = await runPage(({ page }) => use(guard(page, 'page')))
-      assert.equal(verdict.failure?.class, 'unsupported')
-      assert.equal(verdict.failure?.message, `${notYet(member)} ${hint}`)
-      assert.deepEqual(commands, [])
-    }
+  // D163: the Playwright driver finds a row by its cells' text, as Playwright does, so the compatibility hands it to
+  // Retest as the file wrote it; Retest's own drivers refuse it by name in the runner until they go.
+  check('reaches Retest as the file wrote it, on a page and on a locator, beside a row by position and other roles by name', async () => {
     const { runPage, commands } = inProcessRun(file, saved)
     const verdict = await runPage(async ({ page }) => {
       const guarded = guard(page, 'page')
+      await guarded.getByRole('row', { name: 'Grace Hopper' }).click()
+      await guarded.getByTestId('team').getByRole('row', { name: /Grace/ }).click()
       await guarded.getByRole('row').nth(2).getByRole('cell', { name: 'Grace Hopper' }).click()
       await guarded.getByRole('columnheader', { name: 'Role' }).click()
       await playwrightExpect(guarded.getByTestId('saved-task')).toBeVisible()
     })
     assert.equal(verdict.status, 'passed', verdict.failure?.message)
-    assert.deepEqual(commands.map((command) => command.kind), ['click', 'click', 'observe'])
+    assert.deepEqual(commands.map((command) => command.kind), ['click', 'click', 'click', 'click', 'observe'])
+    assert.deepEqual(
+      commands.slice(0, 2).map((command) => ('locator' in command ? command.locator : undefined)),
+      [
+        { by: 'role', role: 'row', name: 'Grace Hopper', exact: false },
+        { by: 'role', role: 'row', name: { pattern: 'Grace', flags: '' }, within: [{ by: 'testId', value: 'team' }] },
+      ],
+    )
   })
 })
 

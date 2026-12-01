@@ -45,6 +45,7 @@ import type { WebDriverChoice } from '../driver/choice.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { closeGraceMs } from '../browser/contract.ts'
 import { AttemptDiagnostics } from '../diagnostics/attempt.ts'
@@ -140,6 +141,19 @@ type ReadyTarget = WebReadyTarget | ReadyNativeTarget
 
 // How much longer than the media process's own deadline the run waits for a recording's end.
 const finishMarginMs = 5000
+
+// How long an attempt that ended as lost waits for its browser's own word of the loss. A page and its browser hear a
+// killed browser from the same closed connection, so the browser's word follows within milliseconds; one second leaves
+// room for a loaded machine. A browser that is still there, as after an outcome the page could not tell, costs that
+// attempt this second at most and never holds the run.
+const lossHearingMs = 1000
+
+// Whether an attempt's verdict is its page answering that it was lost, in the words every web driver shares
+// (`connectionEnded`): lost before its input, or after it with the outcome unknown, with the reason in its details.
+function pageLost(verdict: Failure | undefined): boolean {
+  if (verdict === undefined || (verdict.class !== 'session_lost' && verdict.class !== 'outcome_unknown')) return false
+  return typeof verdict.details?.['reason'] === 'string'
+}
 
 // Why a page a test's page opened has no diagnostics: Retest watches only the pages a test begins with.
 const notCaptured = 'popups are not captured'
@@ -1335,6 +1349,7 @@ export class RunSession {
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()], report.timedOut ? 'timed_out' : 'failed')
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
+    if (pageLost(verdict)) await this.#hearLoss(pages)
     const browserLost = pages.some((page) => !this.#connected(page.browser))
     // A run that keeps a page leaves the one it chose open; its sessions stay held with it (`#releaseSessions`).
     const kept = this.#keeper?.choose({
@@ -2038,6 +2053,26 @@ export class RunSession {
   }
 
   #connected(browser: OwnedBrowser): boolean { return browser instanceof NativeBrowserAdapter ? this.#native.connected(browser) : this.#browsers.connected(browser) }
+
+  // A page can answer its browser's loss before the browser itself says so, as when the browser is killed while a click
+  // is with the page. The pool hands a browser out again until the browser says it is gone, so the test after it would
+  // begin on a dead browser and end in an error. An attempt that ended as lost waits, up to `lossHearingMs`, for each of
+  // its web browsers that still reads as there to say so; the pool then marks it lost, and the next test is not run.
+  async #hearLoss(pages: readonly AppPage[]): Promise<void> {
+    const browsers = new Set(pages.map((page) => page.browser).filter((browser) => !(browser instanceof NativeBrowserAdapter) && this.#connected(browser)))
+    await Promise.all(
+      [...browsers].map(async (browser) => {
+        const waited = new AbortController()
+        let stopHearing: (() => void) | undefined
+        const heard = new Promise<void>((resolve) => {
+          stopHearing = browser.onDisconnect(() => resolve())
+        })
+        await Promise.race([heard, delay(lossHearingMs, undefined, { signal: waited.signal }).catch(() => undefined)])
+        waited.abort()
+        stopHearing?.()
+      }),
+    )
+  }
 
   #pagesContext(described: Described): PagesContext {
     const policy = this.#policy

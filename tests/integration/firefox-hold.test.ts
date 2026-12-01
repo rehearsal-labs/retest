@@ -108,11 +108,14 @@ test("every request a frame makes while an origin-bound secret fill is active ar
 })
 
 // The page opens the next step of its sign-in on its own 100 ms after loading, while its field is still disabled; the
-// field of the first document would be enabled only after 300 ms.
+// field of the first document would be enabled only after 3 s. Firefox 158 announces no navigation a page's script
+// starts: its only word is the request, which the hold pauses. When that word comes after the first field is enabled,
+// the hold cannot tell the page's navigation from one the field's focus started, and refuses, as it must; with 200 ms
+// between the two, a busy macOS runner refused round 0 once.
 const REDIRECTING_SIGN_IN = `<!doctype html><input data-testid="password" type="password" disabled style="width: 300px">
 <script>
   setTimeout(() => location.replace('/login?step=2'), 100)
-  setTimeout(() => { document.querySelector('[data-testid="password"]').disabled = false }, 300)
+  setTimeout(() => { document.querySelector('[data-testid="password"]').disabled = false }, 3000)
 </script>`
 const SECOND_STEP = `<!doctype html><p data-testid="step">second step</p><input data-testid="password" type="password" style="width: 300px">`
 

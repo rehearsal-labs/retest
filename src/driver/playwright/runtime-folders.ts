@@ -166,15 +166,32 @@ export function removeAtExit(folder: LaunchFolder): void {
   process.on('exit', removeLeftAtExit)
 }
 
+// On Windows a browser just ended, by Playwright's exit handler or by the Ctrl+C its console shares, holds its files for
+// a moment. Node 24's rmSync does not wait between its own tries (it sleeps whole seconds, so 50 ms is none) and gives
+// up at once on the error Windows gives a file still held, so the removal at exit tries again itself, every
+// `exitRetryMs`, for at most `exitRemovalMs` in all.
+const exitRemovalMs = 2000
+const exitRetryMs = 50
+
 function removeLeftAtExit(): void {
+  const until = performance.now() + exitRemovalMs
   for (const path of leftAtExit) {
-    try {
-      // On Windows a browser just ended holds its files for a moment, so the removal tries again, 50 ms longer each time.
-      rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
-    } catch {
-      // Nothing can be said as the process exits; the next launch removes the folder, since its process is gone.
+    for (;;) {
+      try {
+        rmSync(path, { recursive: true, force: true })
+        break
+      } catch {
+        // Nothing can be said as the process exits; the next launch removes the folder, since its process is gone.
+        if (performance.now() >= until) break
+        pauseAtExit(exitRetryMs)
+      }
     }
   }
+}
+
+// Blocks this thread for `ms`, the one way to wait in an exit handler.
+function pauseAtExit(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
 /**
