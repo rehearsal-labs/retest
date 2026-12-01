@@ -2,10 +2,13 @@ import type { TestContext } from 'node:test'
 import type { OwnedBrowser, OwnedPage, PageNavigation, WebSession } from '../../src/driver/contract.ts'
 import type { OpenedPopup } from '../../src/driver/popups.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
+import type { UnwaitedDialog } from '../../src/driver/dialogs.ts'
+import type { Pages } from './browser-harness.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, check, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, setupMs, sharedBrowser, within } from './browser-harness.ts'
+import { assertOk, check, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, servePages, setupMs, sharedBrowser, within } from './browser-harness.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -146,3 +149,128 @@ test('a popup is a web session of its own: it can be named and pictured, apart f
   // The opener's context stays: the opener still answers.
   assert.equal((await observe(page, 'status')).text, 'Ready')
 })
+
+// The cases below were Retest's own Firefox and WebKit drivers' (firefox-popups, webkit-popups) and its Chromium
+// driver's, which read each engine's own list of browsing contexts; on the Playwright driver they run on every engine,
+// and a page that is gone is told by the beats it no longer sends.
+
+test("a popup window.open sends to its opener's origin takes typing, keys and clicks in the document that replaced its first", async (t) => {
+  // The form's own capturing listener on its window stops every key from going further, so only a guard whose relays
+  // came before it, on the window the popup kept, hears the keys.
+  const site = await servePages(t, {
+    '/': '<!doctype html><title>Opener</title><button data-testid="open" onclick="window.open(\'/form\')">Open</button>',
+    '/form': '<!doctype html><title>Form</title><script>for (const type of [\'keydown\', \'keyup\']) addEventListener(type, (event) => event.stopImmediatePropagation(), true)</script><input data-testid="name" autocomplete="off"><button data-testid="show" onclick="document.querySelector(\'[data-testid=shown]\').textContent = document.querySelector(\'[data-testid=name]\').value">Show</button><p data-testid="shown"></p>',
+  })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const { popup, first } = await popupFrom(page, 'open')
+  assert.equal(pathOf(first?.url), '/form')
+  assert.equal(await first?.title, 'Form')
+  assertOk(await fill(popup.page, 'name', 'Ada Lovelace'))
+  assertOk(await popup.page.execute({ kind: 'press', locator: { by: 'testId', value: 'name' }, key: 'Backspace' }, defaultTimeouts.action))
+  assertOk(await click(popup.page, 'show'))
+  assert.equal((await observe(popup.page, 'shown')).text, 'Ada Lovelac')
+  await popup.page.dispose(defaultTimeouts.cleanup)
+})
+
+test('a popup has the viewport of the page that opened it from its first document, and its opener stays shown', async (t) => {
+  const app = await openApp(t)
+  const page = await openPage(t, browser(), app.url, { emulation: { viewport: { width: 640, height: 480 }, deviceScaleFactor: 1, touch: false, isMobile: false } })
+  assertOk(await goto(page, '/popups'))
+  const { popup } = await popupFrom(page, 'size')
+  assert.equal((await observe(popup.page, 'size')).text, '640x480')
+  const shown = await servePages(t, {
+    '/': '<!doctype html><title>Shown</title><button data-testid="open" onclick="window.open(\'/other\')">Open</button><p data-testid="seen">visible</p><script>document.addEventListener(\'visibilitychange\', () => { document.querySelector(\'[data-testid=seen]\').textContent += \' \' + document.visibilityState })</script>',
+    '/other': '<!doctype html><title>Other</title><p>Other</p>',
+  })
+  const opener = await openPage(t, browser(), shown.url)
+  assertOk(await goto(opener, '/'))
+  const other = await popupFrom(opener, 'open')
+  assertOk(await click(other.popup.page, { by: 'text', text: 'Other' }))
+  assert.equal((await observe(opener, 'seen')).text, 'visible', 'the opener was never hidden by the window its popup opened in')
+  await other.popup.page.dispose(defaultTimeouts.cleanup)
+  await popup.page.dispose(defaultTimeouts.cleanup)
+})
+
+test("a popup's own popup is handed over by the popup, and each is a web session apart from its opener", async (t) => {
+  const { page } = await popupsPage(t)
+  const { popup } = await popupFrom(page, 'again')
+  const session: WebSession = popup.page
+  assert.ok((await session.screenshot(defaultTimeouts.action)).byteLength > 0)
+  const nested = await popupFrom(popup.page, 'help')
+  assert.equal(pathOf(nested.first?.url), '/popups/help')
+  assert.equal((await observe(nested.popup.page, 'help-text')).text, 'Ask us anything.')
+  await nested.popup.page.dispose(defaultTimeouts.cleanup)
+  await popup.page.dispose(defaultTimeouts.cleanup)
+  await within(popup.gone, defaultTimeouts.cleanup, 'the disposed popup is not gone')
+  // The opener stays: it still answers.
+  assert.equal((await observe(page, 'status')).text, 'Ready')
+})
+
+test("a page opened while nothing waited is kept, and its dialog is answered and told as its opener's", async (t) => {
+  const { app, page } = await popupsPage(t)
+  const heard: UnwaitedDialog[] = []
+  page.onUnwaitedDialog?.((dialog) => heard.push(dialog))
+  assertOk(await click(page, 'alerting'))
+  await signalAlerting(app.url)
+  assert.deepEqual(heard, [{ type: 'alert', message: 'From the page it opened', answered: 'dismissed', during: false, popup: true }])
+  assert.equal((await observe(page, 'status')).text, 'Ready')
+})
+
+test('disposing pages leaves no popup behind: a popup closes its own page, and an opener takes the rest with it', async (t) => {
+  const site = await servePages(t, {
+    '/': '<!doctype html><title>Opener</title><button data-testid="help" onclick="window.open(\'/help\')">Help</button><button data-testid="terms" onclick="window.open(\'/terms\')">Terms</button>',
+    '/help': beating('help'),
+    '/terms': beating('terms'),
+  })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const handed = await popupFrom(page, 'help')
+  // A page a click opens while nothing waits is kept beside its opener.
+  assertOk(await click(page, 'terms'))
+  await beatsBegin(site, ['/beat-help', '/beat-terms'])
+  await handed.popup.page.dispose(defaultTimeouts.cleanup)
+  await within(handed.popup.gone, defaultTimeouts.cleanup, 'the disposed popup is not gone')
+  assert.deepEqual([await stillBeats(site, '/beat-help'), await stillBeats(site, '/beat-terms')], [false, true], 'the disposed popup went, and the other stayed')
+  await page.dispose(defaultTimeouts.cleanup)
+  assert.equal(await stillBeats(site, '/beat-terms'), false, 'the page nothing waited for went with its opener')
+})
+
+// A page that tells the server it is open, by a POST ten times a second.
+function beating(name: string): string {
+  return `<!doctype html><title>${name}</title><p>${name}</p><script>setInterval(() => fetch('/beat-${name}', { method: 'POST' }), 100)</script>`
+}
+
+async function beatsBegin(site: Pages, paths: readonly string[]): Promise<void> {
+  const end = performance.now() + defaultTimeouts.action
+  while (paths.some((path) => site.posts(path) < 2)) {
+    if (performance.now() > end) assert.fail(`not every page began to beat: ${paths.map((path) => `${path} ${site.posts(path)}`).join(', ')}`)
+    await delay(25) // a look at the beats so far, until every page has begun
+  }
+}
+
+// Whether a page still beats: a beat in flight as the page closed may still arrive, so the count is read after a pause,
+// then again a while later, in which an open page beats six times.
+async function stillBeats(site: Pages, path: string): Promise<boolean> {
+  await delay(300) // the beats in flight as a page closed reach the server
+  const before = site.posts(path)
+  await delay(600) // an open page beats six times in this while
+  return site.posts(path) > before
+}
+
+// The alerting page tells the app it is ready, then alerts once the test signals it; the app counts the alerts answered.
+async function signalAlerting(appUrl: string): Promise<void> {
+  const count = async (path: string): Promise<number> => Number(await (await fetch(`${appUrl}${path}`)).text())
+  await waitFor(async () => (await count('/popups/alerting/ready')) === 1, 'the alerting page to be ready')
+  const before = await count('/dialogs/alerted')
+  await fetch(`${appUrl}/dialogs/signal`, { method: 'POST' })
+  await waitFor(async () => (await count('/dialogs/alerted')) > before, 'the alerting page to hear its alert was answered', 5000)
+}
+
+async function waitFor(condition: () => Promise<boolean>, what: string, timeoutMs: number = defaultTimeouts.assertion): Promise<void> {
+  const end = performance.now() + timeoutMs
+  while (!(await condition())) {
+    if (performance.now() > end) assert.fail(`timed out waiting for ${what}`)
+    await delay(25) // a look at the condition, until it holds or its time runs out
+  }
+}

@@ -216,6 +216,18 @@ test('an armed picker is caught, never shown, and its input gets the files', asy
   assert.equal(await heard(page), `${pickerOpenHeard('hidden-upload')}hidden-upload input: report.pdf 24\nhidden-upload change: report.pdf 24\n`)
 })
 
+// Retest's own Firefox and WebKit drivers proved this in their own files (firefox-files, webkit-files); every engine of
+// the Playwright driver runs it here.
+test('a picker caught before its page moved on gives no files to the document that replaced it', async (t) => {
+  const { page } = await filesPage(t)
+  const arm = filesOf(page).armFileChooser()
+  assertOk(await click(page, 'upload-button'))
+  const caught = await within(arm.opened, defaultTimeouts.action, 'the page opened no file picker')
+  assertOk(await goto(page, '/files'))
+  assert.deepEqual(failureOf(await giveChooser(page, caught.id, [await writeReport(t)])), { class: 'not_actionable', message: 'Could not give the file picker files: the input it opened for is gone from the page, so Retest gave it nothing.', details: { inputSent: false } })
+  assert.equal(await heard(page), '')
+})
+
 test('a picker for several files says so, and takes several', async (t) => {
   const { page } = await filesPage(t)
   const arm = filesOf(page).armFileChooser()
