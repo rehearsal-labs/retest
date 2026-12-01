@@ -262,11 +262,28 @@ export async function afterInput(session: PageSession, recipe: LocatorRecipe, pi
   return { locator: located.ok ? located.locator : pinned }
 }
 
-// How many elements a locator matches, within a short wait of the call's time as `readOrNothing` waits; undefined when
-// the page gave no answer in it.
+/**
+ * `afterInput`, asked again after a pause while the page gives no answer, within the call's time: a busy page is waited
+ * for, never taken as rid of the element (review 3, finding 1). Unanswered only once the time is up with no answer.
+ *
+ * @example const at = await afterInputAnswered(session, command.locator, found.locator, call)
+ */
+export async function afterInputAnswered(session: PageSession, recipe: LocatorRecipe, pinned: Locator, call: Call): Promise<AfterInput> {
+  for (let attempt = 0; ; attempt += 1) {
+    const finalRead = call.deadline.reached
+    const at = await afterInput(session, recipe, pinned, call)
+    if ('locator' in at || finalRead) return at
+    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
+// How many elements a locator matches, within a short wait of the call's time as `readOrNothing` waits, or, at the read
+// made once that time is up, within a short time of its own as `countAfter` reads; undefined when the page gave no
+// answer in it.
 async function countNow(locator: Locator, call: Call): Promise<number | undefined> {
+  const timeoutMs = call.deadline.reached ? explainingMs : Math.min(call.deadline.commandTimeoutMs, longestPauseMs)
   try {
-    return await new Call({ timeoutMs: Math.min(call.deadline.commandTimeoutMs, longestPauseMs), signal: call.signal }).within(locator.count())
+    return await new Call({ timeoutMs, signal: call.signal }).within(locator.count())
   } catch {
     return undefined
   }
@@ -615,7 +632,7 @@ type ReadinessAnswer = { readonly ok: true; readonly point: { readonly x: number
 /**
  * Reads until the element passes every check `ask` names, or the time runs out, and fails then with the check it last
  * failed. These are Retest's own checks, for what Playwright's wait does not check before this action. `where` says
- * which end of a drag the element is, and whether the input is a key (R7).
+ * which end of a drag the element is, and whether the input is a key or the focus (R7).
  */
 export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, where: Where = {}): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
   let last: ReadinessAnswer | undefined
