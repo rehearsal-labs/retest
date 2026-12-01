@@ -8,6 +8,7 @@ import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/obs
 import type { FrameSource } from '../../media/capture.ts'
 import type { SecretFieldWatch } from '../../media/policy.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../../protocol/routes.ts'
@@ -15,6 +16,8 @@ import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
+import { BrowserError } from '../../browser/browser-error.ts'
+import { heldByDialog } from '../../browser/dialogs.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { formatSessionId } from '../../protocol/evidence.ts'
@@ -152,14 +155,25 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
    */
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
     const described = describeCommand(command, this.#session.baseUrl)
+    // A navigation whose beforeunload the test dismissed will not happen: Playwright's Firefox and WebKit wait it out to
+    // its time, so it is stopped then, and the page's events say the page stayed (lane B3's `around`).
+    const kept = new AbortController()
+    const leaving = command.kind === 'goto' || command.kind === 'reload' || command.kind === 'goBack' || command.kind === 'goForward'
+    const stayed: Failure = { class: 'not_actionable', message: 'The test dismissed the beforeunload dialog, so the page stayed where it was.' }
+    const stopHearing = leaving ? this.#events.onPageKept(() => kept.abort(stayed)) : undefined
     let call: Call
     try {
-      call = new Call({ timeoutMs, signal, commandToken })
+      call = new Call({ timeoutMs, signal: !leaving ? signal : signal === undefined ? kept.signal : AbortSignal.any([signal, kept.signal]), commandToken })
     } catch (error) {
+      stopHearing?.()
       return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, input: 'not_sent' }
     }
-    const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
-    return { result, input: call.input }
+    try {
+      const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
+      return { result, input: call.input }
+    } finally {
+      stopHearing?.()
+    }
   }
 
   /** Element identity's keyed read (lane B1, finders.ts). */
@@ -177,6 +191,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   }
 
   readPage(queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading> {
+    // A dialog the test was given and has not answered holds the page, as it holds every command (lane B3).
+    const held = this.#events.heldDialog()
+    if (held !== undefined) return Promise.reject(new BrowserError(heldByDialog('read the page', held, false)))
     return readPage(this.#session, queries, timeoutMs)
   }
 

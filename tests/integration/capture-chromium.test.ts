@@ -16,6 +16,7 @@ import { mediaArguments, MediaProcess } from '../../src/media/client.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { groupExists, launchGated, openApp, scratchFolder, setupMs } from './browser-harness.ts'
+import { protocolOnly } from './engines.ts'
 import { ChromiumTickerProof, decodeFrames, decodeVideo, even, imageSize, mediaPrerequisites, pausesMs, shownFrameIds, spread, tickerFrames, tickerServer, videoAgainstTicks, watched } from './capture-proof.ts'
 
 // Chrome's screencast of one page, through the Chromium frame source, into the real media process: a plumbing proof
@@ -132,6 +133,7 @@ function keep(report: SourceRecording, frames: readonly CapturedFrame[]): void {
 }
 
 test('a few seconds of a Chrome page reach the media process through the frame source, each frame with its identity', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts Chrome's screencast frames on Retest's own DevTools pipe")) return
   const needs = mediaPrerequisites(t)
   if (needs === undefined) return
   const folder = await scratchFolder(t)
@@ -190,6 +192,7 @@ test('a few seconds of a Chrome page reach the media process through the frame s
 })
 
 test('a media process closed mid-capture stops the capture and leaves no process, no partial file and no screencast', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts Chrome's screencast frames on Retest's own DevTools pipe")) return
   const needs = mediaPrerequisites(t)
   if (needs === undefined) return
   const folder = await scratchFolder(t)
@@ -217,6 +220,7 @@ test('a media process closed mid-capture stops the capture and leaves no process
 })
 
 test('a page closed mid-capture ends the capture, and the frames that came are recorded', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts Chrome's screencast frames on Retest's own DevTools pipe")) return
   const needs = mediaPrerequisites(t)
   if (needs === undefined) return
   const folder = await scratchFolder(t)
@@ -240,6 +244,7 @@ test('a page closed mid-capture ends the capture, and the frames that came are r
 })
 
 test('a page records only as the session it was named, and a page not yet named records nothing', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts Chrome's screencast frames on Retest's own DevTools pipe")) return
   const neverStarted: MediaRecorder = {
     record: () => assert.fail('no recording is started for a page that may not be recorded'),
   }
@@ -269,6 +274,7 @@ async function tickerPage(t: TestContext, needs: MediaPrerequisites, watch: (mes
 }
 
 test('Chrome’s screencast of a page that changes on every tick: no frame shows a moment after it arrived, and each video frame shows the frame its time maps to', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts Chrome's screencast frames on Retest's own DevTools pipe")) return
   const needs = mediaPrerequisites(t)
   if (needs === undefined) return
   const folder = await scratchFolder(t)
@@ -320,6 +326,7 @@ test('Chrome’s screencast of a page that changes on every tick: no frame shows
 })
 
 test('measured beside it: a Page.captureScreenshot loop on the same page is slower and each frame is a single capture, so the screencast stays Chrome’s mode', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts Chrome's screencast frames on Retest's own DevTools pipe")) return
   const needs = mediaPrerequisites(t)
   if (needs === undefined) return
   const { page } = await tickerPage(t, needs)
@@ -351,6 +358,7 @@ function identityWithoutLook(): RecordIdentity {
 
 
 test('Chrome stops its real screencast during withholding and resumes with a new read window', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts Chrome's screencast frames on Retest's own DevTools pipe")) return
   const counter = frameCounter()
   const { page } = await chromePage(t, counter.watch)
   const source = page.frameSource(identity)

@@ -93,6 +93,24 @@ describe('C-048: the options a state matcher takes turn it around, under its own
     assert.equal(judge({ matcher: 'toHaveURL', urlPattern: { ...parts, pathname: '/projects/:id' } }), false)
     assert.equal(pageCheck({ matcher: 'toHaveURL', urlPattern: parts }).expected, "new URLPattern({ pathname: '/Tasks/:id' })")
   })
+
+  test('an address that matches a URLPattern only in another case passes neither way, since its ignoreCase does not cross', () => {
+    const parts = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/login', search: '*', hash: '*' }
+    const at = (path: string) => ({ url: `http://127.0.0.1:4173${path}`, title: 'Sign in', baseUrl: 'http://127.0.0.1:4173/' })
+    const check = pageCheck({ matcher: 'toHaveURL', urlPattern: parts })
+    const negated = pageCheck({ matcher: 'toHaveURL', urlPattern: parts, not: true })
+    // Review finding 12: a pattern made with { ignoreCase: true } loses it on the way, so on /Login a negated check that
+    // passed would pass only because the option was dropped.
+    assert.deepEqual([check.passes(at('/Login')), negated.passes(at('/Login'))], [false, false])
+    const sentence =
+      "The page is at \"http://127.0.0.1:4173/Login\", which matches new URLPattern({ pathname: '/login' }) only in another case. Retest cannot read whether a URLPattern ignores case, so it judges this address neither way. Pass a RegExp instead, with the i flag to ignore case."
+    assert.equal(negated.mismatch(at('/Login')), sentence)
+    assert.equal(check.mismatch(at('/Login')), sentence)
+    // Where case changes nothing, each is judged as before.
+    assert.deepEqual([check.passes(at('/login')), negated.passes(at('/login'))], [true, false])
+    assert.deepEqual([check.passes(at('/tasks')), negated.passes(at('/tasks'))], [false, true])
+    assert.equal(check.mismatch(at('/tasks')), "The page is at \"http://127.0.0.1:4173/tasks\", expected it to match new URLPattern({ pathname: '/login' }).")
+  })
 })
 
 describe('C-049: matchers that read one more fact of the element', () => {
@@ -395,7 +413,7 @@ describe('C-050: the value matchers Playwright Test has', () => {
 describe('the image check (toBeLoaded)', () => {
   const image = (state: Partial<Extract<ImageState, { kind: 'image' }>> = {}, visible = true): Observation => ({
     ...observationOf([{ text: '', visible }]),
-    facts: { image: { kind: 'image', complete: true, naturalWidth: 640, naturalHeight: 480, asked: true, lazy: false, width: 320, height: 240, ...state } },
+    facts: { image: { kind: 'image', complete: true, naturalWidth: 640, naturalHeight: 480, asked: true, lazy: false, offscreen: false, width: 320, height: 240, ...state } },
   })
   const loaded = locatorCheck({ matcher: imageLoaded })
   const notLoaded = locatorCheck({ matcher: imageLoaded, not: true })
@@ -417,12 +435,28 @@ describe('the image check (toBeLoaded)', () => {
     assert.equal(notLoaded.mismatch(image(), locator), `${locator} has loaded its picture, 640 by 480 pixels, shown at 320 by 240.`)
   })
 
-  test('one still loading, or loaded but not shown, passes neither way, and a lazy one says to scroll to it', () => {
+  test('one still loading, or loaded but not shown, passes neither way', () => {
     for (const unsure of [image({ complete: false, naturalWidth: 0, naturalHeight: 0 }), image({}, false), image({ width: 0, height: 0 })]) {
       assert.deepEqual([loaded.passes(unsure), notLoaded.passes(unsure)], [false, false])
     }
-    assert.equal(loaded.mismatch(image({ complete: false, lazy: true }), locator), `${locator} is still loading its picture. It loads lazily, once it is near the viewport: scroll to it first.`)
+    assert.equal(loaded.mismatch(image({ complete: false, naturalWidth: 0, naturalHeight: 0 }), locator), `${locator} is still loading its picture.`)
+    assert.equal(loaded.mismatch(image({ complete: false, lazy: true, naturalWidth: 0, naturalHeight: 0 }), locator), `${locator} is still loading its picture.`, 'a lazy one in view is on its way')
     assert.equal(loaded.mismatch(image({}, false), locator), `${locator} is not shown, so Retest cannot tell that a person sees its picture.`)
+  })
+
+  test('a lazy image the browser has not reached is not loaded, passes neither way, and says to scroll to it (review finding 14)', () => {
+    // Chromium and Firefox give a lazy image far below the fold no address until its request starts; WebKit gives it one.
+    const notStarted = image({ complete: false, asked: false, lazy: true, offscreen: true, naturalWidth: 0, naturalHeight: 0 })
+    const offscreen = image({ complete: false, asked: true, lazy: true, offscreen: true, naturalWidth: 0, naturalHeight: 0 })
+    for (const deferred of [notStarted, offscreen]) assert.deepEqual([loaded.passes(deferred), notLoaded.passes(deferred)], [false, false])
+    assert.equal(loaded.mismatch(notStarted, locator), `${locator} has not started loading its picture: it loads lazily, once it is near the viewport. Scroll to it first.`)
+    assert.equal(notLoaded.mismatch(notStarted, locator), `${locator} has not started loading its picture: it loads lazily, once it is near the viewport. Scroll to it first.`)
+    assert.equal(loaded.actual(notStarted), 'not started, lazy')
+    assert.equal(loaded.mismatch(offscreen, locator), `${locator} has not loaded its picture: it loads lazily, and it is off screen. Scroll to it first.`)
+    assert.equal(loaded.actual(offscreen), 'not loaded, lazy and off screen')
+    // An image that asks for nothing is complete on every engine, so it is told apart from one not yet started.
+    const nothing = image({ complete: true, asked: false, lazy: true, offscreen: true, naturalWidth: 0, naturalHeight: 0 })
+    assert.deepEqual([loaded.passes(nothing), notLoaded.passes(nothing)], [false, true])
   })
 
   test('an element that is not an image is refused by name, each kind in its own words', () => {

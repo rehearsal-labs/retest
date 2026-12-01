@@ -161,6 +161,31 @@ const cases: readonly Case[] = [
     body: `  await expect(page.locator('p:has-text("Saved")')).toBeVisible()`,
   },
   {
+    name: "locator() refuses Playwright's :has-text() written with an escape inside the name, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    refused: ownTextPseudoClass('has-text'),
+    body: `  await expect(page.locator('li:has\\\\-text("Saved")')).toHaveCount(1)`,
+  },
+  {
+    name: "locator() refuses Playwright's :text() written with a hex escape for its first letter, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    refused: ownTextPseudoClass('text'),
+    body: `  await expect(page.locator('li:\\\\74 ext("Saved")')).toHaveCount(1)`,
+  },
+  {
+    name: "locator() refuses Playwright's :has-text() written with a hex escape for its last letter, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    refused: ownTextPseudoClass('has-text'),
+    body: `  await expect(page.locator('li:has-tex\\\\74 ("Saved")')).toHaveCount(1)`,
+  },
+  {
+    name: "locator() refuses Playwright's :has-text() written with a comment after the colon, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    refused: ownTextPseudoClass('has-text'),
+    body: `  await expect(page.locator('li:/**/has-text("Saved")')).toHaveCount(1)`,
+  },
+  {
+    name: "locator() refuses Playwright's :has-text() written with a quote inside a comment, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    refused: ownTextPseudoClass('has-text'),
+    body: `  await expect(page.locator('/*"*/li:has-text("Saved")/*"*/')).toHaveCount(1)`,
+  },
+  {
     name: "locator() refuses an engine of Playwright's that runs in the page's own world (finding 1, R6)",
     refused: /^locator\(\) takes a CSS or XPath selector, received "_react=Checkout"\. _react= is one of Playwright's selector engines, which Retest does not take/,
     body: `  await expect(page.locator('_react=Checkout')).toHaveCount(0)`,
@@ -249,6 +274,12 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
     ],
   )
 })
+
+// R9's refusal of a pseudo-class of Playwright's that reads text, however the test spelled it: the name is the one
+// Playwright decodes.
+function ownTextPseudoClass(name: string): RegExp {
+  return new RegExp(`^Refused: R9 whole-text\\nlocator\\(\\) takes a CSS or XPath selector, received ".+"\\. :${name} is Playwright's own, not CSS, which matches part of a text and ignores case, and Retest does not take it\\.\\n`)
+}
 
 function escaped(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

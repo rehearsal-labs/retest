@@ -3,7 +3,7 @@ import type { NativePlatform } from '../config/types.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { DialogType } from '../protocol/dialogs.ts'
 import type { RawAccessHas } from '../protocol/raw-access.ts'
-import type { AbortReason } from '../protocol/routes.ts'
+import type { AbortReason, UrlPatternObject } from '../protocol/routes.ts'
 import type { ModifierName } from '../protocol/keys.ts'
 import type { MouseButton } from '../protocol/pointer.ts'
 import type { CallOptions } from './call-options.ts'
@@ -504,7 +504,7 @@ export type InputFiles = string | FilePayload | readonly (string | FilePayload)[
  * A `URLPattern` is matched by its parts, case and all. On Retest's own drivers a glob is a whole address, starting with
  * `*` or a scheme, and a `URLPattern` is refused.
  */
-export type RoutePattern = string | RegExp | URLPattern
+export type RoutePattern = string | RegExp | UrlPatternObject
 
 /**
  * A response a route gives in the network's place: `status`, 200 unless given, `headers`, `contentType`, which sets the

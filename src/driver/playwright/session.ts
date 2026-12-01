@@ -34,6 +34,14 @@ export interface NavigationState {
   givenUp(): string | undefined
   /** Runs `work`, which hands an action's input to the page. A navigation that begins meanwhile is that action's. */
   delivering<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T>
+  /**
+   * The guard heard the page begin a navigation of the main frame to `url` during the input of the command
+   * `commandToken` names: its request is that command's, whenever Playwright tells of it, and until then the frame
+   * counts as opening another document, for a short time at most.
+   */
+  begunBy(commandToken: number | undefined, url: string): void
+  /** A navigation the guard heard begin will not happen, as when the test dismissed its `beforeunload` dialog. */
+  stayed(): void
   /** Settles the title of every navigation already told, before a command goes past its start. */
   settleTitles(deadline: Deadline): Promise<void>
   /** Hears each navigation of the main frame as it commits. Returns a function that stops listening. */

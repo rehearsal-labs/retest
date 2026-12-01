@@ -206,6 +206,8 @@ export class PageEvents {
       gesture?.(call.inputSent)
     }
     const during = dialogs()
+    // A navigation the guard heard begin, whose beforeunload the test dismissed, will not happen.
+    if (during.kept) this.#session.navigation.stayed()
     const held = this.#dialogs.held
     if (!result.ok && held !== undefined) return { ok: false, failure: heldByDialog(described, held.type, call.inputSent) }
     if (during.unwaited !== undefined) {
@@ -219,6 +221,16 @@ export class PageEvents {
     const elsewhere = result.ok || result.failure.class !== 'timeout' ? undefined : this.#heldElsewhere()
     if (!result.ok && elsewhere !== undefined) return { ok: false, failure: withDialogElsewhere(result.failure, elsewhere) }
     return result
+  }
+
+  /** The kind of the dialog the test was given and has not answered, which holds the page, or undefined. */
+  heldDialog(): DialogType | undefined {
+    return this.#dialogs.held?.type
+  }
+
+  /** Hears each `beforeunload` dialog the test dismisses, which keeps the page where it was. Returns a stop. */
+  onPageKept(listener: () => void): () => void {
+    return this.#dialogs.onPageKept(listener)
   }
 
   armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {

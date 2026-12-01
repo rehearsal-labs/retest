@@ -1,6 +1,7 @@
 import { AppKeyboard, AppLocator } from '../api/app-page.ts'
 import { currentScope } from '../api/context.ts'
 import { RetestError } from '../api/failure.ts'
+import { isLeftOut } from '../api/left-out.ts'
 import { collectionRoot } from '../api/registry.ts'
 import { callerLocation } from '../api/source-location.ts'
 import { failure } from '../protocol/failures.ts'
@@ -14,7 +15,7 @@ const hints: Readonly<Record<string, string>> = {
   'page.waitForTimeout': 'Wait for what the page shows instead, with an assertion such as toBeVisible().',
   'page.waitForURL': 'Check the address with expect(page).toHaveURL(), which looks again until it passes.',
   'page.url': 'Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().',
-  'locator.type': 'Use fill().',
+  'locator.type': 'Use fill(), or pressSequentially() to type key by key.',
   'page.getByRole(row, { name })': rowNameHint,
   'locator.setInputFiles': "Retest reads a path against the test file's folder, and Playwright against the folder it runs in, so a Playwright test file gives no file input files yet.",
   'locator.getByRole(row, { name })': rowNameHint,
@@ -158,8 +159,12 @@ export function guard<T extends object>(target: T, label: string): T {
       if (typeof property === 'symbol' || passedThrough.has(property)) return Reflect.get(target, property, target)
       const member = `${label}.${property}`
       const alias = renamed[member]
-      if (!(property in target || (alias !== undefined && alias.to in target)) || refused.has(member)) throw notYet(member)
-      const value: unknown = Reflect.get(target, property in target ? property : (alias?.to ?? property), target)
+      // Lane D3: a member Retest has under Playwright's name answers for itself; the renamed member stands in for the
+      // arguments it takes (`renamed`). A member Retest leaves out refuses by name on Retest's own objects; a Playwright
+      // file keeps this wording for it.
+      const name = property in target ? property : (alias?.to ?? property)
+      if (!(name in target) || refused.has(member) || isLeftOut(target, name)) throw notYet(member)
+      const value: unknown = Reflect.get(target, name, target)
       if (typeof value !== 'function') return guardResult(value)
       return (...args: unknown[]): unknown => {
         const given = playwrightArguments(label, property, value.length, args)
@@ -171,7 +176,7 @@ export function guard<T extends object>(target: T, label: string): T {
         return answering(member, guardResult(Reflect.apply(renamedValue, target, alias.translate(given).map(unguardedArgument))))
       }
     },
-    has: (_shell, property) => property in target || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
+    has: (_shell, property) => (property in target && !(typeof property === 'string' && isLeftOut(target, property))) || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
   })
   wrapped.set(proxy, target)
   return proxy

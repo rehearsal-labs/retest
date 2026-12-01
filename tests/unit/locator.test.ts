@@ -460,6 +460,82 @@ describe('a CSS step that Playwright would read as more than CSS', () => {
     }
   })
 
+  // Second review, finding 1: Playwright's tokenizer decodes escapes inside a name and drops comments before a token, so
+  // each of these reaches its text engine unless Retest reads the CSS as tokens too.
+  test("Playwright's own pseudo-classes are found as its tokenizer reads them: escaped, after a comment, in any case", () => {
+    const refused: [string, string][] = [
+      ['li:has\\-text("Saved")', 'has-text'],
+      ['li:\\74 ext("Saved")', 'text'],
+      ['li:has-tex\\74 ("Saved")', 'has-text'],
+      ['li:/**/has-text("Saved")', 'has-text'],
+      ['/*"*/li:has-text("Saved")/*"*/', 'has-text'],
+      ["/*'*/li:text('Saved')/*'*/", 'text'],
+      ['li:HAS\\-TEXT("Saved")', 'has-text'],
+      ['li:\\68 \\61 s-text("Saved")', 'has-text'],
+      ['li:has\\2d text("Saved")', 'has-text'],
+      ['li:text\\-is("Saved")', 'text-is'],
+      ['li:text-matches/**/("sav")', 'text-matches'],
+      ['button:vis\\69 ble', 'visible'],
+      ['button:\\VISIBLE', 'visible'],
+      ['input:ne\\61 r(#name)', 'near'],
+      ['div:\\6c ight(span)', 'light'],
+      ['li:not(:has\\-text("x"))', 'has-text'],
+      ['li:nth-child(2 of :has-text("x"))', 'has-text'],
+      ['[data-x=a:has-text(b)]', 'has-text'],
+    ]
+    for (const [selector, name] of refused) {
+      const read = readSelector(selector)
+      assert.ok('problem' in read, selector)
+      assert.match(read.problem, new RegExp(`\\. :${name} is Playwright's own, not CSS`), selector)
+      assert.equal(locatorProblem({ by: 'css', selector })?.class, 'usage', selector)
+    }
+  })
+
+  test('a CSS comment and an escape inside a pseudo-class name are refused by name, since a port could drift', () => {
+    const comment = /It holds a CSS comment, which Retest does not take in a selector: remove the comment\. Raw Playwright access has selectors with CSS comments: give the test \{ raw: true \} and call page\.raw\(\)\.$/
+    for (const selector of ['li/**/.done', 'li /* the list */', '/**/li', 'ul >/**/> li', '/**/_react=X', '/**/"Saved"', '/**///li', 'li/*']) {
+      const read = readSelector(selector)
+      assert.ok('problem' in read, selector)
+      assert.match(read.problem, comment, selector)
+    }
+    assert.deepEqual(readSelector('a:hov\\65 r'), {
+      problem: 'locator() takes a CSS or XPath selector, received "a:hov\\\\65 r". The name of its pseudo-class :hover is written with an escape, which Retest does not take: write :hover as it is. Raw Playwright access has escapes in a pseudo-class name: give the test { raw: true } and call page.raw().',
+    })
+    assert.ok('problem' in readSelector('li:first\\-child'))
+  })
+
+  test('escapes outside a pseudo-class name and comment marks inside a string stay plain CSS, as utility classes need', () => {
+    const plain = [
+      '.md\\:flex',
+      '.w-1\\/2',
+      '#\\31 23',
+      '.\\32 xl\\:text-lg',
+      '.hover\\:bg-blue-500:hover',
+      '.\\[mask\\]',
+      '.sm\\:hidden > li:first-child',
+      '[title="/* not a comment */"]',
+      '[data-x="a:has-text(b)"]',
+      "[data-x='li:/**/text(b)']",
+      '.status\\:visible',
+      'li\\:has-text',
+    ]
+    for (const selector of plain) assert.deepEqual(readSelector(selector), { by: 'css', selector }, selector)
+  })
+
+  test('the engine prefix, >>, a quoted string and the XPath start keep Playwright\'s own reading when escaped or commented', () => {
+    // An escape keeps a part from naming an engine, as Playwright's name rule reads the raw part: it is CSS to both.
+    assert.deepEqual(readSelector('_rea\\ct=X'), { by: 'css', selector: '_rea\\ct=X' })
+    assert.ok('problem' in readSelector('_react=X'))
+    // An escaped > is no >> to Playwright's split, and no combinator pair to the tokenizer.
+    assert.deepEqual(readSelector('li \\>> b'), { by: 'css', selector: 'li \\>> b' })
+    assert.ok('problem' in readSelector('li >> b'))
+    // An escaped quote starts no quoted string: Playwright reads CSS, a type selector the page never matches.
+    assert.deepEqual(readSelector('\\"Saved\\"'), { by: 'css', selector: '\\"Saved\\"' })
+    // An escaped slash starts no XPath.
+    assert.deepEqual(readSelector('\\/\\/li'), { by: 'css', selector: '\\/\\/li' })
+    assert.deepEqual(readSelector('//li'), { by: 'xpath', selector: '//li' })
+  })
+
   test("Playwright's split is read as its parser reads it: quotes, backticks and escapes hide >>, and a text= body ignores quotes", () => {
     assert.deepEqual(playwrightParts('a >> b'), ['a', 'b'])
     assert.deepEqual(playwrightParts('[x="a >> b"] >> c'), ['[x="a >> b"]', 'c'])

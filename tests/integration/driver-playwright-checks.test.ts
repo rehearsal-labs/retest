@@ -84,6 +84,7 @@ const page = String.raw`<!doctype html>
 <div class="scroller"><div class="spacer"></div><p data-testid="scrolled-away">Inside, scrolled away</p></div>
 <div class="tall"></div>
 <p data-testid="far">Far below</p>
+<img data-testid="lazy-image" alt="Wool blanket" loading="lazy" width="40" height="30" src="/lazy.png">
 <script>
   document.querySelector('[data-testid="title"]').focus()
   Element.prototype.getAttribute = () => 'faked'
@@ -100,6 +101,24 @@ const page = String.raw`<!doctype html>
   Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', { get: () => 480 })
   Object.defineProperty(HTMLImageElement.prototype, 'currentSrc', { get: () => 'https://example.com/picture.png' })
 </script>
+</body></html>`
+
+// Review finding 5: what a person could see of a button inside frames. Every document's own script makes each box read as
+// the top left corner of its viewport, so a look that asked the page's world would find every button in view.
+const lies = '<script>Element.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10, x: 0, y: 0 })</script>'
+const srcdoc = (html: string): string => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+const at = (top: number, name: string): string => `<button style="position: absolute; left: 0; top: ${top}px; height: 40px">${name}</button>`
+const inner = `<body style="margin: 0">${at(20, 'Inner seen')}${at(200, 'Inner cut')}${lies}</body>`
+const outer = `<body style="margin: 0"><iframe title="Inner" style="position: absolute; top: 300px; left: 0; width: 300px; height: 300px; border: 0" srcdoc="${srcdoc(inner)}"></iframe><div style="height: 2000px"></div>${lies}</body>`
+const framesPage = `<!doctype html>
+<html><head><title>Frames</title>
+<style>body { margin: 0 } iframe { border: 0; display: block; width: 300px; left: 0 }</style></head>
+<body>
+<iframe title="Near the fold" style="position: absolute; top: calc(100vh - 100px); height: 300px" srcdoc="${srcdoc(`<body style="margin: 0">${at(10, 'Seen')}${at(90, 'Quarter')}${at(200, 'Cut')}${lies}</body>`)}"></iframe>
+<iframe title="Below the fold" style="position: absolute; top: calc(100vh + 1500px); left: 320px; height: 100px" srcdoc="${srcdoc(`<body style="margin: 0">${at(0, 'Pay')}${lies}</body>`)}"></iframe>
+<iframe title="Outer" style="position: absolute; top: 0; left: 640px; height: 400px" srcdoc="${srcdoc(outer)}"></iframe>
+<div style="height: 4000px"></div>
+${lies}
 </body></html>`
 
 const names = {
@@ -127,6 +146,11 @@ const names = {
   aligned: 'toBeMisaligned finds a title out of line, and its negation passes where items line up',
   misalignedFails: 'not.toBeMisaligned fails while a title is out of line',
   alignOne: 'toBeMisaligned needs at least two elements',
+  framesInView: "toBeInViewport cuts a button by every frame it is in, up to the page's viewport",
+  frameBelowFold: 'toBeInViewport fails for a button in a frame below the fold',
+  urlPatternCase: 'not.toHaveURL with a URLPattern does not pass on an address that matches it only in another case',
+  lazyDeferred: 'not.toBeLoaded does not pass on a lazy image the browser has not reached',
+  lazyScrolled: 'a lazy image is judged once the page scrolls to it',
 } as const
 
 const tests = `import { expect, test } from '@rehearsal-labs/retest'
@@ -327,10 +351,48 @@ test(${JSON.stringify(names.alignOne)}, async ({ page }) => {
   await page.goto('/checks')
   await expect(page.getByTestId('red')).toBeMisaligned('top', { timeout: 1000 }) // it passes neither way on purpose, so a short time keeps the run short
 })
+
+test(${JSON.stringify(names.framesInView)}, async ({ page }) => {
+  await page.goto('/frames')
+  const near = page.frame(page.locator('iframe[title="Near the fold"]'))
+  await expect(near.getByRole('button', { name: 'Seen' })).toBeInViewport()
+  await expect(near.getByRole('button', { name: 'Cut' })).not.toBeInViewport()
+  await expect(near.getByRole('button', { name: 'Quarter' })).toBeInViewport({ ratio: 0.2 })
+  await expect(near.getByRole('button', { name: 'Quarter' })).not.toBeInViewport({ ratio: 0.5 })
+  await expect(page.frame(page.locator('iframe[title="Below the fold"]')).getByRole('button', { name: 'Pay' })).not.toBeInViewport()
+  const outer = page.frame(page.locator('iframe[title="Outer"]'))
+  const inner = outer.frame(outer.locator('iframe[title="Inner"]'))
+  await expect(inner.getByRole('button', { name: 'Inner seen' })).toBeInViewport({ ratio: 1 })
+  await expect(inner.getByRole('button', { name: 'Inner cut' })).not.toBeInViewport()
+})
+
+test(${JSON.stringify(names.urlPatternCase)}, async ({ page }) => {
+  await page.goto('/checks')
+  // The pattern ignores case, which does not cross to the runner, so the address /checks is judged neither way.
+  await expect(page).not.toHaveURL(new URLPattern({ pathname: '/CHECKS' }, { ignoreCase: true }), { timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
+
+test(${JSON.stringify(names.lazyDeferred)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('lazy-image')).not.toBeLoaded({ timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
+
+test(${JSON.stringify(names.lazyScrolled)}, async ({ page }) => {
+  await page.goto('/checks')
+  await page.scroll({ y: 10000 })
+  // Its address answers 404, so once the browser loads it, it is broken.
+  await expect(page.getByTestId('lazy-image')).not.toBeLoaded()
+})
+
+test(${JSON.stringify(names.frameBelowFold)}, async ({ page }) => {
+  await page.goto('/frames')
+  const below = page.frame(page.locator('iframe[title="Below the fold"]'))
+  await expect(below.getByRole('button', { name: 'Pay' })).toBeInViewport({ timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
 `
 
 async function run(t: TestContext, engine: TestEngine): Promise<FinishedRun> {
-  const served = await servePages(t, { '/checks': page })
+  const served = await servePages(t, { '/checks': page, '/frames': framesPage })
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(served.url)}`)} } }`),
     'tests/checks.retest.ts': tests,
@@ -386,6 +448,14 @@ for (const engine of engines) {
     assertFailed(finished, names.refusedMatcher, 'unsupported', /^toHaveRole is not in Retest\. Find the element by its role with getByRole\(\) and check it with toBeVisible\(\)\.$/)
     assertFailed(finished, names.refusedOption, 'unsupported', /^toHaveText\(…, \{ useInnerText \}\) is not in Retest, which reads the element's text nodes\. Leave it out, or read innerText with page\.evaluate\(\) and check it with toBe\(\), a check that does not count as a check of the page \(R2\)\. Raw Playwright access has page\.evaluate\(\): give the test \{ raw: true \} and call page\.raw\(\)\.$/)
     assertFailed(finished, names.predicate, 'usage', /^Refused: R6 runner-judges\ntoHaveURL\(\) takes no function\./)
+    // Review finding 12: Retest's own process judges the page's address on every driver, and a dropped ignoreCase never
+    // lets a negated check pass.
+    assertFailed(
+      finished,
+      names.urlPatternCase,
+      'check_failed',
+      /^The page is at "http:\/\/[^"]+\/checks", which matches new URLPattern\(\{ pathname: '\/CHECKS' \}\) only in another case\. Retest cannot read whether a URLPattern ignores case, so it judges this address neither way\. Pass a RegExp instead, with the i flag to ignore case\. Looked \d+ times? in 1000 ms\.$/,
+    )
 
     if (!onPlaywright) {
       // Retest's own driver reads a label and aria-disabled as Retest 0.5.2 did, and refuses each check that needs a new
@@ -395,8 +465,11 @@ for (const engine of engines) {
       assertPassed(finished, names.roleInside)
       assertFailed(finished, names.insideButton, 'check_failed', /is enabled\./)
       const refusal = /^expect\(getBy[A-Za-z]+\('[a-z-]+'\)\)\.to[A-Za-z]+\(\) runs on the Playwright driver, and this page runs on Retest's own driver\. Run the test with RETEST_DRIVER=playwright\.$/
-      for (const name of [names.facts, names.viewport, names.password, names.imagesLoaded, names.imageBroken, names.imageBackground, names.imageInput, names.aligned, names.misalignedFails, names.alignOne]) {
+      for (const name of [names.facts, names.viewport, names.password, names.imagesLoaded, names.imageBroken, names.imageBackground, names.imageInput, names.aligned, names.misalignedFails, names.alignOne, names.lazyDeferred, names.lazyScrolled]) {
         assertFailed(finished, name, 'unsupported', refusal)
+      }
+      for (const name of [names.framesInView, names.frameBelowFold]) {
+        assertFailed(finished, name, 'unsupported', /\)\.toBeInViewport\(\) runs on the Playwright driver, and this page runs on Retest's own driver\. Run the test with RETEST_DRIVER=playwright\.$/)
       }
       // Retest's own driver reads the match itself for toBeChecked, as 0.5.2 did.
       assertFailed(finished, names.checkedLabel, 'check_failed', /^getByTestId\('agree-label'\) is not a checkbox, a radio button or an element with a checkable role\./)
@@ -413,6 +486,11 @@ for (const engine of engines) {
     assertPassed(finished, names.facts)
     assertPassed(finished, names.viewport)
 
+    // Review finding 5: a button inside frames is cut by every frame up to the page's viewport, each read in
+    // Playwright's own world, though every document's script says each box sits at the top left of its viewport.
+    assertPassed(finished, names.framesInView)
+    assertFailed(finished, names.frameBelowFold, 'check_failed', /getByRole\('button', \{ name: 'Pay' \}\) is outside the viewport\. Looked \d+ times? in 1000 ms\.$/)
+
     // toBeChecked follows a label to its box, and reads aria-checked on an option, as Playwright's does.
     assertPassed(finished, names.checkedLabel)
 
@@ -421,6 +499,15 @@ for (const engine of engines) {
     assertFailed(finished, names.imageBroken, 'check_failed', /^getByTestId\('broken-image'\) is broken: its picture's request ended with nothing to draw\. Looked \d+ times? in 1000 ms\.$/)
     const background = assertFailed(finished, names.imageBackground, 'unsupported', /^getByTestId\('hero'\) shows its picture as a CSS background image, which toBeLoaded does not read\. It reads an <img>, or the <img> of a <picture>\.$/)
     assert.ok(background.durationMs < 10_000, `the refusal came at once: ${background.durationMs} ms`)
+    // Review finding 14: a lazy image far below the fold has not loaded, and its negation does not pass until the page
+    // scrolls to it and the browser finds its address broken. Chromium and Firefox give it no address until then.
+    assertFailed(
+      finished,
+      names.lazyDeferred,
+      'check_failed',
+      /^getByTestId\('lazy-image'\) has not (started loading its picture: it loads lazily, once it is near the viewport|loaded its picture: it loads lazily, and it is off screen)\. Scroll to it first\. Looked \d+ times? in 1000 ms\.$/,
+    )
+    assertPassed(finished, names.lazyScrolled)
     assertFailed(finished, names.imageInput, 'unsupported', /^getByTestId\('image-input'\) is an <input type="image">, which toBeLoaded does not read\./)
 
     // toBeMisaligned measures with the layout look, where the page's own getBoundingClientRect, which says every box is

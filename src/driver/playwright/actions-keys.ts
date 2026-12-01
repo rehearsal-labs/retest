@@ -34,16 +34,20 @@ const listModifier: ModifierName = process.platform === 'darwin' ? 'Meta' : 'Con
 type Keyboard = Page['keyboard']
 
 /**
- * The key as Playwright's keyboard names it: its modifiers in the order the test wrote them, then the key. A
+ * The key as Playwright's keyboard names it: its modifiers in the order the test wrote them, then the key. A letter in
+ * a shortcut is its key's code, as `parseKey` reads it as the key whatever its case: Playwright's name for a lowercase
+ * letter has no shifted form, so `Control+Shift+k` would type `k` with Shift held, where a keyboard types `K`. A
  * character no key of Playwright's US layout types, such as `é`, is undefined: Playwright types it as text.
  *
  * @example playwrightKey({ kind: 'named', name: 'Tab', held: ['Shift'] }) // 'Shift+Tab'
+ * @example playwrightKey({ kind: 'character', character: 'k', shift: false, held: ['Control', 'Shift'] }) // 'Control+Shift+KeyK'
  * @example playwrightKey({ kind: 'character', character: 'é', shift: false, held: [] }) // undefined
  */
 export function playwrightKey(key: Key): string | undefined {
-  const name = key.kind === 'named' ? key.name : key.character
-  if (key.kind === 'character' && !usLayout.test(key.character)) return undefined
-  return [...key.held, name].join('+')
+  if (key.kind === 'named') return [...key.held, key.name].join('+')
+  if (!usLayout.test(key.character)) return undefined
+  const pressed = key.held.length > 0 && /^[a-z]$/.test(key.character) ? `Key${key.character.toUpperCase()}` : key.character
+  return [...key.held, pressed].join('+')
 }
 
 // The characters Playwright's US layout has a key for: every printable ASCII character.
