@@ -104,7 +104,7 @@ test("close runs the popup's beforeunload: dismissed, the popup stays open; acce
   assert.ok(staying.ok)
   const closing = dialogs.execute({ kind: 'close' }, defaultTimeouts.cleanup)
   const kept = await staying.opened
-  assert.ok(kept.ok)
+  assert.ok(kept.ok, JSON.stringify(kept))
   assert.equal(kept.dialog.type, 'beforeunload')
   assert.deepEqual(await dialogs.answerDialog(kept.dialog.id, { accept: false }, defaultTimeouts.action), { ok: true })
   assert.deepEqual(failureOf(await closing), { class: 'not_actionable', message: 'Retest could not close the page: its beforeunload dialog was dismissed, so the page stayed where it was.', details: { dialog: 'beforeunload', inputSent: true } })
@@ -114,7 +114,7 @@ test("close runs the popup's beforeunload: dismissed, the popup stays open; acce
   assert.ok(leaving.ok)
   const closed = dialogs.execute({ kind: 'close' }, defaultTimeouts.cleanup)
   const asked = await leaving.opened
-  assert.ok(asked.ok)
+  assert.ok(asked.ok, `the second close's dialog: ${JSON.stringify(asked)}; the popup is ${popup.closed() ? 'closed' : 'open'}`)
   assert.deepEqual(await dialogs.answerDialog(asked.dialog.id, { accept: true }, defaultTimeouts.action), { ok: true })
   assert.deepEqual(await closed, { ok: true, kind: 'close' })
   assert.deepEqual(await within(popup.gone, defaultTimeouts.cleanup, 'the closed popup is not gone'), { kind: 'closed' })
