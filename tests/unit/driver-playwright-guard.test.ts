@@ -100,8 +100,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before Retest typed. Retest stopped the typing before the page received it.`,
-        details: { check: 'focused', focus: '<input id="b">', event: 'beforeinput' },
+        message: `Refused: R7 real-input\nCould not fill getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before Retest typed. Retest stopped the typing before the page received it.\nWait for what moved the keyboard focus, or find the field again.`,
+        details: { check: 'focused', focus: '<input id="b">', event: 'beforeinput', rule: 'R7' },
       },
     })
   })
@@ -126,8 +126,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field') with {{password}}: the keyboard focus moved into a frame of http://127.0.0.1:5001 before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`,
-        details: { check: 'focused', frame: 'http://127.0.0.1:5001', event: 'beforeinput' },
+        message: `Refused: R7 real-input\nCould not fill getByTestId('field') with {{password}}: the keyboard focus moved into a frame of http://127.0.0.1:5001 before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.\nWait for what moved the keyboard focus, or find the field again.`,
+        details: { check: 'focused', frame: 'http://127.0.0.1:5001', event: 'beforeinput', rule: 'R7' },
       },
     })
   })
@@ -176,7 +176,8 @@ describe('a key', () => {
 
   test('that another element would have taken fails at once', () => {
     const judged = judge(seen({ intercepted: { event: 'keydown', by: '<input id="b">' } }), arming('press'), undefined)
-    assert.equal(judged.kind === 'failed' && judged.failure.message, `Could not press the key on getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before the key arrived. Retest stopped the key before the page received it.`)
+    assert.equal(judged.kind === 'failed' && judged.failure.message, `Refused: R7 real-input\nCould not press the key on getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before the key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the element again.`)
+    assert.equal(judged.kind === 'failed' && judged.failure.details?.['rule'], 'R7')
   })
 })
 

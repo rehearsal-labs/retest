@@ -168,6 +168,12 @@ export async function sendLooked({ page, command, deadline, signal, touch, key }
   for (let attempt = 0; ; attempt += 1) {
     const handedMs = deadline.commandTimeoutMs
     const result = inWholeTime(await send(handedMs, pinned), handedMs, deadline.budgetMs)
+    // The page waits out the time it was handed, what was left cut down to a whole millisecond, so up to a millisecond
+    // less than the action's own: the rest is waited here, so an action out of time, or refused once its time ran out
+    // (as one whose element stayed hidden, which says how long it waited), never answers before its time.
+    if (!result.ok && (result.failure.class === 'timeout' || typeof result.failure.details?.['waitedMs'] === 'number')) {
+      while (!deadline.reached && !signal.aborted) await pause(deadline.waitToEndMs, deadline, signal)
+    }
     if (!isStale(result) || signal.aborted) return result
     // A page still changing gets a moment before the next look, as a look that found nothing does.
     await pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs), deadline, signal)

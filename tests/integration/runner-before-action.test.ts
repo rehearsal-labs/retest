@@ -1,12 +1,14 @@
+import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
 import { hasElementIdentity } from '../../src/agent/identity.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
-import { assertOk, byTestId, click, failureOf as commandFailure, goto, launch, observe, openApp, openPage, servePages } from './browser-harness.ts'
+import { assertOk, byTestId, click, failureOf as commandFailure, goto, launch, observe, openApp, openPage, scratchFolder, servePages } from './browser-harness.ts'
 import { configSource, eventsOf, hostScript, runCli, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
@@ -374,6 +376,66 @@ test(`review finding 7: an action reaches the element the runner judged, a key i
     assert.equal(heardTimes(heard, 'focus:restless'), 1, `the page heard: ${heard ?? ''}`)
     assert.equal(heardTimes(heard, 'key:restless'), 0)
   })
+})
+
+// The door's pinned fill cases on the driver: an action pinned to an element that moves while it waits for that element
+// ends as moved, nothing sent. A wait of Retest's own (a key, a select, files) ends at once. Playwright's own wait (a
+// click, setChecked) cannot be stopped from outside without risking input, so it ends when its time runs out, and only
+// then says the element moved. Every element is disabled, so each action waits; two seconds after the page loads it puts
+// each list's last element first, so another element takes the pinned one's place. The page writes every input event
+// it hears.
+const movingPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Moving</title><link rel="icon" href="data:,"></head>
+<body>
+<div data-testid="buttons"><button type="button" disabled>One</button><button type="button" disabled>Two</button><button type="button" disabled>Three</button></div>
+<div data-testid="fields"><input aria-label="One" disabled><input aria-label="Two" disabled><input aria-label="Three" disabled></div>
+<div data-testid="selects"><select aria-label="One" disabled><option>a</option><option>b</option></select><select aria-label="Two" disabled><option>a</option><option>b</option></select><select aria-label="Three" disabled><option>a</option><option>b</option></select></div>
+<div data-testid="boxes"><input type="checkbox" aria-label="One" disabled><input type="checkbox" aria-label="Two" disabled><input type="checkbox" aria-label="Three" disabled></div>
+<div data-testid="uploads"><input type="file" aria-label="One" disabled><input type="file" aria-label="Two" disabled><input type="file" aria-label="Three" disabled></div>
+<p data-testid="heard"></p>
+<script>
+for (const type of ['pointerdown', 'click', 'keydown', 'input', 'change']) addEventListener(type, () => { document.querySelector('[data-testid="heard"]').textContent += type + ' ' }, true)
+setTimeout(() => { for (const list of document.querySelectorAll('div[data-testid]')) list.prepend(list.lastElementChild) }, 2000)
+</script>
+</body>
+</html>`
+
+// The second element of a list, by its place.
+function second(list: string): LocatorRecipe {
+  return { by: 'css', selector: `[data-testid=${list}] > *`, pick: 1 }
+}
+
+test(`an action pinned to an element that moves while it waits ends as moved, and the page hears nothing, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
+  const site = await servePages(t, { '/': movingPage })
+  const opened = await openPage(t, await launch(t), site.url)
+  assert.ok(hasElementIdentity(opened), 'the page offers element identity')
+  const file = join(await scratchFolder(t), 'notes.txt')
+  await writeFile(file, 'notes')
+  // Each action, and whose wait it is: Retest's own, which ends at once, or Playwright's, which runs out its time.
+  const actions: readonly (readonly [string, BrowserCommand, 'retest' | 'playwright'])[] = [
+    ['a click', { kind: 'click', locator: second('buttons') }, 'playwright'],
+    ['a key', { kind: 'press', locator: second('fields'), key: 'a' }, 'retest'],
+    ['a select', { kind: 'select', locator: second('selects'), choices: [{ label: 'b' }] }, 'retest'],
+    ['setChecked', { kind: 'check', locator: second('boxes'), method: 'setChecked' }, 'playwright'],
+    ['a file', { kind: 'setInputFiles', locator: second('uploads'), files: [{ path: file, folder: '/' }], paths: [file], mimeTypes: [null] }, 'retest'],
+  ]
+  for (const [name, command, waits] of actions) {
+    await t.test(name, async () => {
+      assertOk(await goto(opened, '/'))
+      const locator = 'locator' in command && command.locator !== undefined ? command.locator : assert.fail('every action here names its element')
+      const looked = await opened.lookToAct?.(locator, 2000)
+      const [key] = looked?.keys ?? []
+      assert.ok(key !== undefined, JSON.stringify(looked))
+      const startedAt = performance.now()
+      const answered = await opened.dispatchTo(command, key, 4000) // a time past the move at two seconds, which a wait of Retest's own must not run out
+      const tookMs = performance.now() - startedAt
+      assert.deepEqual([answered.result.ok ? undefined : answered.result.failure.details?.['refused'], answered.input], ['moved', 'not_sent'], JSON.stringify(answered.result))
+      if (waits === 'retest') assert.ok(tookMs < 3500, `answered ${Math.round(tookMs)} ms after it was handed over, not at the move`)
+      assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no input')
+    })
+  }
 })
 
 // Review finding 2: R7's tap is asked of the page an action is for, so a popup of a touch screen's page taps too.
