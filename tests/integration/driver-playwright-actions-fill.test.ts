@@ -4,7 +4,7 @@ import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
+import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser, timed } from './browser-harness.ts'
 import { engineUnderTest } from './engines.ts'
 
 // What fill takes on the Playwright driver (lane D3: C-014), on the engine RETEST_TEST_ENGINE names: an element the
@@ -131,7 +131,7 @@ test("an empty fill whose Delete key the page cancels keeps the field's text, an
   const kept = failureOf(await fill(page, 'name', ''))
   assert.deepEqual([kept.class, kept.message, kept.details], [
     'not_actionable',
-    "Could not fill getByTestId('name') with '': Retest pressed Delete to empty it, and the field kept its text. Retest pressed it once and does not press it again.",
+    "Could not fill getByTestId('name'): Retest pressed Delete to empty it, and the field kept its text. Retest pressed it once and does not press it again.",
     { check: 'value', inputSent: true },
   ])
   assert.equal((await observe(page, 'name')).value, 'Grace')
@@ -159,7 +159,7 @@ test('a fill whose text a listener of the page cancels is not done, and a secret
   const cancelled = failureOf(text)
   assert.deepEqual([cancelled.class, cancelled.message, cancelled.details], [
     'not_actionable',
-    `Could not fill getByTestId('name') with 'Ada': the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`,
+    `Could not fill getByTestId('name') with the text: the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`,
     { check: 'value', inputSent: true },
   ])
   assert.equal((await observe(page, 'name')).value, '')
@@ -167,6 +167,25 @@ test('a fill whose text a listener of the page cancels is not done, and a secret
   assert.equal(hidden.message, `Could not fill getByTestId('pass') with {{password}}: the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`)
   assert.ok(!JSON.stringify(hidden).includes('pin-7f3a'), 'the failure never holds the secret')
   assert.deepEqual(await heardOf(page), [])
+})
+
+// A code field that sends itself once it holds the code, and leaves the page, as a sign-in code field does with no new
+// document: the browser told the page the field took the text, so nothing is read and the fill answers at once.
+test('a field that sends itself and leaves the page once it holds the text is filled at once, as plain text and as a secret', async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="code" aria-label="Code"><input data-testid="pin" aria-label="Pin"><p data-testid="sent"></p><script>
+    for (const field of document.querySelectorAll('input')) field.addEventListener('input', () => {
+      if (field.value.length < 6) return
+      document.querySelector('[data-testid="sent"]').textContent += field.dataset.testid + ' '
+      field.remove()
+    })
+  </script>`)
+  const plain = await timed(fill(page, 'code', '123456'))
+  assertOk(plain.value)
+  const secret = await timed(page.execute({ kind: 'fill', locator: byTestId('pin'), value: '654321', secret: 'pin' }, defaultTimeouts.action))
+  assertOk(secret.value)
+  t.diagnostic(`${engineUnderTest().label}: the plain fill answered in ${Math.round(plain.ms)} ms, the secret in ${Math.round(secret.ms)} ms`)
+  assert.ok(plain.ms < 1000 && secret.ms < 1000, `each answered well under a second: ${Math.round(plain.ms)} and ${Math.round(secret.ms)} ms`)
+  assert.equal((await observe(page, 'sent')).text, 'code pin ')
 })
 
 test('a field that changes the text it took, as a field that formats what it is given does, is filled', async (t) => {

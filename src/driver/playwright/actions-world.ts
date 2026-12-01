@@ -370,8 +370,13 @@ const engineSource = String.raw`(() => {
     return { selected: true }
   }
   // What a field holds now, for a fill's read after input (actions-text-held.ts): an input's or a textarea's value, or
-  // the text of an element the page lets a person type into.
-  const textHeld = (element) => (named(element, 'input') || named(element, 'textarea') ? { field: true, text: element.value } : { field: false, text: element.textContent ?? '' })
+  // the text of an element the page lets a person type into, and whether it is a password field, whose failure never
+  // says even how long its text is.
+  const textHeld = (element) => {
+    const password = named(element, 'input') && element.type === 'password'
+    if (named(element, 'input') || named(element, 'textarea')) return { field: true, password, text: element.value }
+    return { field: false, password: false, text: element.textContent ?? '' }
+  }
   const watched = (token) => {
     const kept = watches().get(token)
     if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [], changed: 0 }
