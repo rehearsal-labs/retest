@@ -330,13 +330,18 @@ describe('an element that changed after the look (stale, lane C2)', () => {
 
   // A page waits out the time it was handed, which is what was left rounded down to a whole millisecond: the runner
   // waits the rest, so the action never answers before its own time (conformance A10 and A11 gave up at 499 of 500 ms).
-  test("a page that answers out of time before the action's time is up is answered only once that time is up", async () => {
+  test("a page that answers out of time before the action's time is up is answered only once that time is up", async (t) => {
     const outOfTime: CommandResult = { ok: false, failure: { class: 'timeout', message: "Could not click getByTestId('save') within 59 ms: it is disabled.", details: { inputSent: false, waitedMs: 59 } } }
-    const page = changingPage([seen(1)], [outOfTime])
-    const deadline = new Deadline(60) // a page that answers at once, well within the time
-    const result = await sendLooked({ page, command: { kind: 'click', locator: save }, deadline, signal: new AbortController().signal, touch: false }, (ms) => page.execute({ kind: 'click', locator: save }, ms))
-    assert.equal(result.ok ? undefined : result.failure.class, 'timeout')
-    assert.equal(deadline.reached, true, 'the answer waited for the whole time')
+    const stillHidden: CommandResult = { ok: false, failure: { class: 'not_actionable', message: "Could not click getByTestId('save') within 59 ms: it is not visible.", details: { check: 'visible', waitedMs: 59, inputSent: false } } }
+    for (const answer of [outOfTime, stillHidden]) {
+      await t.test(answer.ok ? '' : answer.failure.class, async () => {
+        const page = changingPage([seen(1)], [answer])
+        const deadline = new Deadline(60) // a page that answers at once, well within the time
+        const result = await sendLooked({ page, command: { kind: 'click', locator: save }, deadline, signal: new AbortController().signal, touch: false }, (ms) => page.execute({ kind: 'click', locator: save }, ms))
+        assert.equal(result.ok ? undefined : result.failure.class, answer.ok ? undefined : answer.failure.class)
+        assert.equal(deadline.reached, true, 'the answer waited for the whole time')
+      })
+    }
   })
 
   test('a stale answer once the signal fired is given back as it is, and the runner looks no more', async () => {
