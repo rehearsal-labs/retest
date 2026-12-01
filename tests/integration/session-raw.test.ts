@@ -2,7 +2,8 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
@@ -65,8 +66,10 @@ test('a raw test keeps no screen and says why, and a session line that calls pag
     'tests/raw.retest.ts': rawTest,
   })
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
-  const tmp = join(folder, 'tmp')
-  await mkdir(tmp, { recursive: true })
+  // A short temporary folder of the project's own: raw access shares the browser through a socket in it, and on macOS a
+  // socket's path holds at most 104 bytes, which a folder inside the scratch folder passes.
+  const tmp = await mkdtemp(join(tmpdir(), 'rt-'))
+  t.after(() => rm(tmp, { recursive: true, force: true }))
   const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) }
 
   const ran = await retest(folder, env, ['run', 'tests/raw.retest.ts:3', '--keep'])
