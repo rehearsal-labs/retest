@@ -577,7 +577,7 @@ async function coverOverFrame(session: PageSession, recipe: LocatorRecipe, actio
   const [outer] = recipe.frame ?? []
   const waitedMs = failure.details?.['waitedMs']
   if (outer === undefined || failure.details?.['check'] !== 'hit-target' || failure.details['covering'] !== null || typeof waitedMs !== 'number') return failure
-  const centre = await centreOf(buildSteps(session.page, frameLocator(outer, recipe)).locator)
+  const centre = await readCentre(buildSteps(session.page, frameLocator(outer, recipe)).locator)
   return centre.kind === 'covered' ? notReady(action, 'hit-target', centre.by, waitedMs) : failure
 }
 
@@ -693,7 +693,7 @@ export async function thrownFailure(session: PageSession, call: Call, error: unk
   if (isTimeout(error) && !call.inputSent && call.signal?.aborted !== true) {
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
-      if (failed === 'hit-target' && located !== undefined) return centreFailure(action, await centreOf(located, where.at), timeoutMs, where)
+      if (failed === 'hit-target' && located !== undefined) return centreFailure(action, await readCentre(located, where.at), timeoutMs, where)
       return notReady(action, failed, null, timeoutMs, where)
     }
   }
@@ -747,9 +747,9 @@ export async function awaitReady(session: PageSession, locator: Locator, action:
  * (lane D3), read once its time is up, with a short time of its own. A look that gets no answer in that time says so,
  * as `unread`, never that nothing is there; one whose element is gone says the element went.
  *
- * @example await centreOf(locator) // { kind: 'covered', by: '<div id="cookies">' }
+ * @example await readCentre(locator) // { kind: 'covered', by: '<div id="cookies">' }
  */
-export async function centreOf(locator: Locator, at?: ElementPoint): Promise<CentreRead> {
+export async function readCentre(locator: Locator, at?: ElementPoint): Promise<CentreRead> {
   try {
     const ask = { enabled: false, editable: false, hit: true, focus: false, ...(at === undefined ? {} : { at }) }
     const read = await readInPlaywrightWorld({ locator }, { read: 'ready', ask }, readinessSchema, explainingMs)

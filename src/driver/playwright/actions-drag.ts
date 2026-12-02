@@ -10,7 +10,7 @@ import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
-import { awaitReady, centreOf, deliver, endWatch, staleMatch, startWatch, thrownFailure } from './actions.ts'
+import { awaitReady, deliver, endWatch, readCentre, staleMatch, startWatch, thrownFailure } from './actions.ts'
 import { centreFailure, lastFailedCheck, notReady } from './actions-failures.ts'
 import { Call, DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
@@ -70,7 +70,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
       const subject = { subject: { role: 'source', named: source } } as const
-      if (failed === 'hit-target') return { ok: false, failure: centreFailure(action, await centreOf(from.locator), call.deadline.budgetMs, subject) }
+      if (failed === 'hit-target') return { ok: false, failure: centreFailure(action, await readCentre(from.locator), call.deadline.budgetMs, subject) }
       return { ok: false, failure: notReady(action, failed, null, call.deadline.budgetMs, subject) }
     }
   }
@@ -190,7 +190,7 @@ async function dropStopped(failure: Failure, { action, target, to }: { readonly 
   }
   // Nothing covers the target where it stands now: it moved away from the point the drop was aimed at. A look that gave no
   // answer tells nothing of a move, and the guard's own word of the element on top stands.
-  const centre = await centreOf(to.locator)
+  const centre = await readCentre(to.locator)
   if (centre.kind === 'clear' || centre.kind === 'nothing') {
     return {
       class: 'not_actionable',
@@ -212,7 +212,7 @@ async function dropMissed({ action, target, to }: { readonly action: string; rea
   if (await targetGone(to)) {
     return { class: 'not_actionable', message: `Could not ${action}: ${target} left the page while Retest dragged, so the drag ended with nothing dropped.`, details: { element: 'target', check: 'attached', through, inputSent: true } }
   }
-  const centre = await centreOf(to.locator)
+  const centre = await readCentre(to.locator)
   if (centre.kind === 'covered') {
     return {
       class: 'not_actionable',
