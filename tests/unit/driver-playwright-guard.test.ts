@@ -22,6 +22,7 @@ function seen(overrides: Partial<Extract<Verdict, { status: 'seen' }>> = {}): Ve
     keyReached: false,
     textReached: false,
     inputs: 0,
+    inputChange: 'none',
     pressesReached: 0,
     pressesStopped: 0,
     moveReached: false,
