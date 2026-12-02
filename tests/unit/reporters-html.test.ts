@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { contentSecurityPolicy } from '../../src/reporters/html/page.ts'
 import { styleSheet } from '../../src/reporters/html/style.ts'
 import { jumpScript, jumpScriptHash } from '../../src/reporters/html/jump-script.ts'
-import { execution, configFiles, configFolder, configScreenshot, configTest, diagnosticsArtifact, failureScreenshot, judgedScreenshot, mp4, png, recordedRun, recordingPath, recordingRecord, reportOf, writeFolder } from './reporters-html-fixtures.ts'
+import { execution, configFiles, configFolder, configRun, configScreenshot, configTest, diagnosticsArtifact, diagnosticsLines, failureScreenshot, judgedScreenshot, mp4, png, recordedRun, recordingPath, recordingRecord, reportOf, writeFolder } from './reporters-html-fixtures.ts'
 import { actionFailureRun, failingRun, lostBrowserRun, passingRun, projectFolder, resultOf } from './reporters-fixtures.ts'
 
 const root = projectFolder()
@@ -302,3 +302,25 @@ for (const reason of ['the field reads back masked', 'the field that received th
     assert.ok(visible(html).includes(`captures resumed: ${reason}`))
   })
 }
+
+// A request a route answered whose answer was refused names who refused it: the engine the session ran on, from the
+// attempt's execution record, or Retest itself, under R1, after a secret was typed.
+describe('a route answer the report says was refused', () => {
+  const refusedBy = async (name: string, routeRefused: string): Promise<string> => {
+    const lines = diagnosticsLines().map((line) => (line.type === 'network.failed' ? { ...line, mocked: true as const, route: "'**/api/tasks'", routeRefused } : line))
+    const events = configRun(root)
+    const html = await reportOf(writeFolder(root, name, { events, result: resultOf(events), files: { ...configFiles(), [diagnosticsArtifact]: lines.map((line) => `${JSON.stringify(line)}\n`).join('') } }))
+    return visible(html)
+  }
+
+  test("names the session's engine, never Chrome on its own", async () => {
+    const text = await refusedBy('route-refused', 'Invalid http status code or phrase')
+    assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Chromium refused: Invalid http status code or phrase"), text)
+    assert.ok(!text.includes('Chrome refused'))
+  })
+
+  test('says Retest withheld an answer it refused under R1', async () => {
+    const text = await refusedBy('route-withheld', 'R1')
+    assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Retest withheld under R1, so the page saw a network error"), text)
+  })
+})

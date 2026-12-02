@@ -121,7 +121,7 @@ function body(entry: TestEntry, context: ReportContext): Markup {
   const downloads = downloadsView(events, context.input.directory)
   const evaluations = evaluationsView(test.evaluations ?? [], context.files)
   const openChecks = (test.evaluations ?? []).some((record) => record.verdict !== 'pass' && record.verdict !== 'not_run')
-  const diagnostics = diagnosticsView(test.diagnostics ?? [], events, context.files)
+  const diagnostics = diagnosticsView(test.diagnostics ?? [], events, context.files, test.execution?.sessions ?? [])
   const replay = replayView(test)
   return html`${failing}${ruleWarning}${raw}${notRun}${warnings}${reasons}${pictures}${code}${part('Recordings', recordings, card !== undefined)}${part('Downloads', downloads, card !== undefined)}${part('AI checks', evaluations, openChecks)}${part('Steps', timelineView(test, events), false)}${part('Console and network', diagnostics, false)}${part('Targets', targetsView(test, context), false)}${part('Replay facts', replay, false)}${commands(entry, context)}`
 }
