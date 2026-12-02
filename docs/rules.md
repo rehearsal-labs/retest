@@ -253,6 +253,8 @@ What R2 cannot do:
   did show it. Check that it shows before the action that takes it away.
 - It reads the page's main document. A check inside a frame whose document a route made up, on the app's own page,
   counts as proof.
+- A locator counts as matched when an element was found for a locator that begins with it, so finding `a.or(b)` counts
+  `a` as matched even when only `b` was there.
 
 ```
 Refused: R2 must-check
