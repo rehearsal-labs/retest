@@ -174,7 +174,7 @@ describe('retest session look and try', () => {
   })
 
   test('a failed line typed as an argument that a shell may have changed says so, and how to pass it; one from a file never does', async () => {
-    const shell = 'A shell may have changed this line before Retest got it. Inside double quotes, it replaces each $ and the name after it, runs what is between backticks and drops backslashes. Put the line in single quotes, or pass it with --from <file>, or with --from - on standard input.'
+    const shell = 'A shell may have changed this line before Retest got it. Inside double quotes, a shell replaces $ and the name or number after it, runs what is between backticks, and drops a backslash before $, a backtick, " or \\. Put the line in single quotes, or pass it with --from <file>, or with --from - on standard input.'
     // What a shell leaves of '$TOKEN' inside double quotes: an empty string.
     const emptied = "await page.getByLabel('Token').fill('')"
     const failed = await command(['try', 's1', emptied], { ok: true, answer: refusedTry })

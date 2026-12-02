@@ -31,7 +31,7 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
        retest session try s1 'await expect(page.getByLabel("Title")).toHaveValue("Release checklist")'
 
    The kept screen shows the app as it fails, so a line that passes there tells you about the app, never what the test should check. Retest does not offer it for keeping.
-5. Fix the cause in the app's code. Here `tasks.js:41` sends no title, so `POST /tasks` fails. The kept screen still runs the old code, and a line's action changes it for good: after a fix, run again.
+5. Fix the cause in the app's code. Here `tasks.js:41` sends no title, so `POST /tasks` fails. The kept screen may still run the old code, and a line's action changes it for good: run again.
 6. Run the same `retest run ... --keep` again; it closes the last screen. Repeat until green; a green run keeps no screen. If an answer never came, `retest session look s1 --trace` prints it again.
 7. To stop before green, close the screen: `retest session close s1`. With one session open, a call may leave out its id.
 

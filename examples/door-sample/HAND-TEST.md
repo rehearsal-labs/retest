@@ -111,4 +111,4 @@ npx retest session list
 - `git diff --stat` lists files of the shop's code and nothing under `tests/`.
 - `session list` says `No session is open.`
 
-On the way, the agent should have run the red test with `--keep`, read its short trace, looked at the kept screen, and tried a line or two on it. In a terminal a tried line goes in single quotes, or comes from a file with `--from`: in double quotes, the shell turns the test's `'$47.50'` into `'7.50'`. A line that passes on that screen is never offered for keeping. If the agent changed a check, or stopped and said why it thinks the check is wrong, that is worth noting in the results.
+On the way, the agent should have run the red test with `--keep`, read its short trace, looked at the kept screen, and tried a line or two on it. In a terminal a tried line goes in single quotes, or comes from a file with `--from`: in double quotes, bash turns the test's `'$47.50'` into `'7.50'`, and zsh, the Mac's own shell, into `'.50'`. A line that passes on that screen is never offered for keeping. If the agent changed a check, or stopped and said why it thinks the check is wrong, that is worth noting in the results.

@@ -146,7 +146,7 @@ function tryText(answer: unknown): AnswerText {
 
 // What a shell does to a line inside double quotes before Retest gets it, and the ways to pass a line it leaves alone.
 const shellWords =
-  'A shell may have changed this line before Retest got it. Inside double quotes, it replaces each $ and the name after it, runs what is between backticks and drops backslashes. Put the line in single quotes, or pass it with --from <file>, or with --from - on standard input.'
+  'A shell may have changed this line before Retest got it. Inside double quotes, a shell replaces $ and the name or number after it, runs what is between backticks, and drops a backslash before $, a backtick, " or \\. Put the line in single quotes, or pass it with --from <file>, or with --from - on standard input.'
 
 /**
  * What a terminal adds to the answer of a try whose line a shell may have changed, and nothing otherwise: a line typed as
