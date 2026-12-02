@@ -113,7 +113,7 @@ describe('a secret typed into a field that shows its text', () => {
     assert.equal(kept(1500, 1200), false, 'and one moved back into the stretch is withheld')
   })
 
-  test('the page leaving or the session ending ends every stretch of that session and no other', () => {
+  test('another document ends no stretch whose field no read or look follows; the session ending ends every stretch of that session and no other', () => {
     const { policy: rules, records, at } = policy()
     at(10)
     rules.beginSecretEntry({ identity: web, secret: 'user', field: 'node-1', fact: textField })
@@ -123,13 +123,15 @@ describe('a secret typed into a field that shows its text', () => {
     rules.fieldChanged(web, 'node-1', 'masked')
     assert.equal(rules.decide({ identity: web, use: 'recording', source: 'chromium' }).capture, false, 'the field Retest could not read still holds it')
     at(30)
-    rules.pageLeft(web, 'new_document')
+    rules.newDocument(web)
+    assert.equal(rules.decide({ identity: web, use: 'recording', source: 'chromium' }).capture, false, 'the browser may put the field back, and nothing looks at this page')
+    rules.pageLeft(web, 'session_ended')
     assert.equal(rules.decide({ identity: web, use: 'recording', source: 'chromium' }).capture, true)
     assert.equal(rules.decide({ identity: otherTest, use: 'recording', source: 'chromium' }).capture, false, 'another session keeps its own stretch')
     rules.pageLeft(otherTest, 'session_ended')
     assert.deepEqual(records.filter((record) => record.type === 'capture.resumed').map((record) => [record.sessionId, record.secret, record.type === 'capture.resumed' ? record.endedBy : '']), [
       ['k3v9q0x2mb:web', 'user', 'field_masked'],
-      ['k3v9q0x2mb:web', 'password', 'new_document'],
+      ['k3v9q0x2mb:web', 'password', 'session_ended'],
       ['p8n2c4d6fh:web', 'password', 'session_ended'],
     ])
     assert.deepEqual(rules.stretches().map((stretch) => stretch.cause), ['text', 'unknown', 'text'])
@@ -168,7 +170,7 @@ describe('a secret typed into a field that shows its text', () => {
     assert.equal(rules.decide({ identity: web, use: 'failure', source: 'chromium' }).capture, true)
     assert.equal(rules.decide({ identity: desk, use: 'failure', source: 'executor-screen' }).capture, true)
     at(20)
-    rules.pageLeft(otherTest, 'new_document')
+    rules.pageLeft(otherTest, 'session_ended')
     assert.equal(rules.decide({ identity: desk, use: 'failure', source: 'window-crop' }).capture, true)
   })
 })
@@ -216,7 +218,9 @@ describe('the policy refuses what it cannot place', () => {
     const wrong: RecordIdentity = { ...web, sessionId: 'k3v9q0x2mb:phone' }
     assert.throws(() => rules.decide({ identity: wrong, use: 'failure', source: 'chromium' }), RangeError)
     assert.throws(() => rules.beginSecretEntry({ identity: wrong, secret: 'password', field: 'n', fact: textField }), RangeError)
-    assert.throws(() => rules.pageLeft(wrong, 'new_document'), RangeError)
+    assert.throws(() => rules.newDocument(wrong), RangeError)
+    assert.throws(() => rules.pageLooked(wrong, { state: 'clear', painted: true, rendered: true, sentUs: 1, answeredUs: 2 }), RangeError)
+
   })
 
   test('a stretch never ends before it began, whatever the clock reads', () => {

@@ -13,7 +13,7 @@ import type { Opened } from './browser-pool.ts'
 import { BrowserError } from '../driver/browser-error.ts'
 import { openingCapabilities, undeclared } from '../driver/capabilities.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
-import { settleWaitMs } from '../media/policy.ts'
+import { settleWaitMs, unpaintedLimitMs } from '../media/policy.ts'
 import { failureScreenshotFile, stateFile } from '../protocol/run-folder.ts'
 import { PrivateFolderError } from '../shared/private-file.ts'
 import { bounded } from './bounded.ts'
@@ -56,7 +56,12 @@ export type PagesContext = {
  * What a screenshot asks of the pixel capture policy. `PixelCapturePolicy` decides, and settles a capture that waits for
  * the next read of a field a secret is in, within `timeoutMs`; `clock` is the run's, in microseconds.
  */
-export type PixelJudge = { decide(request: PixelRequest): PixelDecision; settle?(request: PixelRequest, timeoutMs: number): Promise<PixelDecision>; clock(): number }
+export type PixelJudge = {
+  decide(request: PixelRequest): PixelDecision
+  settle?(request: PixelRequest, timeoutMs: number): Promise<PixelDecision>
+  awaitClear?(request: PixelRequest, timeoutMs: number): Promise<PixelDecision>
+  clock(): number
+}
 
 /** Opens a page within the setup budget; one the run gave up on is disposed when it arrives. */
 export async function openPage(context: PagesContext, browser: OwnedBrowser, options: NewPageOptions): Promise<Opened<OwnedPage>> {
@@ -164,8 +169,8 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
     return []
   }
   if (!context.connected(browser)) return unavailable(`The ${page instanceof NativePageAdapter ? 'native target' : 'browser'} was gone, so Retest took no screenshot.`)
+  const before = await clearedBy(context, { testId, attemptId, app, sessionId }, source, cleanup)
   const askedUs = context.pixels?.clock()
-  const before = withheldBy(context, { testId, attemptId, app, sessionId }, source)
   if (before !== undefined && before.pending !== true) return withheld(before)
   // A web page's picture gets the cleanup budget, and no more (C-062): the Playwright driver takes it of the document
   // the page still shows, or of the next once it commits. A native target's capture is given the second a stopped
@@ -207,7 +212,18 @@ function withheldBy(context: PagesContext, identity: { testId: string; attemptId
   return decision.capture ? undefined : decision
 }
 
+// The policy's refusal of a failure screenshot about to be asked for, or undefined when it may be taken. A field whose
+// document went is withheld until the page's next document paints, or `unpaintedLimitMs` passes and a look finds no field
+// showing a secret; the picture waits for that, within `timeoutMs`, so a test whose app went blank keeps its picture.
+async function clearedBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, timeoutMs: number): Promise<Extract<PixelDecision, { capture: false }> | undefined> {
+  const { pixels } = context
+  if (pixels?.awaitClear === undefined || source === undefined) return withheldBy(context, identity, source)
+  const decision = await pixels.awaitClear({ identity, use: 'failure', source }, Math.min(timeoutMs, unpaintedLimitMs + settleWaitMs))
+  return decision.capture ? undefined : decision
+}
+
 // The policy's decision on a failure screenshot that came back, once a field a secret is in has been read since it was
+
 // taken (C-063), within `timeoutMs`; undefined when it is kept.
 async function settledBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, span: CaptureSpan, timeoutMs: number): Promise<Extract<PixelDecision, { capture: false }> | undefined> {
   const { pixels } = context

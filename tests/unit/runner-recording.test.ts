@@ -11,7 +11,7 @@ import { tempProject } from '../support/project.ts'
 import { eventsOfType, newRunFolder } from '../support/run-harness.ts'
 import { unpinnedMedia } from '../support/unpinned-host.ts'
 import { endedPid } from './native-fake-tools.ts'
-import { fakeMediaStarter, recordProject } from './runner-recording-fakes.ts'
+import { fakeMediaStarter, readingFields, recordProject } from './runner-recording-fakes.ts'
 
 const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
@@ -250,15 +250,16 @@ describe('a run that records', { skip: unpinnedMedia }, async () => {
 describe('a secret typed, then a page that opens another document', { skip: unpinnedMedia }, async () => {
   const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/sign-in.retest.ts': signIn })
   const media = fakeMediaStarter()
-  const run = await recordProject(root, { files: ['tests/sign-in.retest.ts'], startMedia: media.start })
+  const run = await recordProject(root, { files: ['tests/sign-in.retest.ts'], startMedia: media.start, fake: readingFields })
   const [result] = allTests(run.result)
 
-  test('withholds from before the first key until the new document, then starts the capture afresh and keeps its frames', () => {
+  test('withholds from before the first key until the field is gone with its document and a look at the page finds no field holding the secret, then starts the capture afresh and keeps its frames', () => {
     assert.equal(result?.status, 'passed', result?.failure?.message)
     const withheld = eventsOfType(run.events, 'capture.withheld')[0]
     const resumed = eventsOfType(run.events, 'capture.resumed')[0]
     assert.ok(withheld !== undefined && resumed !== undefined)
-    assert.equal(resumed.endedBy, 'new_document')
+    assert.equal(resumed.endedBy, 'field_gone')
+
     const recording = media.started[0]?.recordings[0]
     assert.ok(recording !== undefined)
     const inside = recording.frames.filter((frame) => frame.timestampUs >= withheld.fromUs && frame.timestampUs <= resumed.untilUs)
@@ -280,7 +281,27 @@ describe('a secret typed, then a page that opens another document', { skip: unpi
   })
 })
 
+describe('a secret typed on a page that cannot read its fields, then another document', { skip: unpinnedMedia }, async () => {
+  const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/sign-in.retest.ts': signIn })
+  const media = fakeMediaStarter()
+  const run = await recordProject(root, { files: ['tests/sign-in.retest.ts'], startMedia: media.start })
+  const [result] = allTests(run.result)
+
+  test('keeps every frame withheld until the session ends, since another document is no proof the secret left the screen', () => {
+    assert.equal(result?.status, 'passed', result?.failure?.message)
+    const withheld = eventsOfType(run.events, 'capture.withheld')
+    const resumed = eventsOfType(run.events, 'capture.resumed')
+    assert.equal(withheld.length, 1)
+    assert.deepEqual(resumed.map((event) => event.endedBy), ['session_ended'])
+    const recording = media.started[0]?.recordings[0]
+    assert.ok(recording !== undefined && withheld[0] !== undefined)
+    const from = withheld[0].fromUs
+    assert.deepEqual(recording.frames.filter((frame) => frame.timestampUs >= from), [], 'no frame from the first key on is in the recording')
+  })
+})
+
 describe('a run whose media process cannot start', async () => {
+
   const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/tasks.retest.ts': tests })
   const missing = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: fakeMediaStarter({ refuse: 'spawn ENOENT' }).start })
   const required = tempProject({ 'retest.config.ts': config('recording: { record: true, required: true },'), 'tests/tasks.retest.ts': tests })

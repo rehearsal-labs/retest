@@ -1,10 +1,13 @@
 import type { PageCommand } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { commandCapabilities, notSupported } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { comparedAs } from '../../src/driver/playwright/capture.ts'
-import { stateOf } from '../../src/driver/playwright/pictures-fields.ts'
+import { digestSource, stateOf, textDigests } from '../../src/driver/playwright/pictures-fields.ts'
+
 import { paintMasks } from '../../src/driver/playwright/pictures-mask.ts'
 import { readPng, writePng } from '../../src/shared/png.ts'
 import { fakeCapabilities } from '../support/fake-browser.ts'
@@ -67,4 +70,21 @@ test('a read of a watched field tells the policy whether it masks, shows, holds 
   assert.equal(stateOf({ known: false }), 'ended')
   // Review finding 10: on Edge's channels a password field counts as one that shows its text.
   assert.equal(stateOf(field, { reveals: true }), 'shows')
+})
+
+// A look at the page digests each field's text in the browser and compares it with the digests Node.js made of what was
+// typed, so the two must be the same function. This runs the browser's source in a context of its own, with the
+// TextEncoder every browser has.
+test("a look's digest in the browser is SHA-256 of the text's UTF-8, as Node.js computes it, at every length a block can end at", () => {
+  const texts = ['', 'abc', 'pk-live-7Rq2x91vTpL4w8zN', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(63), 'x'.repeat(64), 'x'.repeat(65), 'y'.repeat(1000), 'pässwörd ✓ 🔑', 'half \ud800 a pair']
+  const computed: unknown = JSON.parse(runInNewContext(`${digestSource}\nJSON.stringify(texts.map(digestOf))`, { TextEncoder, texts }))
+  assert.deepEqual(computed, texts.map((text) => createHash('sha256').update(text, 'utf8').digest('hex')))
+})
+
+test('a secret is compared by the digest of its text, and of the text without spaces and dashes when that keeps four characters', () => {
+  assert.equal(textDigests('pkLive7Rq2').length, 1)
+  assert.equal(textDigests('4242 4242-4242 4242').length, 2)
+  assert.deepEqual(textDigests('4242 4242-4242 4242')[1], textDigests('4242424242424242')[0], 'a card number a page formats is still found')
+  assert.equal(textDigests('a - b').length, 1, 'three characters left are too few to compare')
+  assert.notEqual(textDigests('apiKey')[0], createHash('sha256').update('apiKey', 'utf8').digest('hex'), 'every digest is salted')
 })

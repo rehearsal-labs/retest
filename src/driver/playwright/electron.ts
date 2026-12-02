@@ -15,7 +15,6 @@ import type { FileHandle } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { mkdir, open, realpath, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../browser-error.ts'
@@ -23,7 +22,9 @@ import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../contract.ts'
 import { checkElectronFiles, ElectronLaunchError, readElectronVersion } from '../electron.ts'
 import { Listeners } from './listeners.ts'
 import { firstNavigation } from '../popups.ts'
-import { createTemporaryProfile, discardProfile, removeStaleProfiles } from './profiles.ts'
+import type { AppDataFolder } from './profiles.ts'
+import { createAppDataFolder, discardAppDataFolder } from './profiles.ts'
+import { sweepLaunchFolders } from './runtime-folders.ts'
 import { writeRedactedLog } from './redacted-log.ts'
 import { Deadline, monotonicClock } from '../../protocol/deadline.ts'
 import { isDialogType } from '../../protocol/dialogs.ts'
@@ -89,7 +90,8 @@ export async function launchElectron(options: ElectronLaunchOptions, timeoutMs: 
     throw new LaunchError(`Cannot open the Electron app's log ${options.logFile}: ${errorMessage(error)}`, { cause: error })
   })
   const note = noteWriter(options.logFile, options.redact)
-  for (const problem of await removeStaleProfiles(tmpdir())) note(problem)
+  // A run killed outright left its launch folders, an app's data folder among them; those whose process is gone go now.
+  for (const problem of await sweepLaunchFolders()) note(problem)
   const folder = await dataFolderFor(options.userDataDir)
   // The log is opened before the launch, so the app's output is written from the moment the launch returns.
   const log = await open(options.logFile, 'a').catch(async (error: unknown) => {
@@ -595,24 +597,25 @@ function answerEarly(dialog: Dialog): UnwaitedDialog {
 }
 
 /** The data folder an app runs on: the one the config named, or a new one of Retest's, which goes when the app does. */
-type DataFolder = { readonly path: string; readonly owner: 'config' | 'retest' }
+type DataFolder = { readonly path: string; readonly owner: 'config' } | (AppDataFolder & { readonly owner: 'retest' })
 
 // The folder the config named, or a new one of Retest's, named as a browser profile is so a later run can tell whose
 // it was.
 async function dataFolderFor(named: string | undefined): Promise<DataFolder> {
   if (named !== undefined) return { path: named, owner: 'config' }
-  const path = await createTemporaryProfile(tmpdir()).catch((error: unknown) => {
+  const made = await createAppDataFolder().catch((error: unknown) => {
     throw new LaunchError(`Cannot create a temporary data folder for the Electron app: ${errorMessage(error)}`, { cause: error })
   })
-  return { path, owner: 'retest' }
+  return { ...made, owner: 'retest' }
 }
 
-// Removes Retest's own data folder; a folder the config named stays. Says what went wrong, when something did.
+// Removes Retest's own data folder and the launch folder around it; a folder the config named stays. Says what went
+// wrong, when something did.
 async function releaseFolder(folder: DataFolder): Promise<string | undefined> {
   if (folder.owner !== 'retest') return undefined
   try {
-    await discardProfile(folder.path)
-    return undefined
+    const problems = await discardAppDataFolder(folder)
+    return problems.length === 0 ? undefined : problems.join(' ')
   } catch (error) {
     return `Could not remove the Electron app's data folder ${folder.path}: ${errorMessage(error)}`
   }

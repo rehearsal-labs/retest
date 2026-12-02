@@ -1,12 +1,13 @@
 import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../driver/contract.ts'
 import type { UnwaitedDialog } from '../driver/dialogs.ts'
-import type { FrameSource } from '../media/capture.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../media/capture.ts'
+import type { PixelDecision, PixelPolicyRecord } from '../media/policy.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { InputFileRecord } from '../protocol/files.ts'
 import type { HostCheck, HostCheckRecord } from '../protocol/host-check.ts'
-import type { RecordIdentity } from '../protocol/identity.ts'
+import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
@@ -29,6 +30,9 @@ import { commandLocators, describeCommand, pageCommandSchema } from '../protocol
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { dragProblem } from '../protocol/drag.ts'
+import { CaptureSuspension, microsecondsSince } from '../media/capture.ts'
+import { defaultAppPixelRules, PixelCapturePolicy, refusedNow } from '../media/policy.ts'
+import { PolicedSource } from '../runner/policed-source.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
@@ -263,6 +267,12 @@ export class AgentSession {
   readonly #hold: Deadline
   readonly #running = new Set<Running>()
   readonly #sources = new Set<FrameSource>()
+  // The pixel policy of the session's frames, on a clock of its own, and the policed sources it starts and stops as a
+  // stretch around a secret begins and ends.
+  readonly #clock = microsecondsSince(performance.now())
+  readonly #pixels: PixelCapturePolicy
+  readonly #policed = new Set<PolicedSource>()
+  #secretFills = 0
   readonly #listeners: (() => void)[] = []
   // Every dialog Retest answered on the session's page, and those not named in an answer yet.
   readonly #answeredDialogs: AgentDialog[] = []
@@ -295,9 +305,12 @@ export class AgentSession {
     this.#secrets = parts.secrets === undefined ? undefined : new Set(parts.secrets)
     this.#leaseMs = parts.leaseMs
     this.#hold = new Deadline(Math.min(parts.holdMs, maxTimeout))
+    this.#pixels = new PixelCapturePolicy({ rules: () => defaultAppPixelRules, clock: this.#clock, record: (record) => this.#pixelRecord(record) })
     this.#listeners.push(
       parts.page.onNavigation((navigation) => {
-        if (navigation.document === 'new') this.#looks.nextDocument()
+        if (navigation.document !== 'new') return
+        this.#looks.nextDocument()
+        this.#pixels.newDocument(this.#recordIdentity)
       }),
       parts.browser.onDisconnect((reason) => void this.#finish({ kind: 'lost', reason: failure('session_lost', `The browser of session ${parts.identity.sessionId} was lost: ${reason}`) })),
       parts.page.onUnwaitedDialog?.((dialog) => this.#heardDialog(dialog)) ?? (() => undefined),
@@ -441,7 +454,9 @@ export class AgentSession {
       if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
       if (!browserCommand.ok) return { ...notSent(browserCommand.failure), ...located }
+      const typed = this.#watchSecretFill(browserCommand.command)
       const answer = pin === undefined ? await this.#call(browserCommand.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(browserCommand.command, pin, deadline.commandTimeoutMs, signal)
+      typed(answer.input)
       // A picker nobody waited for is answered with the action that waits for one.
       const advised = withPickerAdvice(answer.result, pickerAdvice)
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }
@@ -537,24 +552,39 @@ export class AgentSession {
     })
   }
 
-  /** One frame of the page, a PNG exactly as the driver encoded it, taken beside any other call. Sends no input. */
+  /**
+   * One frame of the page, a PNG exactly as the driver encoded it, taken beside any other call. Sends no input. A frame
+   * the page may show a typed secret in is refused under R1 and never handed over, as a test's picture is.
+   */
   async frame(options: CallOptions = {}): Promise<AgentFramed> {
     const asked = frameOptionsProblem(options)
     if (asked !== undefined) return { ok: false, failure: asked }
     const refusal = this.#refusal()
     if (refusal !== undefined) return { ok: false, failure: refusal }
     this.#renewLease()
+    const request = { identity: this.#recordIdentity, use: 'agent' as const, source: this.engine }
+    const before = this.#pixels.decide(request)
+    if (refusedNow(before)) return { ok: false, failure: withheldFrame(before, (text) => this.#host.redactor.redact(text)) }
     const timeoutMs = this.#budget(this.#host.timeouts.action, options)
+    const askedUs = this.#clock()
     const shot = await bounded(this.#page.screenshot(timeoutMs), timerMs(timeoutMs + answerGraceMs))
     this.#renewLease()
-    if (shot.status === 'done') return { ok: true, frame: { bytes: shot.value, format: 'png', sessionId: this.sessionId, capturedAt: new Date().toISOString() } }
+    if (shot.status === 'done') {
+      // A frame asked for before a stretch began and back after it may show the secret, so it is asked about again.
+      const after = await this.#pixels.settle({ ...request, span: { earliestUs: askedUs, arrivedUs: this.#clock() } })
+      this.#renewLease()
+      if (!after.capture) return { ok: false, failure: withheldFrame(after, (text) => this.#host.redactor.redact(text)) }
+      return { ok: true, frame: { bytes: shot.value, format: 'png', sessionId: this.sessionId, capturedAt: new Date().toISOString() } }
+    }
     if (shot.status === 'failed') return { ok: false, failure: this.#host.redactor.redactFailure(thrownFailure(shot.error, `Session ${this.sessionId} could not capture its page`)) }
     return { ok: false, failure: failure('timeout', `Session ${this.sessionId} did not capture its page within ${timeoutMs} ms.`) }
   }
 
   /**
    * The driver's own live frame source of this page, for the media process: frames as the driver encoded them, each
-   * with this session's identity. Refused by name on a driver that gives none. The session stops it as it ends.
+   * with this session's identity. Refused by name on a driver that gives none. The session stops it as it ends. Each
+   * frame passes the session's pixel policy first, as a recording's does: a frame the page may show a typed secret in
+   * is withheld and never handed on, and the source starts again once the secret is off the page.
    */
   frameSource(): AgentFrameSource {
     const refusal = this.#refusal()
@@ -564,13 +594,50 @@ export class AgentSession {
     if (!hasFrameSource(page)) {
       return { ok: false, failure: { ...failure('unsupported', `The ${this.engine} driver gives no live frame source of a page. Take frames one at a time with frame().`), details: { engine: this.engine } } }
     }
-    const { owner, sessionId } = this.identity
-    const identity: RecordIdentity = { testId: owner.testId, attemptId: owner.attemptId, app: owner.app, sessionId }
-    const source = page.frameSource(identity)
-    const availability = source.availability()
+    const identity = this.#recordIdentity
+    const policed = new PolicedSource({ open: () => page.frameSource(identity), judge: this.#pixels, suspension: new CaptureSuspension(), clock: this.#clock, stopTimeoutMs: answerGraceMs, use: 'live' })
+    const availability = policed.availability()
     if (!availability.available) return { ok: false, failure: { ...failure('unsupported', availability.reason), details: { engine: this.engine } } }
+    const source = new OnCallerClock(policed, this.#clock)
     this.#sources.add(source)
+    this.#policed.add(policed)
     return { ok: true, source }
+  }
+
+  // The session's identity as a capture names it.
+  get #recordIdentity(): RecordIdentity {
+    const { owner, sessionId } = this.identity
+    return { testId: owner.testId, attemptId: owner.attemptId, app: owner.app, sessionId }
+  }
+
+  // A stretch around a secret stops each live source as it begins, and starts it again as it ends.
+  #pixelRecord(record: PixelPolicyRecord): void {
+    if (record.type === 'capture.withheld') for (const source of this.#policed) source.withhold(record.fromUs)
+    if (record.type === 'capture.resumed') for (const source of this.#policed) void source.resume()
+  }
+
+  // A fill of a secret has its field read and the page looked at for the pixel policy, as a test's fill has, so a frame
+  // taken while the field may show the secret is withheld. Answers what to call with how far the keys got.
+  #watchSecretFill(command: BrowserCommand): (input: InputDispatch) => void {
+    if (command.kind !== 'fill' || command.secret === undefined) return () => undefined
+    this.#secretFills += 1
+    const identity = this.#recordIdentity
+    const field = `fill-${this.#secretFills}`
+    const fact = { kind: 'unread', reason: 'the driver reads the field itself' } as const
+    const watched = this.#page.watchSecretFill
+    if (watched === undefined || !this.#page.capabilities.capabilities.has('secretFieldMask')) {
+      const entry = this.#pixels.beginSecretEntry({ identity, secret: command.secret, field, fact })
+      return (input) => this.#pixels.endSecretEntry(entry, { fact, input })
+    }
+    const entry = this.#pixels.watchSecretEntry({ identity, secret: command.secret, field })
+    watched.call(this.#page, {
+      clock: this.#clock,
+      found: (found, readUs) => this.#pixels.fieldFound(entry, found, readUs),
+      read: (read) => this.#pixels.fieldRead(entry, read),
+      looking: () => this.#pixels.looksWanted(identity),
+      look: (look) => this.#pixels.pageLooked(identity, look),
+    })
+    return (input) => this.#pixels.endSecretEntry(entry, { fact, input })
   }
 
   /** Ends the session: stops what runs, closes the context and gives the lease back. A second call waits for the first. */
@@ -872,6 +939,7 @@ export class AgentSession {
     if (stats.status !== 'done') problems.push(`A frame source of session ${this.sessionId} did not stop within ${answerGraceMs} ms.`)
     await bounded(Promise.all([...this.#running].map((running) => running.done.promise)), answerGraceMs)
     for (const stop of this.#listeners) stop()
+    this.#pixels.pageLeft(this.#recordIdentity, 'session_ended')
     const lost = ending.kind === 'lost' || !this.#browser.connected
     const disposed = lost ? undefined : await bounded(this.#page.dispose(cleanup), timerMs(cleanup + answerGraceMs))
     const closed = lost || disposed?.status === 'done'
@@ -900,6 +968,63 @@ export class AgentSession {
     this.#ended.resolve(answer)
     return answer
   }
+}
+
+// A session's policed source as its caller starts it. The source stamps frames, and the pixel policy judges them, on the
+// session's own clock; every frame, gap and time handed to the caller is moved onto the clock the caller started it with.
+class OnCallerClock implements FrameSource {
+  readonly name: CaptureSourceName
+  readonly identity: RecordIdentity
+  readonly #source: PolicedSource
+  readonly #clock: () => number
+  #offsetUs = 0
+
+  constructor(source: PolicedSource, clock: () => number) {
+    this.#source = source
+    this.#clock = clock
+    this.name = source.name
+    this.identity = source.identity
+  }
+
+  availability(): CaptureAvailability {
+    return this.#source.availability()
+  }
+
+  start(capture: StartCapture): Promise<CaptureStart> {
+    this.#offsetUs = capture.clock() - this.#clock()
+    const shift = (us: number): number => us + this.#offsetUs
+    const { gap } = capture
+    return this.#source.start({
+      ...capture,
+      clock: this.#clock,
+      deliver: (frame) => capture.deliver({ ...frame, timestampUs: shift(frame.timestampUs), ...(frame.earliestUs === undefined ? {} : { earliestUs: shift(frame.earliestUs) }) }),
+      ...(gap === undefined ? {} : { gap: (withheld) => gap({ ...withheld, fromUs: shift(withheld.fromUs), toUs: shift(withheld.toUs) }) }),
+    })
+  }
+
+  async stop(timeoutMs: number): Promise<CaptureStats> {
+    const stats = await this.#source.stop(timeoutMs)
+    const offset = this.#offsetUs
+    const { startedAtUs, stoppedAtUs, firstTimestampUs, lastTimestampUs } = stats
+    return {
+      ...stats,
+      ...(startedAtUs === undefined ? {} : { startedAtUs: startedAtUs + offset }),
+      ...(stoppedAtUs === undefined ? {} : { stoppedAtUs: stoppedAtUs + offset }),
+      ...(firstTimestampUs === undefined ? {} : { firstTimestampUs: firstTimestampUs + offset }),
+      ...(lastTimestampUs === undefined ? {} : { lastTimestampUs: lastTimestampUs + offset }),
+    }
+  }
+}
+
+// A frame the pixel policy withheld. One withheld because a secret may be on screen is R1's, in its form; one the rules
+// leave out keeps its plain words.
+function withheldFrame(decision: Extract<PixelDecision, { capture: false }>, redact: (text: string) => string): Failure {
+  const happened = redact(decision.message)
+  if (decision.withheld !== 'secret_entry') return failure('unsupported', happened)
+  // A frame that waited for a read or a look that did not come in time may show nothing secret at all.
+  const todo = decision.pending === true ? 'Take the frame again: Retest had not yet looked at the page since this one was taken.' : 'Take the frame once no field of the page shows the secret.'
+  return ruleRefusal('R1', { class: 'unsupported', happened, todo, details: { withheld: decision.withheld } })
+
 }
 
 // C-118 and C-119: a session's downloads() and diagnostics() answer a refusal by name, never a TypeError.

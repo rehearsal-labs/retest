@@ -4,7 +4,7 @@ import type { PictureRequest } from '../../src/driver/screenshot.ts'
 import type { DriverDeclaration, NamedCapability } from '../../src/driver/capabilities.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
-import type { FieldFact, FieldRead } from '../../src/media/policy.ts'
+import type { FieldFact, FieldRead, PageLook } from '../../src/media/policy.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
@@ -216,6 +216,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.ok(page.watchSecretFill !== undefined, 'the page reads the field a secret goes into')
     const found: { fact: FieldFact; readUs: number }[] = []
     const reads: FieldRead[] = []
+    const looks: PageLook[] = []
     let firstRead: (read: FieldRead) => void = () => undefined
     const read = new Promise<FieldRead>((resolve) => {
       firstRead = resolve
@@ -232,6 +233,11 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
         firstRead(answer)
         return 'done'
       },
+      looking: () => true,
+      look: (answer) => {
+        looks.push(answer)
+        return 'done'
+      },
     })
     await ok(run(page, { kind: 'fill', locator: byTestId('password'), value: 'hunter2-not-real', secret: 'password', allowedOrigins: [new URL(url).origin] }), 'a watched secret fill')
     assert.deepEqual(found.map(({ fact }) => fact), [{ kind: 'web', engine, element: 'input', inputType: 'password' }], 'the field read before the first key')
@@ -243,6 +249,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.deepEqual([after.state, after.changed], ['masks', false])
     assert.ok(after.sentUs <= after.answeredUs, JSON.stringify(after))
     assert.equal(reads.length, 1, 'a read answered done is the last')
+    assert.deepEqual(looks.map((look) => look.state), ['clear'], 'the page was looked at, and a look answered done is the last')
   },
   elementPicture: async ({ page }) => {
     assert.ok(page.takePicture !== undefined, 'the page takes pictures')

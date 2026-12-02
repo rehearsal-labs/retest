@@ -90,10 +90,12 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
         withdraw()
         throw new RefusedAtTyping(late)
       }
-      // Lane D7 (C-063): the field the guard armed is read for the pixel policy just before the first key, and from the
-      // last key on, read again and again while the policy asks. A secret typed key by key (lane D3, pressSequentially)
-      // is read the same way, before its first character and from its last on, so its frames follow the fill's rule.
-      const watched = await foundField(session, { locator: located.locator, frame: async () => frame }, call)
+      // The field the guard armed is read for the pixel policy just before the first key, and from the last key on, read
+      // again and again while the policy asks. A secret typed key by key (pressSequentially) is read the same way, before
+      // its first character and from its last on, so its frames follow the fill's rule. The page's looks are told what
+      // is typed, by digest, so a field the browser later puts it back into is found.
+      const typedSecret = { text: command.value, secret: command.secret ?? codePlaceholderName, origins: command.allowedOrigins }
+      const watched = await foundField(session, { locator: located.locator, frame: async () => frame }, typedSecret, call)
       try {
         return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
       } finally {
