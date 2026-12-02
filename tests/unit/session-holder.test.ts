@@ -3,7 +3,7 @@ import type { HolderEnding, SessionHolder } from '../../src/session/holder.ts'
 import type { CallAnswer, ListAnswer, OpenAnswer, SessionCall, SessionRequest, TryAnswer } from '../../src/session/wire.ts'
 import type { FakeHolderOptions } from './session-fakes.ts'
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
@@ -230,5 +230,32 @@ describe('the session holder', () => {
     const answer = await ask(made, { call: 'hello', args: {} })
     assert.ok(answer.ok)
     assert.deepEqual(answer.answer, { holder: { pid: process.pid, startedAt: made.holder.startedAt.toISOString(), retest: retestVersion, project: made.root, config: null, sessions: 0 } })
+  })
+})
+
+// The holder's own logs (R1): its app servers' and browsers' logs go through one redactor that knows the config's values
+// from the first open. A holder that opened a session removes them as it ends; one that opened nothing keeps them,
+// written again with every value it knew, since the failure of its open may name its server's log.
+describe("the session holder's logs", () => {
+  test('a holder that opened a session removes its own log folder as it ends', async (t) => {
+    const made = makeHolder(t)
+    await open(made)
+    const logs = join(made.root, 'logs')
+    mkdirSync(logs, { recursive: true })
+    writeFileSync(join(logs, 'server-web.log'), `GET /search?q=${password}\n`)
+    await made.holder.stop('stopped')
+    assert.equal(existsSync(logs), false, 'the folder of its logs is gone')
+  })
+
+  test('a holder whose only open failed keeps its logs, each value it knew written over by its name', async (t) => {
+    const made = makeHolder(t)
+    const logs = join(made.root, 'logs')
+    mkdirSync(logs, { recursive: true })
+    writeFileSync(join(logs, 'server-web.log'), `listening\nGET /search?q=${password}\n`)
+    const refused = await ask(made, { call: 'open', args: { app: 'nowhere' } })
+    assert.ok(!refused.ok)
+    const ending = await made.holder.ended
+    assert.equal(ending.why, 'empty')
+    assert.equal(readFileSync(join(logs, 'server-web.log'), 'utf8'), 'listening\nGET /search?q={{password}}\n')
   })
 })
