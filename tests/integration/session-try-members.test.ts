@@ -130,8 +130,9 @@ type Kept = {
   readonly close: () => Promise<void>
 }
 
-// A project whose red test at `line` failed at its check, run with --keep, so the screen is kept as s1.
-async function keptScreen(t: TestContext, engine: WebEngine, line: number): Promise<Kept> {
+// A project whose red test at `line` failed, run with --keep, so the screen is kept as s1: as FAIL with exit 1, or, for
+// an outcome Retest cannot tell, as ERROR with exit 2.
+async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdict: 'FAIL' | 'ERROR' = 'FAIL'): Promise<Kept> {
   const site = await servePages(t, { '/': page, '/password': passwordPage, '/refusing': refusingPage })
   const folder = await scratchFolder(t, 'retest-session-members-')
   await writeFiles(folder, {
@@ -150,8 +151,8 @@ async function keptScreen(t: TestContext, engine: WebEngine, line: number): Prom
     return done
   }
   const ran = await command('retest run --keep', ['run', `tests/sign-up.retest.ts:${line}`, '--keep'])
-  assert.equal(ran.code, 1, `the test is red. stderr:\n${ran.stderr}`)
-  assert.match(ran.stdout, /^FAIL /)
+  assert.equal(ran.code, verdict === 'FAIL' ? 1 : 2, `the test is red. stderr:\n${ran.stderr}`)
+  assert.ok(ran.stdout.startsWith(`${verdict} `), ran.stdout)
   assert.match(ran.stdout, / {2}screen {3}kept open as session s1 +next: look s1\n$/)
   const close = async (): Promise<void> => {
     assert.equal((await command('retest session close', ['session', 'close'])).code, 0)
@@ -306,10 +307,11 @@ const notReached = "but the text never reached the element's document"
 
 for (const engine of engines) {
   test(`a fill the field takes none of fails through the door as in a run, and nothing holds its text, on ${engine}`, { timeout: 900_000 }, async (t) => {
-    const kept = await keptScreen(t, engine, 15)
+    // On Firefox the guard hears no text arrive, as the driver's own case expects there, so Retest cannot tell what
+    // received the text: the run's verdict is ERROR, and the screen is kept as for a failure.
+    const kept = await keptScreen(t, engine, 15, engine === 'firefox' ? 'ERROR' : 'FAIL')
     const { command, printed, close, folder } = kept
     const words = (text: string): string => text.replace(/\s+/g, ' ')
-    // On Firefox the guard hears no text arrive, as the driver's own case expects there.
     const expected = engine === 'firefox' ? notReached : notTaken
     assert.ok(words(printed.join('')).includes(expected), `the run's trace says why the fill failed: ${expected}`)
     const line = `await page.getByLabel('Name').fill(${madeMarker})`
