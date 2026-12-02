@@ -191,7 +191,7 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   const look = await command('retest session look', ['session', 'look'], 0)
   holdsNone('the look', look)
   assert.match(look, /textbox "Token" \[secret\]: value withheld\n/, 'the field the function secret was typed into says its value is withheld')
-  assert.match(look, /textbox "Code" \[secret\]: value withheld\n/, "and so does the field the inbox's code was typed into
+  assert.match(look, /textbox "Code" \[secret\]: value withheld\n/, "and so does the field the inbox's code was typed into")
   assert.deepEqual(filesHolding(folder, values.token, locked), [], 'while the session is open, no file of the project holds the function secret')
   assert.deepEqual(filesHolding(folder, values.code, locked), [], 'nor the code')
 
