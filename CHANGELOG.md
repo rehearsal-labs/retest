@@ -121,6 +121,7 @@ These go with the old drivers, the last step of this release's build.
 - **A `data-` copy of a secret's field that the page reversed or hashed is not withheld.** One that holds the value is.
 - **On macOS, a look into a frame right after a click that posts the frame's form has read the page being left in some runs.** One gap is closed; the cause of the rest is not proven.
 - **On Firefox, and on WebKit on macOS, a page shown for less than about a second can be missing from a recording when the machine is loaded.** These record from a loop of screenshots, which sees only what is on screen as each one is read, and under load one took up to 0.9 s on Firefox and several seconds on WebKit. A recording never holds a test back to wait for a frame.
+- **A point is honoured within one CSS pixel.** On WebKit, in a box whose edge is not on a whole pixel, the page can read an offset one less than the point asked for: the press goes to the same pixel on every engine, and WebKit's own `offsetX` and `offsetY` are whole numbers cut down.
 
 ### Continuous integration
 

@@ -249,11 +249,12 @@ test('fields put in another order while an action waits for its field are refuse
   assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false }, typed.result.failure.message)
 })
 
+// The pad starts on a whole CSS pixel, as the driver's own point test's target does: WebKit reads a fractional box's offset one less.
 // C-024 and C-025 in sessions: a session clicks twice fast and at a point of an element, through the driver's own guard,
-// as a test does; a driver that declares neither refuses each by name, and sends nothing.
+// as a test does.
 const pointer = `<!doctype html><title>Pointer</title>
 <button type="button" data-testid="twice" ondblclick="document.querySelector('[data-testid=said]').textContent = 'double-clicked'">Twice</button>
-<div data-testid="pad" style="width: 200px; height: 100px; background: #ddd" onclick="document.querySelector('[data-testid=said]').textContent = 'at ' + event.offsetX + ',' + event.offsetY"></div>
+<div data-testid="pad" style="position: absolute; left: 40px; top: 80px; width: 200px; height: 100px; background: #ddd" onclick="document.querySelector('[data-testid=said]').textContent = 'at ' + event.offsetX + ',' + event.offsetY"></div>
 <p data-testid="said">nothing yet</p>`
 
 test('C-024 and C-025: a session clicks twice fast and at a point', async (t) => {

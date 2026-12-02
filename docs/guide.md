@@ -990,7 +990,7 @@ A line break in a one-line field goes in as the browser takes it, as Playwright'
 | --- | --- | --- |
 | `button` | `'left'`, `'right'` or `'middle'` | `click`, `dblclick` |
 | `modifiers` | a list of `'Shift'`, `'Control'`, `'Alt'`, `'Meta'` and `'ControlOrMeta'`, each once | `click`, `dblclick`, `hover` |
-| `position` | `{ x, y }`, a point of the element in CSS pixels from the top left corner of its padding box | all five |
+| `position` | `{ x, y }`, a point of the element in CSS pixels from the top left corner of its padding box, honoured within one CSS pixel: on WebKit, in a box whose edge is not on a whole pixel, the page can read an offset one less than asked | all five |
 | `clickCount` | 1 to 3 presses in a row; 2 is a double click | `click` |
 | `delay` | 0 to 10000 milliseconds between each press and its release | `click`, `dblclick` |
 
