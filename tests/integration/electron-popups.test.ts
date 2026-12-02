@@ -187,8 +187,6 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
   const started = await startRun(t, { cwd: root, browser: false, files: [], env: { RETEST_ELECTRON_POPUP_PASSWORD: password }, timeouts: budgets({ action: 5000, assertion: 3000, test: 30_000 }) })
   const run = await readFinishedRun(started)
   assertStdoutIsEvents(run)
-  // What the run left behind is checked last, so a test of the run that went wrong is named before it.
-  t.after(() => assertReleased(started.retest, run.events, started.output))
   const outcome = (name: string) => [testNamed(run, name).status, testNamed(run, name).failure?.class ?? null, testNamed(run, name).failure?.message ?? null]
   const outcomes = Object.fromEntries(Object.values(names).map((name) => [name, outcome(name).slice(0, 2)]))
   assert.deepEqual(
@@ -317,4 +315,6 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
     assert.throws(() => process.kill(pid, 0), (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ESRCH', `launch ${pid} is gone`)
   }
   assert.equal(processesNaming(fixtureApp), '', 'no process of the app is left')
+  // What the run left behind is checked last, so a test of the run that went wrong is named before it.
+  await assertReleased(started.retest, run.events, started.output)
 })
