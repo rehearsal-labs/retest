@@ -33,3 +33,7 @@ path is under src/ in the repository and its built path under dist/ in the publi
    escapeForAttributeSelector from packages/isomorphic/stringUtils.ts, for text. A pattern is written by Retest's own
    rule (driver/playwright/selector-patterns.ts), not by Playwright's escapeRegexForSelector.
    Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+
+6. driver/playwright/finders-engine.ts (dist/driver/playwright/finders-engine.js), the block of isVisible
+   A port of computeBox, isElementVisible and isVisibleTextNode from packages/injected/src/domUtils.ts.
+   Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.

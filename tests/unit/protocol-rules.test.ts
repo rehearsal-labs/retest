@@ -2,7 +2,7 @@ import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { unreachedFailure } from '../../src/protocol/real-input.ts'
+import { unreachedFailure, unreachedReasons } from '../../src/protocol/real-input.ts'
 import { isRuleId, ruleIds, ruleInMessage, ruleLine, ruleMessage, ruleOf, ruleRefusal, ruleTitle, trustRules, usageFailure } from '../../src/protocol/rules.ts'
 import { madeUpReaders } from '../../src/protocol/secret.ts'
 import { mustCheckRule, mustCheckWarning } from '../../src/protocol/warnings.ts'
@@ -83,6 +83,15 @@ describe("R7's words for an element a person could not reach", () => {
     assert.equal(unfocused.details?.['rule'], 'R7')
     const keyCovered = unreachedFailure({ action: 'press Enter on x', check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, key: true, waitedMs: 50, details: {} })
     assert.equal(keyCovered.message.split('\n')[2], 'Close what covers it first, or check that it belongs there.')
+  })
+
+  test('an inert element is said to be inert, not covered, with what to do, and names no rule', () => {
+    const failure = unreachedFailure({ action: "click getByTestId('save')", check: 'inert', said: unreachedReasons.inert, covered: false, waitedMs: 500, details: { check: 'inert' } })
+    assert.deepEqual(failure, {
+      class: 'not_actionable',
+      message: "Could not click getByTestId('save') within 500 ms: it is inert. The page has switched it off, as pages do behind an open dialog.\nClose the dialog or panel the page opened in front of it, or check why the page keeps it inert.",
+      details: { check: 'inert' },
+    })
   })
 
   // Review 3, finding 7: a cover a wait found, Playwright's or Retest's own, with no press stopped there, is the wait failing.

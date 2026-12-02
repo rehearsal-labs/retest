@@ -21,7 +21,7 @@ const checkLines: readonly (readonly [RegExp, Check])[] = [
   [/^element is not editable$/, 'editable'],
   [/^element is not stable$/, 'stable'],
   [/ intercepts pointer events$/, 'hit-target'],
-  [/^element is inert$/, 'hit-target'],
+  [/^element is inert$/, 'inert'],
   [/^element is outside of the viewport$/, 'in-view'],
   [/^element is not attached to the DOM$/, 'attached'],
   [/^element was detached from the DOM, retrying$/, 'attached'],
