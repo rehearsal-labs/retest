@@ -11,8 +11,10 @@ import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 // R1 for a fill the page refuses (the guard review of lane E, finding 1): a fill whose field did not take its text fails
 // without the text and without what the field holds, whether the text was a name or a password typed as plain text, and
 // a clear the page refuses reads as a clear. The fields refuse in each engine's own way: a beforeinput listener cancels
-// the text where the browser lets it, and on Firefox, whose fill is a composition no listener can cancel, the field
-// turns read-only as the composition starts. The marker strings reach no event, file of the run, report or inspect.
+// the text where the browser lets it, so the read after the fill finds the field empty; on Firefox, whose fill is one
+// composition no listener can cancel, and which tells of an input even into a field that keeps none of it, the field
+// turns read-only as the composition starts, and the text never reaches it. The marker strings reach no event, file of
+// the run, report or inspect.
 
 function engineNamed(name: EngineName): TestEngine {
   const saved = process.env['RETEST_TEST_ENGINE']
@@ -79,6 +81,14 @@ async function run(t: TestContext, engine: TestEngine): Promise<FinishedRun> {
 
 const refused = 'Retest typed it once and does not type again. To check that the field refuses this text, type it with pressSequentially() and check its value.'
 
+// What a fill into each refusing field answers: the read after it, or on Firefox the guard, which heard no text arrive.
+function refusedFill(engine: TestEngine, label: string, field: string): { class: string; message: string } {
+  if (engine.name === 'firefox') {
+    return { class: 'outcome_unknown', message: `Retest typed into getByLabel('${label}'), but the text never reached the element's document, and the keyboard focus is on ${field}. Retest cannot tell what received the text.` }
+  }
+  return { class: 'not_actionable', message: `Could not fill getByLabel('${label}') with the text: the page received the text, but the field did not take it, and it is empty. ${refused}` }
+}
+
 for (const engine of engines) {
   test(`${engine.label}: a fill the field refuses fails without the text or what the field holds, and a refused clear reads as a clear`, async (t) => {
     const finished = await run(t, engine)
@@ -87,8 +97,8 @@ for (const engine of engines) {
       const failed = testNamed(finished, name).failure
       return failed === undefined ? {} : { class: failed.class, message: failed.message }
     }
-    assert.deepEqual(failure(names.name), { class: 'not_actionable', message: `Could not fill getByLabel('Name') with the text: the page received the text, but the field did not take it, and it is empty. ${refused}` })
-    assert.deepEqual(failure(names.password), { class: 'not_actionable', message: `Could not fill getByLabel('Password') with the text: the page received the text, but the field did not take it, and it is empty. ${refused}` })
+    assert.deepEqual(failure(names.name), refusedFill(engine, 'Name', '<input id="name">'))
+    assert.deepEqual(failure(names.password), refusedFill(engine, 'Password', '<input id="password">'))
     assert.deepEqual(failure(names.clear), { class: 'not_actionable', message: "Could not clear getByLabel('Note'): Retest pressed Delete to empty it, and the field kept its text. Retest pressed it once and does not press it again." })
 
     const inspected = await runCli(t, ['inspect', finished.output], { env: { NO_COLOR: '1' } })
