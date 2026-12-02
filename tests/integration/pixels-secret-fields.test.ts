@@ -4,15 +4,17 @@ import type { ObservedFrame } from './evidence-support.test.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { discoverPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { readPng } from '../../src/shared/png.ts'
+import { setupMs } from './browser-harness.ts'
 import { budgets, configSource, filesHolding, onlyTest, runProject, scratchFolder, writeProject } from './cli-harness.ts'
-import { ffmpeg, importOption, observationLoader, observations } from './evidence-support.test.ts'
-import { recordingSkip } from './recording-harness.ts'
+import { importOption, observationLoader, observations } from './evidence-support.test.ts'
 
 // R1 around another document. A secret typed into a field that shows its text is withheld from the pictures until
 // Retest sees that no field of the page it pictures holds it. A new document is not that: the browser puts a text
@@ -142,15 +144,32 @@ function meanColour(png: Uint8Array): Colour {
   return sums.map((sum) => Math.round(sum / pixels))
 }
 
-// A kept frame's mean colour, decoded by the machine's ffmpeg to one pixel, JPEG and PNG alike.
-function frameColour(path: string): Colour {
-  const rgb = execFileSync(ffmpeg, ['-v', 'error', '-i', path, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { timeout: 15_000 })
-  return [...rgb.subarray(0, 3)]
+// Playwright's own ffmpeg, which every system with Playwright's browsers has: it decodes a kept JPEG frame and writes it
+// as a PNG, as the recording's frame store does. It cannot decode the video, which an ffmpeg of the machine does where
+// there is one.
+const located = await discoverPlaywrightMedia(undefined, process.env, setupMs)
+const playwrightFfmpeg = typeof located === 'string' ? undefined : (located.ffmpeg ?? located.executable)
+const machineFfmpeg = process.env['RETEST_TEST_FFMPEG'] ?? ['/usr/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find((candidate) => existsSync(candidate))
+
+// A kept frame's mean colour, fitted to 8 by 6 pixels.
+function frameColour(frame: ObservedFrame, bytes: Uint8Array): Colour {
+  if (frame.format === 'png') return meanColour(bytes)
+  assert.ok(playwrightFfmpeg !== undefined, `Playwright's ffmpeg decodes the kept frames: ${String(located)}`)
+  const folder = mkdtempSync(join(tmpdir(), 'retest-kept-frame-'))
+  try {
+    const output = join(folder, 'frame.png')
+    execFileSync(playwrightFfmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-c:v', 'mjpeg', '-i', 'pipe:0', '-vf', 'scale=8:6', '-frames:v', '1', '-c:v', 'png', '-f', 'image2', '-n', output], { input: bytes, timeout: 15_000 })
+    return meanColour(readFileSync(output))
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
 }
 
-// Each frame of the video as one mean pixel.
-function videoColours(path: string): Colour[] {
-  const rgb = execFileSync(ffmpeg, ['-v', 'error', '-xerror', '-i', path, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
+// Each frame of the video as one mean pixel, or none on a machine with no ffmpeg of its own; every frame the video holds
+// is a kept frame, which is decoded either way.
+function videoColours(path: string): Colour[] | undefined {
+  if (machineFfmpeg === undefined || !existsSync(machineFfmpeg)) return undefined
+  const rgb = execFileSync(machineFfmpeg, ['-v', 'error', '-xerror', '-i', path, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
   return Array.from({ length: rgb.length / 3 }, (_, index) => [...rgb.subarray(index * 3, index * 3 + 3)])
 }
 
@@ -193,7 +212,7 @@ async function measure(t: TestContext, engine: Engine, scenario: Scenario): Prom
   const recording = result.recordings?.[0]
   assert.ok(recording !== undefined, 'the test was recorded')
   const kept = observations(observed, recording).frames.filter((frame) => frame.outcome === 'sent')
-  const colours = kept.map((frame) => frameColour(join(observed, recording.recordingId, frame.image)))
+  const colours = kept.map((frame) => frameColour(frame, readFileSync(join(observed, recording.recordingId, frame.image))))
   const redKept = kept.filter((_, index) => isRed(colours[index] ?? []))
   const video = recording.path === undefined ? [] : videoColours(join(run.output, recording.path))
   const shot = result.evidence.find((evidence) => evidence.kind === 'screenshot')
@@ -209,17 +228,17 @@ async function measure(t: TestContext, engine: Engine, scenario: Scenario): Prom
   const told = [
     `${engine}, ${scenario.name}:`,
     `kept ${kept.length} frames, ${redKept.length} red${redTimes.length === 0 ? '' : ` at ${redTimes.join(', ')} ms`}: ${runs(colours)}`,
-    `video ${video.length} frames: ${runs(video)}`,
+    video === undefined ? 'video not decoded: this machine has no ffmpeg of its own' : `video ${video.length} frames: ${runs(video)}`,
     `failure picture: ${picture === undefined ? 'none' : `${letter(picture)} ${JSON.stringify(picture)}`}`,
     `recording withheld ${recording.frames?.withheld ?? 0} frames in ${recording.withheld?.stretches ?? 0} stretches`,
     ...capture,
   ].join('\n  ')
-  return { redKept, redVideo: video.filter(isRed).length, picture, told }
+  return { redKept, redVideo: video?.filter(isRed).length ?? 0, picture, told }
 }
 
 for (const engine of engines) {
   for (const scenario of scenarios) {
-    test(`${engine}: after ${scenario.name}, no kept frame, video frame or failure picture shows a secret a field still holds or the old page still shows`, { skip: recordingSkip, timeout: 180_000 }, async (t) => {
+    test(`${engine}: after ${scenario.name}, no kept frame, video frame or failure picture shows a secret a field still holds or the old page still shows`, { timeout: 180_000 }, async (t) => {
       const measured = await measure(t, engine, scenario)
       t.diagnostic(measured.told)
       assert.equal(measured.redKept.length, 0, measured.told)
