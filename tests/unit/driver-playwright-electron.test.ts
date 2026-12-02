@@ -5,10 +5,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { electronArguments, electronEnvironment, electronHold, electronHostRefusal, fuseFile, inspectFuseIn, packagedApp, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from '../../src/driver/playwright/electron-launch.ts'
 import { inspectorFuseOff, electronPageRefusal, packagedAppRefusal } from '../../src/driver/playwright/electron.ts'
 import { electronScope } from '../../src/driver/playwright/electron-page.ts'
-import { AppWindows, MainProcessWindows } from '../../src/driver/playwright/electron-windows.ts'
+import { AppWindows, firstMade, FirstWindowChoice, MainProcessWindows, ToldWindows } from '../../src/driver/playwright/electron-windows.ts'
 import { openingCapabilities, undeclared } from '../../src/driver/capabilities.ts'
 import { playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 
@@ -315,46 +316,108 @@ describe("an Electron app's windows record", () => {
 })
 
 // Windows by their number, as Electron numbers them in the order it makes them.
-function numbered(): { readonly made: (name: string) => string; readonly main: MainProcessWindows<string> } {
+// Windows by their number, as Electron numbers them in the order it makes them, and the main-process waits of the app's
+// first window, 'first', which collect what each is given.
+function numbered(): { readonly made: (name: string) => [string, number]; readonly main: MainProcessWindows<string> } {
   const numbers = new Map<string, number>()
-  const main = new MainProcessWindows<string>({ newest: async () => numbers.size, idOf: async (name) => numbers.get(name) })
-  return { made: (name) => (numbers.set(name, numbers.size + 1), name), main }
+  const main = new MainProcessWindows<string>({ newest: async () => numbers.size })
+  return { made: (name) => (numbers.set(name, numbers.size + 1), [name, numbers.size]), main }
 }
 
-describe("the windows an Electron app's main process makes", () => {
+describe("the windows an Electron app makes, as its windows' waits hear of them", () => {
   test('go to a wait only when made after an action that began after the wait did', async () => {
     const { made, main } = numbered()
-    const early = made('a window an earlier action made, told of late')
-    const wait = main.wait()
-    assert.equal(await main.offer(made('a window on a timer')), false, 'no action reached the app since the wait began')
+    const [early, earlyId] = made('a window an earlier action made, told of late')
+    const given: string[] = []
+    main.wait('first', (window) => given.push(window))
+    const [timer, timerId] = made('a window on a timer')
+    assert.equal(main.offer(timer, timerId, null), false, 'no action reached the app since the wait began')
     await main.beforeAction()
-    assert.equal(await main.offer(early), false, 'made before the action, though told of after it')
-    assert.equal(await main.offer(made('the window the action made')), true)
-    assert.equal(await wait.window, 'the window the action made')
+    assert.equal(main.offer(early, earlyId, null), false, 'made before the action, though told of after it')
+    const [acted, actedId] = made('the window the action made')
+    assert.equal(main.offer(acted, actedId, null), true)
+    assert.deepEqual(given, ['the window the action made'])
   })
 
-  test('go to the oldest of several waits first, and a cancelled wait takes none', async () => {
+  test("go to the oldest wait until it ends, then to the next, and a window another window's document opened goes to that window's waits", async () => {
     const { made, main } = numbered()
-    const cancelled = main.wait()
-    const older = main.wait()
-    const newer = main.wait()
+    const older: string[] = []
+    const newer: string[] = []
+    const cancelled = main.wait('first', () => assert.fail('a cancelled wait hears of nothing'))
+    const olderWait = main.wait('first', (window) => older.push(window))
+    main.wait('first', (window) => newer.push(window))
     cancelled.cancel()
     await main.beforeAction()
-    assert.equal(await main.offer(made('first')), true)
-    assert.equal(await main.offer(made('second')), true)
-    assert.equal(await main.offer(made('third')), false)
-    assert.deepEqual([await older.window, await newer.window], ['first', 'second'])
+    const [one, oneId] = made('one')
+    const [two, twoId] = made('two')
+    assert.equal(main.offer(one, oneId, null), true)
+    assert.equal(main.offer(two, twoId, null), true)
+    olderWait.cancel()
+    const [three, threeId] = made('three')
+    assert.equal(main.offer(three, threeId, null), true)
+    const [other, otherId] = made("a window another window's document opened")
+    assert.equal(main.offer(other, otherId, 'notes'), false)
+    assert.deepEqual([older, newer], [['one', 'two'], ['three']])
   })
 
   test('ask the app nothing while no wait needs it', async () => {
     let asked = 0
-    const main = new MainProcessWindows<string>({ newest: async () => (asked += 1), idOf: async () => 1 })
+    const main = new MainProcessWindows<string>({ newest: async () => (asked += 1) })
     await main.beforeAction()
     assert.equal(asked, 0)
-    main.wait()
+    main.wait('first', () => undefined)
     await main.beforeAction()
     await main.beforeAction()
     assert.equal(asked, 1, 'a wait notes the newest window once, before the first action after it began')
+  })
+})
+
+describe('the window a wait takes of those one step opened', () => {
+  test('is the first the app made that is the wait\'s, once every window made before it is known', () => {
+    const told = new ToldWindows<string>()
+    told.told(5, null)
+    told.told(6, 'first')
+    told.told(7, 'notes')
+    const isTheWaits = (id: number) => told.takenIn(id, 'first')
+    assert.equal(firstMade([6, 5], isTheWaits), 5, "the main process's window, made first")
+    assert.equal(firstMade([7, 6], isTheWaits), 6, "a window another window's document opened is passed over")
+    assert.equal(firstMade([8, 6], isTheWaits), 6)
+    assert.equal(firstMade([6, 4], isTheWaits), 'untold', 'a window made before it is not told of yet')
+    assert.equal(firstMade([7], isTheWaits), undefined)
+  })
+
+  test('holds a window that came while one made before it is untold, then takes that one when it comes', async () => {
+    const told = new ToldWindows<string>()
+    const chosen = Promise.withResolvers<string>()
+    const choice = new FirstWindowChoice<string>({ cutoff: () => 1, madeAfter: async () => [2, 3], isTheWaits: (id) => told.takenIn(id, 'first'), chosen: (popup) => chosen.resolve(popup), lookAgainMs: 5 })
+    const left: string[] = []
+    told.told(3, 'first')
+    choice.came({ id: 3, hand: () => 'notes, made second', leave: () => left.push('notes') })
+    await delay(30) // the choice looks at the app a few times while window 2 is untold
+    told.told(2, null)
+    choice.came({ id: 2, hand: () => 'settings, made first', leave: () => left.push('settings') })
+    assert.equal(await chosen.promise, 'settings, made first')
+    assert.deepEqual(left, ['notes'], 'the window not taken is let go')
+  })
+
+  test("takes the earliest that came once its grace is up, and at once when the app cannot say what it made", async () => {
+    const untold = Promise.withResolvers<string>()
+    const graced = new FirstWindowChoice<string>({ cutoff: () => 1, madeAfter: async () => [2, 3], isTheWaits: (id) => (id === 3 ? true : undefined), chosen: (popup) => untold.resolve(popup), graceMs: 30, lookAgainMs: 5 })
+    graced.came({ id: 3, hand: () => 'notes' })
+    assert.equal(await untold.promise, 'notes', 'window 2 was never told of, so it was passed over after the grace')
+    const unsaid = Promise.withResolvers<string>()
+    const blind = new FirstWindowChoice<string>({ cutoff: () => 1, madeAfter: async () => undefined, isTheWaits: () => undefined, chosen: (popup) => unsaid.resolve(popup) })
+    blind.came({ id: 9, hand: () => 'the only one' })
+    assert.equal(await unsaid.promise, 'the only one')
+  })
+
+  test('lets every window that came go once ended, and every later one as it comes', () => {
+    const left: number[] = []
+    const choice = new FirstWindowChoice<string>({ cutoff: () => 1, madeAfter: async () => [2, 3], isTheWaits: () => undefined, chosen: () => assert.fail('nothing is chosen once ended') })
+    choice.came({ id: 3, hand: () => 'three', leave: () => left.push(3) })
+    choice.end()
+    choice.came({ id: 2, hand: () => 'two', leave: () => left.push(2) })
+    assert.deepEqual(left, [3, 2])
   })
 })
 

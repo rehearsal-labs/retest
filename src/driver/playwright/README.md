@@ -423,7 +423,11 @@ it is kept, recorded, and goes to a wait by the rule a main-process window follo
 tells of a window only once it has set it up, which can be after the next action began, so a main-process window is
 placed in time by the number Electron gives each window it makes (`electron-windows.ts`): it goes to a wait only when
 it was made after the first action since the wait began. A window made earlier, or on a timer while the test did
-nothing, stays the app's, unreachable, as today. Several windows of an app may wait at once.
+nothing, stays the app's, unreachable, as today. Several windows of an app may wait at once. Playwright tells of two
+windows one step opened in either order, as their first documents commit, so a wait takes the one the app made first
+by those numbers, whichever came first: it holds a later one while a window made before it is not told of yet, at most
+two seconds (`FirstWindowChoice`). The others stay the app's. The record in `windows.json` numbers windows in the order
+Playwright told of them.
 
 `goto` opens an address in a window, as on a browser's page (C-090); R1's origin rule, held in the runner, still decides
 where a secret is typed. Frames, made-up responses, console and network records and the recorder are the page lanes';

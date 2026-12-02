@@ -16,7 +16,8 @@ import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, testNamed,
 // the first window's document opens by window.open, one a link with a target opens, a popup of that popup, and a
 // BrowserWindow the app's main process makes when the window asks. Each is driven, checked and closed as a page of its
 // own, with its own dialog and failure screenshot; a window opened while nothing waited is never handed to a later wait;
-// a secret follows the Electron rule there; and every window is recorded with what opened it and the page it became.
+// of two windows one click opens, a wait takes the one the app made first, whichever Playwright tells of first; a secret
+// follows the Electron rule there; and every window is recorded with what opened it and the page it became.
 
 // One official Electron release, downloaded outside the repository as the proof record says. Never a dependency.
 const electronVersion = '44.5.1'
@@ -40,6 +41,7 @@ const names = {
   early: 'a window the main process makes before the action reaches the app is not given',
   secret: 'a secret is not typed in a popup window on a file address',
   goto: 'goto in a popup window is refused by name',
+  both: 'of two windows one click opens, the wait takes the one the app made first, every round',
 } as const
 
 const config = `import { defineConfig, electron, env } from '@rehearsal-labs/retest'
@@ -121,6 +123,15 @@ test(${JSON.stringify(names.goto)}, async ({ page }) => {
   // A type error in a checked test; a caller without types still reaches the refusal.
   await notes.goto('https://example.test/')
 })
+
+test(${JSON.stringify(names.both)}, async ({ page }) => {
+  // The settings window is made first and shows its page last, so Playwright tells of the notes or help window first.
+  for (const button of ['Open settings and notes', 'Open settings and help', 'Open settings and notes', 'Open settings and help', 'Open settings and notes', 'Open settings and help', 'Open settings and notes', 'Open settings and help']) {
+    const settings = await page.popup(() => page.getByRole('button', { name: button }).click())
+    await expect(settings).toHaveTitle('Settings')
+    await settings.close()
+  }
+})
 `
 
 function launchesFolder(run: FinishedRun): string {
@@ -188,6 +199,7 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
       [names.secret]: ['failed', 'not_actionable'],
       // On the Playwright driver a window opens an address as a browser's page does (C-090), and this one has no server.
       [names.goto]: ['failed', 'not_actionable'],
+      [names.both]: ['passed', null],
     },
     JSON.stringify(Object.fromEntries(Object.values(names).map((name) => [name, outcome(name)])), null, 2),
   )
@@ -266,17 +278,27 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
     { window: 2, reachable: true, page: 'desktop/popup-1' },
     { window: 3, reachable: false, opener: 1 },
   ])
-  assert.deepEqual(windowsOf(4), [
-    { window: 1, reachable: true },
-    { window: 2, reachable: false },
-    { window: 3, reachable: false, opener: 1 },
-    { window: 4, reachable: true, opener: 1, page: 'desktop/popup-1' },
-  ])
-  assert.deepEqual(windowsOf(5), [
-    { window: 1, reachable: true },
-    { window: 2, reachable: false },
-    { window: 3, reachable: true, opener: 1, page: 'desktop/popup-1' },
-  ])
+  // The record numbers windows in the order Playwright told of them, which two windows opened close together need not
+  // keep: what each window is holds whatever its number.
+  const unordered = (index: number) => {
+    const [first, ...rest] = windowsOf(index) ?? []
+    const facts = rest.map(({ reachable, opener, page: name }) => JSON.stringify({ reachable, ...(opener === undefined ? {} : { opener }), ...(name === undefined ? {} : { page: name }) }))
+    return { first, numbers: rest.map(({ window }) => window).sort((left, right) => left - right), rest: facts.sort() }
+  }
+  assert.deepEqual(unordered(4), {
+    first: { window: 1, reachable: true },
+    numbers: [2, 3, 4],
+    rest: [{ reachable: false }, { reachable: false, opener: 1 }, { reachable: true, opener: 1, page: 'desktop/popup-1' }].map((facts) => JSON.stringify(facts)).sort(),
+  })
+  assert.deepEqual(unordered(5), {
+    first: { window: 1, reachable: true },
+    numbers: [2, 3],
+    rest: [{ reachable: false }, { reachable: true, opener: 1, page: 'desktop/popup-1' }].map((facts) => JSON.stringify(facts)).sort(),
+  })
+  // Each of the eight windows the two-window case was given is one the main process made: the settings window, never the
+  // notes or help window Playwright told of before it.
+  const given = records[8]?.windows.filter((window) => window.page !== undefined) ?? []
+  assert.deepEqual(given.map((window) => window.opener ?? 'main process'), Array(8).fill('main process'))
   // Every window a test was given closed before the app quit: by close(), or by Retest as the test ended.
   for (const record of records) {
     for (const window of record.windows) if (window.page !== undefined) assert.notEqual(window.closedMs, undefined, `window ${window.window} of launch ${record.launch} closed`)

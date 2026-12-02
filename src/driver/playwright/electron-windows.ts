@@ -4,9 +4,11 @@ import { elapsedMs } from '../../protocol/deadline.ts'
 // Lane B8: the windows of one Electron app on the Playwright driver. Playwright tells of every window the app opens
 // with its context's `page` event, the one `electronApplication.on('window')` follows, and names the window whose
 // document opened it, or none for a window the app's main process made. The record below is what `windows.json`
-// keeps: every window, its opener, when it opened and closed, and the page of a test it became. A window the main
-// process made reaches a test only through a wait that an action of the test reached the app after it began: a window
-// that opened earlier, or on a timer while the test did nothing, is no window the test's action opened.
+// keeps: every window, its opener, when it opened and closed, and the page of a test it became, numbered in the order
+// Playwright told of them. A window the main process made reaches a test only through a wait that an action of the test
+// reached the app after it began: a window that opened earlier, or on a timer while the test did nothing, is no window
+// the test's action opened. Playwright tells of two windows one step opened in either order, so a wait chooses between
+// them by the numbers Electron gave them as the app made them, never by the order Playwright told of them.
 
 /** What the record reads of a window: when it closes, and the window whose document opened it. Playwright's page is one. */
 export type AppWindow = {
@@ -117,44 +119,47 @@ export class AppWindows {
   }
 }
 
-/** A wait for the next window the app's main process makes: the window, once one is given, and how to stop waiting. */
-export type MainWindowWait<Window> = { readonly window: Promise<Window>; readonly cancel: () => void }
-
 /**
- * How the windows of an app are told apart in time: the number of the newest window the app has now, and the number of
- * a window. Electron numbers its windows in the order it makes them.
+ * A wait for the windows the app makes after an action of the test: each is given as it comes, with its number, until
+ * the wait is cancelled; `cutoff` is the number of the newest window the app had when the first action after the wait
+ * began, once one has.
  */
-export type WindowNumbers<Window> = { readonly newest: () => Promise<number>; readonly idOf: (window: Window) => Promise<number | undefined> }
+export type MainWindowWait = { readonly cutoff: () => number | undefined; readonly cancel: () => void }
 
-// A wait for a main-process window, and the number of the newest window the app had when the first action after the
-// wait began, once one has: only a window made after it is the wait's.
-type Waiting<Window> = { cutoff: number | undefined; readonly give: (window: Window) => void }
+/** How the windows of an app are told apart in time: the number of the newest window the app has now. Electron numbers its windows in the order it makes them. */
+export type WindowNumbers = { readonly newest: () => Promise<number> }
+
+// A wait, the window it waits in, and the number of the newest window the app had when the first action after the wait
+// began, once one has: only a window made after it, by the main process or by the document of the window that waits, is
+// the wait's.
+type Waiting<Window> = { cutoff: number | undefined; readonly owner: Window; readonly give: (window: Window, id: number, opener: Window | null) => void }
 
 /**
- * The windows an Electron app's main process makes, and the waits for them. Playwright tells of a window only once it
- * has set it up, which can be after the next action began, so a window is placed in time by its number, not by when
- * Playwright told of it. Before each action that may reach the app, every wait that saw no action yet notes the newest
- * window there is; a window that names no opener goes to the oldest wait whose note is older than the window. A window
- * made before an action of the test reached the app since the wait began, or on a timer while the test did nothing,
- * is no window the test's action opened, and stays the app's. Several windows of an app may wait at once.
+ * The windows an Electron app makes, and the waits of its windows for them. Playwright tells of a window only once its
+ * first document has committed, which can be after the next action began, and two windows one step opened in either
+ * order, so a window is placed in time by the number Electron gave it as the app made it, never by when Playwright told
+ * of it. Before each action that may reach the app, every wait that saw no action yet notes the newest window there is.
+ * A window that names no opener, or that the waiting window's document opened with no input of Retest's behind it, goes
+ * to the oldest wait whose note is older than the window, and that wait hears of every such window until it ends. A
+ * window made before an action of the test reached the app since the wait began, or on a timer while the test did
+ * nothing, is no window the test's action opened, and stays the app's. Several windows of an app may wait at once.
  *
- * @example const main = new MainProcessWindows({ newest, idOf }); const wait = main.wait(); await main.beforeAction(); await main.offer(window) // true for a window made after it
+ * @example const main = new MainProcessWindows({ newest }); const wait = main.wait(page, (window, id, opener) => …); await main.beforeAction(); main.offer(window, 7, null) // true for a window made after it
  */
 export class MainProcessWindows<Window> {
-  readonly #numbers: WindowNumbers<Window>
+  readonly #numbers: WindowNumbers
   readonly #waits: Waiting<Window>[] = []
 
-  constructor(numbers: WindowNumbers<Window>) {
+  constructor(numbers: WindowNumbers) {
     this.#numbers = numbers
   }
 
-  /** Waits for the next window the main process makes after an action that began after now. */
-  wait(): MainWindowWait<Window> {
-    const { promise, resolve } = Promise.withResolvers<Window>()
-    const waiting: Waiting<Window> = { cutoff: undefined, give: resolve }
+  /** Waits in the window `owner` for the windows the app makes after an action that began after now, given to `give`. */
+  wait(owner: Window, give: (window: Window, id: number, opener: Window | null) => void): MainWindowWait {
+    const waiting: Waiting<Window> = { cutoff: undefined, owner, give }
     this.#waits.push(waiting)
     return {
-      window: promise,
+      cutoff: () => waiting.cutoff,
       cancel: () => {
         const index = this.#waits.indexOf(waiting)
         if (index >= 0) this.#waits.splice(index, 1)
@@ -175,15 +180,160 @@ export class MainProcessWindows<Window> {
     for (const waiting of unnoted) waiting.cutoff ??= newest
   }
 
-  /** Offers a window the main process made; true when a wait took it. */
-  async offer(window: Window): Promise<boolean> {
-    if (this.#waits.every((waiting) => waiting.cutoff === undefined)) return false
-    const id = await this.#numbers.idOf(window).catch(() => undefined)
-    if (id === undefined) return false
-    const index = this.#waits.findIndex((waiting) => waiting.cutoff !== undefined && id > waiting.cutoff)
-    if (index < 0) return false
-    const [taking] = this.#waits.splice(index, 1)
-    taking?.give(window)
-    return taking !== undefined
+  /**
+   * Offers the window number `id`, which `opener`'s document opened with no input of Retest's behind it, or the main
+   * process made when `opener` is null; true when a wait heard of it.
+   */
+  offer(window: Window, id: number, opener: Window | null): boolean {
+    const waiting = this.#waits.find((each) => each.cutoff !== undefined && id > each.cutoff && (opener === null || opener === each.owner))
+    waiting?.give(window, id, opener)
+    return waiting !== undefined
+  }
+}
+
+/**
+ * The windows Playwright has told of, by the number Electron gave each, with the window whose document opened it, or
+ * null for one the app's main process made.
+ */
+export class ToldWindows<Window> {
+  readonly #byNumber = new Map<number, { readonly opener: Window | null }>()
+
+  told(id: number, opener: Window | null): void {
+    this.#byNumber.set(id, { opener })
+  }
+
+  /**
+   * Whether the window number `id` is one a wait in `owner` may take: one the main process made, or one `owner`'s
+   * document opened; undefined while Playwright has not told of it.
+   */
+  takenIn(id: number, owner: Window): boolean | undefined {
+    const told = this.#byNumber.get(id)
+    return told === undefined ? undefined : told.opener === null || told.opener === owner
+  }
+}
+
+/**
+ * The window a wait takes among the windows the app made after the wait's action, by their numbers in any order: the
+ * first the app made that is the wait's (`isTheWaits`), once every window made before it is known; `untold` while a
+ * window made before it is not told of yet, so it may be the wait's; undefined when none of them is the wait's.
+ *
+ * @example firstMade([6, 5], (id) => (id === 5 ? undefined : true)) // 'untold'
+ */
+export function firstMade(made: readonly number[], isTheWaits: (id: number) => boolean | undefined): number | 'untold' | undefined {
+  for (const id of [...made].sort((left, right) => left - right)) {
+    const theWaits = isTheWaits(id)
+    if (theWaits === undefined) return 'untold'
+    if (theWaits) return id
+  }
+  return undefined
+}
+
+/** A window that came to a wait: its number, how it is handed to the test once taken, and how it is let go if not. */
+export type CameWindow<Popup> = { readonly id: number; readonly hand: () => Popup; readonly leave?: () => void }
+
+/**
+ * What a choice among the windows that came to one wait reads: the wait's cutoff, the numbers of the windows the app made
+ * after a number, whether a window is the wait's (`isTheWaits`), and where the chosen one goes. `graceMs` is how long a
+ * window made earlier, not told of yet or not come yet, is waited for once a later one came.
+ */
+export type ChoiceParts<Popup> = {
+  readonly cutoff: () => number | undefined
+  readonly madeAfter: (cutoff: number) => Promise<readonly number[] | undefined>
+  readonly isTheWaits: (id: number) => boolean | undefined
+  readonly chosen: (popup: Popup) => void
+  readonly graceMs?: number
+  readonly lookAgainMs?: number
+}
+
+// How long a window the app made earlier than one that came is waited for, and how often the app is asked meanwhile.
+const untoldGraceMs = 2000
+const lookAgainMs = 40
+
+/**
+ * The choice of one wait among the windows that came to it, which can come in either order: it takes the window the app
+ * made first after the wait's action, by Electron's numbers, so two windows one step opened reach the test the same way
+ * every run. A window that came is held while one made before it, which may be the wait's, has not been told of or has
+ * not come yet, at most `graceMs`; then, or when the app cannot say what it made, the earliest made of those that came
+ * is taken. Every other window that came is let go.
+ *
+ * @example const choice = new FirstWindowChoice({ cutoff, madeAfter, isTheWaits, chosen: (popup) => resolve(popup) }); choice.came({ id: 7, hand: () => popup })
+ */
+export class FirstWindowChoice<Popup> {
+  readonly #parts: ChoiceParts<Popup>
+  readonly #came = new Map<number, CameWindow<Popup>>()
+  #firstCameAt: number | undefined
+  #timer: NodeJS.Timeout | undefined
+  #deciding = false
+  #again = false
+  #ended = false
+
+  constructor(parts: ChoiceParts<Popup>) {
+    this.#parts = parts
+  }
+
+  /** True while no window came to the wait. */
+  get empty(): boolean {
+    return this.#came.size === 0
+  }
+
+  /** A window came: it is taken once it is known to be the first the app made, or held until then. */
+  came(window: CameWindow<Popup>): void {
+    if (this.#ended) return window.leave?.()
+    this.#came.set(window.id, window)
+    this.#firstCameAt ??= performance.now()
+    void this.#decide()
+  }
+
+  /** Stops choosing, as the wait ends another way, and lets every window that came go. */
+  end(): void {
+    if (this.#ended) return
+    this.#ended = true
+    clearTimeout(this.#timer)
+    for (const window of this.#came.values()) window.leave?.()
+    this.#came.clear()
+  }
+
+  async #decide(): Promise<void> {
+    if (this.#ended) return
+    if (this.#deciding) {
+      this.#again = true
+      return
+    }
+    this.#deciding = true
+    try {
+      const id = await this.#firstToTake()
+      if (id !== undefined && !this.#ended) return this.#take(id)
+    } finally {
+      this.#deciding = false
+    }
+    if (this.#ended) return
+    if (this.#again) {
+      this.#again = false
+      return void this.#decide()
+    }
+    clearTimeout(this.#timer)
+    this.#timer = setTimeout(() => void this.#decide(), this.#parts.lookAgainMs ?? lookAgainMs)
+  }
+
+  // The number of the window to take now, or undefined while one made before it may still come.
+  async #firstToTake(): Promise<number | undefined> {
+    const earliest = Math.min(...this.#came.keys())
+    const cutoff = this.#parts.cutoff()
+    const made = cutoff === undefined ? undefined : await this.#parts.madeAfter(cutoff)
+    if (made === undefined) return earliest
+    const first = firstMade(made, this.#parts.isTheWaits)
+    if (typeof first === 'number' && this.#came.has(first)) return first
+    // None the app has now is the wait's, as when the one that came closed: the earliest that came is taken.
+    if (first === undefined) return earliest
+    const waited = performance.now() - (this.#firstCameAt ?? performance.now())
+    return waited >= (this.#parts.graceMs ?? untoldGraceMs) ? earliest : undefined
+  }
+
+  #take(id: number): void {
+    const taken = this.#came.get(id)
+    if (taken === undefined) return
+    this.#came.delete(id)
+    this.end()
+    this.#parts.chosen(taken.hand())
   }
 }

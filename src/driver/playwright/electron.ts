@@ -36,7 +36,7 @@ import { playwrightElectronCapabilities } from './capabilities.ts'
 import { registerMeasureEngine } from './capture-measure.ts'
 import { electronArguments, electronEnvironment, electronHold, electronHostRefusal, fuseFile, packagedApp, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
 import { committedFirst, ElectronWindowPage } from './electron-page.ts'
-import { AppWindows, MainProcessWindows } from './electron-windows.ts'
+import { AppWindows, MainProcessWindows, ToldWindows } from './electron-windows.ts'
 import { isTimeout, playwrightErrorText } from './errors.ts'
 import { installGuard } from './guard.ts'
 import { loadPlaywright, playwrightVersion } from './library.ts'
@@ -149,17 +149,22 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
   const context = application.context()
   const early = new EarlyDialogs(context)
   const windows = new AppWindows(started.startedAt, note)
-  const main = new MainProcessWindows<Page>({ newest: () => newestWindowId(application), idOf: (page) => windowIdOf(application, page) })
+  const main = new MainProcessWindows<Page>({ newest: () => newestWindowId(application) })
+  const told = new ToldWindows<Page>()
+  // Each window is told with the number Electron gave it and the window that opened it; one the main process made goes
+  // to the waits for such windows.
+  const tell = async (page: Page): Promise<void> => {
+    const [opener, id] = await Promise.all([page.opener(), windowIdOf(application, page).catch(() => undefined)])
+    if (id === undefined) return
+    told.told(id, opener)
+    if (opener === null) main.offer(page, id, null)
+  }
   context.on('page', (page) => {
     windows.opened(page)
-    page.opener().then(
-      (opener) => {
-        if (opener === null) void main.offer(page)
-      },
-      () => undefined,
-    )
+    tell(page).catch(() => undefined)
   })
   windows.alreadyOpen(application.windows())
+  for (const page of application.windows()) tell(page).catch(() => undefined)
   const exited = processExit(child)
   let facts: MainFacts | undefined
   try {
@@ -187,7 +192,7 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
     note(`the app's data folder is ${await realpath(folder.path).catch(() => folder.path)}`)
     note(`Retest started Electron ${facts.electron} on the Playwright driver, Playwright ${playwrightVersion}, as process ${facts.pid}.`)
     const versions = { version: facts.electron, chromium: facts.chromium }
-    return new PlaywrightElectronApp({ application, options, executable, versions, userAgent: facts.userAgent, pid: facts.pid, first, windows, main, early, folder, output, note, exited })
+    return new PlaywrightElectronApp({ application, options, executable, versions, userAgent: facts.userAgent, pid: facts.pid, first, windows, main, told, early, folder, output, note, exited })
   } catch (error) {
     endApp(child.pid, facts?.pid)
     const gone = exited.then(() => waitForEnd(child.pid, facts?.pid, closeGraceMs)).then(() => releaseFolder(folder)).then(() => undefined)
@@ -249,6 +254,19 @@ async function newestWindowId(application: ElectronApplication): Promise<number>
   return newest
 }
 
+// The numbers of the windows the app has now that it made after the window number `cutoff`.
+const madeAfterSource = String.raw`
+  return electron.BrowserWindow.getAllWindows().map((window) => window.id).filter((id) => id > cutoff)
+`
+const madeAfter = new Function('electron', 'cutoff', madeAfterSource) as (electron: unknown, cutoff: number) => unknown
+const windowNumbersSchema = s.array(s.number({ integer: true, min: 1 }))
+
+async function windowsMadeAfter(application: ElectronApplication, cutoff: number): Promise<number[] | undefined> {
+  const answer = await within(application.evaluate(madeAfter, cutoff), closeGraceMs, 'the app did not say which windows it made').catch(() => undefined)
+  const read = parse(windowNumbersSchema, answer)
+  return read.ok ? read.value : undefined
+}
+
 async function windowIdOf(application: ElectronApplication, page: Page): Promise<number | undefined> {
   const window = await within(application.browserWindow(page), closeGraceMs, 'the window was not found')
   try {
@@ -289,6 +307,7 @@ type AppParts = {
   readonly first: Page
   readonly windows: AppWindows
   readonly main: MainProcessWindows<Page>
+  readonly told: ToldWindows<Page>
   readonly early: EarlyDialogs
   readonly folder: DataFolder
   readonly output: ReturnType<typeof writeRedactedLog>
@@ -350,6 +369,9 @@ class PlaywrightElectronApp implements ElectronRuntime {
       target: parts.options.target,
       windows: parts.windows,
       main: parts.main,
+      told: parts.told,
+      madeAfter: (cutoff) => windowsMadeAfter(parts.application, cutoff),
+      idOf: (page) => windowIdOf(parts.application, page),
       connected: () => this.connected,
       adopt: (page) => this.#adopt(page),
     }
@@ -446,12 +468,18 @@ class PlaywrightElectronApp implements ElectronRuntime {
       contextEvents: this.#events,
       // R8's window part is not an Electron app's: a window a window's document opens with no input of Retest's behind
       // it is the app's own, kept and recorded, and goes to a wait by the rule a main-process window follows.
-      unaskedWindows: { target: 'electron', keep: (popup) => void this.#main.offer(popup) },
+      unaskedWindows: { target: 'electron', keep: (popup) => void this.#keep(popup, page) },
     }
   }
 
   // A window the app's main process made, given to a wait: a page of its own from now on, its navigations told from
   // its first, and its end.
+  // A window `opener`'s document opened with no input of Retest's behind it goes to `opener`'s waits by its number.
+  async #keep(popup: Page, opener: Page): Promise<void> {
+    const id = await windowIdOf(this.#application, popup).catch(() => undefined)
+    if (id !== undefined) this.#main.offer(popup, id, opener)
+  }
+
   #adopt(page: Page): OpenedPopup {
     const window = new ElectronWindowPage(this.#opened(page, undefined), { popupIn: this.#events, app: this.#shared })
     const told: PageNavigation[] = []

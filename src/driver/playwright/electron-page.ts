@@ -7,13 +7,15 @@ import type { DiagnosticScope } from '../../protocol/diagnostics.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
-import type { AppWindows, MainProcessWindows } from './electron-windows.ts'
+import type { AppWindows, MainProcessWindows, MainWindowWait, ToldWindows } from './electron-windows.ts'
 import type { Page } from './library.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage } from './runtime.ts'
-import { errorMessage } from '../../protocol/failures.ts'
+import { errorMessage, failureSchema } from '../../protocol/failures.ts'
+import { parse } from '../../protocol/schema.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { playwrightElectronCapabilities } from './capabilities.ts'
+import { FirstWindowChoice } from './electron-windows.ts'
 import { PlaywrightPage } from './page.ts'
 import { pageTitle } from './page-title.ts'
 
@@ -32,6 +34,12 @@ export type ElectronApp = {
   readonly target: string
   readonly windows: AppWindows
   readonly main: MainProcessWindows<Page>
+  /** The windows Playwright told of, by the numbers Electron gave them, with their openers. */
+  readonly told: ToldWindows<Page>
+  /** The numbers of the windows the app has now that it made after the window number `cutoff`, or undefined when it cannot say. */
+  readonly madeAfter: (cutoff: number) => Promise<readonly number[] | undefined>
+  /** The number Electron gave the window a page shows, or undefined when it cannot say. */
+  readonly idOf: (page: Page) => Promise<number | undefined>
   /** Whether the app is still there. */
   readonly connected: () => boolean
   /** Makes a window the app's main process made into a page a test is given. */
@@ -141,34 +149,65 @@ export class ElectronWindowPage extends PlaywrightPage {
   /**
    * Waits for the next window that belongs to this one: a window its document opens on the back of a click, as a
    * browser's popup, or a window made once an action reached the app after the wait began, by the app's main process or
-   * by a document with no input of Retest's behind it. The first of them is the test's, and the other wait stops.
+   * by this window's document with no input of Retest's behind it. Of those, the wait takes the window the app made first,
+   * by the numbers Electron gives its windows as it makes them, whichever Playwright tells of first: two windows one
+   * step opens reach the test the same way every run (`FirstWindowChoice`). The others stay the app's.
    */
   override async armPopup(options: PopupWaitOptions): Promise<PopupArming> {
     const fromDocument = new AbortController()
     const signal = options.signal === undefined ? fromDocument.signal : AbortSignal.any([options.signal, fromDocument.signal])
     const document = await super.armPopup({ ...options, signal })
     if (!document.ok) return document
-    const main = this.#app.main.wait()
-    const opened = new Promise<PopupWait>((resolve) => {
-      let settled = false
-      const settle = (wait: PopupWait): void => {
-        if (settled) return
-        settled = true
-        main.cancel()
-        resolve(wait)
-      }
-      document.opened.then(
-        (wait) => settle(wait.ok ? { ok: true, popup: withCommittedFirst(wait.popup) } : wait),
-        (error: unknown) => settle({ ok: false, failure: { class: 'setup_failed', message: `Retest could not wait for a window of the Electron app ${this.#app.app}: ${errorMessage(error)}` } }),
-      )
-      // A window the main process made after the document's wait was answered is left to the app.
-      void main.window.then((page) => {
-        if (settled) return
-        settle({ ok: true, popup: this.#app.adopt(page) })
-        fromDocument.abort({ class: 'interrupted', message: 'A window the app\'s main process made came first.' })
-      })
+    const { promise, resolve } = Promise.withResolvers<PopupWait>()
+    let main: MainWindowWait | undefined
+    // A window that came and is held is still the caller's to stop.
+    const stop = (): void => {
+      choice.end()
+      finish({ ok: false, failure: stoppedWait(options.signal?.reason) })
+    }
+    const finish = (wait: PopupWait): void => {
+      main?.cancel()
+      options.signal?.removeEventListener('abort', stop)
+      fromDocument.abort({ class: 'interrupted', message: 'The window the app made first came another way.' })
+      resolve(wait)
+    }
+    const choice = new FirstWindowChoice<OpenedPopup>({
+      cutoff: () => main?.cutoff(),
+      madeAfter: (cutoff) => this.#app.madeAfter(cutoff),
+      isTheWaits: (id) => this.#app.told.takenIn(id, this.#page),
+      chosen: (popup) => finish({ ok: true, popup }),
     })
-    return { ok: true, opened }
+    // A window the main process made, or this window's document with no input behind it, is the app's again when not
+    // taken: it goes on to the next wait, if one waits for it.
+    main = this.#app.main.wait(this.#page, (page, id, opener) => choice.came({ id, hand: () => this.#app.adopt(page), leave: () => void this.#app.main.offer(page, id, opener) }))
+    document.opened.then(
+      async (wait) => {
+        // A wait that ran out of time while a window that came is held is answered by the choice, at most its grace later.
+        if (!wait.ok) {
+          if (wait.failure.class === 'timeout' && !choice.empty) return
+          choice.end()
+          return finish(wait)
+        }
+        const popup = withCommittedFirst(wait.popup)
+        const id = popup.page instanceof ElectronWindowPage ? await popup.page.windowNumber() : undefined
+        if (id === undefined) {
+          choice.end()
+          return finish({ ok: true, popup })
+        }
+        choice.came({ id, hand: () => popup })
+      },
+      (error: unknown) => {
+        choice.end()
+        finish({ ok: false, failure: { class: 'setup_failed', message: `Retest could not wait for a window of the Electron app ${this.#app.app}: ${errorMessage(error)}` } })
+      },
+    )
+    options.signal?.addEventListener('abort', stop, { once: true })
+    return { ok: true, opened: promise }
+  }
+
+  /** The number Electron gave this window as the app made it, or undefined when the app cannot say. */
+  windowNumber(): Promise<number | undefined> {
+    return this.#app.idOf(this.#page)
   }
 
   /**
@@ -259,4 +298,10 @@ export async function committedFirst(page: ElectronWindowPage, next: () => Promi
   const url = page.url
   if (url === undefined || url.startsWith('about:')) return next()
   return { url, title: page.titleNow(titleReadMs), cause: 'page', document: 'new' }
+}
+
+// A wait the caller stopped says why, with the class its reason gives, as a page's wait does.
+function stoppedWait(reason: unknown): Failure {
+  const parsed = parse(failureSchema, reason)
+  return parsed.ok ? parsed.value : { class: 'interrupted', message: 'Retest stopped waiting for a page to open.' }
 }

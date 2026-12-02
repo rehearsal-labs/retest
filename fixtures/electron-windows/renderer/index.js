@@ -25,6 +25,17 @@ document.querySelector('[data-testid="open-settings-later"]').addEventListener('
   void window.fixture.openSettingsLater()
 })
 
+// One click, two windows: the main process makes the settings window first, then this document opens a notes window, or
+// the main process makes a help window.
+document.querySelector('[data-testid="open-settings-and-notes"]').addEventListener('click', async () => {
+  await window.fixture.openSettingsSlowly()
+  window.open('notes.html', '_blank', 'width=380,height=320')
+})
+
+document.querySelector('[data-testid="open-settings-and-help"]').addEventListener('click', () => {
+  void window.fixture.openSettingsSlowlyWithHelp()
+})
+
 function show(value) {
   theme.textContent = `Theme: ${value}`
 }
