@@ -1,13 +1,13 @@
 import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../driver/contract.ts'
 import type { UnwaitedDialog } from '../driver/dialogs.ts'
-import type { FrameSource } from '../media/capture.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../media/capture.ts'
 import type { PixelDecision, PixelPolicyRecord } from '../media/policy.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { InputFileRecord } from '../protocol/files.ts'
 import type { HostCheck, HostCheckRecord } from '../protocol/host-check.ts'
-import type { RecordIdentity } from '../protocol/identity.ts'
+import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
@@ -595,12 +595,12 @@ export class AgentSession {
       return { ok: false, failure: { ...failure('unsupported', `The ${this.engine} driver gives no live frame source of a page. Take frames one at a time with frame().`), details: { engine: this.engine } } }
     }
     const identity = this.#recordIdentity
-    const source = new PolicedSource({ open: () => page.frameSource(identity), judge: this.#pixels, suspension: new CaptureSuspension(), clock: this.#clock, stopTimeoutMs: answerGraceMs, use: 'live' })
-    const availability = source.availability()
+    const policed = new PolicedSource({ open: () => page.frameSource(identity), judge: this.#pixels, suspension: new CaptureSuspension(), clock: this.#clock, stopTimeoutMs: answerGraceMs, use: 'live' })
+    const availability = policed.availability()
     if (!availability.available) return { ok: false, failure: { ...failure('unsupported', availability.reason), details: { engine: this.engine } } }
+    const source = new OnCallerClock(policed, this.#clock)
     this.#sources.add(source)
-
-    this.#policed.add(source)
+    this.#policed.add(policed)
     return { ok: true, source }
   }
 
@@ -966,6 +966,52 @@ export class AgentSession {
     const answer: AgentEnded = problems.length === 0 ? { ok: true, ending: record } : { ok: false, ending: record, failure: failure('cleanup_failed', this.#host.redactor.redact(problems.join(' '))) }
     this.#ended.resolve(answer)
     return answer
+  }
+}
+
+// A session's policed source as its caller starts it. The source stamps frames, and the pixel policy judges them, on the
+// session's own clock; every frame, gap and time handed to the caller is moved onto the clock the caller started it with.
+class OnCallerClock implements FrameSource {
+  readonly name: CaptureSourceName
+  readonly identity: RecordIdentity
+  readonly #source: PolicedSource
+  readonly #clock: () => number
+  #offsetUs = 0
+
+  constructor(source: PolicedSource, clock: () => number) {
+    this.#source = source
+    this.#clock = clock
+    this.name = source.name
+    this.identity = source.identity
+  }
+
+  availability(): CaptureAvailability {
+    return this.#source.availability()
+  }
+
+  start(capture: StartCapture): Promise<CaptureStart> {
+    this.#offsetUs = capture.clock() - this.#clock()
+    const shift = (us: number): number => us + this.#offsetUs
+    const { gap } = capture
+    return this.#source.start({
+      ...capture,
+      clock: this.#clock,
+      deliver: (frame) => capture.deliver({ ...frame, timestampUs: shift(frame.timestampUs), ...(frame.earliestUs === undefined ? {} : { earliestUs: shift(frame.earliestUs) }) }),
+      ...(gap === undefined ? {} : { gap: (withheld) => gap({ ...withheld, fromUs: shift(withheld.fromUs), toUs: shift(withheld.toUs) }) }),
+    })
+  }
+
+  async stop(timeoutMs: number): Promise<CaptureStats> {
+    const stats = await this.#source.stop(timeoutMs)
+    const offset = this.#offsetUs
+    const { startedAtUs, stoppedAtUs, firstTimestampUs, lastTimestampUs } = stats
+    return {
+      ...stats,
+      ...(startedAtUs === undefined ? {} : { startedAtUs: startedAtUs + offset }),
+      ...(stoppedAtUs === undefined ? {} : { stoppedAtUs: stoppedAtUs + offset }),
+      ...(firstTimestampUs === undefined ? {} : { firstTimestampUs: firstTimestampUs + offset }),
+      ...(lastTimestampUs === undefined ? {} : { lastTimestampUs: lastTimestampUs + offset }),
+    }
   }
 }
 

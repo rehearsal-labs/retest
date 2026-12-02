@@ -16,16 +16,19 @@ import { recordingSkip } from './recording-harness.ts'
 
 // R1 around another document. A secret typed into a field that shows its text is withheld from the pictures until
 // Retest sees that no field of the page it pictures holds it. A new document is not that: the browser puts a text
-// field's value back after a reload or a move through history, and Chrome can keep the old page on screen until the new
-// one paints. Each page here is blue, and red while a field holds text, so a red kept frame or a red failure picture
-// is the secret on screen. Every case runs a whole test through Retest, recording, and fails it at the end, so a
-// failure picture is taken too.
+// field's value back after a reload or a move through history, and Chrome could keep the old page on screen until the
+// new one paints. A number field that holds text it cannot read as a number has an empty value while it shows the text.
+// Each page here is blue, and red while a field holds text, so a red kept frame or a red failure picture is the secret
+// on screen. Every case runs a whole test through Retest, recording, and fails it at the end, so a failure picture is
+// taken too.
 
 type Engine = 'chromium' | 'firefox' | 'webkit'
 const engines: readonly Engine[] = ['chromium', 'firefox', 'webkit']
 
 // No part of ten characters of the value is a word the run could write for another reason.
 const value = 'pk-live-7Rq2x91vTpL4w8zN'
+// A card number a number field takes key by key, and holds as text it cannot read as a number.
+const card = '4242-4242-4242-4242'
 
 // The field is red while it holds text, as the page tells on every input and once the page is shown, which is when a
 // browser has put back what the field held. The title says whether the document came back from the back-forward cache.
@@ -43,6 +46,15 @@ addEventListener('pageshow', (event) => { document.title = event.persisted ? 'En
 
 const next = '<!doctype html><html><head><meta charset="utf-8"><title>Next</title><link rel="icon" href="data:,"></head><body style="margin:0;background:rgb(0,255,0)"><p>Next</p></body></html>'
 
+// A number field, red while it holds anything, a number or text it cannot read as one.
+const number = `<!doctype html><html><head><meta charset="utf-8"><title>Card</title><link rel="icon" href="data:,"></head>
+<body style="margin:0;background:rgb(0,0,255)">
+<label>Card number <input type="number" id="card" style="position:absolute;left:10px;top:10px"></label>
+<script>
+const field = document.getElementById('card')
+field.addEventListener('input', () => { document.body.style.background = field.value === '' && !field.validity.badInput ? 'rgb(0,0,255)' : 'rgb(255,0,0)' })
+</script></body></html>`
+
 // A page that cannot paint for three seconds: its stylesheet holds its first paint, and its headers come at once.
 const slow = '<!doctype html><html><head><meta charset="utf-8"><title>Slow</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/slow.css"></head><body style="margin:0;background:rgb(0,255,0)"><p>Slow</p></body></html>'
 const slowStyleMs = 3000
@@ -51,7 +63,7 @@ type Site = { readonly url: string }
 
 // Serves the pages, each cacheable unless `noStore`, since a page sent with no-store never enters the back-forward cache.
 async function serve(t: TestContext, noStore: boolean): Promise<Site> {
-  const pages: Record<string, string> = { '/': entry, '/next': next, '/slow': slow }
+  const pages: Record<string, string> = { '/': entry, '/next': next, '/slow': slow, '/number': number }
   const server = createServer(async (request, response) => {
     const path = (request.url ?? '/').split('?')[0] ?? '/'
     const caching = noStore ? 'no-store' : 'max-age=0'
@@ -82,8 +94,8 @@ function target(engine: Engine, baseUrl: string): string {
 }
 
 // The test's own steps between typing the secret and failing, which takes the failure picture, and how long the test
-// waits between them.
-type Scenario = { readonly name: string; readonly noStore: boolean; readonly steps: string; readonly waitMs: number }
+// waits between them; or a test of its own.
+type Scenario = { readonly name: string; readonly noStore: boolean; readonly steps: string; readonly waitMs: number; readonly test?: string }
 
 const scenarios: readonly Scenario[] = [
   { name: 'a reload', noStore: true, steps: 'await page.reload()', waitMs: 2000 },
@@ -92,18 +104,29 @@ const scenarios: readonly Scenario[] = [
   { name: 'a move back to a page the browser may keep in its cache', noStore: false, steps: `await page.getByRole('link', { name: 'Next' }).click()\n  await expect(page.getByText('Next')).toBeVisible()\n  await page.goBack()`, waitMs: 2000 },
   { name: 'another document that cannot paint for three seconds', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()\n  await expect(page.getByText('Slow')).toBeVisible({ timeout: 10000 })`, waitMs: 2000 },
   { name: 'another document that cannot paint yet, pictured at once', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()`, waitMs: 0 },
+  {
+    name: 'a card number typed into a number field',
+    noStore: true,
+    steps: '',
+    waitMs: 0,
+    test: `await page.goto('/number')
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  await page.getByLabel('Card number').fill(secret('card'))
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`,
+  },
 ]
 
 function source(scenario: Scenario): string {
   return `import { expect, secret, test } from '@rehearsal-labs/retest'
 test('a secret around another document', async ({ page }) => {
-  await page.goto('/')
+  ${scenario.test ?? `await page.goto('/')
   await new Promise((resolve) => setTimeout(resolve, 1000))
   await page.getByLabel('API key').fill(secret('apiKey'))
   await new Promise((resolve) => setTimeout(resolve, 1000))
   ${scenario.steps}
   await new Promise((resolve) => setTimeout(resolve, ${scenario.waitMs}))
-  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`}
 })
 `
 }
@@ -158,14 +181,15 @@ async function measure(t: TestContext, engine: Engine, scenario: Scenario): Prom
   const observed = join(await scratchFolder(t), 'observed')
   mkdirSync(observed, { recursive: true })
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: ${target(engine, site.url)} }, secrets: { apiKey: env('RETEST_PIXELS_KEY') }, recording: { record: true, fps: 10, size: { width: 320, height: 240 } } }`),
+    'retest.config.ts': configSource(`{ apps: { web: ${target(engine, site.url)} }, secrets: { apiKey: env('RETEST_PIXELS_KEY'), card: env('RETEST_PIXELS_CARD') }, recording: { record: true, fps: 10, size: { width: 320, height: 240 } } }`),
     'new-document.retest.ts': source(scenario),
   })
-  const run: FinishedRun = await runProject(t, root, { timeouts: budgets({ test: 30_000, setup: 30_000, cleanup: 15_000 }), env: { RETEST_PIXELS_KEY: value, NODE_OPTIONS: importOption(observationLoader(observed)) } })
+  const run: FinishedRun = await runProject(t, root, { timeouts: budgets({ test: 30_000, setup: 30_000, cleanup: 15_000 }), env: { RETEST_PIXELS_KEY: value, RETEST_PIXELS_CARD: card, NODE_OPTIONS: importOption(observationLoader(observed)) } })
   assert.ok(run.result, run.stderr)
   assert.deepEqual(filesHolding(run.output, value), [], 'no file the run wrote holds the value')
+  assert.deepEqual(filesHolding(run.output, card), [], 'no file the run wrote holds the card number')
   const result = onlyTest(run)
-  assert.equal(result.status, 'failed', 'the test fails at its last check, so a failure picture is taken')
+  assert.equal(result.status, 'failed', 'the test fails, so a failure picture is taken')
   const recording = result.recordings?.[0]
   assert.ok(recording !== undefined, 'the test was recorded')
   const kept = observations(observed, recording).frames.filter((frame) => frame.outcome === 'sent')
