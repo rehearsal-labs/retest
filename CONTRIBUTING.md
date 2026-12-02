@@ -57,7 +57,7 @@ Keep real browser and process checks for the signals themselves. Record elapsed 
 
 ## Rules every change keeps
 
-- **No new runtime dependencies.** Retest has no third-party runtime npm packages. The AI SDK packages are optional peers. Do not add Playwright, Puppeteer, Selenium, Vitest or another test framework, even as an internal helper.
+- **No new runtime dependencies.** Playwright 1.65.1, pinned exactly, is Retest's one runtime npm package, and drives every browser. The AI SDK packages and agent-device are optional peers. Do not add Puppeteer, Selenium, Vitest or another test framework, even as an internal helper.
 - **Nothing is claimed before it runs.** A browser, a platform or a behaviour counts as working only after a test exercised it on the real target. A mock proves a protocol unit, nothing more. Write down what ran, and on what.
 - **Checks look again. Actions never repeat.** An assertion keeps reading until its deadline. An action is sent once. An action whose outcome is unknown is reported as unknown, never sent again.
 - **A passing test keeps its meaning.** Never remove, loosen or skip an assertion to make a test pass.
