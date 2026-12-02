@@ -1,0 +1,203 @@
+import type { TestContext } from 'node:test'
+import type { FinishedRun } from './cli-harness.ts'
+import type { ObservedFrame } from './evidence-support.test.ts'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { readPng } from '../../src/shared/png.ts'
+import { budgets, configSource, filesHolding, onlyTest, runProject, scratchFolder, writeProject } from './cli-harness.ts'
+import { ffmpeg, importOption, observationLoader, observations } from './evidence-support.test.ts'
+import { recordingSkip } from './recording-harness.ts'
+
+// R1 around another document. A secret typed into a field that shows its text is withheld from the pictures until
+// Retest sees that no field of the page it pictures holds it. A new document is not that: the browser puts a text
+// field's value back after a reload or a move through history, and Chrome can keep the old page on screen until the new
+// one paints. Each page here is blue, and red while a field holds text, so a red kept frame or a red failure picture
+// is the secret on screen. Every case runs a whole test through Retest, recording, and fails it at the end, so a
+// failure picture is taken too.
+
+type Engine = 'chromium' | 'firefox' | 'webkit'
+const engines: readonly Engine[] = ['chromium', 'firefox', 'webkit']
+
+// No part of ten characters of the value is a word the run could write for another reason.
+const value = 'pk-live-7Rq2x91vTpL4w8zN'
+
+// The field is red while it holds text, as the page tells on every input and once the page is shown, which is when a
+// browser has put back what the field held. The title says whether the document came back from the back-forward cache.
+const entry = `<!doctype html><html><head><meta charset="utf-8"><title>Entry</title><link rel="icon" href="data:,"></head>
+<body style="margin:0;background:rgb(0,0,255)">
+<form action="/next"><label>API key <input type="text" name="key" id="key" style="position:absolute;left:10px;top:10px"></label></form>
+<a href="/next" style="position:absolute;left:10px;top:60px">Next</a>
+<a href="/slow" style="position:absolute;left:10px;top:90px">Slow</a>
+<script>
+const field = document.getElementById('key')
+const paint = () => { document.body.style.background = field.value === '' ? 'rgb(0,0,255)' : 'rgb(255,0,0)' }
+field.addEventListener('input', paint)
+addEventListener('pageshow', (event) => { document.title = event.persisted ? 'Entry from the cache' : 'Entry'; paint(); setTimeout(paint, 50) })
+</script></body></html>`
+
+const next = '<!doctype html><html><head><meta charset="utf-8"><title>Next</title><link rel="icon" href="data:,"></head><body style="margin:0;background:rgb(0,255,0)"><p>Next</p></body></html>'
+
+// A page that cannot paint for three seconds: its stylesheet holds its first paint, and its headers come at once.
+const slow = '<!doctype html><html><head><meta charset="utf-8"><title>Slow</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/slow.css"></head><body style="margin:0;background:rgb(0,255,0)"><p>Slow</p></body></html>'
+const slowStyleMs = 3000
+
+type Site = { readonly url: string }
+
+// Serves the pages, each cacheable unless `noStore`, since a page sent with no-store never enters the back-forward cache.
+async function serve(t: TestContext, noStore: boolean): Promise<Site> {
+  const pages: Record<string, string> = { '/': entry, '/next': next, '/slow': slow }
+  const server = createServer(async (request, response) => {
+    const path = (request.url ?? '/').split('?')[0] ?? '/'
+    const caching = noStore ? 'no-store' : 'max-age=0'
+    if (path === '/slow.css') {
+      await delay(slowStyleMs)
+      response.writeHead(200, { 'content-type': 'text/css', 'cache-control': 'no-store' })
+      response.end('p { color: rgb(0, 0, 0) }')
+      return
+    }
+    const html = pages[path]
+    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': caching })
+    response.end(html ?? 'Not found')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  return { url: `http://127.0.0.1:${address.port}` }
+}
+
+function target(engine: Engine, baseUrl: string): string {
+  const settings = `baseUrl: ${JSON.stringify(baseUrl)}`
+  return engine === 'chromium' ? `chrome({ ${settings} })` : `{ browser: '${engine}', ${settings} }`
+}
+
+// The test's own steps between typing the secret and failing, which takes the failure picture.
+type Scenario = { readonly name: string; readonly noStore: boolean; readonly steps: string }
+
+const scenarios: readonly Scenario[] = [
+  { name: 'a reload', noStore: true, steps: 'await page.reload()' },
+  { name: 'a move back through history', noStore: true, steps: `await page.goto('/next')\n  await page.goBack()` },
+  { name: 'a move back to a page the browser may keep in its cache', noStore: false, steps: `await page.getByRole('link', { name: 'Next' }).click()\n  await expect(page.getByText('Next')).toBeVisible()\n  await page.goBack()` },
+  { name: 'another document that cannot paint for three seconds', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()\n  await expect(page.getByText('Slow')).toBeVisible({ timeout: 10000 })` },
+]
+
+function source(scenario: Scenario): string {
+  return `import { expect, secret, test } from '@rehearsal-labs/retest'
+test('a secret around another document', async ({ page }) => {
+  await page.goto('/')
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  await page.getByLabel('API key').fill(secret('apiKey'))
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  ${scenario.steps}
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })
+})
+`
+}
+
+type Colour = readonly number[]
+const isRed = ([red = 0, green = 0, blue = 0]: Colour): boolean => red > green + blue + 80
+
+function meanColour(png: Uint8Array): Colour {
+  const image = readPng(png)
+  const sums = [0, 0, 0]
+  const pixels = image.width * image.height
+  for (let at = 0; at < image.data.length; at += 4) for (let channel = 0; channel < 3; channel++) sums[channel] = (sums[channel] ?? 0) + (image.data[at + channel] ?? 0)
+  return sums.map((sum) => Math.round(sum / pixels))
+}
+
+// A kept frame's mean colour, decoded by the machine's ffmpeg to one pixel, JPEG and PNG alike.
+function frameColour(path: string): Colour {
+  const rgb = execFileSync(ffmpeg, ['-v', 'error', '-i', path, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { timeout: 15_000 })
+  return [...rgb.subarray(0, 3)]
+}
+
+// Each frame of the video as one mean pixel.
+function videoColours(path: string): Colour[] {
+  const rgb = execFileSync(ffmpeg, ['-v', 'error', '-xerror', '-i', path, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
+  return Array.from({ length: rgb.length / 3 }, (_, index) => [...rgb.subarray(index * 3, index * 3 + 3)])
+}
+
+function letter(colour: Colour): string {
+  const [red = 0, green = 0, blue = 0] = colour
+  if (red > green + blue + 80) return 'R'
+  if (green > red + blue + 80) return 'G'
+  if (blue > red + green + 80) return 'B'
+  return '.'
+}
+
+// Runs of one colour, as "B12 R3 G5".
+function runs(colours: readonly Colour[]): string {
+  const parts: string[] = []
+  for (const colour of colours) {
+    const mark = letter(colour)
+    const last = parts.at(-1)
+    if (last?.startsWith(mark) === true) parts[parts.length - 1] = `${mark}${Number(last.slice(1)) + 1}`
+    else parts.push(`${mark}1`)
+  }
+  return parts.join(' ')
+}
+
+type Measured = { readonly redKept: readonly ObservedFrame[]; readonly redVideo: number; readonly picture: Colour | undefined; readonly told: string }
+
+async function measure(t: TestContext, engine: Engine, scenario: Scenario): Promise<Measured> {
+  const site = await serve(t, scenario.noStore)
+  const observed = join(await scratchFolder(t), 'observed')
+  mkdirSync(observed, { recursive: true })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${target(engine, site.url)} }, secrets: { apiKey: env('RETEST_PIXELS_KEY') }, recording: { record: true, fps: 10, size: { width: 320, height: 240 } } }`),
+    'new-document.retest.ts': source(scenario),
+  })
+  const run: FinishedRun = await runProject(t, root, { timeouts: budgets({ test: 30_000, setup: 30_000, cleanup: 15_000 }), env: { RETEST_PIXELS_KEY: value, NODE_OPTIONS: importOption(observationLoader(observed)) } })
+  assert.ok(run.result, run.stderr)
+  assert.deepEqual(filesHolding(run.output, value), [], 'no file the run wrote holds the value')
+  const result = onlyTest(run)
+  assert.equal(result.status, 'failed', 'the test fails at its last check, so a failure picture is taken')
+  const recording = result.recordings?.[0]
+  assert.ok(recording !== undefined, 'the test was recorded')
+  const kept = observations(observed, recording).frames.filter((frame) => frame.outcome === 'sent')
+  const colours = kept.map((frame) => frameColour(join(observed, recording.recordingId, frame.image)))
+  const redKept = kept.filter((_, index) => isRed(colours[index] ?? []))
+  const video = recording.path === undefined ? [] : videoColours(join(run.output, recording.path))
+  const shot = result.evidence.find((evidence) => evidence.kind === 'screenshot')
+  const picture = shot === undefined ? undefined : meanColour(readFileSync(join(run.output, shot.path)))
+  const capture = run.events.flatMap((event) => {
+    if (event.type === 'capture.withheld') return [`withheld from ${Math.round(event.fromUs / 1000)} ms`]
+    if (event.type === 'capture.resumed') return [`resumed at ${Math.round(event.untilUs / 1000)} ms by ${event.endedBy}`]
+    if (event.type === 'navigation' && event.document === 'new') return [`navigation to ${event.url} (${event.title ?? 'no title'}) at ${event.elapsedMs} ms of the run`]
+    if (event.type === 'evidence.failed') return [`failure picture withheld: ${event.message}`]
+    return []
+  })
+  const redTimes = redKept.map((frame) => Math.round(frame.timestampUs / 1000))
+  const told = [
+    `${engine}, ${scenario.name}:`,
+    `kept ${kept.length} frames, ${redKept.length} red${redTimes.length === 0 ? '' : ` at ${redTimes.join(', ')} ms`}: ${runs(colours)}`,
+    `video ${video.length} frames: ${runs(video)}`,
+    `failure picture: ${picture === undefined ? 'none' : `${letter(picture)} ${JSON.stringify(picture)}`}`,
+    `recording withheld ${recording.frames?.withheld ?? 0} frames in ${recording.withheld?.stretches ?? 0} stretches`,
+    ...capture,
+  ].join('\n  ')
+  return { redKept, redVideo: video.filter(isRed).length, picture, told }
+}
+
+for (const engine of engines) {
+  for (const scenario of scenarios) {
+    test(`${engine}: after ${scenario.name}, no kept frame, video frame or failure picture shows a secret a field still holds or the old page still shows`, { skip: recordingSkip, timeout: 180_000 }, async (t) => {
+      const measured = await measure(t, engine, scenario)
+      t.diagnostic(measured.told)
+      assert.equal(measured.redKept.length, 0, measured.told)
+      assert.equal(measured.redVideo, 0, measured.told)
+      assert.ok(measured.picture === undefined || !isRed(measured.picture), measured.told)
+    })
+  }
+}
