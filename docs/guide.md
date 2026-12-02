@@ -677,7 +677,7 @@ An app with `start: { command, ready, cwd?, timeoutMs? }` gets its server starte
 
 On Windows, a server that handles Ctrl+C stops cleanly, and any other is ended a second later. A Node server hears Ctrl+C as SIGINT, not SIGTERM. A Retest started with Ctrl+C turned off, as an SSH session or a service starts it, passes that on to its servers, and they do not hear the Ctrl+C.
 
-A server that exits early, or never answers, is a setup failure for every test that needs it: they do not run. The server's output is in its log, and the failure says where. If Retest itself is killed with SIGKILL on macOS or Linux, nothing is left to stop a server it started. On Windows a server ends with Retest, however Retest ends.
+A server that exits early, or never answers, is a setup failure for every test that needs it: they do not run. The server's output is in its log, and the failure says where. A server Retest started ends with Retest, however Retest ends, SIGKILL included. On macOS and Linux a small watcher ends the server's process group, and on Windows the run's job ends it.
 
 ### Locks
 
@@ -3053,7 +3053,7 @@ SIGINT and SIGTERM take the same path. The running test stops, and the run recor
 - Locators match the page's text as it shows it, not redacted. Retest refuses a locator that holds a whole secret value, but a locator that holds part of one, with the text beside it, can still match it.
 - A page that moves the keyboard focus into a frame of another site as the text arrives can receive the text there. Retest reports `outcome_unknown` and names the frame; it cannot stop typing inside a frame it is not attached to.
 - Diagnostics come from browser pages only, within the scope above, and Firefox records requests but no console messages: no request or response body or header, no WebSocket message, and nothing from a frame of another site, a service worker or a shared worker. Network observation does not wait on or replay a request. A request `page.route()` answers is recorded as mocked.
-- SIGKILL stops Retest without a result, and so does `taskkill /F` on Windows. `inspect` reads the folder as incomplete. On Linux, the last line of `events.jsonl` can be cut off; `inspect` leaves it out and says so. The browser profile it left is retained, since a later run cannot prove it is still disposable. On macOS and Linux nothing stops a server it started. On Windows everything it started ends with it. Saved state, with its session cookies, stays in its run folder.
+- SIGKILL stops Retest without a result, and so does `taskkill /F` on Windows. `inspect` reads the folder as incomplete. On Linux, the last line of `events.jsonl` can be cut off; `inspect` leaves it out and says so. The browser profile it left is retained, since a later run cannot prove it is still disposable. The browsers and app servers it started end with it: on macOS and Linux a watcher ends each one's process group, and on Windows everything it started ends with it. Saved state, with its session cookies, stays in its run folder.
 - `list --json` has no published JSON Schema. Events and results do.
 
 ## Project documents

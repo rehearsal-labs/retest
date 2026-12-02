@@ -272,11 +272,13 @@ test('waits for text that never comes', async ({ page }) => {
   assert.deepEqual(run.exit, { code: null, signal: 'SIGKILL' })
   assert.equal(existsSync(join(run.output, resultFile)), false)
   for (const browser of eventsOf(run.events, 'browser.started')) await waitForGroupEnd(browser.pid, 5000)
-  // Nothing of a killed process runs: the saved state it held stays in its run folder. On macOS and Linux nothing stops
-  // the server it started, and the harness stops it after the test; on Windows nothing Retest starts outlives it, so
-  // the server ended with it.
+  // Nothing of a killed process runs: the saved state it held stays in its run folder, and the server it started ends
+  // with it, through the watcher of the server's process group on macOS and Linux and the run's job on Windows.
   assert.notDeepEqual(statesLeftIn(run.output), [])
-  assert.equal(await answersAt(served), !launchesHeldByJob)
+  const servers = eventsOf(run.events, 'app.started')
+  assert.equal(servers.length, 1, 'the run started its one server')
+  for (const server of servers) await waitFor('the server the killed run started to end', () => !isRunning(server.pid), 10_000)
+  assert.equal(await answersAt(served), false, 'no server is left on the port for a later run to reuse')
 
   const inspected = await inspectJson(t, run.output)
   assert.equal(inspected.exit.code, 0, inspected.stderr)
