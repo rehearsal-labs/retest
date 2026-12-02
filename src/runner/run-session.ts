@@ -1962,9 +1962,9 @@ export class RunSession {
         clock: this.#clockUs,
         found: (found, readUs) => policy.fieldFound(entry, found, readUs),
         read: (read) => policy.fieldRead(entry, read),
+        looking: () => policy.looksWanted(identity),
         look: (look) => policy.pageLooked(identity, look),
       })
-
       return (input) => policy.endSecretEntry(entry, { fact, input })
     }
     const entry = policy.beginSecretEntry({ identity, secret, field, fact })
@@ -2081,7 +2081,8 @@ export class RunSession {
   #pagesContext(described: Described): PagesContext {
     const policy = this.#policy
     return {
-      ...(policy === undefined ? {} : { pixels: { decide: (request: PixelRequest) => policy.decide(request), settle: (request: PixelRequest, timeoutMs: number) => policy.settle(request, timeoutMs), clock: this.#clockUs } }),
+      ...(policy === undefined ? {} : { pixels: { decide: (request: PixelRequest) => policy.decide(request), settle: (request: PixelRequest, timeoutMs: number) => policy.settle(request, timeoutMs), awaitClear: (request: PixelRequest, timeoutMs: number) => policy.awaitClear(request, timeoutMs), clock: this.#clockUs } }),
+
       store: this.#store,
       timeouts: this.#options.timeouts,
       stopped: this.#stopped.promise,

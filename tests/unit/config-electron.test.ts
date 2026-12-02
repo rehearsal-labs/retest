@@ -176,7 +176,7 @@ describe('electron(): what the config refuses', () => {
 
   test('switches that write a file Retest never redacts or open a port it does not guard, by family, naming the switch alone', () => {
     const families = {
-      netLog: "Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, to a file Retest never redacts",
+      netLog: "Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, or the keys that open them, to a file Retest never redacts",
       inspector: "Retest starts the app's inspector itself and keeps its address from every other program",
       origins: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it',
       tracing: "Retest keeps Chromium's tracing off in the app, since a trace writes what the app does to a file Retest never redacts",
@@ -188,6 +188,7 @@ describe('electron(): what the config refuses', () => {
       ['--log-net-log=/home/someone/net.json', 'netLog', '--log-net-log'],
       ['--net-log-capture-mode=Everything', 'netLog', '--net-log-capture-mode'],
       ['-net-log-max-size=100', 'netLog', '--net-log-max-size'],
+      ['--ssl-key-log-file=/home/someone/keys.log', 'netLog', '--ssl-key-log-file'],
       ['--inspect', 'inspector', '--inspect'],
       ['--inspect=9229', 'inspector', '--inspect'],
       ['--inspect-brk=0.0.0.0:9229', 'inspector', '--inspect-brk'],
@@ -226,7 +227,7 @@ describe('electron(): what the config refuses', () => {
       return
     }
     assert.deepEqual(problems(config), [
-      "apps.desktop.args[0]: Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, to a file Retest never redacts, so the app takes no --log-net-log",
+      "apps.desktop.args[0]: Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, or the keys that open them, to a file Retest never redacts, so the app takes no --log-net-log",
       "apps.desktop.args[1]: Retest starts the app's inspector itself and keeps its address from every other program, so the app takes no --inspect",
     ])
   })

@@ -96,7 +96,6 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
       // is typed, by digest, so a field the browser later puts it back into is found.
       const typedSecret = { text: command.value, secret: command.secret ?? codePlaceholderName, origins: command.allowedOrigins }
       const watched = await foundField(session, { locator: located.locator, frame: async () => frame }, typedSecret, call)
-
       try {
         return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
       } finally {

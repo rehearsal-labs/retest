@@ -84,7 +84,6 @@ export async function discardAppDataFolder(folder: AppDataFolder): Promise<strin
 
 /**
  * How the temporary profile folders of a process begin, so a later run can tell whose each one was.
-
  *
  * @example profilePrefix(4242) // 'retest-profile-4242-'
  */

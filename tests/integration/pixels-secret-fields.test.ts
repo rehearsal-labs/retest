@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { discoverPlaywrightMedia } from '../../src/media/playwright-media.ts'
+import { unpaintedLimitMs } from '../../src/media/policy.ts'
 import { readPng } from '../../src/shared/png.ts'
 import { setupMs } from './browser-harness.ts'
 import { budgets, configSource, filesHolding, onlyTest, runProject, scratchFolder, writeProject } from './cli-harness.ts'
@@ -57,6 +58,29 @@ const field = document.getElementById('card')
 field.addEventListener('input', () => { document.body.style.background = field.value === '' && !field.validity.badInput ? 'rgb(0,0,255)' : 'rgb(255,0,0)' })
 </script></body></html>`
 
+// A wizard whose step with the field the page takes off and puts back from its own state, as React or Vue does on Back:
+// a new field, holding the text, that no read of the field the secret went into follows. Red while a field of the step
+// holds text. The hidden elements make a look's walk of the page take time.
+const wizard = `<!doctype html><html><head><meta charset="utf-8"><title>Wizard</title><link rel="icon" href="data:,"></head>
+<body style="margin:0;background:rgb(0,0,255)">
+<div id="step" style="position:absolute;left:10px;top:10px"></div>
+<button id="next" style="position:absolute;left:10px;top:60px">Next</button>
+<button id="back" style="position:absolute;left:80px;top:60px">Back</button>
+<div id="bulk" style="display:none"></div>
+<script>
+let saved = ''
+const step = document.getElementById('step')
+const paint = () => { const field = step.querySelector('input'); document.body.style.background = field && field.value !== '' ? 'rgb(255,0,0)' : 'rgb(0,0,255)' }
+const mount = () => { const label = document.createElement('label'); label.append('API key '); const input = document.createElement('input'); input.type = 'text'; input.value = saved; input.addEventListener('input', () => { saved = input.value; paint() }); label.append(input); step.replaceChildren(label); paint() }
+document.getElementById('next').addEventListener('click', () => { step.replaceChildren(); paint() })
+document.getElementById('back').addEventListener('click', mount)
+const holder = document.getElementById('bulk'); for (let at = 0; at < 5000; at++) holder.appendChild(document.createElement('i'))
+mount()
+</script></body></html>`
+
+// An app that crashed to a white page: it draws nothing, so no engine counts it as painted.
+const blank = '<!doctype html><html><head><meta charset="utf-8"><title>Blank</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script>throw new Error("the app crashed")</script></body></html>'
+
 // A page that cannot paint for three seconds: its stylesheet holds its first paint, and its headers come at once.
 const slow = '<!doctype html><html><head><meta charset="utf-8"><title>Slow</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/slow.css"></head><body style="margin:0;background:rgb(0,255,0)"><p>Slow</p></body></html>'
 const slowStyleMs = 3000
@@ -65,7 +89,7 @@ type Site = { readonly url: string }
 
 // Serves the pages, each cacheable unless `noStore`, since a page sent with no-store never enters the back-forward cache.
 async function serve(t: TestContext, noStore: boolean): Promise<Site> {
-  const pages: Record<string, string> = { '/': entry, '/next': next, '/slow': slow, '/number': number }
+  const pages: Record<string, string> = { '/': entry, '/next': next, '/slow': slow, '/number': number, '/wizard': wizard, '/blank': blank }
   const server = createServer(async (request, response) => {
     const path = (request.url ?? '/').split('?')[0] ?? '/'
     const caching = noStore ? 'no-store' : 'max-age=0'
@@ -96,16 +120,49 @@ function target(engine: Engine, baseUrl: string): string {
 }
 
 // The test's own steps between typing the secret and failing, which takes the failure picture, and how long the test
-// waits between them; or a test of its own.
-type Scenario = { readonly name: string; readonly noStore: boolean; readonly steps: string; readonly waitMs: number; readonly test?: string }
+// waits between them; or a test of its own. `restoredOn` names the engines that put the field back there, as measured:
+// on them the failure picture is withheld because a look found the field, so a case on an engine that stopped putting it
+// back fails rather than passing having tested nothing. `picture` says the failure picture must be kept; `waitsForPaint`
+// that the field's stretch, once its document went to one that never paints, lasted `unpaintedLimitMs` from then.
+type Scenario = {
+  readonly name: string
+  readonly noStore: boolean
+  readonly steps: string
+  readonly waitMs: number
+  readonly test?: string
+  readonly restoredOn?: readonly Engine[]
+  readonly picture?: 'kept'
+  readonly waitsForPaint?: true
+}
 
 const scenarios: readonly Scenario[] = [
   { name: 'a reload', noStore: true, steps: 'await page.reload()', waitMs: 2000 },
-  { name: 'a reload of a page the browser may keep', noStore: false, steps: 'await page.reload()', waitMs: 2000 },
-  { name: 'a move back through history', noStore: true, steps: `await page.goto('/next')\n  await page.goBack()`, waitMs: 2000 },
-  { name: 'a move back to a page the browser may keep in its cache', noStore: false, steps: `await page.getByRole('link', { name: 'Next' }).click()\n  await expect(page.getByText('Next')).toBeVisible()\n  await page.goBack()`, waitMs: 2000 },
+  { name: 'a reload of a page the browser may keep', noStore: false, steps: 'await page.reload()', waitMs: 2000, restoredOn: ['firefox'] },
+  { name: 'a move back through history', noStore: true, steps: `await page.goto('/next')\n  await page.goBack()`, waitMs: 2000, restoredOn: ['chromium', 'webkit'] },
+  { name: 'a move back to a page the browser may keep in its cache', noStore: false, steps: `await page.getByRole('link', { name: 'Next' }).click()\n  await expect(page.getByText('Next')).toBeVisible()\n  await page.goBack()`, waitMs: 2000, restoredOn: ['chromium', 'firefox', 'webkit'] },
+  // Only WebKit on Windows kept the old page up after the commit, so only there do these two guard the wait for a paint.
   { name: 'another document that cannot paint for three seconds', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()\n  await expect(page.getByText('Slow')).toBeVisible({ timeout: 10000 })`, waitMs: 2000 },
   { name: 'another document that cannot paint yet, pictured at once', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()`, waitMs: 0 },
+  { name: 'an app that crashed to a white page after the field was emptied', noStore: true, steps: `await page.getByLabel('API key').fill('')\n  await page.goto('/blank')`, waitMs: 1000, picture: 'kept' },
+  { name: 'an app that crashed to a white page while the field still held the secret', noStore: true, steps: `await page.goto('/blank')`, waitMs: 0, picture: 'kept', waitsForPaint: true },
+  {
+    name: 'a field the page takes off and puts back, as a wizard does on Back',
+    noStore: true,
+    steps: '',
+    waitMs: 0,
+    restoredOn: ['chromium', 'firefox', 'webkit'],
+    test: `await page.goto('/wizard')
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the page is recorded before the secret goes in
+  await page.getByLabel('API key').fill(secret('apiKey'))
+  await new Promise((resolve) => setTimeout(resolve, 500)) // the field shows the secret while frames are taken
+  for (let round = 0; round < 6; round++) {
+    await page.getByRole('button', { name: 'Next' }).click()
+    await new Promise((resolve) => setTimeout(resolve, 700)) // the step without the field is recorded
+    await page.getByRole('button', { name: 'Back' }).click()
+    await new Promise((resolve) => setTimeout(resolve, 700)) // the step with the field put back is recorded
+  }
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`, // the check fails at once, so the failure picture is taken
+  },
   {
     name: 'a card number typed into a number field',
     noStore: true,
@@ -193,7 +250,7 @@ function runs(colours: readonly Colour[]): string {
   return parts.join(' ')
 }
 
-type Measured = { readonly redKept: readonly ObservedFrame[]; readonly redVideo: number; readonly picture: Colour | undefined; readonly told: string }
+type Measured = { readonly redKept: readonly ObservedFrame[]; readonly redVideo: number; readonly picture: Colour | undefined; readonly events: FinishedRun['events']; readonly told: string }
 
 async function measure(t: TestContext, engine: Engine, scenario: Scenario): Promise<Measured> {
   const site = await serve(t, scenario.noStore)
@@ -233,7 +290,7 @@ async function measure(t: TestContext, engine: Engine, scenario: Scenario): Prom
     `recording withheld ${recording.frames?.withheld ?? 0} frames in ${recording.withheld?.stretches ?? 0} stretches`,
     ...capture,
   ].join('\n  ')
-  return { redKept, redVideo: video?.filter(isRed).length ?? 0, picture, told }
+  return { redKept, redVideo: video?.filter(isRed).length ?? 0, picture, events: run.events, told }
 }
 
 for (const engine of engines) {
@@ -244,6 +301,16 @@ for (const engine of engines) {
       assert.equal(measured.redKept.length, 0, measured.told)
       assert.equal(measured.redVideo, 0, measured.told)
       assert.ok(measured.picture === undefined || !isRed(measured.picture), measured.told)
+      const withheldBy = measured.events.flatMap((event) => (event.type === 'evidence.failed' ? [event.message] : []))
+      if (scenario.restoredOn?.includes(engine) === true) assert.ok(withheldBy.some((message) => message.includes('a field of the page that shows its text holds the secret')), `a look found the field put back: ${measured.told}`)
+      if (scenario.picture === 'kept') assert.ok(measured.picture !== undefined, `the failure picture is kept: ${measured.told}`)
+      if (scenario.waitsForPaint === true) {
+        const left = measured.events.find((event) => event.type === 'navigation' && event.url.endsWith('/blank'))
+        const ended = measured.events.find((event) => event.type === 'capture.resumed' && event.endedBy === 'field_gone')
+        assert.ok(left !== undefined && ended !== undefined && ended.type === 'capture.resumed', measured.told)
+        // The navigation is written as it commits, and the field's read sees its document gone a moment after.
+        assert.ok(ended.untilUs / 1000 - left.elapsedMs >= unpaintedLimitMs - 100, `the field stayed withheld ${unpaintedLimitMs} ms after its document went: ${measured.told}`)
+      }
     })
   }
 }

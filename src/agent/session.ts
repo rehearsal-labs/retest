@@ -634,6 +634,7 @@ export class AgentSession {
       clock: this.#clock,
       found: (found, readUs) => this.#pixels.fieldFound(entry, found, readUs),
       read: (read) => this.#pixels.fieldRead(entry, read),
+      looking: () => this.#pixels.looksWanted(identity),
       look: (look) => this.#pixels.pageLooked(identity, look),
     })
     return (input) => this.#pixels.endSecretEntry(entry, { fact, input })
@@ -1020,11 +1021,13 @@ class OnCallerClock implements FrameSource {
 function withheldFrame(decision: Extract<PixelDecision, { capture: false }>, redact: (text: string) => string): Failure {
   const happened = redact(decision.message)
   if (decision.withheld !== 'secret_entry') return failure('unsupported', happened)
-  return ruleRefusal('R1', { class: 'unsupported', happened, todo: 'Take the frame once no field of the page shows the secret.', details: { withheld: decision.withheld } })
+  // A frame that waited for a read or a look that did not come in time may show nothing secret at all.
+  const todo = decision.pending === true ? 'Take the frame again: Retest had not yet looked at the page since this one was taken.' : 'Take the frame once no field of the page shows the secret.'
+  return ruleRefusal('R1', { class: 'unsupported', happened, todo, details: { withheld: decision.withheld } })
+
 }
 
 // C-118 and C-119: a session's downloads() and diagnostics() answer a refusal by name, never a TypeError.
-
 refuseLeftOutSessionMembers(AgentSession.prototype)
 
 /**

@@ -226,7 +226,6 @@ export class PolicedSource implements FrameSource {
 
   #request({ frame, startedUs }: Waiting): PixelRequest {
     return { identity: this.identity, use: this.#options.use ?? 'recording', source: this.name, span: { earliestUs: frame.earliestUs ?? startedUs, arrivedUs: frame.timestampUs } }
-
   }
 
   // Hands a permitted frame to the recording.

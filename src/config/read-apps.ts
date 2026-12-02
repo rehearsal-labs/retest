@@ -387,7 +387,8 @@ function loggingArgumentProblem(argument: string): string | undefined {
 // log, a trace, a crash dump or a cache (base, content, net, tracing and crash reporting). Retest's own inspector and
 // debugging port are set by Retest, never from these arguments.
 const outsideSwitches: readonly { readonly names: readonly string[]; readonly stems: readonly string[]; readonly reason: string }[] = [
-  { names: ['--log-net-log', '--net-log-capture-mode', '--net-log-max-size'], stems: [], reason: "Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, to a file Retest never redacts" },
+  { names: ['--log-net-log', '--net-log-capture-mode', '--net-log-max-size', '--ssl-key-log-file'], stems: [], reason: "Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, or the keys that open them, to a file Retest never redacts" },
+
   { names: [], stems: ['--inspect'], reason: "Retest starts the app's inspector itself and keeps its address from every other program" },
   { names: ['--remote-allow-origins'], stems: [], reason: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it' },
   { names: ['--trace-config-file'], stems: ['--trace-startup', '--trace-shutdown', '--trace-to-file', '--enable-tracing'], reason: "Retest keeps Chromium's tracing off in the app, since a trace writes what the app does to a file Retest never redacts" },
@@ -426,8 +427,6 @@ function switchName(argument: string, platform: NodeJS.Platform = process.platfo
   if (platform === 'win32' && /^\/[a-z]/.test(name)) return `--${name.slice(1)}`
   return name.replace(/^-{1,2}/, '--')
 }
-
-
 
 function loadNativeTarget(name: string, target: ParsedNativeTarget, path: Path, { problems, folder }: ReadContext): LoadedNativeTarget {
   problems.checkFilled([...path, 'appPath'], target.appPath, 'a path')

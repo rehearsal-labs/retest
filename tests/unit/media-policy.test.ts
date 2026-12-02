@@ -219,7 +219,7 @@ describe('the policy refuses what it cannot place', () => {
     assert.throws(() => rules.decide({ identity: wrong, use: 'failure', source: 'chromium' }), RangeError)
     assert.throws(() => rules.beginSecretEntry({ identity: wrong, secret: 'password', field: 'n', fact: textField }), RangeError)
     assert.throws(() => rules.newDocument(wrong), RangeError)
-    assert.throws(() => rules.pageLooked(wrong, { state: 'clear', painted: true, sentUs: 1, answeredUs: 2 }), RangeError)
+    assert.throws(() => rules.pageLooked(wrong, { state: 'clear', painted: true, rendered: true, sentUs: 1, answeredUs: 2 }), RangeError)
 
   })
 

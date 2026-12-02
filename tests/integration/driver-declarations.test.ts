@@ -233,6 +233,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
         firstRead(answer)
         return 'done'
       },
+      looking: () => true,
       look: (answer) => {
         looks.push(answer)
         return 'done'

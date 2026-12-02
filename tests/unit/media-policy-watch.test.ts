@@ -4,7 +4,7 @@ import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CaptureSuspension } from '../../src/media/capture.ts'
-import { defaultAppPixelRules, fieldMasking, PixelCapturePolicy, refusedNow } from '../../src/media/policy.ts'
+import { defaultAppPixelRules, fieldMasking, PixelCapturePolicy, refusedNow, unpaintedLimitMs } from '../../src/media/policy.ts'
 import { PolicedSource } from '../../src/runner/policed-source.ts'
 
 // Lane D7 (C-063, C-064): a fill whose driver reads its field. A password field's captures are kept once a read after
@@ -32,10 +32,10 @@ function read(state: FieldRead['state'], sentUs: number, answeredUs: number, cha
   return { state, changed, sentUs, answeredUs }
 }
 
-// A look at the page that finds no field holding a secret, in a top document that has painted unless said, one that
-// finds `secret`, or one that did not answer.
-function look(state: 'clear' | 'unread', sentUs: number, answeredUs: number, painted = true): PageLook {
-  return state === 'clear' ? { state, painted, sentUs, answeredUs } : { state, sentUs, answeredUs }
+// A look at the page that finds no field holding a secret, in a top document that has painted and rendered unless said,
+// one that finds `secret`, or one that did not answer.
+function look(state: 'clear' | 'unread', sentUs: number, answeredUs: number, painted = true, rendered = true): PageLook {
+  return state === 'clear' ? { state, painted, rendered, sentUs, answeredUs } : { state, sentUs, answeredUs }
 }
 
 function holds(secret: string, sentUs: number, answeredUs: number): PageLook {
@@ -353,4 +353,121 @@ describe('a page a secret was typed in, looked at after its field', () => {
     const { policy: made } = typedThenLeft()
     assert.equal(kept(made, frame(2070, 2080, other)), true)
   })
+})
+
+describe('when the page is looked at', () => {
+  test('a secret typed only into a password field that stays in place never has the page looked at', () => {
+    const { policy: made } = policy()
+    const entry = made.watchSecretEntry({ identity: web, secret: 'password', field: 'fill-1' })
+    made.fieldFound(entry, password, 10)
+    made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+    made.fieldRead(entry, read('masks', 20, 30))
+    assert.equal(made.looksWanted(web), false)
+    assert.equal(kept(made, frame(15, 18)), true, 'a read confirms a capture, and no look is waited for')
+    assert.equal(made.fieldRead(entry, read('ended', 40, 50)), 'done')
+    assert.equal(made.looksWanted(web), false, 'a browser puts no password field back, so its document going brings no look')
+    assert.equal(kept(made, frame(60, 70)), true)
+  })
+
+  test('a password field taken out of its document while the page stays has the page looked at from then on', () => {
+    const { policy: made } = policy()
+    const entry = made.watchSecretEntry({ identity: web, secret: 'password', field: 'fill-1' })
+    made.fieldFound(entry, password, 10)
+    made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+    made.fieldRead(entry, read('gone', 20, 30))
+    assert.equal(made.looksWanted(web), true, 'a "show password" control can put a text field in its place')
+    assert.equal(pending(made, frame(25, 40)), true)
+  })
+
+  test('a field found showing its text has the page looked at before the first key', () => {
+    const { policy: made } = policy()
+    const entry = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+    assert.equal(made.looksWanted(web), false)
+    made.fieldFound(entry, text, 10)
+    assert.equal(made.looksWanted(web), true)
+  })
+
+  test('a field read gone, then a look that finds another field holding the secret, withholds the capture in between', () => {
+    const { policy: made } = policy()
+    const entry = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+    made.fieldFound(entry, text, 10)
+    made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+    made.pageLooked(web, look('clear', 15, 18))
+    made.fieldRead(entry, read('shows', 20, 25))
+    // The page took the step off: the field is out of its document and its stretch ends.
+    made.fieldRead(entry, read('gone', 100, 110))
+    made.pageLooked(web, look('clear', 120, 125))
+    // The page put a new field back with the secret between this look and the next, and a frame came then.
+    assert.equal(pending(made, frame(130, 140)), true, 'the read of the gone field confirms nothing of another field')
+    made.fieldRead(entry, read('gone', 150, 155))
+    assert.equal(pending(made, frame(130, 140)), true)
+    made.pageLooked(web, holds('apiKey', 160, 170))
+    assert.equal(kept(made, frame(130, 140)), false, 'withheld from the look before the one that found the field')
+  })
+})
+
+describe('a field whose document went to one that does not paint', () => {
+  function left(): ReturnType<typeof policy> & { endedUs: number } {
+    const made = policy()
+    made.at(0)
+    const entry = made.policy.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+    made.policy.fieldFound(entry, text, 10)
+    made.policy.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+    made.policy.fieldRead(entry, read('shows', 20, 30))
+    made.policy.fieldRead(entry, read('ended', 1000, 1010))
+    return { ...made, endedUs: 1010 }
+  }
+  const limitUs = unpaintedLimitMs * 1000
+
+  test('stays withheld until the limit, then a look that finds no field holding the secret ends it', () => {
+    const { policy: made, endedUs } = left()
+    made.pageLooked(web, look('clear', endedUs + limitUs - 100, endedUs + limitUs - 90, false))
+    assert.equal(made.stretches()[0]?.untilUs, undefined, 'before the limit the old document may still be on screen')
+    made.pageLooked(web, look('clear', endedUs + limitUs, endedUs + limitUs + 10, false))
+    assert.deepEqual(made.stretches().map((stretch) => [stretch.untilUs, stretch.endedBy]), [[endedUs + limitUs + 10, 'field_gone']])
+  })
+
+  test('a look that finds a field holding the secret after the limit keeps it withheld', () => {
+    const { policy: made, endedUs } = left()
+    made.pageLooked(web, holds('apiKey', endedUs + limitUs + 5, endedUs + limitUs + 10))
+    assert.equal(made.stretches()[0]?.untilUs, undefined)
+    assert.equal(made.stretches().length, 2, "the field the browser put back opens the page's own stretch")
+  })
+
+  test('a failure picture waits for the limit and a look, and is taken then', async () => {
+    const { policy: made, at, endedUs } = left()
+    at(endedUs + 50)
+    const asked = made.awaitClear({ identity: web, use: 'failure', source: 'chromium' }, 10_000)
+    at(endedUs + limitUs + 20)
+    made.pageLooked(web, look('clear', endedUs + limitUs + 20, endedUs + limitUs + 30, false))
+    made.pageLooked(web, look('clear', endedUs + limitUs + 40, endedUs + limitUs + 50, false))
+    at(endedUs + limitUs + 35)
+    const decision = await asked
+    assert.equal(decision.capture, true, JSON.stringify(decision))
+  })
+
+  test('a failure picture is refused at once while the field itself still shows the secret', async () => {
+    const { policy: made, at } = policy()
+    at(0)
+    const entry = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+    made.fieldFound(entry, text, 10)
+    at(100)
+    const started = performance.now()
+    const decision = await made.awaitClear({ identity: web, use: 'failure', source: 'chromium' }, 10_000)
+    assert.equal(decision.capture, false)
+    assert.ok(performance.now() - started < 1000, 'no wait for a stretch no look can end')
+  })
+})
+
+test('a field whose document went to one that has not rendered at all stays withheld past the limit', () => {
+  const { policy: made } = policy()
+  const entry = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+  made.fieldFound(entry, text, 10)
+  made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+  made.fieldRead(entry, read('ended', 1000, 1010))
+  const laterUs = 1010 + unpaintedLimitMs * 1000 * 3
+  made.pageLooked(web, look('clear', laterUs, laterUs + 10, false, false))
+  assert.equal(made.stretches()[0]?.untilUs, undefined, 'a document held from rendering leaves the one before on screen')
+  made.pageLooked(web, look('clear', laterUs + 100, laterUs + 110, false, true))
+  assert.equal(made.stretches()[0]?.untilUs, laterUs + 110)
 })

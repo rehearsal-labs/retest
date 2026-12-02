@@ -617,7 +617,6 @@ async function releaseFolder(folder: DataFolder): Promise<string | undefined> {
     const problems = await discardAppDataFolder(folder)
     return problems.length === 0 ? undefined : problems.join(' ')
   } catch (error) {
-
     return `Could not remove the Electron app's data folder ${folder.path}: ${errorMessage(error)}`
   }
 }
