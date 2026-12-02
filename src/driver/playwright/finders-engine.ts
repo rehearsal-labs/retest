@@ -105,7 +105,10 @@ export const lookEngineSource: string = String.raw`(() => {
   }
   // A port of computeBox, isElementVisible and isVisibleTextNode from Playwright's packages/injected/src/domUtils.ts,
   // release 1.65.1 (NOTICE). An element with display: contents has no box of its own, so it is visible when a child
-  // element is, or a child's text has a box.
+  // element is, or a child's text has a box. One step is Retest's own: the children of its open shadow root count too,
+  // so a web component whose host is display: contents reads visible while what its shadow root draws is on screen,
+  // where Playwright reads only the light children. A closed shadow root cannot be read from outside the element, so a
+  // host whose content is drawn only there reads hidden, as Playwright reads it.
   const styleShows = (element, style) => {
     if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) return false
     return style.visibility === 'visible'
@@ -119,7 +122,7 @@ export const lookEngineSource: string = String.raw`(() => {
   const isVisible = (element) => {
     const style = getComputedStyle(element)
     if (style.display === 'contents') {
-      for (let child = element.firstChild; child !== null; child = child.nextSibling) {
+      for (const child of childrenOf(element)) {
         if (child.nodeType === Node.ELEMENT_NODE && isVisible(child)) return true
         if (child.nodeType === Node.TEXT_NODE && textHasBox(child)) return true
       }

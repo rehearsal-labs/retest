@@ -35,5 +35,6 @@ path is under src/ in the repository and its built path under dist/ in the publi
    Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 
 6. driver/playwright/finders-engine.ts (dist/driver/playwright/finders-engine.js), the block of isVisible
-   A port of computeBox, isElementVisible and isVisibleTextNode from packages/injected/src/domUtils.ts.
+   A port of computeBox, isElementVisible and isVisibleTextNode from packages/injected/src/domUtils.ts. Reading an
+   open shadow root's children as well as the light children is Retest's own change.
    Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
