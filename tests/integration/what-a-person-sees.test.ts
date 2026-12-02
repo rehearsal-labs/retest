@@ -136,7 +136,7 @@ test(`what a person sees decides each check and each action, on ${engine.label}`
 
   await t.test('display contents', () => {
     passed(names.contentsShown)
-    assert.match(failed(names.contentsNotHidden, 'check_failed'), /toBeHidden/)
+    assert.match(failed(names.contentsNotHidden, 'check_failed'), /^getByTestId\('banner'\) is visible\./)
     passed(names.contentsChildrenHidden)
     passed(names.contentsNested)
     passed(names.contentsEmpty)
