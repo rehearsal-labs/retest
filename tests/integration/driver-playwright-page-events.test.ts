@@ -30,6 +30,8 @@ const opener = `<!doctype html><title>Opener</title>
 <button data-testid="beat" onclick="track(window.open('/beat'))">Beat</button>
 <button data-testid="alerting" onclick="track(window.open('/alerting'))">Alerting</button>
 <button data-testid="guarded" onclick="track(window.open('/guarded'))">Guarded</button>
+<button data-testid="slow-asking" onclick="track(window.open('/slow-asking'))">Slow asking</button>
+<button data-testid="slow-silent" onclick="track(window.open('/slow-silent'))">Slow silent</button>
 <p data-testid="status">Ready</p>
 <p data-testid="state"></p>
 <script>
@@ -47,6 +49,9 @@ const alerting = `<!doctype html><title>Alerting</title><button data-testid="ale
 // page busy for 400 ms before it asks, which WebKit's own driver met as a close passing without the dialog.
 const guarded = `<!doctype html><title>Guarded</title><button data-testid="touch" onclick="document.querySelector('[data-testid=touched]').textContent = 'Touched'">Touch</button><p data-testid="touched">Untouched</p>
 <script>addEventListener('beforeunload', (event) => { const end = performance.now() + 400; while (performance.now() < end) {} event.preventDefault(); event.returnValue = 'Leave?' })</script>`
+// Two handlers that keep the page busy for 2.5 s (lane E): one asks after it, the other asks nothing.
+const slowHandler = (asks: boolean): string => `<!doctype html><title>Slow</title><button data-testid="touch" onclick="document.querySelector('[data-testid=touched]').textContent = 'Touched'">Touch</button><p data-testid="touched">Untouched</p>
+<script>addEventListener('beforeunload', (event) => { const end = performance.now() + 2500; while (performance.now() < end) {} ${asks ? "event.preventDefault(); event.returnValue = 'Leave?'" : ''} })</script>`
 const picker = `<!doctype html><title>Picker</title><input type="file" hidden data-testid="input"><button data-testid="upload" onclick="document.querySelector('[data-testid=input]').click()">Upload</button><pre data-testid="heard"></pre>
 <script>for (const type of ['input', 'change', 'cancel']) document.querySelector('[data-testid=input]').addEventListener(type, () => { document.querySelector('[data-testid=heard]').textContent += type + ' ' })</script>`
 const exporting = '<!doctype html><title>Export</title><a href="/notes.txt" download data-testid="export">Export</a>'
@@ -56,7 +61,7 @@ type Site = { readonly url: string; asked(path: string): number }
 
 // Serves the pages by path, a query ignored, and counts every request by its path.
 async function serve(t: TestContext): Promise<Site> {
-  const pages: Record<string, string> = { '/opener': opener, '/opened': opened, '/opened-unasked': opened, '/opened-late': opened, '/beat': beat, '/alerting': alerting, '/guarded': guarded, '/picker': picker, '/export': exporting }
+  const pages: Record<string, string> = { '/opener': opener, '/opened': opened, '/opened-unasked': opened, '/opened-late': opened, '/beat': beat, '/alerting': alerting, '/guarded': guarded, '/slow-asking': slowHandler(true), '/slow-silent': slowHandler(false), '/picker': picker, '/export': exporting }
   const asked = new Map<string, number>()
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
@@ -308,5 +313,40 @@ for (const { engine, label } of engines) {
     t.diagnostic(`close: the beforeunload dialog ${wait.ok ? 'was handed over' : 'never opened'}, and the close answered ${JSON.stringify(closed)}`)
     assert.deepEqual(closed, { ok: true, kind: 'close' })
     assert.deepEqual(await within(popup.gone, defaultTimeouts.cleanup, 'the closed popup is not gone'), { kind: 'closed' })
+  })
+
+  // A close waits for a slow handler's dialog wherever the browser does: Chromium shows it, and Firefox and WebKit close
+  // such a page themselves. On WebKit Retest's own close of a page that asked nothing waits for no fixed time (the
+  // re-check of lane E, finding 4).
+  test(`${label}: a popup whose beforeunload handler runs 2.5 s and asks stays when its dialog is dismissed, and one that asks nothing closes`, async (t) => {
+    const site = await serve(t)
+    const { browser } = await launched(t, engine)
+    const page = await pageOn(t, browser, site, '/opener')
+    const asking = await popupFrom(page, () => click(page, 'slow-asking'))
+    assertOk(await click(asking.page, 'touch'))
+    assert.ok(asking.page.armDialog !== undefined && asking.page.answerDialog !== undefined)
+    const arming = asking.page.armDialog(defaultTimeouts.action)
+    assert.ok(arming.ok)
+    const closing = asking.page.execute({ kind: 'close' }, defaultTimeouts.action)
+    const wait = await arming.opened
+    if (engine !== 'chromium') {
+      // The browser itself closes a page whose beforeunload handlers keep it busy, with no dialog: Firefox after about a
+      // second, WebKit after about 50 ms, as Playwright 1.65.1 alone does on Linux and Windows (lane E). Retest asks
+      // nothing of its own there, and the close is done.
+      assert.ok(!wait.ok, JSON.stringify(wait))
+      assert.deepEqual(await closing, { ok: true, kind: 'close' })
+    } else {
+      assert.ok(wait.ok, JSON.stringify(wait))
+      assert.equal(wait.dialog.type, 'beforeunload')
+      assert.deepEqual(await asking.page.answerDialog(wait.dialog.id, { accept: false }, defaultTimeouts.action), { ok: true })
+      assert.deepEqual(failureOf(await closing), { class: 'not_actionable', message: 'Retest could not close the page: its beforeunload dialog was dismissed, so the page stayed where it was.', details: { dialog: 'beforeunload', inputSent: true } })
+      assert.equal((await observe(asking.page, 'touched')).text, 'Touched', 'the page stayed')
+    }
+    const silent = await popupFrom(page, () => click(page, 'slow-silent'))
+    assertOk(await click(silent.page, 'touch'))
+    const { value: closed, ms } = await timed(silent.page.execute({ kind: 'close' }, defaultTimeouts.action))
+    t.diagnostic(`the page whose handler asked nothing closed in ${Math.round(ms)} ms`)
+    assert.deepEqual(closed, { ok: true, kind: 'close' })
+    assert.deepEqual(await within(silent.gone, defaultTimeouts.cleanup, 'the closed popup is not gone'), { kind: 'closed' })
   })
 }

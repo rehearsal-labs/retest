@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readDragOptions } from '../../src/api/drag.ts'
 import { commandLocators, describeCommand } from '../../src/protocol/commands.ts'
 import { describeDragArguments, dragProblem } from '../../src/protocol/drag.ts'
-import { describeRoutePattern, describeRouteRequest, describeRouteSummary, samePattern, summarizeRouteAnswer } from '../../src/protocol/routes.ts'
+import { describeRoutePattern, describeRouteRequest, describeRouteSummary, routeAnswerProblem, routePatternProblem, routeRequestProblem, samePattern, summarizeRouteAnswer } from '../../src/protocol/routes.ts'
 import { answersDocument } from '../../src/driver/playwright/network-routes.ts'
 import { describeRouteChange } from '../../src/reporters/routes.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
@@ -11,6 +11,24 @@ import { workerAfterSecret } from '../../src/runner/routes.ts'
 
 // The pure parts of routes and drags: how a route and a drag are written in steps and reports, how a drag's options are
 // read, and what a route's answer means under R1. Playwright matches a route's addresses itself.
+
+test('both processes refuse what no driver takes: a regular expression JavaScript cannot read, a body given twice, a status that is not whole', () => {
+  assert.equal(routePatternProblem('/api/tasks', 'page.route'), undefined)
+  assert.equal(routePatternProblem('', 'page.unroute'), undefined)
+  assert.equal(routePatternProblem({ urlPattern: { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/api/*', search: '*', hash: '*' } }, 'context.route'), undefined)
+  assert.match(routePatternProblem({ pattern: '(', flags: '' }, 'page.route') ?? '', /^page\.route\(\) takes a regular expression JavaScript can read: /)
+  assert.match(routePatternProblem({ pattern: '(', flags: '' }, 'context.unroute') ?? '', /^context\.unroute\(\) takes a regular expression JavaScript can read: /)
+  assert.equal(routeAnswerProblem({ status: 99 }, 'page.route'), undefined)
+  assert.equal(routeAnswerProblem({ status: 2.5 }, 'page.route'), 'page.route() takes status as a whole number, such as 404, received 2.5.')
+  assert.equal(routeAnswerProblem({ body: 'a', base64: 'YQ==' }, 'page.route'), 'page.route() takes a body as text or as bytes, not both.')
+  assert.equal(routeAnswerProblem({ base64: 'not base64!' }, 'context.route'), 'context.route() received bytes for a body that are not base64.')
+  assert.equal(routeAnswerProblem({ headers: { 'x total': '1' } }, 'page.route'), "page.route() takes header names made of letters, digits and !#$%&'*+.^_`|~-, received \"x total\".")
+  assert.equal(routeAnswerProblem({ headers: { 'x-total': 'a\r\nb' } }, 'page.route'), 'page.route() takes header values without a line break, received one for "x-total".')
+  assert.equal(routeAnswerProblem({ contentType: '' }, 'page.route'), "page.route() takes contentType as a header value, such as 'application/json'.")
+  assert.equal(routeAnswerProblem({ abort: 'timedout' }, 'page.route'), undefined)
+  assert.equal(routeRequestProblem({ kind: 'remove', pattern: '' }), undefined)
+  assert.equal(routeRequestProblem({ kind: 'removeAll', scope: 'context' }), undefined)
+})
 
 test('a change to the routes is written as the test wrote the call, and a URL pattern by its parts that are not *', () => {
   const urlPattern = { protocol: 'https', username: '*', password: '*', hostname: 'example.com', port: '', pathname: '/books/:id', search: '*', hash: '*' }

@@ -8,16 +8,17 @@ import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
-import type { Between, GuardRecord, GuardTarget } from './guard.ts'
+import type { Between, GuardRecord, GuardTarget, HeardInput } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { ModifierName } from '../../protocol/keys.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from './document-facts.ts'
-import { describeLocator, frameLocator } from '../../protocol/locator.ts'
+import { describeLocator, frameLocator, stringLiteral } from '../../protocol/locator.ts'
 import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
+import { shorten } from '../../protocol/text.ts'
 import { reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
@@ -26,6 +27,7 @@ import { Call, DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout, Refusal } from './errors.ts'
 import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { scriptedTypes, setByScript } from './actions-script.ts'
+import { untakenText } from './actions-text-held.ts'
 import { frameScope, readLook } from './finders.ts'
 import { lookEngineName, pinnedAnywherePart } from './finders-engine.ts'
 import { isPinGone, pinnedKey } from './finders-identity.ts'
@@ -123,7 +125,8 @@ function focusLost(action: string, focus: string | null): Failure {
  * Playwright's own fill checks no cover. Retest focuses it, and once the page's own listeners of that focus have run,
  * checks that it kept the focus and selects its whole text, so the text replaces it whatever the page did to the caret.
  * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A line break in a one-line field
- * goes in as the browser takes it. A date, time, range or colour field is set by script (actions-script.ts).
+ * goes in as the browser takes it. The field is then read back, and the fill is done when it holds the text, or took it
+ * and the page changed it (actions-text-held.ts). A date, time, range or colour field is set by script (actions-script.ts).
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill' }, fitFillSchema)
@@ -144,7 +147,10 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   const target: GuardTarget = { recipe: command.locator, locator: found.locator, action: 'fill' }
   const sent = await deliver(session, call, target, undefined, () => call.within(command.value === '' ? keyboard.press('Delete') : keyboard.insertText(command.value)))
   const failure = await sentFailure(session, call, sent, { action, located: found.locator })
-  return failure === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure }
+  if (failure !== undefined) return { ok: false, failure }
+  if (!sent.ok) throw new Error('Retest answered a fill whose input failed as sent')
+  const untaken = await untakenText(session, call, { recipe: command.locator, located: found.locator, value: command.value, shown: stringLiteral(shorten(command.value)), guard: sent.guard, heardInput: sent.heardInput })
+  return untaken === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure: untaken }
 }
 
 const fitCheckSchema = s.union([s.object({ status: s.literal('ok'), via: s.optional(s.literal('label')) }), s.object({ status: s.literal('unchanged') }), unfitSchema])
@@ -583,7 +589,7 @@ function mayStillHold(failure: Failure, modifiers: readonly ModifierName[]): Fai
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
-export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guard?: GuardRecord } | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
+export type Delivered<T> = ({ readonly ok: true; readonly value: T; readonly guard?: GuardRecord } & HeardInput) | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
 
 /**
  * Hands one input to Playwright through the guard on input (`guardedInput`, lane B6): within the time left, with a
@@ -598,7 +604,7 @@ export async function deliver<T>(session: PageSession, call: Call, target: Guard
     const sent = await guardedInput(session, call, target, (between) => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending((given) => send(given, between), limits)), action))
     if (!sent.ok) return { ok: false, failure: sent.failure }
     call.noteGuard(sent.guard)
-    return { ok: true, value: sent.value, guard: sent.guard }
+    return { ok: true, value: sent.value, guard: sent.guard, ...(sent.heardInput === undefined ? {} : { heardInput: sent.heardInput }) }
   } catch (error) {
     return { ok: false, error }
   } finally {

@@ -82,12 +82,13 @@ export async function readStartAttempt(executable: string): Promise<StartAttempt
 
 /**
  * The program Playwright started for a launch that failed, as the line of its log that begins `<launching>` names it in
- * the launch error, or undefined when the error names none.
+ * the launch error, up to its first switch, so a path with a space in it is read whole; undefined when the error names
+ * none.
  *
  * @example launchedProgram('Call log:\n  - <launching> /opt/chrome/chrome --disable-field-trial-config') // '/opt/chrome/chrome'
  */
 export function launchedProgram(errorText: string): string | undefined {
-  return /<launching> (\S+)/.exec(errorText)?.[1]
+  return /<launching> ([^\n]+?)(?= --|\n|$)/.exec(errorText)?.[1]
 }
 
 type Cause = { pattern: RegExp; explain: (match: RegExpExecArray, attempt: StartAttempt) => StartFailureExplanation }

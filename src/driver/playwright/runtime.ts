@@ -104,6 +104,10 @@ export type OpenedPage = {
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
+// What a close keeps back from its whole allowance, after the wait for a Windows job, for the removal of the browser's
+// folder and its notes, so the close ends inside what its caller allows.
+const folderRemovalMs = 250
+
 /**
  * Starts a browser of `options.engine` on the Playwright driver within `timeoutMs`: the program `executablePath` names,
  * or Playwright's own build of the engine. Every failure is a `LaunchError` that names the problem.
@@ -368,7 +372,8 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#closeRequested = true
     const budget = new Deadline(timeoutMs)
     // What a close may take in all: its budget and the grace it waits beyond it for the group, which every caller allows.
-    const whole = new Deadline(timeoutMs + closeGraceMs)
+    // The wait for a Windows job ends a little before, so the folder's removal and the close's notes fit inside it too.
+    const whole = new Deadline(timeoutMs + closeGraceMs - folderRemovalMs)
     // Lane D9: Retest's own connection to a shared browser ends first, and the folder its socket lay in goes.
     if (this.#raw !== undefined) await settledWithin(this.#raw.share.close(), budget.remainingMs)
     const graceful = this.#engine !== 'firefox'

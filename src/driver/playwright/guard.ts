@@ -6,7 +6,7 @@ import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import type { Call } from './call.ts'
 import type { BridgeNames } from './guard-source.ts'
-import type { BrowserContext, Frame, Locator } from './library.ts'
+import type { BrowserContext, Frame, Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { pageFactsOf } from './document-facts.ts'
@@ -99,6 +99,14 @@ export type GuardRecord = {
   readonly dragStarted?: boolean
 }
 
+/**
+ * For a fill the guard saw arrive: whether its field heard an input event, which the browser sends only once the field
+ * took the text. Undefined where the guard said nothing of it (no guard in place, or a document that replaced its own)
+ * and where the fill sent the page to another document. A fill is done by what its field holds (actions-text-held.ts);
+ * this only excuses a field that took the text and then changed it.
+ */
+export type HeardInput = { readonly heardInput?: boolean }
+
 const recordsOfResults = new WeakMap<CommandResult, GuardRecord>()
 
 /**
@@ -130,7 +138,7 @@ export function keepGuardRecord(result: CommandResult, record: GuardRecord | und
 }
 
 /** What `guardedInput` answers. */
-export type Guarded<T> = { readonly ok: true; readonly value: T; readonly guard: GuardRecord; readonly page: PageFacts | undefined } | { readonly ok: false; readonly failure: Failure }
+export type Guarded<T> = ({ readonly ok: true; readonly value: T; readonly guard: GuardRecord; readonly page: PageFacts | undefined } & HeardInput) | { readonly ok: false; readonly failure: Failure }
 
 /** How a fill of a secret arms the guard on top of what any input does. */
 export type SecretArming = {
@@ -341,6 +349,8 @@ export type Verdict =
       documentId: string
       keyReached: boolean
       textReached: boolean
+      /** Input events the armed element heard: an edit the browser made to it, which text it took brings. */
+      inputs: number
       pressesReached: number
       pressesStopped: number
       moveReached: boolean
@@ -403,6 +413,7 @@ const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
     documentId: s.string(),
     keyReached: s.boolean(),
     textReached: s.boolean(),
+    inputs: count(),
     pressesReached: count(),
     pressesStopped: count(),
     moveReached: s.boolean(),
@@ -515,9 +526,11 @@ class GuardedRun {
       }
       const inPlace = armed.erased === 0 && (seen.status !== 'seen' || seen.erased === 0)
       const dragged = seen.status === 'seen' && arming.action === 'drag' ? { dragStarted: seen.dragStarted } : {}
+      // A fill that sent the page to another document is judged by the guard alone: its field went with the document.
+      const filled = seen.status === 'seen' && arming.action === 'fill' && seen.navigated === null ? { heardInput: seen.inputs > 0 } : {}
       if (judged.kind === 'reached') {
         if (seen.status === 'seen' && seen.navigated !== null) this.#tellNavigation(seen.navigated, armed.facts.href)
-        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts) }
+        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts), ...filled }
       }
       if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
       taken = judged
@@ -704,6 +717,26 @@ type ArmedAround = { readonly documentId: string; readonly arming: string }
 // arming.
 function letFramesGo(frames: readonly ArmedFrame[]): void {
   for (const { frame, arming } of frames) ask(frame, { op: 'disarm', arming }, verdictGraceMs).catch(() => undefined)
+}
+
+const unloadsSchema = s.object({ status: s.literal('unloads'), count: count() })
+
+/**
+ * How many `beforeunload` events the window of the page's main document has dispatched since Retest first asked, or
+ * undefined when its guard gave no answer within `timeoutMs`. The guard answers on the page's main thread, in a task of
+ * its own, so an answer that counts a dispatch comes after the whole of it: the page's handlers, and the dialog one of
+ * them asked for. The first read starts the count. A close on WebKit reads it (page-events-popups.ts).
+ *
+ * @example await readUnloads(page, 1000) // 0
+ */
+export async function readUnloads(page: Page, timeoutMs: number): Promise<number | undefined> {
+  const asked = guardRead(page, { op: 'unloads' })
+  try {
+    const read = parse(unloadsSchema, answerOf(await asked.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })))
+    return read.ok ? read.value.count : undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function strayIn(frame: Frame, timeoutMs: number): Promise<Stray | undefined> {

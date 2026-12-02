@@ -21,6 +21,7 @@ function seen(overrides: Partial<Extract<Verdict, { status: 'seen' }>> = {}): Ve
     documentId: 'd1',
     keyReached: false,
     textReached: false,
+    inputs: 0,
     pressesReached: 0,
     pressesStopped: 0,
     moveReached: false,
@@ -209,6 +210,13 @@ describe('the page sources', () => {
     const passing = guardStraysPassSource(names)
     assert.ok(passing.includes('"retest-request-name"') && passing.includes('{"op":"strays-pass"}'), 'it sends the guard its command by the bridge')
     for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!passing.includes(forbidden), `the script holds ${forbidden}`)
+  })
+
+  test('make no second guard in a window that has one: the init script asks the bridge before it makes one (lane E)', () => {
+    const source = guardInitSource(names)
+    const asked = source.indexOf('!heard("retest-request-name")')
+    assert.ok(asked > 0 && asked < source.lastIndexOf('createGuard(P, "retest-report-name"'), 'it asks before it makes a guard')
+    assert.ok(source.includes('heard("retest-request-name-unheard")'), 'it first sends an event no listener has, to know whether sending reaches any')
   })
 
   test('carry the event names, which is all a page would need to reach the guard', () => {

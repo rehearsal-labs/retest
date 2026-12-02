@@ -9,7 +9,6 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, servePages, setupMs, sharedBrowser, within } from './browser-harness.ts'
-import { engineUnderTest } from './engines.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -105,7 +104,7 @@ test("close runs the popup's beforeunload: dismissed, the popup stays open; acce
   assert.ok(staying.ok)
   const closing = dialogs.execute({ kind: 'close' }, defaultTimeouts.cleanup)
   const kept = await staying.opened
-  assert.ok(kept.ok)
+  assert.ok(kept.ok, JSON.stringify(kept))
   assert.equal(kept.dialog.type, 'beforeunload')
   assert.deepEqual(await dialogs.answerDialog(kept.dialog.id, { accept: false }, defaultTimeouts.action), { ok: true })
   assert.deepEqual(failureOf(await closing), { class: 'not_actionable', message: 'Retest could not close the page: its beforeunload dialog was dismissed, so the page stayed where it was.', details: { dialog: 'beforeunload', inputSent: true } })
@@ -115,7 +114,7 @@ test("close runs the popup's beforeunload: dismissed, the popup stays open; acce
   assert.ok(leaving.ok)
   const closed = dialogs.execute({ kind: 'close' }, defaultTimeouts.cleanup)
   const asked = await leaving.opened
-  assert.ok(asked.ok)
+  assert.ok(asked.ok, `the second close's dialog: ${JSON.stringify(asked)}; the popup is ${popup.closed() ? 'closed' : 'open'}`)
   assert.deepEqual(await dialogs.answerDialog(asked.dialog.id, { accept: true }, defaultTimeouts.action), { ok: true })
   assert.deepEqual(await closed, { ok: true, kind: 'close' })
   assert.deepEqual(await within(popup.gone, defaultTimeouts.cleanup, 'the closed popup is not gone'), { kind: 'closed' })
@@ -155,13 +154,11 @@ test('a popup is a web session of its own: it can be named and pictured, apart f
 // driver's, which read each engine's own list of browsing contexts; on the Playwright driver they run on every engine,
 // and a page that is gone is told by the beats it no longer sends.
 
-// On WebKit the fill answers that it typed the text, and the field of the replaced document stays empty: a defect of the
-// Playwright driver this case found when it came back from Retest's own WebKit driver, which held it (lane E report).
-const replacedTyping = engineUnderTest().name === 'webkit' ? 'open defect on WebKit: a fill into the document that replaced a popup\'s first answers ok, and the field stays empty' : false
-
-test("a popup window.open sends to its opener's origin takes typing, keys and clicks in the document that replaced its first", { skip: replacedTyping }, async (t) => {
+test("a popup window.open sends to its opener's origin takes typing, keys and clicks in the document that replaced its first", async (t) => {
   // The form's own capturing listener on its window stops every key from going further, so only a guard whose relays
-  // came before it, on the window the popup kept, hears the keys.
+  // came before it, on the window the popup kept, hears the keys. On WebKit Playwright makes a guard for each of the
+  // window's documents, and the second, never armed, stopped the text the first had heard arrive: the fill answered done
+  // with the field empty (lane E). A window holds one guard now.
   const site = await servePages(t, {
     '/': '<!doctype html><title>Opener</title><button data-testid="open" onclick="window.open(\'/form\')">Open</button>',
     '/form': '<!doctype html><title>Form</title><script>for (const type of [\'keydown\', \'keyup\']) addEventListener(type, (event) => event.stopImmediatePropagation(), true)</script><input data-testid="name" autocomplete="off"><button data-testid="show" onclick="document.querySelector(\'[data-testid=shown]\').textContent = document.querySelector(\'[data-testid=name]\').value">Show</button><p data-testid="shown"></p>',
@@ -177,6 +174,38 @@ test("a popup window.open sends to its opener's origin takes typing, keys and cl
   assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelac', 'the key reached the field')
   assertOk(await click(popup.page, 'show'))
   assert.equal((await observe(popup.page, 'shown')).text, 'Ada Lovelac', 'the click reached the button')
+  await popup.page.dispose(defaultTimeouts.cleanup)
+})
+
+// The opener reaches its popup's first, empty document, which the next one replaces in the same window. A guard there is
+// found by the bridge's own event, whose name no page can read (lane E), so marks on the window and events of the names
+// a page can guess neither keep Retest's guard out of the next document nor make one seem there.
+const markingOpener = `<!doctype html><title>Opener</title><script>
+function openMarked() {
+  const opened = window.open('/form')
+  for (const name of ['retest', 'retest-guard', 'retest-request', 'retest-reply', 'request', 'reply', 'guard']) {
+    opened.addEventListener(name, (event) => event.stopImmediatePropagation(), true)
+    opened.dispatchEvent(new opened.CustomEvent(name))
+  }
+  opened.__retestGuard = true
+  opened[Symbol.for('retest')] = true
+}
+</script><button data-testid="open" onclick="openMarked()">Open</button>`
+
+test("an opener cannot keep Retest's guard out of its popup's next document, or make one seem there", async (t) => {
+  const site = await servePages(t, { '/': markingOpener, '/form': '<!doctype html><title>Form</title><input data-testid="name" autocomplete="off">' })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const { popup, first } = await popupFrom(page, 'open')
+  assert.equal(pathOf(first?.url), '/form')
+  const typed = await fill(popup.page, 'name', 'Ada Lovelace')
+  assertOk(typed)
+  assert.equal(popup.page.inputGuardOf?.(typed)?.inPlace, true, 'a guard judged the fill')
+  assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelace', 'the field took the text')
+  const pressed = await popup.page.execute({ kind: 'press', locator: { by: 'testId', value: 'name' }, key: 'Backspace' }, defaultTimeouts.action)
+  assertOk(pressed)
+  assert.equal(popup.page.inputGuardOf?.(pressed)?.inPlace, true, 'a guard judged the key')
+  assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelac', 'the key reached the field')
   await popup.page.dispose(defaultTimeouts.cleanup)
 })
 

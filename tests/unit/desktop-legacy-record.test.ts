@@ -10,14 +10,21 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { takeInstallLock } from '../../src/cli/install/lock.ts'
 import { takeDesktopLock } from '../../src/native/desktop-lock.ts'
+import { readMachine } from '../../src/cli/install/process-start.ts'
 import { readProcessTable, systemTools } from '../../src/native/processes.ts'
+import { sweepOwnedFolders } from '../../src/native/temporary-folders.ts'
+import { processRuns } from '../../src/runner/media-leftovers.ts'
 import { readHeldProcess } from '../../src/shared/process-system.ts'
 import { tempProject } from '../support/project.ts'
 import { newRunFolder } from '../support/run-harness.ts'
+import { unixOnly } from '../support/platform-skip.ts'
 import { unpinnedMedia } from '../support/unpinned-host.ts'
 import { fakeMediaStarter, recordProject } from './runner-recording-fakes.ts'
 
 const desktopOnly = { skip: process.platform === 'darwin' ? false : 'the desktop kernel lock requires macOS' }
+// Native apps run on macOS only, so their readers' records exist nowhere else Retest runs.
+const macReaders = { skip: unixOnly('native apps do not run on Windows') }
+
 async function fixture(t: TestContext, gone: boolean): Promise<{ root: string; process: OwnedProcessIdentity }> {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'retest-record-recovery-'))
   const child = process.platform === 'win32' ? spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300_000)'], { stdio: 'ignore' }) : spawn('/bin/sleep', ['300'], { stdio: 'ignore' })
@@ -93,6 +100,66 @@ test('a legacy desktop record keeps a present runner even when its holder is abs
     assert.equal(await readFile(file, 'utf8'), original)
   } finally { if (taken.ok) await taken.lock.release() }
 })
+
+for (const gone of [true, false]) {
+  test(`legacy native folder record whose PID is ${gone ? 'absent is removed' : 'present is retained with its file'}`, macReaders, async t => {
+    const { root, process: identity } = await fixture(t, gone)
+    const folder = join(root, 'retest-executor-legacy')
+    const file = join(folder, 'retest-owner.json')
+    await mkdir(folder)
+    await writeFile(file, JSON.stringify({ pid: identity.pid, startedAt: 'old-zone start' }))
+    const report = await sweepOwnedFolders(systemTools, root)
+    assert.equal(existsSync(folder), !gone)
+    if (gone) assert.deepEqual(report.removed, [folder])
+    else { assert.ok(report.problems.join(' ').includes(file)); assert.match(report.problems.join(' '), /once no runner is running/) }
+  })
+  test(`legacy media owner whose PID is ${gone ? 'absent is gone' : 'present stays unconfirmed'}`, async t => {
+    const { process: identity } = await fixture(t, gone)
+    assert.equal(await processRuns({ pid: identity.pid, startedAt: 'old-zone start' }), gone ? false : undefined)
+  })
+  test(`legacy local install generation whose PID is ${gone ? 'absent is passed over' : 'present is refused by file'}`, async t => {
+    const { root, process: identity } = await fixture(t, gone)
+    const machine = await readMachine({ platform: process.platform })
+    assert.ok(machine.ok)
+    const folder = join(root, 'install.lock')
+    const file = join(folder, '1.json')
+    await mkdir(folder)
+    const original = JSON.stringify({ version: 1, token: 'legacy', machine: machine.machine.id, host: machine.machine.host, pid: identity.pid, start: 123456, since: new Date().toISOString(), command: identity.command })
+    await writeFile(file, original)
+    const taken = await takeInstallLock(folder)
+    try {
+      assert.equal(taken.ok, gone, taken.ok ? '' : taken.message)
+      if (gone) assert.ok(existsSync(join(folder, '2.json')))
+      else { assert.ok(!taken.ok && taken.message.includes(file)); assert.equal(await readFile(file, 'utf8'), original) }
+    } finally { if (taken.ok) await taken.release() }
+  })
+}
+
+for (const reader of ['native', 'media', 'install'] as const) {
+  test(`current ${reader} record with a present PID and mismatched start cannot free anything`, { skip: reader === 'native' ? macReaders.skip : false }, async t => {
+    const { root, process: identity } = await fixture(t, false)
+    if (reader === 'media') {
+      assert.equal(await processRuns({ startTimeVersion: 1, pid: identity.pid, startedAt: 'mismatched start' }), undefined)
+      return
+    }
+    if (reader === 'install') {
+      const machine = await readMachine({ platform: process.platform })
+      assert.ok(machine.ok)
+      const path = join(root, 'install.lock')
+      await mkdir(path)
+      await writeFile(join(path, '1.json'), JSON.stringify({ version: 2, token: 'current', machine: machine.machine.id, host: machine.machine.host, pid: identity.pid, start: { clock: 'utc-seconds', value: 1 }, since: new Date().toISOString(), command: identity.command }))
+      const taken = await takeInstallLock(path)
+      try { assert.equal(taken.ok, false) } finally { if (taken.ok) await taken.release() }
+      assert.ok(!existsSync(join(path, '2.json')))
+      return
+    }
+    const path = join(root, 'retest-executor-current')
+    await mkdir(path)
+    await writeFile(join(path, 'retest-owner.json'), JSON.stringify({ startTimeVersion: 1, pid: identity.pid, startedAt: 'mismatched start' }))
+    assert.deepEqual((await sweepOwnedFolders(systemTools, root)).removed, [])
+    assert.ok(existsSync(path))
+  })
+}
 
 for (const gone of [true, false]) {
   test(`pre-machine-tag local install generation with a string start and ${gone ? 'absent' : 'present'} PID follows the absence rule`, async t => {

@@ -36,6 +36,7 @@ const captureSource = String.raw`function capturePrimordials() {
     charCodeAt: String.prototype.charCodeAt,
     toLowerCase: String.prototype.toLowerCase,
     addEventListener: EventTarget.prototype.addEventListener,
+    removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     preventDefault: Event.prototype.preventDefault,
     stopImmediatePropagation: Event.prototype.stopImmediatePropagation,
@@ -117,7 +118,8 @@ const captureSource = String.raw`function capturePrimordials() {
     window,
     // The window's document as it is now. On Firefox a frame of the page's own origin keeps the window of its first,
     // empty document, and Playwright runs no init script for the document that replaces it, so the guard made for the
-    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5).
+    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5). A
+    // window window.open opened keeps it on WebKit too, where the init script runs again and makes no second guard.
     // The window's document is an own accessor of every window, which no page can redefine.
     windowDocument: getter(window, 'document'),
     document,
@@ -336,7 +338,14 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     options.passive = false
     return options
   }
-  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [] }
+  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [], unloads: 0 }
+  // A close on WebKit asks how many beforeunload events the window has dispatched (page-events-popups.ts). The guard
+  // listens for them only from that first ask, since a beforeunload listener keeps a page out of Firefox's back-forward
+  // cache.
+  let unloadsCounted = false
+  const onBeforeUnload = (event) => {
+    if (event.isTrusted === true) state.unloads += 1
+  }
   // The first event another element took is the one a failure names, except that a press another element took names
   // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
@@ -624,6 +633,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     for (let index = 0; index < listened.length; index += 1) apply(P.addEventListener, P.window, [listened[index], onEvent, listenerOptions()])
     apply(P.addEventListener, P.window, ['submit', onSubmit, listenerOptions()])
     apply(P.addEventListener, P.window, [state.sentinel, onSentinel, listenerOptions()])
+    if (unloadsCounted) apply(P.addEventListener, P.window, ['beforeunload', onBeforeUnload, listenerOptions()])
   }
   const listening = () => {
     state.sentinelHeard = false
@@ -784,6 +794,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       ['documentId', documentId],
       ['keyReached', armed.keyReached],
       ['textReached', armed.textReached],
+      ['inputs', armed.inputs],
       ['pressesReached', armed.pressesReached],
       ['pressesStopped', armed.pressesStopped],
       ['moveReached', armed.moveReached],
@@ -845,6 +856,13 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'unloads') {
+      if (!unloadsCounted) {
+        unloadsCounted = true
+        apply(P.addEventListener, P.window, ['beforeunload', onBeforeUnload, listenerOptions()])
+      }
+      result = make([['status', 'unloads'], ['count', state.unloads]])
+    }
     else if (op === 'strays-pass' && shareable === true) {
       straysPass = true
       result = make([['status', 'passing']])
@@ -863,7 +881,8 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `shareable`,
+ * request event, which it stops before any other listener can hear it. A document that keeps the window of the empty
+ * document before it keeps that document's guard, and the script makes none. It puts nothing on the window. With `shareable`,
  * the browser may be shared with a raw test (lane D9): the guard then takes one more command, `strays-pass`, after which
  * a key or text that reaches the document with nothing armed goes on, since it is the test's own typing, which Retest
  * never arms. Until that command, and in every other browser, such typing is stopped; armed input is guarded as ever.
@@ -874,9 +893,29 @@ export function guardInitSource(names: BridgeNames, shareable = false): string {
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
+  // One guard to a window. A window keeps the guard of its first, empty document when a document of the same origin
+  // replaces that one, and on WebKit, in a window window.open opened, Playwright runs this script again for the new
+  // document: a second guard there, never armed, would stop as stray the text the first was armed for, after the first
+  // had heard it arrive (lane E). A guard stops every request of the bridge before any later listener hears it, and
+  // answers nothing to one that holds no command, so a request this script's own listener does not hear finds a guard
+  // there, which stays. Only the bridge's own event can tell: its name is made fresh in each process and written
+  // nowhere a page can read, so no page can send it or stop it. Where an event sent to the window reaches no listener
+  // yet, as in a popup's first, empty document on Chromium when this script runs, the request tells nothing, so an
+  // event of a name no listener has is sent first, and the guard is made unless that one is heard and the request not.
+  const heard = (name) => {
+    let reached = false
+    const onHeard = () => {
+      reached = true
+    }
+    P.apply(P.addEventListener, P.window, [name, onHeard, options])
+    P.apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(name)])
+    P.apply(P.removeEventListener, P.window, [name, onHeard, options])
+    return reached
+  }
+  if (heard(${JSON.stringify(`${names.request}-unheard`)}) && !heard(${JSON.stringify(names.request)})) return
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const onRequest = (event) => {
     P.apply(P.stopImmediatePropagation, event, [])
     const command = P.apply(P.customEventDetail, event, [])

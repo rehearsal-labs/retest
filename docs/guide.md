@@ -1272,7 +1272,7 @@ const second = await page.dialog(() => first.accept())
 await second.accept()
 ```
 
-A `beforeunload` dialog comes from `goto`, `reload`, `goBack`, `goForward` and `close()`. Chrome asks it only of a page that has had a click; a page nobody clicked leaves without asking. Accepted, the page leaves. Dismissed, the page stays where it was, and the command fails `not_actionable`: "Retest could not open …: its beforeunload dialog was dismissed, so the page stayed where it was."
+A `beforeunload` dialog comes from `goto`, `reload`, `goBack`, `goForward` and `close()`. Chrome asks it only of a page that has had a click; a page nobody clicked leaves without asking. A handler that keeps the page busy gets no dialog from `close()` on Firefox and WebKit, which close the page themselves, Firefox after about a second and WebKit after about 50 ms; Chrome waits for the handler and asks. Accepted, the page leaves. Dismissed, the page stays where it was, and the command fails `not_actionable`: "Retest could not open …: its beforeunload dialog was dismissed, so the page stayed where it was."
 
 A dialog nothing waited for is answered by Retest at once, so the page stays usable. It is dismissed, and a `beforeunload` dialog is accepted, so the navigation the test asked for happens. The action it opened during fails `not_actionable`, naming the dialog and its text: "The page opened a confirm dialog that says "Delete this task?" while Retest tried to click getByTestId('delete'). Retest dismissed it. To answer it, wrap the action in page.dialog()." An action that failed of its own accord keeps its own failure, and the dialog follows it in a sentence of its own: "… The page also opened an alert dialog that says "Saved", and Retest dismissed it." A dialog that opens while no action runs, as from a timer, fails the test the same way. No dialog is ever answered as a pass. A dialog answered before the test's first command, as an Electron app's alert at start, is written down and fails nothing: no action of the test opened it.
 
@@ -2299,7 +2299,7 @@ Ubuntu 23.10 and later let a program create user namespaces only when an AppArmo
 
 [Chromium documents](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) three ways through:
 
-- An AppArmor profile for the browser's file that lets it create user namespaces, named by the file with every symbolic link resolved. The browser stays unconfined, as it was, and every other program stays restricted. Retest's failure ends with the two commands that write and load one for the program Playwright started, its headless shell for a headless `chromium()`.
+- An AppArmor profile for the browser's file that lets it create user namespaces, named by the file with every symbolic link resolved. The browser stays unconfined, as it was, and every other program stays restricted. Retest's failure ends with the two commands that write and load one for the program Playwright started, its headless shell for a headless `chromium()`. The profile lets whatever file is at that path create user namespaces, and the path is in your own cache folder, so a file you or a program running as you puts there gets the same right.
 - `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, which turns the restriction off for every program until the next boot. Chromium warns that this "disables a useful Ubuntu security feature".
 - Chrome's setuid helper, `chrome_sandbox`, owned by root with mode 4755 and named by `CHROME_DEVEL_SANDBOX`. It runs as root for whoever starts it.
 
