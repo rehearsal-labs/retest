@@ -219,6 +219,8 @@ type Finished = Described & {
   recordings?: RecordingRecord[]
   /** Lane D9: the test's process was given its browser to join through raw access, which its result says. */
   rawAccess?: true
+  /** How many steps went with no guard on input answering, which its result and its `test.finished` say. */
+  unguardedSteps?: number
 } & AttemptRecords
 /** An attempt that ran to its end, or one whose body never started, with why. */
 type Ran =
@@ -1380,7 +1382,7 @@ export class RunSession {
     const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {
       kind: 'finished',
-      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}) },
+      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}), ...(running.unguardedSteps === 0 ? {} : { unguardedSteps: running.unguardedSteps }) },
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
       leftOpen,
@@ -1731,6 +1733,7 @@ export class RunSession {
     const warning = status === 'passed' ? finished.warning : undefined
     // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
+    const unguarded = finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }
     const outcome = {
       ...(problem === undefined ? {} : { failure: problem }),
       ...(warning === undefined ? {} : { warning }),
@@ -1753,12 +1756,12 @@ export class RunSession {
     const { finalBundle } = finished
     const bundle = finalBundle === undefined ? {} : { bundle: finalBundle }
     const evidenceStatus = this.#evidenceOf(attemptId, finished.recordings)
-    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw })
+    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
     const recordings = this.#retain(attemptId, status, finished.recordings)
     const execution = finished.execution === undefined ? undefined : withFinalBundle(finished.execution, finalBundle)
     const records = attemptRecords({ ...finished, ...(execution === undefined ? {} : { execution }) })
     const diagnostics = finished.diagnostics === undefined || finished.diagnostics.length === 0 ? {} : { diagnostics: finished.diagnostics }
-    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, evidence: finished.evidence })
+    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, ...unguarded, evidence: finished.evidence })
   }
 
   // A check the host required of a skipped test is never made, and test code cannot waive it, so it fails the run.

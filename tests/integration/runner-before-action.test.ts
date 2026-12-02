@@ -186,8 +186,9 @@ test('saves the form', async ({ page }) => {
 
 // D28, D46, D127: what the guard on input did for an action reaches the step's record and both reports. A cover that
 // the mouse brings up over the button takes the first presses, which the guard stops before the page hears them and
-// sends again until the click lands; a page that rewrote itself with document.open() has no guard, so a fill there goes
-// unguarded, and a person reading either report sees it.
+// sends again until the click lands. A page that rewrote itself with document.open() erased the guard's listeners; the
+// guard listens again before the fill and judges it, so the fill is not unguarded, and the HTML report says the page
+// had erased the guard.
 const coverPage = `<!doctype html><meta charset="utf-8"><title>Cover</title>
 <button data-testid="save" style="display:block;width:200px;height:60px;margin:40px">Save</button>
 <p data-testid="saved">0</p>
@@ -242,15 +243,16 @@ test(`the guard's facts reach the step and both reports, on ${engine.label}`, as
   const fill = actions.find((event) => event.command === 'fill')
   assert.ok(click !== undefined && fill !== undefined, 'both actions were written')
   assert.ok((click.stoppedEvents ?? 0) >= 1, `the guard stopped what the cover took: ${JSON.stringify(click)}`)
-  assert.equal(click.unguarded, undefined)
-  assert.equal(fill.unguarded, true, 'the fill went where no guard was in place')
+  assert.deepEqual([click.unguarded, click.guardErased], [undefined, undefined])
+  assert.deepEqual([fill.unguarded, fill.guardErased], [undefined, true], 'the guard listened again and judged the fill, and the step says the page had erased it')
+  assert.equal(testNamed(run, 'a fill into a page that rewrote itself').unguardedSteps, undefined, 'no step of the test went unguarded')
 
-  const said = "fill getByTestId('field') went unguarded: Retest's guard on input was not in place in the page"
-  assert.ok(run.stdout.includes(said), `the human report says the fill went unguarded:\n${run.stdout}`)
+  assert.ok(!run.stdout.includes('went unguarded'), `the human report says nothing went unguarded:\n${run.stdout}`)
   const report = await runCli(t, ['report', run.output])
   assert.equal(report.exit.code, 0, report.stderr)
   const html = await readFile(join(run.output, 'report.html'), 'utf8')
-  assert.ok(html.includes('went unguarded: Retest&#39;s guard on input was not in place in the page'), 'the HTML report says the fill went unguarded')
+  assert.ok(html.includes('the page had erased Retest&#39;s guard on input, which listened again before this input'), 'the HTML report says the page had erased the guard')
+  assert.ok(!html.includes('went unguarded'), 'the HTML report says nothing went unguarded')
   assert.match(html, /the guard stopped \d+ input events? the page never heard/, 'the HTML report says what the guard stopped')
 })
 

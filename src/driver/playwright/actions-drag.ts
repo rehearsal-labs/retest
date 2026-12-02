@@ -244,7 +244,8 @@ async function letGo(session: PageSession, through: DragThrough): Promise<boolea
   }
   const releasing = new Call({ timeoutMs: letGoMs })
   const released = await deliver(session, releasing, { recipe: undefined, locator: undefined, action: 'drag', cancelDrop: true }, undefined, () => releasing.within(session.page.mouse.up()))
-  if (released.ok) return released.guard?.inPlace !== false
+  // A release the guard judged after the page had erased it may have reached a listener the page added meanwhile.
+  if (released.ok) return released.guard === undefined || (released.guard.inPlace && released.guard.erased !== true)
   return !('error' in released)
 }
 

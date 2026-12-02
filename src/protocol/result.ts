@@ -108,6 +108,12 @@ export type TestResult = {
    * shared with its process, and in runs recorded before it.
    */
   rawAccess?: RawAccessRecord
+  /**
+   * How many steps of the attempt went with no guard on input answering in a document their input went to, so nothing
+   * judged that input (R7). Each such step's event says `unguarded`. Absent when there were none, and in runs recorded
+   * before it. A strict run does not stop on it.
+   */
+  unguardedSteps?: number
   evidence: Evidence[]
 }
 
@@ -190,6 +196,7 @@ const testResultSchema = s.object({
   recordings: s.optional(s.array(recordingRecordSchema)),
   evidenceStatus: s.optional(evidenceStatusSchema),
   rawAccess: s.optional(rawAccessRecordSchema),
+  unguardedSteps: s.optional(s.number({ integer: true, min: 1 })),
   evidence: s.array(
     s.object({
       kind: s.literal('screenshot'),

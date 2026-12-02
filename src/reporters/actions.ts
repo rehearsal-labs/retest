@@ -80,10 +80,17 @@ export function actionNotes(event: ActionEvent): string[] {
 /** The words for an action that went unguarded, which a report says where a person sees the test. */
 export const unguardedNote = "went unguarded: Retest's guard on input was not in place in the page"
 
+/** The words for an action the guard judged after the page had erased it, which listened again first. */
+export const guardErasedNote = "the page had erased Retest's guard on input, which listened again before this input"
+
 // What the guard on input did for the action (D28, D46): the input it stopped before the page heard it, which was then
-// sent again until it landed, and whether it was in place at all.
-function guardNotes({ stoppedEvents, unguarded }: ActionEvent): string[] {
-  return [...(stoppedEvents === undefined ? [] : [`the guard stopped ${plural(stoppedEvents, 'input event')} the page never heard`]), ...(unguarded === true ? [unguardedNote] : [])]
+// sent again until it landed, whether the page had erased it, and whether it was in place at all.
+function guardNotes({ stoppedEvents, unguarded, guardErased }: ActionEvent): string[] {
+  return [
+    ...(stoppedEvents === undefined ? [] : [`the guard stopped ${plural(stoppedEvents, 'input event')} the page never heard`]),
+    ...(guardErased === true ? [guardErasedNote] : []),
+    ...(unguarded === true ? [unguardedNote] : []),
+  ]
 }
 
 /**

@@ -61,7 +61,7 @@ export type FilledText = {
 export async function untakenText(session: PageSession, call: Call, filled: FilledText): Promise<Failure | undefined> {
   const { guard, fieldInput } = filled
   if (fieldInput === 'changed' || fieldInput === 'unknown') return undefined
-  if (guard?.inPlace === true && fieldInput === undefined) return undefined
+  if (guard?.inPlace === true && guard.erased !== true && fieldInput === undefined) return undefined
   const read = await readField(session, call, filled)
   if (read.kind === 'held' && holds(read.held, filled.value)) return undefined
   return untaken(filled, read, fieldInput !== undefined)

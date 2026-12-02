@@ -340,6 +340,8 @@ export class RunningTest {
   /** Settles once the process says back that it heard the body's end; everything it sent before is in by then. */
   #endHeard: PromiseWithResolvers<void> | undefined
   #assertionsSeen = 0
+  // The steps whose input no guard on input judged, as their events say `unguarded`.
+  #unguardedSteps = 0
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
   #graceExpired = false
@@ -857,6 +859,7 @@ export class RunningTest {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
     const { guard } = asked
+    if (guard !== undefined && !guard.inPlace) this.#unguardedSteps += 1
     const touch = asked.touch === true || this.#options.touch?.has(app) === true
     const fields = {
       testId: this.#options.testId,
@@ -1479,6 +1482,11 @@ export class RunningTest {
     return this.#sentLate
   }
 
+  /** How many steps of the attempt went with no guard on input answering, which its result then says. */
+  get unguardedSteps(): number {
+    return this.#unguardedSteps
+  }
+
   /** Lane D9: whether the test's process was given its browser to join through raw access, which its result then says. */
   get rawUsed(): boolean {
     return this.#options.raw?.used === true
@@ -1891,11 +1899,16 @@ function scriptedOutsideException(command: PageCommand, result: CommandResult): 
 
 /**
  * What the guard on input did, as the step's record says it (D127): the input events it stopped, when it stopped any,
- * and `unguarded` when a document the input went to had no guard in place.
+ * `guardErased` when the page had erased the guard, which listened again before it judged, and `unguarded` when no
+ * guard answered in a document the input went to.
  */
-function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; unguarded?: true } {
+function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; guardErased?: true; unguarded?: true } {
   if (guard === undefined) return {}
-  return { ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}), ...(guard.inPlace ? {} : { unguarded: true as const }) }
+  return {
+    ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}),
+    ...(guard.erased === true ? { guardErased: true as const } : {}),
+    ...(guard.inPlace ? {} : { unguarded: true as const }),
+  }
 }
 
 // Lane D3: the pointer options an action went with, and a double click, as the step's record says them (D127).

@@ -496,8 +496,11 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
  */
 export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' }>
 
-/** What a guard on input did for one command: the input events it stopped, and whether it was in place throughout. */
-export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean }
+/**
+ * What a guard on input did for one command: the input events it stopped, whether a guard answered and judged every
+ * input of it (`inPlace`), and whether the page had erased the guard, which listened again before it judged (`erased`).
+ */
+export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean; readonly erased?: true }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */
 export type CaughtChooser = { readonly id: string; readonly multiple: boolean }

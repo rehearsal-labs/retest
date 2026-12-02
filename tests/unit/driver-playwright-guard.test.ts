@@ -256,6 +256,16 @@ describe("what the guard did for a command (review of phase B, finding 3)", () =
     assert.deepEqual(call.guard, { stoppedEvents: 3, landedOn: '<div id="cover">', inPlace: false })
   })
 
+  test('says the page erased the guard once any input was judged after the page erased it, and stays in place', () => {
+    const call = new Call({ timeoutMs: 1000 })
+    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true })
+    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true })
+    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true })
+    assert.deepEqual(call.guard, { stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true })
+    const result = keepGuardRecord({ ok: true, kind: 'fill' }, call.guard)
+    assert.deepEqual(inputGuardFactsOf(result), { stoppedEvents: 0, inPlace: true, erased: true })
+  })
+
   test("goes out with the command's result, and a result with no guarded input has none", () => {
     const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, landedOn: undefined, inPlace: false })
     assert.deepEqual(guardRecordOf(result), { stoppedEvents: 0, landedOn: undefined, inPlace: false })

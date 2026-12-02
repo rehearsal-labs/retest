@@ -195,6 +195,7 @@ function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string
       ...recordings,
       ...(finished.evidenceStatus === undefined ? {} : { evidenceStatus: finished.evidenceStatus }),
       ...(finished.rawAccess === undefined ? {} : { rawAccess: finished.rawAccess }),
+      ...(finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }),
       evidence,
     }
   }
