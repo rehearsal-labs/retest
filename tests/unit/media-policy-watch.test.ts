@@ -1,5 +1,5 @@
 import type { CaptureStats, CapturedFrame, FrameSource, StartCapture } from '../../src/media/capture.ts'
-import type { FieldFact, FieldRead, PixelPolicyRecord, PixelRequest } from '../../src/media/policy.ts'
+import type { FieldFact, FieldRead, PageLook, PixelPolicyRecord, PixelRequest } from '../../src/media/policy.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -30,6 +30,15 @@ function frame(fromUs: number, toUs: number, identity = web): PixelRequest {
 
 function read(state: FieldRead['state'], sentUs: number, answeredUs: number, changed = false): FieldRead {
   return { state, changed, sentUs, answeredUs }
+}
+
+// A look at the page that finds no field holding a secret, one that finds `secret`, or one that did not answer.
+function look(state: 'clear' | 'unread', sentUs: number, answeredUs: number): PageLook {
+  return { state, sentUs, answeredUs }
+}
+
+function holds(secret: string, sentUs: number, answeredUs: number): PageLook {
+  return { state: 'holds', secret, sentUs, answeredUs }
 }
 
 const kept = (made: PixelCapturePolicy, request: PixelRequest): boolean => made.decide(request).capture
@@ -136,14 +145,18 @@ describe('a secret typed into a field that shows its text', () => {
     assert.deepEqual(ends, [[800, 5020, 'field_gone'], [5200, undefined, undefined]])
   })
 
-  test('a field read empty ends the watch, and nothing of the session waits after it', () => {
+  test('a field read empty ends its watch, and from then on a capture waits for a look at the page after it', () => {
     const { policy: made } = policy()
     const entry = made.watchSecretEntry({ identity: web, secret: 'password', field: 'fill-1' })
     made.fieldFound(entry, text, 0)
+    made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
     assert.equal(made.fieldRead(entry, read('empty', 300, 320)), 'done')
+    assert.equal(pending(made, frame(400, 99_000)), true, 'the field could take the secret back, as an undo does')
+    made.pageLooked(web, look('clear', 99_100, 99_110))
     assert.equal(kept(made, frame(400, 99_000)), true)
     assert.equal(made.fieldRead(entry, read('shows', 400, 410)), 'done', 'a watch that ended stays ended')
   })
+
 
   test('a field whose document is gone ends the watch', () => {
     const { policy: made } = policy()
@@ -164,16 +177,22 @@ describe('a watched fill the driver could not finish reading', () => {
     assert.equal(kept(made, frame(50, 60)), true)
   })
 
-  test('keys that went with no field read are withheld from the watch until the page leaves', () => {
+  test('keys that went with no field read are withheld from the watch until a look at the page after another document finds no field holding a secret', () => {
     const { policy: made, at } = policy()
     at(100)
     const entry = made.watchSecretEntry({ identity: web, secret: 'password', field: 'fill-1' })
     at(400)
     made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'unknown' })
     assert.equal(kept(made, frame(150, 300)), false)
-    assert.equal(kept(made, frame(9000, 9100)), false)
-    made.pageLeft(web, 'new_document')
-    at(9500)
+    assert.equal(made.pageLooked(web, look('clear', 500, 510)), 'watch')
+    assert.equal(kept(made, frame(9000, 9100)), false, 'a look at the same document ends nothing: the field may be out of its reach')
+    at(9200)
+    made.newDocument(web)
+    assert.equal(kept(made, frame(9300, 9400)), false, 'another document alone ends nothing')
+    made.pageLooked(web, look('clear', 9500, 9510))
+    assert.deepEqual(made.stretches().map((stretch) => [stretch.untilUs, stretch.endedBy]), [[9510, 'field_gone']])
+    assert.equal(pending(made, frame(9600, 9700)), true, 'from then on a capture waits for the next look')
+    made.pageLooked(web, look('clear', 9800, 9810))
     assert.equal(kept(made, frame(9600, 9700)), true)
   })
 
@@ -185,16 +204,17 @@ describe('a watched fill the driver could not finish reading', () => {
     assert.deepEqual(made.stretches().map((stretch) => stretch.cause), ['unknown'])
   })
 
-  test('the page leaving ends every watch of its session and none of another', () => {
+  test('the session ending ends every watch of its session, its page included, and none of another', () => {
     const { policy: made } = policy()
     const entry = made.watchSecretEntry({ identity: web, secret: 'password', field: 'fill-1' })
     made.fieldFound(entry, password, 10)
     const elsewhere = made.watchSecretEntry({ identity: other, secret: 'password', field: 'fill-2' })
     made.fieldFound(elsewhere, password, 10)
-    made.pageLeft(web, 'new_document')
+    made.pageLeft(web, 'session_ended')
     assert.equal(kept(made, frame(20, 30)), true)
     assert.equal(pending(made, frame(20, 30, other)), true)
     assert.equal(made.fieldRead(entry, read('masks', 40, 50)), 'done')
+    assert.equal(made.pageLooked(web, look('clear', 40, 50)), 'done')
   })
 })
 
@@ -257,4 +277,69 @@ test("a password field in a browser whose own button shows its text, as Edge's, 
   const masking = fieldMasking({ kind: 'web', engine: 'chromium', element: 'input', inputType: 'password', reveals: true })
   assert.deepEqual([masking.masks, masking.masks ? undefined : masking.shows], [false, 'text'])
   assert.equal(fieldMasking({ kind: 'web', engine: 'chromium', element: 'input', inputType: 'password' }).masks, true)
+})
+
+describe('a page a secret was typed in, looked at after its field', () => {
+  // A text field took the secret at 1100 and showed it; the page then opened another document, which took the field.
+  function typedThenLeft(): ReturnType<typeof policy> & { entry: ReturnType<PixelCapturePolicy['watchSecretEntry']> } {
+    const made = policy()
+    made.at(1000)
+    const entry = made.policy.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+    made.policy.pageLooked(web, look('clear', 1050, 1060))
+    made.policy.fieldFound(entry, text, 1100)
+    made.policy.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+    made.policy.fieldRead(entry, read('shows', 1200, 1210))
+    assert.equal(made.policy.pageLooked(web, look('clear', 1220, 1230)), 'watch', "the typed field is its own reads' to decide")
+    made.at(2000)
+    made.policy.newDocument(web)
+    assert.equal(made.policy.fieldRead(entry, read('ended', 2050, 2060)), 'done')
+    return { ...made, entry }
+  }
+
+  test('a field the browser puts back with the secret is withheld from the look before, without a new fill, until a look finds none', () => {
+    const { policy: made, records, at } = typedThenLeft()
+    assert.equal(pending(made, frame(2070, 2080)), true, 'after the field went, a capture waits for a look at the next document')
+    made.pageLooked(web, look('clear', 2100, 2110))
+    assert.equal(kept(made, frame(2065, 2095)), true, 'the look before the browser put the field back confirms what came before it')
+    assert.equal(made.pageLooked(web, holds('apiKey', 2150, 2160)), 'watch')
+    assert.equal(kept(made, frame(2090, 2120)), false, 'withheld from the look before the one that found it')
+    at(2200)
+    const decision
+ = made.decide({ identity: web, use: 'failure', source: 'chromium' })
+    assert.equal(decision.capture ? '' : decision.message, 'Retest withheld this capture of web by policy: a field of the page that shows its text holds the secret "apiKey", as when the browser puts back what a field held, and no look had seen it gone.')
+    made.pageLooked(web, look('clear', 2300, 2310))
+    assert.equal(kept(made, frame(2200, 2305)), false, 'a field may have shown it until the look that found none answered')
+    assert.equal(pending(made, frame(2320, 2330)), true)
+    made.pageLooked(web, look('clear', 2400, 2410))
+    assert.equal(kept(made, frame(2320, 2330)), true)
+    const stretches = made.stretches().map((stretch) => [stretch.secret, stretch.fromUs, stretch.untilUs, stretch.endedBy, stretch.cause])
+    assert.deepEqual(stretches, [['apiKey', 1100, 2060, 'field_gone', 'text'], ['apiKey', 2100, 2310, 'field_gone', 'text']])
+    assert.deepEqual(records.map((record) => record.type), ['capture.withheld', 'capture.resumed', 'capture.withheld', 'capture.resumed'])
+  })
+
+  test('a look that did not answer confirms nothing', () => {
+    const { policy: made } = typedThenLeft()
+    assert.equal(made.pageLooked(web, look('unread', 2100, 3100)), 'watch')
+    assert.equal(pending(made, frame(2070, 2080)), true)
+  })
+
+  test('a fill whose keys never went ends the page watch it began, and one after keys went keeps it', () => {
+    const { policy: made, at } = policy()
+    at(10)
+    const refused = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+    made.endSecretEntry(refused, { fact: { kind: 'unread', reason: 'none' }, input: 'not_sent' })
+    assert.equal(kept(made, frame(20, 30)), true)
+    assert.equal(made.pageLooked(web, look('clear', 40, 50)), 'done', 'nothing was typed, so nothing is looked for')
+    const typed = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-2' })
+    made.fieldFound(typed, text, 60)
+    made.endSecretEntry(typed, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+    const again = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-3' })
+    made.endSecretEntry(again, { fact: { kind: 'unread', reason: 'none' }, input: 'not_sent' })
+    assert.equal(made.pageLooked(web, look('clear', 70, 80)), 'watch', 'a secret went in before, so the page is still looked at')
+  })
+
+  test('a page of another session waits for nothing of this one', () => {
+    const { policy: made } = typedThenLeft()
+    assert.equal(kept(made, frame(2070, 2080, other)), true)
+  })
 })

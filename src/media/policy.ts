@@ -13,10 +13,11 @@ export type PixelPermission = 'allowed' | 'never'
 
 /**
  * What the config allows for one app. `screenshots` covers every single capture: the screenshot taken when a test
- * fails, the screenshots an AI check sends its judge, and an agent session's frames. `recordings` covers frames: saved
- * video and live frames. Both are allowed unless the config says `never`; allowing recordings does not turn recording
- * on, which a run does only when asked.
+ * fails, the screenshots an AI check sends its judge, and a screenshot comparison's pictures. `recordings` covers frames:
+ * saved video and live frames. Both are allowed unless the config says `never`; allowing recordings does not turn
+ * recording on, which a run does only when asked. An agent session, whose host reads no config, has the default rules.
  */
+
 export type AppPixelRules = { readonly screenshots: PixelPermission; readonly recordings: PixelPermission }
 
 /** The rules of an app the config says nothing about. */
@@ -90,7 +91,7 @@ export function fieldMasking(fact: FieldFact): FieldMasking {
     return { masks: false, shows: 'typed_characters', reason: 'The field is an iOS secure text field, which can show the character just typed, as the keyboard shows the key pressed.' }
   }
   if (fact.element !== 'input') return { masks: false, shows: 'text', reason: `The field is ${fact.element === 'editable' ? 'an editable element' : `a ${fact.element}`}, which shows its text.` }
-  // Review finding 10: Edge draws its own button in a password field that shows what was typed, its type unchanged.
+  // Edge draws its own button in a password field that shows what was typed, its type unchanged.
   if (fact.inputType.toLowerCase() === 'password' && fact.reveals === true) return { masks: false, shows: 'text', reason: 'The field is a password input in a browser whose own button shows its text, as Edge does.' }
   if (fact.inputType.toLowerCase() === 'password') return { masks: true, reason: `The field is a password input, which ${engineName(fact.engine)} draws as dots.` }
   return { masks: false, shows: 'text', reason: `The field is an input of type ${JSON.stringify(fact.inputType)}, which shows its text.` }
@@ -137,9 +138,11 @@ export type PixelRequest = { readonly identity: RecordIdentity; readonly use: Pi
 
 /**
  * How a withheld stretch ended. `nothing_typed`: the fill sent no key. `field_gone`: the field left the page or the
- * screen, or stopped being shown. `field_empty`: the field read back empty. `field_masked`: the field reads back masked.
- * Native secure entry keeps pixels under the driver's owned-tree type and masked read-back rule; other native fields
- * resume only on guarded clearance. `new_document`: the page opened another document. `session_ended`: the page closed or the app ended.
+ * screen, or stopped being shown, or a look at the page found no field that holds a secret typed there. `field_empty`:
+ * the field read back empty. `field_masked`: the field reads back masked. Native secure entry keeps pixels under the
+ * driver's owned-tree type and masked read-back rule; other native fields resume only on guarded clearance.
+ * `new_document`: the page opened another document, in a record of a Retest that ended a stretch there.
+ * `session_ended`: the page closed or the app ended.
  */
 export type StretchEnd = 'nothing_typed' | 'field_gone' | 'field_empty' | 'field_masked' | 'new_document' | 'session_ended'
 
@@ -210,7 +213,8 @@ export type SecretEntry = { readonly id: number; readonly masked: boolean; reado
 /**
  * What the driver read of the field a secret went into, after the last key and on each later read (C-063, C-064). The
  * field `masks` what it holds, `shows` it, holds nothing (`empty`), is out of its document but may come back (`gone`), or
- * its document is gone (`ended`), so nothing of it can be shown again; `unread` is a read that did not answer.
+ * its document is gone (`ended`), so this element can show nothing again; `unread` is a read that did not answer. A
+ * field the browser puts back into another document is for the page's looks to find (`PageLook`).
  * `changed` is true when, since the read before, the field's `type` was set or the field was put back into its
  * document, which a read cannot see after the fact. `sentUs` is when the read was sent and `answeredUs` when its answer
  * came, on the run's clock: what the read saw holds from `sentUs` back to the read before, and the field may have
@@ -227,6 +231,17 @@ export type FieldRead = {
 export type FieldWatchAnswer = 'watch' | 'done'
 
 /**
+ * A look at the documents of a page a secret was typed in, for a field that shows its text and holds a secret typed
+ * there: a field `holds` the secret named, none does (`clear`), or the look did not answer (`unread`). A browser puts a
+ * text field's value back after a reload or a move through history, so another document can hold what was typed into
+ * this one. `sentUs` and `answeredUs` are as a field read's: what the look found held from `sentUs` back to the look
+ * before, and a field may have shown what it held until `answeredUs`.
+ */
+export type PageLook =
+  | { readonly state: 'clear' | 'unread'; readonly sentUs: number; readonly answeredUs: number }
+  | { readonly state: 'holds'; readonly secret: string; readonly sentUs: number; readonly answeredUs: number }
+
+/**
  * The driver's side of a watched fill (C-063, C-064): the run's clock, the field as read just before the first key,
  * and each read after the last. `found` must be called before any key goes, and `read` again and again while it
  * answers `watch`. The policy decides on every capture of the session from these reads alone.
@@ -238,6 +253,8 @@ export type SecretFieldWatch = {
   found(fact: FieldFact, readUs: number): void
   /** A read of the field after the last key, or a later one. */
   read(read: FieldRead): FieldWatchAnswer
+  /** A look at the page, from just before the fill until the session ends, again and again while it answers `watch`. */
+  look(look: PageLook): FieldWatchAnswer
 }
 
 type Stretch = {
@@ -249,6 +266,9 @@ type Stretch = {
   readonly exposedFromUs?: number
   untilUs?: number
   endedBy?: StretchEnd
+  // Set once the page opened another document, for a stretch whose field no read follows: the first look at the page
+  // sent after it that finds no field holding a secret ends the stretch.
+  lookEndsAfterUs?: number
   readonly withheld: { screenshots: number; frames: number }
 }
 
@@ -266,6 +286,25 @@ type Watch = {
   ended: boolean
 }
 
+// The watch over a whole page a secret was typed in, from the first watched fill until the session ends. Once `armed`,
+// captures of the session taken after `confirmedUs` wait for the next look at the page, unless `stretch` withholds them.
+// It is armed when the first fill's own watch of its field ends: until then that watch decides every capture, and the
+// page's looks, which leave that field to it, still move `confirmedUs` on and open a stretch for any other field. `typed`
+// stays false until a fill's keys went, or may have: a watch no key went under ends with its fill. `secret` names the
+// latest secret typed, for a capture's message.
+type PageWatch = {
+  readonly scope: Scope
+  secret: string
+  confirmedUs: number
+  stretch?: Stretch | undefined
+  armed: boolean
+  typed: boolean
+  ended: boolean
+}
+
+// The field a page's own stretch names: no one element, but any field of the page that holds a secret typed there.
+const pageField = 'page'
+
 /** How long, in milliseconds, `settle` waits at most for the next read of a field when no shorter time is given. */
 export const settleWaitMs = 2000
 
@@ -275,10 +314,12 @@ export const settleWaitMs = 2000
  * and when a page leaves.
  *
  * While a secret is typed into a field that shows its text, every capture of that session is withheld, from just
- * before the first key until the field is seen to stop showing it, or the page opens another document, or the session
- * ends. A capture is withheld when the time it could have been taken overlaps that stretch, so a frame that was taken
- * before the field stopped showing the secret and arrives after is withheld too. A field that masks every character
- * stays captured. A Mac app's window capture (`window-crop`) is withheld while any session of the run is withheld, a
+ * before the first key until the field is seen to stop showing it, or the session ends. A capture is withheld when the
+ * time it could have been taken overlaps that stretch, so a frame that was taken before the field stopped showing the
+ * secret and arrives after is withheld too. A field that masks every character stays captured. Once a watched fill's
+ * own reads of its field have ended, every capture of the session also waits for a look at the page taken after it, and
+ * is kept only when that look found no field showing a secret typed there: a browser puts a text field's value back
+ * after a reload or a move through history, so another document is no proof that the secret left the screen. A Mac app's window capture (`window-crop`) is withheld while any session of the run is withheld, a
  * rule kept from when that capture was cut from the Mac's shared display.
  */
 export class PixelCapturePolicy {
@@ -286,6 +327,7 @@ export class PixelCapturePolicy {
   readonly #stretches: Stretch[] = []
   readonly #entries = new Map<number, Entry>()
   readonly #watches = new Map<number, Watch>()
+  readonly #pages = new Map<string, PageWatch>()
   readonly #waiting = new Set<() => void>()
   #nextEntry = 1
 
@@ -364,7 +406,11 @@ export class PixelCapturePolicy {
   watchSecretEntry(start: { readonly identity: RecordIdentity; readonly secret: string; readonly field: string }): SecretEntry {
     const scope = scopeOf(start.identity)
     const id = this.#nextEntry++
-    this.#watches.set(id, { scope, secret: start.secret, field: start.field, confirmedUs: this.#options.clock(), ended: false })
+    const nowUs = this.#options.clock()
+    this.#watches.set(id, { scope, secret: start.secret, field: start.field, confirmedUs: nowUs, ended: false })
+    const page = this.#pages.get(scope.sessionId)
+    if (page === undefined) this.#pages.set(scope.sessionId, { scope, secret: start.secret, confirmedUs: nowUs, armed: false, typed: false, ended: false })
+    else page.secret = start.secret
     return Object.freeze({ id, masked: false, masking: fieldMasking({ kind: 'unread', reason: 'the driver has not read the field yet' }) })
   }
 
@@ -403,6 +449,7 @@ export class PixelCapturePolicy {
     } else watch.confirmedUs = Math.max(watch.confirmedUs, read.sentUs)
     if (read.state === 'empty' || read.state === 'ended') {
       watch.ended = true
+      this.#arm(watch.scope)
       return this.#woken('done')
     }
     return this.#woken('watch')
@@ -458,8 +505,61 @@ export class PixelCapturePolicy {
     for (const stretch of this.#stretches) if (stretch.untilUs === undefined && stretch.scope.sessionId === sessionId && stretch.field === field) this.#close(stretch, endedBy)
   }
 
-  /** Call when the page opens another document, or the session ends. Ends every stretch and every watch of the session. */
-  pageLeft(identity: RecordIdentity, cause: 'new_document' | 'session_ended'): void {
+  /**
+   * Call with each look at the page of a watched fill, from just before its first key until the session ends. Answers
+   * `done` once the session's page watch has ended, `watch` while it lasts. A look that finds a field holding a secret
+   * withholds from the look before until a look finds none; a look that finds none, sent after the page opened another
+   * document, also ends each stretch whose field no read follows.
+   */
+  pageLooked(identity: RecordIdentity, look: PageLook): FieldWatchAnswer {
+    const scope = scopeOf(identity)
+    const page = this.#pages.get(scope.sessionId)
+    if (page === undefined || page.ended) return 'done'
+    if (look.state === 'unread') return 'watch'
+    if (look.state === 'holds') {
+      page.stretch ??= this.#open({ scope: page.scope, secret: look.secret, field: pageField, cause: 'text', fromUs: page.confirmedUs })
+      return this.#woken('watch')
+    }
+    if (page.stretch !== undefined) {
+      // A field may have shown the secret until the look's answer came.
+      this.#close(page.stretch, 'field_gone', look.answeredUs)
+      page.stretch = undefined
+      page.confirmedUs = Math.max(page.confirmedUs, look.answeredUs)
+    } else page.confirmedUs = Math.max(page.confirmedUs, look.sentUs)
+    for (const stretch of this.#stretches) {
+      if (stretch.untilUs !== undefined || stretch.scope.sessionId !== scope.sessionId || stretch.lookEndsAfterUs === undefined || look.sentUs < stretch.lookEndsAfterUs) continue
+      this.#close(stretch, 'field_gone', look.answeredUs)
+      for (const watch of this.#watches.values()) {
+        if (watch.stretch !== stretch) continue
+        watch.stretch = undefined
+        watch.ended = true
+      }
+      page.armed = true
+    }
+    return this.#woken('watch')
+  }
+
+  /**
+   * Call when the page opens another document. Ends nothing by itself: a field that showed a secret has its own reads,
+   * which see its document gone, and the browser may put what it held back into the new one, which the page's looks
+   * find. A stretch whose field no read follows ends at the first look at the page sent after this that finds no field
+   * holding a secret; on a page no look follows, it lasts until the session ends.
+   */
+  newDocument(identity: RecordIdentity): void {
+    const { sessionId } = scopeOf(identity)
+    const nowUs = this.#options.clock()
+    const read = new Set<Stretch>()
+    for (const watch of this.#watches.values()) {
+      if (!watch.ended && watch.stretch !== undefined && watch.found !== undefined && watch.found.kind !== 'unread') read.add(watch.stretch)
+    }
+    for (const stretch of this.#stretches) {
+      if (stretch.untilUs !== undefined || stretch.scope.sessionId !== sessionId || read.has(stretch) || stretch.field === pageField) continue
+      stretch.lookEndsAfterUs ??= nowUs
+    }
+  }
+
+  /** Call when the session ends: its page closed, or its app ended. Ends every stretch and every watch of the session. */
+  pageLeft(identity: RecordIdentity, cause: 'session_ended'): void {
     const { sessionId } = scopeOf(identity)
     for (const stretch of this.#stretches) if (stretch.untilUs === undefined && stretch.scope.sessionId === sessionId) this.#close(stretch, cause)
     for (const watch of this.#watches.values()) {
@@ -467,30 +567,51 @@ export class PixelCapturePolicy {
       watch.ended = true
       watch.stretch = undefined
     }
-    this.#wake()
-  }
-
-  // A watched fill whose keys never went ends its watch, and its stretch with `nothing_typed`. One whose keys went, or
-  // may have, while the driver never said which field took them, is withheld from the watch's start until the page
-  // leaves, as a fill the driver cannot read the field of is.
-  #endWatched(watch: Watch, end: SecretEntryEnd): void {
-    if (watch.ended) return
-    if (end.input === 'not_sent') {
-      if (watch.stretch !== undefined) this.#close(watch.stretch, 'nothing_typed')
-      watch.stretch = undefined
-      watch.ended = true
-    } else if (watch.found === undefined && watch.stretch === undefined) {
-      this.#open({ scope: watch.scope, secret: watch.secret, field: watch.field, cause: 'unknown', fromUs: watch.confirmedUs })
-      watch.ended = true
+    const page = this.#pages.get(sessionId)
+    if (page !== undefined) {
+      page.ended = true
+      page.stretch = undefined
     }
     this.#wake()
   }
 
-  // The watch of the session, or of any session for a Mac window capture, that has not read its field since `arrivedUs`
-  // and has no stretch of its own that already decides, or undefined.
-  #unconfirmed(scope: Scope, shared: boolean, arrivedUs: number): Watch | undefined {
-    for (const watch of this.#watches.values()) {
-      if (watch.ended || watch.stretch !== undefined) continue
+  // A watched fill whose keys never went ends its watch, and its stretch with `nothing_typed`; the page's watch ends with
+  // it when no key went under it before. One whose keys went, or may have, while the driver never said which field took
+  // them, is withheld from the watch's start until a look at the page after another document finds no field holding a
+  // secret, as a fill the driver cannot read the field of is.
+  #endWatched(watch: Watch, end: SecretEntryEnd): void {
+    if (watch.ended) return
+    const page = this.#pages.get(watch.scope.sessionId)
+    if (end.input === 'not_sent') {
+      if (watch.stretch !== undefined) this.#close(watch.stretch, 'nothing_typed')
+      watch.stretch = undefined
+      watch.ended = true
+      if (page !== undefined && !page.typed && !page.ended) this.#pages.delete(watch.scope.sessionId)
+      else this.#arm(watch.scope)
+    } else {
+      if (page !== undefined) page.typed = true
+      if (watch.found === undefined && watch.stretch === undefined) {
+        this.#open({ scope: watch.scope, secret: watch.secret, field: watch.field, cause: 'unknown', fromUs: watch.confirmedUs })
+        watch.ended = true
+        this.#arm(watch.scope)
+      }
+    }
+    this.#wake()
+  }
+
+  // A fill's own watch of its field ended: from now on the page's looks decide every capture of the session too.
+  #arm(scope: Scope): void {
+    const page = this.#pages.get(scope.sessionId)
+    if (page !== undefined) page.armed = true
+  }
+
+  // What has not looked at the session, or at any session for a Mac window capture, since `arrivedUs` and has no stretch
+  // of its own that already decides: a fill's watch that has not read its field, or a page's watch that has not looked
+  // at the page. Undefined when there is none.
+  #unconfirmed(scope: Scope, shared: boolean, arrivedUs: number): Watch | PageWatch | undefined {
+    for (const watch of [...this.#watches.values(), ...this.#pages.values()]) {
+      if (watch.ended || watch.stretch !== undefined || ('armed' in watch && !watch.armed)) continue
+
       if (!shared && watch.scope.sessionId !== scope.sessionId) continue
       if (watch.confirmedUs < arrivedUs) return watch
     }
@@ -545,12 +666,14 @@ function withheldMessage(stretch: Stretch, scope: Scope): string {
   if (stretch.scope.sessionId !== scope.sessionId) {
     return `Retest withheld this capture of ${scope.session} by policy: the secret ${secret} was on screen in ${stretch.scope.sessionId}, and a Mac window capture waits while any session of the run has a secret on screen.`
   }
+  if (stretch.field === pageField) return `Retest withheld this capture of ${scope.session} by policy: a field of the page that shows its text holds the secret ${secret}, as when the browser puts back what a field held, and no look had seen it gone.`
   const why = stretch.cause === 'unmasked_while_typed' ? 'a field that stopped masking it' : stretch.cause === 'typed_characters' ? 'a field that can show the characters typed' : stretch.cause === 'unknown' ? 'a field Retest could not read' : 'a field that shows its text'
   return `Retest withheld this capture of ${scope.session} by policy: the secret ${secret} was typed into ${why}, and the field had not been seen to stop showing it.`
 }
 
-function pendingMessage(watch: Watch, scope: Scope): string {
+function pendingMessage(watch: Watch | PageWatch, scope: Scope): string {
   const where = watch.scope.sessionId === scope.sessionId ? '' : ` in ${watch.scope.sessionId}`
+  if (!('field' in watch)) return `Retest withheld this capture of ${scope.session} by policy: the secret ${JSON.stringify(watch.secret)} was typed into the page${where}, and Retest had not looked at the page again since the capture was taken.`
   return `Retest withheld this capture of ${scope.session} by policy: the secret ${JSON.stringify(watch.secret)} is in a field${where} that Retest had not read again since the capture was taken.`
 }
 

@@ -1,6 +1,7 @@
 import type { NewPageOptions, SessionIdentity } from '../../src/driver/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { FrameOutcome } from '../../src/media/client.ts'
+import type { SecretFieldWatch } from '../../src/media/policy.ts'
 import type { CaptureGap, Ended, EncoderProbe, FrameHeader, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, StartRecording, Started } from '../../src/media/protocol.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
@@ -16,10 +17,11 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mediaTarget } from '../../src/cli/install/media-pins.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
+import { declareDriver } from '../../src/driver/capabilities.ts'
 import { RunSession } from '../../src/runner/run-session.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { RunStore } from '../../src/store/run-store.ts'
-import { FakeBrowser, FakePage } from '../support/fake-browser.ts'
+import { FakeBrowser, fakeBrowserCapabilities, FakePage } from '../support/fake-browser.ts'
 import { newRunFolder, quickTimeouts, readEvents, readResult } from '../support/run-harness.ts'
 
 /** A frame as the stand-in media process received it. */
@@ -237,7 +239,12 @@ export class FakeFrameSource implements FrameSource {
   }
 }
 
-/** A fake page that also offers a frame source, as a Chromium page does, and keeps every source it handed out. */
+/**
+ * A fake page that also offers a frame source, as a Chromium page does, and keeps every source it handed out. On a
+ * browser that declares `secretFieldMask` (`readingFields`), it reads a secret fill's field as the Playwright driver
+ * does: a text field that shows what was typed until the page opens another document, and looks at the page that find
+ * no field holding it.
+ */
 export class FramedPage extends FakePage {
   readonly sources: FakeFrameSource[] = []
   named: SessionIdentity | undefined
@@ -251,7 +258,27 @@ export class FramedPage extends FakePage {
     this.sources.push(source)
     return source
   }
+
+  watchSecretFill(watch: SecretFieldWatch): void {
+    watch.found({ kind: 'web', engine: 'chromium', element: 'input', inputType: 'text' }, watch.clock())
+    let left = false
+    let fieldDone = false
+    const stop = this.onNavigation((navigation) => {
+      if (navigation.document === 'new') left = true
+    })
+    const timer = setInterval(() => {
+      const sentUs = watch.clock()
+      if (!fieldDone) fieldDone = watch.read({ state: left ? 'ended' : 'shows', changed: false, sentUs, answeredUs: watch.clock() }) === 'done'
+      if (fieldDone) stop()
+      if (watch.look({ state: 'clear', sentUs, answeredUs: watch.clock() }) === 'done' && fieldDone) clearInterval(timer)
+    }, 20)
+    timer.unref()
+  }
 }
+
+/** What a fake browser declares when its pages read a secret fill's field, as the Playwright driver's do. */
+export const readingFields: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'secretFieldMask']) }
+
 
 /** A fake browser whose pages offer frames. */
 export class FramedBrowser extends FakeBrowser {

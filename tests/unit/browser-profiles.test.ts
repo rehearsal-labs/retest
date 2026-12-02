@@ -2,11 +2,12 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { createTemporaryProfile, profilePrefix, removeStaleProfiles } from '../../src/driver/playwright/profiles.ts'
+import { createAppDataFolder, createTemporaryProfile, discardAppDataFolder, profilePrefix } from '../../src/driver/playwright/profiles.ts'
+import { folderOwner, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
 import { isRunning } from '../support/run-harness.ts'
 
 /** The id of a process that has exited and been reaped. */
@@ -29,35 +30,17 @@ test('a profile is named after the process that owns it', () => {
   assert.equal(profilePrefix(4242), 'retest-profile-4242-')
 })
 
-test('keeps every earlier profile, including marked profiles of processes that are gone', async (t) => {
+test('the sweep keeps every profile folder made outside a launch folder, marked or not, its process gone or not', async (t) => {
   const folder = scratch(t)
   const dead = await exitedPid()
-  const stale = [`${profilePrefix(dead)}a1B2c3`, `${profilePrefix(dead)}Zz9900`]
-  const kept = [
-    `${profilePrefix(process.pid)}d4E5f6`,
-    `${profilePrefix(process.ppid)}g7H8i9`,
-    // Process 1 exists and belongs to the system, so asking about it fails with EPERM rather than ESRCH.
-    `${profilePrefix(1)}j1K2l3`,
-    `${profilePrefix(0)}m4N5o6`,
-    'retest-profile-Xy12Ab',
-    `retest-profile-${dead}`,
-    `retest-profile-${dead}-with-dash`,
-    `other-profile-${dead}-a1b2c3`,
-    `${profilePrefix(dead)}unmarked`,
-  ]
-  for (const name of [...stale, ...kept]) mkdirSync(join(folder, name))
-  for (const name of stale) {
-    const path = realpathSync(join(folder, name))
-    writeFileSync(join(path, '.retest-profile-owner.json'), JSON.stringify({ version: 1, pid: dead, path }))
-  }
-  mkdirSync(join(folder, stale[0] ?? '', 'Default'))
-  writeFileSync(join(folder, stale[0] ?? '', 'Default', 'Preferences'), '{}')
-  const file = `${profilePrefix(dead)}file00`
-  writeFileSync(join(folder, file), 'not a folder')
-
-  assert.deepEqual(await removeStaleProfiles(folder), [])
-  assert.deepEqual(readdirSync(folder).sort(), [...stale, ...kept, file].sort())
-  assert.equal(existsSync(join(folder, stale[0] ?? '', 'Default', 'Preferences')), true)
+  const names = [`${profilePrefix(dead)}a1B2c3`, `${profilePrefix(process.pid)}d4E5f6`, `${profilePrefix(1)}j1K2l3`, 'retest-profile-Xy12Ab', `${profilePrefix(dead)}unmarked`]
+  for (const name of names) mkdirSync(join(folder, name))
+  const marked = realpathSync(join(folder, names[0] ?? ''))
+  writeFileSync(join(marked, '.retest-profile-owner.json'), JSON.stringify({ version: 1, pid: dead, path: marked }))
+  writeFileSync(join(marked, 'Preferences'), '{}')
+  assert.deepEqual(await sweepFoldersIn(folder), [])
+  assert.deepEqual(readdirSync(folder).sort(), [...names].sort())
+  assert.equal(existsSync(join(marked, 'Preferences')), true)
 })
 
 test('a configured folder is kept even when it carries a valid stale temporary-profile record', async (t) => {
@@ -65,25 +48,33 @@ test('a configured folder is kept even when it carries a valid stale temporary-p
   const dead = await exitedPid()
   const profile = await createTemporaryProfile(folder, dead)
   writeFileSync(join(profile, 'user-file.txt'), 'mine')
-  assert.deepEqual(await removeStaleProfiles(folder), [])
-  assert.equal(existsSync(join(profile, 'user-file.txt')), true)
-  assert.deepEqual(await removeStaleProfiles(folder), [])
+  assert.deepEqual(await sweepFoldersIn(folder), [])
   assert.equal(existsSync(join(profile, 'user-file.txt')), true, 'another launch never uses an old marker to delete persistent data')
 })
 
-test('a folder whose record names another path is kept', async (t) => {
-  const folder = scratch(t)
-  const dead = await exitedPid()
-  const path = join(folder, `${profilePrefix(dead)}abc123`)
-  mkdirSync(path)
-  writeFileSync(join(path, '.retest-profile-owner.json'), JSON.stringify({ version: 1, pid: dead, path: '/someone/else' }))
-  assert.deepEqual(await removeStaleProfiles(folder), [])
-  assert.equal(existsSync(path), true)
+test("an app's data folder is made in a launch folder of this process, which the sweep keeps while it lives, and goes whole when discarded", async (t) => {
+  const made = await createAppDataFolder()
+  t.after(() => rmSync(made.launch.path, { recursive: true, force: true }))
+  assert.equal(dirname(made.path), made.launch.path)
+  assert.match(basename(made.path), new RegExp(`^${profilePrefix(process.pid)}`), 'named as a browser profile is, so its processes carry a name of its own')
+  assert.match(basename(made.launch.path), new RegExp(`^retest-browser-${process.pid}-`))
+  assert.equal(JSON.parse(readFileSync(join(made.launch.path, '.retest-browser-owner.json'), 'utf8')).pid, process.pid)
+  writeFileSync(join(made.path, 'Cookies'), 'session')
+  assert.deepEqual(await sweepFoldersIn(dirname(made.launch.path)), [])
+  assert.equal(existsSync(join(made.path, 'Cookies')), true, 'a live run keeps its data folder')
+  assert.deepEqual(await discardAppDataFolder(made), [])
+  assert.equal(existsSync(made.launch.path), false)
 })
 
-test('a folder it cannot read is reported, not thrown', async (t) => {
-  const missing = join(scratch(t), 'missing')
-  const problems = await removeStaleProfiles(missing)
-  assert.equal(problems.length, 1)
-  assert.match(problems[0] ?? '', /^Could not look for stale browser profiles in .*missing: ENOENT/)
+test("a killed run's app data folder goes at the next sweep once its process is gone, with what the app saved in it", async (t) => {
+  const parent = scratch(t)
+  const dead = await exitedPid()
+  const launch = join(parent, `retest-browser-${dead}-Ab12Cd`)
+  mkdirSync(launch)
+  writeFileSync(join(launch, '.retest-browser-owner.json'), JSON.stringify({ ...folderOwner(), pid: dead }))
+  const data = await createTemporaryProfile(launch, dead)
+  mkdirSync(join(data, 'Local Storage'))
+  writeFileSync(join(data, 'Local Storage', 'leveldb'), 'signed in')
+  assert.deepEqual(await sweepFoldersIn(parent), [])
+  assert.equal(existsSync(launch), false)
 })

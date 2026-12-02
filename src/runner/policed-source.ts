@@ -1,5 +1,5 @@
 import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, CaptureSuspension, FrameSource, StartCapture } from '../media/capture.ts'
-import type { PixelDecision, PixelRequest } from '../media/policy.ts'
+import type { FrameUse, PixelDecision, PixelRequest } from '../media/policy.ts'
 import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
 import { bounded } from './bounded.ts'
 import { refusedNow } from '../media/policy.ts'
@@ -26,7 +26,8 @@ type Waiting = { readonly frame: CapturedFrame; readonly source: FrameSource; re
  * How a policed source is made. `open` gives a new source of the session each time it is called, since a source
  * captures once; `judge`, when the run has a pixel policy, decides on each frame; `suspension` is the recording's, which
  * withholds every frame while a stretch lasts; `clock` is the run's clock in whole microseconds, the one frames are
- * stamped with; `stopTimeoutMs` bounds stopping a source it replaces.
+ * stamped with; `stopTimeoutMs` bounds stopping a source it replaces. `use` is what the frames are for, a recording
+ * unless said: an agent session's live frames are `live`.
  */
 export type PolicedSourceOptions = {
   readonly open: () => FrameSource
@@ -35,6 +36,7 @@ export type PolicedSourceOptions = {
   readonly clock: () => number
   readonly stopTimeoutMs: number
   readonly runSignal?: AbortSignal | undefined
+  readonly use?: FrameUse
 }
 
 /**
@@ -218,12 +220,13 @@ export class PolicedSource implements FrameSource {
   }
 
   #refusesNow(): boolean {
-    const decision = this.#options.judge?.decide({ identity: this.identity, use: 'recording', source: this.name })
+    const decision = this.#options.judge?.decide({ identity: this.identity, use: this.#options.use ?? 'recording', source: this.name })
     return decision !== undefined && refusedNow(decision)
   }
 
   #request({ frame, startedUs }: Waiting): PixelRequest {
-    return { identity: this.identity, use: 'recording', source: this.name, span: { earliestUs: frame.earliestUs ?? startedUs, arrivedUs: frame.timestampUs } }
+    return { identity: this.identity, use: this.#options.use ?? 'recording', source: this.name, span: { earliestUs: frame.earliestUs ?? startedUs, arrivedUs: frame.timestampUs } }
+
   }
 
   // Hands a permitted frame to the recording.

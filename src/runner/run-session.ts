@@ -1831,13 +1831,13 @@ export class RunSession {
   }
 
   // What a run that records, or has a capture policy, reads of its attempts' events once they are written: steps for AI
-  // checks of a step's frames, a page that opened another document, which ends a withheld stretch, and failure
-  // screenshots that were lost or withheld, for the attempt's evidence.
+  // checks of a step's frames, a page that opened another document, which the policy hears of, and failure screenshots
+  // that were lost or withheld, for the attempt's evidence.
   #observe(body: EventBody): void {
     if (this.#policy === undefined || !('attemptId' in body)) return
     this.#recorders.get(body.attemptId)?.noteEvent(body)
     if (body.type === 'navigation' && body.document === 'new' && body.sessionId !== undefined && body.session !== undefined) {
-      this.#policy.pageLeft({ testId: body.testId, attemptId: body.attemptId, app: body.session, sessionId: body.sessionId }, 'new_document')
+      this.#policy.newDocument({ testId: body.testId, attemptId: body.attemptId, app: body.session, sessionId: body.sessionId })
     }
     if (body.type === 'evidence.failed' && this.#recordsApps) {
       const gaps = this.#screenshotGaps.get(body.attemptId) ?? []
@@ -1951,9 +1951,10 @@ export class RunSession {
       })
       return () => undefined
     }
-    // Lane D7 (C-063, C-064): a driver that reads the field a secret goes into says what it is just before the first key
-    // and reads it again after the last, so a password field's pictures are kept and a stretch ends when the field is
-    // gone, empty or masked. Until the driver has read it, every capture of the session waits.
+    // A driver that reads the field a secret goes into says what it is just before the first key and reads it again
+    // after the last, so a password field's pictures are kept and a stretch ends when the field is gone, empty or masked.
+    // It also looks at the whole page from then on, for a field the browser puts back with a secret in it. Until the
+    // driver has read the field, and from then until it has looked at the page again, every capture of the session waits.
     const watched = page.page.watchSecretFill
     if (watched !== undefined && page.page.capabilities.capabilities.has('secretFieldMask')) {
       const entry = policy.watchSecretEntry({ identity, secret, field })
@@ -1961,7 +1962,9 @@ export class RunSession {
         clock: this.#clockUs,
         found: (found, readUs) => policy.fieldFound(entry, found, readUs),
         read: (read) => policy.fieldRead(entry, read),
+        look: (look) => policy.pageLooked(identity, look),
       })
+
       return (input) => policy.endSecretEntry(entry, { fact, input })
     }
     const entry = policy.beginSecretEntry({ identity, secret, field, fact })

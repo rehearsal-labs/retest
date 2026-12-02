@@ -1,7 +1,8 @@
+import type { LaunchFolder } from './runtime-folders.ts'
 import { rmSync } from 'node:fs'
-import { mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { errorMessage } from '../../protocol/failures.ts'
+import { makeLaunchFolder, removeAtExit as removeLaunchAtExit, removeLaunchFolder } from './runtime-folders.ts'
 
 const ownershipFile = '.retest-profile-owner.json'
 // The profiles this process made that no process has been started on yet. Nothing runs in them, so the process removes
@@ -54,26 +55,39 @@ function removeAtExit(path: string): void {
 }
 
 /**
+ * An app's temporary data folder and the launch folder it is made in (runtime-folders.ts), whose owner's file names
+ * this process. A run killed outright leaves both, and the next launch of a browser or an app on the machine removes the
+ * launch folder, with the data folder in it, once this process is gone, by the same check it gives a browser's folder.
+ */
+export type AppDataFolder = { readonly path: string; readonly launch: LaunchFolder }
+
+/**
+ * Makes an app's temporary data folder inside a launch folder of its own, both removed as this process exits unless
+ * `discardAppDataFolder` removed them first.
+ */
+export async function createAppDataFolder(): Promise<AppDataFolder> {
+  const launch = await makeLaunchFolder()
+  removeLaunchAtExit(launch)
+  try {
+    return { path: await createTemporaryProfile(launch.path), launch }
+  } catch (error) {
+    await removeLaunchFolder(launch)
+    throw error
+  }
+}
+
+/** Removes an app's temporary data folder and its launch folder, and says what it could not remove. */
+export async function discardAppDataFolder(folder: AppDataFolder): Promise<string[]> {
+  await discardProfile(folder.path)
+  return removeLaunchFolder(folder.launch)
+}
+
+/**
  * How the temporary profile folders of a process begin, so a later run can tell whose each one was.
+
  *
  * @example profilePrefix(4242) // 'retest-profile-4242-'
  */
 export function profilePrefix(pid: number): string {
   return `retest-profile-${pid}-`
-}
-
-/**
- * Checks the folder where earlier launches left profiles, retaining every entry. A dead creator and a marker
- * cannot prove a folder is still disposable: a later app may use it as persistent storage. Only a launch's own
- * process record permits removing its temporary profile once its processes are confirmed gone.
- *
- * @example const problems = await removeStaleProfiles(tmpdir())
- */
-export async function removeStaleProfiles(folder: string): Promise<string[]> {
-  try {
-    await readdir(folder)
-  } catch (error) {
-    return [`Could not look for stale browser profiles in ${folder}: ${errorMessage(error)}`]
-  }
-  return []
 }

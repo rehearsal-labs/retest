@@ -174,7 +174,63 @@ describe('electron(): what the config refuses', () => {
     assert.equal(lines.join('\n').includes('/home/someone'), false, 'no message quotes the value an argument carries')
   })
 
+  test('switches that write a file Retest never redacts or open a port it does not guard, by family, naming the switch alone', () => {
+    const families = {
+      netLog: "Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, to a file Retest never redacts",
+      inspector: "Retest starts the app's inspector itself and keeps its address from every other program",
+      origins: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it',
+      tracing: "Retest keeps Chromium's tracing off in the app, since a trace writes what the app does to a file Retest never redacts",
+      crashes: "Retest keeps the app's crash dumps off, since a dump holds the app's memory, typed text among it, in a file Retest never redacts",
+      cache: "Retest keeps the app's cache in the data folder it removes",
+      diagnostics: "Retest keeps Node's diagnostic files from the app, since a heap snapshot or a report holds the app's memory in a file Retest never redacts",
+    }
+    const refused: readonly (readonly [string, keyof typeof families, string])[] = [
+      ['--log-net-log=/home/someone/net.json', 'netLog', '--log-net-log'],
+      ['--net-log-capture-mode=Everything', 'netLog', '--net-log-capture-mode'],
+      ['-net-log-max-size=100', 'netLog', '--net-log-max-size'],
+      ['--inspect', 'inspector', '--inspect'],
+      ['--inspect=9229', 'inspector', '--inspect'],
+      ['--inspect-brk=0.0.0.0:9229', 'inspector', '--inspect-brk'],
+      ['--inspect-port=9230', 'inspector', '--inspect-port'],
+      ['--inspect-publish-uid=http', 'inspector', '--inspect-publish-uid'],
+      ['--inspect_brk', 'inspector', '--inspect-brk'],
+      ['--remote-allow-origins=*', 'origins', '--remote-allow-origins'],
+      ['--trace-startup', 'tracing', '--trace-startup'],
+      ['--trace-startup-file=/home/someone/trace.json', 'tracing', '--trace-startup-file'],
+      ['--trace-shutdown-file=/home/someone/trace.json', 'tracing', '--trace-shutdown-file'],
+      ['--trace-to-file', 'tracing', '--trace-to-file'],
+      ['--enable-tracing=*', 'tracing', '--enable-tracing'],
+      ['--trace-config-file=/home/someone/config.json', 'tracing', '--trace-config-file'],
+      ['--crash-dumps-dir=/home/someone/dumps', 'crashes', '--crash-dumps-dir'],
+      ['--enable-crash-reporter', 'crashes', '--enable-crash-reporter'],
+      ['--full-memory-crash-report', 'crashes', '--full-memory-crash-report'],
+      ['--disk-cache-dir=/home/someone/cache', 'cache', '--disk-cache-dir'],
+      ['--diagnostic-dir=/home/someone/reports', 'diagnostics', '--diagnostic-dir'],
+    ]
+    const v8 = "Retest keeps V8's log and profiles off in the app, since they write what the app's code handles to a file Retest never redacts, so the app takes no --js-flags that turns one on"
+    const writesThroughV8 = ['--js-flags=--logfile=/home/someone/v8.log --log-api', '--js-flags=--expose-gc --prof', '--js-flags=--perf_basic_prof', '--js-flags=--heap-snapshot-on-oom']
+    const allowed = ['--tasks=3', '--js-flags=--expose-gc --max-old-space-size=512', '--js-flags=--no-log', '--trace-warnings', '--trace-deprecation', '--proxy-server=http://127.0.0.1:8080', '/home/someone/inspector-notes.txt', 'inspect']
+    const args = [...refused.map(([argument]) => argument), ...writesThroughV8, ...allowed]
+    const lines = problems({ apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args }) } })
+    assert.deepEqual(lines, [
+      ...refused.map(([, family, name], index) => `apps.desktop.args[${index}]: ${families[family]}, so the app takes no ${name}`),
+      ...writesThroughV8.map((_, index) => `apps.desktop.args[${refused.length + index}]: ${v8}`),
+    ])
+    assert.equal(lines.join('\n').includes('/home/someone'), false, 'no message quotes the value an argument carries')
+  })
+
+  test('a switch written with a slash, which only Chromium on Windows reads as one, is refused there and is a path elsewhere', () => {
+    const lines = problems({ apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args: ['/log-net-log=C:\\net.json', '/Inspect'] }) } })
+    if (process.platform === 'win32') {
+      assert.deepEqual(lines, [
+        "apps.desktop.args[0]: Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, to a file Retest never redacts, so the app takes no --log-net-log",
+        "apps.desktop.args[1]: Retest starts the app's inspector itself and keeps its address from every other program, so the app takes no --inspect",
+      ])
+    } else assert.deepEqual(lines, [])
+  })
+
   test('two Electron targets that name one data folder, naming both, since each would wait on the other for the run', () => {
+
     const shared = { executablePath: binary, appPath: 'desktop', userDataDir: '.data/desktop' }
     assert.deepEqual(
       problems({
