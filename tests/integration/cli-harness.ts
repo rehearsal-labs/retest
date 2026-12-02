@@ -455,8 +455,8 @@ export type RunRequest = {
   timeouts?: string | false
   /** Default: the test browser. `false` runs from the config in `cwd`, without `--browser`. */
   browser?: string | false
-  /** Default: jsonl, so stdout can be read as events. */
-  reporter?: 'jsonl' | 'human' | 'agent'
+  /** Default: jsonl, so stdout can be read as events. `html` prints the human report and writes `report.html`. */
+  reporter?: 'jsonl' | 'human' | 'agent' | 'html'
   args?: readonly string[]
 } & Omit<StartOptions, 'args'>
 
