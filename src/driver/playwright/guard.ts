@@ -115,7 +115,7 @@ export type FieldInput = 'changed' | 'unchanged' | 'unknown' | 'none'
 
 /**
  * For a fill the guard saw arrive: how its field stood at its input events (`FieldInput`). Undefined where the guard said
- * nothing of it (no guard in place, or a document that replaced its own) and where the fill sent the page to another
+ * nothing of it (no guard answered, or a document that replaced its own) and where the fill sent the page to another
  * document. The read after the fill decides what this leaves open (actions-text-held.ts).
  */
 export type HeardInput = { readonly fieldInput?: FieldInput }
@@ -124,11 +124,12 @@ const recordsOfResults = new WeakMap<CommandResult, GuardRecord>()
 
 /**
  * What the guard on input did for the command whose result this is, on the Playwright driver: the events it stopped,
- * where the first would have gone, and `inPlace`, false when a document the input went to had no guard in place, so
- * the input went unguarded there (D28). Undefined for a command that sent no input through the guard. The runner reads
- * it with the result `dispatch` answers, in the same process, until the step's record has fields of its own for it.
+ * where the first would have gone, `inPlace`, false when no guard answered in a document the input went to, so nothing
+ * judged the input there (D28), and `erased`, true when the page had erased the guard, as `document.open()` does, and it
+ * listened again before it judged. Undefined for a command that sent no input through the guard. The runner reads it
+ * with the result `dispatch` answers, in the same process.
  *
- * @example guardRecordOf((await page.dispatch(command, 5000)).result)?.inPlace // false after document.open()
+ * @example guardRecordOf((await page.dispatch(command, 5000)).result)?.erased // true after document.open(), with inPlace true
  */
 export function guardRecordOf(result: CommandResult): GuardRecord | undefined {
   return recordsOfResults.get(result)
@@ -136,8 +137,8 @@ export function guardRecordOf(result: CommandResult): GuardRecord | undefined {
 
 /**
  * What the guard did for a command, in the shape the runner reads from a page (`InputGuardFacts`, `inputGuardOf` in
- * `src/driver/contract.ts`): the events it stopped, and whether it was in place in every document the input went to.
- * Undefined for a command that sent no input through the guard.
+ * `src/driver/contract.ts`): the events it stopped, whether a guard answered and judged the input in every document it
+ * went to, and whether the page had erased the guard first. Undefined for a command that sent no input through the guard.
  */
 export function inputGuardFactsOf(result: CommandResult): InputGuardFacts | undefined {
   const record = recordsOfResults.get(result)
