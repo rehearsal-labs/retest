@@ -20,7 +20,7 @@ import { readPng } from '../../src/shared/png.ts'
 import { closeMs, scratchFolder, setupMs } from './browser-harness.ts'
 import { browserPath } from '../support/test-browser.ts'
 
-// What each engine shows once a page opens another document, measured on the frames its own capture hands over, with no
+// What each engine shows once a page opens another document, measured on what a capture asked for then hands over, with no
 // pixel policy in the way. The page before is red; the next document is white and empty, white and slow to paint, white
 // and never done loading, or green at once. A frame that is red after the commit is the old document still on screen.
 // The pixel policy relies on what this file finds: that the old document goes once the next one has painted or finished
@@ -123,33 +123,45 @@ const scenarios: readonly Scenario[] = [
   { name: 'a frame that opens a document that draws nothing and is done at once', start: '/framed?to=/blank', watchMs: 4000 },
 ]
 
+// What a capture asked for now shows: the first frame of a capture started afresh, as the recording starts one after a
+// stretch, and a screenshot, as the failure picture is.
+async function askNow(page: WebSession, identity: { testId: string; attemptId: string; app: string; sessionId: string }, clock: () => number): Promise<{ frame: string; screenshot: string }> {
+  assert.ok(page.frameSource !== undefined)
+  const source = page.frameSource(identity)
+  let first: CapturedFrame | undefined
+  const started = await source.start({ fps: 10, clock, deliver: (frame) => { first ??= frame }, ended: () => undefined, timeoutMs: setupMs })
+  const deadline = performance.now() + 1500
+  while (started.ok && first === undefined && performance.now() < deadline) await delay(20) // the first frame of the capture
+  await source.stop(closeMs)
+  const shot = await page.screenshot(defaultTimeouts.action).then((png) => letter(meanColour(png)), () => 'x')
+  return { frame: first === undefined ? '-' : letter(colourOf(first)), screenshot: shot }
+}
+
 for (const engine of engines) {
   for (const scenario of scenarios) {
-    test(`${engine}: what the engine's own capture shows after ${scenario.name}`, { timeout: 120_000 }, async (t) => {
+    test(`${engine}: what a capture asked for shows after ${scenario.name}`, { timeout: 120_000 }, async (t) => {
       const url = await serve(t)
       const { browser, page } = await openOn(t, engine, url)
       const identity = { testId: 'old', attemptId: `old${engine}1`, app: 'web', sessionId: `old${engine}1:web` }
       assert.ok(page.identify !== undefined)
       page.identify({ sessionId: identity.sessionId, owner: { runId: 'old-run', ...identity }, runtime: webRuntimeIdentity(browser, engine) })
       assert.ok((await page.execute({ kind: 'goto', url: scenario.start }, defaultTimeouts.navigation)).ok)
-      await delay(1000) // the red page is up and painted before the capture starts
-      assert.ok(page.frameSource !== undefined)
-      const source = page.frameSource(identity)
+      await delay(1000) // the red page is up and painted before anything is asked for
       const clock = microsecondsSince(performance.now())
-      const frames: CapturedFrame[] = []
-      const started = await source.start({ fps: 10, clock, deliver: (frame) => frames.push(frame), ended: () => undefined, timeoutMs: setupMs })
-      assert.ok(started.ok, started.ok ? '' : started.reason)
-      await delay(1000) // frames of the red page
+      const before = await askNow(page, identity, clock)
       const locator = scenario.start.startsWith('/framed') ? { by: 'testId' as const, value: 'go', frame: [{ by: 'css' as const, selector: 'iframe' }] } : { by: 'testId' as const, value: 'go' }
-      const clickedUs = clock()
+      const clickedAt = performance.now()
       const clicked = await page.execute({ kind: 'click', locator }, defaultTimeouts.action)
       assert.ok(clicked.ok, JSON.stringify(clicked))
-      await delay(scenario.watchMs) // what the engine shows of the next document, as long as it takes
-      await source.stop(closeMs)
-      const after = frames.filter((frame) => frame.timestampUs >= clickedUs)
-      const told = after.map((frame) => `${Math.round((frame.timestampUs - clickedUs) / 1000)}:${letter(colourOf(frame))}`)
-      const reds = after.filter((frame) => letter(colourOf(frame)) === 'R').map((frame) => Math.round((frame.timestampUs - clickedUs) / 1000))
-      t.diagnostic(`${engine} ${frameRoute(engine)}, ${scenario.name}: ${after.length} frames after the click; red until ${reds.at(-1) ?? 'none'} ms; ${told.join(' ')}`)
+      const seen: string[] = []
+      let lastRed: number | undefined
+      while (performance.now() - clickedAt < scenario.watchMs) {
+        const at = Math.round(performance.now() - clickedAt)
+        const now = await askNow(page, identity, clock)
+        if (now.frame === 'R' || now.screenshot === 'R') lastRed = at
+        seen.push(`${at}:${now.frame}${now.screenshot}`)
+      }
+      t.diagnostic(`${engine} ${frameRoute(engine)}, ${scenario.name}: before ${before.frame}${before.screenshot}; red until ${lastRed ?? 'none'} ms after the click; frame then screenshot at each ask: ${seen.join(' ')}`)
     })
   }
 }
