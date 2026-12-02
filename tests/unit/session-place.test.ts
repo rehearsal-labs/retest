@@ -1,9 +1,10 @@
 import type { SessionCall } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { SessionClient } from '../../src/session/client.ts'
+import { endingHolder, markEnding, removeEndedLogs } from '../../src/session/holder-files.ts'
 import { checkPlace, currentAddress, holderPlace, listeningAddress, preparePlace } from '../../src/session/place.ts'
 import { refusedAs } from '../../src/session/wire.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -94,3 +95,35 @@ describe("where a project's holder listens", () => {
     assert.equal(currentAddress(place, { ...system, platform: 'linux' }), place.address, 'elsewhere it is the socket')
   })
 })
+
+// The process id no process has on any system these tests run on.
+const deadPid = 2 ** 31 - 2
+
+describe("the holders' files beside the socket", () => {
+  test("a starting holder removes the logs of every holder that no longer runs, and keeps its own and a running one's", () => {
+    const logs = join(tempFolder('retest-holder-logs-'), 'key.logs')
+    for (const name of [String(process.pid), String(process.ppid), String(deadPid)]) {
+      mkdirSync(join(logs, name), { recursive: true })
+      writeFileSync(join(logs, name, 'server-web.log'), 'GET /\n')
+    }
+    writeFileSync(join(logs, 'server-web.log'), 'left by an older version\n')
+    removeEndedLogs(logs, process.pid)
+    assert.deepEqual(readdirSync(logs).sort(), [String(process.pid), String(process.ppid)].sort())
+    removeEndedLogs(join(logs, 'nowhere'), process.pid)
+  })
+
+  test("an ending holder marks its own record, and only its own", () => {
+    const place = holderPlace(tempFolder('retest-holder-ending-'), { platform: 'linux', tmpdir: tempFolder('retest-holder-tmp-'), uid: 501, user: 'ada' })
+    mkdirSync(place.folder, { recursive: true })
+    writeFileSync(place.record, `${JSON.stringify({ pid: 4242, startedAt: '2026-12-02T10:00:00.000Z', retest: '0.6.0', project: place.project, address: place.address })}\n`)
+    assert.equal(endingHolder(place), undefined, 'a record with no mark names no ending holder')
+    markEnding(place, 4243)
+    assert.equal(endingHolder(place), undefined, "another holder's mark is not written on this record")
+    const before = Date.now()
+    markEnding(place, 4242)
+    const ending = endingHolder(place)
+    assert.equal(ending?.pid, 4242)
+    assert.ok(ending !== undefined && ending.since >= before - 1000 && ending.since <= Date.now(), 'marked from now')
+  })
+})
+
