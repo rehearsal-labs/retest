@@ -327,3 +327,52 @@ describe('RunStore', () => {
     assert.equal(reading.tornLine, tail === '' ? undefined : lines.length + 1, 'inspect names a line cut off')
   })
 })
+
+// R1: a secret from a function is read only at its first fill, so an event written before then can hold the value the
+// page showed. The end of the run rewrites the events, and the JSON evidence an AI check was given, with what it knows.
+describe('events and JSON evidence written before a value was learned', () => {
+  const failed = (sequence: number, message: string): RetestEvent => {
+    const { schemaVersion, runId, time, elapsedMs, origin } = event
+    return { schemaVersion, runId, sequence, time, elapsedMs, origin, type: 'app.failed', app: 'web', ready: 'http://127.0.0.1:4173', failure: { class: 'setup_failed', message } }
+  }
+
+  test('are rewritten with the value learned since, and later events go on into the new file', () => {
+    const folder = scratch()
+    const store = RunStore.create(folder)
+    const redactor = new Redactor()
+    redactor.learn('known', 'known-first-value')
+    const redact = (each: RetestEvent): RetestEvent => redactor.redactFields(retestEventSchema, each)
+    // The quote and the backslash are written escaped in JSON, which a rewrite of the text would not find.
+    const late = 'late"K3y\\9w2Qx'
+    store.appendEvent(redact(failed(0, `the page showed ${late}`)))
+    store.appendEvent(redact(failed(1, 'nothing secret')))
+    store.writeJsonArtifact('artifacts/check-diagnostics.json', JSON.stringify({ app: 'web', console: { records: [{ text: `printed ${late}` }] } }))
+    redactor.learn('apiKey', late)
+    store.redactEvents(redact, (text) => redactor.redact(text))
+    store.redactJsonArtifacts((text) => redactor.redact(text))
+    store.appendEvent(redact(failed(2, `after ${late}`)))
+    store.close()
+    const written = readFileSync(join(folder, 'events.jsonl'), 'utf8')
+    assert.ok(!written.includes(JSON.stringify(late).slice(1, -1)) && !written.includes(late), written)
+    const read = readEvents(written)
+    if (!read.ok) assert.fail(read.problem)
+    assert.deepEqual(read.events.map((each) => (each.type === 'app.failed' ? each.failure.message : '')), ['the page showed {{apiKey}}', 'nothing secret', 'after {{apiKey}}'])
+    assert.equal(written.split('\n').filter((line) => line !== '').length, 3, 'every event is a whole line, the one added after the pass included')
+    assert.ok(!existsSync(join(folder, 'events.jsonl.partial')), 'the new file was moved into place')
+    assert.deepEqual(JSON.parse(readFileSync(join(folder, 'artifacts/check-diagnostics.json'), 'utf8')), { app: 'web', console: { records: [{ text: 'printed {{apiKey}}' }] } })
+  })
+
+  test('are not read again when nothing was learned since they were written', (t) => {
+    const folder = scratch()
+    const store = RunStore.create(folder)
+    const redactor = new Redactor()
+    redactor.learn('known', 'known-first-value')
+    store.appendEvent(failed(0, 'known-first-value'))
+    store.writeJsonArtifact('artifacts/check-diagnostics.json', '{"text":"plain"}')
+    const touched = fileAccess(t, folder)
+    store.redactEvents((each) => redactor.redactFields(retestEventSchema, each), (text) => redactor.redact(text))
+    store.redactJsonArtifacts((text) => redactor.redact(text))
+    assert.deepEqual(touched.take(), { reads: [], writes: [] })
+    store.close()
+  })
+})

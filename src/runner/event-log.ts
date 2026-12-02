@@ -88,13 +88,18 @@ export class EventLog {
     this.#fail(problem)
   }
 
-  /** Gives the finished result to each reporter still working. */
+  /**
+   * Gives the finished result to each reporter still working, with the run's redactor as it stands now, which a reporter
+   * passes the events it kept through before it writes them out.
+   */
   async end(result: RunResult): Promise<void> {
     await this.flush()
+    const { redactText, redact } = this.#options
+    const context = redactText === undefined ? undefined : { redactText, ...(redact === undefined ? {} : { redactEvent: redact }) }
     for (const delivery of this.#deliveries) {
       if (delivery.broken) continue
       try {
-        await delivery.reporter.onRunEnd(structuredClone(result), this.#options.redactText === undefined ? undefined : { redactText: this.#options.redactText })
+        await delivery.reporter.onRunEnd(structuredClone(result), context)
       } catch (error) {
         this.#brokeOn(delivery, 'the end of the run', error)
       }

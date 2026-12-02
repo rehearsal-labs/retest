@@ -2192,6 +2192,7 @@ export class RunSession {
     } catch (error) {
       this.#events.reportFailure(failure('cleanup_failed', `Retest could not remove the saved states: ${errorMessage(error)}`))
     }
+    this.#redactRecords()
     // Rewriting a log while its writer is still active can race an issued write. A timeout fails cleanup and keeps
     // the rewrite pending until every browser writer has actually settled.
     const outputSettled = Promise.all(this.#browsers.outputSettlements).then(() => undefined)
@@ -2217,6 +2218,19 @@ export class RunSession {
     const problems = await Promise.all(recorders.map((recorder) => recorder.close()))
     for (const problem of problems) if (problem !== undefined) this.#events.reportFailure(problem)
     if (recorders.some((recorder) => recorder.started)) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
+  }
+
+  // The events and the JSON evidence were redacted with what was known as each was written. What was written before a
+  // value was learned, such as a page's text shown before a secret's function was first read, is redacted again here,
+  // before any reporter reads the events back. Only this process writes them, so no browser need have settled first.
+  #redactRecords(): void {
+    if (!this.#redactor.active) return
+    try {
+      this.#store.redactEvents((event) => this.#redactor.redactFields(retestEventSchema, event), (text) => this.#redactor.redact(text))
+      this.#store.redactJsonArtifacts((text) => this.#redactor.redact(text))
+    } catch (error) {
+      this.#events.reportFailure(failure('reporting_failed', `Retest could not redact the run's events and evidence again: ${errorMessage(error)}`))
+    }
   }
 
   // Browsers and servers write their own logs, and every log was redacted with what was known as it was written,

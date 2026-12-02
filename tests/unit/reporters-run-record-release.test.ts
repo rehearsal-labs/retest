@@ -1,7 +1,9 @@
 import type { EventBody, RetestEvent, TestStatus } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { retestEventSchema } from '../../src/protocol/events.ts'
 import { RunRecord } from '../../src/reporters/run-record.ts'
+import { Redactor } from '../../src/runner/redactor.ts'
 import { stamp } from './reporters-fixtures.ts'
 
 // A reporter of a running run lets go of each finished test it will not read again, so what it holds does not grow
@@ -100,5 +102,30 @@ describe('a record that lets go of finished tests', () => {
     for (const event of events) record.add(event)
     assert.equal(record.test('passes', 'web=chromium')?.events.length, 4)
     assert.equal(record.test('passes', 'web=chromium')?.started?.attemptId, 'p1')
+  })
+})
+
+// R1: the end of a run hands each reporter the run's redactor as it stands then, so a card printed at the end never
+// shows a value the run learned after an event it kept, as a secret's function is read only at its first fill.
+describe('a record redacted at the end of the run', () => {
+  test("passes every event it kept of its tests through the run's redactor, and keeps each event's kind", () => {
+    const scope = { testId: 'fails', attemptId: 'f1', ...named }
+    const late = 'late-K3y9w2Qx7vRt5mZp'
+    const shown = { text: late, truncated: false, length: late.length }
+    const events = stamp([
+      collected,
+      { type: 'test.started', ...scope, name: 'fails', file: 'a.retest.ts', location },
+      { type: 'assertion.failed', ...scope, session: 'web', matcher: 'toHaveText', locator: { by: 'testId', value: 'key' }, expected: { text: 'Not the key', truncated: false, length: 11 }, actual: shown, attempts: 1, durationMs: 4, judgedBy: 'parent', failure: { class: 'check_failed', message: `saw ${late}` } },
+      { type: 'test.finished', ...scope, status: 'failed', durationMs: 9, assertionCount: 1, failure: { class: 'check_failed', message: `saw ${late}` }, ending: { kind: 'failed' } },
+    ])
+    const record = new RunRecord()
+    for (const event of events) record.add(event)
+    const redactor = new Redactor()
+    redactor.learn('apiKey', late)
+    record.redactKept((event) => redactor.redactFields(retestEventSchema, event))
+    const test = record.test('fails', 'web=chromium')
+    assert.ok(test !== undefined && !JSON.stringify(test).includes(late), JSON.stringify(test))
+    assert.deepEqual(test.events.map((event) => event.type), ['test.started', 'assertion.failed', 'test.finished'])
+    assert.equal(test.finished?.failure?.message, 'saw {{apiKey}}')
   })
 })

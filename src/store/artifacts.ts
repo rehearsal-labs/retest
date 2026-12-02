@@ -7,7 +7,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdi
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { diagnosticsFolder, eventsFile, logsFolder, resultFile, slug, statesFolder } from '../protocol/run-folder.ts'
+import { diagnosticsFolder, eventsFile, eventsRewriteFile, logsFolder, resultFile, slug, statesFolder } from '../protocol/run-folder.ts'
 import { errorCode, isMissingFile } from '../shared/error-code.ts'
 import { RunFolderReadError } from './rebuild-result.ts'
 
@@ -663,7 +663,7 @@ export type ArtifactInventory = {
   readonly truncated: boolean
 }
 
-const runOwnFiles: ReadonlySet<string> = new Set([eventsFile, resultFile, `${resultFile}${partialSuffix}`, reportFile])
+const runOwnFiles: ReadonlySet<string> = new Set([eventsFile, eventsRewriteFile, resultFile, `${resultFile}${partialSuffix}`, reportFile])
 const runOwnFolders: ReadonlySet<string> = new Set([logsFolder, statesFolder])
 const defaultMaxEntries = 100_000
 const maxDepth = 16

@@ -39,7 +39,7 @@ export type DiagnosticsOptions = {
   selector: Extract<EvidenceSelector, { kind: 'diagnostics' }>
   app: string
   view: AttemptDiagnosticsView | undefined
-  store: Pick<RunStore, 'elapsedMs' | 'writeArtifact'>
+  store: Pick<RunStore, 'elapsedMs' | 'writeJsonArtifact'>
   redact: (text: string) => string
   testId: string
   attemptId: string
@@ -54,8 +54,9 @@ const noView = 'the run gave this check no diagnostics of the app'
  * `maxRecords` of the selected parts, each passed through the run's redactor again, as the redactor may have learned a
  * value since the capture kept it, with the identity fields every record repeats left out. The judge receives them as
  * one text, JSON with each part's capture state; the record names the parts, their states, the ids sent and how many
- * the bound left out, and keeps the exact text in the run folder. A check whose selected parts are all unavailable or
- * off has nothing to judge and is left without its evidence.
+ * the bound left out, and keeps the exact text in the run folder, its hash and size included. A value the run learns
+ * after the check is hidden in that file when the run ends, so the hash then names the text the judge received. A check
+ * whose selected parts are all unavailable or off has nothing to judge and is left without its evidence.
  *
  * @example const gathered = gatherDiagnostics({ id: 'e2', selector, app: 'web', ...options })
  */
@@ -88,7 +89,7 @@ export function gatherDiagnostics(options: DiagnosticsOptions): GatheredDiagnost
   const reason = complete ? undefined : partialReason(selector.include, states, omitted)
   const path = evaluationDiagnosticsFile(options.testId, options.attemptId, app, options.checkId, id)
   try {
-    options.store.writeArtifact(path, Buffer.from(text))
+    options.store.writeJsonArtifact(path, text)
   } catch (error) {
     const refusal = `Retest could not save the ${label}, so it did not send them: ${options.redact(errorMessage(error))}`
     return { ok: false, problem: { kind: 'refused', reason: refusal, record: record(options, { states, label, status: 'unavailable', reason: refusal, sent: [], omitted, sha256: hash(''), bytes: 0, path: undefined }) } }

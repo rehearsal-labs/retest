@@ -32,7 +32,7 @@ const names = {
   r1Browser: "R1: the browser lives only in Retest's process, never in the test's",
   r1Written: 'R1: a secret typed on its own origin and shown on the page is in no text of any file the run wrote, a failed check included',
   r1Late: 'R1: a secret read from a function after the page showed it is in no text of any file the run wrote, its report and its trace included',
-  r1Pictures: "R1: a secret typed into a field that shows its text leaves no picture, and the recording withholds its frames from the first key on, by Retest's own count",
+  r1Pictures: 'R1: a secret typed into a field that shows its text leaves no picture of it, and its recording is withheld from the fill on, as Retest records it',
   r2: "R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning",
   r3: "R3: a test whose only passed check is a model's passes with R2's warning, never as proof",
   r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
@@ -436,7 +436,8 @@ test(`gate C: R1, a secret from a function, read after the page showed it, on ${
 
 // R1's pictures: a field that shows its text draws the secret on screen, so the capture withholds every picture of it
 // from just before the first key. The test fails a check while the field still shows it, so a failure picture is due
-// inside that stretch. What is measured is Retest's own record of what it withheld; decoding the video's pixels is
+// inside that stretch. What is measured is Retest's own record of what it withheld: no frame is asked for while a
+// stretch lasts, so its count of withheld frames can be zero. Decoding the video's pixels is
 // driver-playwright-pictures-fields.test.ts's.
 const shownPage = `<!doctype html>
 <html lang="en">
@@ -474,6 +475,8 @@ test(`gate C: R1, the pictures of a field that shows a secret, on ${engine.label
     const mine = <T extends { attemptId?: string }>(found: T[]): T[] => found.filter((event) => event.attemptId === result.attemptId)
     const withheld = mine(eventsOf(run.events, 'capture.withheld'))
     assert.deepEqual(withheld.map((event) => [event.secret, event.cause]), [['password', 'text']], 'one stretch was withheld, for a field that shows its text')
+    const fill = mine(eventsOf(run.events, 'action.completed')).find((event) => event.command === 'fill')
+    assert.ok(fill !== undefined && (withheld[0]?.fromUs ?? Infinity) <= fill.elapsedMs * 1000, 'the stretch began before the fill was done')
     const failed = mine(eventsOf(run.events, 'assertion.failed'))
     const pictureDue = failed[0]?.elapsedMs
     assert.ok(pictureDue !== undefined, 'the failed check was written')
@@ -484,8 +487,9 @@ test(`gate C: R1, the pictures of a field that shows a secret, on ${engine.label
     assert.deepEqual(result.evidence.filter((item) => item.kind === 'screenshot'), [], 'no picture of the test was kept')
     const [recording] = result.recordings ?? []
     assert.ok(recording !== undefined, 'the test was recorded')
-    assert.equal(recording.withheld?.stretches, 1, JSON.stringify(recording))
-    assert.ok((recording.frames?.withheld ?? 0) > 0, `the recording withheld the frames of the stretch: ${JSON.stringify(recording.frames)}`)
+    assert.equal(recording.withheld?.stretches, 1, `the recording says one stretch was withheld: ${JSON.stringify(recording)}`)
+    assert.ok((recording.withheld?.durationUs ?? 0) > 0, `the stretch the recording withheld has a length: ${JSON.stringify(recording.withheld)}`)
+    assert.ok(recording.gaps.some((gap) => gap.code === 'pixels_withheld'), `the recording names the gap it has for the secret: ${JSON.stringify(recording.gaps)}`)
     assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no text of any file the run wrote holds the value')
   })
 })

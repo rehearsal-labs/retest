@@ -3,6 +3,12 @@
 /** One event per line, each line flushed as it is written. */
 export const eventsFile = 'events.jsonl'
 
+/**
+ * Where the events are written whole when the run redacts them again at its end, before this file is moved into the
+ * place of `events.jsonl`. A run killed in between leaves it beside the events it would have replaced.
+ */
+export const eventsRewriteFile = 'events.jsonl.partial'
+
 /** Written only when the run ends, so a missing file means the run did not finish. */
 export const resultFile = 'result.json'
 
