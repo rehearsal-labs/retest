@@ -52,13 +52,16 @@ const passwordPage = `<!doctype html><title>Sign in · Try test</title>
 
 // A field that takes none of the text a fill types, in each engine's own way, as the driver's fill-words test makes it:
 // a beforeinput listener cancels the text where the browser lets it; on Firefox, whose fill is one composition no
-// listener can cancel, the field turns read-only as the composition starts.
+// listener can cancel, the field turns read-only as the composition starts. The run fills Name and the door's try fills
+// Nickname, so on Firefox the try meets a field that is not read-only yet, as the run did.
 const refusingPage = `<!doctype html><meta charset="utf-8"><title>Refusing · Try test</title>
 <label>Name <input id="name"></label>
+<label>Nickname <input id="nickname"></label>
 <script>
-  const field = document.querySelector('#name')
-  field.addEventListener('beforeinput', (event) => event.preventDefault())
-  field.addEventListener('compositionstart', () => { field.readOnly = true })
+  for (const field of document.querySelectorAll('input')) {
+    field.addEventListener('beforeinput', (event) => event.preventDefault())
+    field.addEventListener('compositionstart', () => { field.readOnly = true })
+  }
 </script>`
 
 // The text a fill types into the refusing field. The test file and the try line make it from its parts as they run, so
@@ -314,7 +317,7 @@ for (const engine of engines) {
     const words = (text: string): string => text.replace(/\s+/g, ' ')
     const expected = engine === 'firefox' ? notReached : notTaken
     assert.ok(words(printed.join('')).includes(expected), `the run's trace says why the fill failed: ${expected}`)
-    const line = `await page.getByLabel('Name').fill(${madeMarker})`
+    const line = `await page.getByLabel('Nickname').fill(${madeMarker})`
     const tried = await command('retest session try the refused fill', ['session', 'try', line])
     assert.equal(tried.code, 1, `${tried.stdout}${tried.stderr}`)
     assert.ok(words(tried.stdout).includes(expected), `the try answers as the run did: ${expected}`)
