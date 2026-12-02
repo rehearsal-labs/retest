@@ -37,16 +37,27 @@ const next: Readonly<Record<string, string>> = {
   '/blank': '<!doctype html><html><head><meta charset="utf-8"><title>Blank</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script>throw new Error("the app crashed")</script></body></html>',
   '/slow': '<!doctype html><html><head><meta charset="utf-8"><title>Slow</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/slow.css"></head><body><p>Slow</p></body></html>',
   '/hang': '<!doctype html><html><head><meta charset="utf-8"><title>Hang</title><link rel="icon" href="data:,"></head><body><img src="/never" style="width:1px;height:1px"></body></html>',
+  // The same, each telling the server when its first animation frame came, from a script that runs before anything waits.
+  '/slow-frame-told': '<!doctype html><html><head><meta charset="utf-8"><title>Slow</title><link rel="icon" href="data:,"><script>requestAnimationFrame(() => navigator.sendBeacon("/rendered"))</script><link rel="stylesheet" href="/slow.css"></head><body><p>Slow</p></body></html>',
+  '/blank-frame-told': '<!doctype html><html><head><meta charset="utf-8"><title>Blank</title><link rel="icon" href="data:,"><script>requestAnimationFrame(() => navigator.sendBeacon("/rendered"))</script></head><body><div id="root"></div><script>throw new Error("the app crashed")</script></body></html>',
 }
 
 // A page that is green, with a frame across most of it that is red, and whose link takes the frame to the next document.
 const framed = (to: string): string => `<!doctype html><html><head><meta charset="utf-8"><title>Framed</title><link rel="icon" href="data:,"></head><body style="margin:0;background:rgb(0,255,0)"><iframe name="inner" src="/red-frame?to=${to}" style="position:absolute;left:0;top:0;width:100%;height:90%;border:0"></iframe></body></html>`
 const redFrame = (to: string): string => red.replace('href="NEXT"', `href="${to}"`)
 
+// When the next document's first animation frame reached the server, by `performance.now()` of this process.
+let renderedAt: number | undefined
+
 async function serve(t: TestContext): Promise<string> {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost')
     if (url.pathname === '/never') return // never answered, so the page never finishes loading
+    if (url.pathname === '/rendered') {
+      renderedAt ??= performance.now()
+      response.end()
+      return
+    }
     if (url.pathname === '/slow.css') {
       await delay(3000) // the stylesheet holds the page's first paint this long
       response.writeHead(200, { 'content-type': 'text/css', 'cache-control': 'no-store' })
@@ -112,7 +123,8 @@ function letter([redPart = 0, green = 0, blue = 0]: Colour): string {
   return '.'
 }
 
-type Scenario = { readonly name: string; readonly start: string; readonly watchMs: number }
+// `streamOnly` asks no screenshot, which waits for the page to paint and so hides what a stream shows meanwhile.
+type Scenario = { readonly name: string; readonly start: string; readonly watchMs: number; readonly streamOnly?: true }
 
 const scenarios: readonly Scenario[] = [
   { name: 'a document that paints at once', start: '/red?to=/green', watchMs: 3000 },
@@ -121,11 +133,13 @@ const scenarios: readonly Scenario[] = [
   { name: 'a document that draws nothing and never finishes loading', start: '/red?to=/hang', watchMs: 8000 },
   { name: 'a frame that opens a document that cannot paint for three seconds', start: '/framed?to=/slow', watchMs: 5000 },
   { name: 'a frame that opens a document that draws nothing and is done at once', start: '/framed?to=/blank', watchMs: 4000 },
+  { name: 'a document that cannot paint for three seconds, which tells its first animation frame', start: '/red?to=/slow-frame-told', watchMs: 5000, streamOnly: true },
+  { name: 'a document that draws nothing and is done at once, which tells its first animation frame', start: '/red?to=/blank-frame-told', watchMs: 3000, streamOnly: true },
 ]
 
 // What a capture asked for now shows: the first frame of a capture started afresh, as the recording starts one after a
 // stretch, and a screenshot, as the failure picture is.
-async function askNow(page: WebSession, identity: { testId: string; attemptId: string; app: string; sessionId: string }, clock: () => number): Promise<{ frame: string; screenshot: string }> {
+async function askNow(page: WebSession, identity: { testId: string; attemptId: string; app: string; sessionId: string }, clock: () => number, streamOnly: boolean): Promise<{ frame: string; screenshot: string }> {
   assert.ok(page.frameSource !== undefined)
   const source = page.frameSource(identity)
   let first: CapturedFrame | undefined
@@ -133,7 +147,7 @@ async function askNow(page: WebSession, identity: { testId: string; attemptId: s
   const deadline = performance.now() + 1500
   while (started.ok && first === undefined && performance.now() < deadline) await delay(20) // the first frame of the capture
   await source.stop(closeMs)
-  const shot = await page.screenshot(defaultTimeouts.action).then((png) => letter(meanColour(png)), () => 'x')
+  const shot = streamOnly ? '' : await page.screenshot(defaultTimeouts.action).then((png) => letter(meanColour(png)), () => 'x')
   return { frame: first === undefined ? '-' : letter(colourOf(first)), screenshot: shot }
 }
 
@@ -148,8 +162,9 @@ for (const engine of engines) {
       assert.ok((await page.execute({ kind: 'goto', url: scenario.start }, defaultTimeouts.navigation)).ok)
       await delay(1000) // the red page is up and painted before anything is asked for
       const clock = microsecondsSince(performance.now())
-      const before = await askNow(page, identity, clock)
+      const before = await askNow(page, identity, clock, scenario.streamOnly === true)
       const locator = scenario.start.startsWith('/framed') ? { by: 'testId' as const, value: 'go', frame: [{ by: 'css' as const, selector: 'iframe' }] } : { by: 'testId' as const, value: 'go' }
+      renderedAt = undefined
       const clickedAt = performance.now()
       const clicked = await page.execute({ kind: 'click', locator }, defaultTimeouts.action)
       assert.ok(clicked.ok, JSON.stringify(clicked))
@@ -157,11 +172,12 @@ for (const engine of engines) {
       let lastRed: number | undefined
       while (performance.now() - clickedAt < scenario.watchMs) {
         const at = Math.round(performance.now() - clickedAt)
-        const now = await askNow(page, identity, clock)
+        const now = await askNow(page, identity, clock, scenario.streamOnly === true)
         if (now.frame === 'R' || now.screenshot === 'R') lastRed = at
         seen.push(`${at}:${now.frame}${now.screenshot}`)
       }
-      t.diagnostic(`${engine} ${frameRoute(engine)}, ${scenario.name}: before ${before.frame}${before.screenshot}; red until ${lastRed ?? 'none'} ms after the click; frame then screenshot at each ask: ${seen.join(' ')}`)
+      const rendered = renderedAt === undefined ? '' : `; its first animation frame ${Math.round(renderedAt - clickedAt)} ms after the click`
+      t.diagnostic(`${engine} ${frameRoute(engine)}, ${scenario.name}: before ${before.frame}${before.screenshot}; red until ${lastRed ?? 'none'} ms after the click${rendered}; frame then screenshot at each ask: ${seen.join(' ')}`)
     })
   }
 }
