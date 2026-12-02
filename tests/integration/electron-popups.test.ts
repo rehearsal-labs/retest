@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
-import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { assertReleased, assertStdoutIsEvents, budgets, eventsOf, filesHolding, readFinishedRun, repositoryRoot, startRun, testNamed, writeProject } from './cli-harness.ts'
 
 // The windows an Electron app opens after its first, given to a test by page.popup() on a real Electron binary: a window
 // the first window's document opens by window.open, one a link with a target opens, a popup of that popup, and a
@@ -184,7 +184,11 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
     `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary, such as the one retest install electron prints.`,
   )
   const root = await writeProject(t, { 'retest.config.ts': config, 'tests/windows.retest.ts': tests })
-  const run = await runProject(t, root, { env: { RETEST_ELECTRON_POPUP_PASSWORD: password }, timeouts: budgets({ action: 5000, assertion: 3000, test: 30_000 }) })
+  const started = await startRun(t, { cwd: root, browser: false, files: [], env: { RETEST_ELECTRON_POPUP_PASSWORD: password }, timeouts: budgets({ action: 5000, assertion: 3000, test: 30_000 }) })
+  const run = await readFinishedRun(started)
+  assertStdoutIsEvents(run)
+  // What the run left behind is checked last, so a test of the run that went wrong is named before it.
+  t.after(() => assertReleased(started.retest, run.events, started.output))
   const outcome = (name: string) => [testNamed(run, name).status, testNamed(run, name).failure?.class ?? null, testNamed(run, name).failure?.message ?? null]
   const outcomes = Object.fromEntries(Object.values(names).map((name) => [name, outcome(name).slice(0, 2)]))
   assert.deepEqual(

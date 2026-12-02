@@ -197,16 +197,23 @@ export class MainProcessWindows<Window> {
  */
 export class ToldWindows<Window> {
   readonly #byNumber = new Map<number, { readonly opener: Window | null }>()
+  readonly #taken = new Set<number>()
 
   told(id: number, opener: Window | null): void {
     this.#byNumber.set(id, { opener })
   }
 
+  /** Marks the window number `id` as given to a test by a wait, so no other wait waits for it. */
+  taken(id: number): void {
+    this.#taken.add(id)
+  }
+
   /**
    * Whether the window number `id` is one a wait in `owner` may take: one the main process made, or one `owner`'s
-   * document opened; undefined while Playwright has not told of it.
+   * document opened, that no wait gave a test yet; undefined while Playwright has not told of it.
    */
   takenIn(id: number, owner: Window): boolean | undefined {
+    if (this.#taken.has(id)) return false
     const told = this.#byNumber.get(id)
     return told === undefined ? undefined : told.opener === null || told.opener === owner
   }
@@ -240,7 +247,7 @@ export type ChoiceParts<Popup> = {
   readonly cutoff: () => number | undefined
   readonly madeAfter: (cutoff: number) => Promise<readonly number[] | undefined>
   readonly isTheWaits: (id: number) => boolean | undefined
-  readonly chosen: (popup: Popup) => void
+  readonly chosen: (popup: Popup, id: number) => void
   readonly graceMs?: number
   readonly lookAgainMs?: number
 }
@@ -329,11 +336,15 @@ export class FirstWindowChoice<Popup> {
     return waited >= (this.#parts.graceMs ?? untoldGraceMs) ? earliest : undefined
   }
 
+  // The chosen window goes to the test before the others are let go, so a wait they go on to knows it is taken.
   #take(id: number): void {
     const taken = this.#came.get(id)
     if (taken === undefined) return
     this.#came.delete(id)
-    this.end()
-    this.#parts.chosen(taken.hand())
+    this.#ended = true
+    clearTimeout(this.#timer)
+    this.#parts.chosen(taken.hand(), id)
+    for (const window of this.#came.values()) window.leave?.()
+    this.#came.clear()
   }
 }

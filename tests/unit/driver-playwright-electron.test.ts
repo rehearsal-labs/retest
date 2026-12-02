@@ -1,4 +1,4 @@
-import type { AppWindow } from '../../src/driver/playwright/electron-windows.ts'
+import type { AppWindow, MainWindowWait } from '../../src/driver/playwright/electron-windows.ts'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -318,10 +318,10 @@ describe("an Electron app's windows record", () => {
 // Windows by their number, as Electron numbers them in the order it makes them.
 // Windows by their number, as Electron numbers them in the order it makes them, and the main-process waits of the app's
 // first window, 'first', which collect what each is given.
-function numbered(): { readonly made: (name: string) => [string, number]; readonly main: MainProcessWindows<string> } {
+function numbered(): { readonly made: (name: string) => [string, number]; readonly main: MainProcessWindows<string>; readonly madeAfter: (cutoff: number) => Promise<number[]> } {
   const numbers = new Map<string, number>()
   const main = new MainProcessWindows<string>({ newest: async () => numbers.size })
-  return { made: (name) => (numbers.set(name, numbers.size + 1), [name, numbers.size]), main }
+  return { made: (name) => (numbers.set(name, numbers.size + 1), [name, numbers.size]), main, madeAfter: async (cutoff) => [...numbers.values()].filter((id) => id > cutoff) }
 }
 
 describe("the windows an Electron app makes, as its windows' waits hear of them", () => {
@@ -409,6 +409,50 @@ describe('the window a wait takes of those one step opened', () => {
     const blind = new FirstWindowChoice<string>({ cutoff: () => 1, madeAfter: async () => undefined, isTheWaits: () => undefined, chosen: (popup) => unsaid.resolve(popup) })
     blind.came({ id: 9, hand: () => 'the only one' })
     assert.equal(await unsaid.promise, 'the only one')
+  })
+
+  test("wired as a window's wait is: two windows the main process made at one step, the later told of first, go to two waits in the order the app made them", async () => {
+    const { made, main, madeAfter } = numbered()
+    const told = new ToldWindows<string>()
+    // A wait as an Electron window arms one: the window it is given is marked taken, and one it lets go goes on to the next
+    // wait, this one hearing of nothing more first.
+    const waitIn = (owner: string): Promise<string> => {
+      const chosen = Promise.withResolvers<string>()
+      let wait: MainWindowWait | undefined
+      const choice = new FirstWindowChoice<string>({
+        cutoff: () => wait?.cutoff(),
+        madeAfter,
+        isTheWaits: (id) => told.takenIn(id, owner),
+        chosen: (window, id) => {
+          told.taken(id)
+          wait?.cancel()
+          chosen.resolve(window)
+        },
+        lookAgainMs: 5,
+      })
+      wait = main.wait(owner, (window, id, opener) =>
+        choice.came({
+          id,
+          hand: () => window,
+          leave: () => {
+            wait?.cancel()
+            main.offer(window, id, opener)
+          },
+        }),
+      )
+      return chosen.promise
+    }
+    const older = waitIn('first')
+    const newer = waitIn('first')
+    await main.beforeAction()
+    const [settings, settingsId] = made('settings, made first')
+    const [help, helpId] = made('help, made second')
+    told.told(helpId, null)
+    main.offer(help, helpId, null)
+    await delay(30) // the older wait looks at the app a few times while the settings window is untold
+    told.told(settingsId, null)
+    main.offer(settings, settingsId, null)
+    assert.deepEqual(await Promise.all([older, newer]), ['settings, made first', 'help, made second'])
   })
 
   test('lets every window that came go once ended, and every later one as it comes', () => {

@@ -175,11 +175,19 @@ export class ElectronWindowPage extends PlaywrightPage {
       cutoff: () => main?.cutoff(),
       madeAfter: (cutoff) => this.#app.madeAfter(cutoff),
       isTheWaits: (id) => this.#app.told.takenIn(id, this.#page),
-      chosen: (popup) => finish({ ok: true, popup }),
+      chosen: (popup, id) => {
+        this.#app.told.taken(id)
+        finish({ ok: true, popup })
+      },
     })
     // A window the main process made, or this window's document with no input behind it, is the app's again when not
-    // taken: it goes on to the next wait, if one waits for it.
-    main = this.#app.main.wait(this.#page, (page, id, opener) => choice.came({ id, hand: () => this.#app.adopt(page), leave: () => void this.#app.main.offer(page, id, opener) }))
+    // taken: it goes on to the next wait, if one waits for it. This wait hears of nothing more first, since a window is
+    // let go only once the choice is made or the wait ends, and so is never offered back to it.
+    const letGo = (page: Page, id: number, opener: Page | null): void => {
+      main?.cancel()
+      this.#app.main.offer(page, id, opener)
+    }
+    main = this.#app.main.wait(this.#page, (page, id, opener) => choice.came({ id, hand: () => this.#app.adopt(page), leave: () => letGo(page, id, opener) }))
     document.opened.then(
       async (wait) => {
         // A wait that ran out of time while a window that came is held is answered by the choice, at most its grace later.
