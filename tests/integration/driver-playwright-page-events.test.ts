@@ -154,12 +154,14 @@ for (const { engine, label } of engines) {
     t.diagnostic(`the blocked window asked the server for its document ${site.asked('/opened-unasked')} time(s)`)
   })
 
-  test(`${label}: two windows from one click, the first is kept and the second closed`, async (t) => {
+  test(`${label}: two windows from one click, the first is kept and the second closed, and the browser's log names each`, async (t) => {
     const site = await serve(t)
-    const { browser } = await launched(t, engine)
+    const { browser, log } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')
     assertOk(await click(page, 'twice'))
     await stateOf(page, 'open closed')
+    assert.match(log(), /the page opened (?:http:\/\/127\.0\.0\.1:\d+\/\S+|a window) after a click, a tap or a key press of Retest's, and nothing waited for it; Retest keeps it open beside the page until the test ends/)
+    assert.match(log(), /the page opened (?:http:\/\/127\.0\.0\.1:\d+\/\S+|a window) without a click, a tap or a key press behind it; Retest closed it/)
   })
 
   // Lane G5, C-089: several waits for a window at once, each taking its own, the oldest first, with R8 intact.

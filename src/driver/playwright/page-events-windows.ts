@@ -144,6 +144,16 @@ export function blockedWindowNote(url: string): string {
 }
 
 /**
+ * The browser log's line for a window that input of Retest's let through and nothing waited for (R8): it stays open
+ * beside its page until the test ends, so the record names it as it names a blocked one.
+ *
+ * @example keptWindowNote('http://127.0.0.1:4173/opened?token=1') // "the page opened http://127.0.0.1:4173/opened after a click, a tap or a key press of Retest's, and nothing waited for it; Retest keeps it open beside the page until the test ends"
+ */
+export function keptWindowNote(url: string): string {
+  return `the page opened ${windowAddress(url)} after a click, a tap or a key press of Retest's, and nothing waited for it; Retest keeps it open beside the page until the test ends`
+}
+
+/**
  * A window's address as a record names it: its origin and path, or "a window" for one with no address of the web.
  *
  * @example windowAddress('about:blank') // 'a window'
