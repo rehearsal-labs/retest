@@ -222,7 +222,36 @@ export function checkRecordProblem(record: CheckRecord): string | undefined {
     const problem = patternProblem(pattern)
     if (problem !== undefined) return problem
   }
-  return undefined
+  const anything = containsAnything(record)
+  return anything === undefined ? undefined : `toContainText() with ${anything.phrase}, so it passes on any element`
+}
+
+// Texts a pattern is tried on to tell whether it finds a match in any text: an empty one, a word, spaces and a line
+// break, and a mix of letters, digits and signs. A pattern that matches all of them, as /.*/ or /x?/ does, matches
+// whatever an element holds; one that needs any part of a text, or the whole of an empty one, as /^$/ does, fails one.
+const anyTextProbes: readonly string[] = ['', 'Retest', ' \n', 'a1 B2-?']
+
+/**
+ * Why a `toContainText()` check passes on any element, so it proves nothing, or undefined when it can fail: an empty or
+ * blank text, which every element contains; a pattern that finds a match in any text, as `/x?/` does; an empty list,
+ * which any matches hold, none included; or a list that holds one of the first two. `kind` says which.
+ *
+ * @example containsAnything({ matcher: 'toContainText', text: '  ' })?.phrase // 'an empty text, which every element contains'
+ */
+export function containsAnything(record: CheckRecord): { readonly kind: 'text' | 'pattern' | 'list' | 'empty-list'; readonly phrase: string } | undefined {
+  if (record.matcher !== 'toContainText') return undefined
+  if ('text' in record) return checkText(record.text) === '' ? { kind: 'text', phrase: 'an empty text, which every element contains' } : undefined
+  if ('pattern' in record) return matchesAnyText(record.pattern) ? { kind: 'pattern', phrase: `the pattern ${describeTextMatch(record.pattern)}, which finds a match in any text` } : undefined
+  if (record.texts.length === 0) return { kind: 'empty-list', phrase: 'an empty list, which any elements match, none included' }
+  const found = record.texts.find((text) => (typeof text === 'string' ? checkText(text) === '' : matchesAnyText(text)))
+  if (found === undefined) return undefined
+  const part = typeof found === 'string' ? 'an empty text, which every element contains' : `the pattern ${describeTextMatch(found)}, which finds a match in any text`
+  return { kind: 'list', phrase: `a list that holds ${part}` }
+}
+
+function matchesAnyText({ pattern, flags }: TextPattern): boolean {
+  const unanchored = new RegExp(pattern, flags.replace(/[gy]/g, ''))
+  return anyTextProbes.every((probe) => unanchored.test(probe))
 }
 
 /**

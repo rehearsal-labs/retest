@@ -16,6 +16,9 @@ const names = {
   contentsNested: 'nested wrappers with display contents around text on screen are visible',
   contentsEmpty: 'a wrapper with display contents and no children is hidden',
   contentsText: 'a wrapper with display contents around its own text is visible',
+  componentShown: 'a web component with display contents whose open shadow root shows text is visible',
+  componentNotHidden: 'toBeHidden() fails on a web component with display contents whose open shadow root shows text',
+  componentClosed: 'a web component with display contents whose text is in a closed shadow root reads hidden',
   option: 'an option of a list box on screen is visible',
   inert: 'a click on a button inside an inert part of the page fails saying it is inert, and the page hears no click',
   shadowText: 'an element whose text is in its open shadow root is not empty',
@@ -23,6 +26,9 @@ const names = {
   containsNothing: "toContainText('') is refused by name",
   containsBlank: "toContainText('  ') is refused by name",
   containsNone: 'toContainText([]) is refused by name',
+  containsListEmpty: "toContainText(['Card declined', '']) is refused by name",
+  containsAnyPattern: 'toContainText(/x?/) is refused by name',
+  containsEmptyPattern: 'toContainText(/^$/) is taken, since it needs an empty text',
 } as const
 
 const page = `<!doctype html>
@@ -37,7 +43,21 @@ const page = `<!doctype html>
 <select multiple aria-label="Roles"><option>Admin</option><option>Viewer</option></select>
 <div inert><button type="button" data-testid="inert-save">Save</button></div>
 <error-list data-testid="errors"></error-list>
+<error-banner data-testid="component"></error-banner>
+<closed-banner data-testid="closed"></closed-banner>
 <script>
+customElements.define('error-banner', class extends HTMLElement {
+  constructor() {
+    super()
+    this.attachShadow({ mode: 'open' }).innerHTML = '<style>:host { display: contents }</style><p>Payment refused</p>'
+  }
+})
+customElements.define('closed-banner', class extends HTMLElement {
+  constructor() {
+    super()
+    this.attachShadow({ mode: 'closed' }).innerHTML = '<style>:host { display: contents }</style><p>Closed text</p>'
+  }
+})
 customElements.define('error-list', class extends HTMLElement {
   constructor() {
     super()
@@ -81,6 +101,22 @@ test(${JSON.stringify(names.contentsText)}, async ({ page }) => {
   await expect(page.getByTestId('loose')).toBeVisible()
 })
 
+test(${JSON.stringify(names.componentShown)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Payment refused')).toBeVisible()
+  await expect(page.getByTestId('component')).toBeVisible()
+})
+
+test(${JSON.stringify(names.componentNotHidden)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('component')).toBeHidden({ timeout: 500 }) // a check that must fail: no wait is wanted
+})
+
+test(${JSON.stringify(names.componentClosed)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('closed')).toBeHidden()
+})
+
 test(${JSON.stringify(names.option)}, async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('option', { name: 'Admin' })).toBeVisible()
@@ -115,6 +151,21 @@ test(${JSON.stringify(names.containsNone)}, async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('#nothing-here')).toContainText([])
 })
+
+test(${JSON.stringify(names.containsListEmpty)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('p')).toContainText(['Card declined', ''])
+})
+
+test(${JSON.stringify(names.containsAnyPattern)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('banner')).toContainText(/x?/)
+})
+
+test(${JSON.stringify(names.containsEmptyPattern)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('banner')).toContainText(/^$/, { timeout: 500 }) // a check that must fail: no wait is wanted
+})
 `
 
 test(`what a person sees decides each check and each action, on ${engine.label}`, async (t) => {
@@ -142,6 +193,12 @@ test(`what a person sees decides each check and each action, on ${engine.label}`
     passed(names.contentsEmpty)
     passed(names.contentsText)
   })
+  await t.test('a web component with display contents', () => {
+    passed(names.componentShown)
+    assert.match(failed(names.componentNotHidden, 'check_failed'), /^getByTestId\('component'\) is visible\./)
+    // A closed shadow root cannot be read from outside its element, so the host reads hidden, as on Playwright.
+    passed(names.componentClosed)
+  })
   await t.test(names.option, () => passed(names.option))
   await t.test(names.inert, () => {
     const said = failed(names.inert, 'not_actionable')
@@ -154,8 +211,11 @@ test(`what a person sees decides each check and each action, on ${engine.label}`
   })
   await t.test('an expected text that every element contains', () => {
     for (const name of [names.containsNothing, names.containsBlank]) {
-      assert.match(failed(name, 'usage'), /^toContainText\(\) got an empty text, which every element contains, so the check proves nothing\.\nName the text you expect the element to contain\.$/)
+      assert.match(failed(name, 'usage'), /^toContainText\(\) got an empty text, which every element contains, so the check proves nothing\. If the text comes from a variable, it was empty when the check ran\.\nName the text you expect the element to contain\.$/)
     }
     assert.match(failed(names.containsNone, 'usage'), /^toContainText\(\) got an empty list, which any elements match, none included, so the check proves nothing\.\nName the texts you expect, or check how many elements match with toHaveCount\(\)\.$/)
+    assert.match(failed(names.containsListEmpty, 'usage'), /^toContainText\(\) got a list that holds an empty text, which every element contains, so the check proves nothing\. If a text comes from a variable, it was empty when the check ran\.\nName each text you expect, or check how many elements match with toHaveCount\(\)\.$/)
+    assert.match(failed(names.containsAnyPattern, 'usage'), /^toContainText\(\) got the pattern \/x\?\/, which finds a match in any text, so the check proves nothing\.\nUse a pattern that needs some of the text you expect\.$/)
+    assert.match(failed(names.containsEmptyPattern, 'check_failed'), /getByTestId\('banner'\)/)
   })
 })

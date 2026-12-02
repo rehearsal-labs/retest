@@ -17,10 +17,9 @@ import { urlPatternParts } from '../api/route.ts'
 import { Secret } from '../api/secret.ts'
 import { failure } from '../protocol/failures.ts'
 import { alignEdges, misaligned } from '../protocol/layout-checks.ts'
-import { imageLoaded } from '../protocol/locator-checks.ts'
+import { containsAnything, imageLoaded } from '../protocol/locator-checks.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
-import { checkText } from '../protocol/text.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
@@ -57,9 +56,15 @@ import {
 const evaluateRaw = rawAccessHas('page.evaluate()')
 
 // The type checker and JavaScript callers get the same sentence for a matcher used on the wrong kind of thing.
-// toContainText() with nothing to look for, which every element passes, and how to write a check that can fail.
-const emptyContainedText = 'toContainText() got an empty text, which every element contains, so the check proves nothing.\nName the text you expect the element to contain.'
-const emptyContainedList = 'toContainText() got an empty list, which any elements match, none included, so the check proves nothing.\nName the texts you expect, or check how many elements match with toHaveCount().'
+// What to do about a toContainText() that passes on any element (`containsAnything`), by what made it so. A text from a
+// variable is the likely cause of an empty one, so the refusal says it.
+const fromVariable = ' If the text comes from a variable, it was empty when the check ran.'
+const containsAnythingAdvice: Readonly<Record<'text' | 'pattern' | 'list' | 'empty-list', { readonly note: string; readonly todo: string }>> = {
+  text: { note: fromVariable, todo: 'Name the text you expect the element to contain.' },
+  pattern: { note: '', todo: 'Use a pattern that needs some of the text you expect.' },
+  list: { note: ' If a text comes from a variable, it was empty when the check ran.', todo: 'Name each text you expect, or check how many elements match with toHaveCount().' },
+  'empty-list': { note: '', todo: 'Name the texts you expect, or check how many elements match with toHaveCount().' },
+}
 
 const misplaced = {
   toBe: 'toBe is for values. Use toHaveText or toBeVisible on a locator.',
@@ -896,13 +901,20 @@ class LocatorExpectation {
   toContainText(expected: unknown, options?: unknown): Promise<void> {
     const { timeoutMs, values } = this.#read('toContainText', options, { ignoreCase: 'boolean' })
     const inCase = caseOption(values)
-    // Playwright passes both on any page: every text contains the empty one, and any list of elements, none included,
-    // holds an empty list in order. A check that cannot fail proves nothing, so neither is taken.
-    if (typeof expected === 'string' && checkText(expected) === '') throw misuse(emptyContainedText, this.#scope.run)
-    if (Array.isArray(expected) && expected.length === 0) throw misuse(emptyContainedList, this.#scope.run)
-    if (typeof expected === 'string') return this.#assert({ matcher: 'toContainText', text: expected, ...inCase }, timeoutMs)
-    if (expected instanceof RegExp) return this.#assert({ matcher: 'toContainText', pattern: textPatternOf(expected), ...inCase }, timeoutMs)
-    if (isTextList(expected)) return this.#assert({ matcher: 'toContainText', texts: expected.map(expectedText), ...inCase }, timeoutMs)
+    const record = typeof expected === 'string' ? { matcher: 'toContainText' as const, text: expected, ...inCase }
+      : expected instanceof RegExp ? { matcher: 'toContainText' as const, pattern: textPatternOf(expected), ...inCase }
+      : isTextList(expected) ? { matcher: 'toContainText' as const, texts: expected.map(expectedText), ...inCase }
+      : undefined
+    if (record !== undefined) {
+      // Playwright passes such a check on any element. A check that cannot fail proves nothing, so it is not taken; the
+      // runner refuses it too (`checkRecordProblem`).
+      const anything = containsAnything(record)
+      if (anything !== undefined) {
+        const { note, todo } = containsAnythingAdvice[anything.kind]
+        throw misuse(`toContainText() got ${anything.phrase}, so the check proves nothing.${note}\n${todo}`, this.#scope.run)
+      }
+      return this.#assert(record, timeoutMs)
+    }
     throw misuse(`toContainText() takes the text to look for as a string or a RegExp, or a list of them, received ${formatValue(expected)}.`, this.#scope.run)
   }
 
