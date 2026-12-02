@@ -115,8 +115,8 @@ describe('a record redacted at the end of the run', () => {
     const events = stamp([
       collected,
       { type: 'test.started', ...scope, name: 'fails', file: 'a.retest.ts', location },
-      { type: 'assertion.failed', ...scope, session: 'web', matcher: 'toHaveText', locator: { by: 'testId', value: 'key' }, expected: { text: 'Not the key', truncated: false, length: 11 }, actual: shown, attempts: 1, durationMs: 4, judgedBy: 'parent', failure: { class: 'check_failed', message: `saw ${late}` } },
-      { type: 'test.finished', ...scope, status: 'failed', durationMs: 9, assertionCount: 1, failure: { class: 'check_failed', message: `saw ${late}` }, ending: { kind: 'failed' } },
+      { type: 'assertion.failed', ...scope, session: 'web', matcher: 'toHaveText', locator: { by: 'testId', value: 'key' }, expected: { text: 'Not the key', truncated: false, length: 11 }, actual: shown, attempts: 1, durationMs: 4, failure: { class: 'check_failed', message: `saw ${late}` } },
+      { type: 'test.finished', ...scope, status: 'failed', durationMs: 9, assertionCount: 1, failure: { class: 'check_failed', message: `saw ${late}` }, ending: { kind: 'assertion_failed' } },
     ])
     const record = new RunRecord()
     for (const event of events) record.add(event)
