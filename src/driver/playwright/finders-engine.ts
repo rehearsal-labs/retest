@@ -45,6 +45,13 @@ export const notePasswordsPart: string = ownPart(lookEngineName, 'w')
 export const passwordFieldsPart: string = ownPart(lookEngineName, 't')
 
 /**
+ * The selector of every field of the document Retest typed a secret into, while the page keeps it, as the look engine
+ * remembers them (R1): the door's tree reads it, so such a field's value stays out of the tree whatever the page made
+ * of the text, grouped or changed in case, as it stays out of every look.
+ */
+export const secretFieldsPart: string = ownPart(lookEngineName, 's')
+
+/**
  * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits
  * are written into it; nothing a test or a page gives ever is.
  */
@@ -237,6 +244,8 @@ export const lookEngineSource: string = String.raw`(() => {
         }
         return fields
       }
+      // The door's tree (tree.ts): every field of this document Retest typed a secret into that the page still holds.
+      if (kind === 's') return [...secretFields].filter((field) => field.isConnected)
       throw new Error('Retest asked its look engine for something it does not know')
     },
   }

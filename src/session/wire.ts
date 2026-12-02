@@ -175,10 +175,10 @@ export type EndAnswer = { pid: number; sessions: EndedSession[] }
 
 /**
  * One line of a look's tree: a node's role and name, how deep it sits, the value it shows, its states, and for a
- * password field `valueWithheld`, with no value at all, filled or not (R1, D143). `unread` marks a field whose value was
- * not shown, since Retest could not tell whether it was a password field.
+ * password field or a field Retest typed a secret into `valueWithheld`, with no value at all, filled or not (R1, D143).
+ * `unread` marks a field whose value was not shown, since Retest could not tell whether it was a password field.
  */
-export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password'; unread?: true }
+export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password' | 'secret'; unread?: true }
 
 /** The page's tree as a look read it, at most sixty lines and how many more there were; or why it was not read. */
 export type LookTree = { state: 'read'; lines: TreeLine[]; left: number } | { state: 'not-read'; reason: string }
@@ -311,7 +311,7 @@ const treeLineSchema: Schema<TreeLine> = s.object({
   depth: s.number({ integer: true, min: 0 }),
   value: s.optional(s.string()),
   states: s.array(s.string()),
-  valueWithheld: s.optional(s.literal('password')),
+  valueWithheld: s.optional(s.enum(['password', 'secret'])),
   unread: s.optional(s.literal(true)),
 })
 
