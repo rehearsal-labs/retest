@@ -32,9 +32,10 @@ function read(state: FieldRead['state'], sentUs: number, answeredUs: number, cha
   return { state, changed, sentUs, answeredUs }
 }
 
-// A look at the page that finds no field holding a secret, one that finds `secret`, or one that did not answer.
-function look(state: 'clear' | 'unread', sentUs: number, answeredUs: number): PageLook {
-  return { state, sentUs, answeredUs }
+// A look at the page that finds no field holding a secret, in a top document that has painted unless said, one that
+// finds `secret`, or one that did not answer.
+function look(state: 'clear' | 'unread', sentUs: number, answeredUs: number, painted = true): PageLook {
+  return state === 'clear' ? { state, painted, sentUs, answeredUs } : { state, sentUs, answeredUs }
 }
 
 function holds(secret: string, sentUs: number, answeredUs: number): PageLook {
@@ -158,12 +159,17 @@ describe('a secret typed into a field that shows its text', () => {
   })
 
 
-  test('a field whose document is gone ends the watch', () => {
+  test('a field whose document is gone ends its watch, and stays withheld until a look sees the next document painted', () => {
     const { policy: made } = policy()
     const entry = made.watchSecretEntry({ identity: web, secret: 'password', field: 'fill-1' })
     made.fieldFound(entry, text, 0)
+    made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
     assert.equal(made.fieldRead(entry, read('ended', 300, 320)), 'done')
-    assert.deepEqual(made.stretches().map((stretch) => stretch.endedBy), ['field_gone'])
+    assert.deepEqual(made.stretches().map((stretch) => stretch.endedBy), [undefined])
+    made.pageLooked(web, look('clear', 400, 410, false))
+    assert.equal(kept(made, frame(500, 600)), false, 'the document that went may still be on screen')
+    made.pageLooked(web, look('clear', 700, 710))
+    assert.deepEqual(made.stretches().map((stretch) => [stretch.untilUs, stretch.endedBy]), [[710, 'field_gone']])
   })
 })
 
@@ -296,31 +302,36 @@ describe('a page a secret was typed in, looked at after its field', () => {
     return { ...made, entry }
   }
 
-  test('a field the browser puts back with the secret is withheld from the look before, without a new fill, until a look finds none', () => {
+  test('a field whose document went stays withheld until the next document has painted, and one the browser puts back is withheld again with no new fill', () => {
     const { policy: made, records, at } = typedThenLeft()
-    assert.equal(pending(made, frame(2070, 2080)), true, 'after the field went, a capture waits for a look at the next document')
-    made.pageLooked(web, look('clear', 2100, 2110))
-    assert.equal(kept(made, frame(2065, 2095)), true, 'the look before the browser put the field back confirms what came before it')
-    assert.equal(made.pageLooked(web, holds('apiKey', 2150, 2160)), 'watch')
-    assert.equal(kept(made, frame(2090, 2120)), false, 'withheld from the look before the one that found it')
-    at(2200)
-    const decision
- = made.decide({ identity: web, use: 'failure', source: 'chromium' })
-    assert.equal(decision.capture ? '' : decision.message, 'Retest withheld this capture of web by policy: a field of the page that shows its text holds the secret "apiKey", as when the browser puts back what a field held, and no look had seen it gone.')
+    assert.equal(kept(made, frame(2070, 2080)), false, 'the document that went may still be on screen')
+    made.pageLooked(web, look('clear', 2100, 2110, false))
+    assert.equal(kept(made, frame(2070, 2080)), false, 'a look at a document that has not painted ends nothing')
+    made.pageLooked(web, look('clear', 2200, 2210))
+    assert.equal(pending(made, frame(2215, 2290)), true, 'from the painted look on, a capture waits for the next look')
     made.pageLooked(web, look('clear', 2300, 2310))
-    assert.equal(kept(made, frame(2200, 2305)), false, 'a field may have shown it until the look that found none answered')
-    assert.equal(pending(made, frame(2320, 2330)), true)
-    made.pageLooked(web, look('clear', 2400, 2410))
-    assert.equal(kept(made, frame(2320, 2330)), true)
+    assert.equal(kept(made, frame(2215, 2290)), true)
+    assert.equal(made.pageLooked(web, holds('apiKey', 2350, 2360)), 'watch')
+    assert.equal(kept(made, frame(2320, 2340)), false, 'withheld from the look before the one that found it')
+    at(2400)
+    const decision = made.decide({ identity: web, use: 'failure', source: 'chromium' })
+    assert.equal(decision.capture ? '' : decision.message, 'Retest withheld this capture of web by policy: a field of the page that shows its text holds the secret "apiKey", as when the browser puts back what a field held, and no look had seen it gone.')
+    made.pageLooked(web, look('clear', 2400, 2410, false))
+    assert.equal(made.stretches().at(-1)?.untilUs, undefined, 'the document that held it may still be on screen until the next one paints')
+    made.pageLooked(web, look('clear', 2500, 2510))
+    assert.equal(kept(made, frame(2450, 2505)), false, 'a field may have shown it until the look that found none answered')
+    assert.equal(pending(made, frame(2520, 2530)), true)
+    made.pageLooked(web, look('clear', 2600, 2610))
+    assert.equal(kept(made, frame(2520, 2530)), true)
     const stretches = made.stretches().map((stretch) => [stretch.secret, stretch.fromUs, stretch.untilUs, stretch.endedBy, stretch.cause])
-    assert.deepEqual(stretches, [['apiKey', 1100, 2060, 'field_gone', 'text'], ['apiKey', 2100, 2310, 'field_gone', 'text']])
+    assert.deepEqual(stretches, [['apiKey', 1100, 2210, 'field_gone', 'text'], ['apiKey', 2300, 2510, 'field_gone', 'text']])
     assert.deepEqual(records.map((record) => record.type), ['capture.withheld', 'capture.resumed', 'capture.withheld', 'capture.resumed'])
   })
 
-  test('a look that did not answer confirms nothing', () => {
+  test('a look that did not answer confirms and ends nothing', () => {
     const { policy: made } = typedThenLeft()
     assert.equal(made.pageLooked(web, look('unread', 2100, 3100)), 'watch')
-    assert.equal(pending(made, frame(2070, 2080)), true)
+    assert.equal(made.stretches()[0]?.untilUs, undefined)
   })
 
   test('a fill whose keys never went ends the page watch it began, and one after keys went keeps it', () => {

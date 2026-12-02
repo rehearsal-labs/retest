@@ -27,7 +27,9 @@ import { loadPlaywright } from './library.ts'
 // From just before a page's first watched fill until its session ends, the driver also looks at the whole page every
 // `readEveryMs`: a browser puts a text field's value back after a reload or a move through history, into a document no
 // read follows. A look asks each document of the page on an origin a secret of the page may be typed on whether any
-// field that shows its text holds such a secret, and answers with the secret's name or none. The look is told salted
+// field that shows its text holds such a secret, and answers with the secret's name or none, and asks the page's top
+// document whether it has painted since it came up: an engine can keep the document before it on screen until then,
+// as WebKit's stream does on Windows, so a field whose document went stays withheld until then. The look is told salted
 // SHA-256 digests of each secret, never its text, and digests each field's text in Playwright's utility world, where the
 // page's scripts cannot reach: no field's text, digest or length leaves the page. The salt is made once per process and
 // written only into the finder's source, so no selector a look sends, and no failure of one, carries it.
@@ -118,6 +120,7 @@ const engineSource = String.raw`(() => {
   const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').get
   const parentOf = Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get
   const shadowOf = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get
+  const paints = Performance.prototype.getEntriesByType
   const documentAll = Document.prototype.querySelectorAll
   const fragmentAll = DocumentFragment.prototype.querySelectorAll
   const contains = Node.prototype.contains
@@ -202,6 +205,7 @@ const engineSource = String.raw`(() => {
   }
   // The name of a secret a field of the document shows, or null. A field the driver reads on its own is left to that read.
   const look = (request) => {
+    if (request.digests.length === 0 && request.latest === null) return null
     const secrets = new Map(request.digests.map((entry) => [entry.digest, entry.secret]))
     const skipped = new Set(request.skip.map((token) => fields.get(token)?.element))
     for (const element of fieldsIn(document, [])) {
@@ -224,7 +228,7 @@ const engineSource = String.raw`(() => {
   }
   const run = (root, body) => {
     const request = decode(body)
-    if (request.op === 'look') return [answer({ holds: look(request) })]
+    if (request.op === 'look') return [answer({ holds: look(request), painted: paints.call(performance, 'paint').length > 0 })]
     if (request.op === 'watch') {
       if (!(root instanceof Element)) return []
       let state = fields.get(request.token)
@@ -270,7 +274,7 @@ const readSchema = s.union([
   s.object({ known: s.literal(false) }),
 ])
 
-const lookSchema = s.object({ holds: s.nullable(s.string()) })
+const lookSchema = s.object({ holds: s.nullable(s.string()), painted: s.boolean() })
 
 /** What one read of a field answered: the field in its document, or `known: false` when its document no longer has it. */
 type FieldAnswer = { known: true; kind: 'input' | 'textarea' | 'editable' | 'other'; inputType: string | null; connected: boolean; empty: boolean; changes: number }
@@ -306,10 +310,10 @@ function readAnswer(text: string | null): ReadAnswer {
   return answer.value
 }
 
-function lookAnswer(text: string | null): string | null {
+function lookAnswer(text: string | null): { readonly holds: string | null; readonly painted: boolean } {
   const answer = parse(lookSchema, text === null ? null : JSON.parse(text))
   if (!answer.ok) throw new Error(`Retest's look at a page answered what Retest cannot read: ${answer.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
-  return answer.value.holds
+  return answer.value
 }
 
 /**
@@ -473,26 +477,33 @@ async function readOnce(session: PageSession, field: Watched): Promise<FieldWatc
   return told
 }
 
-// One look at every document of the page on an origin a secret of the page may be typed on, told to the runner's watch
-// with when it was sent and when it answered: the first secret a field shows, none, or a look that did not answer.
+// One look at the page, told to the runner's watch with when it was sent and when it answered: at every document of the
+// page on an origin a secret of the page may be typed on, for the first secret a field shows, and at the top document
+// whatever its origin, for whether it has painted; or a look that did not answer.
 async function lookOnce(session: PageSession, watcher: Watcher, looks: Looks): Promise<FieldWatchAnswer> {
   const { watch } = looks
   if (session.page.isClosed()) return 'done'
   const sentUs = watch.clock()
-  const frames = session.page.frames().filter((frame) => !frame.isDetached() && looks.origins.has(originOf(frame.url()) ?? ''))
+  const top = session.page.mainFrame()
+  const onOrigin = (frame: Frame): boolean => looks.origins.has(originOf(frame.url()) ?? '')
+  const frames = [top, ...session.page.frames().filter((frame) => frame !== top && !frame.isDetached() && onOrigin(frame))]
   const digests = [...looks.digests].map(([digest, secret]) => ({ digest, secret }))
-  const request = fieldPart({ op: 'look', digests, latest: looks.latest ?? null, skip: [...watcher.found], reveals: revealsPasswords(session) })
+  const fields = fieldPart({ op: 'look', digests, latest: looks.latest ?? null, skip: [...watcher.found], reveals: revealsPasswords(session) })
+  const paintOnly = fieldPart({ op: 'look', digests: [], latest: null, skip: [], reveals: false })
   let unread = false
+  let painted = false
   for (const frame of frames) {
-    let holds: string | null
+    let answer: { readonly holds: string | null; readonly painted: boolean }
     try {
-      holds = lookAnswer(await ownPartIn(frame, engineName, request).textContent({ timeout: readTimeoutMs }))
+      answer = lookAnswer(await ownPartIn(frame, engineName, onOrigin(frame) ? fields : paintOnly).textContent({ timeout: readTimeoutMs }))
     } catch {
       // A frame that went while it was looked at takes its fields with it; any other failure is a look that did not answer.
-      if (!frame.isDetached() && !session.page.isClosed()) unread = true
+      if (frame === top || (!frame.isDetached() && !session.page.isClosed())) unread = true
       continue
     }
-    if (holds !== null) return watch.look({ state: 'holds', secret: holds, sentUs, answeredUs: watch.clock() })
+    if (frame === top) painted = answer.painted
+    if (answer.holds !== null) return watch.look({ state: 'holds', secret: answer.holds, sentUs, answeredUs: watch.clock() })
   }
-  return watch.look({ state: unread ? 'unread' : 'clear', sentUs, answeredUs: watch.clock() })
+  return watch.look(unread ? { state: 'unread', sentUs, answeredUs: watch.clock() } : { state: 'clear', painted, sentUs, answeredUs: watch.clock() })
 }
+

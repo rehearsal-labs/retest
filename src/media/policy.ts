@@ -214,7 +214,9 @@ export type SecretEntry = { readonly id: number; readonly masked: boolean; reado
  * What the driver read of the field a secret went into, after the last key and on each later read (C-063, C-064). The
  * field `masks` what it holds, `shows` it, holds nothing (`empty`), is out of its document but may come back (`gone`), or
  * its document is gone (`ended`), so this element can show nothing again; `unread` is a read that did not answer. A
- * field the browser puts back into another document is for the page's looks to find (`PageLook`).
+ * field the browser puts back into another document is for the page's looks to find (`PageLook`), and a field whose
+ * document is gone stays withheld until a look sees the next document painted, since an engine can keep the old
+ * document's pixels on screen until then.
  * `changed` is true when, since the read before, the field's `type` was set or the field was put back into its
  * document, which a read cannot see after the fact. `sentUs` is when the read was sent and `answeredUs` when its answer
  * came, on the run's clock: what the read saw holds from `sentUs` back to the read before, and the field may have
@@ -234,11 +236,13 @@ export type FieldWatchAnswer = 'watch' | 'done'
  * A look at the documents of a page a secret was typed in, for a field that shows its text and holds a secret typed
  * there: a field `holds` the secret named, none does (`clear`), or the look did not answer (`unread`). A browser puts a
  * text field's value back after a reload or a move through history, so another document can hold what was typed into
- * this one. `sentUs` and `answeredUs` are as a field read's: what the look found held from `sentUs` back to the look
- * before, and a field may have shown what it held until `answeredUs`.
+ * this one. A clear look says whether the page's top document has `painted` since it came up: until it has, an engine
+ * can still show the document before it. `sentUs` and `answeredUs` are as a field read's: what the look found held from
+ * `sentUs` back to the look before, and a field may have shown what it held until `answeredUs`.
  */
 export type PageLook =
-  | { readonly state: 'clear' | 'unread'; readonly sentUs: number; readonly answeredUs: number }
+  | { readonly state: 'clear'; readonly painted: boolean; readonly sentUs: number; readonly answeredUs: number }
+  | { readonly state: 'unread'; readonly sentUs: number; readonly answeredUs: number }
   | { readonly state: 'holds'; readonly secret: string; readonly sentUs: number; readonly answeredUs: number }
 
 /**
@@ -266,8 +270,9 @@ type Stretch = {
   readonly exposedFromUs?: number
   untilUs?: number
   endedBy?: StretchEnd
-  // Set once the page opened another document, for a stretch whose field no read follows: the first look at the page
-  // sent after it that finds no field holding a secret ends the stretch.
+  // Set once the field's document is gone, or the page opened another document for a stretch whose field no read
+  // follows: the first look at the page sent after it that finds no field holding a secret, in a document that has
+  // painted, ends the stretch.
   lookEndsAfterUs?: number
   readonly withheld: { screenshots: number; frames: number }
 }
@@ -441,12 +446,17 @@ export class PixelCapturePolicy {
       watch.stretch = this.#open({ scope: watch.scope, secret: watch.secret, field: watch.field, cause: shows ? 'text' : 'unknown', fromUs: watch.confirmedUs })
     }
     if (shows) return this.#woken('watch')
-    if (watch.stretch !== undefined) {
+    if (watch.stretch !== undefined && read.state === 'ended') {
+      // The document went, and its pixels may stay on screen until the next one paints, which a look sees.
+      watch.stretch.lookEndsAfterUs ??= read.answeredUs
+      watch.stretch = undefined
+    } else if (watch.stretch !== undefined) {
       // The field may have shown the secret until its answer came.
       this.#close(watch.stretch, read.state === 'masks' ? 'field_masked' : read.state === 'empty' ? 'field_empty' : 'field_gone', read.answeredUs)
       watch.stretch = undefined
       watch.confirmedUs = Math.max(watch.confirmedUs, read.answeredUs)
     } else watch.confirmedUs = Math.max(watch.confirmedUs, read.sentUs)
+
     if (read.state === 'empty' || read.state === 'ended') {
       watch.ended = true
       this.#arm(watch.scope)
@@ -508,8 +518,8 @@ export class PixelCapturePolicy {
   /**
    * Call with each look at the page of a watched fill, from just before its first key until the session ends. Answers
    * `done` once the session's page watch has ended, `watch` while it lasts. A look that finds a field holding a secret
-   * withholds from the look before until a look finds none; a look that finds none, sent after the page opened another
-   * document, also ends each stretch whose field no read follows.
+   * withholds from the look before until a look finds none in a document that has painted; such a look, sent after a
+   * field's document went or the page opened another document, also ends each stretch whose field no read follows.
    */
   pageLooked(identity: RecordIdentity, look: PageLook): FieldWatchAnswer {
     const scope = scopeOf(identity)
@@ -521,13 +531,16 @@ export class PixelCapturePolicy {
       return this.#woken('watch')
     }
     if (page.stretch !== undefined) {
+      // The document whose field held the secret may still be on screen until the one after it paints.
+      if (!look.painted) return 'watch'
       // A field may have shown the secret until the look's answer came.
       this.#close(page.stretch, 'field_gone', look.answeredUs)
       page.stretch = undefined
       page.confirmedUs = Math.max(page.confirmedUs, look.answeredUs)
     } else page.confirmedUs = Math.max(page.confirmedUs, look.sentUs)
     for (const stretch of this.#stretches) {
-      if (stretch.untilUs !== undefined || stretch.scope.sessionId !== scope.sessionId || stretch.lookEndsAfterUs === undefined || look.sentUs < stretch.lookEndsAfterUs) continue
+      if (!look.painted || stretch.untilUs !== undefined || stretch.scope.sessionId !== scope.sessionId || stretch.lookEndsAfterUs === undefined || look.sentUs < stretch.lookEndsAfterUs) continue
+
       this.#close(stretch, 'field_gone', look.answeredUs)
       for (const watch of this.#watches.values()) {
         if (watch.stretch !== stretch) continue

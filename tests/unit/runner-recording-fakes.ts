@@ -270,7 +270,7 @@ export class FramedPage extends FakePage {
       const sentUs = watch.clock()
       if (!fieldDone) fieldDone = watch.read({ state: left ? 'ended' : 'shows', changed: false, sentUs, answeredUs: watch.clock() }) === 'done'
       if (fieldDone) stop()
-      if (watch.look({ state: 'clear', sentUs, answeredUs: watch.clock() }) === 'done' && fieldDone) clearInterval(timer)
+      if (watch.look({ state: 'clear', painted: true, sentUs, answeredUs: watch.clock() }) === 'done' && fieldDone) clearInterval(timer)
     }, 20)
     timer.unref()
   }
