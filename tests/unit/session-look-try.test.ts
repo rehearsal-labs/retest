@@ -7,11 +7,13 @@ import type { RunHolderOptions, RunProject } from './session-run-fixtures.ts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { describe, test } from 'node:test'
 import { sessionCommandWith } from '../../src/cli/commands/session.ts'
+import { CliError, UsageError } from '../../src/cli/errors.ts'
 import { configFileName } from '../../src/config/load.ts'
 import { parse } from '../../src/protocol/schema.ts'
-import { answerText } from '../../src/session/answer-text.ts'
+import { answerText, shellLines } from '../../src/session/answer-text.ts'
 import { noTreeReason, readPart } from '../../src/session/look.ts'
 import { lookAnswerSchema, refusedAs, tryAnswerSchema, wireName, wireVersion } from '../../src/session/wire.ts'
 import { retestVersion } from '../../src/version.ts'
@@ -101,9 +103,11 @@ describe('a part of the page, as a look names it', () => {
 
 type Ran = { code: number; stdout: string; calls: SessionCall[]; signals: (AbortSignal | undefined)[] }
 
-async function command(args: readonly string[], answer: ClientAnswer): Promise<Ran> {
+// A session command run against a fake client: `files` are written to its folder, and `input` is its standard input.
+async function command(args: readonly string[], answer: ClientAnswer, given: { readonly files?: Readonly<Record<string, string>>; readonly input?: string } = {}): Promise<Ran> {
   const cwd = tempFolder('retest-session-look-')
   writeFileSync(join(cwd, 'retest.config.ts'), 'export default {}\n')
+  for (const [name, text] of Object.entries(given.files ?? {})) writeFileSync(join(cwd, name), text)
   const calls: SessionCall[] = []
   const signals: (AbortSignal | undefined)[] = []
   const connect: ConnectSession = async () => ({
@@ -114,7 +118,7 @@ async function command(args: readonly string[], answer: ClientAnswer): Promise<R
     },
   })
   const stdout = capture()
-  const code = await sessionCommandWith(connect).run(args, dependencies(cwd, stdout))
+  const code = await sessionCommandWith(connect, () => Readable.from([given.input ?? ''])).run(args, dependencies(cwd, stdout))
   return { code, stdout: stdout.text, calls, signals }
 }
 
@@ -156,6 +160,42 @@ describe('retest session look and try', () => {
     const failed = await command(['try', 's1', "await page.getByRole('button', { name: 'Pay now' }).click()"], { ok: true, answer: refusedTry })
     assert.deepEqual(failed.calls, [{ call: 'try', args: { session: 's1', line: "await page.getByRole('button', { name: 'Pay now' }).click()" } }])
     assert.deepEqual([failed.code, failed.stdout], [1, `${refusedTryText.join('\n')}\n`])
+  })
+
+  test('try takes its line from a file, or from standard input with --from -, one line break at its end left out', async () => {
+    const line = 'await expect(page.getByTestId("cart-total")).toHaveText("$47.50")'
+    const fromFile = await command(['try', 's1', '--from', 'line.txt'], { ok: true, answer: passedTry }, { files: { 'line.txt': `${line}\n` } })
+    assert.deepEqual(fromFile.calls, [{ call: 'try', args: { session: 's1', line } }])
+    assert.deepEqual([fromFile.code, fromFile.stdout], [0, `${passedTryText.join('\n')}\n`])
+    const fromInput = await command(['try', '--from', '-'], { ok: true, answer: passedTry }, { input: `${line}\r\n` })
+    assert.deepEqual(fromInput.calls, [{ call: 'try', args: { line } }])
+    await assert.rejects(command(['try', '--from', '-'], { ok: true, answer: passedTry }, { input: '\n' }), (error: unknown) => error instanceof UsageError && error.message === 'Standard input holds no line of test code.')
+    await assert.rejects(command(['try', '--from', 'none.txt'], { ok: true, answer: passedTry }), (error: unknown) => error instanceof CliError && /^Retest could not read the line from none\.txt: /.test(error.message))
+  })
+
+  test('a failed line typed as an argument that a shell may have changed says so, and how to pass it; one from a file never does', async () => {
+    const shell = 'A shell may have changed this line before Retest got it. Inside double quotes, it replaces each $ and the name after it, runs what is between backticks and drops backslashes. Put the line in single quotes, or pass it with --from <file>, or with --from - on standard input.'
+    // What a shell leaves of '$TOKEN' inside double quotes: an empty string.
+    const emptied = "await page.getByLabel('Token').fill('')"
+    const failed = await command(['try', 's1', emptied], { ok: true, answer: refusedTry })
+    const said = shellLines({ call: 'try', args: { session: 's1', line: emptied } }, { ok: true, answer: refusedTry })
+    assert.equal(said.join(' '), shell)
+    assert.deepEqual([failed.code, failed.stdout], [1, `${[...refusedTryText, ...said].join('\n')}\n`])
+    // A line that did not parse, as the loader says it.
+    const unparsed: TryAnswer = { ...refusedTry, steps: [], failure: { class: 'test_error', message: "Node's TypeScript transformer cannot read line.retest.ts:3: Expression expected." } }
+    assert.match((await command(['try', 's1', 'await expect(page).toHaveTitle(`)'], { ok: true, answer: unparsed })).stdout, /A shell may have changed this line before Retest got it\./)
+    assert.doesNotMatch((await command(['try', 's1', '--from', 'line.txt'], { ok: true, answer: refusedTry }, { files: { 'line.txt': emptied } })).stdout, /A shell may have changed/)
+    assert.doesNotMatch((await command(['try', 's1', "await page.getByRole('button', { name: 'Pay now' }).click()"], { ok: true, answer: refusedTry })).stdout, /A shell may have changed/, 'a failure of the page says nothing of the shell')
+    assert.deepEqual(shellLines({ call: 'try', args: { line: emptied } }, { ok: true, answer: passedTry }), [], 'a line that passed says nothing of the shell')
+  })
+
+  test('--json exits as the text does, and a try says in it that it is not a pass', async () => {
+    const failed = await command(['try', 's1', "await page.getByRole('button', { name: 'Pay now' }).click()", '--json'], { ok: true, answer: refusedTry })
+    assert.equal(failed.code, 1)
+    const printed: unknown = JSON.parse(failed.stdout)
+    assert.deepEqual(printed, { ok: true, answer: refusedTry, verdict: 'none: a try is not a pass, and only run decides whether the test passes' })
+    assert.equal((await command(['look', '--json'], { ok: true, answer: keptLook })).code, 0)
+    assert.equal((await command(['look', '--json'], { ok: false, failure: { class: 'usage', message: 'No session is open.' } })).code, 2)
   })
 })
 

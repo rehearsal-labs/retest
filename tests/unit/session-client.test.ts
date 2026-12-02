@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { rmSync, writeFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { parse } from '../../src/protocol/schema.ts'
-import { SessionClient } from '../../src/session/client.ts'
+import { endingRecordMs, endWithinMs, SessionClient } from '../../src/session/client.ts'
 import { configOf, holderPlace } from '../../src/session/place.ts'
 import { serveHolder } from '../../src/session/server.ts'
 import { listAnswerSchema, openAnswerSchema, refusedAs } from '../../src/session/wire.ts'
@@ -137,10 +137,10 @@ describe('the session client', () => {
   test('a call right after a holder began to end waits for it to leave, and never reads it as one that died', async (t) => {
     const made = project(t)
     const caller = client(t, made)
-    // A holder that is ending: it no longer listens, its record names a process that runs, and a moment later it writes
-    // how it ended and removes its record.
+    // A holder that is ending: it no longer listens, its record names a process that runs and says it began to end, and
+    // a moment later it writes how it ended and removes its record.
     const ending = (): void => {
-      writeFileSync(made.place.record, `${JSON.stringify({ pid: process.pid, startedAt: '2026-11-30T10:00:00.000Z', retest: '0.6.0', project: made.place.project, address: made.place.address })}\n`)
+      writeFileSync(made.place.record, `${JSON.stringify({ pid: process.pid, startedAt: '2026-11-30T10:00:00.000Z', retest: '0.6.0', project: made.place.project, address: made.place.address, endingAt: new Date().toISOString() })}\n`)
       const leaves = setTimeout(() => {
         writeFileSync(made.place.ended, `${JSON.stringify({ kind: 'ended', endedAt: '2026-11-30T10:00:01.000Z', why: 'last-session-ended', sessions: [{ id: 's1', app: 'web', ending: 'ended' }] })}\n`)
         rmSync(made.place.record, { force: true })
@@ -157,6 +157,25 @@ describe('the session client', () => {
     assert.equal(opened(reopened).id, 's1')
     assert.deepEqual(made.starts, ['ready'], 'one holder started, once the ending one had left')
     assert.ok((await caller.call({ call: 'close', args: {} })).ok)
+  })
+
+  test("a dead holder's record whose process id another process has now is no reason to wait: the next call starts at once", async (t) => {
+    const made = project(t)
+    const caller = client(t, made)
+    // The process this test runs in has the record's id: a holder that died, its id since given to something else. A
+    // record that says the holder began to end longer ago than a holder takes to end is the same.
+    const records = [{}, { endingAt: new Date(Date.now() - endingRecordMs - 1000).toISOString() }]
+    for (const extra of records) {
+      writeFileSync(made.place.record, `${JSON.stringify({ pid: process.pid, startedAt: '2026-11-30T10:00:00.000Z', retest: '0.6.0', project: made.place.project, address: made.place.address, ...extra })}\n`)
+      const started = performance.now()
+      const listing = await caller.call({ call: 'list', args: {} })
+      assert.ok(performance.now() - started < endWithinMs / 2, `the list answered at once, in ${Math.round(performance.now() - started)} ms`)
+      assert.deepEqual(listing.lastHolder, { kind: 'died', pid: process.pid, startedAt: '2026-11-30T10:00:00.000Z' })
+      const reopened = await caller.call({ call: 'open', args: {} })
+      assert.match(opened(reopened).id, /^s\d+$/, 'an open starts a holder of its own at once')
+      assert.ok((await caller.call({ call: 'close', args: {} })).ok)
+      await waitForEnding(made.place)
+    }
   })
 
   test('two clients that start at once share one holder, and the second holder never listens', async (t) => {
