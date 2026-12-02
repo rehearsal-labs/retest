@@ -20,7 +20,7 @@ import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.
 import { s } from '../../protocol/schema.ts'
 import { reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
-import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
+import { centreFailure, lastFailedCheck, notReady, unfit, type CentreRead, type Where } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { Call, DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout, Refusal } from './errors.ts'
@@ -577,8 +577,8 @@ async function coverOverFrame(session: PageSession, recipe: LocatorRecipe, actio
   const [outer] = recipe.frame ?? []
   const waitedMs = failure.details?.['waitedMs']
   if (outer === undefined || failure.details?.['check'] !== 'hit-target' || failure.details['covering'] !== null || typeof waitedMs !== 'number') return failure
-  const covering = await coveringOf(buildSteps(session.page, frameLocator(outer, recipe)).locator)
-  return covering === null ? failure : notReady(action, 'hit-target', covering, waitedMs)
+  const centre = await readCentre(buildSteps(session.page, frameLocator(outer, recipe)).locator)
+  return centre.kind === 'covered' ? notReady(action, 'hit-target', centre.by, waitedMs) : failure
 }
 
 // Lane D3: Playwright presses a click's modifiers before its press and lets them go after it. A call cut once input may
@@ -693,8 +693,8 @@ export async function thrownFailure(session: PageSession, call: Call, error: unk
   if (isTimeout(error) && !call.inputSent && call.signal?.aborted !== true) {
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
-      const covering = failed === 'hit-target' && located !== undefined ? await coveringOf(located, where.at) : null
-      return notReady(action, failed, covering, timeoutMs, where)
+      if (failed === 'hit-target' && located !== undefined) return centreFailure(action, await readCentre(located, where.at), timeoutMs, where)
+      return notReady(action, failed, null, timeoutMs, where)
     }
   }
   return failureFromPlaywright(error, { command: action, timeoutMs, inputSent: call.inputSent, lost, signal: call.signal })
@@ -743,16 +743,21 @@ export async function awaitReady(session: PageSession, locator: Locator, action:
 }
 
 /**
- * The element at the centre of one Playwright's wait found covered, or at the point of it the test named (lane D3),
- * read once its time is up, or null.
+ * What is at the centre of an element one of Playwright's waits found covered, or at the point of it the test named
+ * (lane D3), read once its time is up, with a short time of its own. A look that gets no answer in that time says so,
+ * as `unread`, never that nothing is there; one whose element is gone says the element went.
+ *
+ * @example await readCentre(locator) // { kind: 'covered', by: '<div id="cookies">' }
  */
-export async function coveringOf(locator: Locator, at?: ElementPoint): Promise<string | null> {
+export async function readCentre(locator: Locator, at?: ElementPoint): Promise<CentreRead> {
   try {
     const ask = { enabled: false, editable: false, hit: true, focus: false, ...(at === undefined ? {} : { at }) }
     const read = await readInPlaywrightWorld({ locator }, { read: 'ready', ask }, readinessSchema, explainingMs)
-    return read.ok ? null : read.covering
-  } catch {
-    return null
+    if (read.ok) return { kind: 'clear' }
+    if (read.check !== 'hit-target') return { kind: 'failed', check: read.check }
+    return read.covering === null ? { kind: 'nothing' } : { kind: 'covered', by: read.covering }
+  } catch (error) {
+    return isGoneOrMany(error) ? { kind: 'failed', check: 'attached' } : { kind: 'unread' }
   }
 }
 

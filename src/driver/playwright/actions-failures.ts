@@ -106,6 +106,41 @@ export function notReady(action: string, check: Check, covering: string | null, 
 }
 
 /**
+ * What a look at an element's centre found once a wait for it ran out: another element there, named; no element there;
+ * the element itself, since what covered it had gone; another check it failed first; or no answer, as on a loaded
+ * machine.
+ */
+export type CentreRead =
+  | { readonly kind: 'covered'; readonly by: string }
+  | { readonly kind: 'nothing' }
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'failed'; readonly check: Check }
+  | { readonly kind: 'unread' }
+
+/**
+ * The failure for an element Playwright's wait found would not take a press at its centre, or at the point the test
+ * named, until its time ran out, from a look at it then. It says only what the look found: the element on top, named; no
+ * element; a cover gone by the time Retest looked; or a look that gave no answer, never "no element" for a look that
+ * could not tell.
+ *
+ * @example centreFailure("click getByTestId('pay')", { kind: 'unread' }, 10000).message // "Could not click getByTestId('pay') within 10000 ms: another element would take a press at its centre, and Retest could not read in time which."
+ */
+export function centreFailure(action: string, centre: CentreRead, waitedMs: number, where: Where = {}): Failure {
+  if (centre.kind === 'covered') return notReady(action, 'hit-target', centre.by, waitedMs, where)
+  if (centre.kind === 'nothing') return notReady(action, 'hit-target', null, waitedMs, where)
+  if (centre.kind === 'failed') return notReady(action, centre.check, null, waitedMs, where)
+  const { subject, at } = where
+  const spot = at === undefined ? 'centre' : `point { x: ${at.x}, y: ${at.y} }`
+  const reason = centre.kind === 'unread'
+    ? `another element would take a press at its ${spot}, and Retest could not read in time which`
+    : `another element would take a press at its ${spot} until the time ran out, and was gone when Retest looked`
+  const said = subject === undefined ? reason : `${subject.named}: ${reason}`
+  const place = at === undefined ? {} : { atX: at.x, atY: at.y }
+  const details = { ...(subject === undefined ? {} : { element: subject.role }), check: 'hit-target', covering: null, centre: centre.kind === 'unread' ? 'unread' : 'cleared', waitedMs, ...place }
+  return unreachedFailure({ action, check: 'hit-target', said, covered: true, waitedMs, details })
+}
+
+/**
  * The failure for input that waits for the page to open the document it is on its way to, and whose time ran out
  * first.
  *
