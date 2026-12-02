@@ -220,11 +220,14 @@ await expect(page.getByTestId('error-banner')).toBeHidden() // passed on 0.5.2 w
 ### `toContainText()` needs something to look for
 
 Playwright passes `toContainText('')` on any element, since every text contains the empty one, and a text of spaces
-alone is the same once its spaces are read. It passes `toContainText([])` on any page, even where nothing matches.
-Retest refuses each as `usage`, before it looks at the page, since a check that cannot fail proves nothing.
+alone is the same once its spaces are read. A pattern such as `/.*/` or `/x?/` finds a match in any text, so it passes
+too. It passes `toContainText([])` on any page, even where nothing matches, and a list that holds an empty text or such
+a pattern. Retest refuses each as `usage`, before it looks at the page, since a check that cannot fail proves nothing.
+A pattern that needs the whole text to be empty, such as `/^$/`, can fail, and is allowed.
 
 ```ts
 await expect(banner).toContainText(expected.message) // refused when expected.message came back empty
+await expect(banner).toContainText(/.*/) // refused; use a pattern that needs some of the text you expect
 await expect(page.getByRole('listitem')).toContainText([]) // refused; use toHaveCount() to check how many match
 ```
 
