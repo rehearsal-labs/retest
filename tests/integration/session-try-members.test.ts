@@ -12,7 +12,7 @@ import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { servePages } from './browser-harness.ts'
 import { configSource, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
-import { filesHolding, textHolds } from './secret-search.ts'
+import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
 // A try line on a screen a run kept may use the members phase D added, as a test may: dblclick(), selectOption(),
 // setChecked(), the checks of what they did and a read, each through `retest session try`. On Retest's own drivers,
@@ -50,8 +50,25 @@ const passwordPage = `<!doctype html><title>Sign in · Try test</title>
 </form>
 <script>document.querySelector('[data-testid=password]').value = ${JSON.stringify([password.slice(0, 5), password.slice(5, 10), password.slice(10)])}.join('')</script>`
 
+// A field that takes none of the text a fill types, in each engine's own way, as the driver's fill-words test makes it:
+// a beforeinput listener cancels the text where the browser lets it; on Firefox, whose fill is one composition no
+// listener can cancel, the field turns read-only as the composition starts.
+const refusingPage = `<!doctype html><meta charset="utf-8"><title>Refusing · Try test</title>
+<label>Name <input id="name"></label>
+<script>
+  const field = document.querySelector('#name')
+  field.addEventListener('beforeinput', (event) => event.preventDefault())
+  field.addEventListener('compositionstart', () => { field.readOnly = true })
+</script>`
+
+// The text a fill types into the refusing field. The test file and the try line make it from its parts as they run, so
+// neither holds any part of it the search looks for.
+const marker = 'marker-door-k8vq3'
+const madeMarker = `[${marker.split('-').map((part) => JSON.stringify(part)).join(', ')}].join('-')`
+
 // The first test types the secret, then fails at its check, so the run keeps the screen. The second passes one value
-// check on the password field and fails another, so its trace and its run folder hold both checks.
+// check on the password field and fails another, so its trace and its run folder hold both checks. The third fills the
+// refusing field, so its run fails on the fill and keeps that screen.
 const signUp = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
 test('signs up', async ({ page }) => {
@@ -64,6 +81,11 @@ test('checks the password', async ({ page }) => {
   await page.goto('/password')
   await expect(page.getByTestId('password')).not.toHaveValue('')
   await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 }) // fails on purpose, well within the test's time
+})
+
+test('signs in with a name the page refuses', async ({ page }) => {
+  await page.goto('/refusing')
+  await page.getByLabel('Name').fill(${madeMarker})
 })
 `
 
@@ -110,7 +132,7 @@ type Kept = {
 
 // A project whose red test at `line` failed at its check, run with --keep, so the screen is kept as s1.
 async function keptScreen(t: TestContext, engine: WebEngine, line: number): Promise<Kept> {
-  const site = await servePages(t, { '/': page, '/password': passwordPage })
+  const site = await servePages(t, { '/': page, '/password': passwordPage, '/refusing': refusingPage })
   const folder = await scratchFolder(t, 'retest-session-members-')
   await writeFiles(folder, {
     'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { code: env('TRY_CODE') } }`),
@@ -273,5 +295,38 @@ for (const engine of engines) {
     const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
     assert.equal([...printed, ...client.answers].some((text) => textHolds(text, password)), false, "nothing either door printed or returned holds the password field's value in any form")
     assert.deepEqual(filesHolding(folder, password, locked), [], "no file of the project holds the password field's value, the run folder and the holder's files included")
+  })
+}
+
+// D206: a fill whose field takes none of its text fails, and no fill failure holds the text it typed. A door's try goes
+// through the same driver, so the run's red fill and the same fill tried on its kept screen answer alike, and neither
+// the door's output, its trace nor any file of the project holds the text typed.
+const notTaken = 'the page received the text, but the field took none of it'
+const notReached = "but the text never reached the element's document"
+
+for (const engine of engines) {
+  test(`a fill the field takes none of fails through the door as in a run, and nothing holds its text, on ${engine}`, { timeout: 900_000 }, async (t) => {
+    const kept = await keptScreen(t, engine, 15)
+    const { command, printed, close, folder } = kept
+    const words = (text: string): string => text.replace(/\s+/g, ' ')
+    // On Firefox the guard hears no text arrive, as the driver's own case expects there.
+    const expected = engine === 'firefox' ? notReached : notTaken
+    assert.ok(words(printed.join('')).includes(expected), `the run's trace says why the fill failed: ${expected}`)
+    const line = `await page.getByLabel('Name').fill(${madeMarker})`
+    const tried = await command('retest session try the refused fill', ['session', 'try', line])
+    assert.equal(tried.code, 1, `${tried.stdout}${tried.stderr}`)
+    assert.ok(words(tried.stdout).includes(expected), `the try answers as the run did: ${expected}`)
+    const look = await command('retest session look', ['session', 'look'])
+    assert.equal(look.code, 0, look.stderr)
+    assert.match(look.stdout, /\n {2}tree {5}textbox "Name"(?: \[[^\]]*\])?\n/, 'the look shows the empty field and nothing new')
+    assert.equal((await command('retest session look --trace', ['session', 'look', '--trace'])).code, 0)
+    await close()
+    const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
+    const found: string[] = []
+    for (const form of reformattedForms(marker)) {
+      if (printed.some((text) => textHolds(text, form))) found.push(`printed: ${form}`)
+      for (const held of filesHolding(folder, form, locked)) found.push(`file ${JSON.stringify(held)}: ${form}`)
+    }
+    assert.deepEqual(found, [], 'nothing the door printed and no file of the project holds the text the fill typed')
   })
 }
