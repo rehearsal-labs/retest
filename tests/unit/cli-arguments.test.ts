@@ -85,6 +85,10 @@ describe('parseArguments', () => {
     assert.equal(usageMessage(['--browser', '-x']), '--browser needs a value: --browser <path>.')
   })
 
+  test('takes a lone - as a value, standard input as a file', () => {
+    assert.equal(parseArguments(options, ['--browser', '-']).value('browser'), '-')
+  })
+
   test('a list option may be given again, and keeps every value in order', () => {
     const parsed = parseArguments(options, ['--target', 'web=beta', 'a.retest.ts', '--target=admin=chromium'])
     assert.deepEqual(parsed.list('target'), ['web=beta', 'admin=chromium'])

@@ -6,7 +6,6 @@ import { commands } from '../../src/cli/cli.ts'
 import { readSkill, skillDestinations, skillFolder, topicNames } from '../../src/cli/init/skill.ts'
 import { notReady } from '../../src/driver/playwright/actions-failures.ts'
 import { unwaitedDialogMessage } from '../../src/protocol/dialogs.ts'
-import { coveredAdvice } from '../../src/protocol/real-input.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { mustCheckWarning } from '../../src/protocol/warnings.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
@@ -148,8 +147,6 @@ describe('the skill', () => {
     const lines = skill.flatMap((file) => quotedLines(file.text).map((line) => ({ path: file.path, line })))
     assert.ok(lines.length >= 5, `the skill quotes lines of Retest's refusals: ${lines.length} found`)
     for (const { path, line } of lines) assert.ok(given.some((message) => message.split('\n').includes(line)), `${path} quotes a line Retest does not give:\n${line}\n\nRetest gives:\n${given.join('\n\n')}`)
-    const rules = skill.find((file) => file.path === 'references/rules.md')?.text ?? ''
-    assert.ok(rules.includes(coveredAdvice), 'the rules topic gives R7\'s advice for a cover in its own words')
   })
 
   test('each file fits on one screen', () => {

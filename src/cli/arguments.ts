@@ -64,7 +64,8 @@ export function parseArguments<O extends OptionSpecs>(specs: O, args: readonly s
       continue
     }
     const next = args[index + 1]
-    const text = inline ?? (next === undefined || next.startsWith('-') ? undefined : next)
+    // A lone - is a value, standard input as a file, and never an option.
+    const text = inline ?? (next === undefined || (next.startsWith('-') && next !== '-') ? undefined : next)
     if (inline === undefined && text !== undefined) index++
     if (text === undefined || text === '') {
       throw new UsageError(`${written} needs a value: ${written} ${spec.placeholder}.`)
