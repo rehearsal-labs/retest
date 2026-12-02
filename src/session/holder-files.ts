@@ -1,9 +1,11 @@
+import type { Dirent } from 'node:fs'
 import type { HolderEnding } from './holder.ts'
 import type { HolderPlace } from './place.ts'
 import type { HolderFacts, LastHolder } from './wire.ts'
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
@@ -11,8 +13,9 @@ import { errorCode } from '../shared/error-code.ts'
 import { lastHolderSchema } from './wire.ts'
 
 // The files a holder keeps beside its socket, each this user's alone: the lock a starting holder takes, the record of
-// the running holder, how the last one ended, the last session number used, and the holder's own log. None holds a
-// secret's value or a message a page or a config wrote.
+// the running holder, how the last one ended, the last session number used, the holder's own log, and a folder of each
+// holder's logs, its app servers' and its browsers'. None but those logs holds a message a page or an app wrote, and a
+// holder writes those through its redactor, so they hold no secret's value it knew.
 
 /** A lock taken, and how to give it back. */
 export type TakenLock = { readonly ok: true; release(): void } | { readonly ok: false; readonly message: string }
@@ -51,6 +54,35 @@ export async function takeLock(path: string, waitMs = 10_000): Promise<TakenLock
 export function writeRecord(place: HolderPlace, facts: HolderFacts, address: string = place.address): void {
   const record = { pid: facts.pid, startedAt: facts.startedAt, retest: facts.retest, project: facts.project, address }
   writeFileSync(place.record, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+}
+
+/**
+ * Marks the running holder's record as ending, from now, as the holder `pid` begins to end and stops listening: a client
+ * that finds nobody listening waits for a holder whose record says so, and for no other. A record another holder wrote
+ * is left as it is.
+ */
+export function markEnding(place: HolderPlace, pid: number): void {
+  const record = readJson(place.record)
+  if (!isPlainObject(record) || record['pid'] !== pid) return
+  try {
+    writeFileSync(place.record, `${JSON.stringify({ ...record, endingAt: new Date().toISOString() })}\n`, { mode: 0o600 })
+  } catch {
+    // A holder whose record cannot be marked is taken for one that died, and a later holder writes over its record.
+  }
+}
+
+/**
+ * The holder the project's record names, while it ends: its process id, and when it began to end in milliseconds since
+ * the epoch. Undefined when no record names a holder that marked itself as ending.
+ *
+ * @example endingHolder(place) // { pid: 4242, since: 1764673200000 }
+ */
+export function endingHolder(place: HolderPlace): { readonly pid: number; readonly since: number } | undefined {
+  const record = readJson(place.record)
+  if (!isPlainObject(record)) return undefined
+  const { pid, endingAt } = record
+  const since = typeof endingAt === 'string' ? Date.parse(endingAt) : Number.NaN
+  return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && Number.isFinite(since) ? { pid, since } : undefined
 }
 
 /**
@@ -116,6 +148,56 @@ export function appendLog(path: string, line: string): void {
     appendFileSync(path, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 })
   } catch {
     // The log is the holder's own notes; losing a line of it changes nothing a door sees.
+  }
+}
+
+/**
+ * Removes what `folder`, the project's folder of holders' logs, holds of holders that no longer run, so a holder's logs
+ * stay until the next holder of the project starts at the latest. Each holder's logs are a folder named after its
+ * process id; the starting holder's own, `own`, and one of a holder that still runs, as one that is ending as this one
+ * starts, stay. A file loose in the folder is no running holder's, and goes. What cannot be removed now, as a file
+ * another process holds open on Windows, goes at a later start.
+ *
+ * @example removeEndedLogs(place.logs, process.pid)
+ */
+export function removeEndedLogs(folder: string, own: number): void {
+  let names: string[]
+  try {
+    names = readdirSync(folder)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const pid = /^\d+$/.test(name) ? Number(name) : undefined
+    if (pid !== undefined && (pid === own || isAlive(pid))) continue
+    try {
+      rmSync(join(folder, name), { recursive: true, force: true })
+    } catch {
+      // Left for a later start.
+    }
+  }
+}
+
+/**
+ * Writes each file in `folder` again through `redact`, once nothing writes to them any more, so a value learned after a
+ * line was written is hidden too. A file whose text does not change is not written. A link is not followed.
+ *
+ * @example redactFolder(logs, (text) => redactor.redact(text))
+ */
+export function redactFolder(folder: string, redact: (text: string) => string): void {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(folder, { withFileTypes: true })
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return
+    throw error
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    const path = join(folder, entry.name)
+    const text = readFileSync(path, 'utf8')
+    const redacted = redact(text)
+    if (redacted !== text) writeFileSync(path, redacted)
   }
 }
 

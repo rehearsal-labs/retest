@@ -16,15 +16,15 @@ import type { PlannedRun, RunTest } from './run-call.ts'
 import type { HolderSettings } from './settings.ts'
 import type { FindTarget, HostTargets } from './targets.ts'
 import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndArgs, EndedSession, EndingKind, HelloAnswer, HolderEndReason, HolderFacts, KeptFrom, ListAnswer, LookArgs, OpenAnswer, OpenArgs, RunAnswer, RunArgs, SessionFacts, SessionRequest, TryArgs } from './wire.ts'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { AgentHost, AgentHostError, withStandInBrowsers } from '../agent/host.ts'
+import { AgentHost, AgentHostError, TeachingRedactor, withLogRedactor, withStandInBrowsers } from '../agent/host.ts'
 import { closeGraceMs } from '../driver/contract.ts'
 import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parse } from '../protocol/schema.ts'
 import { defaultTimeouts, mergeTimeouts } from '../protocol/timeouts.ts'
-import { readOrigin } from '../protocol/url.ts'
 import { shortTrace } from '../reporters/trace.ts'
 import { AppServerError, startAppServer } from '../runner/app-server.ts'
 import { Redactor } from '../runner/redactor.ts'
@@ -32,6 +32,7 @@ import { resolveSecrets, SecretFiller, secretVariables } from '../runner/secrets
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
 import { endedSessionFailure } from './endings.ts'
+import { redactFolder } from './holder-files.ts'
 import { lookAt } from './look.ts'
 import { planHeldRun, runWithRunner, traceOfFolder, traceReporter } from './run-call.ts'
 import { ScreenWatch } from './screen-watch.ts'
@@ -64,7 +65,10 @@ const rememberedEndings = 64
  * What a holder reaches outside itself. `loadConfig` imports and validates a config file; `fingerprint` reads it as
  * it stands, to tell whether it changed; `findTarget` finds a web target's browser; `launchers` replace the drivers'
  * own, as a test of Retest does; `runTest` runs one test, Retest's own runner when absent; `nextNumber` hands out
- * session numbers, kept across holders of the project; `logFolder` is the absolute folder the browsers' logs go to.
+ * session numbers, kept across holders of the project; `logFolder` is the absolute folder of this holder's own logs, its
+ * browsers' and its app servers', which no other holder writes to. The holder removes it as it ends, unless it opened
+ * nothing: the failure of an open that never opened may name a server's log there, so that folder waits for the next
+ * holder of the project to remove it.
  */
 export type HolderDependencies = {
   readonly loadConfig: (path: string) => Promise<ConfigResult>
@@ -183,6 +187,9 @@ export class SessionHolder {
   readonly #now: () => Date
   readonly #sessions = new Map<string, HeldSession>()
   readonly #kept = new Map<string, KeptScreen>()
+  // Every value any of the holder's sessions knows, the config's among them, which each session's redactor teaches it.
+  // It hides them in what no one session reads: its app servers' logs and its browsers' logs.
+  readonly #redactor = new Redactor()
   // The app servers the holder started for opened sessions, by app, stopped when the holder ends.
   readonly #servers = new Map<string, AppServerHandle>()
   // How the holder's sessions end when it stops: `run` when a plain run of the project ended it.
@@ -329,10 +336,26 @@ export class SessionHolder {
     const servers = await Promise.allSettled([...this.#servers.values()].map((server) => server.stop(closeGraceMs)))
     this.#servers.clear()
     const unstopped = servers.flatMap((each) => (each.status === 'rejected' ? [errorMessage(each.reason)] : []))
-    if (unstopped.length > 0) problem = [problem, ...unstopped].filter((each) => each !== undefined).join(' ')
+    const logs = this.#settleLogs()
+    const problems = [...unstopped, ...(logs === undefined ? [] : [logs])]
+    if (problems.length > 0) problem = [problem, ...problems].filter((each) => each !== undefined).join(' ')
     const ending: HolderEnding = { endedAt: this.#now().toISOString(), why, sessions: [...this.#endings], ...(problem === undefined ? {} : { problem }) }
     this.#ended.resolve(ending)
     return ending
+  }
+
+  // The holder's own logs, once nothing writes to them: removed, since every server and browser that wrote them has
+  // ended. A holder that opened nothing keeps them, each file written again with every value it knew by its end, since
+  // the failure of its open may name its server's log; the next holder of the project removes them. Says what failed.
+  #settleLogs(): string | undefined {
+    const folder = this.#options.dependencies.logFolder
+    try {
+      if (this.#opened === 0) redactFolder(folder, (text) => this.#redactor.redact(text))
+      else rmSync(folder, { recursive: true, force: true })
+      return undefined
+    } catch (error) {
+      return `Retest could not ${this.#opened === 0 ? 'hide the secrets in' : 'remove'} the session holder's logs, ${folder}: ${errorMessage(error)}`
+    }
   }
 
   async #open(request: CallContext, args: OpenArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
@@ -354,13 +377,14 @@ export class SessionHolder {
       engine: chosen.engine,
       ...(chosen.baseUrl === undefined ? {} : { baseUrl: chosen.baseUrl }),
       ...(chosen.viewport === undefined ? {} : { viewport: chosen.viewport }),
-      // Only the process that started the holder shares its environment, so only its sessions type its secrets.
-      ...(starter ? {} : { secrets: [] }),
       waitMs: 1,
     })
-    if (!opened.ok) return { ok: false, failure: opened.failure }
+    if (!opened.ok) return { ok: false, failure: this.#redactor.redactFailure(opened.failure) }
     const { session } = opened
-    const redactor = new Redactor()
+    // The session's own redactor, which every line on it teaches, and which teaches the holder's. Only the process that
+    // started the holder shares its environment, so only its sessions type its secrets; every session hides them.
+    const redactor = new TeachingRedactor(this.#redactor)
+    teach(redactor, bound, bound.secrets)
     const lineSecrets = starter ? taughtSecrets(bound, redactor) : withheldSecrets(bound.secretNames)
     const watch = await ScreenWatch.start(session.page, (text) => redactor.redact(text), bound.timeouts.action)
     if (this.#stopping !== undefined) {
@@ -407,7 +431,8 @@ export class SessionHolder {
     if (app?.start === undefined || this.#servers.has(appName)) return undefined
     const hidden = [...secretVariables(bound.loaded.secrets), ...judgeVariables(bound.loaded.evaluation), startVariable]
     try {
-      const server = await startAppServer({ name: appName, start: app.start, logFile: join(this.#options.dependencies.logFolder, `server-${appName}.log`), hiddenVariables: hidden }, app.start.timeoutMs ?? bound.timeouts.setup)
+      const logFile = join(this.#options.dependencies.logFolder, `server-${appName}.log`)
+      const server = await startAppServer({ name: appName, start: app.start, logFile, redactor: this.#redactor, hiddenVariables: hidden }, app.start.timeoutMs ?? bound.timeouts.setup)
       if (server.status === 'started') this.#servers.set(appName, server)
       return undefined
     } catch (error) {
@@ -730,25 +755,26 @@ export class SessionHolder {
     }
     const secrets = resolveSecrets(loaded.config, env)
     if (!secrets.ok) return secrets
+    // The config's values are hidden from the start, in every log the holder writes, before any session opens.
+    void new SecretFiller(secrets.secrets, loaded.config.secrets, this.#redactor)
     const targets = await hostTargets(loaded.config, dependencies.findTarget)
     if (Object.keys(targets.targets).length === 0) {
       const [first] = targets.problems.values()
       return { ok: false, failure: first ?? refusal('unsupported', 'The config has no browser target, and a session through the session holder runs in a browser.', 'no-web-target') }
     }
-    // An agent host types a secret only on web origins; a native app's bundle id has no place in a session.
-    const origins = Object.fromEntries([...loaded.config.secrets].map(([name, secret]) => [name, secret.origins.filter((origin) => readOrigin(origin) !== undefined)]))
     // The sessions a door opens and the runs the holder makes draw on one budget, so a kept screen counts as one.
     const budget = new SessionBudget({ perOwner: holderSessionLimit, host: holderSessionLimit })
     let host: AgentHost
     try {
-      host = new AgentHost({
+      // The host holds no secret: a session's lines type them through the runner, each with the session's redactor.
+      // Its browsers write their logs with the holder's redactor, which knows every value any session learns.
+      host = withLogRedactor(new AgentHost({
         targets: targets.targets,
         budget,
         logFolder: dependencies.logFolder,
         timeouts: { hold: settings.holdMs, lease: settings.idleMs },
-        ...(secrets.secrets.size === 0 ? {} : { secrets: { values: Object.fromEntries(secrets.secrets), origins } }),
         hiddenVariables: [...secretVariables(loaded.config.secrets), ...judgeVariables(loaded.config.evaluation), startVariable],
-      })
+      }), this.#redactor)
       // Retest's own tests give the holder stand-in browsers, which the host starts in the Playwright driver's place.
       if (dependencies.launchers !== undefined) withStandInBrowsers(host, dependencies.launchers)
     } catch (error) {
@@ -854,9 +880,8 @@ export class SessionHolder {
 }
 
 // The secrets a line on a session the starter opened may type: the holder's own, each value a function source reads
-// taught to the session's redactor as it is read, so a look never shows it.
+// taught to the session's redactor as it is read, so a look never shows it. The plain values it was taught already.
 function taughtSecrets(bound: Bound, redactor: Redactor): ReadonlyMap<string, ResolvedSecret> {
-  teach(redactor, bound, bound.secrets)
   const taught = new Map<string, ResolvedSecret>()
   for (const [name, secret] of bound.secrets) {
     if ('value' in secret) taught.set(name, secret)
