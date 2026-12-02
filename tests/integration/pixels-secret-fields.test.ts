@@ -78,6 +78,66 @@ const holder = document.getElementById('bulk'); for (let at = 0; at < 5000; at++
 mount()
 </script></body></html>`
 
+// A text field and four hosts already in place with no shadow root. "Show n" empties the field the secret went into and
+// puts the saved text into a new field inside a shadow root it attaches to host n, which no observer hears. "Hide"
+// empties every field. Red while any field, in the page or in a shadow root, holds text.
+const shadowHosts = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow</title><link rel="icon" href="data:,"></head>
+<body style="margin:0;background:rgb(0,0,255)">
+<label style="position:absolute;left:10px;top:10px">API key <input type="text" id="key"></label>
+<div style="position:absolute;left:10px;top:40px"><span id="h1"></span><span id="h2"></span><span id="h3"></span><span id="h4"></span></div>
+<div style="position:absolute;left:10px;top:80px"><button id="b1">Show 1</button><button id="b2">Show 2</button><button id="b3">Show 3</button><button id="b4">Show 4</button><button id="hide">Hide</button></div>
+<script>
+let saved = ''
+const key = document.getElementById('key')
+const hosts = [1, 2, 3, 4].map((n) => document.getElementById('h' + n))
+const inputs = () => [key, ...hosts.flatMap((host) => host.shadowRoot ? [...host.shadowRoot.querySelectorAll('input')] : [])]
+const paint = () => { document.body.style.background = inputs().some((input) => input.value !== '') ? 'rgb(255,0,0)' : 'rgb(0,0,255)' }
+key.addEventListener('input', () => { saved = key.value; paint() })
+hosts.forEach((host, at) => document.getElementById('b' + (at + 1)).addEventListener('click', () => {
+  key.value = ''
+  const root = host.attachShadow({ mode: 'open' })
+  const input = document.createElement('input')
+  input.value = saved
+  root.append(input)
+  paint()
+}))
+document.getElementById('hide').addEventListener('click', () => { for (const input of inputs()) input.value = ''; paint() })
+</script></body></html>`
+
+// A view transition that keeps the picture of the page from before it fully on screen for 4 s, and the new state hidden.
+const heldTransition = `<style>
+::view-transition-group(root) { animation-duration: 4s; }
+::view-transition-old(root) { animation: 4s linear both stay; }
+::view-transition-new(root) { animation: 4s linear both gone; }
+@keyframes stay { from { opacity: 1 } to { opacity: 1 } }
+@keyframes gone { from { opacity: 0 } to { opacity: 0 } }
+</style>`
+
+// Both documents opt into a view transition between them, so the old page, field and all, stays on screen 4 s after the
+// next one has painted.
+const transitionForm = `<!doctype html><html><head><meta charset="utf-8"><title>Form</title><link rel="icon" href="data:,"><style>@view-transition { navigation: auto; }</style>${heldTransition}</head>
+<body style="margin:0;background:rgb(0,0,255)">
+<label style="position:absolute;left:10px;top:10px">API key <input type="text" id="key"></label>
+<a href="/transition-next" style="position:absolute;left:10px;top:60px">Next</a>
+<script>
+const field = document.getElementById('key')
+field.addEventListener('input', () => { document.body.style.background = field.value === '' ? 'rgb(0,0,255)' : 'rgb(255,0,0)' })
+</script></body></html>`
+const transitionNext = `<!doctype html><html><head><meta charset="utf-8"><title>Next</title><link rel="icon" href="data:,"><style>@view-transition { navigation: auto; }</style>${heldTransition}</head><body style="margin:0;background:rgb(0,255,0)"><p>Next</p></body></html>`
+
+// "Clear" empties the field inside a view transition of the same document, which keeps the picture from before, field
+// showing the secret, on screen for 4 s.
+const transitionClear = `<!doctype html><html><head><meta charset="utf-8"><title>Clear</title><link rel="icon" href="data:,">${heldTransition}</head>
+<body style="margin:0;background:rgb(0,0,255)">
+<label style="position:absolute;left:10px;top:10px">API key <input type="text" id="key"></label>
+<button style="position:absolute;left:10px;top:60px">Clear</button>
+<script>
+const field = document.getElementById('key')
+const paint = () => { document.body.style.background = field.value === '' ? 'rgb(0,0,255)' : 'rgb(255,0,0)' }
+field.addEventListener('input', paint)
+document.querySelector('button').addEventListener('click', () => document.startViewTransition(() => { field.value = ''; paint() }))
+</script></body></html>`
+
 // An app that crashed to a white page: it draws nothing, so no engine counts it as painted.
 const blank = '<!doctype html><html><head><meta charset="utf-8"><title>Blank</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script>throw new Error("the app crashed")</script></body></html>'
 
@@ -89,7 +149,7 @@ type Site = { readonly url: string }
 
 // Serves the pages, each cacheable unless `noStore`, since a page sent with no-store never enters the back-forward cache.
 async function serve(t: TestContext, noStore: boolean): Promise<Site> {
-  const pages: Record<string, string> = { '/': entry, '/next': next, '/slow': slow, '/number': number, '/wizard': wizard, '/blank': blank }
+  const pages: Record<string, string> = { '/': entry, '/next': next, '/slow': slow, '/number': number, '/wizard': wizard, '/blank': blank, '/shadow': shadowHosts, '/transition': transitionForm, '/transition-next': transitionNext, '/transition-clear': transitionClear }
   const server = createServer(async (request, response) => {
     const path = (request.url ?? '/').split('?')[0] ?? '/'
     const caching = noStore ? 'no-store' : 'max-age=0'
@@ -133,6 +193,7 @@ type Scenario = {
   readonly restoredOn?: readonly Engine[]
   readonly picture?: 'kept'
   readonly waitsForPaint?: true
+  readonly onlyOn?: readonly Engine[]
 }
 
 const scenarios: readonly Scenario[] = [
@@ -161,6 +222,52 @@ const scenarios: readonly Scenario[] = [
     await page.getByRole('button', { name: 'Back' }).click()
     await new Promise((resolve) => setTimeout(resolve, 700)) // the step with the field put back is recorded
   }
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`, // the check fails at once, so the failure picture is taken
+  },
+  {
+    name: 'the saved text put into a field of a shadow root attached to an element already in place',
+    noStore: true,
+    steps: '',
+    waitMs: 0,
+    test: `await page.goto('/shadow')
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the page is recorded before the secret goes in
+  await page.getByLabel('API key').fill(secret('apiKey'))
+  await new Promise((resolve) => setTimeout(resolve, 500)) // the field shows the secret while frames are taken
+  for (let round = 1; round <= 4; round++) {
+    await page.getByRole('button', { name: 'Show ' + round }).click()
+    await new Promise((resolve) => setTimeout(resolve, 2500)) // the shadow root's field shows the secret
+    await page.getByRole('button', { name: 'Hide' }).click()
+    await new Promise((resolve) => setTimeout(resolve, 1000)) // nothing shows it
+  }
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`, // the check fails at once, so the failure picture is taken
+  },
+  {
+    // Firefox has no view transition between documents, so there the link is an ordinary navigation.
+    name: 'a view transition between documents that keeps the old page on screen 4 s',
+    noStore: true,
+    steps: '',
+    waitMs: 0,
+    onlyOn: ['chromium', 'webkit'],
+    test: `await page.goto('/transition')
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the page is recorded before the secret goes in
+  await page.getByLabel('API key').fill(secret('apiKey'))
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the field shows the secret while frames are taken
+  await page.getByRole('link', { name: 'Next' }).click()
+  await new Promise((resolve) => setTimeout(resolve, 5000)) // the transition runs, and the next page after it
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`, // the check fails at once, so the failure picture is taken
+  },
+  {
+    name: 'a field emptied inside a view transition of the same document that keeps the old picture on screen 4 s',
+    noStore: true,
+    steps: '',
+    waitMs: 0,
+    picture: 'kept',
+    test: `await page.goto('/transition-clear')
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the page is recorded before the secret goes in
+  await page.getByLabel('API key').fill(secret('apiKey'))
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the field shows the secret while frames are taken
+  await page.getByRole('button', { name: 'Clear' }).click()
+  await new Promise((resolve) => setTimeout(resolve, 5000)) // the transition runs, and the emptied page after it
   await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`, // the check fails at once, so the failure picture is taken
   },
   {
@@ -294,7 +401,7 @@ async function measure(t: TestContext, engine: Engine, scenario: Scenario): Prom
 }
 
 for (const engine of engines) {
-  for (const scenario of scenarios) {
+  for (const scenario of scenarios.filter((each) => each.onlyOn === undefined || each.onlyOn.includes(engine))) {
     test(`${engine}: after ${scenario.name}, no kept frame, video frame or failure picture shows a secret a field still holds or the old page still shows`, { timeout: 180_000 }, async (t) => {
       const measured = await measure(t, engine, scenario)
       t.diagnostic(measured.told)
