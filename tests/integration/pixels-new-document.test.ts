@@ -81,14 +81,17 @@ function target(engine: Engine, baseUrl: string): string {
   return engine === 'chromium' ? `chrome({ ${settings} })` : `{ browser: '${engine}', ${settings} }`
 }
 
-// The test's own steps between typing the secret and failing, which takes the failure picture.
-type Scenario = { readonly name: string; readonly noStore: boolean; readonly steps: string }
+// The test's own steps between typing the secret and failing, which takes the failure picture, and how long the test
+// waits between them.
+type Scenario = { readonly name: string; readonly noStore: boolean; readonly steps: string; readonly waitMs: number }
 
 const scenarios: readonly Scenario[] = [
-  { name: 'a reload', noStore: true, steps: 'await page.reload()' },
-  { name: 'a move back through history', noStore: true, steps: `await page.goto('/next')\n  await page.goBack()` },
-  { name: 'a move back to a page the browser may keep in its cache', noStore: false, steps: `await page.getByRole('link', { name: 'Next' }).click()\n  await expect(page.getByText('Next')).toBeVisible()\n  await page.goBack()` },
-  { name: 'another document that cannot paint for three seconds', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()\n  await expect(page.getByText('Slow')).toBeVisible({ timeout: 10000 })` },
+  { name: 'a reload', noStore: true, steps: 'await page.reload()', waitMs: 2000 },
+  { name: 'a reload of a page the browser may keep', noStore: false, steps: 'await page.reload()', waitMs: 2000 },
+  { name: 'a move back through history', noStore: true, steps: `await page.goto('/next')\n  await page.goBack()`, waitMs: 2000 },
+  { name: 'a move back to a page the browser may keep in its cache', noStore: false, steps: `await page.getByRole('link', { name: 'Next' }).click()\n  await expect(page.getByText('Next')).toBeVisible()\n  await page.goBack()`, waitMs: 2000 },
+  { name: 'another document that cannot paint for three seconds', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()\n  await expect(page.getByText('Slow')).toBeVisible({ timeout: 10000 })`, waitMs: 2000 },
+  { name: 'another document that cannot paint yet, pictured at once', noStore: true, steps: `await page.getByRole('link', { name: 'Slow' }).click()`, waitMs: 0 },
 ]
 
 function source(scenario: Scenario): string {
@@ -99,7 +102,7 @@ test('a secret around another document', async ({ page }) => {
   await page.getByLabel('API key').fill(secret('apiKey'))
   await new Promise((resolve) => setTimeout(resolve, 1000))
   ${scenario.steps}
-  await new Promise((resolve) => setTimeout(resolve, 2000))
+  await new Promise((resolve) => setTimeout(resolve, ${scenario.waitMs}))
   await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })
 })
 `
