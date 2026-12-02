@@ -402,7 +402,7 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   inputGuardOf?(result: CommandResult): InputGuardFacts | undefined
   /**
    * The test's route that answered the document the page's main frame shows now, by its pattern as the record names it,
-   * such as `'**/*'`, or undefined for a document the app served. The runner asks it as it writes a check that passed:
+   * or undefined for a document the app served. The runner asks it as it writes a check that passed:
    * a check of a page the test made up proves nothing about the app (R2).
    */
   madeUpDocument?(): string | undefined
