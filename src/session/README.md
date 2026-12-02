@@ -53,12 +53,12 @@ Beside the socket the holder keeps:
 
 | File | What it holds |
 | --- | --- |
-| `<key>.json` | The running holder: its process id, when it started, its Retest version and its project. Written once it listens, removed when it ends. Left behind, it says the holder died. |
+| `<key>.json` | The running holder: its process id, when it started, its Retest version and its project. Written once it listens, marked with `endingAt` as it begins to end, removed when it ends. A client waits for a holder only while its record says it is ending, less than a minute ago, and its process runs; never for a process id alone, which another process may have now. Left behind with no mark, it says the holder died. |
 | `<key>.ended.json` | How the last holder ended, and how each of its sessions ended. |
 | `<key>.count` | The last session number used, so a new holder never hands out an id an old one used. |
 | `<key>.lock` | Held while a holder starts, so two holders never both listen. |
 | `<key>.log` | The holder's own lines: when it started and ended, and the kind and place of an error it did not expect. No message text, no value. |
-| `<key>.logs/` | The browsers' logs, as a run keeps them. |
+| `<key>.logs/<pid>/` | One holder's own logs, its app servers' and its browsers', written through the holder's redactor, which every session's redactor teaches, so they hold no value the holder knew as it wrote. Removed when that holder ends. A holder that opened nothing keeps them, written again with every value it knew by then, since the failure of its open may name its server's log. A holder that starts removes the folder of every holder that no longer runs, and any file loose in `<key>.logs/`. |
 
 A second holder for the same project never starts. A starting holder takes the lock, asks the socket's holder who it
 is, and when one answers it gives up and tells the client that started it to use that one. Only when nothing answers
@@ -83,7 +83,7 @@ A call:
 | `retest` | The Retest version of the caller. A holder of another version answers only `hello`, `list` and `close` |
 | `config` | The absolute, real path of the config file the caller uses. Every call names it |
 | `starter` | Present only on calls from the process that started this holder; see "Where secrets come from" |
-| `call` | `hello`, `open`, `close`, `list`, `run`, `trace`, `end`, `look` or `try` |
+| `call` | `hello`, `open`, `close`, `list`, `run`, `end`, `look` or `try` |
 | `args` | The call's arguments, an object |
 
 An answer:
@@ -105,9 +105,8 @@ on it without reading the sentence. A rule's id, when a rule refused, travels in
 | `close` | `session?` | `{ session: { id, ending }, problem?, holderEnding }` |
 | `list` | none | `{ sessions, holder }` |
 | `run` | `file`, `line?`, `row?`, `targets?`, `keep?: 'on-failure'` | `{ runFolder, exitCode, report, trace, screen, session, holder }` |
-| `trace` | `run` | `{ runFolder, exitCode, trace, screen, failure? }` |
 | `end` | none | `{ pid, sessions }`: the holder that ended, and how each session it ever held ended |
-| `look` | `session?`, `in?` | `{ session, app, kept?, address, title, within?, tree, dialogs, console, network, since }`; see "Look and try" |
+| `look` | `session?`, `in?`, `trace?` | `{ session, app, kept?, address, title, within?, tree, dialogs, console, network, since }`; see "Look and try". With `trace`, on a kept screen: `{ runFolder, exitCode, trace, screen, failure? }` |
 | `try` | `session?`, `line` | `{ session, status, steps, failure?, keep?, notKept?, printed?, durationMs }`; see "Look and try" |
 
 `holder` is `{ pid, startedAt, retest, project, config, sessions }`. A session is `{ id, app, target, engine, address,
@@ -140,7 +139,7 @@ when one ended on its own. With no holder, `list` answers `{ sessions: [], holde
 | `not-starter` | A run sent to a holder its command did not start; see "A run that keeps its screen" |
 | `holder-taken` | Another command started a holder as a run started its own, so the run did not start |
 | `bad-run` | The run's file, line or target is not one the project has |
-| `no-run` | `trace` names a folder that is not a run folder |
+| `no-run` | A look's `trace` names a folder that is not a run folder |
 | `no-holder` | No holder runs for this project, so no session is open |
 | `holder-died` | The holder for this project died; its sessions and their browsers ended with it. The next `open` starts a fresh one |
 | `holder-start` | A holder was needed and could not start |
@@ -233,12 +232,19 @@ action and check, the failure as a test would get it (with `details.rule` when a
 and `keep`, the line as written, only when it passed. A passing line that holds a secret's value is never given back
 (`notKept`).
 
-## The trace call
+## A look's trace
 
-`trace({ run })` gives the short trace of a finished run again, from its run folder (`.retest/runs/<time>`, relative
-to the config's folder, or absolute): `retest inspect`'s reader, then the same trace. When a holder runs, it says
-whether one of its kept screens is that run's; with no holder, the client reads the folder itself and no screen is
-open. The trace never asks a page anything.
+`look({ session, trace: true })` on a kept screen gives the short trace of the run that kept it again, from its run
+folder: `retest inspect`'s reader, then the same trace, for a caller whose run answer never came. It asks the page
+nothing. An opened session has no run, and refuses it with `no-trace`.
+
+## The agent session the door does not call
+
+The holder opens each session through `AgentHost.open`, and reaches its page through `session.page`: a look reads it
+(`look.ts`), and a try runs a line on it through the runner's `runLine` (`try-line.ts`), as a test's own line runs. The
+door never calls an `AgentSession`'s `act`, `observe`, `recipe`, `check`, `saveState` or `frame`: those are the agent
+host's API for other callers, such as Rehearsal. The host holds no secret of the holder's: a line types a secret
+through the runner, with the session's redactor.
 
 ## From the config to a session
 

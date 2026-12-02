@@ -123,7 +123,7 @@ export class SessionClient {
     if (first.kind === 'cut' && left === 'there') return { ok: false, failure: refusal('session_lost', first.problem, 'holder-cut') }
     const lastHolder = first.kind === 'answered' ? undefined : readLastHolder(place)
     const last = lastHolder === undefined ? {} : { lastHolder }
-    if (!starts) return { ...(await noHolderAnswer(call, found.project, lastHolder)), ...last }
+    if (!starts) return { ...noHolderAnswer(call, lastHolder), ...last }
     const started = await this.#start(place)
     if (started.kind === 'failed') return { ok: false, failure: refusal('setup_failed', `The session holder could not start. ${started.message}`, 'holder-start'), ...last }
     const second = await this.#exchange(place, found.config, call, signal)
@@ -306,15 +306,12 @@ async function leaving(place: HolderPlace, signal: AbortSignal | undefined): Pro
   return 'left'
 }
 
-// With no holder, a list is empty, a run folder's trace is read from its files with no screen open, and any other call
-// says why there is no session to answer it.
-// The run call's module, which reads run folders, loads only for a trace: a plain run that ends a holder never needs it.
-async function noHolderAnswer(call: SessionCall, project: string, last: LastHolder | undefined): Promise<ClientAnswer> {
+// With no holder, a list is empty, and any other call says why there is no session to answer it.
+function noHolderAnswer(call: SessionCall, last: LastHolder | undefined): ClientAnswer {
   if (call.call === 'list') {
     const answer: ListAnswer = { sessions: [], holder: null }
     return { ok: true, answer }
   }
-  if (call.call === 'trace') return (await import('./run-call.ts')).traceOfFolder(call.args, project, () => undefined)
   const args: Readonly<Record<string, unknown>> = call.args
   const named = args['session']
   return { ok: false, failure: noHolderFailure(typeof named === 'string' ? named : undefined, last) }

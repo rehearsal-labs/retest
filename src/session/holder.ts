@@ -282,8 +282,6 @@ export class SessionHolder {
           return { ok: true, answer: this.#list() }
         case 'run':
           return await this.#run(request, request.args, signal)
-        case 'trace':
-          return traceOfFolder(request.args, this.#options.project, (runFolder) => [...this.#kept.values()].find((screen) => screen.from.runFolder === runFolder)?.id)
         case 'look':
           return await this.#onScreen(request, { call: 'look', args: request.args }, signal)
         case 'try':
@@ -500,14 +498,11 @@ export class SessionHolder {
       const message = "A run goes to a session holder its own command started, since the run types the secrets of that command's environment. This command did not start this one, so Retest ran nothing."
       return { ok: false, failure: refusal('usage', message, 'not-starter') }
     }
-    if (this.#runningTest !== undefined) {
-      return { ok: false, failure: refusal('concurrent_commands', 'The session holder is running a test, so it did not start this run. It runs one test at a time.', 'concurrent', { running: 'run' }) }
-    }
+    // A run reaches only a holder its own command started for it, which holds no session and runs no test yet: the client
+    // ends the project's holder before each run, and a holder refuses to end while a run of its own is going.
     const binding = await this.#bound(request.config)
     if (!binding.ok) return binding
     const { bound } = binding
-    const full = this.#full()
-    if (full !== undefined) return { ok: false, failure: full }
     const controller = new AbortController()
     const source = { project: this.#options.project, config: bound.loaded, secrets: bound.secrets, budget: bound.budget, owner, env: this.#options.env }
     const planned = planHeldRun(args, source, this.#now(), controller.signal)

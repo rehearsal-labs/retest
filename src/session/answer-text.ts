@@ -69,7 +69,8 @@ function failureLines(failure: Failure): string[] {
 
 type Words = { readonly ok: true; readonly lines: string[] } | { readonly ok: false; readonly problem: string }
 
-function answerWords(call: CallName, answer: unknown, now: number): Words {
+// The words of a call's answer by its name, and of a look's trace, which a look with `trace` answers with.
+function answerWords(call: CallName | 'trace', answer: unknown, now: number): Words {
   switch (call) {
     case 'open':
       return read(openAnswerSchema, answer, ({ session, withheld }) => {
