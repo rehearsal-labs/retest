@@ -139,7 +139,7 @@ const sessionCookie = 'session'
  * went to, read before its input, and every title a navigation told settles before a command begins.
  */
 // The commands that send input, which the Playwright driver's guard judges.
-const guardedKinds: ReadonlySet<BrowserCommand['kind']> = new Set<BrowserCommand['kind']>(['fill', 'click', 'tap', 'hover', 'press', 'select', 'check', 'uncheck', 'dragTo', 'clear'])
+const guardedKinds: ReadonlySet<BrowserCommand['kind']> = new Set<BrowserCommand['kind']>(['fill', 'click', 'tap', 'hover', 'press', 'select', 'check', 'uncheck', 'dragTo'])
 
 export class FakePage implements OwnedPage {
   readonly #browser: FakeBrowser

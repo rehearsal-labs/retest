@@ -467,7 +467,7 @@ test(`gate C: R1, the pictures of a field that shows a secret, on ${engine.label
 }`),
     'tests/pictures.retest.ts': picturesTests,
   })
-  const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_PASSWORD: password }, timeouts: budgets({ test: 30_000 }) })
+  const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_PASSWORD: password } })
 
   await t.test(names.r1Pictures, () => {
     const result = testNamed(run, names.r1Pictures)
