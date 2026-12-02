@@ -99,10 +99,11 @@ Add the origin to secretOrigins if it belongs there.
 **Pictures.** A screenshot check while a typed secret may still show on screen is refused under R1, and no picture is
 kept. A password field's pictures are kept, since the browser draws dots. A field that shows its text is withheld
 from just before the first key until Retest sees it empty, gone or hiding its text again. Another document does not end
-it: an engine can keep the old document on screen until the next one paints, so a field whose document went stays
-withheld until then, and a browser puts back what a text field held after a reload or a move through history. From then
-until the test ends, Retest looks at the page every 40 ms and keeps a picture only once a look after it found no field
-showing a secret typed there. A field the browser puts back is withheld again, with no new fill.
+it: an engine can keep the old document on screen until the next one renders, so a field whose document went stays
+withheld until the next document has painted, or has rendered and a second has passed, and a browser puts back what a
+text field held after a reload or a move through history. From the moment a secret could be on the page outside its own
+field, until the test ends, Retest looks at the page every 40 ms and keeps a picture only once a look after it found no
+field showing a secret typed there. A field the page or the browser puts back is withheld again, with no new fill.
 
 **Values.** Retest never writes down what a password field holds, or a secure text field of a phone or Mac app, even
 when it is empty: the record says the value is withheld. A field Retest typed a secret into is written down only when
@@ -226,14 +227,18 @@ What R1 cannot do:
   could read.
 - Edge can show a password while the field's type stays `password`, on a click or on Alt+F8. On Edge's channels Retest
   counts a password field as one that shows its text, so recordings and screenshots there have gaps.
-- A recording starts again 300 ms after the field reads empty, or after the next document has painted, as the
-  browser's own paint timing tells it. The wait held in every measurement, and a measurement is not a proof.
-- A document that paints nothing a browser counts as a paint, as an empty page on Firefox and WebKit, which count only
-  contentful paints, keeps a field whose document went withheld until a later document paints or the test ends. The
-  recording has a gap there; nothing is kept that could show the secret.
+- A recording starts again 300 ms after the field reads empty, or after the next document has painted, or has rendered
+  and a second has passed. The waits held in every measurement, and a measurement is not a proof.
+- A document that never renders, as one waiting for a stylesheet that never comes, keeps a field whose document went
+  withheld until a later document renders or the test ends, and a failing test has no failure picture then.
+- A password typed only into password fields that stay masked and in place has the page looked at no further: a page
+  that copies it into another field shows it in pictures.
 - Retest looks for a secret a browser put back only in a field that shows its text, in a document on an origin the
   secret may be typed on, in the document or an open shadow root. A field in a closed shadow root, a frame of another
-  origin, text a page draws without a field, and a secret among other text in the same field are not looked at.
+  origin, a frame of no web address, such as `about:blank`, `srcdoc`, `data:` or `blob:`, text a page draws without a
+  field, a secret among other text in the same field, and a secret cut short or reformatted beyond spaces and dashes
+  are not looked at. A shadow root a page attaches to an element already in place is found at the next whole walk, at
+  most 2 seconds later.
 - A field that shows a secret and hides it again between two looks, 40 ms apart, can be in a picture.
 - On a phone or a Mac app, a secret typed into a plain field is in the recording and the screenshots by default. Set
   `recording: { nativeWithholding: true }` to withhold them. A secure field keeps its pixels either way.
