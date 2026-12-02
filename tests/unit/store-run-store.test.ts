@@ -440,7 +440,7 @@ describe('the rewrite of the events', () => {
     store.appendEvent(redact(failedWith(0, `the page showed ${late}`)))
     redactor.learn('apiKey', late)
     const original = fs.openSync
-    t.mock.method(fs, 'openSync', (path: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+    t.mock.method(fs, 'openSync', (path: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode | null) => {
       if (String(path).endsWith('events.jsonl') && flags === 'a') throw Object.assign(new Error('no room'), { code: 'EMFILE' })
       return original(path, flags, mode)
     })
