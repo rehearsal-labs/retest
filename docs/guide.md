@@ -1665,11 +1665,11 @@ Two things here differ from Retest 0.5.2, where an action's wait for its element
 
 A test ends in one of three ways.
 
-- A clean pass. Every check passed, and at least one of them looked at the page: a matcher on a locator or on the page, which Retest's own process judges on what it read, or a [host check](#host-checks).
+- A clean pass. Every check passed, and at least one of them proved something about the app's page: a matcher on a locator or on the page, which Retest's own process judges on what it read, or a [host check](#host-checks).
 - A clean fail. A check did not pass, or the test broke a rule: work it did not await, two commands sent to one app at once, or a promise handed to `expect()`. A failure is final. A warning never softens it, and a failed test gets no warning on top.
 - A pass with a warning. The test passed, but it proved nothing about the page, so Retest does not accept it as proof. This is rule R2, must-check.
 
-There are two warnings. A test with no check at all gets the first:
+There are four reasons for a warning. A test with no check at all gets the first:
 
 ```
 Warning: R2 must-check
@@ -1684,6 +1684,22 @@ Warning: R2 must-check
 Nothing in this test checked the page.
 Add an expect() on the page for what the person should see at the end.
 ```
+
+A test whose checks of the page all proved nothing about the app gets the third or the fourth. A check proves nothing when it passed because nothing matched, as `toBeHidden()` or `toHaveCount(0)` do, on a locator that matched nothing during the whole test, as a misspelt test id does; or when it read a page whose main document the test's own route answered. A locator matched when a look or an action of the test found its element, or found an element inside it. The warning names each such locator and route with the line of the check:
+
+```
+Warning: R2 must-check
+Every check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (tests/checkout.retest.ts:14). A check that nothing matches passes whatever the app does.
+Check the spelling, or add a check of something the page shows.
+```
+
+```
+Warning: R2 must-check
+Every check of the page in this test read a page the test served itself: the test's route for '**/checkout' answered the page a check read (tests/checkout.retest.ts:5). A page the test makes up passes whatever the app does.
+Check a page the app serves, and route only the requests that page makes.
+```
+
+One check that proved something keeps the test clean. A route that answers the page's requests for data, a script or a picture leaves the app's own page standing, so its checks count. A test's result counts the documents its routes answered in `madeUpDocuments`.
 
 Retest decides this from what its own process wrote down. It never takes the test file's word that a test passed, or how many checks it made.
 
