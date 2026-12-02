@@ -1788,8 +1788,10 @@ function commandProblem(command: PageCommand): Failure | undefined {
  * CSS selector, which the parent refuses before the page is asked: the page matches a locator against its own text
  * and attributes, unredacted, so such a locator could find a value the page shows. The refusal never quotes the text.
  * Part of a value is not refused, since refusing it would itself say which texts are part of a secret.
+ *
+ * @example secretLocatorProblem({ kind: 'click', locator: { by: 'role', role: 'button', name: 'hunter2' } }, redactor)?.details // { rule: 'R1' }
  */
-function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
+export function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
   if (redactor === undefined) return undefined
   const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
   if (held === undefined) return undefined

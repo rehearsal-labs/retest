@@ -5,8 +5,8 @@ A refusal means the step, done another way, would prove something false. It is p
 Every refusal starts with the rule's id and ends with what to do:
 
     Refused: R7 real-input
-    "Pay now" is covered by "Cookie banner".
-    Close the banner first, or check that the banner belongs there.
+    Could not click getByRole('button', { name: 'Pay now' }) within 5000 ms: another element, <div class="cookie-banner">, covers its centre.
+    Close what covers it first, or check that it belongs there.
 
 1. Read the id. `retest guide rules` says what each rule protects.
 2. Do what the last line says.

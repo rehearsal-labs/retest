@@ -28,10 +28,10 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
 3. Look at the kept screen: `retest session look s1` prints the address, what a person can act on, any dialog, and new errors. `--in 'region "Cookies"'` narrows it to one part.
 4. Test an idea about the app on that screen with one line, without a new run. Ask the page something the trace does not say, such as whether the field still holds the title it was given:
 
-       retest session try s1 "await expect(page.getByLabel('Title')).toHaveValue('Release checklist')"
+       retest session try s1 'await expect(page.getByLabel("Title")).toHaveValue("Release checklist")'
 
    The kept screen shows the app as it fails, so a line that passes there tells you about the app, never what the test should check. Retest does not offer it for keeping.
-5. Fix the cause in the app's code. Here `tasks.js:41` sends no title, so `POST /tasks` fails.
+5. Fix the cause in the app's code. Here `tasks.js:41` sends no title, so `POST /tasks` fails. The kept screen still runs the old code, and a line's action changes it for good: after a fix, run again.
 6. Run the same `retest run ... --keep` again; it closes the last screen. Repeat until green; a green run keeps no screen. If an answer never came, `retest session look s1 --trace` prints it again.
 7. To stop before green, close the screen: `retest session close s1`. With one session open, a call may leave out its id.
 
