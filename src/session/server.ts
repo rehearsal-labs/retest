@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { errorMessage } from '../protocol/failures.ts'
 import { exchange } from './exchange.ts'
-import { takeLock, writeEnding, writeRecord } from './holder-files.ts'
+import { markEnding, takeLock, writeEnding, writeRecord } from './holder-files.ts'
 import { currentAddress, listeningAddress, preparePlace, thisSystem } from './place.ts'
 import { longestMessage, readRequest, refusal, writeReply } from './wire.ts'
 
@@ -54,11 +54,14 @@ export async function serveHolder(holder: SessionHolder, place: HolderPlace, sys
   }
 }
 
-// Stops listening as the holder begins to end, waits for it to end and for its last connection to close, then writes
-// how it ended.
+// Marks its record as ending and stops listening as the holder begins to end, waits for it to end and for its last
+// connection to close, then writes how it ended.
 async function closeWhenEnding(holder: SessionHolder, server: Server, place: HolderPlace): Promise<HolderEnding> {
   const closed = Promise.withResolvers<void>()
-  void holder.endingStarted.then(() => server.close(() => closed.resolve()))
+  void holder.endingStarted.then(() => {
+    markEnding(place, holder.pid)
+    server.close(() => closed.resolve())
+  })
   const ending = await holder.ended
   await closed.promise
   writeEnding(place, ending, holder.pid)
