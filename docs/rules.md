@@ -99,9 +99,11 @@ Add the origin to secretOrigins if it belongs there.
 **Pictures.** A screenshot check while a typed secret may still show on screen is refused under R1, and no picture is
 kept. A password field's pictures are kept, since the browser draws dots. A field that shows its text is withheld
 from just before the first key until Retest sees it empty, gone or hiding its text again. Another document does not end
-it: an engine can keep the old document on screen until the next one renders, so a field whose document went stays
-withheld until the next document has painted, or has rendered and a second has passed, and a browser puts back what a
-text field held after a reload or a move through history. From the moment a secret could be on the page outside its own
+it: an engine can keep the old document on screen until the next one renders, and a view transition keeps it there for
+as long as the transition runs, so a field whose document went stays withheld until the next document has painted, or
+has rendered and a second has passed, with no view transition running in it. A field emptied or taken out while a view
+transition runs in its document stays withheld until the transition ends. A browser also puts back what a text field
+held after a reload or a move through history. From the moment a secret could be on the page outside its own
 field, until the test ends, Retest looks at the page every 40 ms and keeps a picture only once a look after it found no
 field showing a secret typed there. A field the page or the browser puts back is withheld again, with no new fill.
 
@@ -229,7 +231,7 @@ What R1 cannot do:
   counts a password field as one that shows its text, so recordings and screenshots there have gaps.
 - A recording starts again 300 ms after the field reads empty, or after the next document has painted, or has rendered
   and a second has passed. The waits held in every measurement, and a measurement is not a proof.
-- A document that never renders, as one waiting for a stylesheet that never comes, keeps a field whose document went
+- A document that never renders, as one waiting for a stylesheet that never comes or one whose view transition never ends, keeps a field whose document went
   withheld until a later document renders or the test ends, and a failing test has no failure picture then.
 - A password typed only into password fields that stay masked and in place has the page looked at no further: a page
   that copies it into another field shows it in pictures.
@@ -237,8 +239,10 @@ What R1 cannot do:
   secret may be typed on, in the document or an open shadow root. A field in a closed shadow root, a frame of another
   origin, a frame of no web address, such as `about:blank`, `srcdoc`, `data:` or `blob:`, text a page draws without a
   field, a secret among other text in the same field, and a secret cut short or reformatted beyond spaces and dashes
-  are not looked at. A shadow root a page attaches to an element already in place is found at the next whole walk, at
-  most 2 seconds later.
+  are not looked at.
+- A shadow root a page attaches to an element already in place makes no change Retest hears. A field in it is found at
+  once in the 2 seconds after a field that held a typed secret was emptied, taken out or changed, and otherwise at the
+  next whole walk of the page, at most 2 seconds later: pictures taken until then are kept and can show the secret.
 - A field that shows a secret and hides it again between two looks, 40 ms apart, can be in a picture.
 - On a phone or a Mac app, a secret typed into a plain field is in the recording and the screenshots by default. Set
   `recording: { nativeWithholding: true }` to withhold them. A secure field keeps its pixels either way.
