@@ -190,8 +190,8 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
 
   const look = await command('retest session look', ['session', 'look'], 0)
   holdsNone('the look', look)
-  assert.match(look, /textbox "Token": \{\{token\}\}\n/, 'the look shows the field holds the secret, by its name')
-  assert.match(look, /textbox "Code": \{\{code[^}]*\}\}\n/, 'and the code, by its placeholder')
+  assert.match(look, /textbox "Token" \[secret\]: value withheld\n/, 'the field the function secret was typed into says its value is withheld')
+  assert.match(look, /textbox "Code" \[secret\]: value withheld\n/, "and so does the field the inbox's code was typed into
   assert.deepEqual(filesHolding(folder, values.token, locked), [], 'while the session is open, no file of the project holds the function secret')
   assert.deepEqual(filesHolding(folder, values.code, locked), [], 'nor the code')
 
@@ -294,7 +294,7 @@ test("an app server the session holder started logs no secret it knew, its logs 
   await run('try the token', ['session', 'try', "await page.getByLabel('Token').fill(secret('token'))"], 0)
   await run('try the card number', ['session', 'try', "await page.getByLabel('Card number').fill(secret('card'))"], 0)
   const look = await run('retest session look', ['session', 'look'], 0)
-  assert.match(look, /textbox "Card number": value withheld, since Retest typed a secret into it\n/, 'the field Retest typed the card number into is withheld')
+  assert.match(look, /textbox "Card number" \[secret\]: value withheld\n/, 'the field Retest typed the card number into is withheld')
   holdsNoCard('the look', look)
   holdsNoCard('a failed check of the field', await run('a check of the card field fails', ['session', 'try', "await expect(page.getByLabel('Card number')).toHaveValue('0000')"], 1))
   await run('try pay, which sends the token to the server', ['session', 'try', "await page.getByRole('button', { name: 'Pay' }).click()"], 0)
