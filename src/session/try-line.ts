@@ -1,6 +1,6 @@
 import type { Failure } from '../protocol/failures.ts'
 import type { LineAnswer, LinePage, LineStep } from '../runner/run-line.ts'
-import type { Redactor } from '../runner/redactor.ts'
+import type { Hiding } from './look.ts'
 import type { CallAnswer, TryAnswer, TryArgs, TryStep } from './wire.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
 import { printable } from '../reporters/format.ts'
@@ -25,16 +25,19 @@ const printedLines = 5
  *
  * @example await tryLine({ session: 's1', on: held, redactor: held.redactor }, { line: "await expect(page.getByRole('alert')).toHaveText('Card declined')" }, signal)
  */
-export async function tryLine(screen: { readonly session: string; readonly on: HeldPage | LinePage; readonly redactor: Redactor }, args: TryArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
+export async function tryLine(screen: { readonly session: string; readonly on: HeldPage | LinePage; readonly redactor: Hiding }, args: TryArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
   const answer = await runLine(screen.on, args.line, signal === undefined ? {} : { signal })
   return { ok: true, answer: tryAnswer({ session: screen.session, line: args.line, answer, redactor: screen.redactor, failingScreen: screen.on instanceof HeldPage }) }
 }
 
-function tryAnswer({ session, line, answer, redactor, failingScreen }: { readonly session: string; readonly line: string; readonly answer: LineAnswer; readonly redactor: Redactor; readonly failingScreen: boolean }): TryAnswer {
-  const steps = answer.steps.map(stepOf)
-  const printed = printedOf(answer.output)
+// What the line did, hidden again with every value the screen's holder knows: the line's run hid what this screen's own
+// redactor knew, and another session of the holder may have learned a value since.
+function tryAnswer({ session, line, answer, redactor, failingScreen }: { readonly session: string; readonly line: string; readonly answer: LineAnswer; readonly redactor: Hiding; readonly failingScreen: boolean }): TryAnswer {
+  const steps = answer.steps.map(stepOf).map((step) => ({ ...step, label: redactor.redact(step.label) }))
+  const output = printedOf(answer.output)
+  const printed = output === undefined ? undefined : redactor.redact(output)
   const shown = { session, status: answer.status, steps, durationMs: answer.durationMs, ...(printed === undefined ? {} : { printed }), ...(failingScreen ? { failingScreen: true as const } : {}) }
-  if (answer.status === 'failed') return { ...shown, ...(answer.failure === undefined ? {} : { failure: sessionFailure(answer.failure) }) }
+  if (answer.status === 'failed') return { ...shown, ...(answer.failure === undefined ? {} : { failure: redactor.redactFailure(sessionFailure(answer.failure)) }) }
   if (failingScreen) return shown
   const written = line.trim()
   // A line that holds the value of a secret is never given back: a test never holds one (R1).

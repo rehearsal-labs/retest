@@ -3,9 +3,13 @@ import { readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { commands } from '../../src/cli/cli.ts'
-import { readTextIfPresent } from '../../src/cli/file-system.ts'
 import { readSkill, skillDestinations, skillFolder, topicNames } from '../../src/cli/init/skill.ts'
+import { notReady } from '../../src/driver/playwright/actions-failures.ts'
+import { unwaitedDialogMessage } from '../../src/protocol/dialogs.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
+import { mustCheckWarning } from '../../src/protocol/warnings.ts'
+import { Redactor } from '../../src/runner/redactor.ts'
+import { secretLocatorProblem } from '../../src/runner/running-test.ts'
 
 // A screen, as a terminal shows one: a line longer than the width takes a row for every width it fills.
 const screenRows = 50
@@ -35,7 +39,7 @@ function codeOf(text: string): string[] {
 
 function usagesIn(file: string, text: string): Usage[] {
   return codeOf(text).flatMap((line) =>
-    [...line.matchAll(/(?:^|\s)retest\s+(.+)$/g)].map((match) => ({ file, words: (match[1] ?? '').match(/"[^"]*"|\S+/g) ?? [] })),
+    [...line.matchAll(/(?:^|\s)retest\s+(.+)$/g)].map((match) => ({ file, words: (match[1] ?? '').match(/'[^']*'|"[^"]*"|\S+/g) ?? [] })),
   )
 }
 
@@ -49,12 +53,46 @@ function proseOf(text: string): string {
     .join('\n')
 }
 
-// The commands the skill may name before they are built: the list items of STATUS.md's Commands section, each
-// opening with its command. Without the file the list is empty.
-function pendingCommands(): string[] {
-  const status = readTextIfPresent(join(skillFolder, 'STATUS.md')) ?? ''
-  const section = /^## Commands\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(status)?.[1] ?? ''
-  return [...section.matchAll(/^- `(retest [^`]+)`/gm)].map((match) => match[1] ?? '')
+// Every refusal and warning the skill quotes, as Retest's own code words it: a locator that holds a secret's value
+// (R1), a test that checked nothing (R2), a button another element covers, with no rule and where Retest's guard
+// stopped the press (R7), and an alert nobody waited for (R8).
+function givenRefusals(): string[] {
+  const redactor = new Redactor()
+  redactor.learn('password', 'hunter2-canary')
+  const pay = "click getByRole('button', { name: 'Pay now' })"
+  const cover = '<div class="cookie-banner">'
+  return [
+    secretLocatorProblem({ kind: 'click', locator: { by: 'role', role: 'button', name: 'hunter2-canary' } }, redactor)?.message ?? '',
+    mustCheckWarning('no_checks').message,
+    mustCheckWarning('page_not_checked').message,
+    notReady(pay, 'hit-target', cover, 5000).message,
+    notReady(pay, 'hit-target', cover, 5000, { stopped: true }).message,
+    unwaitedDialogMessage({ type: 'alert', text: 'Card declined', answered: 'dismissed', command: pay }),
+  ]
+}
+
+// The refusals and warnings a text quotes whole: each block of lines indented four spaces or more whose first line is
+// a rule's first line, or a failure that "Could not" do something, with the block's indent taken off.
+function quotedRefusals(text: string): string[] {
+  const blocks: string[][] = []
+  let block: string[] | undefined
+  for (const line of text.split(/\r?\n/)) {
+    if (!/^ {4,}\S/.test(line)) {
+      block = undefined
+      continue
+    }
+    if (block === undefined) blocks.push((block = []))
+    block.push(line.trim())
+  }
+  return blocks.filter(([first = '']) => /^(?:Refused|Warning): R\d |^Could not /.test(first)).map((lines) => lines.join('\n'))
+}
+
+// The lines of a refusal or a warning a text quotes in a line of what Retest says: each sentence in a code span there.
+function quotedLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => /^- Retest says\b/.test(line))
+    .flatMap((line) => [...line.matchAll(/`([^`]+\.)`/g)].map((match) => match[1] ?? ''))
 }
 
 // The subcommands a command's usage names first, as `<open|close|list>`; none for a command without them.
@@ -94,11 +132,21 @@ describe('the skill', () => {
     const blocks = rules.split(/\n(?=\*\*R\d )/).slice(1)
     assert.deepEqual(blocks.map((block) => /^\*\*(R\d) ([a-z-]+)\.\*\*/.exec(block)?.slice(1, 3).join(' ')), ids.map((id, index) => `R${index + 1} ${id}`))
     for (const block of blocks) {
-      assert.match(block, /\n- Retest says: \S/, block)
+      assert.match(block, /\n- Retest says\b/, block)
       assert.match(block, /\n- Instead: \S/, block)
     }
     assert.match(rules, /There are no checks in this test\./)
     assert.match(rules, /Nothing in this test checked the page\./)
+  })
+
+  test('every refusal and warning it quotes is the one Retest gives, word for word', () => {
+    const given = givenRefusals()
+    const quoted = skill.flatMap((file) => quotedRefusals(file.text).map((block) => ({ path: file.path, block })))
+    assert.ok(quoted.length >= 2, `the skill quotes Retest's refusals whole: ${quoted.length} found`)
+    for (const { path, block } of quoted) assert.ok(given.includes(block), `${path} quotes words Retest does not give:\n${block}\n\nRetest gives:\n${given.join('\n\n')}`)
+    const lines = skill.flatMap((file) => quotedLines(file.text).map((line) => ({ path: file.path, line })))
+    assert.ok(lines.length >= 5, `the skill quotes lines of Retest's refusals: ${lines.length} found`)
+    for (const { path, line } of lines) assert.ok(given.some((message) => message.split('\n').includes(line)), `${path} quotes a line Retest does not give:\n${line}\n\nRetest gives:\n${given.join('\n\n')}`)
   })
 
   test('each file fits on one screen', () => {
@@ -117,44 +165,24 @@ describe('the skill', () => {
     }
   })
 
-  test('every command it names is in the command table, or listed in STATUS.md as not built yet', () => {
-    const pending = pendingCommands()
+  test('every command it names is in the command table', () => {
     const usages = skill.flatMap((file) => usagesIn(file.path, file.text))
     assert.ok(usages.length >= 10, `the skill names its commands: ${usages.length} found`)
     for (const { file, words } of usages) {
       const [name = '', second = ''] = words
       const written = `retest ${words.join(' ')} in ${file}`
       const command = commands.find((candidate) => candidate.name === name)
-      if (command === undefined) {
-        const subcommand = /^[a-z][\w-]*$/.test(second) ? ` ${second}` : ''
-        assert.ok(pending.includes(`retest ${name}${subcommand}`) || pending.includes(`retest ${name}`), `${written}: no command ${name}, and STATUS.md does not list it`)
-        continue
-      }
+      assert.ok(command !== undefined, `${written}: no command ${name}`)
       const subcommands = subcommandsOf(command)
-      if (subcommands.length > 0 && /^[a-z][\w-]*$/.test(second)) assert.ok(subcommands.includes(second) || pending.includes(`retest ${name} ${second}`), `${written}: ${name} has no ${second}, and STATUS.md does not list it`)
+      if (subcommands.length > 0 && /^[a-z][\w-]*$/.test(second)) assert.ok(subcommands.includes(second), `${written}: ${name} has no ${second}`)
       for (const option of words.filter((word) => word.startsWith('--')).map((word) => word.slice(2))) {
-        assert.ok(Object.hasOwn(command.options, option) || pending.includes(`retest ${name} --${option}`), `${written}: ${name} has no --${option}, and STATUS.md does not list it`)
+        assert.ok(Object.hasOwn(command.options, option), `${written}: ${name} has no --${option}`)
       }
       if (name === 'guide' && second !== '' && !second.startsWith('<')) assert.ok(topicNames().includes(second), `${written}: there is no topic ${second}`)
     }
   })
 
-  test("STATUS.md lists only what the command table does not have, so it is taken off once it is built", () => {
-    for (const listed of pendingCommands()) {
-      const [, name = '', rest = ''] = /^retest (\S+)(?: (.+))?$/.exec(listed) ?? []
-      const command = commands.find((candidate) => candidate.name === name)
-      if (command === undefined) continue
-      const [word = ''] = rest.split(' ')
-      if (!rest.startsWith('--') && subcommandsOf(command).length > 0) {
-        assert.ok(!subcommandsOf(command).includes(word), `STATUS.md lists ${listed}, and ${name} has ${word}`)
-        continue
-      }
-      assert.ok(rest.startsWith('--'), `STATUS.md lists ${listed}, and the command table has ${name}`)
-      assert.ok(!Object.hasOwn(command.options, rest.slice(2)), `STATUS.md lists ${listed}, and ${name} has ${rest}`)
-    }
-  })
-
-  test('the package ships SKILL.md and the topics, and leaves STATUS.md out', () => {
+  test('the package ships SKILL.md and the topics, and nothing else of the skill folder', () => {
     const manifest: unknown = JSON.parse(readFileSync(join(skillFolder, '..', 'package.json'), 'utf8'))
     assert.ok(isPlainObject(manifest))
     const files: unknown = manifest['files']

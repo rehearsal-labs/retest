@@ -14,7 +14,7 @@
 
 <p align="center">
   <img alt="Status: early" src="https://img.shields.io/badge/status-early-f4b63f">
-  <img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/runtime%20dependencies-0-5b3fe6">
+  <img alt="Runtime dependencies: 1" src="https://img.shields.io/badge/runtime%20dependencies-1-5b3fe6">
   <img alt="Node 24.12 or later" src="https://img.shields.io/badge/node-%E2%89%A5%2024.12-17915a">
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-0e1116">
 </p>
@@ -31,7 +31,7 @@ You need Node.js 24.12 or later, on macOS, Linux or Windows x64. Windows also ne
 npx @rehearsal-labs/retest init
 ```
 
-`init` writes `retest.config.ts`, an example test and a `tsconfig.json` for your tests. It adds Retest, TypeScript and `@types/node` to `package.json` and installs them with your package manager. It asks for your app's address and browser and whether to install, or takes them as flags: `npx @rehearsal-labs/retest init --app web=http://localhost:3000 --browser chrome --install`. It never overwrites a file.
+`init` writes `retest.config.ts`, an example test and a `tsconfig.json` for your tests, and Retest's skill for coding agents in `.agents/skills/retest` and `.claude/skills/retest`. It adds Retest, TypeScript and `@types/node` to `package.json` and installs them with your package manager. It asks for your app's address and browser and whether to install, or takes them as flags: `npx @rehearsal-labs/retest init --app web=http://localhost:3000 --browser chrome --install`. A config, a test or a `tsconfig.json` that is already there stays as it is. The skill's files are written again when they differ from this version's.
 
 TypeScript is only for type checks. Retest runs `.ts` test files without it.
 
@@ -217,14 +217,32 @@ Every run also writes versioned events, one JSON object per line, with a publish
 
 `retest inspect` reads a run folder without running anything again. A run that was cut off can never read as a pass.
 
+## Fix a red test with a coding agent
+
+`retest run --keep` runs one failing test and keeps its browser open on the screen where it failed:
+
+```sh
+npx retest run tests/checkout.retest.ts:3 --keep
+```
+
+It prints the short trace: the line that failed, what the check expected and saw, the app's errors, and the session the screen is kept as, such as `s1`. A session holder keeps that browser open between commands. The agent can then read the screen and try one line of test code on it, change the app's code, and run the test again. Only a run decides whether a test passed.
+
+There are three ways in, all to the same session holder:
+
+- `retest run <file>:<line> --keep` runs one test and keeps the screen of a test that fails.
+- `retest session` looks at a screen, tries a line on it, opens a new one to write a test, and closes it: `retest session look s1`, `retest session try s1 '<line>'`, `retest session open`, `retest session close s1`.
+- `retest mcp` serves the same calls as five MCP tools, `run`, `open`, `look`, `try` and `close`, for an agent that speaks MCP.
+
+The skill `init` writes teaches an agent this loop, and `retest guide` prints it. [The guide](docs/guide.md#coding-agents) says how it works.
+
 ## What makes it different
 
-- **It says what happened, not what it hopes happened.** A test with no assertions fails. A forgotten `await` fails and names its line. If the browser dies after a click was sent, the result is "outcome unknown", never a guess.
+- **It says what happened, not what it hopes happened.** A test with no checks passes only with a warning, and a strict run fails it. A forgotten `await` fails and names its line. If the browser dies after a click was sent, the result is "outcome unknown", never a guess.
 - **Real input.** A click goes through the mouse at the element's centre, after checking it is visible, still, enabled and not covered. A covered button is refused. Nothing is force-clicked. On a phone driven through agent-device, Retest itself checks only for the software keyboard. Any other cover is agent-device's reading, which can miss a bar an app draws over its own button.
 - **Checks look again. Actions never repeat.** An assertion keeps reading the page until its deadline. A click is sent once.
 - **Made for agents from the start.** Finite commands, stable test ids, exit codes that mean something (`0`, `1`, `2`, `130`, `143`), and output an agent can act on.
 - **Nothing hidden.** No account and no telemetry. Nothing downloads unless you run `retest install`. Screenshots stay on your machine unless an AI check sends one to the judge you chose.
-- **Zero runtime dependencies.** The AI SDK packages and agent-device are optional peers, loaded only by a judge or a phone target that uses them.
+- **One runtime dependency.** Playwright, pinned exactly. The AI SDK packages and agent-device are optional peers, loaded only by a judge or a phone target that uses them.
 
 ## Documentation
 

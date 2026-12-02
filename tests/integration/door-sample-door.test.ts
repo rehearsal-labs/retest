@@ -334,7 +334,7 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     shown(t, 'retest session look, after the secret', after.stdout)
     assert.equal(after.code, 0, after.stderr)
     assert.match(after.stdout, /\n {2}dialogs {2}none since the last look\n/)
-    assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/, 'the typed secret is in the field, and reads as its name')
+    assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card" \[secret\]: value withheld\n/, 'the field Retest typed the secret into says its value is withheld, whatever the page made of it')
     for (const [what, text] of [['the try', typed.stdout], ['the look after it', after.stdout]] as const) assert.equal(text.includes(cardholder), false, `${what} holds nothing of the secret's value`)
     assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "while the screen is open, no file of the shop's folder holds the secret's value, the browser's profile included, but for what it holds for itself alone")
     said['try secret'] = typed.stdout

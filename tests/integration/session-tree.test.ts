@@ -14,6 +14,7 @@ import { lookAt } from '../../src/session/look.ts'
 import { ScreenWatch } from '../../src/session/screen-watch.ts'
 import { lookAnswerSchema } from '../../src/session/wire.ts'
 import { assertOk, browserPath, closeMs, goto, scratchFolder, servePages, setupMs } from './browser-harness.ts'
+import { reformattedForms, textHolds } from './secret-search.ts'
 
 // The page as a short tree of roles and names, on the Playwright driver, on a page of this test's own, on Chromium,
 // Firefox and WebKit: what a person can act on and what announces itself, in document order, cut at the limit with a
@@ -62,6 +63,17 @@ const toggle = `<!doctype html><title>Toggle</title>
       root.querySelector('button').addEventListener('click', () => { root.getElementById('pin').type = 'text' })
     }
   })
+</script>`
+
+// A card number field that groups what is typed into it in fours, as many checkouts do, and a field beside it that
+// holds no secret.
+const cardNumber = '5137902644183395'
+const card = `<!doctype html><title>Card</title>
+<label>Card number <input id="card" autocomplete="off"></label>
+<label>Name <input value="Ada"></label>
+<script>
+  const card = document.getElementById('card')
+  card.addEventListener('input', () => { card.value = card.value.replace(/\\D/g, '').replace(/(\\d{4})(?=\\d)/g, '$1 ') })
 </script>`
 
 const many = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}`
@@ -136,6 +148,19 @@ for (const engine of engines) {
       const lines = after.tree.nodes.map(line)
       for (const field of ['Password', 'PIN']) assert.ok(lines.includes(`textbox "${field}" value withheld (password)`), `the field shown as text is still a password field:\n${lines.join('\n')}`)
       for (const value of [password, framePassword]) assert.equal(JSON.stringify([before, after]).includes(value), false, `no look holds ${value}`)
+    })
+
+    test('a field Retest typed a secret into keeps its value out of the tree, however the page changed the text (R1)', async (t) => {
+      const site = await servePages(t, { '/card': card })
+      const page = await opened(t, engine, site.url)
+      assertOk(await goto(page, '/card'))
+      assertOk(await page.execute({ kind: 'fill', locator: { by: 'label', text: 'Card number' }, value: cardNumber, secret: 'card', allowedOrigins: [site.url] }, 10_000))
+      const read = await page.readTree({ limit: 60 }, 10_000)
+      assert.ok(read.ok, read.ok ? '' : read.failure.message)
+      const lines = read.tree.nodes.map(line)
+      assert.ok(lines.includes('textbox "Card number" value withheld (secret)'), `the field Retest typed the secret into is withheld:\n${lines.join('\n')}`)
+      assert.ok(lines.includes('textbox "Name": Ada'), `a field with no secret shows its value:\n${lines.join('\n')}`)
+      for (const form of reformattedForms(cardNumber)) assert.equal(textHolds(JSON.stringify(read), form), false, `the tree holds nothing of ${form}`)
     })
 
     test("a look's part named by its test id reads the attribute the config names, and data-testid with none (C-004)", async (t) => {

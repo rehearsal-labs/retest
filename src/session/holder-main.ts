@@ -1,11 +1,12 @@
 import type { HolderStartMessage } from './wire.ts'
 import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import process from 'node:process'
 import { loadConfig } from '../config/load.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { retestVersion } from '../version.ts'
 import { SessionHolder } from './holder.ts'
-import { appendLog, configFingerprint, fileCounter } from './holder-files.ts'
+import { appendLog, configFingerprint, fileCounter, removeEndedLogs } from './holder-files.ts'
 import { holderPlace } from './place.ts'
 import { serveHolder } from './server.ts'
 import { readHolderSettings } from './settings.ts'
@@ -30,6 +31,8 @@ if (project === undefined || !settings.ok) {
 
 const place = holderPlace(project)
 const log = (line: string): void => appendLog(place.log, line)
+// This holder's own logs, its browsers' and its app servers', in a folder no other holder of the project writes to.
+const logFolder = join(place.logs, String(process.pid))
 const holder = new SessionHolder({
   project,
   retest: retestVersion,
@@ -41,7 +44,7 @@ const holder = new SessionHolder({
     fingerprint: configFingerprint,
     findTarget: findWebTarget,
     nextNumber: fileCounter(place.counter, log),
-    logFolder: place.logs,
+    logFolder,
   },
 })
 
@@ -57,12 +60,14 @@ if (!served.ok) {
   process.exit(2)
 }
 
+// The logs of a holder before this one that has ended go now, whatever ended it.
+removeEndedLogs(place.logs, process.pid)
 try {
-  mkdirSync(place.logs, { recursive: true, mode: 0o700 })
+  mkdirSync(logFolder, { recursive: true, mode: 0o700 })
 } catch (error) {
-  log('could not make the folder for browser logs')
+  log('could not make the folder for its logs')
   await holder.stop('failed')
-  await tell({ kind: 'failed', message: `The session holder could not make ${place.logs}: ${errorMessage(error)}` })
+  await tell({ kind: 'failed', message: `The session holder could not make ${logFolder}: ${errorMessage(error)}` })
   process.exit(2)
 }
 

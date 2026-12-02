@@ -104,6 +104,20 @@ export function withStandInBrowsers(host: AgentHost, launchers: AgentLaunchers):
   return host
 }
 
+const logRedactors = new WeakMap<AgentHost, Redactor>()
+
+/**
+ * Gives a host the redactor its browsers' logs are written with, in place of its own: every value any owner's redactor
+ * learns is taught to it, and so is every value its giver teaches it. The session holder gives its own, which also hears
+ * what its sessions' lines read. Before the host's first session.
+ *
+ * @example const host = withLogRedactor(new AgentHost(options), holderRedactor)
+ */
+export function withLogRedactor(host: AgentHost, redactor: Redactor): AgentHost {
+  logRedactors.set(host, redactor)
+  return host
+}
+
 /** Thrown when an agent host is made with options it cannot use. `failure` says each problem. */
 export class AgentHostError extends Error {
   override readonly name = 'AgentHostError'
@@ -149,11 +163,11 @@ export class AgentHost {
   readonly #logFolder: string
   readonly #timeouts: AgentTimeouts
   readonly #hidden: readonly string[]
-  readonly #redactor = new Redactor()
+  readonly #ownRedactor = new Redactor()
   readonly #declaredSecrets: AgentSecrets | undefined
   // Each owner's own hiding (C-113): the values its sessions read and typed, and the host's, so a placeholder never
-  // tells one owner that a text is another owner's secret. The host's own redactor hides every owner's values in what
-  // no owner reads, such as the browsers' logs.
+  // tells one owner that a text is another owner's secret. `#allValues` hides every owner's values in what no owner
+  // reads, such as the browsers' logs.
   readonly #owners = new Map<string, { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined }>()
   readonly #secretNames: ReadonlySet<string>
   readonly #locks = new SharedLocks()
@@ -185,6 +199,11 @@ export class AgentHost {
     this.#hidden = [...(options.hiddenVariables ?? [])]
     this.#declaredSecrets = options.secrets
     this.#secretNames = new Set(Object.keys(options.secrets?.values ?? {}))
+  }
+
+  // The redactor that hides every owner's values in what no owner reads, such as the browsers' logs.
+  get #allValues(): Redactor {
+    return logRedactors.get(this) ?? this.#ownRedactor
   }
 
   /** Every session open or ending now, in the order they opened. */
@@ -239,7 +258,7 @@ export class AgentHost {
       if (closed.status === 'rejected') problems.push(`Closing a browser failed: ${errorMessage(closed.reason)}`)
       else if (closed.value !== undefined) problems.push(closed.value)
     }
-    return problems.length === 0 ? { ok: true } : { ok: false, failure: failure('cleanup_failed', this.#redactor.redact(problems.join(' '))) }
+    return problems.length === 0 ? { ok: true } : { ok: false, failure: failure('cleanup_failed', this.#allValues.redact(problems.join(' '))) }
   }
 
   async #open(request: AgentOpenRequest): Promise<AgentOpened> {
@@ -351,7 +370,7 @@ export class AgentHost {
   #ownerOf(owner: string): { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined } {
     const known = this.#owners.get(owner)
     if (known !== undefined) return known
-    const redactor = new OwnerRedactor(this.#redactor)
+    const redactor = new TeachingRedactor(this.#allValues)
     const made = { redactor, secrets: this.#declaredSecrets === undefined ? undefined : secretFiller(this.#declaredSecrets, redactor) }
     this.#owners.set(owner, made)
     return made
@@ -395,7 +414,7 @@ export class AgentHost {
     const launcher = 'channel' in target ? channelLauncher(target.channel) : (standIns.get(this)?.[engine] ?? driverLaunchers[engine])
     this.#logs += 1
     const logFile = join(this.#logFolder, `agent-${name}-${this.#logs}.log`)
-    const options = { executablePath: 'channel' in target ? target.channel : target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#redactor.redact(text), redactStream: () => this.#redactor.stream() }
+    const options = { executablePath: 'channel' in target ? target.channel : target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#allValues.redact(text), redactStream: () => this.#allValues.stream() }
     let starting: Promise<OwnedBrowser>
     try {
       starting = Promise.resolve(launcher(options, timeoutMs))
@@ -637,22 +656,27 @@ function definedTimeouts(timeouts: Partial<AgentTimeouts> | undefined): Partial<
   return Object.fromEntries(Object.entries(timeouts ?? {}).filter(([, value]) => value !== undefined))
 }
 
-// The host's secrets as the runner's filler takes them: a declared secret's origins are the only part it reads.
-/** One owner's redactor: what it learns it hides, and teaches the host's redactor too, which hides every owner's values. */
-class OwnerRedactor extends Redactor {
-  readonly #all: Redactor
+/**
+ * A redactor that teaches every value it learns to `also` as well, so `also` hides the values of every redactor that
+ * teaches it: an owner's, which teaches the host's, and a session holder's sessions', which teach the holder's own.
+ *
+ * @example const own = new TeachingRedactor(all); own.learn('password', 'hunter2'); all.redact('hunter2') // '{{password}}'
+ */
+export class TeachingRedactor extends Redactor {
+  readonly #also: Redactor
 
-  constructor(all: Redactor) {
+  constructor(also: Redactor) {
     super()
-    this.#all = all
+    this.#also = also
   }
 
   override learn(name: string, value: string): void {
     super.learn(name, value)
-    this.#all.learn(name, value)
+    this.#also.learn(name, value)
   }
 }
 
+// The host's secrets as the runner's filler takes them: a declared secret's origins are the only part it reads.
 function secretFiller(secrets: AgentSecrets, redactor: Redactor): SecretFiller {
   const values = new Map(Object.entries(secrets.values))
   const declared = new Map<string, LoadedSecret>(

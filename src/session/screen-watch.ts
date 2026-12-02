@@ -155,7 +155,8 @@ export class ScreenWatch {
   #error(error: { readonly text: string; readonly url: string | undefined; readonly line: number | undefined }): void {
     this.#errorCount += 1
     if (this.#errors.length >= keptRecords) return
-    const text = printable(this.#redact(sanitizeText(error.text.split('\n')[0] ?? '')).slice(0, longestText))
+    // The whole text is redacted before it is cut to its first line, so a value that spans a line break is hidden whole.
+    const text = printable((this.#redact(sanitizeText(error.text)).split('\n')[0] ?? '').slice(0, longestText))
     const name = error.url === undefined ? undefined : fileName(error.url)
     const place = name === undefined ? {} : { place: this.#redact(error.line === undefined ? name : `${name}:${error.line}`) }
     this.#errors.push({ text, ...place })

@@ -25,12 +25,15 @@ export function fakeProject(root: string): string {
   return configFile
 }
 
-/** Two apps, web and admin, each a Chromium target with a base URL; web is the default; one secret from TEST_PASSWORD. */
-export function fakeConfig(root: string): unknown {
+/**
+ * Two apps, web and admin, each a Chromium target with a base URL; web is the default; one secret from TEST_PASSWORD,
+ * and the `secrets` given beside it.
+ */
+export function fakeConfig(root: string, secrets: Readonly<Record<string, unknown>> = {}): unknown {
   return {
     apps: { web: chromium({ executablePath: join(root, 'chrome'), baseUrl: fakeBaseUrl }), admin: chromium({ executablePath: join(root, 'chrome-admin'), baseUrl: 'http://127.0.0.1:4174' }) },
     defaultApp: 'web',
-    secrets: { password: env('TEST_PASSWORD') },
+    secrets: { password: env('TEST_PASSWORD'), ...secrets },
   }
 }
 
@@ -39,12 +42,16 @@ export type FakeHolderOptions = {
   readonly settings?: Partial<HolderSettings>
   readonly emptyMs?: number
   readonly env?: Record<string, string>
+  /** Holds every browser launch until it settles, as a browser slow to start does. */
+  readonly launchAfter?: Promise<void>
+  /** Secrets the config holds beside `password`, such as a function a line reads its value from. */
+  readonly secrets?: Readonly<Record<string, unknown>>
 }
 
 /** A holder of the project at `root`, its browsers from a fake launcher, its session numbers counted from 1. */
 export function fakeHolder(root: string, options: FakeHolderOptions = {}): { holder: SessionHolder; fake: ReturnType<typeof agentFakeLauncher> } {
-  const config = loadedConfig(root, fakeConfig(root))
-  const fake = agentFakeLauncher()
+  const config = loadedConfig(root, fakeConfig(root, options.secrets))
+  const fake = agentFakeLauncher(options.launchAfter === undefined ? {} : { launchAfter: options.launchAfter })
   let numbers = 0
   const holder = new SessionHolder({
     project: root,

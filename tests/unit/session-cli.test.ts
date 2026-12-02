@@ -134,8 +134,11 @@ describe('retest session', () => {
       [['close', 's1', 's2'], /closes one session, and received 2 ids\./],
       [['open', 's1'], /session open takes no id\./],
       [['look', 's1', 's2'], /session look looks at one session, and received 2 ids\./],
-      [['try'], /session try takes the line of test code to run, in quotes/],
-      [['try', 's1', 'await', 'page.goBack()'], /session try takes an id and one line, and received 3 words\. Put the line in quotes\./],
+      [['try'], /session try takes the line of test code to run, in single quotes, .* or from a file with --from <file>\./],
+      [['try', 's1', 'await', 'page.goBack()'], /session try takes an id and one line, and received 3 words\. Put the line in single quotes\./],
+      [['try', 's1', 'await page.goBack()', '--from', 'line.txt'], /session try --from reads the line from line\.txt, so it takes at most an id, and received 2 words\./],
+      [['look', '--from', 'line.txt'], /--from goes with session try only\./],
+      [['try', '--app', 'web', 'await page.goBack()'], /--app and --target go with session open only\./],
     ] as const) {
       await assert.rejects(run(args, answer), (error: unknown) => error instanceof UsageError && words.test(error.message))
     }

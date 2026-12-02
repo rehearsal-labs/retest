@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { errorMessage } from '../protocol/failures.ts'
 import { exchange } from './exchange.ts'
-import { takeLock, writeEnding, writeRecord } from './holder-files.ts'
+import { markEnding, takeLock, writeEnding, writeRecord } from './holder-files.ts'
 import { currentAddress, listeningAddress, preparePlace, thisSystem } from './place.ts'
 import { longestMessage, readRequest, refusal, writeReply } from './wire.ts'
 
@@ -21,6 +21,9 @@ export type Served = { readonly ok: true; readonly closed: Promise<HolderEnding>
 
 /** How long a caller has to send its call once connected. */
 export const requestWithinMs = 10_000
+
+/** How often an ending holder renews the mark on its record, so a client waits for it for as long as it ends. */
+export const endingMarkEveryMs = 5000
 
 // How long a starting holder waits for the holder already at the address to say who it is.
 const helloWithinMs = 5000
@@ -54,11 +57,16 @@ export async function serveHolder(holder: SessionHolder, place: HolderPlace, sys
   }
 }
 
-// Stops listening as the holder begins to end, waits for it to end and for its last connection to close, then writes
-// how it ended.
+// Marks its record as ending and stops listening as the holder begins to end, renews the mark until it has ended, waits
+// for its last connection to close, then writes how it ended.
 async function closeWhenEnding(holder: SessionHolder, server: Server, place: HolderPlace): Promise<HolderEnding> {
   const closed = Promise.withResolvers<void>()
-  void holder.endingStarted.then(() => server.close(() => closed.resolve()))
+  void holder.endingStarted.then(() => {
+    markEnding(place, holder.pid)
+    const renewing = setInterval(() => markEnding(place, holder.pid), endingMarkEveryMs)
+    void holder.ended.finally(() => clearInterval(renewing))
+    server.close(() => closed.resolve())
+  })
   const ending = await holder.ended
   await closed.promise
   writeEnding(place, ending, holder.pid)

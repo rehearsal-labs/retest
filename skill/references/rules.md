@@ -1,15 +1,15 @@
 # The nine rules
 
 Each rule stops a test from going green while the app is broken, or a secret from leaving the run.
-Every refusal and warning starts with the rule's id.
+A refusal or a warning starts with the rule's id, such as `Refused: R1 secret-stays-out`, says what
+happened, and ends with what to do.
 
 **R1 secret-stays-out.** The test names a secret and never holds its value. Retest types it.
-- Retest says: `Refused: R1 secret-stays-out` This locator holds the value of the secret "password".
+- Retest says: `Retest did not send this command to the page: its locator's name holds the value of a secret.`
 - Instead: find the field by its label or role, and fill it with `secret('password')`.
 
 **R2 must-check.** A test that proved nothing is never a clean pass. A forgotten `await` fails.
-- Retest says: `Warning: R2 must-check` There are no checks in this test.
-  Or: Nothing in this test checked the page.
+- Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.`
 - Instead: end with an `expect` on the page for what the person should see.
   A warning stays green, but it is not proof.
 
@@ -30,17 +30,18 @@ Every refusal and warning starts with the rule's id.
 - Instead: check the page itself: `await expect(page).toHaveTitle('Paid')`.
 
 **R7 real-input.** Clicks and keys are the browser's own input, on an element a person can reach.
-- Retest says: `Refused: R7 real-input` "Pay now" is covered by "Cookie banner".
+- Retest says: `Could not click getByRole('button', { name: 'Pay now' }) within 5000 ms: another element, <div class="cookie-banner">, covers its centre.`
+  Under `Refused: R7 real-input` when Retest's guard stopped the press, with what to do.
 - Instead: do what a person does first, such as closing the banner. There is no `force`.
   A cover that should not be there is a bug in the app.
 
 **R8 nothing-unasked.** A dialog or a file picker nobody waited for fails the action.
-- Retest says: `Refused: R8 nothing-unasked` The page showed an alert that says "Card declined".
+- Retest says: `The page opened an alert dialog that says "Card declined" while Retest tried to click getByRole('button', { name: 'Pay now' }). Retest dismissed it.`
 - Instead: if the dialog belongs there, wait for it: `page.dialog(() => payNow.click())`.
   If it does not, the app is wrong.
 
 **R9 whole-text.** Names and text match whole and with their case, unless the test says otherwise.
-- Retest says: `getByRole('button', { name: 'Pay' }) matched no element` beside "Pay now".
+- Retest says: `getByRole('button', { name: 'Pay' })` matched no element, beside "Pay now".
 - Instead: write the whole text, `{ name: 'Pay now' }`. For part of it: `{ exact: false }`.
 
 What to do with a refusal or a warning: `retest guide refused`.

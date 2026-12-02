@@ -185,10 +185,10 @@ describe('the run call', () => {
     assert.equal(ran.value.screen.kind, 'not-kept', 'the stopped run wrote its result and kept nothing')
   })
 
-  test('trace gives the run\'s trace again from its folder, and names the kept screen while it is open', async (t) => {
+  test('a look with trace gives the run\'s trace again from its folder, and names the kept screen while it is open', async (t) => {
     const holder = made(t)
     const answer = await run(holder, 'saves a draft')
-    const again = await ask(holder, { call: 'trace', args: { run: answer.runFolder } })
+    const again = await ask(holder, { call: 'look', args: { session: 's1', trace: true } })
     assert.ok(again.ok)
     const read = parse(traceAnswerSchema, again.answer)
     assert.ok(read.ok)

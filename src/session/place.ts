@@ -18,7 +18,8 @@ import { refusal } from './wire.ts'
  * A project's holder: the folder it was named after and the key of that name, the private folder its files are in, the
  * socket path or pipe name it listens on, and its files. `record` holds the running holder's facts and is left behind
  * only by one that died; `ended` says how the last one ended; `counter` the last session number used; `lock` is held
- * while a holder starts; `log` is the holder's own log, and `logs` the folder for its browsers' logs.
+ * while a holder starts; `log` is the holder's own log, and `logs` the folder of the holders' logs, one folder for each
+ * holder, named after its process id.
  */
 export type HolderPlace = {
   readonly project: string

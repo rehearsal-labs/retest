@@ -69,7 +69,8 @@ function failureLines(failure: Failure): string[] {
 
 type Words = { readonly ok: true; readonly lines: string[] } | { readonly ok: false; readonly problem: string }
 
-function answerWords(call: CallName, answer: unknown, now: number): Words {
+// The words of a call's answer by its name, and of a look's trace, which a look with `trace` answers with.
+function answerWords(call: CallName | 'trace', answer: unknown, now: number): Words {
   switch (call) {
     case 'open':
       return read(openAnswerSchema, answer, ({ session, withheld }) => {
@@ -143,6 +144,26 @@ function tryText(answer: unknown): AnswerText {
   return passed ? { ok: true, text: lines.join('\n') } : { ok: true, text: lines.join('\n'), exitCode: 1 }
 }
 
+// What a shell does to a line inside double quotes before Retest gets it, and the ways to pass a line it leaves alone.
+const shellWords =
+  'A shell may have changed this line before Retest got it. Inside double quotes, a shell replaces $ and the name or number after it, runs what is between backticks, and drops a backslash before $, a backtick, " or \\. Put the line in single quotes, or pass it with --from <file>, or with --from - on standard input.'
+
+/**
+ * What a terminal adds to the answer of a try whose line a shell may have changed, and nothing otherwise: a line typed as
+ * an argument that failed, and either did not parse or holds an empty quoted string, which is what a shell leaves of
+ * `'$TOKEN'` inside double quotes. Over MCP no shell touches the line, so the tool's answer never says this.
+ *
+ * @example shellLines({ call: 'try', args: { line: "await page.getByLabel('Token').fill('')" } }, failedTry)[0] // 'A shell may have changed this line …'
+ */
+export function shellLines(call: SessionCall, answer: ClientAnswer): string[] {
+  if (call.call !== 'try' || !answer.ok) return []
+  const parsed = parse(tryAnswerSchema, answer.answer)
+  if (!parsed.ok || parsed.value.status !== 'failed') return []
+  const unparsed = /\bSyntaxError\b|transformer cannot read/.test(parsed.value.failure?.message ?? '')
+  const emptied = /(['"`])\1/.test(call.args.line)
+  return unparsed || emptied ? wrapped(shellWords, traceWidth) : []
+}
+
 // A try's failure. The one error for a capability a driver lacks names itself on its first line ("Not supported: …"),
 // so it stands as it is. A refusal in a rule's form says its rule on its own line first, then what happened under the
 // failure's class; any other failure is worded under its class.
@@ -186,9 +207,10 @@ function treeOfLook(look: LookAnswer): string[] {
 // One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
 function treeLine(line: TreeLine): string {
   const name = line.name === '' ? '' : ` ${JSON.stringify(line.name)}`
-  const states = line.valueWithheld === undefined ? line.states : [...line.states, 'password']
+  // A password field, and a field Retest typed a secret into, say so among their states, and nothing of their value.
+  const states = line.valueWithheld === undefined ? line.states : [...line.states, line.valueWithheld]
   const shownStates = states.length === 0 ? '' : ` [${states.join(', ')}]`
-  const value = line.valueWithheld === 'password' ? ': value withheld' : line.unread === true ? ': not shown, since Retest could not tell whether it is a password field' : line.value === undefined ? '' : `: ${line.value}`
+  const value = line.valueWithheld !== undefined ? ': value withheld' : line.unread === true ? ': not shown, since Retest could not tell whether it is a password field' : line.value === undefined ? '' : `: ${line.value}`
   return `${line.role}${name}${shownStates}${value}`
 }
 

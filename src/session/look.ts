@@ -3,6 +3,9 @@ import type { PageTree, TreeNode, TreeReading, TreeRequest } from '../driver/pla
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { Redactor } from '../runner/redactor.ts'
+
+/** What a door hides a screen's text with: every value its holder knows, what a run kept learned among them. */
+export type Hiding = Pick<Redactor, 'redact' | 'redactFailure'>
 import type { ScreenWatch } from './screen-watch.ts'
 import type { CallAnswer, KeptFrom, LookAnswer, LookArgs, LookTree, TreeLine } from './wire.ts'
 import { sanitizeUrl } from '../diagnostics/sanitize.ts'
@@ -30,7 +33,7 @@ export type LookScreen = {
   readonly id: string
   readonly app: string
   readonly page: OwnedPage
-  readonly redactor: Redactor
+  readonly redactor: Hiding
   readonly readWithinMs: number
   readonly watch: ScreenWatch
   readonly kept?: KeptFrom

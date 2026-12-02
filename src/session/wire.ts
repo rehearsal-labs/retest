@@ -22,7 +22,7 @@ export const wireVersion = 1
 export const longestMessage: number = 4 * 1024 * 1024
 
 /** Every call the wire names. */
-export const callNames = ['hello', 'open', 'close', 'list', 'run', 'trace', 'end', 'look', 'try'] as const
+export const callNames = ['hello', 'open', 'close', 'list', 'run', 'end', 'look', 'try'] as const
 
 export type CallName = (typeof callNames)[number]
 
@@ -52,7 +52,7 @@ export type CloseArgs = { session?: string }
 // `strict` is typed by the runner's own option, so a rename there is a rename here.
 export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; strict?: NonNullable<RunOptions['strict']>; keep?: 'on-failure' }
 
-/** The short trace of a finished run, again: its run folder, absolute or relative to the config's folder. */
+/** The run folder whose short trace a look with `trace` gives again, absolute or relative to the config's folder. */
 export type TraceArgs = { run: string }
 
 /**
@@ -78,7 +78,6 @@ export type SessionCall =
   | { readonly call: 'open'; readonly args: OpenArgs }
   | { readonly call: 'close'; readonly args: CloseArgs }
   | { readonly call: 'run'; readonly args: RunArgs }
-  | { readonly call: 'trace'; readonly args: TraceArgs }
   | { readonly call: 'look'; readonly args: LookArgs }
   | { readonly call: 'try'; readonly args: TryArgs }
 
@@ -175,10 +174,10 @@ export type EndAnswer = { pid: number; sessions: EndedSession[] }
 
 /**
  * One line of a look's tree: a node's role and name, how deep it sits, the value it shows, its states, and for a
- * password field `valueWithheld`, with no value at all, filled or not (R1, D143). `unread` marks a field whose value was
- * not shown, since Retest could not tell whether it was a password field.
+ * password field or a field Retest typed a secret into `valueWithheld`, with no value at all, filled or not (R1, D143).
+ * `unread` marks a field whose value was not shown, since Retest could not tell whether it was a password field.
  */
-export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password'; unread?: true }
+export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password' | 'secret'; unread?: true }
 
 /** The page's tree as a look read it, at most sixty lines and how many more there were; or why it was not read. */
 export type LookTree = { state: 'read'; lines: TreeLine[]; left: number } | { state: 'not-read'; reason: string }
@@ -311,7 +310,7 @@ const treeLineSchema: Schema<TreeLine> = s.object({
   depth: s.number({ integer: true, min: 0 }),
   value: s.optional(s.string()),
   states: s.array(s.string()),
-  valueWithheld: s.optional(s.literal('password')),
+  valueWithheld: s.optional(s.enum(['password', 'secret'])),
   unread: s.optional(s.literal(true)),
 })
 
@@ -374,7 +373,6 @@ const runArgsSchema: Schema<RunArgs> = s.object({
   strict: s.optional(s.boolean()),
   keep: s.optional(s.literal('on-failure')),
 })
-const traceArgsSchema: Schema<TraceArgs> = s.object({ run: s.string() })
 const lookArgsSchema: Schema<LookArgs> = s.object({ session: s.optional(s.string()), in: s.optional(s.string()), trace: s.optional(s.boolean()) })
 const tryArgsSchema: Schema<TryArgs> = s.object({ session: s.optional(s.string()), line: s.string() })
 
@@ -516,10 +514,6 @@ function readCall(call: CallName, args: Record<string, unknown>): { ok: true; ca
     if (!parsed.ok) return { ok: false, problems: argumentProblems(parsed.issues) }
     if (parsed.value.row !== undefined && parsed.value.line === undefined) return { ok: false, problems: ['args.row: a row is of the test.for on a line, so it needs args.line'] }
     return { ok: true, call: { call, args: parsed.value } }
-  }
-  if (call === 'trace') {
-    const parsed = parse(traceArgsSchema, args)
-    return parsed.ok ? { ok: true, call: { call, args: parsed.value } } : { ok: false, problems: argumentProblems(parsed.issues) }
   }
   if (call === 'look') {
     const parsed = parse(lookArgsSchema, args)

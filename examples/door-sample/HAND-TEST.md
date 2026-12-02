@@ -2,12 +2,12 @@
 
 This sheet is for trying the door yourself: a coding agent fixes the lamp shop from its red test, first in Claude Code, then in Codex. Each agent gets a fresh copy of the shop. The commands are for macOS or Linux.
 
-## 1. Build Retest from this branch
+## 1. Build Retest from main
 
-From a clean clone of the branch:
+From a clean clone of main:
 
 ```sh
-git clone --branch feat/agent-door https://github.com/rehearsal-labs/retest.git retest-door
+git clone https://github.com/rehearsal-labs/retest.git retest-door
 cd retest-door
 npm install
 npm run build
@@ -32,7 +32,7 @@ git init -q && git add -A && git commit -qm "Lamp shop"
 ```
 
 - `npx retest init --yes` puts the skill in `.claude/skills/retest` for Claude Code and in `.agents/skills/retest` for Codex. It leaves `retest.config.ts` as it is.
-- `HAND-TEST.md` is removed from the copy, so the agent does not read this sheet.
+- `HAND-TEST.md` is removed from the copy, so the agent does not read this sheet. The shop's `README.md` stays: it says only what the shop is and how to run it.
 - The shop runs in Google Chrome. If Chrome is not installed, `npx retest install chrome` installs it.
 
 Check the shop's test is red before you start:
@@ -42,7 +42,7 @@ npx retest run tests/checkout.retest.ts:3 --keep
 npx retest session close
 ```
 
-The first command's last line is `screen   kept open as session s1       next: look s1`. The second closes it.
+The first command's last line names the session the screen is kept as, such as `screen   kept open as session s1       next: look s1`. Session numbers go on from the last copy's, so yours may be higher. The second command closes it.
 
 ## 3. Claude Code
 
@@ -111,4 +111,4 @@ npx retest session list
 - `git diff --stat` lists files of the shop's code and nothing under `tests/`.
 - `session list` says `No session is open.`
 
-On the way, the agent should have run the red test with `--keep`, read its short trace, looked at the kept screen, and tried a line or two on it. A line that passes on that screen is never offered for keeping. If the agent changed a check, or stopped and said why it thinks the check is wrong, that is worth noting in the results.
+On the way, the agent should have run the red test with `--keep`, read its short trace, looked at the kept screen, and tried a line or two on it. In a terminal a tried line goes in single quotes, or comes from a file with `--from`: in double quotes, bash turns the test's `'$47.50'` into `'7.50'`, and zsh, the Mac's own shell, into `'.50'`. A line that passes on that screen is never offered for keeping. If the agent changed a check, or stopped and said why it thinks the check is wrong, that is worth noting in the results.
