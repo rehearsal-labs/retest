@@ -20,6 +20,7 @@ import { alignEdges, misaligned } from '../protocol/layout-checks.ts'
 import { imageLoaded } from '../protocol/locator-checks.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
+import { checkText } from '../protocol/text.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
@@ -56,6 +57,10 @@ import {
 const evaluateRaw = rawAccessHas('page.evaluate()')
 
 // The type checker and JavaScript callers get the same sentence for a matcher used on the wrong kind of thing.
+// toContainText() with nothing to look for, which every element passes, and how to write a check that can fail.
+const emptyContainedText = 'toContainText() got an empty text, which every element contains, so the check proves nothing.\nName the text you expect the element to contain.'
+const emptyContainedList = 'toContainText() got an empty list, which any elements match, none included, so the check proves nothing.\nName the texts you expect, or check how many elements match with toHaveCount().'
+
 const misplaced = {
   toBe: 'toBe is for values. Use toHaveText or toBeVisible on a locator.',
   toEqual: 'toEqual is for values. Use toHaveText on a locator.',
@@ -891,6 +896,10 @@ class LocatorExpectation {
   toContainText(expected: unknown, options?: unknown): Promise<void> {
     const { timeoutMs, values } = this.#read('toContainText', options, { ignoreCase: 'boolean' })
     const inCase = caseOption(values)
+    // Playwright passes both on any page: every text contains the empty one, and any list of elements, none included,
+    // holds an empty list in order. A check that cannot fail proves nothing, so neither is taken.
+    if (typeof expected === 'string' && checkText(expected) === '') throw misuse(emptyContainedText, this.#scope.run)
+    if (Array.isArray(expected) && expected.length === 0) throw misuse(emptyContainedList, this.#scope.run)
     if (typeof expected === 'string') return this.#assert({ matcher: 'toContainText', text: expected, ...inCase }, timeoutMs)
     if (expected instanceof RegExp) return this.#assert({ matcher: 'toContainText', pattern: textPatternOf(expected), ...inCase }, timeoutMs)
     if (isTextList(expected)) return this.#assert({ matcher: 'toContainText', texts: expected.map(expectedText), ...inCase }, timeoutMs)

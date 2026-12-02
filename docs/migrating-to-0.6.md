@@ -203,6 +203,19 @@ await expect(status).toHaveText(/^Saved\s+\d tasks$/) // passes on both
 
 A failure's comparison sentence says how it compared.
 
+### `toContainText()` needs something to look for
+
+Playwright passes `toContainText('')` on any element, since every text contains the empty one, and a text of spaces
+alone is the same once its spaces are read. It passes `toContainText([])` on any page, even where nothing matches.
+Retest refuses each as `usage`, before it looks at the page, since a check that cannot fail proves nothing.
+
+```ts
+await expect(banner).toContainText(expected.message) // refused when expected.message came back empty
+await expect(page.getByRole('listitem')).toContainText([]) // refused; use toHaveCount() to check how many match
+```
+
+**What to do:** name the text you expect, and check a count with `toHaveCount()`.
+
 **What to do:** write `\s+` where a pattern meets runs of spaces or line breaks.
 
 ### Finders read the page as Playwright does
