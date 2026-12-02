@@ -88,7 +88,6 @@ function fakeDependencies(cwd: string, stdout: Terminal, stderr: ReturnType<type
     runFiles: unexpected,
     collectFiles: unexpected,
     loadConfig: unexpected,
-    resolveExecutable: unexpected,
     launchBrowser: unexpected,
     probeReady: unexpected,
     startAppServer: unexpected,

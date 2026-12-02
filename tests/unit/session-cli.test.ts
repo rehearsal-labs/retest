@@ -64,7 +64,6 @@ function dependencies(cwd: string, stdout: ReturnType<typeof capture>): CliDepen
     runFiles: unexpected,
     collectFiles: unexpected,
     loadConfig: unexpected,
-    resolveExecutable: unexpected,
     launchBrowser: unexpected,
     probeReady: unexpected,
     startAppServer: unexpected,

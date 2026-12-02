@@ -6,11 +6,10 @@ import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { shortLocator, shortTrace, shortTraceSchema, traceHeight, traceLines, traceWidth } from '../../src/reporters/trace.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable } from '../support/project.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 import { keptRunAnswer, lineOf, runFile, runProject } from './session-run-fixtures.ts'
 
@@ -52,7 +51,7 @@ async function ranFolder(name: string): Promise<{ trace: ShortTrace | undefined;
     signal: new AbortController().signal,
     selection: { grep: name },
   }
-  await runFiles(options, [], launch, fakeExecutable)
+  await runFilesWith(options, [], launch)
   const read = readRunFolder(folder)
   return { trace: shortTrace({ result: read.result, events: read.events, runFolder: folder }), folder }
 }

@@ -10,7 +10,7 @@ import { CliError } from '../../src/cli/errors.ts'
 import { refusal } from '../../src/session/wire.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { callTool, initialized, openAnswer } from './mcp-fakes.ts'
-import { keptLook, ownDriverLook, passedTry, refusedTry } from './session-look-fixtures.ts'
+import { keptLook, noTreeLook, passedTry, refusedTry } from './session-look-fixtures.ts'
 import { capture } from './reporters-fixtures.ts'
 
 // SURFACE's rule for the door: the command line and the MCP server give the same result for the same call. Each case
@@ -66,7 +66,7 @@ function cases(): Case[] {
       },
     },
     { name: 'a look at a kept screen', command: ['look', 's1', '--in', 'form "Payment"'], tool: 'look', args: { session: 's1', in: 'form "Payment"' }, call: { call: 'look', args: { session: 's1', in: 'form "Payment"' } }, answer: { ok: true, answer: keptLook } },
-    { name: "a look on one of Retest's own drivers", command: ['look'], tool: 'look', args: {}, call: { call: 'look', args: {} }, answer: { ok: true, answer: ownDriverLook } },
+    { name: 'a look on a page whose driver reads no tree', command: ['look'], tool: 'look', args: {}, call: { call: 'look', args: {} }, answer: { ok: true, answer: noTreeLook } },
     {
       name: 'a try that passed',
       command: ['try', "await expect(page.getByRole('alert')).toHaveText('Card declined')"],
@@ -118,7 +118,6 @@ function dependencies(cwd: string, stdout: ReturnType<typeof capture>): CliDepen
     runFiles: unexpected,
     collectFiles: unexpected,
     loadConfig: unexpected,
-    resolveExecutable: unexpected,
     launchBrowser: unexpected,
     probeReady: unexpected,
     startAppServer: unexpected,

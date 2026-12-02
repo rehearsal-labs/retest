@@ -5,13 +5,13 @@ import type { FakeBrowser, FakeOptions } from '../support/fake-browser.ts'
 import type { AgentFakeBrowser } from './agent-fakes.ts'
 import { join } from 'node:path'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { configFingerprint } from '../../src/session/holder-files.ts'
 import { SessionHolder } from '../../src/session/holder.ts'
 import { defaultHolderSettings } from '../../src/session/settings.ts'
 import { retestVersion } from '../../src/version.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { agentFakeLauncher } from './agent-fakes.ts'
 
 // A session holder whose runs are real runs of Retest's runner on the fake browser, for the `session-run` unit tests:
@@ -107,8 +107,8 @@ export function runHolder(project: RunProject, options: RunHolderOptions = {}): 
   let numbers = 0
   const runTest: RunTest = async ({ options: runOptions, keep, reporters }) => {
     runs.push(runs.length + 1)
-    if (keep !== undefined) return runFiles({ ...runOptions, workers: 1, lastRunFile: false, keep }, reporters, launch, fakeExecutable)
-    return { result: await runFiles({ ...runOptions, workers: 1, lastRunFile: false }, reporters, launch, fakeExecutable), notHeld: 'The run was not asked to keep its screen.' }
+    if (keep !== undefined) return runFilesWith({ ...runOptions, workers: 1, lastRunFile: false, keep }, reporters, launch)
+    return { result: await runFilesWith({ ...runOptions, workers: 1, lastRunFile: false }, reporters, launch), notHeld: 'The run was not asked to keep its screen.' }
   }
   const holder = new SessionHolder({
     project: project.root,
