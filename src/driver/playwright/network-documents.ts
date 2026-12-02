@@ -105,6 +105,8 @@ export class ContextDocuments {
   readonly #served = new WeakMap<Request, string>()
   // Addresses, without their fragment, a route answered with a document: an engine's cache can give such a document again.
   readonly #servedAddresses = new Set<string>()
+  // How many navigation requests, of any frame, a route answered with a response.
+  #servedDocuments = 0
   #unplaced: Arrival[] = []
   #routed = false
   // Pages a secret was typed into, the site of the field, and the secret's name (D150).
@@ -179,7 +181,24 @@ export class ContextDocuments {
   /** Notes that a route answered `request` with a response, as `route` names it. */
   served(request: Request, route: string): void {
     this.#served.set(request, route)
-    if (request.isNavigationRequest()) this.#servedAddresses.add(withoutFragment(request.url()))
+    if (!request.isNavigationRequest()) return
+    this.#servedAddresses.add(withoutFragment(request.url()))
+    this.#servedDocuments += 1
+  }
+
+  /** How many documents, of any frame, a route answered in this context so far. */
+  get servedDocuments(): number {
+    return this.#servedDocuments
+  }
+
+  /**
+   * The route that answered the document `page`'s main frame shows now, as the record names its pattern, or undefined
+   * for a document no route answered, and in a context that never had a route.
+   */
+  mainDocumentRoute(page: Page): string | undefined {
+    if (!this.#routed) return undefined
+    this.#place()
+    return this.#localStanding(page.mainFrame()).route
   }
 
   /**

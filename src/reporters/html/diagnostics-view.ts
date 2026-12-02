@@ -12,6 +12,7 @@ import type {
   NetworkResponseRecord,
   RuntimeErrorRecord,
 } from '../../protocol/diagnostics.ts'
+import type { SessionRecord } from '../../protocol/execution.ts'
 import type { TestEvent } from '../run-record.ts'
 import type { ArtifactFiles } from './artifact-files.ts'
 import type { DiagnosticsFile } from './artifact-files.ts'
@@ -35,12 +36,21 @@ const shownText = 2000
  * where its records would be. Each row is at its time since the test's first event, and names the action running
  * then; a time says when something happened, never that the action caused it. Every text came from the page.
  *
- * @example diagnosticsView(test.diagnostics ?? [], record.events, files)
+ * @example diagnosticsView(test.diagnostics ?? [], record.events, files, test.execution?.sessions ?? [])
  */
-export function diagnosticsView(summaries: readonly DiagnosticsSummary[], events: readonly TestEvent[], files: ArtifactFiles): Markup | undefined {
+export function diagnosticsView(summaries: readonly DiagnosticsSummary[], events: readonly TestEvent[], files: ArtifactFiles, sessions: readonly SessionRecord[] = []): Markup | undefined {
   if (summaries.length === 0) return undefined
   const clock = timelineClock(events)
-  return html`${summaries.map((summary) => sessionView(summary, clock, files))}`
+  return html`${summaries.map((summary) => sessionView(summary, clock, files, browserOf(sessions, summary.sessionId)))}`
+}
+
+// The engines by the names failures give them, as the runner's own failure for a refused answer names them.
+const engineNames: Readonly<Record<string, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
+
+// The engine a session ran on, as the attempt's execution record names it, or the browser when it names none.
+function browserOf(sessions: readonly SessionRecord[], sessionId: string): string {
+  const engine = sessions.find((session) => session.sessionId === sessionId)?.engine
+  return (engine === undefined ? undefined : engineNames[engine]) ?? 'the browser'
 }
 
 /** Places a record's time on the test's timeline, and names the action running then. */
@@ -65,7 +75,7 @@ function timelineClock(events: readonly TestEvent[]): TimelineClock {
   }
 }
 
-function sessionView(summary: DiagnosticsSummary, clock: TimelineClock, files: ArtifactFiles): Markup {
+function sessionView(summary: DiagnosticsSummary, clock: TimelineClock, files: ArtifactFiles, browser: string): Markup {
   const name = summary.app ?? summary.sessionId
   const consoleName = summary.scope?.source === 'owned_app' ? 'app log' : 'console'
   const heading = html`<h4>${name}: ${describeConsole(summary.console, consoleName)} · ${describeNetwork(summary.network)}</h4>`
@@ -75,7 +85,7 @@ function sessionView(summary: DiagnosticsSummary, clock: TimelineClock, files: A
   const lines = file?.ok === true ? file.lines : []
   const unreadable = file?.ok === false ? missingFileView('The records', file) : undefined
   const readable = file?.ok === true
-  return html`<section class="part">${heading}${scope}${artifact}${unreadable}${consoleView(summary.console, consoleName, lines, readable, clock)}${networkView(summary.network, lines, readable, clock)}</section>`
+  return html`<section class="part">${heading}${scope}${artifact}${unreadable}${consoleView(summary.console, consoleName, lines, readable, clock)}${networkView(summary.network, lines, readable, clock, browser)}</section>`
 }
 
 function artifactLine(summary: DiagnosticsSummary, file: DiagnosticsFile | undefined): Markup {
@@ -119,14 +129,14 @@ type RequestRow = {
   pending?: NetworkPendingRecord
 }
 
-function networkView(capture: NetworkCapture, lines: readonly DiagnosticLine[], readable: boolean, clock: TimelineClock): Markup | undefined {
+function networkView(capture: NetworkCapture, lines: readonly DiagnosticLine[], readable: boolean, clock: TimelineClock, browser: string): Markup | undefined {
   const missing = captureGap(capture, 'network')
   if (missing !== undefined) return missing
   const lost = partialNote(capture, 'network')
   if (!readable) return lost
   const requests = requestRows(lines)
   if (requests.length === 0) return html`${lost}<p class="muted small">The page made no requests in the capture's scope.</p>`
-  const rows = requests.slice(0, shownRequests).map((request) => requestRow(request, clock))
+  const rows = requests.slice(0, shownRequests).map((request) => requestRow(request, clock, browser))
   return html`${lost}<div class="table-wrap"><table><caption class="muted small">network</caption><thead><tr><th scope="col">Time</th><th scope="col">Id</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col">Address</th></tr></thead><tbody>${rows}</tbody></table></div>${more(requests.length, shownRequests)}`
 }
 
@@ -150,7 +160,7 @@ function requestRows(lines: readonly DiagnosticLine[]): RequestRow[] {
 
 // A response's status is never a failure; a hop that failed in transport has no status and says why instead. An error
 // answer that also ended with a failure shows both.
-function requestRow(row: RequestRow, clock: TimelineClock): Markup {
+function requestRow(row: RequestRow, clock: TimelineClock, browser: string): Markup {
   const { request, response, finished, failed, pending } = row
   const elapsed = clock.at(request.time)
   const status = response === undefined
@@ -162,7 +172,7 @@ function requestRow(row: RequestRow, clock: TimelineClock): Markup {
     ...(failed === undefined ? [] : [failed.blocked === undefined ? failed.reason : `${failed.reason}, blocked: ${failed.blocked}`]),
     ...(pending === undefined ? [] : [describePending(pending)]),
     ...(response?.serviceWorker === true ? ['answered by a service worker'] : []),
-    ...mockedBy(response?.route ?? failed?.route, response?.routeScope ?? failed?.routeScope, failed?.routeRefused),
+    ...mockedBy(response?.route ?? failed?.route, response?.routeScope ?? failed?.routeScope, failed?.routeRefused, browser),
   ]
   const during = elapsed === undefined ? undefined : clock.during(elapsed)
   const under = [...endings, ...(during === undefined ? [] : [`during ${during}`])].map((line) => html`<div class="muted small words">${line}</div>`)
@@ -170,10 +180,11 @@ function requestRow(row: RequestRow, clock: TimelineClock): Markup {
 }
 
 // A hop one of the routes answered or refused is the test's own, and says which route, of the page or of its context,
-// and why Chrome refused the route's answer when it did.
-function mockedBy(route: string | undefined, scope: 'context' | undefined, refused: string | undefined): string[] {
+// and who refused the route's answer when one did: Retest, under R1, after a secret was typed, or the browser, why.
+function mockedBy(route: string | undefined, scope: 'context' | undefined, refused: string | undefined, browser: string): string[] {
   if (route === undefined) return []
-  return [`mocked by ${scope === 'context' ? 'context' : 'page'}.route(${route})${refused === undefined ? '' : `, whose answer Chrome refused: ${refused}`}`]
+  const why = refused === undefined ? '' : refused === 'R1' ? ', whose answer Retest withheld under R1, so the page saw a network error' : `, whose answer ${browser} refused: ${refused}`
+  return [`mocked by ${scope === 'context' ? 'context' : 'page'}.route(${route})${why}`]
 }
 
 // A hop handed outside the scope is not pending: its end is reported where Retest does not listen.

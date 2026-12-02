@@ -271,7 +271,7 @@ for (const engine of engines) {
     assert.equal(await popup.locator('#f').inputValue(), 'opened', 'a page opened after the share lets it through')
   })
 
-  test(`${engine}: a page that rewrites itself with document.open() is typed into only with the guard's answer saying it was not in place, and never a secret`, async (t) => {
+  test(`${engine}: a page that rewrites itself with document.open() is typed into with the guard's answer saying the page erased it, and never a secret`, async (t) => {
     // The guard's answer is what the driver hands out with the command's result: driver-playwright-actions-focus.test.ts
     // reads it there, through the page's own dispatch (guardRecordOf).
     const site = await serve(t, {
@@ -297,7 +297,7 @@ for (const engine of engines) {
     const locator = session.page.getByTestId('a')
     const typed = await guardedInput(session, call, { recipe: { by: 'testId', value: 'a' }, locator, action: 'fill' }, () => call.handOver((limits) => locator.fill('plain words', limits)))
     assert.ok(typed.ok, typed.ok ? '' : typed.failure.message)
-    assert.equal(typed.guard.inPlace, false, "the guard's answer says it was not in place")
+    assert.deepEqual([typed.guard.inPlace, typed.guard.erased], [true, true], "the guard listened again and judged the fill, and its answer says the page had erased it")
     assert.equal(await locator.inputValue(), 'plain words')
   })
 

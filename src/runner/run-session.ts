@@ -219,6 +219,10 @@ type Finished = Described & {
   recordings?: RecordingRecord[]
   /** Lane D9: the test's process was given its browser to join through raw access, which its result says. */
   rawAccess?: true
+  /** How many steps went with no guard on input answering, which its result and its `test.finished` say. */
+  unguardedSteps?: number
+  /** How many documents a route of the test answered, which its result and its `test.finished` say. */
+  madeUpDocuments?: number
 } & AttemptRecords
 /** An attempt that ran to its end, or one whose body never started, with why. */
 type Ran =
@@ -1380,7 +1384,7 @@ export class RunSession {
     const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {
       kind: 'finished',
-      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}) },
+      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}), ...(running.unguardedSteps === 0 ? {} : { unguardedSteps: running.unguardedSteps }), ...madeUpOf(running.madeUpDocuments) },
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
       leftOpen,
@@ -1731,6 +1735,7 @@ export class RunSession {
     const warning = status === 'passed' ? finished.warning : undefined
     // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
+    const unguarded = { ...(finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }), ...(finished.madeUpDocuments === undefined ? {} : { madeUpDocuments: finished.madeUpDocuments }) }
     const outcome = {
       ...(problem === undefined ? {} : { failure: problem }),
       ...(warning === undefined ? {} : { warning }),
@@ -1753,12 +1758,12 @@ export class RunSession {
     const { finalBundle } = finished
     const bundle = finalBundle === undefined ? {} : { bundle: finalBundle }
     const evidenceStatus = this.#evidenceOf(attemptId, finished.recordings)
-    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw })
+    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
     const recordings = this.#retain(attemptId, status, finished.recordings)
     const execution = finished.execution === undefined ? undefined : withFinalBundle(finished.execution, finalBundle)
     const records = attemptRecords({ ...finished, ...(execution === undefined ? {} : { execution }) })
     const diagnostics = finished.diagnostics === undefined || finished.diagnostics.length === 0 ? {} : { diagnostics: finished.diagnostics }
-    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, evidence: finished.evidence })
+    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, ...unguarded, evidence: finished.evidence })
   }
 
   // A check the host required of a skipped test is never made, and test code cannot waive it, so it fails the run.
@@ -2192,6 +2197,7 @@ export class RunSession {
     } catch (error) {
       this.#events.reportFailure(failure('cleanup_failed', `Retest could not remove the saved states: ${errorMessage(error)}`))
     }
+    this.#redactRecords()
     // Rewriting a log while its writer is still active can race an issued write. A timeout fails cleanup and keeps
     // the rewrite pending until every browser writer has actually settled.
     const outputSettled = Promise.all(this.#browsers.outputSettlements).then(() => undefined)
@@ -2217,6 +2223,19 @@ export class RunSession {
     const problems = await Promise.all(recorders.map((recorder) => recorder.close()))
     for (const problem of problems) if (problem !== undefined) this.#events.reportFailure(problem)
     if (recorders.some((recorder) => recorder.started)) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
+  }
+
+  // The events and the JSON evidence were redacted with what was known as each was written. What was written before a
+  // value was learned, such as a page's text shown before a secret's function was first read, is redacted again here,
+  // before any reporter reads the events back. Only this process writes them, so no browser need have settled first.
+  #redactRecords(): void {
+    if (!this.#redactor.active) return
+    try {
+      this.#store.redactEvents((event) => this.#redactor.redactFields(retestEventSchema, event), (text) => this.#redactor.redact(text))
+      this.#store.redactJsonArtifacts((text) => this.#redactor.redact(text))
+    } catch (error) {
+      this.#events.reportFailure(failure('reporting_failed', `Retest could not redact the run's events and evidence again: ${errorMessage(error)}`))
+    }
   }
 
   // Browsers and servers write their own logs, and every log was redacted with what was known as it was written,
@@ -2302,6 +2321,11 @@ export class RunSession {
     const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(strict ? { strict } : {}), files: facts.files })
     return this.#redactor.redactFields(runResultSchema, withOutcome(facts, outcome))
   }
+}
+
+// The documents a route of the test answered, as a test's result counts them, or nothing when there were none.
+function madeUpOf(count: number): { madeUpDocuments?: number } {
+  return count === 0 ? {} : { madeUpDocuments: count }
 }
 
 // An Electron app on a data folder its target names starts from whatever that folder holds; Retest made every other

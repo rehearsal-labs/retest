@@ -147,7 +147,7 @@ async function gatherOne(id: string, checkId: string, evidence: CaseEvidence, op
     const record = { id, kind: 'screenshot' as const, testId, attemptId, app: evidence.app, sessionId: formatSessionId(attemptId, evidence.app), capturedAt, path, sha256: hash(data), bytes: data.byteLength, ...size }
     return { ok: true, held: { judged: { id, kind: 'image', mediaType: 'image/png', data, ...size, app: evidence.app, capturedAt }, record } }
   }
-  const store = { elapsedMs: (): number | undefined => undefined, writeArtifact: write }
+  const store = { elapsedMs: (): number | undefined => undefined, writeArtifact: write, writeJsonArtifact: (path: string, text: string) => write(path, Buffer.from(text)) }
   const shared = { id, app: evidence.app, redact: options.redact, testId, attemptId, checkId }
   if (evidence.kind === 'diagnostics') {
     const captured = snapshotOf(evidence.file)

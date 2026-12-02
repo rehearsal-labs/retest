@@ -49,6 +49,11 @@ const engineSource = String.raw`(() => {
     for (let current = node; current !== null; current = parentOf(current)) if (current === element) return true
     return false
   }
+  // As Playwright reads it: the element or an element around it, across shadow roots, has the inert attribute.
+  const isInert = (element) => {
+    for (let current = element; current !== null; current = parentOf(current)) if (current.nodeType === 1 && current.hasAttribute('inert')) return true
+    return false
+  }
   const isVisible = (element) => {
     if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) return false
     if (getComputedStyle(element).visibility !== 'visible') return false
@@ -121,6 +126,8 @@ const engineSource = String.raw`(() => {
     if (!isVisible(element)) return blocked('visible')
     if (ask.enabled && isDisabled(element)) return blocked('enabled')
     if (ask.editable && isReadOnly(element)) return blocked('editable')
+    // The hit test passes over an inert element to what lies under it, which would read as a cover.
+    if ((ask.hit || ask.focus) && isInert(element)) return blocked('inert')
     let point = null
     if (ask.hit && ask.at) {
       // Lane D3: the point of the element the test named, from the top left corner of its padding box, as Playwright reads it.

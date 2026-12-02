@@ -28,7 +28,9 @@
 //   `<textarea>` or `<select>` with `readonly` or an element whose role takes `aria-readonly` with
 //   `aria-readonly="true"`, else 'editable' for those and for editable content. Any other element cannot be edited or
 //   read only: null, as Playwright refuses it.
-// - `emptyOf`: an `<input>` or `<textarea>` with no value, or any other element whose `textContent` is only spaces.
+// - `emptyOf`: an `<input>` or `<textarea>` with no value, or any other element whose text is only spaces, its open
+//   shadow root's text included, as `toHaveText` reads it (`textOf` in finders-engine.ts). Playwright reads
+//   `textContent`, which leaves a shadow root out, so an element that shows text from one would read as empty.
 // - `focusedOf`: the active element of its document or shadow root, in a document that has the focus.
 // - `imageOf`: for `toBeLoaded`, an `<img>`, or the `<img>` of a `<picture>`, by this world's own `complete`,
 //   `naturalWidth`, `naturalHeight`, `currentSrc` and `loading` getters and its box; a page that redefines them on its
@@ -253,7 +255,7 @@ export const checkStatesSource: string = String.raw`
     if (ariaDisabled(target)) return 'disabled'
     return readonly ? 'read-only' : 'editable'
   }
-  const emptyOf = (element) => (['INPUT', 'TEXTAREA'].includes(tagOf(element)) ? !element.value : !(element.textContent || '').trim())
+  const emptyOf = (element) => (['INPUT', 'TEXTAREA'].includes(tagOf(element)) ? !element.value : !textOf(element).trim())
   const focusedOf = (element) => {
     const root = element.getRootNode()
     return root.activeElement === element && !!element.ownerDocument && element.ownerDocument.hasFocus()

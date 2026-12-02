@@ -123,9 +123,9 @@ function watchRunEnd(reporter: Reporter): WatchedReporter {
     reporter: {
       name: reporter.name,
       onEvent: (event) => reporter.onEvent(event),
-      onRunEnd: (result) => {
+      onRunEnd: (result, context) => {
         shown = result
-        return reporter.onRunEnd(result)
+        return reporter.onRunEnd(result, context)
       },
     },
     shown: () => shown,

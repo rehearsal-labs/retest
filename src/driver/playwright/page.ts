@@ -42,7 +42,7 @@ import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { markSecretField } from './finders-reads.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
-import { addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
+import { addRouteIn, collectDiagnostics, followProxy, madeUpDocumentsOf, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -94,6 +94,14 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   /** Lane C2 and B2: what the guard on input did for the command whose answer `result` is, for the step's record. */
   inputGuardOf(result: CommandResult): InputGuardFacts | undefined {
     return inputGuardFactsOf(result)
+  }
+
+  madeUpDocument(): string | undefined {
+    return madeUpDocumentsOf(this.#session).route()
+  }
+
+  madeUpDocuments(): number {
+    return madeUpDocumentsOf(this.#session).count()
   }
   /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
   readonly waitsForEvents = true

@@ -20,7 +20,7 @@ import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse } from '../../protocol/schema.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { readUnloads, type UnloadCount } from './guard.ts'
-import { blockedWindow, blockedWindowNote, windowAddress } from './page-events-windows.ts'
+import { blockedWindow, blockedWindowNote, keptWindowNote, windowAddress } from './page-events-windows.ts'
 import { pageTitle } from './page-title.ts'
 
 // The pages a page opens on the Playwright driver: by `window.open`, a link with a target or a form that posts to a new
@@ -138,7 +138,10 @@ export class PagePopups {
     const page = this.#options.open(popup)
     // Playwright can tell of a window after the next action began, so a wait takes only a window that input sent after
     // it began let through. The waits are oldest first, so when the oldest began after that input, every other did too.
-    if (oldest === undefined || judged.gestureAt < oldest.armedAt) return this.#keepUnwaited(popup, page)
+    if (oldest === undefined || judged.gestureAt < oldest.armedAt) {
+      this.#options.note?.(keptWindowNote(initial))
+      return this.#keepUnwaited(popup, page)
+    }
     oldest.take()
     oldest.settle({ ok: true, popup: this.#handed(popup, page, initial) })
   }

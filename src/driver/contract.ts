@@ -401,6 +401,14 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   inputGuardOf?(result: CommandResult): InputGuardFacts | undefined
   /**
+   * The test's route that answered the document the page's main frame shows now, by its pattern as the record names it,
+   * or undefined for a document the app served. The runner asks it as it writes a check that passed:
+   * a check of a page the test made up proves nothing about the app (R2).
+   */
+  madeUpDocument?(): string | undefined
+  /** How many documents, of any frame, a route of the test answered in the page's browser context so far. */
+  madeUpDocuments?(): number
+  /**
    * A picture for a screenshot comparison, a capability of Chromium pages: the viewport, or the one shown element
    * `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within `timeoutMs`. Sends
    * no input. Absent on a driver that has only `screenshot`, whose comparisons take the viewport alone.
@@ -496,8 +504,11 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
  */
 export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' }>
 
-/** What a guard on input did for one command: the input events it stopped, and whether it was in place throughout. */
-export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean }
+/**
+ * What a guard on input did for one command: the input events it stopped, whether a guard answered and judged every
+ * input of it (`inPlace`), and whether the page had erased the guard, which listened again before it judged (`erased`).
+ */
+export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean; readonly erased?: true }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */
 export type CaughtChooser = { readonly id: string; readonly multiple: boolean }

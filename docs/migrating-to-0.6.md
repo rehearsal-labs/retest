@@ -203,6 +203,19 @@ await expect(status).toHaveText(/^Saved\s+\d tasks$/) // passes on both
 
 A failure's comparison sentence says how it compared.
 
+### `toContainText()` needs something to look for
+
+Playwright passes `toContainText('')` on any element, since every text contains the empty one, and a text of spaces
+alone is the same once its spaces are read. It passes `toContainText([])` on any page, even where nothing matches.
+Retest refuses each as `usage`, before it looks at the page, since a check that cannot fail proves nothing.
+
+```ts
+await expect(banner).toContainText(expected.message) // refused when expected.message came back empty
+await expect(page.getByRole('listitem')).toContainText([]) // refused; use toHaveCount() to check how many match
+```
+
+**What to do:** name the text you expect, and check a count with `toHaveCount()`.
+
 **What to do:** write `\s+` where a pattern meets runs of spaces or line breaks.
 
 ### Finders read the page as Playwright does
@@ -471,8 +484,22 @@ never looked at the page, such as one that checks only values or only an AI chec
       Add an expect() on the page for what the person should see at the end.
 ```
 
-The run stays green with exit 0, and a Warnings block at the end says Retest does not accept these tests as proof. A
-check that passed because nothing matched, such as `toBeHidden()`, did look at the page and gives no warning.
+The run stays green with exit 0, and a Warnings block at the end says Retest does not accept these tests as proof.
+
+A test whose checks of the page all proved nothing about the app gets the warning too, so a strict run that passed on
+0.5.2 can stop on it now. Two kinds of test are affected:
+
+- Every check of the page passed because nothing matched, as `toBeHidden()`, `toHaveCount(0)` or `.not.toBeVisible()`
+  do, on a locator that matched nothing during the whole test. A misspelt test id passes this way whatever the app
+  does. A check that something is gone after a look or an action found it stays clean.
+- Every check of the page read a page whose document the test's own route answered. A route that answers only the
+  page's requests for data stays clean.
+
+```
+Warning: R2 must-check
+Every check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:14). A check that nothing matches passes whatever the app does.
+Check the spelling, or add a check of something the page shows.
+```
 
 ```sh
 retest run --strict
@@ -716,9 +743,9 @@ await runFiles({ files, rootDir, apps, timeouts, outputDir, strict: true })
 
 | Where | Key |
 | --- | --- |
-| A test's result and `test.finished` | `warning`, `rawAccess` |
+| A test's result and `test.finished` | `warning`, `rawAccess`, `unguardedSteps`, `madeUpDocuments` |
 | Each session of `execution.sessions`, and `test.started` | `notEnforced` |
-| `action.completed`, `action.failed` | `stoppedEvents`, `unguarded`, `waitUntil`, `referer`, `stayed`, `pointer`, `stroke`, `typed`, `sequentially`, `method`, `values` |
+| `action.completed`, `action.failed` | `stoppedEvents`, `unguarded`, `guardErased`, `waitUntil`, `referer`, `stayed`, `pointer`, `stroke`, `typed`, `sequentially`, `method`, `values` |
 | `navigation` | `status` |
 | `observation` | `observed.read`, `valueWithheld` |
 | An assertion's `screenshot` | `scrolled` |
@@ -741,7 +768,7 @@ A test that passed with a warning has `status: 'passed'`, no `failure`, and an o
 { "status": "passed", "warning": { "rule": "R2", "reason": "no_checks", "message": "Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.", "location": { "file": "tests/save.retest.ts", "line": 3, "column": 1 } } }
 ```
 
-`reason` is `no_checks` or `page_not_checked`. `rule` and `reason` are open strings, so a later kind of warning reads with
+`reason` is `no_checks`, `page_not_checked`, `never_matched` or `made_up_page`. `rule` and `reason` are open strings, so a later kind of warning reads with
 today's schema. In a strict run, the run's own failure is class `no_assertions` with `details: { rule, warned }`.
 
 **What to do:** treat a passed test with a `warning` as no proof. `testWarning()` and `isWarned()` from

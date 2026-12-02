@@ -7,7 +7,8 @@ import { dirname, join, resolve } from 'node:path'
 import { redactArtifactText } from '../diagnostics/artifact.ts'
 import { monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { diagnosticsFolder, eventsFile, logsFolder, resultFile, statesFolder } from '../protocol/run-folder.ts'
+import { retestEventSchema } from '../protocol/events.ts'
+import { diagnosticsFolder, eventsFile, eventsRewriteFile, logsFolder, resultFile, statesFolder } from '../protocol/run-folder.ts'
 import { parse } from '../protocol/schema.ts'
 import { storageStateSchema } from '../protocol/storage-state.ts'
 import { learnedSoFar } from '../runner/redactor.ts'
@@ -40,13 +41,19 @@ type PassedFile = { readonly learned: number; readonly state: FileState }
  */
 export class RunStore {
   readonly directory: string
-  readonly #events: number
+  // `events.jsonl`, opened again for adding once a pass has put its redacted copy in its place.
+  #events: number
+  // `learnedSoFar()` as it stood when the first event since the last pass over `events.jsonl` was written; undefined
+  // while no event was written since.
+  #eventsUnpassedSince: number | undefined
   readonly #logs = new Map<string, number>()
   // Each artifact this store wrote, by its absolute path, with `learnedSoFar()` as it stood when it was written or last
   // redacted again. An artifact whose mark still equals the count holds no value any redactor knows.
   readonly #redactedAt = new Map<string, number>()
   // Each file another writer may add to, by its absolute path, as the last pass that read it left it.
   readonly #passed = new Map<string, PassedFile>()
+  // Each artifact of JSON text this store wrote, by its absolute path, which `redactJsonArtifacts` reads again.
+  readonly #jsonArtifacts = new Set<string>()
   // The diagnostics folder as the last pass over it found it, while every file in it was an artifact of this store's.
   #diagnosticsPass: { readonly learned: number; readonly written: number; readonly folder: FileState } | undefined
   #diagnosticsWritten = 0
@@ -90,7 +97,42 @@ export class RunStore {
     // event log's own.
     const zero = monotonicClock() - event.elapsedMs
     if (this.#clockZero === undefined || zero < this.#clockZero) this.#clockZero = zero
+    this.#eventsUnpassedSince ??= learnedSoFar()
     writeAll(this.#events, `${JSON.stringify(event)}\n`)
+  }
+
+  /**
+   * Rewrites `events.jsonl` with each event passed through `redact`, for once a value was learned after an event was
+   * written. Each event was redacted as it was written with what was known then, so one written before a secret's
+   * function was first read can hold the value the page showed. A line that is not an event is redacted as text. The
+   * events are written whole beside the file and moved into its place, so a run killed meanwhile leaves the old file
+   * whole, and events written after the pass are added to the new one. A pass with no value learned since every event
+   * was written reads nothing.
+   */
+  redactEvents(redact: (event: RetestEvent) => RetestEvent, redactText: (text: string) => string): void {
+    const since = this.#eventsUnpassedSince
+    if (since === undefined || since === learnedSoFar()) return
+    const text = readFileSync(this.#path(eventsFile), 'utf8')
+    const redacted = text.split('\n').map((line) => redactEventLine(line, redact, redactText)).join('\n')
+    if (redacted !== text) this.#replaceEvents(redacted)
+    this.#eventsUnpassedSince = undefined
+  }
+
+  // Puts `text` in the place of `events.jsonl` through a new file moved there. Retest's own descriptor of the old file is
+  // closed first, since Windows refuses to move a file over one that is open, and the new file is opened for adding.
+  #replaceEvents(text: string): void {
+    const path = this.#path(eventsFile)
+    const temporary = this.#path(eventsRewriteFile)
+    writeFileSync(temporary, text, { flag: 'wx' })
+    if (!this.#closed) closeSync(this.#events)
+    try {
+      renameSync(temporary, path)
+    } catch (error) {
+      rmSync(temporary, { force: true })
+      throw error
+    } finally {
+      if (!this.#closed) this.#events = openSync(path, 'a')
+    }
   }
 
   /** Supplies the run's clock to capture writers. Older callers retain the clock inferred from events. */
@@ -194,6 +236,31 @@ export class RunStore {
     writeFileSync(target, bytes, { flag: 'wx' })
     this.#redactedAt.set(target, learnedSoFar())
     if (dirname(target) === this.#path(diagnosticsFolder)) this.#diagnosticsWritten += 1
+  }
+
+  /**
+   * Writes a new artifact of JSON text, as `writeArtifact` writes one, which `redactJsonArtifacts` reads again for a
+   * value learned after it was written.
+   */
+  writeJsonArtifact(path: string, text: string): void {
+    this.writeArtifact(path, Buffer.from(text))
+    this.#jsonArtifacts.add(this.#path(path))
+  }
+
+  /**
+   * Rewrites every artifact `writeJsonArtifact` wrote with each text in it passed through `redact`, as `redactLogs`
+   * rewrites the logs, such as the console and network records an AI check was given. One written with no value learned
+   * since is not read.
+   */
+  redactJsonArtifacts(redact: (text: string) => string): void {
+    const learned = learnedSoFar()
+    for (const path of this.#jsonArtifacts) {
+      if (this.#redactedAt.get(path) === learned) continue
+      const text = readFileSync(path, 'utf8')
+      const redacted = redactJsonText(text, redact)
+      if (redacted !== text) writeFileSync(path, redacted)
+      this.#redactedAt.set(path, learned)
+    }
   }
 
   /** Writes `result.json` once, through a temporary file renamed into place, so it is never half written. */
@@ -305,6 +372,40 @@ function withLeftover(error: unknown, path: string, remove: () => void): unknown
     if (error instanceof PrivateFolderError) return new PrivateFolderError(error.message, `${error.detail}; ${leftover}`)
     return new Error(`${errorMessage(error)} ${leftover}`, { cause: error })
   }
+}
+
+// One line of `events.jsonl` with its event's text redacted again, as the run redacted it when it wrote the line. A
+// line that is not an event, as the last line of a run killed while it wrote can be, is redacted as text.
+function redactEventLine(line: string, redact: (event: RetestEvent) => RetestEvent, redactText: (text: string) => string): string {
+  if (line === '') return line
+  let json: unknown
+  try {
+    json = JSON.parse(line)
+  } catch {
+    return redactText(line)
+  }
+  const event = parse(retestEventSchema, json)
+  if (!event.ok) return redactText(line)
+  const redacted = redact(event.value)
+  return redacted === event.value ? line : JSON.stringify(redacted)
+}
+
+// JSON text with every string in it passed through `redact`, at any depth; text that is not JSON is redacted whole.
+function redactJsonText(text: string, redact: (text: string) => string): string {
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    return redact(text)
+  }
+  return JSON.stringify(redactStrings(json, redact))
+}
+
+function redactStrings(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === 'string') return redact(value)
+  if (Array.isArray(value)) return value.map((item) => redactStrings(item, redact))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactStrings(item, redact)]))
 }
 
 function stateOf(path: string): FileState {

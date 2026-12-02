@@ -68,7 +68,15 @@ export function createAgentReporter(options: AgentReporterOptions): Reporter {
       // Only a test this report makes a card for is read again.
       if (event.type === 'test.finished') record.release(event)
     },
-    onRunEnd(result) {
+    onRunEnd(result, context) {
+      const redact = context?.redactEvent
+      if (redact !== undefined) {
+        record.redactKept(redact)
+        for (const [index, action] of unguarded.entries()) {
+          const redacted = redact(action)
+          if (redacted.type === 'action.completed' || redacted.type === 'action.failed') unguarded[index] = redacted
+        }
+      }
       options.stdout.write(renderAgentReport(result, record, options.runFolder, unguarded))
     },
   }

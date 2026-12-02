@@ -197,7 +197,7 @@ const selectSchema = s.discriminatedUnion('status', [
   s.object({ status: s.literal('split'), element: s.string() }),
   s.object({ status: s.literal('option'), problem: s.enum(['ambiguous', 'missing', 'disabled']), choice: s.number({ integer: true, min: 0 }), count: s.number({ integer: true, min: 0 }) }),
   s.object({ status: s.literal('unchanged'), values: s.array(s.string()) }),
-  s.object({ status: s.literal('blocked'), check: s.enum(['attached', 'visible', 'enabled', 'editable', 'stable', 'in-view', 'hit-target', 'focused']), covering: s.nullable(s.string()) }),
+  s.object({ status: s.literal('blocked'), check: s.enum(['attached', 'visible', 'enabled', 'editable', 'stable', 'inert', 'in-view', 'hit-target', 'focused']), covering: s.nullable(s.string()) }),
   s.object({ status: s.literal('ready'), plan: s.object({ quietMs: s.number({ min: 0 }), keys: s.array(plannedKeySchema) }), want: s.array(s.string()), values: s.array(s.string()) }),
 ])
 const selectionSchema = s.object({ status: s.enum(['selected', 'other', 'lost']), selected: s.array(s.string()) })

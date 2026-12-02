@@ -50,8 +50,9 @@ import { pageTitle } from './page-title.ts'
 // (R7; the runner judged it visible and enabled), and the kind of element check and select take. Then it hands the action to
 // Playwright with no `force`, the time that is left as Playwright's `timeout`, and a signal that fires when the runner
 // stops the command or the page is lost, and Playwright's own wait for the element runs inside that time. Every input
-// goes through `guardedInput`, lane B6's guard on input (guard.ts), but a drag, a wheel and files, which it does not
-// take. How far input got is read from Playwright's call
+// goes through `guardedInput`, lane B6's guard on input (guard.ts), a drag included (actions-drag.ts), but two the
+// guard does not take: the turn of a wheel, whose move onto the element goes through the guard first
+// (actions-scroll.ts), and files given to an input (actions-files.ts). How far input got is read from Playwright's call
 // log (input-state.ts, R4). No action is ever sent by a script in the page: no `dispatchEvent`, no `evaluate` that
 // clicks or sets a value, and never Playwright's `check()`, which clicks again on its own (decision D47).
 
@@ -702,7 +703,7 @@ export async function thrownFailure(session: PageSession, call: Call, error: unk
 
 const readinessSchema = s.union([
   s.object({ ok: s.literal(true), point: s.nullable(s.object({ x: s.number(), y: s.number() })), scale: s.number(), view: s.object({ left: s.number(), top: s.number() }) }),
-  s.object({ ok: s.literal(false), check: s.enum(['attached', 'visible', 'enabled', 'editable', 'stable', 'in-view', 'hit-target', 'focused']), covering: s.nullable(s.string()) }),
+  s.object({ ok: s.literal(false), check: s.enum(['attached', 'visible', 'enabled', 'editable', 'stable', 'inert', 'in-view', 'hit-target', 'focused']), covering: s.nullable(s.string()) }),
 ])
 
 /** How an element stands for input, as a readiness read answers. */

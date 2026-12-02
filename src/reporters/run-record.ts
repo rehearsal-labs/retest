@@ -186,6 +186,22 @@ export class RunRecord {
     this.#released.add(test)
   }
 
+  /**
+   * Passes every event the record keeps of its tests through `redact`, as a reporter does when the run ends: an event
+   * kept from before a value was learned can hold that value.
+   */
+  redactKept(redact: (event: RetestEvent) => RetestEvent): void {
+    for (const test of this.tests.values()) {
+      test.events = test.events.map((event) => redactedTestEvent(event, redact))
+      const { started, finished } = test
+      const startedNow = started === undefined ? undefined : redact(started)
+      if (startedNow?.type === 'test.started') test.started = startedNow
+      const finishedNow = finished === undefined ? undefined : redact(finished)
+      if (finishedNow?.type === 'test.finished') test.finished = finishedNow
+    }
+    for (const [index, stray] of this.strays.entries()) this.strays[index] = redactedTestEvent(stray, redact)
+  }
+
   #keep(test: TestRecord, event: TestEvent): void {
     if (!this.#released.has(test)) test.events.push(event)
   }
@@ -231,4 +247,14 @@ export function recordEvents(events: Iterable<RetestEvent>): RunRecord {
   const record = new RunRecord()
   for (const event of events) record.add(event)
   return record
+}
+
+// A test's event passed through `redact`, which keeps every key, so it is the test's event still.
+function redactedTestEvent(event: TestEvent, redact: (event: RetestEvent) => RetestEvent): TestEvent {
+  const redacted = redact(event)
+  return isTestEvent(redacted) ? redacted : event
+}
+
+function isTestEvent(event: RetestEvent): event is TestEvent {
+  return 'testId' in event && typeof event.testId === 'string'
 }

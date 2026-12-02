@@ -106,6 +106,7 @@ test('each check Playwright names in its log is the check Retest names, the last
     ['element is not enabled', 'enabled'],
     ['element is not editable', 'editable'],
     ['element is not stable', 'stable'],
+    ['element is inert', 'inert'],
     ['<span class="cover"></span> intercepts pointer events', 'hit-target'],
     ['element is outside of the viewport', 'in-view'],
     ['element was detached from the DOM, retrying', 'attached'],

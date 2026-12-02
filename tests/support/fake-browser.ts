@@ -1,5 +1,6 @@
 import type {
   BrowserCommand,
+  InputGuardFacts,
   LaunchOptions,
   NewPageOptions,
   OwnedBrowser,
@@ -39,6 +40,8 @@ export type DisconnectStage = 'after_input' | 'before_input' | 'no_answer'
 export type FakeOptions = {
   /** What the fake's pages declare; absent, what the fake browser does (`fakeBrowserCapabilities`). */
   capabilities?: DriverDeclaration
+  /** What the guard on input did for each input a page sent, as the Playwright driver tells it beside each answer. */
+  guard?: InputGuardFacts
   /** The answer a page gives a command in place of its own, when this gives one, as a driver at fault might. */
   answer?: (command: BrowserCommand) => CommandResult | undefined
   /** How long the task app takes to show a saved task. */
@@ -135,6 +138,9 @@ const sessionCookie = 'session'
  * and `plan-monthly` a radio button; `terms` is a box that scrolls. Each command that passes names the page it
  * went to, read before its input, and every title a navigation told settles before a command begins.
  */
+// The commands that send input, which the Playwright driver's guard judges.
+const guardedKinds: ReadonlySet<BrowserCommand['kind']> = new Set<BrowserCommand['kind']>(['fill', 'click', 'tap', 'hover', 'press', 'select', 'check', 'uncheck', 'dragTo'])
+
 export class FakePage implements OwnedPage {
   readonly #browser: FakeBrowser
   readonly capabilities: DriverDeclaration
@@ -188,6 +194,8 @@ export class FakePage implements OwnedPage {
   /** How many times the document changed, as the real page's observer would count: every command that took effect, and every move. */
   changes = 0
   readonly #changeWaiters = new Set<() => void>()
+  // The answers to inputs, which the fake's guard facts are told for.
+  readonly #guarded = new WeakSet<CommandResult>()
 
   constructor(browser: FakeBrowser, options: NewPageOptions) {
     this.capabilities = fakeCapabilities(browser.options)
@@ -211,8 +219,19 @@ export class FakePage implements OwnedPage {
     return ['Save', ...(this.saved.visible ? [this.saved.text] : [])].join('\n')
   }
 
-  // A browser about to be lost settles no title first.
   async execute(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult> {
+    const result = await this.#answer(command, timeoutMs, signal, commandToken)
+    if (this.#browser.options.guard !== undefined && guardedKinds.has(command.kind)) this.#guarded.add(result)
+    return result
+  }
+
+  /** What the guard did for an input this page sent, from the fake's `guard`, as the Playwright driver tells it. */
+  inputGuardOf(result: CommandResult): InputGuardFacts | undefined {
+    return this.#guarded.has(result) ? this.#browser.options.guard : undefined
+  }
+
+  // A browser about to be lost settles no title first.
+  async #answer(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult> {
     const options = this.#browser.options
     if (options.disconnect?.on !== command.kind) this.#settleTitles()
     this.#browser.commands.push(command)

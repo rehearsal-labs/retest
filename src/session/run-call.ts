@@ -119,7 +119,13 @@ export function traceReporter(shownFolder: string): TraceReporter {
       events.push(event)
       return agent.onEvent(event)
     },
-    onRunEnd: (result, context) => agent.onRunEnd(result, context),
+    onRunEnd: (result, context) => {
+      // An event kept from before a value was learned, as a secret's function is read only at its first fill, is
+      // redacted again as the run ends, so the trace holds what the run's own events now hold.
+      const redact = context?.redactEvent
+      if (redact !== undefined) for (const [index, event] of events.entries()) events[index] = redact(event)
+      return agent.onRunEnd(result, context)
+    },
   }
   return { reporter, report: () => text, events }
 }

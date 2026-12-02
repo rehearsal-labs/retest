@@ -213,8 +213,13 @@ type ActionFields = StepScope & {
    * element took, which was then sent again until it landed (D46, D70). Absent when it stopped none.
    */
   stoppedEvents?: number
-  /** A document the input went to had no guard on input in place, as after `document.open()`, so it went unguarded (D28). */
+  /** No guard on input answered in a document the input went to, so nothing judged the input there (D28). */
   unguarded?: true
+  /**
+   * The page had erased the guard on input, as `document.open()` does, and the guard listened again before it judged
+   * this input. A listener the page added before then hears input before the guard can stop it.
+   */
+  guardErased?: true
   /** A `check` or `uncheck` that clicked the control's own label, because the control is hidden. */
   via?: 'label'
   /** A `check` or `uncheck` that tapped, on a page that emulates a touch screen. */
@@ -807,6 +812,10 @@ export type EventBody =
             evidenceStatus?: EvidenceStatus
             /** Lane D9: the test used raw Playwright access, and this is what it lost. Absent otherwise, and in runs recorded before it. */
             rawAccess?: RawAccessRecord
+            /** How many steps of the attempt went with no guard on input answering, as the result's `unguardedSteps` says. */
+            unguardedSteps?: number
+            /** How many documents a route of the test answered, as the result's `madeUpDocuments` says. */
+            madeUpDocuments?: number
           })
         | {
             type: 'run.finished'
@@ -917,6 +926,7 @@ const actionFields = {
   input: s.optional(s.literal('script')),
   stoppedEvents: s.optional(s.number({ integer: true, min: 1 })),
   unguarded: s.optional(s.literal(true)),
+  guardErased: s.optional(s.literal(true)),
   via: s.optional(s.literal('label')),
   touch: s.optional(s.literal(true)),
   direction: s.optional(s.enum(['up', 'down', 'left', 'right'])),
@@ -1337,6 +1347,8 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     hostChecksNotRun: s.optional(s.array(s.object({ check: hostCheckRecordSchema, app: s.string() }))),
     evidenceStatus: s.optional(evidenceStatusSchema),
     rawAccess: s.optional(rawAccessRecordSchema),
+    unguardedSteps: s.optional(s.number({ integer: true, min: 1 })),
+    madeUpDocuments: s.optional(s.number({ integer: true, min: 1 })),
   }),
   s.object({
     ...envelope,

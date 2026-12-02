@@ -38,7 +38,7 @@ export function createHtmlReporter(options: HtmlReporterOptions): Reporter {
       await options.terminal.onEvent(event)
     },
     async onRunEnd(result, context) {
-      await options.terminal.onRunEnd(result)
+      await options.terminal.onRunEnd(result, context)
       const events = received === undefined ? [] : writtenEvents(options.directory, received)
       writeReport(options.directory, await buildReport({ directory: options.directory, shown: options.runFolder, source: 'run', result, events, warnings: [], ...(context === undefined ? {} : { redactText: context.redactText }) }))
       options.stdout.write(`  Report  ${join(options.runFolder, reportPath)}\n\n`)

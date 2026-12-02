@@ -108,6 +108,17 @@ export type TestResult = {
    * shared with its process, and in runs recorded before it.
    */
   rawAccess?: RawAccessRecord
+  /**
+   * How many steps of the attempt went with no guard on input answering in a document their input went to, so nothing
+   * judged that input (R7). Each such step's event says `unguarded`. Absent when there were none, and in runs recorded
+   * before it. A strict run does not stop on it.
+   */
+  unguardedSteps?: number
+  /**
+   * How many documents, of any frame, a route of the test answered with a page it made up. Absent when there were none,
+   * and in runs recorded before it. A test whose every check of the page read such a page passes with R2's warning.
+   */
+  madeUpDocuments?: number
   evidence: Evidence[]
 }
 
@@ -190,6 +201,8 @@ const testResultSchema = s.object({
   recordings: s.optional(s.array(recordingRecordSchema)),
   evidenceStatus: s.optional(evidenceStatusSchema),
   rawAccess: s.optional(rawAccessRecordSchema),
+  unguardedSteps: s.optional(s.number({ integer: true, min: 1 })),
+  madeUpDocuments: s.optional(s.number({ integer: true, min: 1 })),
   evidence: s.array(
     s.object({
       kind: s.literal('screenshot'),

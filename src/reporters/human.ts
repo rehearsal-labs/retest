@@ -167,7 +167,8 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
     onOutput(output) {
       echo.push(output)
     },
-    onRunEnd(result) {
+    onRunEnd(result, context) {
+      if (context?.redactEvent !== undefined) record.redactKept(context.redactEvent)
       echo.flush()
       head()
       const { runFolder } = options

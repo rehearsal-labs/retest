@@ -7,7 +7,9 @@ import { describe, test } from 'node:test'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { ChangeCount } from '../../src/driver/playwright/finders-changes.ts'
 import { answerPart, changesPart, collectPart, lookEngineName, lookEngineSource, pinPart, readAnswer, visiblePart } from '../../src/driver/playwright/finders-engine.ts'
-import { dispatchPinned, pinnedKey } from '../../src/driver/playwright/finders-identity.ts'
+import { answerOf } from '../../src/driver/answers.ts'
+import { failureFromPlaywright } from '../../src/driver/playwright/errors.ts'
+import { dispatchPinned, movedRefusal, pinnedKey } from '../../src/driver/playwright/finders-identity.ts'
 import { readLook, spacedPattern } from '../../src/driver/playwright/finders.ts'
 
 // The parts of the Playwright driver's looks that need no browser: the look engine's source and the selectors that
@@ -105,6 +107,25 @@ describe('a pinned command', () => {
     assert.equal(dispatched, false)
     assert.equal(answered.input, 'not_sent')
     assert.equal(answered.result.ok ? 'passed' : answered.result.failure.class, 'usage')
+  })
+})
+
+describe('a pinned element the page moved or replaced', () => {
+  const attempt = { command: "check getByTestId('agree')", timeoutMs: 5000 }
+
+  test('before any input is a refusal the runner may look again after, as nothing went', () => {
+    const failure = failureFromPlaywright(movedRefusal(), { ...attempt, inputSent: false })
+    assert.deepEqual([failure.class, failure.details], ['not_actionable', { refused: 'moved', inputSent: false }])
+  })
+
+  test('after its input went is an unknown outcome, never the app failing, as every answer after input that cannot tell is', () => {
+    const failure = failureFromPlaywright(movedRefusal(), { ...attempt, inputSent: true })
+    assert.deepEqual(failure, {
+      class: 'outcome_unknown',
+      message: "Retest began to check getByTestId('agree'), then its locator found another element than the one Retest acted on, which the page moved or replaced, so Retest cannot tell whether that took effect.",
+      details: { refused: 'moved', inputSent: true },
+    })
+    assert.deepEqual(answerOf({ kind: 'check', locator: { by: 'testId', value: 'agree' } }, { ok: false, failure }, { stopped: false }), { answer: 'may_have_arrived', input: 'unknown' })
   })
 })
 

@@ -70,11 +70,13 @@ export function movedRefusal(): Refusal {
   return new Refusal('The pinned element was moved or replaced', movedFailure)
 }
 
+// After input went, Retest cannot tell what the input did, so the outcome is unknown, as every such answer is (R4); before
+// it, nothing went, and the runner may look and send again.
 function movedFailure({ command, inputSent }: Attempt): Failure {
   if (inputSent) {
     return {
-      class: 'not_actionable',
-      message: `Retest began to ${command}, then its locator found another element than the one Retest acted on, which the page moved or replaced, so Retest cannot confirm what happened.`,
+      class: 'outcome_unknown',
+      message: `Retest began to ${command}, then its locator found another element than the one Retest acted on, which the page moved or replaced, so Retest cannot tell whether that took effect.`,
       details: { refused: 'moved', inputSent: true },
     }
   }

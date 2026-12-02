@@ -1,13 +1,15 @@
 import type { EvaluationRecord } from '../protocol/evaluation.ts'
 import type { SourceLocation } from '../protocol/failures.ts'
 import type { HostCheckResult } from '../protocol/host-check.ts'
-import { mustCheckWarning, type MustCheckReason, type TestWarning } from '../protocol/warnings.ts'
+import { hollowChecksWarning, mustCheckWarning, type HollowCheck, type MustCheckReason, type TestWarning } from '../protocol/warnings.ts'
 
 /**
  * The checks of a test's body that passed, as the runner wrote them: `page` it judged itself on a look it served, `value`
- * the test file's process judged on a value only it holds, such as `expect(1).toBe(1)`.
+ * the test file's process judged on a value only it holds, such as `expect(1).toBe(1)`. `hollow` holds the passed checks
+ * of the page, among `page`, that proved nothing about the app: each on a locator that matched nothing in the whole
+ * test, or on a page a route of the test made up.
  */
-export type BodyChecks = { readonly page: number; readonly value: number }
+export type BodyChecks = { readonly page: number; readonly value: number; readonly hollow?: readonly HollowCheck[] }
 
 /** Everything an attempt checked, from the runner's own records: its body's checks, its host checks and its AI checks. */
 export type AttemptChecks = {
@@ -18,14 +20,17 @@ export type AttemptChecks = {
 
 /**
  * Why an attempt that passed proved nothing, or nothing when it proved something. Only a check the runner judged on the
- * page proves something: a passed look the runner served the body, or a passed host check. A value check, and an AI
- * check that ran, whatever its answer, are checks that never looked at the page.
+ * page proves something: a passed look the runner served the body, on the app's own page and of something that was on
+ * it at some moment of the test, or a passed host check. A value check, and an AI check that ran, whatever its answer,
+ * are checks that never looked at the page. Passed checks of the page that all proved nothing give their own reason.
  *
  * @example unprovenReason({ body: { page: 0, value: 1 }, hostChecks: [], evaluations: [] }) // 'page_not_checked'
  */
 export function unprovenReason(checks: AttemptChecks): MustCheckReason | undefined {
-  const page = checks.body.page + checks.hostChecks.filter((check) => check.status === 'passed').length
+  const hollow = checks.body.hollow ?? []
+  const page = checks.body.page - hollow.length + checks.hostChecks.filter((check) => check.status === 'passed').length
   if (page > 0) return undefined
+  if (hollow.length > 0) return hollow.some((check) => check.route !== undefined) ? 'made_up_page' : 'never_matched'
   const other = checks.body.value + checks.evaluations.filter((record) => record.verdict !== 'not_run' && record.verdict !== 'cancelled').length
   return other > 0 ? 'page_not_checked' : 'no_checks'
 }
@@ -38,5 +43,7 @@ export function unprovenReason(checks: AttemptChecks): MustCheckReason | undefin
  */
 export function attemptWarning(checks: AttemptChecks, location: SourceLocation): TestWarning | undefined {
   const reason = unprovenReason(checks)
-  return reason === undefined ? undefined : mustCheckWarning(reason, location)
+  if (reason === undefined) return undefined
+  if (reason === 'never_matched' || reason === 'made_up_page') return hollowChecksWarning(checks.body.hollow ?? [], location)
+  return mustCheckWarning(reason, location)
 }

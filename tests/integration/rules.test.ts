@@ -1,12 +1,14 @@
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
+import { shortTrace } from '../../src/reporters/trace.ts'
 import { launchesHeldByJob } from '../../src/shared/process-system.ts'
 import { awaitPosts, servePages } from './browser-harness.ts'
-import { assertStdoutIsEvents, budgets, configSource, eventsOf, finishRun, runProject, scratchFolder, startRun, testNamed, writeProject } from './cli-harness.ts'
+import { assertStdoutIsEvents, budgets, configSource, eventsOf, finishRun, resultOf, runProject, runRetest, scratchFolder, startRun, testNamed, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 import { killBrowserFromOutside } from './outside-kill.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
@@ -16,7 +18,9 @@ import { filesHolding, textHolds } from './secret-search.ts'
 // on those engines. A refusal is read in the rule's form: its first line names the rule, `details.rule` carries it, and
 // its class is the one it always had. R7, R8 and R9 also have the cases of `runner-before-action.test.ts`. Each case
 // reaches the part of Retest that holds its rule: R6's pass is refused by the runner, never by the test's own process,
-// R4's click is with the page when its browser is killed, and R1 searches every file the run wrote for the value.
+// R4's click is with the page when its browser is killed, R7's press is taken by a cover that Retest's guard on input
+// stops, and R1 searches the text of every file the run wrote for the value. A search of bytes cannot see a secret
+// drawn in a picture, so R1's pictures are proved apart, by the capture's own count of what it withheld.
 
 const engine = engineUnderTest()
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
@@ -26,7 +30,9 @@ const password = 'gateC-7Rq2x91vTpL4w8zN'
 const names = {
   r1: 'R1: a secret is never typed on an origin it may not go to, and the refusal names the rule',
   r1Browser: "R1: the browser lives only in Retest's process, never in the test's",
-  r1Written: 'R1: a secret typed on its own origin and shown on the page is in no file the run wrote, a failed check included',
+  r1Written: 'R1: a secret typed on its own origin and shown on the page is in no text of any file the run wrote, a failed check included',
+  r1Late: 'R1: a secret read from a function after the page showed it is in no text of any file the run wrote, its report and its trace included',
+  r1Pictures: 'R1: a secret typed into a field that shows its text leaves no picture of it, and its recording is withheld from the fill on, as Retest records it',
   r2: "R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning",
   r3: "R3: a test whose only passed check is a model's passes with R2's warning, never as proof",
   r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
@@ -36,6 +42,7 @@ const names = {
   r6Forged: "R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner",
   r6End: "R6: a click the test's process sends after it said the test had ended is refused, and the test fails",
   r7: 'R7: force is refused by name, and the page hears no click',
+  r7Cover: "R7: a press a cover takes at the moment of the click is stopped by Retest's guard and refused, and the page hears no click",
   r8: 'R8: an alert nobody waited for fails the click that opened it',
   r9: "R9: a name that is only part of an element's, in another case, finds nothing and clicks nothing",
 } as const
@@ -48,10 +55,12 @@ const page = `<!doctype html>
 <button type="button" data-testid="pay">Pay now</button>
 <button type="button" data-testid="partial">Not saved yet</button>
 <button type="button" data-testid="late">Late</button>
+<button type="button" data-testid="covered" style="display:block;width:200px;height:60px">Covered</button>
 <label>Password <input type="password" data-testid="password"></label>
 <p data-testid="status">Ready</p>
 <p data-testid="echo"></p>
 <p data-testid="later" hidden>Later</p>
+<div data-testid="cover" style="position:fixed;left:0;top:0;width:100vw;height:100vh;display:none"></div>
 <script>
 const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
 byTestId('password').addEventListener('input', () => { byTestId('echo').textContent = byTestId('password').value })
@@ -59,6 +68,10 @@ byTestId('save').addEventListener('click', () => fetch('/clicked', { method: 'PO
 byTestId('partial').addEventListener('click', () => fetch('/partial', { method: 'POST' }))
 byTestId('late').addEventListener('click', () => fetch('/late', { method: 'POST' }))
 byTestId('pay').addEventListener('click', () => { alert('Card declined'); byTestId('status').textContent = 'Paid' })
+// The cover comes up as the mouse reaches the button, after Playwright's own wait found the button uncovered, and stays.
+byTestId('covered').addEventListener('pointerover', () => { byTestId('cover').style.display = 'block' })
+byTestId('covered').addEventListener('click', () => fetch('/covered', { method: 'POST' }))
+for (const heard of ['pointerdown', 'mousedown', 'click']) byTestId('cover').addEventListener(heard, () => fetch('/cover', { method: 'POST' }))
 </script>
 </body>
 </html>`
@@ -133,6 +146,11 @@ test(${JSON.stringify(names.r6)}, async ({ page }) => {
 test(${JSON.stringify(names.r7)}, async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('save').click({ force: true })
+})
+
+test(${JSON.stringify(names.r7Cover)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('covered').click({ timeout: 1000 }) // the cover stays, so no wait is wanted
 })
 
 test(${JSON.stringify(names.r8)}, async ({ page }) => {
@@ -306,6 +324,15 @@ test(`gate C: each trust rule holds through a whole run on ${engine.label}`, asy
     assertRefused(run, names.r7, { rule: 'R7', title: 'real-input', class: 'usage', words: /\nclick\(\) has no force option: Retest acts only on an element a person could reach\.\nWait for the element with expect\(\), or close what covers it first\.$/ })
     assert.equal(site.posts('/clicked'), 0, 'the page heard no click')
   })
+  await t.test(names.r7Cover, () => {
+    const said = /\nCould not click getByTestId\('covered'\)(?: within \d+ ms)?: another element, <div[^\n]*>, (?:covers its centre|was on top of it each time Retest pressed\. Retest stopped each press before the page received it)\.\nClose what covers it first, or check that it belongs there\.$/
+    assertRefused(run, names.r7Cover, { rule: 'R7', title: 'real-input', class: 'not_actionable', words: said })
+    const details = testNamed(run, names.r7Cover).failure?.details
+    assert.match(String(details?.['interceptedBy']), /cover/, 'the guard names the cover that took the press')
+    assert.ok(Number(details?.['stoppedEvents']) > 0, "Retest's guard stopped the press before the page heard it")
+    assert.equal(site.posts('/covered'), 0, 'the button heard no click')
+    assert.equal(site.posts('/cover'), 0, 'the cover heard no press and no click')
+  })
   await t.test(names.r8, () => {
     assertRefused(run, names.r8, { rule: 'R8', title: 'nothing-unasked', class: 'not_actionable', words: /\nThe page opened an alert dialog that says "Card declined" while Retest tried to click getByTestId\('pay'\)\. Retest dismissed it\.\nTo answer it, wrap the action in page\.dialog\(\)\.$/ })
   })
@@ -349,5 +376,120 @@ test(`gate C: R4, a browser killed while a click is with the page, on ${engine.l
     const after = testNamed(run, names.r4After)
     assert.deepEqual([after.status, after.failure?.class], ['not_run', 'session_lost'], JSON.stringify(after.failure))
     assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
+  })
+})
+
+// R1's late secret: a function source is read only at its first fill, so Retest cannot know the value before then. The
+// page shows the value first, and a check that fails on that text writes it into the record; the fill comes after. The
+// events printed while the run went keep the text, which Retest cannot take back. Every file the run wrote must not:
+// the events, the result, the report the run writes from its events, and the short trace a coding agent reads of them,
+// nor the report printed at the end.
+const lateKey = 'late-K3y9w2Qx7vRt5mZp'
+
+const keyPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Key</title><link rel="icon" href="data:,"></head>
+<body>
+<p data-testid="key">${lateKey}</p>
+<label>Token <input data-testid="token"></label>
+</body>
+</html>`
+
+const lateTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.r1Late)}, async ({ page }) => {
+  await page.goto('/key')
+  await expect(page.getByTestId('key')).toHaveText('Not the key', { timeout: 300 }).catch(() => undefined) // a check that must fail on the text the page shows: no wait is wanted
+  await page.getByLabel('Token').fill(secret('apiKey'))
+  await expect(page.getByTestId('key')).toBeVisible()
+})
+`
+
+test(`gate C: R1, a secret from a function, read after the page showed it, on ${engine.label}`, async (t) => {
+  const site = await servePages(t, { '/key': keyPage })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{
+  apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} },
+  secrets: { apiKey: () => ${JSON.stringify(lateKey)} },
+}`),
+    'tests/late.retest.ts': lateTests,
+  })
+  const events = await runRetest(t, { files: [], cwd: root, browser: false, env: engine.environment })
+  const report = await runRetest(t, { files: [], cwd: root, browser: false, reporter: 'html', env: engine.environment })
+
+  await t.test(names.r1Late, () => {
+    for (const run of [events, report]) {
+      assert.equal(run.exit.code, 1, run.stderr)
+      const result = testNamed(run, names.r1Late)
+      assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
+      assert.match(result.failure?.message ?? '', /\{\{apiKey\}\}/, 'the failure names the text the check saw by its placeholder')
+      assert.deepEqual(filesHolding(run.output, lateKey, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file the run wrote holds the value in any form')
+      const trace = shortTrace({ result: resultOf(run), events: run.events, runFolder: run.output })
+      assert.match(JSON.stringify(trace?.failure ?? null), /\{\{apiKey\}\}/, `the trace says what the check saw by its placeholder: ${JSON.stringify(trace)}`)
+      assert.ok(!textHolds(JSON.stringify(trace), lateKey), 'the short trace of the run holds none of it')
+    }
+    assert.ok(existsSync(join(report.output, 'report.html')), 'the HTML report was written, and searched with the rest')
+    assert.ok(textHolds(events.stdout, lateKey), 'the events printed before the secret was first read hold the text the page showed, which Retest cannot take back')
+    assert.ok(!textHolds(report.stdout, lateKey), 'the report printed at the end holds none of it')
+  })
+})
+
+// R1's pictures: a field that shows its text draws the secret on screen, so the capture withholds every picture of it
+// from just before the first key. The test fails a check while the field still shows it, so a failure picture is due
+// inside that stretch. What is measured is Retest's own record of what it withheld: no frame is asked for while a
+// stretch lasts, so its count of withheld frames can be zero. Decoding the video's pixels is
+// driver-playwright-pictures-fields.test.ts's.
+const shownPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shown</title><link rel="icon" href="data:,"></head>
+<body>
+<label>Token <input data-testid="token"></label>
+<p data-testid="status">Ready</p>
+</body>
+</html>`
+
+const picturesTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.r1Pictures)}, async ({ page }) => {
+  await page.goto('/shown')
+  await page.getByLabel('Token').fill(secret('password'))
+  await expect(page.getByTestId('status')).toHaveText('Signed in', { timeout: 500 }) // a check that must fail while the field shows the secret: no wait is wanted
+})
+`
+
+test(`gate C: R1, the pictures of a field that shows a secret, on ${engine.label}`, { timeout: 240_000 }, async (t) => {
+  const site = await servePages(t, { '/shown': shownPage })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{
+  apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} },
+  secrets: { password: env('RETEST_RULES_PASSWORD') },
+  recording: { record: true, keep: 'all', fps: 10, size: { width: 320, height: 240 } },
+}`),
+    'tests/pictures.retest.ts': picturesTests,
+  })
+  const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_PASSWORD: password } })
+
+  await t.test(names.r1Pictures, () => {
+    const result = testNamed(run, names.r1Pictures)
+    assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
+    const mine = <T extends { attemptId?: string }>(found: T[]): T[] => found.filter((event) => event.attemptId === result.attemptId)
+    const withheld = mine(eventsOf(run.events, 'capture.withheld'))
+    assert.deepEqual(withheld.map((event) => [event.secret, event.cause]), [['password', 'text']], 'one stretch was withheld, for a field that shows its text')
+    const fill = mine(eventsOf(run.events, 'action.completed')).find((event) => event.command === 'fill')
+    assert.ok(fill !== undefined && (withheld[0]?.fromUs ?? Infinity) <= fill.elapsedMs * 1000, 'the stretch began before the fill was done')
+    const failed = mine(eventsOf(run.events, 'assertion.failed'))
+    const pictureDue = failed[0]?.elapsedMs
+    assert.ok(pictureDue !== undefined, 'the failed check was written')
+    const resumed = mine(eventsOf(run.events, 'capture.resumed'))
+    assert.ok(resumed.every((event) => event.untilUs >= pictureDue * 1000), 'the stretch lasted past the failed check, so its picture was due inside it')
+    const kept = mine(eventsOf(run.events, 'evidence.failed')).filter((event) => event.kind === 'screenshot')
+    assert.deepEqual(kept.map((event) => event.withheld), ['secret_entry'], 'the failure picture was withheld for the secret')
+    assert.deepEqual(result.evidence.filter((item) => item.kind === 'screenshot'), [], 'no picture of the test was kept')
+    const [recording] = result.recordings ?? []
+    assert.ok(recording !== undefined, 'the test was recorded')
+    assert.equal(recording.withheld?.stretches, 1, `the recording says one stretch was withheld: ${JSON.stringify(recording)}`)
+    assert.ok((recording.withheld?.durationUs ?? 0) > 0, `the stretch the recording withheld has a length: ${JSON.stringify(recording.withheld)}`)
+    assert.ok(recording.gaps.some((gap) => gap.code === 'pixels_withheld'), `the recording names the gap it has for the secret: ${JSON.stringify(recording.gaps)}`)
+    assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no text of any file the run wrote holds the value')
   })
 })

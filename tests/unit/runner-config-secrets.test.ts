@@ -131,8 +131,10 @@ test.describe('xample block', () => {
     ])
     assert.equal(result?.failure?.location?.file, 'tests/example.retest.ts')
     assert.match(result?.failure?.message ?? '', /has text "\{\{password\}\}", expected "not \{\{password\}\}"/)
+    // An address is free text: the goto went before the secret's function was first read, and the end of the run hid
+    // the value in its event all the same.
     const navigation = eventsOfType(record.events, 'navigation')[0]
-    assert.equal(navigation?.url, 'http://127.0.0.1:4173/xample')
+    assert.equal(navigation?.url, 'http://127.0.0.1:4173/{{password}}')
     const started = eventsOfType(record.events, 'test.started')[0]
     assert.deepEqual([started?.name, started?.file, started?.describePath], ['signs in as xample', 'tests/example.retest.ts', ['xample block']])
     assert.ok(record.lines.some((line) => line.includes('tests/example.retest.ts')))

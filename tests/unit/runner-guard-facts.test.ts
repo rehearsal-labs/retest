@@ -65,7 +65,24 @@ describe("the guard's facts on the step's record", () => {
     quiet.process.deliver({ type: 'command', ...quiet.process.scope, id: 1, app: scriptedApp, command: click, timeoutMs: 1000 })
     await quiet.process.answer(1)
     const event = actionOf(quiet.events)
-    assert.equal('stoppedEvents' in event || 'unguarded' in event, false)
+    assert.equal('stoppedEvents' in event || 'unguarded' in event || 'guardErased' in event, false)
     await quiet.finish()
+  })
+
+  test('input a guard judged after the page erased it says guardErased, and only input no guard judged is counted as unguarded', async () => {
+    const erased = await scriptedTest({ wrap: guarded({ stoppedEvents: 0, inPlace: true, erased: true }) })
+    erased.process.deliver({ type: 'command', ...erased.process.scope, id: 1, app: scriptedApp, command: click, timeoutMs: 1000 })
+    await erased.process.answer(1)
+    assert.deepEqual([actionOf(erased.events).guardErased, actionOf(erased.events).unguarded], [true, undefined])
+    assert.equal(erased.running.unguardedSteps, 0)
+    await erased.finish()
+
+    const unguarded = await scriptedTest({ wrap: guarded({ stoppedEvents: 0, inPlace: false }) })
+    for (const id of [1, 2]) {
+      unguarded.process.deliver({ type: 'command', ...unguarded.process.scope, id, app: scriptedApp, command: click, timeoutMs: 1000 })
+      await unguarded.process.answer(id)
+    }
+    assert.equal(unguarded.running.unguardedSteps, 2, 'each step no guard judged is counted')
+    await unguarded.finish()
   })
 })

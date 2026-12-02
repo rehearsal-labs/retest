@@ -110,9 +110,29 @@ export const lookEngineSource: string = String.raw`(() => {
     }
     return text
   }
-  const isVisible = (element) => {
+  // A port of computeBox, isElementVisible and isVisibleTextNode from Playwright's packages/injected/src/domUtils.ts,
+  // release 1.65.1 (NOTICE). An element with display: contents has no box of its own, so it is visible when a child
+  // element is, or a child's text has a box.
+  const styleShows = (element, style) => {
     if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) return false
-    if (getComputedStyle(element).visibility !== 'visible') return false
+    return style.visibility === 'visible'
+  }
+  const textHasBox = (node) => {
+    const range = node.ownerDocument.createRange()
+    range.selectNode(node)
+    const box = range.getBoundingClientRect()
+    return box.width > 0 && box.height > 0
+  }
+  const isVisible = (element) => {
+    const style = getComputedStyle(element)
+    if (style.display === 'contents') {
+      for (let child = element.firstChild; child !== null; child = child.nextSibling) {
+        if (child.nodeType === Node.ELEMENT_NODE && isVisible(child)) return true
+        if (child.nodeType === Node.TEXT_NODE && textHasBox(child)) return true
+      }
+      return false
+    }
+    if (!styleShows(element, style)) return false
     const box = element.getBoundingClientRect()
     return box.width > 0 && box.height > 0
   }

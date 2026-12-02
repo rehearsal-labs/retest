@@ -9,7 +9,9 @@ import { callerLocation } from './source-location.ts'
 // to one fails by name with what to use instead, never as "x is not a function" (second review, finding 6). The rows
 // come from three places: the gaps that stay in phase-d-scope.md (V13), the members behind raw Playwright access in
 // SURFACE part 8, and the members `src/playwright/not-yet.ts` names as left out on purpose, and the frame locator's
-// choices, left out of 0.6.0 by the orchestrator's decision. A member phase D still builds is not here.
+// choices, left out of 0.6.0 by the orchestrator's decision. Every other member Playwright's page, locator and context
+// have that Retest does not build is here too, which tests/unit/api-playwright-members.test.ts reads from Playwright's
+// own types to keep true.
 //
 // Each is a member of the class's prototype that refuses when it is called, or when it is read for a property such as
 // `page.mouse`, installed once from this table when the class is defined. The objects are Retest's own classes with
@@ -31,6 +33,21 @@ export type LeftOutMember = {
 const pageScript = 'a script in the page could read a typed secret'
 const credentials = 'it carries cookies, which are credentials'
 const checkInstead = 'Check what the page shows with expect() instead.'
+const scripted = 'it sends an event by script, which is not real input (R7)'
+const htmlHides = "it hands the test the element's HTML, where what was typed into a field can hide"
+const listening = 'Retest hears every dialog, window and file picker itself, and a listener would let one go by unseen (R8)'
+const listenInstead = 'Wait for one event with page.waitForEvent().'
+const ariaInstead = 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().'
+const diagnosticsInstead = "The run keeps the page's console, its errors and its requests in its diagnostics: read them with retest inspect."
+const storage = 'it can hold a sign-in token, which is a credential'
+const highlight = 'Retest draws nothing on the page it tests'
+const inspector = 'Retest runs no inspector'
+
+// Playwright's page shorthands that act on a selector: in Retest each goes through a locator, so the runner finds one
+// element before any input goes.
+function throughLocator(names: readonly string[]): LeftOutMember[] {
+  return names.map((name) => ({ name, instead: `Find the element with a locator, such as page.getByRole(), and call its ${name}().` }))
+}
 
 /** Every member Retest leaves out, by the object a test would call it on. */
 export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMember[]>> = {
@@ -65,6 +82,40 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'mainFrame', instead: "The page itself is the main frame's: find on it with its own finders." },
     { name: 'workers', instead: checkInstead },
     { name: 'viewportSize', instead: "Set the viewport on the target, change it with page.setViewportSize(), and check the page's layout with expect()." },
+    ...throughLocator(['check', 'click', 'dblclick', 'fill', 'focus', 'getAttribute', 'hover', 'innerText', 'inputValue', 'isChecked', 'isEnabled', 'isVisible', 'press', 'selectOption', 'setChecked', 'setInputFiles', 'tap', 'textContent', 'uncheck']),
+    { name: 'type', instead: "Use a locator's fill(), or its pressSequentially() to type key by key." },
+    { name: 'dispatchEvent', why: scripted, instead: "Act on the element with a locator's click(), press() or fill()." },
+    { name: 'innerHTML', why: htmlHides, instead: 'Check what the element shows with toHaveText().' },
+    { name: 'isDisabled', instead: 'Check it with expect(locator).toBeDisabled().' },
+    { name: 'isEditable', instead: 'Check it with expect(locator).toBeEditable().' },
+    { name: 'isHidden', instead: 'Check it with expect(locator).toBeHidden().' },
+    { name: 'waitForSelector', instead: 'Wait for the element with expect(locator).toBeVisible(), or with locator.waitFor().' },
+    { name: 'waitForNavigation', instead: 'Wait for the address with expect(page).toHaveURL(), or for what the next page shows.' },
+    { name: 'addListener', why: listening, instead: listenInstead },
+    { name: 'prependListener', why: listening, instead: listenInstead },
+    { name: 'removeListener', why: listening, instead: listenInstead },
+    { name: 'removeAllListeners', why: listening, instead: listenInstead },
+    { name: 'addStyleTag', why: 'a style the test adds changes what the page shows' },
+    { name: 'ariaSnapshot', instead: ariaInstead },
+    { name: 'ariaSnapshotJSON', instead: ariaInstead },
+    { name: 'getByRef', instead: 'Find the element with getByRole() or another finder.' },
+    { name: 'consoleMessages', instead: diagnosticsInstead },
+    { name: 'clearConsoleMessages', instead: diagnosticsInstead },
+    { name: 'pageErrors', instead: diagnosticsInstead },
+    { name: 'clearPageErrors', instead: diagnosticsInstead },
+    { name: 'requests', why: 'requests and responses come with raw access only', instead: diagnosticsInstead },
+    { name: 'localStorage', read: true, why: storage },
+    { name: 'sessionStorage', read: true, why: storage },
+    { name: 'video', instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
+    { name: 'screencast', read: true, instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
+    { name: 'hideHighlight', why: highlight },
+    { name: 'pause', why: inspector },
+    { name: 'pickLocator', why: inspector, instead: 'Name the element by its role, label or test id.' },
+    { name: 'cancelPickLocator', why: inspector },
+    { name: 'isClosed' },
+    { name: 'coverage', read: true },
+    { name: 'requestGC' },
+    { name: 'webmcp', read: true },
   ],
   locator: [
     { name: 'evaluate', why: pageScript, instead: 'Check the element with expect() instead.' },
@@ -77,6 +128,23 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'ariaSnapshot', instead: 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().' },
     { name: 'selectText', why: 'it selects the text by script', instead: 'Press the keys that select all in the field.' },
     { name: 'type', instead: 'Use fill(), or pressSequentially() to type key by key.' },
+    { name: 'allInnerTexts', instead: 'Read the texts with allTextContents(), or check them with toHaveText([...]).' },
+    { name: 'ariaSnapshotJSON', instead: ariaInstead },
+    { name: 'contentFrame', instead: 'Open the frame with page.frame(locator).' },
+    { name: 'describe', instead: 'Name the steps around the action with test.step().' },
+    { name: 'description' },
+    { name: 'dispatchEvent', why: scripted, instead: 'Act on the element with click(), press() or fill().' },
+    { name: 'drop', why: 'it sends the drag and drop events by script, which is not real input (R7)', instead: 'Drag an element with dragTo(), or give files to an input with setInputFiles().' },
+    { name: 'hideHighlight', why: highlight },
+    { name: 'innerHTML', why: htmlHides, instead: 'Check what the element shows with toHaveText().' },
+    { name: 'isDisabled', instead: 'Check it with expect(locator).toBeDisabled(), or read isEnabled().' },
+    { name: 'isEditable', instead: 'Check it with expect(locator).toBeEditable().' },
+    { name: 'isHidden', instead: 'Check it with expect(locator).toBeHidden(), or read isVisible().' },
+    { name: 'normalize', instead: 'Name the element by its role, label or test id.' },
+    { name: 'page', instead: 'Use the page the test was given.' },
+    { name: 'visible', instead: 'Keep the visible matches with filter({ visible: true }).' },
+    { name: 'waitForFunction', why: pageScript, instead: 'Wait for what the element shows with an assertion such as toBeVisible().' },
+    { name: 'within', instead: 'Find inside the outer element with its own finders, as in row.getByRole().' },
   ],
   // A frame locator names one frame: its selector chooses it, and its element has a locator of its own.
   frameLocator: [
@@ -99,6 +167,32 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'addInitScript', why: pageScript },
     { name: 'exposeFunction', why: pageScript },
     { name: 'exposeBinding', why: pageScript },
+    { name: 'on', why: listening, instead: listenInstead },
+    { name: 'once', why: listening, instead: listenInstead },
+    { name: 'off', why: listening, instead: listenInstead },
+    { name: 'addListener', why: listening, instead: listenInstead },
+    { name: 'prependListener', why: listening, instead: listenInstead },
+    { name: 'removeListener', why: listening, instead: listenInstead },
+    { name: 'removeAllListeners', why: listening, instead: listenInstead },
+    { name: 'waitForEvent', instead: 'Wait for one event of the page with page.waitForEvent().' },
+    { name: 'newPage', instead: 'Give the test a second app in retest.config.ts, or wait for a window the page opens with page.popup().' },
+    { name: 'close', instead: 'Retest closes the context when the test ends.' },
+    { name: 'isClosed' },
+    { name: 'browser', why: 'the browser holds the pages of other tests' },
+    { name: 'backgroundPages' },
+    { name: 'serviceWorkers' },
+    { name: 'clock', read: true },
+    { name: 'credentials', read: true, why: 'passkeys are credentials' },
+    { name: 'debugger', read: true, why: inspector },
+    { name: 'newCDPSession', why: "a session of the browser's own protocol acts outside the record" },
+    { name: 'setDefaultTimeout', instead: 'Set it on the page with page.setDefaultTimeout().' },
+    { name: 'setDefaultNavigationTimeout', instead: 'Set it on the page with page.setDefaultNavigationTimeout().' },
+    { name: 'setGeolocation', instead: 'Set geolocation on the target in retest.config.ts.' },
+    { name: 'setHTTPCredentials', instead: 'Set httpCredentials on the target in retest.config.ts.' },
+    { name: 'setOffline', instead: 'Set offline on the target in retest.config.ts.' },
+    { name: 'storageState', why: 'it holds cookies and tokens, which are credentials', instead: 'Save a sign-in with test.setup(), which tests then start from.' },
+    { name: 'setStorageState', why: 'it holds cookies and tokens, which are credentials', instead: 'Save a sign-in with test.setup(), which tests then start from.' },
+    { name: 'tracing', read: true, why: 'a trace records what was typed into every field' },
   ],
   // C-030: the rarer members of a download and a file picker. Retest's own have `suggestedFilename` and `multiple` as
   // properties, `path()`, `saveAs()` and `setFiles()`.

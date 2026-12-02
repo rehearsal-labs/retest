@@ -115,9 +115,9 @@ test('a fill that sends little but reaches its field is done: the empty value, i
   assert.match(await heardOf(page), /input@same/)
 })
 
-test('a fill on a page that rewrote itself with document.open() goes with the guard not in place, and its result says so', async (t) => {
-  // Review of phase B, finding 3 (D28): input never goes unguarded in silence. The driver hands what the guard did out
-  // with the command's result; the step's record takes it from there once it has a field for it (lane C2).
+test('a fill on a page that rewrote itself with document.open() is judged by the guard, which listened again, and its result says the page erased it', async (t) => {
+  // D28: what the guard did goes out with the command's result, and the step's record takes it from there (lane C2). A
+  // page that rewrote itself erased the guard's listeners; the guard listened again before the fill and judged it.
   const loaded = await pageWith(t, `<input data-testid="field">`)
   const guarded = await fill(loaded, 'field', 'guarded')
   assertOk(guarded)
@@ -130,9 +130,9 @@ test('a fill on a page that rewrote itself with document.open() goes with the gu
     }, 0)
   </script>`)
   await observeUntil(rewritten, { by: 'css', selector: 'body > input' }, (seen) => seen.count === 1)
-  const unguarded = await fill(rewritten, 'field', 'plain words')
-  assertOk(unguarded)
-  assert.equal(guardRecordOf(unguarded)?.inPlace, false, 'the result says the guard was not in place')
+  const relistened = await fill(rewritten, 'field', 'plain words')
+  assertOk(relistened)
+  assert.deepEqual(guardRecordOf(relistened), { stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true }, 'the result says the page erased the guard, which judged the fill')
   assert.equal((await observe(rewritten, 'field')).value, 'plain words')
 })
 

@@ -9,7 +9,7 @@ import { ruleRefusal } from './rules.ts'
 // which holds a person's browser back the same way, and names no rule.
 
 /** A check an element can fail before it takes input, as every web driver names it. */
-export type ReachCheck = 'attached' | 'visible' | 'enabled' | 'editable' | 'stable' | 'in-view' | 'hit-target' | 'focused'
+export type ReachCheck = 'attached' | 'visible' | 'enabled' | 'editable' | 'stable' | 'inert' | 'in-view' | 'hit-target' | 'focused'
 
 /** Why an element failed a check, as the sentence after "Could not … within N ms:" says it. */
 export const unreachedReasons: Readonly<Record<ReachCheck, string>> = {
@@ -18,6 +18,7 @@ export const unreachedReasons: Readonly<Record<ReachCheck, string>> = {
   enabled: 'it is disabled',
   editable: 'it is read-only',
   stable: 'it kept moving',
+  inert: 'it is inert. The page has switched it off, as pages do behind an open dialog',
   'in-view': 'it stays outside the viewport after scrolling',
   'hit-target': 'no element is at its centre',
   focused: 'it did not keep the keyboard focus',
@@ -29,6 +30,7 @@ const reachAdvice: Readonly<Record<Exclude<ReachCheck, 'attached'>, string>> = {
   enabled: 'Wait until the element is enabled, or check why the page keeps it disabled.',
   editable: 'Fill a field a person can type into, or check why the page keeps it read-only.',
   stable: 'Wait until the element stops moving, then act on it.',
+  inert: 'Close the dialog or panel the page opened in front of it, or check why the page keeps it inert.',
   'in-view': "Scroll the element's container so a person could reach it, then act on it.",
   'hit-target': 'Check that the page lays the element out where a person could click it.',
   focused: 'Check what moves the keyboard focus away from the element.',
@@ -106,6 +108,9 @@ export type Unreached = {
  */
 export function unreachedFailure({ action, check, said, covered, stopped, key, waitedMs, details }: Unreached): Failure {
   const happened = `Could not ${action} within ${waitedMs} ms: ${said}.`
-  if (check === 'attached' || !(stopped === true || check === 'focused' || key === true)) return { class: 'not_actionable', message: happened, details }
+  if (check === 'attached' || !(stopped === true || check === 'focused' || key === true)) {
+    // An inert element looks like any other on screen, so its failure says what to do, where the others need not.
+    return { class: 'not_actionable', message: check === 'inert' ? `${happened}\n${reachAdvice.inert}` : happened, details }
+  }
   return ruleRefusal('R7', { class: 'not_actionable', happened, todo: covered ? coveredAdvice : reachAdvice[check], details })
 }

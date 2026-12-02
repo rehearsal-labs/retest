@@ -43,8 +43,9 @@ import { buildSteps } from './locators.ts'
 //
 // - `{ ok: true, value, guard, page }`: the input reached the element. `guard.stoppedEvents` counts the input events
 //   the guard stopped on the way, and `guard.landedOn` names where the first would have gone. `guard.inPlace` is false
-//   when the page had erased the guard with `document.open()` or none answered, so the input went unguarded; the step's
-//   record says so (DECISIONS.md D28). `page` is the document as it stood when the guard armed.
+//   when no guard answered in the element's document, so nothing judged the input and it went unguarded; the step's
+//   record says so (DECISIONS.md D28). `guard.erased` is true when the page had erased the guard, as `document.open()`
+//   does, and it listened again before it judged this input. `page` is the document as it stood when the guard armed.
 // - `{ ok: false, failure }`: return the failure as the command's. A press that another element took is tried again
 //   inside the call while time is left, since the page heard nothing of it; Playwright's own check never sees a press
 //   the guard stopped first, and reads that as done. A key or text another element would have taken fails at once.
@@ -93,8 +94,13 @@ export type GuardRecord = {
   readonly stoppedEvents: number
   /** Where the first stopped event would have gone, such as `<div id="cover">`; undefined when none was stopped. */
   readonly landedOn: string | undefined
-  /** False when no guard was in place in the element's document, so the input went unguarded. */
+  /** False when no guard answered in the element's document, so nothing judged the input and it went unguarded. */
   readonly inPlace: boolean
+  /**
+   * The page erased the guard's listeners, as `document.open()` does, and the guard listened again before it judged this
+   * input. A listener the page added before the guard listened again hears input before the guard can stop it.
+   */
+  readonly erased?: true
   /** For a drag: whether the page began an HTML drag, which the guard hears before any listener of the page. */
   readonly dragStarted?: boolean
 }
@@ -135,7 +141,7 @@ export function guardRecordOf(result: CommandResult): GuardRecord | undefined {
  */
 export function inputGuardFactsOf(result: CommandResult): InputGuardFacts | undefined {
   const record = recordsOfResults.get(result)
-  return record === undefined ? undefined : { stoppedEvents: record.stoppedEvents, inPlace: record.inPlace }
+  return record === undefined ? undefined : { stoppedEvents: record.stoppedEvents, inPlace: record.inPlace, ...(record.erased === true ? { erased: true } : {}) }
 }
 
 /** Keeps what the guard did for a command with the result it answers, for `guardRecordOf`, and gives the result back. */
@@ -534,13 +540,15 @@ class GuardedRun {
         stoppedEvents += verdict.stopped
         if (verdict.intercepted !== null) landedOn ??= verdict.intercepted.by
       }
-      const inPlace = armed.erased === 0 && (seen.status !== 'seen' || seen.erased === 0)
+      // The guard armed and judged this input. A page that erased it, before the arming or as the input went, had it
+      // listen again first, which the record says apart from input no guard judged at all.
+      const erased = armed.erased > 0 || (seen.status === 'seen' && seen.erased > 0) ? { erased: true as const } : {}
       const dragged = seen.status === 'seen' && arming.action === 'drag' ? { dragStarted: seen.dragStarted } : {}
       // A fill that sent the page to another document is judged by the guard alone: its field went with the document.
       const filled = seen.status === 'seen' && arming.action === 'fill' && seen.navigated === null ? { fieldInput: seen.inputChange } : {}
       if (judged.kind === 'reached') {
         if (seen.status === 'seen' && seen.navigated !== null) this.#tellNavigation(seen.navigated, armed.facts.href)
-        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts), ...filled }
+        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace: true, ...erased, ...dragged }, page: pageFactsOf(armed.facts), ...filled }
       }
       if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
       taken = judged
