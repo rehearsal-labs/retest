@@ -6,7 +6,7 @@ Retest publishes releases from `main` through the Promote workflow. Each entry n
 
 Retest runs on Playwright. The `playwright` library drives Chromium, Firefox and WebKit on Linux, macOS and Windows, and Electron apps, and Retest's own browser drivers are removed. Retest stays the runner: it looks before every action, judges every check, holds the nine trust rules and writes the record. A coding agent can now run a test, read why it failed and try a line on the screen it failed on, from the command line or over MCP. [Moving to 0.6](docs/migrating-to-0.6.md) lists what a test written for 0.5.2 meets, in the order it meets it.
 
-TODO(release)
+Where this was checked, at the commit that holds this entry. On Linux x64 and on Windows, GitHub's runners ran every unit and integration file; one Linux unit case of `runner-files-ahead`, on two files run at once, failed once and passed when its job was run again. On macOS, a developer's Mac (macOS 27, Apple silicon) ran the type check, every unit file, and the integration files the last changes touch: the rules on Chromium, Firefox and WebKit, the search for a secret in everything a run wrote, pictures around a secret, and sessions. GitHub's macOS queue cancelled its jobs, so the whole macOS integration suite last ran on that Mac, and the phone and Mac app files on GitHub, before the fixes this entry lists under pictures, sessions and warnings; Linux arm64 last ran before them too. The whole matrix runs again before 0.6.0 is published.
 
 ### Changed
 
