@@ -729,9 +729,9 @@ await runFiles({ files, rootDir, apps, timeouts, outputDir, strict: true })
 
 | Where | Key |
 | --- | --- |
-| A test's result and `test.finished` | `warning`, `rawAccess` |
+| A test's result and `test.finished` | `warning`, `rawAccess`, `unguardedSteps` |
 | Each session of `execution.sessions`, and `test.started` | `notEnforced` |
-| `action.completed`, `action.failed` | `stoppedEvents`, `unguarded`, `waitUntil`, `referer`, `stayed`, `pointer`, `stroke`, `typed`, `sequentially`, `method`, `values` |
+| `action.completed`, `action.failed` | `stoppedEvents`, `unguarded`, `guardErased`, `waitUntil`, `referer`, `stayed`, `pointer`, `stroke`, `typed`, `sequentially`, `method`, `values` |
 | `navigation` | `status` |
 | `observation` | `observed.read`, `valueWithheld` |
 | An assertion's `screenshot` | `scrolled` |

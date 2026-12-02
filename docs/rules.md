@@ -6,7 +6,9 @@ Each case reaches the part of Retest that holds its rule, so it fails if that pa
 | Rule | Test file | Test name |
 | --- | --- | --- |
 | R1 | rules.test.ts | R1: a secret is never typed on an origin it may not go to, and the refusal names the rule |
-| R1 | rules.test.ts | R1: a secret typed on its own origin and shown on the page is in no file the run wrote, a failed check included |
+| R1 | rules.test.ts | R1: a secret typed on its own origin and shown on the page is in no text of any file the run wrote, a failed check included |
+| R1 | rules.test.ts | R1: a secret read from a function after the page showed it is in no text of any file the run wrote, its report and its trace included |
+| R1 | rules.test.ts | R1: a secret typed into a field that shows its text leaves no picture of it, and its recording is withheld from the fill on, as Retest records it |
 | R1 | rules.test.ts | R1: the browser lives only in Retest's process, never in the test's |
 | R2 | rules.test.ts | R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning |
 | R3 | rules.test.ts | R3: a test whose only passed check is a model's passes with R2's warning, never as proof |
@@ -19,6 +21,7 @@ Each case reaches the part of Retest that holds its rule, so it fails if that pa
 | R6 | rules.test.ts | R6: a click the test's process sends after it said the test had ended is refused, and the test fails |
 | R6 | runner-end-of-body.test.ts (unit) | a command the process sends after it said the test passed fails the test under R6, and the page hears nothing of it |
 | R7 | rules.test.ts | R7: force is refused by name, and the page hears no click |
+| R7 | rules.test.ts | R7: a press a cover takes at the moment of the click is stopped by Retest's guard and refused, and the page hears no click |
 | R7 | runner-before-action.test.ts | R7: a key on a hidden element is refused, and the page hears no key |
 | R7 | runner-before-action.test.ts | R7: a key the driver is handed for a field that is not enabled, as one the page disabled after the look, is refused as it goes |
 | R8 | rules.test.ts | R8: an alert nobody waited for fails the click that opened it |
@@ -27,6 +30,10 @@ Each case reaches the part of Retest that holds its rule, so it fails if that pa
 
 A native secret reaches only the named app: tests/unit/runner-native-secrets.test.ts, "a secret is refused, before its
 value is read, for an app whose bundle id secretOrigins does not name", for the iOS simulator and macOS drivers.
+
+R1's text cases search the bytes of every file, so they cannot see a secret drawn in a picture; the pictures case reads
+Retest's own record of what it withheld. Decoding a recording's pixels is
+tests/integration/driver-playwright-pictures-fields.test.ts's.
 -->
 
 # Trust rules
@@ -73,9 +80,12 @@ made the wrong way is a `usage` failure that says what to write.
 
 ### R1 secret-stays-out
 
-The test never holds a secret's value, and Retest keeps it out of everything it writes.
+Retest types a secret itself, so a test never needs its value, and Retest keeps it out of everything it writes.
 
 The test names a secret with `secret('password')`. Retest types it, and writes `{{password}}` in its place everywhere.
+The test's process runs as the same user beside Retest, without the variables secrets are read from. The two
+processes guard against accidents and against tests written carelessly, by a person or by a coding agent. They are not
+a sandbox: a test that sets out to read the config or the environment can.
 A secret is typed only on the origins it may go to: those of the apps' base URLs, and any `secretOrigins` lists for it.
 
 ```
@@ -163,12 +173,23 @@ Service workers, in a test with a route:
 What R1 cannot do:
 
 - It cannot stop an app from showing a password on screen, where a picture holds it.
+- It is not a sandbox. The test's process runs as the same user beside Retest, so a test that sets out to read the
+  config, call a secret's function or read the environment Retest was started from can.
 - It cannot stop test code that sets out to read a secret through a page the test controls, and a real page that runs
   a script a made-up response served is not refused.
+- A secret from a function is hidden only from its first read on, at the first fill that uses it. Text the page showed
+  before then, such as the value on a settings page, is written as it was, and when the run ends Retest hides it in
+  every file of text the run wrote: its events, its result, its logs, its diagnostics, the records an AI check was
+  given, and the report and trace made from them. The events printed while the run goes cannot be taken back, nor what
+  an AI check's judge was sent, nor a download kept, before then.
+- A check of a field whose value Retest withholds is judged on the real value, in Retest's own process. Its pass or its
+  failure still tells the test one fact about the value: `toHaveValue(/^h/)` says whether it starts with h. A test that
+  sets out to ask many such questions can learn the value.
 - A page whose opener has closed looks like a page of its own, though the browser may still let the two reach each
   other by name. Retest refuses on the side it can see.
-- A page that rewrites itself with `document.open()` wipes the guard on input. A secret is refused there; ordinary
-  typing goes on, and the step says it went unguarded.
+- A page that rewrites itself with `document.open()` erases the guard on input. The guard listens again before the
+  next input and judges it, and the step says `guardErased`, but a listener the page added before then hears that
+  input before the guard can stop it. A secret is refused there.
 - On Chromium, a frame of another site that takes the keyboard focus in the moment after the guard's last check can
   receive typed text. The step ends `outcome_unknown` and names the frame.
 - A field that becomes a password field only after a look recorded its value keeps that earlier record: Retest cannot
@@ -284,11 +305,11 @@ R7 names only what Retest itself refuses or stops:
 - Input to a field that does not keep the keyboard focus.
 - Text or a key that would have landed in another element or a frame, because the focus moved before it arrived. Retest's
   guard on input stops it before the page hears it.
-- A press, a release, a click, a hover or a wheel that another element takes. The guard stops it before the page hears
-  it.
+- A press, a release, a click or a hover that another element takes. The guard stops it before the page hears it. A
+  wheel turns only once the mouse has reached the element through the guard; the turn itself goes as it is.
 - A value set by script outside the two exceptions below.
 
-A click, a fill or another action whose element stays covered, hidden, disabled, read-only or moving fails as
+A click, a fill or another action whose element stays covered, hidden, disabled, read-only, inert or moving fails as
 `not_actionable` with its reason and no rule: Playwright's own wait before the input holds it back, as a person's
 browser would. A cover gets R7 only once the guard has stopped a press there.
 
@@ -304,8 +325,15 @@ R7 has two named exceptions, where a value is set by script and the step says so
   the same in every browser and language. Retest refuses a script on any other field under R7.
 - Clearing a file input.
 
+`setInputFiles()` gives files to a file input without a file picker, as Playwright does, and an input hidden behind a
+styled upload button takes them too, though a person could not reach it. The browser's own `input` and `change` events
+still tell the page.
+
 What R7 cannot do:
 
+- Where no guard on input answers in a document, input there goes with nothing to judge it but Playwright's word. The
+  step's event says `unguarded`, and the test's result counts such steps in `unguardedSteps`. A strict run does not stop
+  on them.
 - It cannot hold against a page that sets out to beat it. On WebKit, a page that opens a window on its own site runs its
   code in that window before Retest's guard there. If, in the same task as `window.open`, it replaces that window's own
   `dispatchEvent`, `addEventListener`, `CustomEvent`, `Event`, `Reflect.apply` or `JSON`, it decides what the guard
@@ -330,7 +358,8 @@ action fails the test.
 
 A window the page opens is kept only when a click, a tap or a key that Retest sent to that page came in the five
 seconds before it, one window for each. Any other window is closed, written to the browser's log, and a wait for it
-fails. This is Retest's own rule, the same on every engine, since a browser driven by Playwright lets every window
+fails. A kept window that nothing waited for stays open beside its page until the test ends, and the browser's log
+names it too. This is Retest's own rule, the same on every engine, since a browser driven by Playwright lets every window
 through. A window an Electron app opens by itself is ordinary, and is kept.
 
 ```
@@ -357,6 +386,9 @@ locator() takes a CSS or XPath selector, received "li:has-text(\"Milk\")". :has-
 Use getByText() or filter({ hasText }) instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().
 ```
 
+A test file run with `retest run --playwright` matches text by Playwright's rules instead: any part, in any case,
+unless the test says `exact: true`.
+
 To do: name the whole text, or pass a `RegExp` to match a part.
 
 ## Raw Playwright access
@@ -378,6 +410,7 @@ A strict run counts only clean proof. Turn it on with `--strict`, or with `stric
 - A test that passed with a rule's warning stops the run with exit code 2.
 - A test that asks for raw access does not run.
 - An advisory AI check's warning never stops a run.
+- A step no guard on input judged is counted in its test's `unguardedSteps` and does not stop a run.
 
 ## What a driver does not enforce
 
