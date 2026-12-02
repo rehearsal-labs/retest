@@ -475,3 +475,15 @@ test('a field whose document went to one that has not rendered at all stays with
   made.pageLooked(web, look('clear', laterUs + 100, laterUs + 110, false, true))
   assert.equal(made.stretches()[0]?.untilUs, laterUs + 110)
 })
+
+test('a capture withheld for a field put back and for a document not yet painted names the field', () => {
+  const { policy: made, at } = policy()
+  const entry = made.watchSecretEntry({ identity: web, secret: 'apiKey', field: 'fill-1' })
+  made.fieldFound(entry, text, 10)
+  made.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'none' }, input: 'sent' })
+  made.fieldRead(entry, read('ended', 100, 110))
+  made.pageLooked(web, holds('apiKey', 120, 130))
+  at(200)
+  const decision = made.decide({ identity: web, use: 'failure', source: 'chromium' })
+  assert.match(decision.capture ? '' : decision.message, /a field of the page that shows its text holds the secret "apiKey"/)
+})

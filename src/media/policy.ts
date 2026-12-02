@@ -387,7 +387,10 @@ export class PixelCapturePolicy {
       if (screenshot) stretch.withheld.screenshots += 1
       else stretch.withheld.frames += 1
     }
-    return { capture: false, withheld: 'secret_entry', message: withheldMessage(first, scope) }
+    // A field that shows the secret now says more than a document that has not painted yet.
+    const named = overlapping.find((stretch) => stretch.lookEndsAfterUs === undefined) ?? first
+    return { capture: false, withheld: 'secret_entry', message: withheldMessage(named, scope) }
+
   }
 
   /**
