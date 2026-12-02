@@ -346,9 +346,9 @@ Retest's own drivers keep 0.5.2's rule: every secret is withheld until the page 
 ### A fill fails when its field does not take the text
 
 `fill()` now checks that the field took the text. A page that cancels the text, as a `beforeinput` listener that refuses
-letters does, fails the step: "the page received the text, but the field did not take it". In 0.5.2 the step passed and
-the field stayed as it was. A field that takes the text and then formats it, changes its case, cuts it to its length or
-empties itself passes as before.
+letters does, fails the step: "the page received the text, but the field took none of it". So does a field that can take
+no text at all, as one of `maxlength="0"`. In 0.5.2 the step passed and the field stayed as it was. A field that takes the
+text and then formats it, changes its case, cuts it to its length or empties itself passes as before.
 
 **What to do:** a test that types a text a field should refuse, to check that it refuses it, types it key by key and
 then checks the field:

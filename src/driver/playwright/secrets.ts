@@ -39,8 +39,8 @@ import { foundField, readFields } from './pictures-fields.ts'
 //    no log line. Never `locator.fill` or `pressSequentially`: both put the value in every failed action's message.
 // 5. One more query reads what the guard saw: the text reached the field, another element would have taken it, the
 //    page set off for another document, or a frame the focus moved into stopped it.
-// 6. A field that heard an input event from the text took it. One that heard none is read back and compared in Retest's
-//    own process, and the fill is done when it holds the text. A failure says whether the field is empty, never what it
+// 6. A field the guard saw change at its input event took the text. Any other is read back and compared in Retest's own
+//    process, and the fill is done when it holds the text. A failure says whether the field is empty, never what it
 //    holds or how long that is.
 //
 // A secret is refused where the guard is not in place: a document the page rewrote with `document.open()`, which erases
@@ -106,9 +106,9 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
       throw error
     })
     if (typed.ok) {
-      // A field that heard no input from the text is read back, compared here and never shown (actions-text-held.ts).
+      // A field the guard did not see change is read back, compared here and never shown (actions-text-held.ts).
       // An empty text sends nothing at all: the runner refuses an empty secret, and an empty text bound to origins types none.
-      const untaken = command.value === '' ? undefined : await untakenText(session, call, { recipe, located: located.locator, value: command.value, kind: { bound: true, secret: command.secret }, guard: typed.guard, heardInput: typed.heardInput })
+      const untaken = command.value === '' ? undefined : await untakenText(session, call, { recipe, located: located.locator, value: command.value, kind: { bound: true, secret: command.secret }, guard: typed.guard, fieldInput: typed.fieldInput })
       return untaken === undefined ? { ok: true, kind: 'fill', page: typed.page ?? found.page } : { ok: false, failure: untaken }
     }
     // A field the page removed between the look and the arming is looked for again while time is left.

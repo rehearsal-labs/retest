@@ -8,7 +8,7 @@ import { configSource, runCli, runProject, testNamed, writeProject } from './cli
 import { engineUnderTest } from './engines.ts'
 import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
-// R1 for a fill the page refuses (the guard review of lane E, finding 1): a fill whose field did not take its text fails
+// R1 for a fill the page refuses (the guard review of lane E, finding 1): a fill whose field took none of its text fails
 // without the text and without what the field holds, whether the text was a name or a password typed as plain text, and
 // a clear the page refuses reads as a clear. The fields refuse in each engine's own way: a beforeinput listener cancels
 // the text where the browser lets it, so the read after the fill finds the field empty; on Firefox, whose fill is one
@@ -86,7 +86,7 @@ function refusedFill(engine: TestEngine, label: string, field: string): { class:
   if (engine.name === 'firefox') {
     return { class: 'outcome_unknown', message: `Retest typed into getByLabel('${label}'), but the text never reached the element's document, and the keyboard focus is on ${field}. Retest cannot tell what received the text.` }
   }
-  return { class: 'not_actionable', message: `Could not fill getByLabel('${label}') with the text: the page received the text, but the field did not take it, and it is empty. ${refused}` }
+  return { class: 'not_actionable', message: `Could not fill getByLabel('${label}') with the text: the page received the text, but the field took none of it, and it is empty. ${refused}` }
 }
 
 for (const engine of engines) {

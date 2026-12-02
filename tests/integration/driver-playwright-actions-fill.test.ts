@@ -159,12 +159,12 @@ test('a fill whose text a listener of the page cancels is not done, and a secret
   const cancelled = failureOf(text)
   assert.deepEqual([cancelled.class, cancelled.message, cancelled.details], [
     'not_actionable',
-    `Could not fill getByTestId('name') with the text: the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`,
+    `Could not fill getByTestId('name') with the text: the page received the text, but the field took none of it, and it is empty. Retest typed it once and does not type again. ${refused}`,
     { check: 'value', inputSent: true },
   ])
   assert.equal((await observe(page, 'name')).value, '')
   const hidden = failureOf(secret)
-  assert.equal(hidden.message, `Could not fill getByTestId('pass') with {{password}}: the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`)
+  assert.equal(hidden.message, `Could not fill getByTestId('pass') with {{password}}: the page received the text, but the field took none of it, and it is empty. Retest typed it once and does not type again. ${refused}`)
   assert.ok(!JSON.stringify(hidden).includes('pin-7f3a'), 'the failure never holds the secret')
   assert.deepEqual(await heardOf(page), [])
 })

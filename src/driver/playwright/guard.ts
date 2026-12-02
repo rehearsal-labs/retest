@@ -100,12 +100,19 @@ export type GuardRecord = {
 }
 
 /**
- * For a fill the guard saw arrive: whether its field heard an input event, which the browser sends only once the field
- * took the text. Undefined where the guard said nothing of it (no guard in place, or a document that replaced its own)
- * and where the fill sent the page to another document. A fill is done by what its field holds (actions-text-held.ts);
- * this only excuses a field that took the text and then changed it.
+ * How a filled field stood at its input events, as the guard read it at each before any listener of the page: `changed`
+ * from what it held when the fill was armed, so the browser put the text in; `unchanged`, so it took none of it, as a
+ * field of maxlength 0 does on Firefox and WebKit, which still tell of an input; `unknown` where its content cannot be
+ * read; `none` when it heard no input event.
  */
-export type HeardInput = { readonly heardInput?: boolean }
+export type FieldInput = 'changed' | 'unchanged' | 'unknown' | 'none'
+
+/**
+ * For a fill the guard saw arrive: how its field stood at its input events (`FieldInput`). Undefined where the guard said
+ * nothing of it (no guard in place, or a document that replaced its own) and where the fill sent the page to another
+ * document. The read after the fill decides what this leaves open (actions-text-held.ts).
+ */
+export type HeardInput = { readonly fieldInput?: FieldInput }
 
 const recordsOfResults = new WeakMap<CommandResult, GuardRecord>()
 
@@ -351,6 +358,8 @@ export type Verdict =
       textReached: boolean
       /** Input events the armed element heard: an edit the browser made to it, which text it took brings. */
       inputs: number
+      /** For a fill: how its field stood at its input events, read before any listener of the page (`FieldInput`). */
+      inputChange: FieldInput
       pressesReached: number
       pressesStopped: number
       moveReached: boolean
@@ -414,6 +423,7 @@ const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
     keyReached: s.boolean(),
     textReached: s.boolean(),
     inputs: count(),
+    inputChange: s.enum(['changed', 'unchanged', 'unknown', 'none']),
     pressesReached: count(),
     pressesStopped: count(),
     moveReached: s.boolean(),
@@ -527,7 +537,7 @@ class GuardedRun {
       const inPlace = armed.erased === 0 && (seen.status !== 'seen' || seen.erased === 0)
       const dragged = seen.status === 'seen' && arming.action === 'drag' ? { dragStarted: seen.dragStarted } : {}
       // A fill that sent the page to another document is judged by the guard alone: its field went with the document.
-      const filled = seen.status === 'seen' && arming.action === 'fill' && seen.navigated === null ? { heardInput: seen.inputs > 0 } : {}
+      const filled = seen.status === 'seen' && arming.action === 'fill' && seen.navigated === null ? { fieldInput: seen.inputChange } : {}
       if (judged.kind === 'reached') {
         if (seen.status === 'seen' && seen.navigated !== null) this.#tellNavigation(seen.navigated, armed.facts.href)
         return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts), ...filled }
