@@ -143,6 +143,26 @@ function tryText(answer: unknown): AnswerText {
   return passed ? { ok: true, text: lines.join('\n') } : { ok: true, text: lines.join('\n'), exitCode: 1 }
 }
 
+// What a shell does to a line inside double quotes before Retest gets it, and the ways to pass a line it leaves alone.
+const shellWords =
+  'A shell may have changed this line before Retest got it. Inside double quotes, it replaces each $ and the name after it, runs what is between backticks and drops backslashes. Put the line in single quotes, or pass it with --from <file>, or with --from - on standard input.'
+
+/**
+ * What a terminal adds to the answer of a try whose line a shell may have changed, and nothing otherwise: a line typed as
+ * an argument that failed, and either did not parse or holds an empty quoted string, which is what a shell leaves of
+ * `'$TOKEN'` inside double quotes. Over MCP no shell touches the line, so the tool's answer never says this.
+ *
+ * @example shellLines({ call: 'try', args: { line: "await page.getByLabel('Token').fill('')" } }, failedTry)[0] // 'A shell may have changed this line …'
+ */
+export function shellLines(call: SessionCall, answer: ClientAnswer): string[] {
+  if (call.call !== 'try' || !answer.ok) return []
+  const parsed = parse(tryAnswerSchema, answer.answer)
+  if (!parsed.ok || parsed.value.status !== 'failed') return []
+  const unparsed = /\bSyntaxError\b|transformer cannot read/.test(parsed.value.failure?.message ?? '')
+  const emptied = /(['"`])\1/.test(call.args.line)
+  return unparsed || emptied ? wrapped(shellWords, traceWidth) : []
+}
+
 // A try's failure. The one error for a capability a driver lacks names itself on its first line ("Not supported: …"),
 // so it stands as it is. A refusal in a rule's form says its rule on its own line first, then what happened under the
 // failure's class; any other failure is worded under its class.
