@@ -59,7 +59,7 @@ test("a frame taken while a field shows a typed secret is refused under R1, the 
   assertActed(await session.act({ kind: 'fill', locator: { by: 'testId', value: 'key' }, value: '' }), 'emptied the field')
   const emptiedUs = clock()
   const deadline = performance.now() + 10_000
-  while (!frames.some((frame) => frame.timestampUs > emptiedUs) && performance.now() < deadline) await sleep(50)
+  while (!frames.some((frame) => frame.timestampUs > emptiedUs) && performance.now() < deadline) await sleep(50) // the source is read again for a frame it has yet to send
   assert.ok(frames.some((frame) => frame.timestampUs > emptiedUs), 'live frames come again once the field is empty')
   const after = await session.frame()
   assert.ok(after.ok, after.ok ? '' : after.failure.message)

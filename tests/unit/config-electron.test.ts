@@ -220,13 +220,15 @@ describe('electron(): what the config refuses', () => {
   })
 
   test('a switch written with a slash, which only Chromium on Windows reads as one, is refused there and is a path elsewhere', () => {
-    const lines = problems({ apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args: ['/log-net-log=C:\\net.json', '/Inspect'] }) } })
-    if (process.platform === 'win32') {
-      assert.deepEqual(lines, [
-        "apps.desktop.args[0]: Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, to a file Retest never redacts, so the app takes no --log-net-log",
-        "apps.desktop.args[1]: Retest starts the app's inspector itself and keeps its address from every other program, so the app takes no --inspect",
-      ])
-    } else assert.deepEqual(lines, [])
+    const config = { apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args: ['/log-net-log=C:\\net.json', '/Inspect'] }) } }
+    if (process.platform !== 'win32') {
+      assert.ok(validateConfig(config, path).ok, 'a slash begins a path outside Windows')
+      return
+    }
+    assert.deepEqual(problems(config), [
+      "apps.desktop.args[0]: Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, to a file Retest never redacts, so the app takes no --log-net-log",
+      "apps.desktop.args[1]: Retest starts the app's inspector itself and keeps its address from every other program, so the app takes no --inspect",
+    ])
   })
 
   test('two Electron targets that name one data folder, naming both, since each would wait on the other for the run', () => {

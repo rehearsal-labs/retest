@@ -68,7 +68,7 @@ async function serve(t: TestContext, noStore: boolean): Promise<Site> {
     const path = (request.url ?? '/').split('?')[0] ?? '/'
     const caching = noStore ? 'no-store' : 'max-age=0'
     if (path === '/slow.css') {
-      await delay(slowStyleMs)
+      await delay(slowStyleMs) // the stylesheet holds the page's first paint this long
       response.writeHead(200, { 'content-type': 'text/css', 'cache-control': 'no-store' })
       response.end('p { color: rgb(0, 0, 0) }')
       return
@@ -110,10 +110,10 @@ const scenarios: readonly Scenario[] = [
     steps: '',
     waitMs: 0,
     test: `await page.goto('/number')
-  await new Promise((resolve) => setTimeout(resolve, 1000))
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the page is recorded before the secret goes in
   await page.getByLabel('Card number').fill(secret('card'))
-  await new Promise((resolve) => setTimeout(resolve, 2000))
-  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`,
+  await new Promise((resolve) => setTimeout(resolve, 2000)) // the field shows the card number while frames are taken
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`, // the check fails at once, so the failure picture is taken
   },
 ]
 
@@ -121,12 +121,12 @@ function source(scenario: Scenario): string {
   return `import { expect, secret, test } from '@rehearsal-labs/retest'
 test('a secret around another document', async ({ page }) => {
   ${scenario.test ?? `await page.goto('/')
-  await new Promise((resolve) => setTimeout(resolve, 1000))
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the page is recorded before the secret goes in
   await page.getByLabel('API key').fill(secret('apiKey'))
-  await new Promise((resolve) => setTimeout(resolve, 1000))
+  await new Promise((resolve) => setTimeout(resolve, 1000)) // the field shows the secret while frames are taken
   ${scenario.steps}
-  await new Promise((resolve) => setTimeout(resolve, ${scenario.waitMs}))
-  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`}
+  await new Promise((resolve) => setTimeout(resolve, ${scenario.waitMs})) // the next document is recorded as it comes up
+  await expect(page.getByText('Saved')).toBeVisible({ timeout: 500 })`} // the check fails at once, so the failure picture is taken
 })
 `
 }
@@ -184,7 +184,7 @@ async function measure(t: TestContext, engine: Engine, scenario: Scenario): Prom
     'retest.config.ts': configSource(`{ apps: { web: ${target(engine, site.url)} }, secrets: { apiKey: env('RETEST_PIXELS_KEY'), card: env('RETEST_PIXELS_CARD') }, recording: { record: true, fps: 10, size: { width: 320, height: 240 } } }`),
     'new-document.retest.ts': source(scenario),
   })
-  const run: FinishedRun = await runProject(t, root, { timeouts: budgets({ test: 30_000, setup: 30_000, cleanup: 15_000 }), env: { RETEST_PIXELS_KEY: value, RETEST_PIXELS_CARD: card, NODE_OPTIONS: importOption(observationLoader(observed)) } })
+  const run: FinishedRun = await runProject(t, root, { timeouts: budgets({ test: 30_000, setup: 30_000, cleanup: 15_000 }), env: { RETEST_PIXELS_KEY: value, RETEST_PIXELS_CARD: card, NODE_OPTIONS: importOption(observationLoader(observed)) } }) // a whole test of a few seconds, with room for a loaded machine
   assert.ok(run.result, run.stderr)
   assert.deepEqual(filesHolding(run.output, value), [], 'no file the run wrote holds the value')
   assert.deepEqual(filesHolding(run.output, card), [], 'no file the run wrote holds the card number')
