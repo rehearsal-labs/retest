@@ -57,7 +57,10 @@ const hostChecks: Record<string, HostCheck[]> = {
   ],
 }
 
-// Events come from the parent's memory as they happen. This host keeps them and forwards each as a JSON line.
+// Events come from the parent's memory as they happen. This host keeps them and forwards each as a JSON line. An event
+// written before a value was learned, as the page's text before the fill that first reads `code`, holds that value; at
+// the run's end the host passes the events it kept through the run's redactor, as the run rewrites its own events file.
+// The lines it already forwarded cannot be taken back.
 const events: RetestEvent[] = []
 const reporter: Reporter = {
   name: 'host',
@@ -65,7 +68,10 @@ const reporter: Reporter = {
     events.push(event)
     process.stdout.write(`${JSON.stringify(event)}\n`)
   },
-  onRunEnd: () => undefined,
+  onRunEnd: (_result, context) => {
+    const redact = context?.redactEvent
+    if (redact !== undefined) for (const [index, event] of events.entries()) events[index] = redact(event)
+  },
 }
 
 // SIGINT stops the run as Ctrl+C does. SIGTERM means the host's own machine is shutting down, and the run says so.

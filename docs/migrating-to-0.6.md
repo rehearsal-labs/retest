@@ -203,6 +203,20 @@ await expect(status).toHaveText(/^Saved\s+\d tasks$/) // passes on both
 
 A failure's comparison sentence says how it compared.
 
+### A web component drawn with `display: contents` is visible
+
+An element with `display: contents` has no box of its own, so 0.5.2 read it hidden whatever it held. 0.6.0 reads it as
+Playwright does, visible when an element or a text it holds is visible, and goes one step further than Playwright: what
+the element's open shadow root draws counts too. A web component whose host has `:host { display: contents }` and whose
+text is in its shadow root reads visible on 0.6.0, where Playwright reads it hidden. A closed shadow root cannot be read
+from outside the element, so such a host still reads hidden.
+
+```ts
+await expect(page.getByTestId('error-banner')).toBeHidden() // passed on 0.5.2 while the banner's text was on screen; fails now
+```
+
+**What to do:** nothing, unless a test relied on such an element reading hidden.
+
 ### `toContainText()` needs something to look for
 
 Playwright passes `toContainText('')` on any element, since every text contains the empty one, and a text of spaces
@@ -486,19 +500,19 @@ never looked at the page, such as one that checks only values or only an AI chec
 
 The run stays green with exit 0, and a Warnings block at the end says Retest does not accept these tests as proof.
 
-A test whose checks of the page all proved nothing about the app gets the warning too, so a strict run that passed on
-0.5.2 can stop on it now. Two kinds of test are affected:
+Two more kinds of test get the warning, so a strict run that passed on 0.5.2 can stop on them now. A test is warned
+when every check of the page it passed is one of these:
 
-- Every check of the page passed because nothing matched, as `toBeHidden()`, `toHaveCount(0)` or `.not.toBeVisible()`
-  do, on a locator that matched nothing during the whole test. A misspelt test id passes this way whatever the app
-  does. A check that something is gone after a look or an action found it stays clean.
-- Every check of the page read a page whose document the test's own route answered. A route that answers only the
-  page's requests for data stays clean.
+- A check that passed because nothing matched, as `toBeHidden()`, `toHaveCount(0)` or `.not.toBeVisible()` do, on a
+  locator that matched nothing at any point in the test. A misspelt test id passes this way whatever the app does. A
+  check that something is gone, after a look or an action found it, stays clean.
+- A check of a page whose main document the test's own route answered. A test whose routes answer only data or
+  scripts stays clean, and its result counts those answers in `madeUpResponses`.
 
 ```
 Warning: R2 must-check
-Every check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:14). A check that nothing matches passes whatever the app does.
-Check the spelling, or add a check of something the page shows.
+Every check of the page in this test passed on a locator that matched nothing: getByTestId('eror-banner') matched nothing at any point in this test (checkout.retest.ts:14). A check on a locator that matches nothing passes whatever the app does.
+Check the spelling, or first check that it is there.
 ```
 
 ```sh
@@ -743,7 +757,7 @@ await runFiles({ files, rootDir, apps, timeouts, outputDir, strict: true })
 
 | Where | Key |
 | --- | --- |
-| A test's result and `test.finished` | `warning`, `rawAccess`, `unguardedSteps`, `madeUpDocuments` |
+| A test's result and `test.finished` | `warning`, `rawAccess`, `unguardedSteps`, `madeUpResponses`, `madeUpDocuments` |
 | Each session of `execution.sessions`, and `test.started` | `notEnforced` |
 | `action.completed`, `action.failed` | `stoppedEvents`, `unguarded`, `guardErased`, `waitUntil`, `referer`, `stayed`, `pointer`, `stroke`, `typed`, `sequentially`, `method`, `values` |
 | `navigation` | `status` |

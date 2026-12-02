@@ -1411,7 +1411,7 @@ The parent judges each passed page matcher on the look it names, as it judges a 
 
 - No element is the opposite only where the matcher says so. `.not.toBeVisible()` passes when nothing matches, as Playwright documents, and so do `.not.toHaveCount(n)` and `.not.toHaveText([...])`, since no match is another count and other texts. Every other negation needs exactly one element: `.not.toHaveText('Draft')` on none fails `not_found`, and on several fails `ambiguous`.
 - `.not.toBeHidden()` passes once exactly one element matches and it is visible. No match fails `not_found`, and several fail `ambiguous`.
-- A check that passes because nothing matches cannot tell an element the page never showed from a locator that finds nothing, such as a misspelt test id. It still passes. When no look of the test's attempt had found an element for that locator by then, its `assertion.passed` says `neverMatched: true`, `result.json` counts such checks in `neverMatchedChecks`, and the human report prints one line, such as `No match  1 check passed with a locator that matched nothing in its test`. To prove such a locator, check it once in the same test where the element is there, before the check that it is gone, as in `await expect(banner).toBeVisible()` after the action that shows it. A test whose every check of the page passed on a locator that matched nothing during the whole test, no look or action having found its element or one inside it, passes with R2's warning, which names the locator; see [Trust rules](rules.md#r2-must-check).
+- A check that passes because nothing matches cannot tell an element the page never showed from a locator that finds nothing, such as a misspelt test id. It still passes. When no look of the test's attempt had found an element for that locator by then, its `assertion.passed` says `neverMatched: true`, `result.json` counts such checks in `neverMatchedChecks`, and the human report prints one line, such as `No match  1 check passed with a locator that matched nothing in its test`. To prove such a locator, check it once in the same test where the element is there, before the check that it is gone, as in `await expect(banner).toBeVisible()` after the action that shows it. A test whose every check of the page passed on a locator that matched nothing at any point in the test, no look or action having found its element or one inside it, passes with R2's warning, which names the locator; see [Trust rules](rules.md#r2-must-check).
 - An element that cannot have the state passes neither way: `.not.toBeChecked()` on a paragraph fails, as `toBeChecked()` does.
 - `.not.toBeAttached()`, `toBeAttached({ attached: false })` and `.not.toBeInViewport()` pass when nothing matches, as Playwright's do.
 - Events and reports write a negated matcher as `not.toBeVisible`.
@@ -1564,7 +1564,7 @@ await page.getByLabel('Password').fill(secret('password'))
 - The test file's process is never given the value. It sends the secret's name, and Retest's own process types the value. The environment variable an `env` source reads is removed from the test process's environment. On Windows it is removed whatever the case of its name, since Windows reads `TASK_APP_PASSWORD` and `Task_App_Password` as one variable. The process runs as the same user beside Retest, so this guards against accidents and careless tests, not against a test that sets out to read the config or the environment.
 - An `env(name)` source is read once, when the run starts. A variable that is missing, empty or shorter than four characters stops the run with exit 2 before any test starts, naming it.
 - A function source is called each time a `fill` uses the secret, since values such as one-time codes change. If it throws, rejects or gives no text, that fill fails `setup_failed`, naming the secret.
-- Retest knows a function source's value only from its first read. Text the page showed before then is written as it was, and when the run ends Retest hides the value in every file of text the run wrote: its events, its result, its logs, its diagnostics, the records an AI check was given, and the report and trace made from them. The events a reporter printed while the run went keep it, as do what an AI check's judge was sent and a download kept before then.
+- Retest knows a function source's value only from its first read. Text the page showed before then is written as it was, and when the run ends Retest hides the whole value in every file of text the run wrote: its events, its result, its logs, its diagnostics, the records an AI check was given, and the report and trace made from them. What went out before then keeps it: the events a reporter printed while the run went, the test file's own output the human report echoed, what an AI check's judge was sent, and a download kept. So do text cut at a length before the value was known, which keeps the part before the cut, a run killed outright, and a value a kept screen reads after the run. [What R1 cannot do](rules.md#r1-secret-stays-out) lists each.
 - The function is called with `{ signal }`. Retest aborts that `AbortSignal` once it stops waiting for the value: when the fill runs out of time, or when the test or the run is stopped. Pass it on, as to `fetch`, so the work stops too. `SecretContext` is its type.
 - The function is called as the fill begins, before Retest looks for the field. A test that types a one-time code waits for the page that asks for it first, as with `await expect(page.getByLabel('Code')).toBeVisible()`, so the code has been sent by then.
 - A secret is bound to origins: those of the base URLs of the test's apps, and any `secretOrigins` lists for it. On any other page, the fill fails `not_actionable` at once, naming the page's origin, and nothing is typed. A page that has opened no address yet, as an Electron window can be before its first document arrives, is waited for within the fill's time, as its field would be; the fill fails `not_actionable` only if that time runs out first.
@@ -1665,7 +1665,7 @@ Two things here differ from Retest 0.5.2, where an action's wait for its element
 
 A test ends in one of three ways.
 
-- A clean pass. Every check passed, and at least one of them proved something about the app's page: a matcher on a locator or on the page, which Retest's own process judges on what it read, or a [host check](#host-checks).
+- A clean pass. Every check passed, and at least one of them looked at the page and is not one of the two kinds below: a matcher on a locator or on the page, which Retest's own process judges on what it read, or a [host check](#host-checks).
 - A clean fail. A check did not pass, or the test broke a rule: work it did not await, two commands sent to one app at once, or a promise handed to `expect()`. A failure is final. A warning never softens it, and a failed test gets no warning on top.
 - A pass with a warning. The test passed, but it proved nothing about the page, so Retest does not accept it as proof. This is rule R2, must-check.
 
@@ -1685,25 +1685,25 @@ Nothing in this test checked the page.
 Add an expect() on the page for what the person should see at the end.
 ```
 
-A test whose checks of the page all proved nothing about the app gets the third or the fourth. A check proves nothing when it passed because nothing matched, as `toBeHidden()` or `toHaveCount(0)` do, on a locator that matched nothing during the whole test, as a misspelt test id does; or when it read a page whose main document the test's own route answered. A locator matched when a look or an action of the test found its element, or found an element inside it. The warning names each such locator and route with the line of the check:
+A test gets the third or the fourth when every check of the page it passed did one of two things: it passed because nothing matched, as `toBeHidden()` or `toHaveCount(0)` do, on a locator that matched nothing at any point in the test, as a misspelt test id does; or it read a page whose main document the test's own route answered. A locator matched when a look or an action of the test, before the check or after it, found its element or an element inside it. The warning says what Retest saw, each such locator, and each route with the address it answered, with the line of the check:
 
 ```
 Warning: R2 must-check
-Every check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (tests/checkout.retest.ts:14). A check that nothing matches passes whatever the app does.
-Check the spelling, or add a check of something the page shows.
+Every check of the page in this test passed on a locator that matched nothing: getByTestId('eror-banner') matched nothing at any point in this test (tests/checkout.retest.ts:14). A check on a locator that matches nothing passes whatever the app does.
+Check the spelling, or first check that it is there.
 ```
 
 ```
 Warning: R2 must-check
-Every check of the page in this test read a page the test served itself: the test's route for '**/checkout' answered the page a check read (tests/checkout.retest.ts:5). A page the test makes up passes whatever the app does.
+Every check of the page in this test read a page the test's own route answered: the test's route for '**/checkout' answered http://127.0.0.1:4173/checkout (tests/checkout.retest.ts:5). A check of a page the test's own route answered passes whatever the app does.
 Check a page the app serves, and route only the requests that page makes.
 ```
 
-One check that proved something keeps the test clean. A route that answers the page's requests for data, a script or a picture leaves the app's own page standing, so its checks count. A test's result counts the documents its routes answered in `madeUpDocuments`.
+One check of the page that is neither kind keeps the test clean. A test can replace the app's data or its scripts through routes and still pass clean, a strict run included: only a main document the test's route answered counts here. A test's result counts the requests its routes answered in `madeUpResponses`, and the documents among them in `madeUpDocuments`, so a reader can see such a test.
 
 Retest decides this from what its own process wrote down. It never takes the test file's word that a test passed, or how many checks it made.
 
-In `result.json` and in the `test.finished` event, the test keeps the status `passed` and has no `failure`. Its `warning` says why Retest does not accept it as proof: the rule, the reason as a word a program reads (`no_checks`, `page_not_checked`, `never_matched` for checks that passed on nothing that was ever on the page, or `made_up_page` for checks of a page the test's own route answered), the three lines the reports print, the test's place, and for the last two, in `details`, the locators that matched nothing (`neverMatched`) and the routes (`routes`), one to a line.
+In `result.json` and in the `test.finished` event, the test keeps the status `passed` and has no `failure`. Its `warning` says why Retest does not accept it as proof: the rule, the reason as a word a program reads (`no_checks`, `page_not_checked`, `never_matched` for checks that passed on a locator that matched nothing, or `made_up_page` for checks of a page the test's own route answered), the three lines the reports print, the test's place, and for the last two, in `details`, the locators that matched nothing (`neverMatched`), the routes (`routes`) and the addresses they answered (`addresses`), one to a line.
 
 ```json
 {
@@ -2451,6 +2451,8 @@ Without `--output`, a run goes to `.retest/runs/<time>`.
 
 A program that calls `runFiles` can move `.retest/last-run.json` with `lastRunFile: '<path>'`, or write none with `lastRunFile: false`.
 
+When the run learned a value after it had written some events, such as a secret from a function or an inbox's code, it rewrites `events.jsonl` once as it ends, with that value hidden, before `run.finished`. The new file is written beside the old one, as `events.jsonl.partial`, and moved into its place, so a run killed meanwhile leaves the old file whole. A program that follows the file by its descriptor, as `tail -f` does, sees no more of it after the move; follow it by its name, as `tail -F` does, or read the events from a reporter.
+
 Every event says who reported it: `origin: 'parent'` for what Retest's own process saw, and `origin: 'child'` for what the test file's process claimed. Every event of a test's run carries its `variant` and `variantKey`, and every event about an app names it in `session`. Milestone 1's mode has one app, named `page`, and no variants.
 
 `browser.started` comes once for each app target, with the app and the target, and whether it is emulated. Its `engine` names the web engine that ran it, `chromium`, `firefox` or `webkit`, an Electron app's being `chromium`. Its `build` is the browser's own build as its driver read it from the running browser: Chromium's source revision from `Browser.getVersion`, Firefox's `moz:buildID` from its `session.new`, and the WebKit build's revision from its folder's name, as Playwright names it (`webkit-2359`). A driver that read none writes no `build`; none is taken from a pinned table. `app.started`, `app.reused` and `app.failed` tell what became of each server. `state.saved` and `state.restored` name a state, never its contents. `result.json` lists every app target's browser in `browsers`, and each screenshot names its app.
@@ -3010,6 +3012,16 @@ One process may call `runFiles` again before the first call ends, with another r
 - The parent writes every event and stamps its `origin`. Only `step.*` and `assertion.*` events come from the test file's process, and the parent checks their shape and judges every passed locator assertion.
 - Actions, navigations, observations, host checks and every outcome are the parent's own facts.
 - The `RunResult` that `runFiles` returns, and the events a reporter receives, come from the parent's memory. `result.json` and `events.jsonl` are copies, in a folder the test file's process can write. A host that must trust a run takes the result from `runFiles` and the events from its own reporter, and reads the run folder only for screenshots and logs.
+- A reporter receives each event as the run writes it at that moment, so an event written before a value was learned holds it, as text the page showed before a secret's function was first read. At the run's end `onRunEnd` is given `redactEvent`, the run's redactor as it stands then. A host that keeps events passes them through it, as the run does its own file:
+
+  ```ts
+  onRunEnd: (_result, context) => {
+    const redact = context?.redactEvent
+    if (redact !== undefined) for (const [index, event] of events.entries()) events[index] = redact(event)
+  },
+  ```
+
+  What a host sends on while the run goes, such as each event as it comes, cannot be taken back. A host that must never pass such a value on sends the events once the run has ended, or gives the secret as an `env` source, which Retest knows from the start.
 - Each navigation's `cause`, `document`, step and `location` are the parent's facts. A host can require that no `goto` opened the page its checks read.
 - The list of modules in an attempt's `bundle` comes from the test file's process, which says what it loaded; the hash of each is the parent's own reading of the file from disk when the list arrived. A process could leave a module out of its list.
 - An attempt's `ending` rests on the parent's own records, never on the class of a failure the test file's process reports.

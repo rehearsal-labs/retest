@@ -180,10 +180,19 @@ What R1 cannot do:
 - It cannot stop test code that sets out to read a secret through a page the test controls, and a real page that runs
   a script a made-up response served is not refused.
 - A secret from a function is hidden only from its first read on, at the first fill that uses it. Text the page showed
-  before then, such as the value on a settings page, is written as it was, and when the run ends Retest hides it in
-  every file of text the run wrote: its events, its result, its logs, its diagnostics, the records an AI check was
-  given, and the report and trace made from them. The events printed while the run goes cannot be taken back, nor what
-  an AI check's judge was sent, nor a download kept, before then.
+  before then, such as the value on a settings page, is written as it was. When the run ends, Retest hides the whole
+  value in every file of text the run wrote: its events, its result, its logs, its diagnostics, the records an AI check
+  was given, and the report and trace made from them. What went out before then cannot be taken back: the events
+  printed while the run goes, the test file's own output the human report prints as it comes, what an AI check's judge
+  was sent, and a download kept. Nor can these:
+  - Text Retest cut at a length before it knew the value keeps the part before the cut, as a quote of page text cut at
+    200 characters in a failure's message does. The cut cannot come later: each event is written and printed as it
+    happens, already cut, and keeping it whole until the end would put the whole value in the file and the stream.
+  - A run killed outright never reaches its end, so its files keep what they held.
+  - A value that a screen kept after the run reads first, with `--keep` or in a session, is not hidden in that run's
+    files.
+  - A rewrite that fails leaves its file as it was, and the run says so as a failure to keep its output, with exit
+    code 2.
 - A check of a field whose value Retest withholds is judged on the real value, in Retest's own process. Its pass or its
   failure still tells the test one fact about the value: `toHaveValue(/^h/)` says whether it starts with h. A test that
   sets out to ask many such questions can learn the value.
@@ -228,33 +237,35 @@ A test that checked nothing on the page is never a clean pass.
 A test with no checks, or whose checks never looked at the page, such as `expect(1).toBe(1)`, passes with a warning.
 A forgotten `await`, a second command sent while one runs, and a promise handed to `expect` fail.
 
-A test whose checks of the page all proved nothing about the app passes with the warning too. A check proves nothing
-when:
+A test passes with the warning too when every check of the page it passed did one of two things:
 
 - It passed because nothing matched, as `toBeHidden()`, `toHaveCount(0)` or `.not.toBeVisible()` do, on a locator that
-  matched nothing during the whole test, as a misspelt test id does. A locator matched when a look or an action of the
-  test found its element, or found an element inside it, so a banner seen before the click that hides it counts.
-- It read a page whose document the test's own route answered, with `page.route()` or `context.route()`. A route that
-  answers the page's requests for data, a script or a picture leaves the app's own page standing.
+  matched nothing at any point in the test, as a misspelt test id does. A locator matched when a look or an action of
+  the test, before the check or after it, found its element or an element inside it, so a banner seen before the click
+  that hides it counts.
+- It read a page whose main document the test's own route answered, with `page.route()` or `context.route()`.
 
-One check that proved something keeps the test clean. The warning names each locator that matched nothing and each
-route, with the line of the first check that met it, and `details` lists them. A test's result counts the documents its
-routes answered in `madeUpDocuments`.
+One check of the page that did neither keeps the test clean. The warning says what Retest saw: each locator that
+matched nothing, and each route with the address it answered, with the line of the first check that met it.
+`details` lists them, one to a line.
 
 ```
 Warning: R2 must-check
-Every check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:14). A check that nothing matches passes whatever the app does.
-Check the spelling, or add a check of something the page shows.
+Every check of the page in this test passed on a locator that matched nothing: getByTestId('eror-banner') matched nothing at any point in this test (checkout.retest.ts:14). A check on a locator that matches nothing passes whatever the app does.
+Check the spelling, or first check that it is there.
 ```
+
+A test's result counts the requests its routes answered in `madeUpResponses`, and the documents among them in
+`madeUpDocuments`, so a reader can see a test that replaced what the app serves.
 
 What R2 cannot do:
 
-- A check that something is gone, of something the test never looked at before, gives the warning even when the app
-  did show it. Check that it shows before the action that takes it away.
-- It reads the page's main document. A check inside a frame whose document a route made up, on the app's own page,
-  counts as proof.
-- A locator counts as matched when an element was found for a locator that begins with it, so finding `a.or(b)` counts
-  `a` as matched even when only `b` was there.
+- A test can replace the app's data or its scripts through routes and still pass clean, in a strict run too: only a
+  main document the test's route answered makes a check count for nothing. `madeUpResponses` on the result counts
+  those routes' answers, and the network records mark each one `mocked`.
+- A check inside a frame whose document a route answered, on the app's own page, counts as proof.
+- A check that something is gone, of something no look or action of the test found, gives the warning even when the
+  app did show it. Check that it is there before the action that takes it away.
 
 ```
 Refused: R2 must-check
