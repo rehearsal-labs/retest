@@ -2437,6 +2437,8 @@ A screenshot is pixels. Text redaction never reaches it: a secret the page shows
 
 A recording of a Chromium page uses Chrome's screencast of that page, through Playwright. Chrome sends frames when it chooses to, as the page paints, so some paints never arrive as a frame. Retest keeps each frame as the JPEG Chrome encoded and stamps it with the run's clock and the page's identity. A page that stands still sends no frames, and the video shows its last frame for as long as it stood still. No frame between two moments never means nothing appeared on the page in between. Firefox and WebKit on macOS record from a loop of screenshots, a frame on each tick. Retest's own process places the frames on ten-a-second ticks and encodes them with Playwright's ffmpeg, as VP9 in WebM.
 
+Chrome can send no frame of a page's first paint: on macOS its screencast missed the first page a tab opens after `about:blank` in a third to a half of tries with eight test files running. So on Chromium, and on WebKit on Linux and Windows, which record from Playwright's frame stream too, Retest takes a picture of the page when its main frame commits or loads a document and no frame painted since arrives within 500 ms. The picture is recorded as a frame, with its read window from when it was asked for to when it came, under the same pixel rules. A loop of screenshots sees only what is on screen as each one is read. On a loaded machine one took up to a second on Firefox and several on WebKit, so a page shown for less than about a second can be missing from a Firefox or WebKit recording. A recording never holds a test back to wait for a frame. A screenshot that takes more than 4 s counts as one failed capture, and the loop asks for the next.
+
 `schemaVersion` is still 1 and these keys are optional, so a reader built from this release reads older run folders. A reader built before them refuses a folder that has them, which is every folder with an action, a navigation or a screenshot in it.
 
 ## Recording a run
@@ -2553,6 +2555,8 @@ Retest reads the field itself. Just before the first key it reads what the field
 - A field hidden only by a style is still in its document, so it is still withheld.
 
 A capture is withheld when the time it could have been taken touches the stretch: from the moment it was asked for until it reached Retest. A screenshot taken just before the field was seen empty, and back just after, is withheld. A screencast frame is not asked for, so its time starts when the screencast last started: once a stretch has begun, the screencast must start again after it ends before its frames are kept.
+
+The picture Retest takes when Chrome sends no frame of a new document follows the same rule. None is asked for during a stretch, or before the screencast has started again after it, and one that a stretch began during is discarded.
 
 The withheld stretch is recorded as withheld by policy, with the app, the session, the secret's name and when it began and ended. It is never counted as dropped frames, and a gap in a recording that it explains never means nothing happened on the screen. A failure screenshot that falls in the stretch is withheld, and the run says why.
 
