@@ -124,7 +124,7 @@ describe("an agent session's files and drags (C-111)", () => {
     assert.equal(page.commands.filter((command) => command.kind === 'setChooserFiles').length, 1, 'no files went to any picker the second time')
   })
 
-  test('dragTo sends a test\'s drag, its target named by a reference resolved to its look\'s recipe', async (t) => {
+  test('dragTo sends a test\'s drag, its target named by a reference resolved to its look\'s element by its place', async (t) => {
     const { session, page } = await openSession(t)
     const looked = await session.observe({ by: 'testId', value: 'slot' })
     assert.ok(looked.ok)
@@ -132,6 +132,6 @@ describe("an agent session's files and drags (C-111)", () => {
     assert.ok(slot !== undefined)
     await session.act({ kind: 'dragTo', locator: { by: 'testId', value: 'card' }, target: slot.ref })
     const dragged = page.commands.filter((command) => command.kind === 'dragTo')
-    assert.deepEqual(dragged.map((command) => ('target' in command ? [command.locator, command.target] : [])), [[{ by: 'testId', value: 'card' }, { by: 'testId', value: 'slot' }]])
+    assert.deepEqual(dragged.map((command) => ('target' in command ? [command.locator, command.target] : [])), [[{ by: 'testId', value: 'card' }, { by: 'testId', value: 'slot', pick: 0 }]])
   })
 })
