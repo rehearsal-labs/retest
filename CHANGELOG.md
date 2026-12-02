@@ -6,7 +6,7 @@ Retest publishes releases from `main` through the Promote workflow. Each entry n
 
 Retest runs on Playwright. The `playwright` library drives Chromium, Firefox and WebKit on Linux, macOS and Windows, and Electron apps, and Retest's own browser drivers are removed. Retest stays the runner: it looks before every action, judges every check, holds the nine trust rules and writes the record. A coding agent can now run a test, read why it failed and try a line on the screen it failed on, from the command line or over MCP. [Moving to 0.6](docs/migrating-to-0.6.md) lists what a test written for 0.5.2 meets, in the order it meets it.
 
-Each entry says where it was checked. Linux x64 ran in Retest's Docker image on a build machine and Windows x64 on GitHub's `windows-2025` runner. macOS arm64 ran in two places: the unit and web files on the founder's Mac, since GitHub's macOS queue cancelled its jobs, and the phone and Mac app files on GitHub's macOS runner. At the end of the build every Linux file passed, on the build machine and on GitHub's Linux runner, and every Windows file passed, two of them on a second run: a Firefox select of a disabled option that read its element as removed, and an Electron app whose port still answered just after its run was killed. On macOS every unit file passed, and every phone and Mac app file. Of the web files, four that failed with six shards running at once passed alone, one case needs Edge, which that Mac does not have, and `driver-playwright-capture` failed in some runs on that Mac, where a Chromium recording kept no frame after its first navigation.
+Each entry says where it was checked. The release was checked whole at one commit: Linux x64 and Linux arm64 on GitHub's `ubuntu-24.04` and `ubuntu-24.04-arm` runners, and Windows x64 on GitHub's `windows-2025` runner. macOS arm64 ran in two places: the unit and web files on a developer's Mac of ours, on macOS 27, since GitHub's macOS queue cancelled its jobs, and the phone and Mac app files on GitHub's `macos-26` runner. Every Linux arm64 file passed at once. Every Linux x64 and Windows file passed, three of them when their job ran a second time: `headless-shell-parity` on Linux x64 and `process-supervisor` on Windows, each on a loaded runner, and on Windows a run that lost a browser, which reported its end while that browser's last processes still ran, a fault fixed after that run. On macOS all 387 unit files passed (5,023 tests: 5,012 passed and 11 skipped), and so did every phone and Mac app file. Of the 263 web files, every one passed but the case that needs Edge, which that Mac does not have; six of them passed only when run alone, after another program had loaded the machine.
 
 ### Changed
 
@@ -106,6 +106,8 @@ These go with the old drivers, the last step of this release's build.
 - **A run killed outright can still leave a file of Chrome's own,** `com.google.Chrome.*` in the temporary folder, and folders Playwright makes when it retries a launch after glibc's loader error. Nothing removes them. A killed raw test leaves an empty socket file of yours in Playwright's own folder.
 - **WebKit on macOS takes no proxy, and WebKit on Windows one proxy per browser.** Each is refused by name rather than letting requests go around the proxy. Playwright's WebKit never follows a made-up redirect.
 - **Electron's debugging port answers any program on the machine while the app runs,** another user's included, and such a program can read and drive every window. Retest hides the Node inspector's address. Both ports are on the machine's own address and close when the app quits.
+- **When one action opens two Electron windows at once, which one a wait gets can change from run to run.** A test that
+  opens two should tell them apart by what they show, not by their order.
 - **`electron-downloads`' first case is unsteady on Windows.** A click on a link whose navigation becomes a download in an Electron window failed once in four runs, after its click went, as `timeout`.
 - **A click stopped after its press is still completed by Playwright,** so the page hears the release and the click. The step reads as one whose input may have arrived, never as a pass. 
 - **Firefox drops input that arrives while a page holds a synchronous request open,** and Playwright reports the click as done.
@@ -122,6 +124,24 @@ These go with the old drivers, the last step of this release's build.
 - **On macOS, a look into a frame right after a click that posts the frame's form has read the page being left in some runs.** One gap is closed; the cause of the rest is not proven.
 - **On Firefox, and on WebKit on macOS, a page shown for less than about a second can be missing from a recording when the machine is loaded.** These record from a loop of screenshots, which sees only what is on screen as each one is read, and under load one took up to 0.9 s on Firefox and several seconds on WebKit. A recording never holds a test back to wait for a frame.
 - **A point is honoured within one CSS pixel.** On WebKit, in a box whose edge is not on a whole pixel, the page can read an offset one less than the point asked for: the press goes to the same pixel on every engine, and WebKit's own `offsetX` and `offsetY` are whole numbers cut down.
+
+#### Unsteady under load
+
+These files failed once and passed when their job ran again on the same commit. Each is a test's own timing or counting on
+a busy machine; Retest's answer in each was honest.
+
+- **`headless-shell-parity` on Linux x64, on a loaded GitHub runner.** Its page reads the browser's client hints and three
+  permissions, posts them to the test's server, and only then sets the title the case waits for, within a check's
+  default 5 seconds. On the quiet build machine it passed every time.
+- **`process-supervisor` on Windows, on a loaded GitHub runner.** One case starts a stand-in for `retest-supervisor`, a
+  Node script, which must answer within the 5 seconds Retest gives every question to the supervisor. The runner started
+  it too late. The real supervisor is a native program and starts at once.
+- **`driver-playwright-actions-drag` on Windows.** A case gives a drag 1.5 seconds over a page kept busy, and expects the
+  drag to begin and run out of time. On a slow runner the page did not answer before the drag began, so the step ended
+  `timeout` with nothing sent, which is true of what happened.
+- **`driver-playwright-runtime-launch` on macOS, when another file starts WebKit in the same moment.** Its check that a
+  closed WebKit left no helper counts the helpers macOS starts for any WebKit, and one started for another file then is
+  counted as this one's. That gives a false failure, never a missed leftover.
 
 ### Continuous integration
 
