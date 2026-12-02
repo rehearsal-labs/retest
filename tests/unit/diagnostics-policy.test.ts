@@ -174,6 +174,13 @@ function scriptedPage(options: { refuse?: string } = {}): { page: Pick<OwnedPage
   }
 }
 
+function onlySummary(summaries: readonly DiagnosticsSummary[]): DiagnosticsSummary {
+  assert.equal(summaries.length, 1)
+  const [summary] = summaries
+  assert.ok(summary !== undefined)
+  return summary
+}
+
 /** A page whose collector answers only after `delayMs`, with whether it was made and how many listeners it still holds. */
 function latePage(delayMs: number): { page: Pick<OwnedPage, 'collectDiagnostics'>; made: () => boolean; listening: () => number } {
   let made = false
@@ -235,8 +242,8 @@ describe('an attempt\'s diagnostics', () => {
     const { diagnostics } = attempt()
     const late = latePage(1400)
     await diagnostics.start([{ app: 'web', page: late.page, session: session('web') }], 200)
-    const [summary] = diagnostics.finish('attempt_ended').summaries
-    assert.deepEqual(summary?.console, { state: 'unavailable', reason: 'Retest could not start capture: the page did not answer within 200 ms.' })
+    const summary = onlySummary(diagnostics.finish('attempt_ended').summaries)
+    assert.deepEqual(summary.console, { state: 'unavailable', reason: 'Retest could not start capture: the page did not answer within 200 ms.' })
     await delay(800)
     assert.ok(late.made(), 'the collector answered in the end')
     assert.equal(late.listening(), 0, 'the late collector was stopped when it answered')

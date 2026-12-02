@@ -304,6 +304,21 @@ R7 has two named exceptions, where a value is set by script and the step says so
   the same in every browser and language. Retest refuses a script on any other field under R7.
 - Clearing a file input.
 
+What R7 cannot do:
+
+- It cannot hold against a page that sets out to beat it. On WebKit, a page that opens a window on its own site runs its
+  code in that window before Retest's guard there. If, in the same task as `window.open`, it replaces that window's own
+  `dispatchEvent`, `addEventListener`, `CustomEvent`, `Event`, `Reflect.apply` or `JSON`, it decides what the guard
+  runs on. It can then keep the guard out, and the steps there go unguarded and say so, or rewrite what the guard
+  answers, so that a fill whose text it cancelled answers done. It also learns the names the guard answers by, which
+  every page of the run shares, so it can answer for the guard in any of them.
+- No ordinary app does this by accident. A wrapper of the popup's `addEventListener`, as a small library might write,
+  left one working guard. A library that patches `addEventListener`, as zone.js does, or that adds `CustomEvent` where
+  it is missing, patches the window it runs in: the opener's, or the popup's own after its guard took the functions it
+  needs. This was checked on Linux with a wrapper standing in for such a library; zone.js itself was not run.
+- On Chromium and Firefox the same opener code changes nothing: there the guard takes the functions it needs before the
+  opener's code goes on.
+
 To do: wait for the element a person would use, or close what covers it.
 
 ### R8 nothing-unasked

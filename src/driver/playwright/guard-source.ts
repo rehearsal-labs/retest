@@ -5,8 +5,10 @@
 //
 // The page shares the guard's world, so the guard takes every browser function it calls before any page script runs
 // and calls each through `Reflect.apply`; what it answers is an object with no prototype, so no `toJSON` the page adds
-// runs on it. The guard never reads the text that is typed: no `data`, no field's value, and a key's name only to compare
-// it with the modifiers a pointer action holds, such as Shift for a Shift-click (lane D3), never to keep or tell it.
+// runs on it. The guard never tells the text that is typed: it reads no `data`, reads a key's name only to compare it with
+// the modifiers a pointer action holds, such as Shift for a Shift-click (lane D3), and reads a filled field's content only
+// to compare it, at each input event, with what the field held when the fill was armed. It answers whether the field
+// changed, never what it holds or how long that is (lane E).
 //
 // Retest compiles without the DOM's types, so the page's code is text.
 
@@ -77,6 +79,11 @@ const captureSource = String.raw`function capturePrimordials() {
     blur: HTMLElement.prototype.blur,
     inputPrototype: HTMLInputElement.prototype,
     textAreaPrototype: HTMLTextAreaElement.prototype,
+    labelPrototype: HTMLLabelElement.prototype,
+    // A field's content as the browser holds it, whatever value a page defines on the field or its own prototype.
+    inputValue: getter(HTMLInputElement.prototype, 'value'),
+    textAreaValue: getter(HTMLTextAreaElement.prototype, 'value'),
+    nodeText: getter(Node.prototype, 'textContent'),
     inputSelect: HTMLInputElement.prototype.select,
     textAreaSelect: HTMLTextAreaElement.prototype.select,
     inputType: getter(HTMLInputElement.prototype, 'type'),
@@ -281,6 +288,28 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       return 'the element'
     }
   }
+  // What a field holds, read through the functions taken before the page's scripts ran: an input's or a textarea's value,
+  // or the text of an element a person types into; a label reads its control. Undefined for anything else, or a read the
+  // browser refused. Only compared, never told (lane E).
+  const contentOf = (element) => {
+    try {
+      const control = isA(element, P.labelPrototype) ? apply(P.labelControl, element, []) : element
+      if (control === null || control === undefined) return undefined
+      if (isA(control, P.inputPrototype)) return apply(P.inputValue, control, [])
+      if (isA(control, P.textAreaPrototype)) return apply(P.textAreaValue, control, [])
+      if (apply(P.isContentEditable, control, []) === true) return apply(P.nodeText, control, [])
+    } catch (error) {}
+    return undefined
+  }
+  // How a filled field stood at its input events, read at each before any listener of the page: changed from what it held
+  // when armed (the browser put the text in), unchanged (it took none of it, as a field of maxlength 0 does on Firefox and
+  // WebKit, which still tell of an input), or unknown where its content cannot be read. Once changed it stays so.
+  const inputChangeOf = (armed) => {
+    if (armed.inputChange === 'changed') return 'changed'
+    const now = contentOf(armed.element)
+    if (now === undefined || armed.contentAtArm === undefined) return 'unknown'
+    return now === armed.contentAtArm ? 'unchanged' : 'changed'
+  }
   const kindOf = (element) => {
     try {
       if (isA(element, P.textAreaPrototype)) return 'multi-line'
@@ -365,6 +394,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       if (has(textEvents, type)) armed.textReached = true
       // One input per character of text typed key by key (lane R3).
       if (type === 'input') armed.inputs += 1
+      if (type === 'input' && armed.action === 'fill') armed.inputChange = inputChangeOf(armed)
       // A page that moved the caret since the field was selected would otherwise keep part of what it held.
       if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
     } else {
@@ -747,6 +777,9 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       submittedTo: null,
       texts: typeof field(request, 'texts') === 'number' ? field(request, 'texts') : 1,
       inputs: 0,
+      // What a fill's field held when armed, compared at each input event, and how it stood at them: 'none' until one.
+      contentAtArm: action === 'fill' ? contentOf(element) : undefined,
+      inputChange: 'none',
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
       held: P.isArray(field(request, 'held')) ? field(request, 'held') : null,
@@ -795,6 +828,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       ['keyReached', armed.keyReached],
       ['textReached', armed.textReached],
       ['inputs', armed.inputs],
+      ['inputChange', armed.inputChange],
       ['pressesReached', armed.pressesReached],
       ['pressesStopped', armed.pressesStopped],
       ['moveReached', armed.moveReached],

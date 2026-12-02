@@ -7,7 +7,7 @@ import type { StartRecording } from '../../src/media/protocol.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import type { LayoutLook } from '../../src/protocol/layout.ts'
-import type { CaptureProbe } from './capture-probe.ts'
+import type { CaptureProbe, EncoderStall } from './capture-probe.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -17,7 +17,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../src/driver/contract.ts'
 import { defaultRecordingSettings } from '../../src/config/read-recording.ts'
-import { frameRoute, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
+import { frameRoute, paintFloorMs, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { CaptureSuspension, microsecondsSince } from '../../src/media/capture.ts'
 import { discoverPlaywrightMedia, startPlaywrightMedia } from '../../src/media/playwright-media.ts'
@@ -34,7 +34,7 @@ import { browserPath } from '../support/test-browser.ts'
 import { resumeProcess, suspendProcess } from '../support/windows-suspend.ts'
 import { killedExit, readFinishedRun, waitFor } from './cli-harness.ts'
 import { recordingRun, recordingSkip } from './recording-harness.ts'
-import { describeProbe, probeFrames } from './capture-probe.ts'
+import { describeProbe, describeStall, framesBetween, probeFrames } from './capture-probe.ts'
 
 // Lane B5 on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
 // layout measure read where the page's own scripts cannot fake it, frames by each engine's route, a recording made in
@@ -215,12 +215,42 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     t.diagnostic(`${engine} ${stats.mode}: ${frames.length} frames handed over, ${stats.superseded} superseded, ${stats.dropped} dropped`)
   })
 
+  // Lane E, 2 December 2026: Chrome sends a frame only when the page paints, and can send none of a new document's first
+  // paint, so a page that paints once and stays still was missing from a recording, white or the page before it. Every
+  // still page a test goes to is kept within the floor's time and a second, as Chrome's frame or as a picture of it.
+  test(`${engine}: every still page a test goes to is in the recording, from about:blank, on the same site and on another`, { timeout: 180_000 }, async (t) => {
+    const site = await servePages(t, { '/blue': '<body style="margin:0;background:rgb(0,0,255)">', '/green': '<body style="margin:0;background:rgb(0,255,0)">' })
+    const other = site.url.replace('127.0.0.1', 'localhost')
+    const { recorder, media, page, clock, probe } = await recordingOn(t, engine, site.url, undefined)
+    const visits = [['/blue', isBlue], ['/green', isGreen], [`${other}/blue`, isBlue], [`${other}/green`, isGreen], ['/blue', isBlue], ['/green', isGreen]] as const
+    const missing: string[] = []
+    // On the stream a page is kept within the floor's time and its picture's; on the loop within a screenshot's round
+    // trip, which a loaded Mac stretched to seconds on WebKit, so the loop's case waits up to three screenshots' limits.
+    const dwellMs = frameRoute(engine) === 'screencast' ? paintFloorMs + 2000 : 15_000
+    for (const [url, shows] of visits) {
+      const fromUs = clock()
+      await goto(page, url)
+      if (!(await keptColour(recorder.recording('web'), fromUs, clock, shows, dwellMs))) missing.push(url)
+    }
+    const [recording] = await recorder.finish()
+    t.diagnostic(`${engine}: ${visits.length - missing.length} of ${visits.length} still pages kept; ${describeProbe(engine, probe, 0, recording)}`)
+    assert.deepEqual(missing, [], 'every still page is in the recording')
+    assert.equal(await media.close(), undefined)
+  })
+
   test(`${engine}: a recording in Retest's own process is VP9 in WebM, and keeps its frames for AI checks`, { timeout: 120_000 }, async (t) => {
-    const site = await servePages(t, { '/': `<body style="margin:0;background:rgb(0,0,255)"><script>setTimeout(() => { document.body.style.background = 'rgb(0,255,0)' }, 700)</script>` })
+    // The page turns green when the case asks, once a blue frame is kept: a loop of screenshots sees a state only if it
+    // lasts one screenshot's round trip, which a loaded Mac stretched past the 700 ms this page once stayed blue.
+    const site = await servePages(t, { '/': `<body style="margin:0;background:rgb(0,0,255)"><button data-testid="go" style="position:absolute;left:0;top:0;width:8px;height:8px;border:0;background:rgb(0,0,255)" onclick="document.body.style.background = 'rgb(0,255,0)'"></button>` })
     const { recorder, media, page, clock, runFolder, probe } = await recordingOn(t, engine, site.url, undefined)
     const openedUs = clock()
     await goto(page, '/')
-    const keptGreen = await keptColour(recorder.recording('web'), openedUs, clock, isGreen)
+    const keptBlue = await keptColour(recorder.recording('web'), openedUs, clock, isBlue)
+    if (!keptBlue) t.diagnostic(`${engine}: no blue frame kept; the page was opened at ${openedUs} us; kept: ${JSON.stringify(await keptTimeline(recorder.recording('web'), 0, clock()))}; ${describeProbe(engine, probe, openedUs)}`)
+    assert.ok(keptBlue, 'the recording kept a frame of the page as it opened')
+    const changedUs = clock()
+    okResult(await page.execute({ kind: 'click', locator: { by: 'testId', value: 'go' } }, defaultTimeouts.action))
+    const keptGreen = await keptColour(recorder.recording('web'), changedUs, clock, isGreen)
     // What the store held and the probe saw, for a failure on a loaded machine where the first frames came late (macOS).
     if (!keptGreen) t.diagnostic(`${engine}: no green frame kept; the page was opened at ${openedUs} us; kept: ${JSON.stringify(await keptTimeline(recorder.recording('web'), 0, clock()))}; ${describeProbe(engine, probe, openedUs)}`)
     assert.ok(keptGreen, 'the recording kept a frame of the page after it changed')
@@ -241,6 +271,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       if (!(pixels.some(isBlue) && pixels.some(isGreen))) t.diagnostic(`${engine}: the video's frames ${JSON.stringify(pixels)}; ${describeProbe(engine, probe, openedUs, recording)}`)
       assert.ok(pixels.some(isBlue) && pixels.some(isGreen))
     }
+    t.diagnostic(`${engine}: the floor took ${probe.pictures} pictures`)
     assert.equal(await media.close(), undefined)
   })
 
@@ -296,7 +327,48 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       if (!(pixels.some(isBlue) && pixels.some(isGreen))) t.diagnostic(`${engine}: the video's frames ${JSON.stringify(pixels)}; ${describeProbe(engine, probe, openedUs, recording)}`)
       assert.ok(pixels.some(isBlue) && pixels.some(isGreen))
     }
-    t.diagnostic(`${engine} ${recording.mode}: ${trials + late} stretches, ${kept.length} kept frames, none red; the stream waits ${restartHoldMs} ms after a stretch`)
+    t.diagnostic(`${engine} ${recording.mode}: ${trials + late} stretches, ${kept.length} kept frames, none red; the stream waits ${restartHoldMs} ms after a stretch; the floor took ${probe.pictures} pictures`)
+    assert.equal(await media.close(), undefined)
+  })
+
+  // Lane E, 2 December 2026, R1: the floor under the stream takes a picture when a page changes and Chrome sends nothing,
+  // and it must never take one inside a secret's stretch. This page changes its address as text is typed, which arms the
+  // floor inside the stretch; the field stays full, the page red, for twice the floor's time. No kept or encoded frame
+  // may be red.
+  test(`${engine}: a page that changes inside a secret's stretch is never pictured by the floor while the stretch lasts`, { timeout: 120_000 }, async (t) => {
+    const site = await servePages(t, {
+      '/': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="if (this.value === '') { document.body.style.background = 'rgb(0,255,0)' } else { document.body.style.background = 'rgb(255,0,0)'; history.pushState(null, '', '?typed=' + this.value.length) }">`,
+    })
+    const restarts: Promise<unknown>[] = []
+    let held: AttemptRecorder | undefined
+    const policy = (clock: () => number): PixelCapturePolicy => new PixelCapturePolicy({ clock, rules: () => defaultAppPixelRules, record: (record) => {
+      if (record.type === 'capture.withheld') held?.withhold(record.sessionId, record.fromUs)
+      if (record.type === 'capture.resumed') restarts.push(held?.resume(record.sessionId) ?? Promise.resolve())
+    } })
+    const { recorder, media, page, clock, runFolder, identity, judge, probe } = await recordingOn(t, engine, site.url, policy)
+    held = recorder
+    assert.ok(judge !== undefined)
+    const fact = { kind: 'unread' as const, reason: 'The test reads no field fact.' }
+    const rounds = 4
+    for (let index = 0; index < rounds; index++) {
+      await goto(page, '/')
+      const entry = judge.beginSecretEntry({ identity, secret: 'synthetic', field: 'entry', fact })
+      okResult(await page.execute({ kind: 'fill', locator: { by: 'testId', value: 'entry' }, value: randomUUID() }, defaultTimeouts.action))
+      judge.endSecretEntry(entry, { fact, input: 'sent' })
+      await delay(paintFloorMs * 2) // the floor's time passes with the field full and the page red
+      okResult(await page.execute({ kind: 'fill', locator: { by: 'testId', value: 'entry' }, value: '' }, defaultTimeouts.action))
+      const emptiedUs = clock()
+      judge.fieldChanged(identity, 'entry', 'empty')
+      await Promise.all(restarts.splice(0))
+      assert.ok(await keptColour(recorder.recording('web'), emptiedUs, clock, isGreen), `round ${index + 1}: the recording kept a frame once the field was empty`)
+    }
+    const kept = await allKept(recorder.recording('web'), clock)
+    assert.deepEqual(kept.filter(isRed).length, 0, `no kept frame shows the secret's red page, of ${kept.length}`)
+    const [recording] = await recorder.finish()
+    assert.ok(recording?.path, JSON.stringify(recording))
+    const pixels = decodedVideo(join(runFolder, recording.path))
+    if (pixels !== undefined) assert.equal(pixels.some(isRed), false, 'no decoded video frame shows the red page')
+    t.diagnostic(`${engine}: ${rounds} stretches past the floor's time, ${kept.length} kept frames, none red; ${describeProbe(engine, probe, 0, recording)}`)
     assert.equal(await media.close(), undefined)
   })
 
@@ -335,13 +407,21 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       return clock()
     }
     const pairs = 5
-    for (let index = 0; index < pairs; index++) {
+    // A pair stages the race only when its second stretch ends inside the hold after the first. Only a stream holds
+    // itself after a stretch; the loop of screenshots WebKit records with on macOS has no hold, so there every pair counts.
+    // On a loaded machine two fills can take longer than the hold (a Mac running 16 copies of this file: 335 to 530 ms),
+    // and such a pair stages nothing, though it too may keep no red frame. So pairs are typed until five ended inside
+    // the hold, twenty at most.
+    let inside = 0
+    let typed = 0
+    const outside: number[] = []
+    for (; typed < pairs * 4 && inside < pairs; typed++) {
+      const index = typed
       const firstEndedUs = await stretch()
       await delay(100) // the second secret is typed 100 ms after the first stretch ends, inside the hold that follows it
       const secondEndedUs = await stretch()
-      // Only a stream holds itself after a stretch; the loop of screenshots WebKit records with on macOS has no hold to
-      // be inside, and its fills there can take longer than the hold, so the pair's timing is held on the stream alone.
-      if (frameRoute(engine) === 'screencast') assert.ok(secondEndedUs - firstEndedUs < restartHoldMs * 1000, `pair ${index + 1}: the second stretch ended ${Math.round((secondEndedUs - firstEndedUs) / 1000)} ms after the first, inside its hold`)
+      if (frameRoute(engine) !== 'screencast' || secondEndedUs - firstEndedUs < restartHoldMs * 1000) inside += 1
+      else outside.push(Math.round((secondEndedUs - firstEndedUs) / 1000))
       await Promise.all(restarts.splice(0))
       const goesOn = await keptColour(recorder.recording('web'), secondEndedUs, clock, isGreen)
       // Lane G1: every frame kept from the first stretch's end on, with its time, colour and fate, and what the policy
@@ -349,7 +429,8 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       if (!goesOn) t.diagnostic(`pair ${index + 1}: first ended ${firstEndedUs}, second ended ${secondEndedUs}, now ${clock()}; policy ${told.join(', ')}; kept ${JSON.stringify(await keptTimeline(recorder.recording('web'), firstEndedUs, clock()))}`)
       assert.ok(goesOn, `pair ${index + 1}: the recording kept a frame once the field was empty again`)
     }
-    assert.equal(judge.stretches().length, pairs * 2)
+    assert.equal(inside, pairs, `${pairs} pairs whose second stretch ended inside the hold, of ${typed} typed; the others ended ${outside.join(', ')} ms after their first`)
+    assert.equal(judge.stretches().length, typed * 2)
     const kept = await allKept(recorder.recording('web'), clock)
     assert.deepEqual(kept.filter(isRed).length, 0, `no kept frame shows the secret's red page, of ${kept.length}`)
     const [recording] = await recorder.finish()
@@ -358,7 +439,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     const pixels = decodedVideo(join(runFolder, recording.path))
     if (pixels === undefined) t.diagnostic('no ffmpeg of the machine to decode the video with; every encoded frame is a kept frame, and none of those was red')
     else assert.equal(pixels.some(isRed), false, 'no decoded video frame shows the red page')
-    t.diagnostic(`${engine} ${recording.mode}: ${pairs} pairs of stretches 100 ms apart, ${kept.length} kept frames, none red`)
+    t.diagnostic(`${engine} ${recording.mode}: ${typed} pairs of stretches 100 ms apart, ${inside} ending inside the hold, ${kept.length} kept frames, none red; the floor took ${probe.pictures} pictures`)
     assert.equal(await media.close(), undefined)
   })
 
@@ -481,24 +562,35 @@ test('chromium: an encoder that stops taking frames is stopped after the start\'
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
+// How many frames the page hands on while the encoder is stalled. A queue of two kept four of them in every Linux run,
+// the two queued among them, and let the rest go, so sixteen leave two to spare over the ten the case asks for.
+const stallFrames = 16
+
 test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': noisy })
-  const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2 } })
+  // The recorder's own stall time is longer than the case's longest stall, so it never stops the encoder here.
+  const { recorder, media, page, clock, runFolder, encoders, probe } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2, stallMs: 60_000 } })
   const openedUs = clock()
   await goto(page, '/')
   assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, () => true), 'the recording kept frames before the stall')
   const [encoder] = encoders
   assert.ok(encoder !== undefined && alive(encoder))
+  const startedAt = new Date()
+  const fromUs = clock()
   stall(encoder)
   try {
-    await delay(2500) // the page goes on painting at 10 frames a second while nothing leaves the queue of two
+    // The stall lasts until the page has handed on its frames, not a fixed time: a Mac running 16 copies of this file at
+    // once paints this page slower than the recording's 10 frames a second, and a fixed 2.5 s then saw too few of them.
+    await waitFor(`${stallFrames} frames handed on while the encoder is stalled`, () => framesBetween(probe, fromUs, clock()) >= stallFrames, 45_000)
   } finally {
     resume(encoder)
   }
+  const stalled: EncoderStall = { fromUs, toUs: clock(), startedAt }
   const [recording] = await recorder.finish()
   assert.ok(recording?.path !== undefined, JSON.stringify(recording))
+  t.diagnostic(describeStall(probe, stalled, recording))
   assert.equal(recording.status, 'partial')
-  assert.ok((recording.media?.dropped ?? 0) >= 10, `a queue of two drops at least ten frames in the stall: ${recording.media?.dropped}`)
+  assert.ok((recording.media?.dropped ?? 0) >= 10, `a queue of two drops at least ten of the ${framesBetween(probe, stalled.fromUs, stalled.toUs)} frames handed on in the stall: ${recording.media?.dropped}`)
   assert.ok(recording.gaps.some((gap) => gap.code === 'frames_dropped'))
   const pixels = decodedVideo(join(runFolder, recording.path))
   if (pixels !== undefined) assert.equal(pixels.length, recording.video?.outputFrames)
@@ -675,8 +767,8 @@ async function keptTimeline(recording: AttemptRecording | undefined, fromUs: num
 }
 
 // Whether the kept frames come to hold one from `fromUs` on that `shows` a colour, within a navigation's budget.
-async function keptColour(recording: AttemptRecording | undefined, fromUs: number, clock: () => number, shows: (colour: Colour) => boolean): Promise<boolean> {
-  const deadline = new Deadline(defaultTimeouts.navigation)
+async function keptColour(recording: AttemptRecording | undefined, fromUs: number, clock: () => number, shows: (colour: Colour) => boolean, budgetMs: number = defaultTimeouts.navigation): Promise<boolean> {
+  const deadline = new Deadline(budgetMs)
   while (!deadline.expired) {
     if ((await keptColours(recording, fromUs, clock())).some(shows)) return true
     await delay(50) // the store is read again for a frame the browser has yet to send

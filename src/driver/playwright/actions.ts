@@ -15,10 +15,9 @@ import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from './document-facts.ts'
-import { describeLocator, frameLocator, stringLiteral } from '../../protocol/locator.ts'
+import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
-import { shorten } from '../../protocol/text.ts'
 import { reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
@@ -125,8 +124,9 @@ function focusLost(action: string, focus: string | null): Failure {
  * Playwright's own fill checks no cover. Retest focuses it, and once the page's own listeners of that focus have run,
  * checks that it kept the focus and selects its whole text, so the text replaces it whatever the page did to the caret.
  * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A line break in a one-line field
- * goes in as the browser takes it. The field is then read back, and the fill is done when it holds the text, or took it
- * and the page changed it (actions-text-held.ts). A date, time, range or colour field is set by script (actions-script.ts).
+ * goes in as the browser takes it. The guard reads the field at its input event, before the page's own listeners: a
+ * field that changed then took the text, and any other is read back and done only when it holds the text
+ * (actions-text-held.ts). A date, time, range or colour field is set by script (actions-script.ts).
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill' }, fitFillSchema)
@@ -149,7 +149,7 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   const failure = await sentFailure(session, call, sent, { action, located: found.locator })
   if (failure !== undefined) return { ok: false, failure }
   if (!sent.ok) throw new Error('Retest answered a fill whose input failed as sent')
-  const untaken = await untakenText(session, call, { recipe: command.locator, located: found.locator, value: command.value, shown: stringLiteral(shorten(command.value)), guard: sent.guard, heardInput: sent.heardInput })
+  const untaken = await untakenText(session, call, { recipe: command.locator, located: found.locator, value: command.value, kind: { bound: false }, guard: sent.guard, fieldInput: sent.fieldInput })
   return untaken === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure: untaken }
 }
 
@@ -285,10 +285,14 @@ export async function afterInputAnswered(session: PageSession, recipe: LocatorRe
   }
 }
 
-// How many elements a locator matches, within a short wait of the call's time as `readOrNothing` waits, or, at the read
-// made once that time is up, within a short time of its own as `countAfter` reads; undefined when the page gave no
-// answer in it.
-async function countNow(locator: Locator, call: Call): Promise<number | undefined> {
+/**
+ * How many elements a locator matches, within a short wait of the call's time as `readOrNothing` waits, or, at the read
+ * made once that time is up, within a short time of its own as `countAfter` reads; undefined when the page gave no
+ * answer in it.
+ *
+ * @example await countNow(locator, call) // 1
+ */
+export async function countNow(locator: Locator, call: Call): Promise<number | undefined> {
   const timeoutMs = call.deadline.reached ? explainingMs : Math.min(call.deadline.commandTimeoutMs, longestPauseMs)
   try {
     return await new Call({ timeoutMs, signal: call.signal }).within(locator.count())
@@ -604,7 +608,7 @@ export async function deliver<T>(session: PageSession, call: Call, target: Guard
     const sent = await guardedInput(session, call, target, (between) => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending((given) => send(given, between), limits)), action))
     if (!sent.ok) return { ok: false, failure: sent.failure }
     call.noteGuard(sent.guard)
-    return { ok: true, value: sent.value, guard: sent.guard, ...(sent.heardInput === undefined ? {} : { heardInput: sent.heardInput }) }
+    return { ok: true, value: sent.value, guard: sent.guard, ...(sent.fieldInput === undefined ? {} : { fieldInput: sent.fieldInput }) }
   } catch (error) {
     return { ok: false, error }
   } finally {
