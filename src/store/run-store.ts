@@ -2,8 +2,9 @@ import type { RetestEvent } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RunResult } from '../protocol/result.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { redactArtifactText } from '../diagnostics/artifact.ts'
 import { monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
@@ -41,8 +42,9 @@ type PassedFile = { readonly learned: number; readonly state: FileState }
  */
 export class RunStore {
   readonly directory: string
-  // `events.jsonl`, opened again for adding once a pass has put its redacted copy in its place.
-  #events: number
+  // `events.jsonl`, opened again for adding once a pass has put its redacted copy in its place; undefined when it could
+  // not be opened again, so no event goes to whatever file the system has given the old number since.
+  #events: number | undefined
   // `learnedSoFar()` as it stood when the first event since the last pass over `events.jsonl` was written; undefined
   // while no event was written since.
   #eventsUnpassedSince: number | undefined
@@ -98,6 +100,7 @@ export class RunStore {
     const zero = monotonicClock() - event.elapsedMs
     if (this.#clockZero === undefined || zero < this.#clockZero) this.#clockZero = zero
     this.#eventsUnpassedSince ??= learnedSoFar()
+    if (this.#events === undefined) throw new Error(`Retest could not open ${eventsFile} again after it redacted it, so it wrote no more events.`)
     writeAll(this.#events, `${JSON.stringify(event)}\n`)
   }
 
@@ -105,34 +108,44 @@ export class RunStore {
    * Rewrites `events.jsonl` with each event passed through `redact`, for once a value was learned after an event was
    * written. Each event was redacted as it was written with what was known then, so one written before a secret's
    * function was first read can hold the value the page showed. A line that is not an event is redacted as text. The
-   * events are written whole beside the file and moved into its place, so a run killed meanwhile leaves the old file
-   * whole, and events written after the pass are added to the new one. A pass with no value learned since every event
-   * was written reads nothing.
+   * events are read and written a piece at a time, into a file beside the old one that is then moved into its place, so
+   * a run killed meanwhile leaves the old file whole, and events written after the pass are added to the new one. A
+   * program that follows the old file by its descriptor sees no more of it. A pass with no value learned since every
+   * event was written reads nothing; one a failed pass came before starts from nothing it left.
    */
   redactEvents(redact: (event: RetestEvent) => RetestEvent, redactText: (text: string) => string): void {
     const since = this.#eventsUnpassedSince
     if (since === undefined || since === learnedSoFar()) return
-    const text = readFileSync(this.#path(eventsFile), 'utf8')
-    const redacted = text.split('\n').map((line) => redactEventLine(line, redact, redactText)).join('\n')
-    if (redacted !== text) this.#replaceEvents(redacted)
+    const temporary = this.#path(eventsRewriteFile)
+    rmSync(temporary, { force: true })
+    const changed = rewriteLines(this.#path(eventsFile), temporary, (line) => redactEventLine(line, redact, redactText))
+    if (changed) this.#replaceEvents(temporary)
+    else rmSync(temporary, { force: true })
     this.#eventsUnpassedSince = undefined
   }
 
-  // Puts `text` in the place of `events.jsonl` through a new file moved there. Retest's own descriptor of the old file is
-  // closed first, since Windows refuses to move a file over one that is open, and the new file is opened for adding.
-  #replaceEvents(text: string): void {
+  // Puts the file at `temporary` in the place of `events.jsonl`. Retest's own descriptor of the old file is closed first,
+  // since Windows refuses to move a file over one that is open, and the file in place is opened again for adding,
+  // whether the move went or not.
+  #replaceEvents(temporary: string): void {
     const path = this.#path(eventsFile)
-    const temporary = this.#path(eventsRewriteFile)
-    writeFileSync(temporary, text, { flag: 'wx' })
-    if (!this.#closed) closeSync(this.#events)
+    if (!this.#closed && this.#events !== undefined) closeSync(this.#events)
+    let failed: unknown
     try {
-      renameSync(temporary, path)
+      moveOver(temporary, path)
     } catch (error) {
+      failed = error
       rmSync(temporary, { force: true })
-      throw error
-    } finally {
-      if (!this.#closed) this.#events = openSync(path, 'a')
     }
+    this.#reopenEvents(path)
+    if (failed !== undefined) throw failed
+  }
+
+  // A file that cannot be opened again leaves no descriptor, so the next event fails to be written and says so.
+  #reopenEvents(path: string): void {
+    if (this.#closed) return
+    this.#events = undefined
+    this.#events = openSync(path, 'a')
   }
 
   /** Supplies the run's clock to capture writers. Older callers retain the clock inferred from events. */
@@ -336,7 +349,7 @@ export class RunStore {
   close(): void {
     if (this.#closed) return
     this.#closed = true
-    closeSync(this.#events)
+    if (this.#events !== undefined) closeSync(this.#events)
     for (const descriptor of this.#logs.values()) closeSync(descriptor)
     this.#logs.clear()
   }
@@ -371,6 +384,56 @@ function withLeftover(error: unknown, path: string, remove: () => void): unknown
     const leftover = `${path} is still there: ${errorMessage(removal)}`
     if (error instanceof PrivateFolderError) return new PrivateFolderError(error.message, `${error.detail}; ${leftover}`)
     return new Error(`${errorMessage(error)} ${leftover}`, { cause: error })
+  }
+}
+
+// How much of the events file a rewrite reads at a time, and how a move over a file a moment ago held is tried again.
+const rewritePieceBytes = 1024 * 1024
+const moveAttempts = 10
+const movePauseMs = 100
+
+// Writes `target` from `source` line by line, each line passed through `map`, a piece at a time, so a large file is
+// never held whole. Answers whether any line changed.
+function rewriteLines(source: string, target: string, map: (line: string) => string): boolean {
+  const input = openSync(source, 'r')
+  let output: number | undefined
+  let changed = false
+  const put = (line: string, end: string): void => {
+    const mapped = map(line)
+    if (mapped !== line) changed = true
+    if (output !== undefined) writeAll(output, `${mapped}${end}`)
+  }
+  try {
+    output = openSync(target, 'wx')
+    const decoder = new StringDecoder('utf8')
+    const piece = Buffer.alloc(rewritePieceBytes)
+    let pending = ''
+    for (let read = readSync(input, piece); read > 0; read = readSync(input, piece)) {
+      const lines = `${pending}${decoder.write(piece.subarray(0, read))}`.split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) put(line, '\n')
+    }
+    const last = `${pending}${decoder.end()}`
+    if (last !== '') put(last, '')
+  } finally {
+    closeSync(input)
+    if (output !== undefined) closeSync(output)
+  }
+  return changed
+}
+
+// Moves `from` over `to`. On Windows a program such as a virus scanner can hold a file for a moment after it was closed,
+// and the move then fails with EPERM, EBUSY or EACCES; such a move is tried again for about a second.
+function moveOver(from: string, to: string): void {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      renameSync(from, to)
+      return
+    } catch (error) {
+      const code = errorCode(error)
+      if (attempt >= moveAttempts || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, movePauseMs)
+    }
   }
 }
 

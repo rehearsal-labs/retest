@@ -376,3 +376,81 @@ describe('events and JSON evidence written before a value was learned', () => {
     store.close()
   })
 })
+
+// The rewrite of the events at the end of a run reads and writes a piece at a time, starts from nothing a failed pass
+// left, never writes to a descriptor it closed, and tries a move over a file a moment ago held again.
+describe('the rewrite of the events', () => {
+  const failedWith = (sequence: number, message: string): RetestEvent => {
+    const { schemaVersion, runId, time, elapsedMs, origin } = event
+    return { schemaVersion, runId, sequence, time, elapsedMs, origin, type: 'app.failed', app: 'web', ready: 'http://127.0.0.1:4173', failure: { class: 'setup_failed', message } }
+  }
+  const late = 'late-K3y9w2Qx7vRt5mZp'
+  const prepared = (): { folder: string; store: RunStore; redactor: Redactor; redact: (each: RetestEvent) => RetestEvent } => {
+    const folder = scratch()
+    const store = RunStore.create(folder)
+    const redactor = new Redactor()
+    redactor.learn('known', 'known-first-value')
+    return { folder, store, redactor, redact: (each) => redactor.redactFields(retestEventSchema, each) }
+  }
+  const messages = (folder: string): string[] => {
+    const read = readEvents(readFileSync(join(folder, 'events.jsonl'), 'utf8'))
+    if (!read.ok) assert.fail(read.problem)
+    return read.events.map((each) => (each.type === 'app.failed' ? each.failure.message : ''))
+  }
+
+  test('reads a line longer than a piece, with letters of two bytes across the pieces, and starts from nothing a failed pass left', () => {
+    const { folder, store, redactor, redact } = prepared()
+    const long = `${'é'.repeat(700_000)} ${late}`
+    store.appendEvent(redact(failedWith(0, long)))
+    store.appendEvent(redact(failedWith(1, `short ${late}`)))
+    writeFileSync(join(folder, 'events.jsonl.partial'), 'left by a pass that failed')
+    redactor.learn('apiKey', late)
+    store.redactEvents(redact, (text) => redactor.redact(text))
+    store.close()
+    assert.deepEqual(messages(folder), [`${'é'.repeat(700_000)} {{apiKey}}`, 'short {{apiKey}}'])
+    assert.ok(!existsSync(join(folder, 'events.jsonl.partial')))
+  })
+
+  test('a move over the file that fails with EBUSY is tried again', (t) => {
+    const { folder, store, redactor, redact } = prepared()
+    store.appendEvent(redact(failedWith(0, `the page showed ${late}`)))
+    redactor.learn('apiKey', late)
+    const original = fs.renameSync
+    let refused = 0
+    const busy = Object.assign(new Error('the file is held'), { code: 'EBUSY' })
+    t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+      if (refused < 2) {
+        refused += 1
+        throw busy
+      }
+      original(from, to)
+    })
+    syncBuiltinESMExports()
+    t.after(() => syncBuiltinESMExports())
+    store.redactEvents(redact, (text) => redactor.redact(text))
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    store.close()
+    assert.equal(refused, 2)
+    assert.deepEqual(messages(folder), ['the page showed {{apiKey}}'])
+  })
+
+  test('a file that cannot be opened again stops every later event from being written, and says so', (t) => {
+    const { folder, store, redactor, redact } = prepared()
+    store.appendEvent(redact(failedWith(0, `the page showed ${late}`)))
+    redactor.learn('apiKey', late)
+    const original = fs.openSync
+    t.mock.method(fs, 'openSync', (path: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+      if (String(path).endsWith('events.jsonl') && flags === 'a') throw Object.assign(new Error('no room'), { code: 'EMFILE' })
+      return original(path, flags, mode)
+    })
+    syncBuiltinESMExports()
+    t.after(() => syncBuiltinESMExports())
+    assert.throws(() => store.redactEvents(redact, (text) => redactor.redact(text)), { code: 'EMFILE' })
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    assert.throws(() => store.appendEvent(redact(failedWith(1, 'later'))), /could not open events\.jsonl again/)
+    store.close()
+    assert.deepEqual(messages(folder), ['the page showed {{apiKey}}'], 'the rewritten file is in place, and nothing went elsewhere')
+  })
+})
