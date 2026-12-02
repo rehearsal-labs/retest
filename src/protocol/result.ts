@@ -114,6 +114,11 @@ export type TestResult = {
    * before it. A strict run does not stop on it.
    */
   unguardedSteps?: number
+  /**
+   * How many documents, of any frame, a route of the test answered with a page it made up. Absent when there were none,
+   * and in runs recorded before it. A test whose every check of the page read such a page passes with R2's warning.
+   */
+  madeUpDocuments?: number
   evidence: Evidence[]
 }
 
@@ -197,6 +202,7 @@ const testResultSchema = s.object({
   evidenceStatus: s.optional(evidenceStatusSchema),
   rawAccess: s.optional(rawAccessRecordSchema),
   unguardedSteps: s.optional(s.number({ integer: true, min: 1 })),
+  madeUpDocuments: s.optional(s.number({ integer: true, min: 1 })),
   evidence: s.array(
     s.object({
       kind: s.literal('screenshot'),

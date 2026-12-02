@@ -190,6 +190,15 @@ export function madeUpReaderOf(session: Pick<PageSession, 'page' | 'context' | '
   return (field) => documents.readerOf(session.page, field)
 }
 
+/**
+ * What the page's routes made up, for the runner's must-check rule (R2): the route that answered the document its main
+ * frame shows now, and how many documents its context's routes answered (network-documents.ts).
+ */
+export function madeUpDocumentsOf(session: Pick<PageSession, 'page' | 'context' | 'onListenerError'>): { readonly route: () => string | undefined; readonly count: () => number } {
+  const documents = documentsOf(session.context, session.onListenerError)
+  return { route: () => documents.mainDocumentRoute(session.page), count: () => documents.servedDocuments }
+}
+
 // What a route did to a request: a route of its page first, as Playwright asks them first, then one of its context.
 function markOf(page: Page, context: BrowserContext, request: Request): RouteMark | undefined {
   return pageRoutes.get(page)?.markOf(request) ?? contextRoutes.get(context)?.table.markOf(request)

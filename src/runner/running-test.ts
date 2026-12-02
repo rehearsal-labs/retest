@@ -66,6 +66,7 @@ import { wordedAnswer } from './rule-facts.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
+import { MatchedLocators, type PassedPageCheck } from './matched-locators.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
 import { isOurs } from './outcome.ts'
 import { PageNavigations } from './page-navigations.ts'
@@ -342,6 +343,10 @@ export class RunningTest {
   #assertionsSeen = 0
   // The steps whose input no guard on input judged, as their events say `unguarded`.
   #unguardedSteps = 0
+  // What the attempt found on its pages, and each check of the page it judged that passed, for R2: a check that passed
+  // on nothing the attempt ever found, or on a page the test made up, proves nothing about the app.
+  readonly #matched = new MatchedLocators()
+  readonly #passedChecks: PassedPageCheck[] = []
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
   #graceExpired = false
@@ -860,6 +865,7 @@ export class RunningTest {
     if (isLook(command)) return
     const { guard } = asked
     if (guard !== undefined && !guard.inPlace) this.#unguardedSteps += 1
+    if (result.ok) for (const found of commandLocators(command)) this.#matched.add(app, found)
     const touch = asked.touch === true || this.#options.touch?.has(app) === true
     const fields = {
       testId: this.#options.testId,
@@ -929,6 +935,7 @@ export class RunningTest {
     const { testId, attemptId } = this.#options
     const sessionId = formatSessionId(attemptId, app)
     const observationId = this.#observations.serve({ app, sessionId, locator, observation, ...page })
+    if (observation.count > 0) this.#matched.add(app, locator)
     if (nativeLook !== undefined && entry.page instanceof NativePageAdapter) this.#nativeLooks.set(observationId, { page: entry.page, look: nativeLook })
     const native = nativeLook === undefined ? {} : { native: { generation: nativeLook.reference.generation, selected: nativeLook.observation.selected, ...(nativeLook.matches.length === 1 && nativeLook.matches[0] !== undefined ? { element: describeElement(nativeLook.matches[0], nativeLook.tree.platform) } : {}) } }
     const step = stepId === undefined ? {} : { stepId }
@@ -1166,6 +1173,10 @@ export class RunningTest {
     if (recorded.type === 'assertion.failed' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
     this.#assertionsSeen++
     if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy === 'parent' ? 'page' : 'value']++
+    if (recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
+      const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
+      this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
+    }
     this.#looking = undefined
     this.#options.emit(recorded, origin)
     this.#checkReported?.resolve()
@@ -1487,6 +1498,11 @@ export class RunningTest {
     return this.#unguardedSteps
   }
 
+  /** How many documents a route of the test answered on the attempt's pages so far, which its result then says. */
+  get madeUpDocuments(): number {
+    return [...this.#options.pages.values()].reduce((total, page) => total + (page.madeUpDocuments?.() ?? 0), 0)
+  }
+
   /** Lane D9: whether the test's process was given its browser to join through raw access, which its result then says. */
   get rawUsed(): boolean {
     return this.#options.raw?.used === true
@@ -1651,7 +1667,8 @@ export class RunningTest {
   // over, so a navigation told from now on, as during the host checks, belongs to no step.
   #finish(report: Omit<BodyReport, 'timedOut' | 'observed' | 'checks'>): void {
     if (this.#report !== undefined) return
-    this.#report = { ...report, checks: { ...this.#checks }, timedOut: this.#timedOut, ...(this.#killSent ? { processKilled: true as const } : {}), ...(this.#observed.length === 0 ? {} : { observed: [...this.#observed] }) }
+    const hollow = this.#matched.hollow(this.#passedChecks)
+    this.#report = { ...report, checks: { ...this.#checks, ...(hollow.length === 0 ? {} : { hollow }) }, timedOut: this.#timedOut, ...(this.#killSent ? { processKilled: true as const } : {}), ...(this.#observed.length === 0 ? {} : { observed: [...this.#observed] }) }
     this.#stepId = undefined
     clearTimeout(this.#testTimer)
     this.#options.evaluations?.cancel(failure('evaluation_error', 'The test ended before the answer came.'))

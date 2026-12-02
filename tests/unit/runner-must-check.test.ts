@@ -1,5 +1,6 @@
 import type { EvaluationRecord } from '../../src/protocol/evaluation.ts'
 import type { HostCheckResult } from '../../src/protocol/host-check.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { RunResult, TestResult } from '../../src/protocol/result.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -10,6 +11,7 @@ import { countRuleWarned, countWarned, isWarned, mustCheckWarning, proofNote, te
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { buildReport } from '../../src/reporters/html/build-report.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
+import { MatchedLocators } from '../../src/runner/matched-locators.ts'
 import { attemptWarning, unprovenReason } from '../../src/runner/must-check.ts'
 import { runOutcome } from '../../src/runner/outcome.ts'
 import { eventsOfType, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
@@ -268,5 +270,69 @@ describe('a test that failed', async () => {
   test('while a test whose page a passed host check read is a clean pass beside its value check', () => {
     const saved = testNamed(record.result, 'saves a task')
     assert.deepEqual([saved.status, saved.failure], ['passed', undefined])
+  })
+})
+
+// R2's third and fourth reasons: every check of the page passed on a locator that matched nothing in the whole test, or
+// read a page a route of the test made up. A test with one check that proved something stays clean.
+describe('checks of the page that proved nothing about the app', () => {
+  const at = (line: number) => ({ file: 'checkout.retest.ts', line, column: 3 })
+  const unmatched = { neverMatched: "getByTestId('eror-banner')", location: at(14) }
+  const madeUp = { route: "'**/checkout'", location: at(5) }
+  const checks = (page: number, hollow: Parameters<typeof attemptWarning>[0]['body']['hollow']) => ({ body: { page, value: 0, ...(hollow === undefined ? {} : { hollow }) }, hostChecks: [], evaluations: [] })
+
+  test('give their own reasons only when every check of the page is one of them', () => {
+    assert.equal(unprovenReason(checks(1, [unmatched])), 'never_matched')
+    assert.equal(unprovenReason(checks(1, [madeUp])), 'made_up_page')
+    assert.equal(unprovenReason(checks(2, [unmatched, madeUp])), 'made_up_page')
+    assert.equal(unprovenReason(checks(2, [unmatched])), undefined, 'one check that matched something proves it')
+    assert.equal(unprovenReason({ ...checks(1, [unmatched]), hostChecks: [hostCheck('passed')] }), undefined, "a host's passed check proves it")
+  })
+
+  test('name what never matched, with its line, and say what to do', () => {
+    const warning = attemptWarning(checks(1, [unmatched, { ...unmatched, location: at(20) }]), at(10))
+    assert.deepEqual(warning, {
+      rule: 'R2',
+      reason: 'never_matched',
+      message: "Warning: R2 must-check\nEvery check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:14). A check that nothing matches passes whatever the app does.\nCheck the spelling, or add a check of something the page shows.",
+      location: at(10),
+      details: { neverMatched: "getByTestId('eror-banner')" },
+    })
+  })
+
+  test('name the route that made up the page, and both kinds together', () => {
+    assert.equal(attemptWarning(checks(1, [madeUp]), at(3))?.message, "Warning: R2 must-check\nEvery check of the page in this test read a page the test served itself: the test's route for '**/checkout' answered the page a check read (checkout.retest.ts:5). A page the test makes up passes whatever the app does.\nCheck a page the app serves, and route only the requests that page makes.")
+    const both = attemptWarning(checks(2, [madeUp, { ...madeUp, neverMatched: "getByTestId('eror-banner')", location: at(6) }]), at(3))
+    assert.equal(both?.message, "Warning: R2 must-check\nEvery check of the page in this test passed without the app's own page: the test's route for '**/checkout' answered the page a check read (checkout.retest.ts:5); getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:6). A check of a page the test made up, or of something never on the page, passes whatever the app does.\nAdd a check of something the app's own page shows.")
+    assert.deepEqual(both?.details, { neverMatched: "getByTestId('eror-banner')", routes: "'**/checkout'" })
+  })
+})
+
+describe('what an attempt found on its pages', () => {
+  const cookies: LocatorRecipe = { by: 'testId', value: 'cookies' }
+  const accept: LocatorRecipe = { by: 'role', role: 'button', name: 'Accept cookies', within: [{ by: 'testId', value: 'cookies' }] }
+
+  test('an element found inside a locator was found for that locator too, and a pick stands for the locator without it', () => {
+    const matched = new MatchedLocators()
+    matched.add('web', accept)
+    matched.add('web', { by: 'role', role: 'row', pick: 'first' })
+    assert.equal(matched.has('web', cookies), true, 'a click on a button inside the cookie bar says the bar was there')
+    assert.equal(matched.has('web', accept), true)
+    assert.equal(matched.has('web', { by: 'role', role: 'row' }), true)
+    assert.equal(matched.has('web', { by: 'role', role: 'row', pick: 2 }), false, 'the first row says nothing of the third')
+    assert.equal(matched.has('admin', cookies), false, 'another app')
+    assert.equal(matched.has('web', { ...cookies, frame: [{ by: 'css', selector: 'iframe' }] }), false, 'another frame')
+  })
+
+  test('a check that passed on nothing is hollow only while its locator never matched, and a made-up page always is', () => {
+    const matched = new MatchedLocators()
+    matched.add('web', cookies)
+    const location = { file: 'a.retest.ts', line: 4, column: 3 }
+    assert.deepEqual(matched.hollow([
+      { app: 'web', locator: cookies, location, neverMatched: true },
+      { app: 'web', locator: { by: 'testId', value: 'eror-banner' }, location, neverMatched: true },
+      { app: 'web', locator: { by: 'testId', value: 'eror-banner' }, location, neverMatched: false },
+      { app: 'web', location, neverMatched: false, madeUpBy: "'**/*'" },
+    ]), [{ neverMatched: "getByTestId('eror-banner')", location }, { route: "'**/*'", location }])
   })
 })
