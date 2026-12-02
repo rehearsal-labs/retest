@@ -188,6 +188,42 @@ test('a field that sends itself and leaves the page once it holds the text is fi
   assert.equal((await observe(page, 'sent')).text, 'code pin ')
 })
 
+// The guard reads a filled field at its input event, before any listener of the page, through the browser's own getters.
+// Firefox and WebKit tell of an input even into a field that can take no text, so what the field held at that event
+// tells it apart from a field that took the text and then let it go (the coordinator's decision on lane E).
+test('a field that can take no text fails, though the browser tells of an input: an input, a textarea, one in a shadow root and one whose value the page redefined', async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="zero" maxlength="0"><textarea data-testid="area" maxlength="0"></textarea><div id="host"></div><input data-testid="lying" maxlength="0"><script>
+    document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<input data-testid="shadow" maxlength="0">'
+    Object.defineProperty(document.querySelector('[data-testid="lying"]'), 'value', { get: () => 'Ada', set: () => {} })
+  </script>`)
+  for (const testId of ['zero', 'area', 'shadow', 'lying']) {
+    const refused = failureOf(await fill(page, testId, 'Ada'))
+    assert.deepEqual([refused.class, refused.message], [
+      'not_actionable',
+      `Could not fill getByTestId('${testId}') with the text: the page received the text, but the field took none of it, and it is empty. Retest typed it once and does not type again. To check that the field refuses this text, type it with pressSequentially() and check its value.`,
+    ], testId)
+  }
+})
+
+test('a field that limits what it takes is filled with what it took, and one that lets the text go once it took it is filled too', async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="cut" maxlength="3"><input data-testid="tags" aria-label="Tags"><p data-testid="chips"></p><input data-testid="back" value="Old"><script>
+    const tags = document.querySelector('[data-testid="tags"]')
+    tags.addEventListener('input', () => { document.querySelector('[data-testid="chips"]').textContent += '[' + tags.value + ']'; tags.value = '' })
+    const back = document.querySelector('[data-testid="back"]')
+    back.addEventListener('input', () => { back.value = 'Old' })
+  </script>`)
+  assertOk(await fill(page, 'cut', 'abcdef'))
+  assert.equal((await observe(page, 'cut')).value, 'abc')
+  // A tag input turns the text into a chip on input and empties itself.
+  assertOk(await fill(page, 'tags', 'Ada'))
+  assert.equal((await observe(page, 'chips')).text, '[Ada]')
+  assert.equal((await observe(page, 'tags')).value, '')
+  // A field whose input listener puts its old value back held the text at its input event, as the tag input did: the
+  // page's own code refused it after it arrived, which the test's own check of the value sees.
+  assertOk(await fill(page, 'back', 'Ada'))
+  assert.equal((await observe(page, 'back')).value, 'Old')
+})
+
 test('a field that changes the text it took, as a field that formats what it is given does, is filled', async (t) => {
   const { page } = await pageWith(t, `<input data-testid="code" aria-label="Code"><script>
     const code = document.querySelector('[data-testid="code"]')

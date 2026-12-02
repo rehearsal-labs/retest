@@ -29,12 +29,13 @@ function engineNamed(name: EngineName): TestEngine {
 
 const engines: readonly TestEngine[] = (['chromium', 'firefox', 'webkit'] as const).map(engineNamed)
 
-const markers = { name: 'marker-name-qv7tz', password: 'marker-pass-h3wk9' } as const
+const markers = { name: 'marker-name-qv7tz', password: 'marker-pass-h3wk9', code: 'marker-code-p4xr8' } as const
 
 const refusing = `<!doctype html><meta charset="utf-8"><title>Refusing</title>
 <label>Name <input id="name"></label>
 <label>Password <input id="password" type="password"></label>
 <label>Note <input id="note" value="Keep me"></label>
+<label>Code <input id="code" maxlength="0"></label>
 <script>
   for (const field of [document.querySelector('#name'), document.querySelector('#password')]) {
     field.addEventListener('beforeinput', (event) => event.preventDefault())
@@ -43,7 +44,7 @@ const refusing = `<!doctype html><meta charset="utf-8"><title>Refusing</title>
   document.querySelector('#note').addEventListener('keydown', (event) => { if (event.key === 'Delete') event.preventDefault() })
 </script>`
 
-const names = { name: 'a name the field refuses', password: 'a password typed as plain text that the field refuses', clear: 'a clear the field refuses' } as const
+const names = { name: 'a name the field refuses', password: 'a password typed as plain text that the field refuses', clear: 'a clear the field refuses', code: 'a code into a field that can take no text' } as const
 
 // The test file makes each marker from its parts as it runs, so the file itself holds no part of it the search looks for.
 const made = (marker: string): string => `[${marker.split('-').map((part) => JSON.stringify(part)).join(', ')}].join('-')`
@@ -58,6 +59,11 @@ test(${JSON.stringify(names.name)}, async ({ page }) => {
 test(${JSON.stringify(names.password)}, async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Password').fill(${made(markers.password)})
+})
+
+test(${JSON.stringify(names.code)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Code').fill(${made(markers.code)})
 })
 
 test(${JSON.stringify(names.clear)}, async ({ page }) => {
@@ -99,6 +105,8 @@ for (const engine of engines) {
     }
     assert.deepEqual(failure(names.name), refusedFill(engine, 'Name', '<input id="name">'))
     assert.deepEqual(failure(names.password), refusedFill(engine, 'Password', '<input id="password">'))
+    // A field of maxlength 0: Firefox and WebKit tell of an input that changed nothing, which the guard reads at the event.
+    assert.deepEqual(failure(names.code), { class: 'not_actionable', message: `Could not fill getByLabel('Code') with the text: the page received the text, but the field took none of it, and it is empty. ${refused}` })
     assert.deepEqual(failure(names.clear), { class: 'not_actionable', message: "Could not clear getByLabel('Note'): Retest pressed Delete to empty it, and the field kept its text. Retest pressed it once and does not press it again." })
 
     const inspected = await runCli(t, ['inspect', finished.output], { env: { NO_COLOR: '1' } })
