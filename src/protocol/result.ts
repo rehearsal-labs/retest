@@ -115,8 +115,14 @@ export type TestResult = {
    */
   unguardedSteps?: number
   /**
-   * How many documents, of any frame, a route of the test answered with a page it made up. Absent when there were none,
-   * and in runs recorded before it. A test whose every check of the page read such a page passes with R2's warning.
+   * How many requests of any kind a route of the test answered with a response it made up, data, scripts and documents
+   * alike, so a reader sees a test that replaced what the app serves. Absent when there were none, and in runs recorded
+   * before it.
+   */
+  madeUpResponses?: number
+  /**
+   * How many of those were documents, of any frame. Absent when there were none, and in runs recorded before it. A test
+   * whose every check of the page read a main document its own route answered passes with R2's warning.
    */
   madeUpDocuments?: number
   evidence: Evidence[]
@@ -202,6 +208,7 @@ const testResultSchema = s.object({
   evidenceStatus: s.optional(evidenceStatusSchema),
   rawAccess: s.optional(rawAccessRecordSchema),
   unguardedSteps: s.optional(s.number({ integer: true, min: 1 })),
+  madeUpResponses: s.optional(s.number({ integer: true, min: 1 })),
   madeUpDocuments: s.optional(s.number({ integer: true, min: 1 })),
   evidence: s.array(
     s.object({

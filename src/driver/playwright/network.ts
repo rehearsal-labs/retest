@@ -1,4 +1,4 @@
-import type { NewPageOptions, ProxyOptions, RequestResult, WebEngine } from '../contract.ts'
+import type { MadeUpDocument, NewPageOptions, ProxyOptions, RequestResult, WebEngine } from '../contract.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
@@ -192,11 +192,12 @@ export function madeUpReaderOf(session: Pick<PageSession, 'page' | 'context' | '
 
 /**
  * What the page's routes made up, for the runner's must-check rule (R2): the route that answered the document its main
- * frame shows now, and how many documents its context's routes answered (network-documents.ts).
+ * frame shows now, with the document's address, and how many documents, and responses of any kind, its context's routes
+ * answered (network-documents.ts).
  */
-export function madeUpDocumentsOf(session: Pick<PageSession, 'page' | 'context' | 'onListenerError'>): { readonly route: () => string | undefined; readonly count: () => number } {
+export function madeUpDocumentsOf(session: Pick<PageSession, 'page' | 'context' | 'onListenerError'>): { readonly route: () => MadeUpDocument | undefined; readonly documents: () => number; readonly responses: () => number } {
   const documents = documentsOf(session.context, session.onListenerError)
-  return { route: () => documents.mainDocumentRoute(session.page), count: () => documents.servedDocuments }
+  return { route: () => documents.mainDocumentRoute(session.page), documents: () => documents.servedDocuments, responses: () => documents.servedResponses }
 }
 
 // What a route did to a request: a route of its page first, as Playwright asks them first, then one of its context.

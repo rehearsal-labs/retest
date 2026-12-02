@@ -1503,6 +1503,11 @@ export class RunningTest {
     return [...this.#options.pages.values()].reduce((total, page) => total + (page.madeUpDocuments?.() ?? 0), 0)
   }
 
+  /** How many requests of any kind a route of the test answered on the attempt's pages so far, which its result says. */
+  get madeUpResponses(): number {
+    return [...this.#options.pages.values()].reduce((total, page) => total + (page.madeUpResponses?.() ?? 0), 0)
+  }
+
   /** Lane D9: whether the test's process was given its browser to join through raw access, which its result then says. */
   get rawUsed(): boolean {
     return this.#options.raw?.used === true

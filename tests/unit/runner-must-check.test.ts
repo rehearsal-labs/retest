@@ -278,7 +278,7 @@ describe('a test that failed', async () => {
 describe('checks of the page that proved nothing about the app', () => {
   const at = (line: number) => ({ file: 'checkout.retest.ts', line, column: 3 })
   const unmatched = { neverMatched: "getByTestId('eror-banner')", location: at(14) }
-  const madeUp = { route: "'**/checkout'", location: at(5) }
+  const madeUp = { route: "'**/checkout'", address: 'http://127.0.0.1:4173/checkout', location: at(5) }
   const checks = (page: number, hollow: Parameters<typeof attemptWarning>[0]['body']['hollow']) => ({ body: { page, value: 0, ...(hollow === undefined ? {} : { hollow }) }, hostChecks: [], evaluations: [] })
 
   test('give their own reasons only when every check of the page is one of them', () => {
@@ -294,17 +294,17 @@ describe('checks of the page that proved nothing about the app', () => {
     assert.deepEqual(warning, {
       rule: 'R2',
       reason: 'never_matched',
-      message: "Warning: R2 must-check\nEvery check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:14). A check that nothing matches passes whatever the app does.\nCheck the spelling, or add a check of something the page shows.",
+      message: "Warning: R2 must-check\nEvery check of the page in this test passed on a locator that matched nothing: getByTestId('eror-banner') matched nothing at any point in this test (checkout.retest.ts:14). A check on a locator that matches nothing passes whatever the app does.\nCheck the spelling, or first check that it is there.",
       location: at(10),
       details: { neverMatched: "getByTestId('eror-banner')" },
     })
   })
 
   test('name the route that made up the page, and both kinds together', () => {
-    assert.equal(attemptWarning(checks(1, [madeUp]), at(3))?.message, "Warning: R2 must-check\nEvery check of the page in this test read a page the test served itself: the test's route for '**/checkout' answered the page a check read (checkout.retest.ts:5). A page the test makes up passes whatever the app does.\nCheck a page the app serves, and route only the requests that page makes.")
+    assert.equal(attemptWarning(checks(1, [madeUp]), at(3))?.message, "Warning: R2 must-check\nEvery check of the page in this test read a page the test's own route answered: the test's route for '**/checkout' answered http://127.0.0.1:4173/checkout (checkout.retest.ts:5). A check of a page the test's own route answered passes whatever the app does.\nCheck a page the app serves, and route only the requests that page makes.")
     const both = attemptWarning(checks(2, [madeUp, { ...madeUp, neverMatched: "getByTestId('eror-banner')", location: at(6) }]), at(3))
-    assert.equal(both?.message, "Warning: R2 must-check\nEvery check of the page in this test passed without the app's own page: the test's route for '**/checkout' answered the page a check read (checkout.retest.ts:5); getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:6). A check of a page the test made up, or of something never on the page, passes whatever the app does.\nAdd a check of something the app's own page shows.")
-    assert.deepEqual(both?.details, { neverMatched: "getByTestId('eror-banner')", routes: "'**/checkout'" })
+    assert.equal(both?.message, "Warning: R2 must-check\nEvery check of the page in this test read a page the test's own route answered, or passed on a locator that matched nothing: the test's route for '**/checkout' answered http://127.0.0.1:4173/checkout (checkout.retest.ts:5); getByTestId('eror-banner') matched nothing at any point in this test (checkout.retest.ts:6). Such a check passes whatever the app does.\nCheck a page the app serves, and first check that what you look for is there.")
+    assert.deepEqual(both?.details, { neverMatched: "getByTestId('eror-banner')", routes: "'**/checkout'", addresses: 'http://127.0.0.1:4173/checkout' })
   })
 })
 
@@ -324,6 +324,14 @@ describe('what an attempt found on its pages', () => {
     assert.equal(matched.has('web', { ...cookies, frame: [{ by: 'css', selector: 'iframe' }] }), false, 'another frame')
   })
 
+  test('an element found through or() says nothing of the locator before it', () => {
+    const matched = new MatchedLocators()
+    const help: LocatorRecipe = { by: 'testId', value: 'help' }
+    matched.add('web', { by: 'or', locator: [{ by: 'testId', value: 'help' }], within: [{ by: 'testId', value: 'eror-banner' }] })
+    assert.equal(matched.has('web', { by: 'testId', value: 'eror-banner' }), false, 'finding banner.or(help) may have found only help')
+    assert.equal(matched.has('web', help), false)
+  })
+
   test('a check that passed on nothing is hollow only while its locator never matched, and a made-up page always is', () => {
     const matched = new MatchedLocators()
     matched.add('web', cookies)
@@ -332,7 +340,7 @@ describe('what an attempt found on its pages', () => {
       { app: 'web', locator: cookies, location, neverMatched: true },
       { app: 'web', locator: { by: 'testId', value: 'eror-banner' }, location, neverMatched: true },
       { app: 'web', locator: { by: 'testId', value: 'eror-banner' }, location, neverMatched: false },
-      { app: 'web', location, neverMatched: false, madeUpBy: "'**/*'" },
-    ]), [{ neverMatched: "getByTestId('eror-banner')", location }, { route: "'**/*'", location }])
+      { app: 'web', location, neverMatched: false, madeUpBy: { route: "'**/*'", address: 'http://127.0.0.1:4173/' } },
+    ]), [{ neverMatched: "getByTestId('eror-banner')", location }, { route: "'**/*'", address: 'http://127.0.0.1:4173/', location }])
   })
 })

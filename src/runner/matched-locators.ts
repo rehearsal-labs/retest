@@ -1,3 +1,4 @@
+import type { MadeUpDocument } from '../driver/contract.ts'
 import type { SourceLocation } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { HollowCheck } from '../protocol/warnings.ts'
@@ -14,7 +15,7 @@ export type PassedPageCheck = {
   readonly locator?: LocatorRecipe | undefined
   readonly location?: SourceLocation | undefined
   readonly neverMatched: boolean
-  readonly madeUpBy?: string | undefined
+  readonly madeUpBy?: MadeUpDocument | undefined
 }
 
 /**
@@ -44,19 +45,26 @@ export class MatchedLocators {
     return passed.flatMap((check): HollowCheck[] => {
       const where = check.location === undefined ? {} : { location: check.location }
       const unmatched = check.neverMatched && check.locator !== undefined && !this.has(check.app, check.locator) ? describeLocator(check.locator) : undefined
-      if (check.madeUpBy !== undefined) return [{ route: check.madeUpBy, ...(unmatched === undefined ? {} : { neverMatched: unmatched }), ...where }]
+      if (check.madeUpBy !== undefined) return [{ route: check.madeUpBy.route, address: check.madeUpBy.address, ...(unmatched === undefined ? {} : { neverMatched: unmatched }), ...where }]
       return unmatched === undefined ? [] : [{ neverMatched: unmatched, ...where }]
     })
   }
 }
 
 // Whether an element found for `found` was found for `wanted` too: the same frames and the same rules of finding, and
-// `wanted`'s steps the first of `found`'s, a step that picks no match standing for the same step with a pick.
+// `wanted`'s steps the first of `found`'s, a step that picks no match standing for the same step with a pick. Every
+// later step narrows what the steps before it found, but `or()` adds to it, so an element found through `or()` says
+// nothing of the steps before it.
 function holds(found: LocatorRecipe, wanted: LocatorRecipe): boolean {
   if (!isDeepStrictEqual(found.frame, wanted.frame) || found.dialect !== wanted.dialect) return false
   const foundSteps = stepsOf(found)
   const wantedSteps = stepsOf(wanted)
-  return wantedSteps.length <= foundSteps.length && wantedSteps.every((step, index) => covers(foundSteps[index], step))
+  if (wantedSteps.length > foundSteps.length || foundSteps.slice(wantedSteps.length).some(isOrStep)) return false
+  return wantedSteps.every((step, index) => covers(foundSteps[index], step))
+}
+
+function isOrStep(step: object): boolean {
+  return 'by' in step && step.by === 'or'
 }
 
 // A recipe's steps, outermost first, its own last, each compared as it is written.

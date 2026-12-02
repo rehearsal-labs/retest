@@ -814,6 +814,8 @@ export type EventBody =
             rawAccess?: RawAccessRecord
             /** How many steps of the attempt went with no guard on input answering, as the result's `unguardedSteps` says. */
             unguardedSteps?: number
+            /** How many requests of any kind a route of the test answered, as the result's `madeUpResponses` says. */
+            madeUpResponses?: number
             /** How many documents a route of the test answered, as the result's `madeUpDocuments` says. */
             madeUpDocuments?: number
           })
@@ -1348,6 +1350,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     evidenceStatus: s.optional(evidenceStatusSchema),
     rawAccess: s.optional(rawAccessRecordSchema),
     unguardedSteps: s.optional(s.number({ integer: true, min: 1 })),
+    madeUpResponses: s.optional(s.number({ integer: true, min: 1 })),
     madeUpDocuments: s.optional(s.number({ integer: true, min: 1 })),
   }),
   s.object({

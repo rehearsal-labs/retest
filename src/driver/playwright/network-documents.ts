@@ -1,4 +1,5 @@
 import type { BrowserContext, Frame, Page, Request, Response } from './library.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 import { Listeners } from './listeners.ts'
 
 // Which documents of a browser context a made-up response served: the fact a secret fill reads before it types (R1,
@@ -105,7 +106,8 @@ export class ContextDocuments {
   readonly #served = new WeakMap<Request, string>()
   // Addresses, without their fragment, a route answered with a document: an engine's cache can give such a document again.
   readonly #servedAddresses = new Set<string>()
-  // How many navigation requests, of any frame, a route answered with a response.
+  // How many requests a route answered with a response, and how many of them were navigations, of any frame.
+  #servedResponses = 0
   #servedDocuments = 0
   #unplaced: Arrival[] = []
   #routed = false
@@ -181,6 +183,7 @@ export class ContextDocuments {
   /** Notes that a route answered `request` with a response, as `route` names it. */
   served(request: Request, route: string): void {
     this.#served.set(request, route)
+    this.#servedResponses += 1
     if (!request.isNavigationRequest()) return
     this.#servedAddresses.add(withoutFragment(request.url()))
     this.#servedDocuments += 1
@@ -191,14 +194,23 @@ export class ContextDocuments {
     return this.#servedDocuments
   }
 
+  /** How many requests of any kind a route answered with a response in this context so far, documents included. */
+  get servedResponses(): number {
+    return this.#servedResponses
+  }
+
   /**
-   * The route that answered the document `page`'s main frame shows now, as the record names its pattern, or undefined
-   * for a document no route answered, and in a context that never had a route.
+   * The route that answered the document `page`'s main frame shows now, as the record names its pattern, and the
+   * document's address, its origin and path; undefined for a document no route answered, and in a context that never
+   * had a route.
    */
-  mainDocumentRoute(page: Page): string | undefined {
+  mainDocumentRoute(page: Page): { readonly route: string; readonly address: string } | undefined {
     if (!this.#routed) return undefined
     this.#place()
-    return this.#localStanding(page.mainFrame()).route
+    const { route, url } = this.#localStanding(page.mainFrame())
+    if (route === undefined) return undefined
+    const parsed = URL.parse(url)
+    return { route, address: parsed === null ? url : originAndPath(parsed) }
   }
 
   /**

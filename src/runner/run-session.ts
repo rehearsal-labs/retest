@@ -223,6 +223,8 @@ type Finished = Described & {
   unguardedSteps?: number
   /** How many documents a route of the test answered, which its result and its `test.finished` say. */
   madeUpDocuments?: number
+  /** How many requests of any kind a route of the test answered, which its result and its `test.finished` say. */
+  madeUpResponses?: number
 } & AttemptRecords
 /** An attempt that ran to its end, or one whose body never started, with why. */
 type Ran =
@@ -1384,7 +1386,7 @@ export class RunSession {
     const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {
       kind: 'finished',
-      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}), ...(running.unguardedSteps === 0 ? {} : { unguardedSteps: running.unguardedSteps }), ...madeUpOf(running.madeUpDocuments) },
+      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}), ...(running.unguardedSteps === 0 ? {} : { unguardedSteps: running.unguardedSteps }), ...madeUpOf(running.madeUpDocuments, running.madeUpResponses) },
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
       leftOpen,
@@ -1735,7 +1737,11 @@ export class RunSession {
     const warning = status === 'passed' ? finished.warning : undefined
     // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
-    const unguarded = { ...(finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }), ...(finished.madeUpDocuments === undefined ? {} : { madeUpDocuments: finished.madeUpDocuments }) }
+    const unguarded = {
+      ...(finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }),
+      ...(finished.madeUpResponses === undefined ? {} : { madeUpResponses: finished.madeUpResponses }),
+      ...(finished.madeUpDocuments === undefined ? {} : { madeUpDocuments: finished.madeUpDocuments }),
+    }
     const outcome = {
       ...(problem === undefined ? {} : { failure: problem }),
       ...(warning === undefined ? {} : { warning }),
@@ -2323,9 +2329,10 @@ export class RunSession {
   }
 }
 
-// The documents a route of the test answered, as a test's result counts them, or nothing when there were none.
-function madeUpOf(count: number): { madeUpDocuments?: number } {
-  return count === 0 ? {} : { madeUpDocuments: count }
+// The responses and the documents among them a route of the test answered, as a test's result counts them, each left
+// out when there were none.
+function madeUpOf(documents: number, responses: number): { madeUpDocuments?: number; madeUpResponses?: number } {
+  return { ...(responses === 0 ? {} : { madeUpResponses: responses }), ...(documents === 0 ? {} : { madeUpDocuments: documents }) }
 }
 
 // An Electron app on a data folder its target names starts from whatever that folder holds; Retest made every other

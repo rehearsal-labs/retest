@@ -401,13 +401,15 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   inputGuardOf?(result: CommandResult): InputGuardFacts | undefined
   /**
-   * The test's route that answered the document the page's main frame shows now, by its pattern as the record names it,
-   * or undefined for a document the app served. The runner asks it as it writes a check that passed:
-   * a check of a page the test made up proves nothing about the app (R2).
+   * The test's route that answered the document the page's main frame shows now, and that document's address, or
+   * undefined for a document the app served. The runner asks it as it writes a check that passed: a check of a page the
+   * test's own route answered proves nothing about the app (R2).
    */
-  madeUpDocument?(): string | undefined
+  madeUpDocument?(): MadeUpDocument | undefined
   /** How many documents, of any frame, a route of the test answered in the page's browser context so far. */
   madeUpDocuments?(): number
+  /** How many requests of any kind, documents included, a route of the test answered in the page's browser context so far. */
+  madeUpResponses?(): number
   /**
    * A picture for a screenshot comparison, a capability of Chromium pages: the viewport, or the one shown element
    * `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within `timeoutMs`. Sends
@@ -503,6 +505,9 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
  * and waiting for a load state of the page's document. A `clear` reaches a page as the `fill('')` it is.
  */
 export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' }>
+
+/** A document a route of the test answered: the route's pattern as the record names it, and the address, origin and path. */
+export type MadeUpDocument = { readonly route: string; readonly address: string }
 
 /**
  * What a guard on input did for one command: the input events it stopped, whether a guard answered and judged every

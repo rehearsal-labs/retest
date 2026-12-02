@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedLook, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
@@ -96,12 +96,16 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return inputGuardFactsOf(result)
   }
 
-  madeUpDocument(): string | undefined {
+  madeUpDocument(): MadeUpDocument | undefined {
     return madeUpDocumentsOf(this.#session).route()
   }
 
   madeUpDocuments(): number {
-    return madeUpDocumentsOf(this.#session).count()
+    return madeUpDocumentsOf(this.#session).documents()
+  }
+
+  madeUpResponses(): number {
+    return madeUpDocumentsOf(this.#session).responses()
   }
   /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
   readonly waitsForEvents = true

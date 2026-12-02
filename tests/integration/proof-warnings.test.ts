@@ -128,9 +128,9 @@ test(`a test whose checks proved nothing about the app passes with R2's warning,
   }
 
   await t.test('checks that never matched anything', () => {
-    assert.equal(warned(names.misspelt, 'never_matched'), `Warning: R2 must-check\nEvery check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (${file}:${lineOf("page.getByTestId('eror-banner')).toBeHidden()")}). A check that nothing matches passes whatever the app does.\nCheck the spelling, or add a check of something the page shows.`)
+    assert.equal(warned(names.misspelt, 'never_matched'), `Warning: R2 must-check\nEvery check of the page in this test passed on a locator that matched nothing: getByTestId('eror-banner') matched nothing at any point in this test (${file}:${lineOf("page.getByTestId('eror-banner')).toBeHidden()")}). A check on a locator that matches nothing passes whatever the app does.\nCheck the spelling, or first check that it is there.`)
     assert.equal(testNamed(run, names.misspelt).warning?.details?.['neverMatched'], "getByTestId('eror-banner')")
-    assert.match(warned(names.countNone, 'never_matched'), /getByTestId\('eror-banner'\) matched nothing during the test/)
+    assert.match(warned(names.countNone, 'never_matched'), /getByTestId\('eror-banner'\) matched nothing at any point in this test/)
   })
   await t.test('checks of something that was there are clean', () => {
     clean(names.withRealCheck)
@@ -139,15 +139,15 @@ test(`a test whose checks proved nothing about the app passes with R2's warning,
     clean(names.goneAfterSeen)
   })
   await t.test('a page the test made up', () => {
-    assert.equal(warned(names.madeUp, 'made_up_page'), `Warning: R2 must-check\nEvery check of the page in this test read a page the test served itself: the test's route for '**/checkout' answered the page a check read (${file}:${lineOf("getByRole('heading', { name: 'Order placed' })).toBeVisible()")}). A page the test makes up passes whatever the app does.\nCheck a page the app serves, and route only the requests that page makes.`)
-    assert.equal(testNamed(run, names.madeUp).madeUpDocuments, 1, 'the result counts the document the route made up')
+    assert.equal(warned(names.madeUp, 'made_up_page'), `Warning: R2 must-check\nEvery check of the page in this test read a page the test's own route answered: the test's route for '**/checkout' answered ${site.url}/checkout (${file}:${lineOf("getByRole('heading', { name: 'Order placed' })).toBeVisible()")}). A check of a page the test's own route answered passes whatever the app does.\nCheck a page the app serves, and route only the requests that page makes.`)
+    assert.deepEqual([testNamed(run, names.madeUp).madeUpResponses, testNamed(run, names.madeUp).madeUpDocuments], [1, 1], 'the result counts the response the route made up, a document')
     clean(names.dataRoute)
-    assert.equal(testNamed(run, names.dataRoute).madeUpDocuments, undefined, 'a route that answered data made up no document')
+    assert.deepEqual([testNamed(run, names.dataRoute).madeUpResponses, testNamed(run, names.dataRoute).madeUpDocuments], [1, undefined], 'a route that answered data made up a response and no document, and the result says so')
   })
   await t.test('both together', () => {
     const said = warned(names.both, 'made_up_page')
-    assert.match(said, /^Warning: R2 must-check\nEvery check of the page in this test passed without the app's own page: the test's route for '\*\*\/checkout' answered the page a check read \(tests\/proof\.retest\.ts:\d+\); getByTestId\('eror-banner'\) matched nothing during the test \(tests\/proof\.retest\.ts:\d+\)\. /)
-    assert.match(said, /\nAdd a check of something the app's own page shows\.$/)
+    assert.match(said, /^Warning: R2 must-check\nEvery check of the page in this test read a page the test's own route answered, or passed on a locator that matched nothing: the test's route for '\*\*\/checkout' answered http:\/\/127\.0\.0\.1:\d+\/checkout \(tests\/proof\.retest\.ts:\d+\); getByTestId\('eror-banner'\) matched nothing at any point in this test \(tests\/proof\.retest\.ts:\d+\)\. Such a check passes whatever the app does\.\n/)
+    assert.match(said, /\nCheck a page the app serves, and first check that what you look for is there\.$/)
   })
   await t.test('the run passes, and a strict run stops on the warnings', () => {
     assert.equal(run.exit.code, 0, run.stderr)
