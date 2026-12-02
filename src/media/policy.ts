@@ -375,11 +375,9 @@ export class PixelCapturePolicy {
     if (allowed === 'never') {
       return { capture: false, withheld: 'app_rules', message: `The config does not allow ${screenshot ? 'screenshots' : 'recordings'} of ${scope.session}, so Retest took none.` }
     }
-    const now = this.#options.clock()
-    const earliestUs = Math.min(request.span?.earliestUs ?? now, request.span?.arrivedUs ?? now)
-    const arrivedUs = request.span?.arrivedUs ?? now
+    const { earliestUs, arrivedUs } = this.#spanOf(request)
     const shared = request.source === 'window-crop'
-    const overlapping = this.#stretches.filter((stretch) => (shared || stretch.scope.sessionId === scope.sessionId) && stretch.fromUs <= arrivedUs && (stretch.untilUs === undefined || stretch.untilUs > earliestUs))
+    const overlapping = this.#overlapping(scope, shared, earliestUs, arrivedUs)
     const [first] = overlapping
     if (first === undefined) {
       const unread = this.#unconfirmed(scope, shared, arrivedUs)
@@ -402,11 +400,12 @@ export class PixelCapturePolicy {
     const decision = this.decide(request)
     if (decision.capture || decision.pending !== true) return decision
     const scope = scopeOf(request.identity)
-    const arrivedUs = request.span?.arrivedUs ?? this.#options.clock()
+    const { earliestUs, arrivedUs } = this.#spanOf(request)
     const shared = request.source === 'window-crop'
     const { promise, resolve } = Promise.withResolvers<void>()
+    // Decided once nothing waits for a read or a look, or once a stretch withholds the capture whatever comes.
     const check = (): void => {
-      if (this.#unconfirmed(scope, shared, arrivedUs) === undefined) resolve()
+      if (this.#unconfirmed(scope, shared, arrivedUs) === undefined || this.#overlapping(scope, shared, earliestUs, arrivedUs).length > 0) resolve()
     }
     this.#waiting.add(check)
     const timer = setTimeout(resolve, Math.max(0, timeoutMs))
@@ -451,7 +450,7 @@ export class PixelCapturePolicy {
     if (masking.masks) this.#record({ ...watch.scope, type: 'capture.masked_entry', secret: watch.secret, atUs: readUs })
     else {
       watch.stretch = this.#open({ scope: watch.scope, secret: watch.secret, field: watch.field, cause: masking.shows, fromUs: readUs })
-      this.#arm(watch.scope)
+      this.#arm(watch.scope, readUs)
     }
     this.#wake()
   }
@@ -466,11 +465,12 @@ export class PixelCapturePolicy {
     if (read.state === 'unread') return 'watch'
     const shows = read.state === 'shows'
     // A field that showed its text, or changed in a way no read can see after the fact, is withheld from the read before.
+    // From the read before, the secret can be in another field of the page: shown, or in a field that took a masked
+    // one's place.
+    if (shows || read.changed || read.state === 'gone') this.#arm(watch.scope, watch.confirmedUs)
     if ((shows || read.changed) && watch.stretch === undefined) {
       watch.stretch = this.#open({ scope: watch.scope, secret: watch.secret, field: watch.field, cause: shows ? 'text' : 'unknown', fromUs: watch.confirmedUs })
     }
-    // From here on the secret can be in another field of the page: shown, or in a field that took a masked one's place.
-    if (shows || read.changed || read.state === 'gone') this.#arm(watch.scope)
     if (shows) return this.#woken('watch')
     if (watch.stretch !== undefined && read.state === 'ended') {
       // The document went, and its pixels may stay on screen until the next one paints, which a look sees.
@@ -669,18 +669,22 @@ export class PixelCapturePolicy {
       if (watch.found === undefined && watch.stretch === undefined) {
         this.#open({ scope: watch.scope, secret: watch.secret, field: watch.field, cause: 'unknown', fromUs: watch.confirmedUs })
         watch.ended = true
-        this.#arm(watch.scope)
+        this.#arm(watch.scope, watch.confirmedUs)
       }
     }
     this.#wake()
   }
 
-  // A secret can be on the page outside its field's own reads: the driver looks at the page from now on, and every
-  // capture of the session waits for a look after it too.
-  #arm(scope: Scope): void {
+  // A secret can be on the page outside its field's own reads from `fromUs` on: the driver looks at the page from now
+  // on, and every capture of the session taken after that moment waits for a look after it too. What was taken before
+  // it the field's own reads already decided.
+  #arm(scope: Scope, fromUs: number): void {
     const page = this.#pages.get(scope.sessionId)
-    if (page !== undefined) page.armed = true
+    if (page === undefined || page.armed) return
+    page.armed = true
+    page.confirmedUs = Math.max(page.confirmedUs, fromUs)
   }
+
 
   // What has not looked at the session, or at any session for a Mac window capture, since `arrivedUs` and has no stretch
   // of its own that already decides: a fill's watch that has not read its field, or a page's watch that has not looked
@@ -694,7 +698,21 @@ export class PixelCapturePolicy {
     return undefined
   }
 
+  // When a capture could have been taken: from when it was asked for, or now, until it arrived, or now.
+  #spanOf(request: PixelRequest): { earliestUs: number; arrivedUs: number } {
+    const now = this.#options.clock()
+    const arrivedUs = request.span?.arrivedUs ?? now
+    return { earliestUs: Math.min(request.span?.earliestUs ?? now, arrivedUs), arrivedUs }
+  }
+
+  // The stretches of the session, or of any session for a Mac window capture, that overlap the time a capture could
+  // have been taken.
+  #overlapping(scope: Scope, shared: boolean, earliestUs: number, arrivedUs: number): Stretch[] {
+    return this.#stretches.filter((stretch) => (shared || stretch.scope.sessionId === scope.sessionId) && stretch.fromUs <= arrivedUs && (stretch.untilUs === undefined || stretch.untilUs > earliestUs))
+  }
+
   #woken(answer: FieldWatchAnswer): FieldWatchAnswer {
+
     this.#wake()
     return answer
   }

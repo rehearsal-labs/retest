@@ -138,6 +138,8 @@ describe('a secret typed into a field that shows its text', () => {
     assert.equal(kept(made, frame(4000, 5010)), false)
     assert.equal(pending(made, frame(5030, 5100)), true)
     made.fieldRead(entry, read('gone', 5200, 5210))
+    assert.equal(pending(made, frame(5030, 5100)), true, 'the field could be put back elsewhere, so the page is looked at too')
+    made.pageLooked(web, look('clear', 5150, 5160))
     assert.equal(kept(made, frame(5030, 5100)), true, 'a sign-in no longer hides the rest of the test')
     // The page put the same field back.
     made.fieldRead(entry, read('shows', 7000, 7010, true))
