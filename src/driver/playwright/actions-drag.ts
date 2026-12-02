@@ -10,8 +10,8 @@ import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
-import { awaitReady, coveringOf, deliver, endWatch, staleMatch, startWatch, thrownFailure } from './actions.ts'
-import { lastFailedCheck, notReady } from './actions-failures.ts'
+import { awaitReady, centreOf, deliver, endWatch, staleMatch, startWatch, thrownFailure } from './actions.ts'
+import { centreFailure, lastFailedCheck, notReady } from './actions-failures.ts'
 import { Call, DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
 import { readLook } from './finders.ts'
@@ -69,8 +69,9 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   if (!progress.pressing && isTimeout(error) && session.lost() === undefined) {
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
-      const covering = failed === 'hit-target' ? await coveringOf(from.locator) : null
-      return { ok: false, failure: notReady(action, failed, covering, call.deadline.budgetMs, { subject: { role: 'source', named: source } }) }
+      const subject = { subject: { role: 'source', named: source } } as const
+      if (failed === 'hit-target') return { ok: false, failure: centreFailure(action, await centreOf(from.locator), call.deadline.budgetMs, subject) }
+      return { ok: false, failure: notReady(action, failed, null, call.deadline.budgetMs, subject) }
     }
   }
   // A page too busy to answer the watch could not say whether it began an HTML drag: Retest cancels the drag as one, and
@@ -187,8 +188,10 @@ async function dropStopped(failure: Failure, { action, target, to }: { readonly 
   if (await targetGone(to)) {
     return { class: 'not_actionable', message: `Could not ${action}: ${target} left the page while Retest dragged. ${unheard}`, details: { element: 'target', check: 'attached', through, inputSent: true } }
   }
-  // Nothing covers the target where it stands now: it moved away from the point the drop was aimed at.
-  if ((await coveringOf(to.locator)) === null) {
+  // Nothing covers the target where it stands now: it moved away from the point the drop was aimed at. A look that gave no
+  // answer tells nothing of a move, and the guard's own word of the element on top stands.
+  const centre = await centreOf(to.locator)
+  if (centre.kind === 'clear' || centre.kind === 'nothing') {
     return {
       class: 'not_actionable',
       message: `Could not ${action}: ${target} moved while Retest dragged, and the drop would have landed on another element, ${by}. ${unheard}`,
@@ -209,12 +212,12 @@ async function dropMissed({ action, target, to }: { readonly action: string; rea
   if (await targetGone(to)) {
     return { class: 'not_actionable', message: `Could not ${action}: ${target} left the page while Retest dragged, so the drag ended with nothing dropped.`, details: { element: 'target', check: 'attached', through, inputSent: true } }
   }
-  const covering = await coveringOf(to.locator)
-  if (covering !== null) {
+  const centre = await centreOf(to.locator)
+  if (centre.kind === 'covered') {
     return {
       class: 'not_actionable',
-      message: `Could not ${action}: another element, ${covering}, covered the centre of ${target} when Retest was to drop, so the drag ended with nothing dropped.`,
-      details: { element: 'target', check: 'hit-target', covering, through, inputSent: true },
+      message: `Could not ${action}: another element, ${centre.by}, covered the centre of ${target} when Retest was to drop, so the drag ended with nothing dropped.`,
+      details: { element: 'target', check: 'hit-target', covering: centre.by, through, inputSent: true },
     }
   }
   return { class: 'not_actionable', message: `Could not ${action}: the page began an HTML drag, and no drag event reached ${target}, so nothing was dropped.`, details: { element: 'target', check: 'drop', through, inputSent: true } }
