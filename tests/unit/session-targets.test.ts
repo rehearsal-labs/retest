@@ -19,7 +19,7 @@ describe("the browser of a session holder's web target", () => {
     }
   })
 
-  test('a target that names its program keeps it, and one that names none gets Playwright's own build of its engine', async () => {
+  test("a target that names its program keeps it, and one that names none gets Playwright's own build of its engine", async () => {
     assert.deepEqual(await findWebTarget('shop', { name: 'chromium', browser: 'chromium', executablePath: '/opt/chromium/chrome', headless: true }), { ok: true, target: { engine: 'chromium', executablePath: '/opt/chromium/chrome', headless: true } })
     for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
       const found = await findWebTarget('shop', { name: engine, browser: engine, headless: true })
