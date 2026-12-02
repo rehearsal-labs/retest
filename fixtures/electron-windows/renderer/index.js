@@ -26,10 +26,12 @@ document.querySelector('[data-testid="open-settings-later"]').addEventListener('
 })
 
 // One click, two windows: the main process makes the settings window first, then this document opens a notes window, or
-// the main process makes a help window.
+// the main process makes a help window. Each click closes the notes window of the click before.
+let lastNotes = null
 document.querySelector('[data-testid="open-settings-and-notes"]').addEventListener('click', async () => {
+  lastNotes?.close()
   await window.fixture.openSettingsSlowly()
-  window.open('notes.html', '_blank', 'width=380,height=320')
+  lastNotes = window.open('notes.html', '_blank', 'width=380,height=320')
 })
 
 document.querySelector('[data-testid="open-settings-and-help"]').addEventListener('click', () => {

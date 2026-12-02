@@ -20,16 +20,19 @@ ipcMain.handle('settings:open', () => openSettings())
 
 // Two windows at one click, the settings window made first and showing its page last: after it the first window's
 // document opens a notes window, or the main process makes a help window. A wait of the test takes the settings window
-// whichever of the two Playwright tells of first.
+// whichever of the two Playwright tells of first. Each click closes the help window of the click before, so a test of
+// many clicks ends with few windows open.
+let lastHelp
 function openSettingsSlowly() {
   const settings = new BrowserWindow({ width: 380, height: 320, x: 40, y: 40, title: 'Settings', webPreferences })
   setTimeout(() => void settings.loadFile(here('./renderer/settings.html')), 300)
 }
 ipcMain.handle('settings:open-slowly', () => openSettingsSlowly())
 ipcMain.handle('settings:open-slowly-with-help', () => {
+  if (lastHelp !== undefined && !lastHelp.isDestroyed()) lastHelp.close()
   openSettingsSlowly()
-  const help = new BrowserWindow({ width: 380, height: 320, x: 80, y: 80, title: 'Help', webPreferences })
-  void help.loadFile(here('./renderer/help.html'))
+  lastHelp = new BrowserWindow({ width: 380, height: 320, x: 80, y: 80, title: 'Help', webPreferences })
+  void lastHelp.loadFile(here('./renderer/help.html'))
 })
 ipcMain.handle('settings:open-later', () => {
   setTimeout(openSettings, 400)
