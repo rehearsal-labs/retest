@@ -59,7 +59,7 @@ test("a picture's options need what only the Playwright driver declares, and opt
 })
 
 test('a read of a watched field tells the policy whether it masks, shows, holds nothing or left its document', () => {
-  const field = { known: true as const, kind: 'input' as const, inputType: 'password', connected: true, empty: false, changes: 0 }
+  const field = { known: true as const, kind: 'input' as const, inputType: 'password', connected: true, empty: false, changes: 0, transition: false }
   assert.equal(stateOf(field), 'masks')
   assert.equal(stateOf({ ...field, inputType: 'PASSWORD' }), 'masks')
   assert.equal(stateOf({ ...field, inputType: 'text' }), 'shows')

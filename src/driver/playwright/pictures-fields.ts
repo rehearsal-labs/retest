@@ -53,6 +53,13 @@ const salt = randomBytes(16).toString('hex')
 export const wholeWalkEveryMs = 2000
 
 /**
+ * How long, in milliseconds, every look walks the whole document after a field that held a typed secret was emptied,
+ * taken out or changed: a page that moves a secret, as into a field of a shadow root it attaches to an element already
+ * in place, which no observer hears, moves it then.
+ */
+export const wholeWalkAfterChangeMs = 2000
+
+/**
  * SHA-256 of a text's UTF-8 bytes, as lowercase hex, written as JavaScript source for the finder, which runs it in the
  * browser: `digestOf(text)`. Its constants are written out, so every engine computes the same digest Node.js does.
  */
@@ -130,12 +137,16 @@ const engineSource = String.raw`(() => {
   const documentAll = Document.prototype.querySelectorAll
   const fragmentAll = DocumentFragment.prototype.querySelectorAll
   const elementAll = Element.prototype.querySelectorAll
+  const matchesOf = Element.prototype.matches
+  const rootElement = Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement').get
+  const activeTransition = Object.getOwnPropertyDescriptor(Document.prototype, 'activeViewTransition')?.get
   const contains = Node.prototype.contains
   const rootOf = Node.prototype.getRootNode
   const decode = (body) => JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')))
   ` + digestSource + String.raw`
   const salt = '` + salt + String.raw`'
   const wholeWalkEveryMs = ` + String(wholeWalkEveryMs) + String.raw`
+  const wholeWalkAfterChangeMs = ` + String(wholeWalkAfterChangeMs) + String.raw`
 
   const kindOf = (element) => {
     if (element instanceof HTMLInputElement) return 'input'
@@ -164,6 +175,18 @@ const engineSource = String.raw`(() => {
     for (let root = rootOf.call(element); root instanceof ShadowRoot; root = rootOf.call(root.host)) back.observe(root, { childList: true, subtree: true })
     return state
   }
+  // Whether a view transition runs in the document. Until it ends it can draw a picture of the page from before it,
+  // over the page or over the next document, so a field the page emptied or left can still be on screen.
+  const transitioning = () => {
+    if (activeTransition !== undefined && activeTransition.call(document) != null) return true
+    const root = rootElement.call(document)
+    if (root === null) return false
+    try {
+      return matchesOf.call(root, ':active-view-transition')
+    } catch {
+      return false
+    }
+  }
   const read = (state) => {
     const { element } = state
     const kind = kindOf(element)
@@ -175,6 +198,7 @@ const engineSource = String.raw`(() => {
       connected: connected.call(element),
       empty: value === '' && !(kind === 'input' && unreadable(element)),
       changes: state.changes,
+      transition: transitioning(),
     }
   }
   // The fields a look reads, found by one walk of the document and of every open shadow root in it, then kept up to date
@@ -185,6 +209,10 @@ const engineSource = String.raw`(() => {
   const observed = new WeakSet()
   const added = []
   let walkedAt = undefined
+  // Until when every look walks the whole document, after a field that held a typed secret was emptied, taken out or
+  // changed; and the fields the last look found holding one.
+  let wholeUntil = 0
+  let holding = new Set()
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       if (record.type === 'attributes') added.push(record.target)
@@ -210,8 +238,8 @@ const engineSource = String.raw`(() => {
     if (node instanceof Element) enter(node)
     for (const element of all.call(node, '*')) enter(element)
   }
-  const refresh = () => {
-    if (walkedAt === undefined || now.call(performance) - walkedAt > wholeWalkEveryMs) {
+  const refresh = (whole) => {
+    if (whole || walkedAt === undefined || now.call(performance) < wholeUntil || now.call(performance) - walkedAt > wholeWalkEveryMs) {
       tracked.clear()
       added.length = 0
       observe(document)
@@ -251,10 +279,11 @@ const engineSource = String.raw`(() => {
   // match.
   const look = (request) => {
     if (request.digests.length === 0 && request.latest === null) return null
-    refresh()
+    refresh(request.whole)
     const secrets = new Map(request.digests.map((entry) => [entry.digest, entry.secret]))
     const skipped = new Set(request.skip.map((token) => fields.get(token)?.element))
     let found = null
+    const held = new Set()
     for (const element of tracked) {
       // A field taken out is walked again when the page puts it back.
       if (!connected.call(element)) {
@@ -266,10 +295,17 @@ const engineSource = String.raw`(() => {
       if (shown === undefined) continue
       if (shown === true) {
         found ??= request.latest
+        held.add(element)
         continue
       }
-      for (const digest of digestsOf(element, shown)) if (found === null && secrets.has(digest)) found = secrets.get(digest)
+      for (const digest of digestsOf(element, shown)) {
+        if (!secrets.has(digest)) continue
+        found ??= secrets.get(digest)
+        held.add(element)
+      }
     }
+    for (const element of holding) if (!held.has(element)) wholeUntil = now.call(performance) + wholeWalkAfterChangeMs
+    holding = held
     return found
   }
 
@@ -283,7 +319,10 @@ const engineSource = String.raw`(() => {
       asked = true
       frameRequest(() => { rendered = true })
     }
-    return { painted: paints.call(performance, 'paint').length > 0, rendered }
+    // A view transition can still show the document before this one, however this one has painted.
+    const moving = transitioning()
+    return { painted: !moving && paints.call(performance, 'paint').length > 0, rendered: !moving && rendered }
+
   }
   // Plain elements: a name of Retest's own could be defined by the page as a custom element, whose constructor runs.
   const answer = (value) => {
@@ -335,6 +374,7 @@ const readSchema = s.union([
     connected: s.boolean(),
     empty: s.boolean(),
     changes: s.number({ integer: true, min: 0 }),
+    transition: s.boolean(),
   }),
   s.object({ known: s.literal(false) }),
 ])
@@ -342,7 +382,7 @@ const readSchema = s.union([
 const lookSchema = s.object({ holds: s.nullable(s.string()), painted: s.boolean(), rendered: s.boolean() })
 
 /** What one read of a field answered: the field in its document, or `known: false` when its document no longer has it. */
-type FieldAnswer = { known: true; kind: 'input' | 'textarea' | 'editable' | 'other'; inputType: string | null; connected: boolean; empty: boolean; changes: number }
+type FieldAnswer = { known: true; kind: 'input' | 'textarea' | 'editable' | 'other'; inputType: string | null; connected: boolean; empty: boolean; changes: number; transition: boolean }
 type ReadAnswer = FieldAnswer | { known: false }
 
 /**
@@ -386,7 +426,7 @@ function lookAnswer(text: string | null): { readonly holds: string | null; reado
  * What a read of a field says to the policy: it holds nothing, left its document, masks what it holds (an input of type
  * `password`), or shows it.
  *
- * @example stateOf({ known: true, kind: 'input', inputType: 'password', connected: true, empty: false, changes: 0 }) // 'masks'
+ * @example stateOf({ known: true, kind: 'input', inputType: 'password', connected: true, empty: false, changes: 0, transition: false }) // 'masks'
  */
 export function stateOf(answer: ReadAnswer, browser: { readonly reveals: boolean } = { reveals: false }): FieldRead['state'] {
   if (!answer.known) return 'ended'
@@ -420,7 +460,7 @@ type Typed = { readonly digests: readonly string[]; readonly origins: Set<string
 // What a page's looks compare: each secret typed in the page by name, in the order typed, the frames whose document went
 // while a watched field was in them, which a look waits to see painted, and the watch the latest fill gave. `ended` once
 // the policy said the page's watch is over.
-type Looks = { readonly secrets: Map<string, Typed>; readonly unpainted: Set<Frame>; watch: SecretFieldWatch; ended: boolean }
+type Looks = { readonly secrets: Map<string, Typed>; readonly unpainted: Set<Frame>; watch: SecretFieldWatch; ended: boolean; wholeUntil: number }
 
 // A page's watched fields, the tokens of fields found and not yet read, which a look leaves to their own reads, and
 // its looks.
@@ -443,7 +483,7 @@ function watcherOf(session: PageSession): Watcher {
 export function watchNextFill(session: PageSession, watch: SecretFieldWatch): void {
   next.set(session, watch)
   const watcher = watcherOf(session)
-  if (watcher.looks === undefined) watcher.looks = { secrets: new Map(), unpainted: new Set(), watch, ended: false }
+  if (watcher.looks === undefined) watcher.looks = { secrets: new Map(), unpainted: new Set(), watch, ended: false, wholeUntil: 0 }
   else Object.assign(watcher.looks, { watch, ended: false })
   keepReading(session, watcher)
 }
@@ -552,9 +592,18 @@ async function readOnce(session: PageSession, watcher: Watcher, field: Watched):
     // A frame that went while it was read takes the field with it; any other failure is a read that did not answer.
     return tell(session.page.isClosed() || frame.isDetached() ? 'ended' : 'unread', false)
   }
+  const state = stateOf(answer, { reveals: revealsPasswords(session) })
+  // While a view transition runs, the field's document can still show a picture of it from before, so a field that no
+  // longer shows the secret is no proof yet: the read confirms nothing, and a change is told at the read after it.
+  if (answer.known && answer.transition && state !== 'shows') return tell('unread', false)
   const changed = answer.known && answer.changes > field.changes
   if (answer.known) field.changes = answer.changes
-  const told = tell(stateOf(answer, { reveals: revealsPasswords(session) }), changed)
+  // A page that moves a secret out of a field moves it now: the looks walk the whole page for a while.
+  if (changed || state === 'empty' || state === 'gone') {
+    const looks = watcher.looks
+    if (looks !== undefined) looks.wholeUntil = performance.now() + wholeWalkAfterChangeMs
+  }
+  const told = tell(state, changed)
   if (told === 'done' && answer.known) void ownPartIn(frame, engineName, fieldPart({ op: 'forget', token })).textContent({ timeout: readTimeoutMs }).catch(() => undefined)
   return told
 }
@@ -579,7 +628,8 @@ async function lookOnce(session: PageSession, watcher: Watcher, looks: Looks): P
   for (const frame of frames) {
     const secrets = typedOn(frame)
     const digests = secrets.flatMap(([secret, typed]) => typed.digests.map((digest) => ({ digest, secret })))
-    const request = fieldPart({ op: 'look', digests, latest: secrets.at(-1)?.[0] ?? null, skip: [...watcher.found], reveals })
+    const request = fieldPart({ op: 'look', digests, latest: secrets.at(-1)?.[0] ?? null, skip: [...watcher.found], reveals, whole: performance.now() < looks.wholeUntil })
+
     let answer: { readonly holds: string | null; readonly painted: boolean; readonly rendered: boolean }
     try {
       answer = lookAnswer(await ownPartIn(frame, engineName, request).textContent({ timeout: readTimeoutMs }))
