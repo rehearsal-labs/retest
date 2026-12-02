@@ -220,8 +220,9 @@ connection closes, as a cancelled MCP request does, stops its call.
   since the session opened or was kept (`since`). The holder starts a watch on each session's page as it opens or is
   kept (`screen-watch.ts`), through the driver's own `onUnwaitedDialog` and `collectDiagnostics`; a driver that
   collects none says so.
-- Every text is redacted with every value the session knows as a secret: a kept screen's run's, and for an opened
-  session, the starter's `env` values and each value a function source gave a line.
+- Every text is redacted with every value the holder knows as a secret: the starter's `env` values, and each value a
+  function source or an inbox gave a line of any of its opened sessions. A kept screen's text is redacted with its run's
+  values first.
 
 `try({ session, line })` runs one line of test code on the screen through the runner's `runLine` (`try-line.ts`), so
 every rule is a test's: the runner judges each look, a secret is typed by name only, and no click is forced. The line

@@ -11,14 +11,14 @@ import type { AppServerHandle } from '../runner/app-server.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
 import type { HeldPage, KeptRun } from '../runner/held-page.ts'
 import type { LinePage } from '../runner/run-line.ts'
-import type { LookScreen } from './look.ts'
+import type { Hiding, LookScreen } from './look.ts'
 import type { PlannedRun, RunTest } from './run-call.ts'
 import type { HolderSettings } from './settings.ts'
 import type { FindTarget, HostTargets } from './targets.ts'
 import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndArgs, EndedSession, EndingKind, HelloAnswer, HolderEndReason, HolderFacts, KeptFrom, ListAnswer, LookArgs, OpenAnswer, OpenArgs, RunAnswer, RunArgs, SessionFacts, SessionRequest, TryArgs } from './wire.ts'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { AgentHost, AgentHostError, TeachingRedactor, withLogRedactor, withStandInBrowsers } from '../agent/host.ts'
+import { AgentHost, AgentHostError, withLogRedactor, withStandInBrowsers } from '../agent/host.ts'
 import { closeGraceMs } from '../driver/contract.ts'
 import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
@@ -99,8 +99,8 @@ export type HolderOptions = {
 
 /**
  * A session the holder keeps: its id, the agent session, the app and target it runs, its engine and base URL, the
- * secrets it may type, when it opened and was last called, and the call it runs now. `redactor` knows every value the
- * session may type, `lineSecrets` are the secrets a line on it may type, `watch` hears its page between two looks, and
+ * secrets it may type, when it opened and was last called, and the call it runs now. `redactor` is the holder's own, which
+ * knows every value any of its opened sessions may type or read, `lineSecrets` are the secrets a line on it may type, `watch` hears its page between two looks, and
  * `looked` says whether it was looked at yet.
  */
 export type HeldSession = {
@@ -187,8 +187,9 @@ export class SessionHolder {
   readonly #now: () => Date
   readonly #sessions = new Map<string, HeldSession>()
   readonly #kept = new Map<string, KeptScreen>()
-  // Every value any of the holder's sessions knows, the config's among them, which each session's redactor teaches it.
-  // It hides them in what no one session reads: its app servers' logs and its browsers' logs.
+  // Every value the holder knows: the config's, and every value a line of any of its opened sessions read. It is each
+  // opened session's redactor, since every session of a holder belongs to one project, and it hides them in a kept
+  // screen's text after the run's own redactor, and in its app servers' and browsers' logs.
   readonly #redactor = new Redactor()
   // The app servers the holder started for opened sessions, by app, stopped when the holder ends.
   readonly #servers = new Map<string, AppServerHandle>()
@@ -299,7 +300,7 @@ export class SessionHolder {
 
   // A failure of the holder's own, hidden by every value any session or kept screen knows, since it names no one session.
   #redactAll(problem: Failure): Failure {
-    const redactors = [...[...this.#sessions.values()].map((held) => held.redactor), ...[...this.#kept.values()].map((screen) => screen.page.redactor)]
+    const redactors = [this.#redactor, ...[...this.#kept.values()].map((screen) => screen.page.redactor)]
     return redactors.reduce((hidden, redactor) => redactor.redactFailure(hidden), problem)
   }
 
@@ -379,10 +380,10 @@ export class SessionHolder {
     })
     if (!opened.ok) return { ok: false, failure: this.#redactor.redactFailure(opened.failure) }
     const { session } = opened
-    // The session's own redactor, which every line on it teaches, and which teaches the holder's. Only the process that
-    // started the holder shares its environment, so only its sessions type its secrets; every session hides them.
-    const redactor = new TeachingRedactor(this.#redactor)
-    teach(redactor, bound, bound.secrets)
+    // The holder's redactor, which every line on every opened session teaches, so a look or a try of one session hides
+    // what another learned. Only the process that started the holder shares its environment, so only its sessions type
+    // its secrets; every session hides them.
+    const redactor = this.#redactor
     const lineSecrets = starter ? taughtSecrets(bound, redactor) : withheldSecrets(bound.secretNames)
     const watch = await ScreenWatch.start(session.page, (text) => redactor.redact(text), bound.timeouts.action)
     if (this.#stopping !== undefined) {
@@ -560,7 +561,8 @@ export class SessionHolder {
       await page.release()
       return `The browser of ${page.app} was lost as the run ended, so no screen was kept.`
     }
-    const watch = await ScreenWatch.start(page.page, (text) => page.redactor.redact(text), page.timeouts.action)
+    const hiding = this.#keptHiding(page)
+    const watch = await ScreenWatch.start(page.page, (text) => hiding.redact(text), page.timeouts.action)
     if (this.#stopping !== undefined || !page.connected) {
       watch.stop()
       await page.release()
@@ -671,10 +673,11 @@ export class SessionHolder {
   async #onKept(screen: KeptScreen, call: { readonly call: 'look'; readonly args: LookArgs } | { readonly call: 'try'; readonly args: TryArgs }, signal: AbortSignal | undefined): Promise<CallAnswer> {
     this.#renewKept(screen)
     const { page } = screen
-    if (call.call === 'try') return tryLine({ session: screen.id, on: page, redactor: page.redactor }, call.args, signal)
+    const hiding = this.#keptHiding(page)
+    if (call.call === 'try') return tryLine({ session: screen.id, on: page, redactor: hiding }, call.args, signal)
     // The run's own config named the attribute its test ids were read from, which the held page carries (C-004).
     const attribute = page.testIdAttribute === undefined ? {} : { testIdAttribute: page.testIdAttribute }
-    const look: LookScreen = { id: screen.id, app: screen.app, page: page.page, redactor: page.redactor, readWithinMs: page.timeouts.action, watch: screen.watch, kept: screen.from, looked: screen.looked, ...attribute }
+    const look: LookScreen = { id: screen.id, app: screen.app, page: page.page, redactor: hiding, readWithinMs: page.timeouts.action, watch: screen.watch, kept: screen.from, looked: screen.looked, ...attribute }
     const answer = await lookAt(look, call.args, signal)
     if (answer.ok) screen.looked = true
     return answer
@@ -830,7 +833,7 @@ export class SessionHolder {
       app: screen.app,
       target: screen.target,
       engine: screen.engine,
-      address: url === undefined ? null : page.redactor.redact(sanitizeUrl(url)),
+      address: url === undefined ? null : this.#keptHiding(page).redact(sanitizeUrl(url)),
       baseUrl: page.baseUrl ?? null,
       openedAt: screen.openedAt.toISOString(),
       lastCallAt: screen.lastCallAt.toISOString(),
@@ -838,6 +841,12 @@ export class SessionHolder {
       browser: { product: page.browser.product, version: page.browser.version, processIds: [...screen.processIds] },
       kept: screen.from,
     }
+  }
+
+  // A kept screen's text hidden with what its run learned, then with every value the holder knows, which its opened
+  // sessions' lines taught it.
+  #keptHiding(page: HeldPage): Hiding {
+    return { redact: (text) => this.#redactor.redact(page.redactor.redact(text)), redactFailure: (failure) => this.#redactor.redactFailure(page.redactor.redactFailure(failure)) }
   }
 
   // A session that ended, however it ended, leaves the holder and is remembered with how it ended.
