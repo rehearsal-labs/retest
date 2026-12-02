@@ -74,10 +74,14 @@ export const endWithinMs = 10_000
 export const endAnswerWithinMs = 30_000
 
 /**
- * How long after a holder began to end its record is still taken for that holder. A record marked longer ago is a
- * holder that died as it ended, whatever process has its id now.
+ * How long after a holder last renewed its ending mark the mark still names it. An ending holder renews it every few
+ * seconds until it has closed its browsers and app servers, so a mark older than this is a holder that died as it ended,
+ * whatever process has its id now.
  */
-export const endingRecordMs = 60_000
+export const endingRecordMs = 15_000
+
+// How long a look at the project's address waits for an answer: only whether something takes the connection counts.
+const probeAnswerMs = 1000
 
 const holderEntry = fileURLToPath(new URL(`./holder-main${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 
@@ -116,11 +120,11 @@ export class SessionClient {
     if (first.kind === 'stopped') return stopped()
     const starts = startingCalls.has(call.call)
     if (first.kind === 'answered' && (!starts || !isEnding(first.reply))) return replied(first.reply)
-    // A holder that is ending took no call, and is waited for until it leaves its place. One that took the call and
-    // broke, and keeps running past that wait, is never replaced.
+    // A holder that is ending took no call, and is waited for until it leaves its place. One that still holds the project
+    // after that wait, ending or answering nothing, is never replaced: no second holder starts beside it.
     const left = await leaving(place, signal)
-    if (left === 'stopped') return stopped()
-    if (first.kind === 'cut' && left === 'there') return { ok: false, failure: refusal('session_lost', first.problem, 'holder-cut') }
+    if (left.kind === 'stopped') return stopped()
+    if (left.kind === 'there') return { ok: false, failure: stillHeld(place, left.ending) }
     const lastHolder = first.kind === 'answered' ? undefined : readLastHolder(place)
     const last = lastHolder === undefined ? {} : { lastHolder }
     if (!starts) return { ...noHolderAnswer(call, lastHolder), ...last }
@@ -179,16 +183,11 @@ export class SessionClient {
     if (asked.kind === 'stopped') return stopped()
     if (asked.kind === 'absent' || asked.kind === 'cut') {
       // Nothing listens, or the connection was cut: a holder that is ending has stopped listening and closes its
-      // browsers before it leaves its place, so the run waits for it, as for one that answered.
+      // browsers and app servers before it leaves its place, and one that takes the connection and answers nothing still
+      // holds them, so the run waits for either, and never starts beside one.
       const left = await leaving(place, signal)
-      if (left === 'stopped') return stopped()
-      if (left === 'there' && asked.kind === 'cut') return { ok: false, failure: refusal('session_lost', asked.problem, 'holder-cut') }
-      if (left === 'there') {
-        const pid = readLastHolder(place)
-        const named = pid?.kind === 'died' ? ` (process ${pid.pid})` : ''
-        const message = `The session holder for this project${named} answers no call and did not end within ${endWithinMs} ms, so Retest ran nothing. Its log is ${place.log}.`
-        return { ok: false, failure: refusal('setup_failed', message, 'holder-start') }
-      }
+      if (left.kind === 'stopped') return stopped()
+      if (left.kind === 'there') return { ok: false, failure: stillHeld(place, left.ending) }
       const last = readLastHolder(place)
       return last?.kind === 'died' ? { ok: true, lastHolder: last } : { ok: true }
     }
@@ -198,10 +197,7 @@ export class SessionClient {
     const { pid, sessions } = read.value
     const deadline = performance.now() + endWithinMs
     while (holderEnding(place, pid)) {
-      if (performance.now() > deadline) {
-        const message = `The session holder for this project (process ${pid}) closed its sessions and did not end within ${endWithinMs} ms, so Retest ran nothing. Its log is ${place.log}.`
-        return { ok: false, failure: refusal('setup_failed', message, 'holder-start') }
-      }
+      if (performance.now() > deadline) return { ok: false, failure: stillHeld(place, true) }
       await sleep(25)
     }
     return { ok: true, lastHolder: { kind: 'ended', endedAt: new Date().toISOString(), why: 'stopped', sessions } }
@@ -279,11 +275,10 @@ export function forkHolder(start: HolderStart): Promise<HolderStartMessage> {
 }
 
 /**
- * Whether the holder a record names is ending and still runs, so a call it cut short is not a reason to start another,
- * and a run waits for it to leave: it marked its record as it began to end, less than `endingRecordMs` ago, and a
- * process runs under its id. `pid` narrows it to the holder that answered an end. A record with no such mark is a holder
- * that died, whatever process has its id now, since a holder marks its record before it stops answering. A holder
- * removes its record once it has closed its sessions and its socket, and then it exits.
+ * Whether the holder a record names is ending: it renewed the mark on its record less than `endingRecordMs` ago, and a
+ * process runs under its id. `pid` narrows it to the holder that answered an end. An ending holder renews its mark until
+ * it has closed its browsers and app servers, then removes its record and exits, so a stale mark is a holder that died
+ * as it ended, whatever process has its id now.
  */
 function holderEnding(place: HolderPlace, pid?: number): boolean {
   const ending = endingHolder(place)
@@ -291,19 +286,52 @@ function holderEnding(place: HolderPlace, pid?: number): boolean {
   return Date.now() - ending.since < endingRecordMs && isAlive(ending.pid)
 }
 
+// Where the project's holder stands after a call it did not answer: gone, still there (ending, or answering nothing), or
+// the caller stopped waiting.
+type Leaving = { readonly kind: 'left' } | { readonly kind: 'there'; readonly ending: boolean } | { readonly kind: 'stopped' }
+
 /**
- * Waits, at most `endWithinMs`, while the project's place is held by a holder that runs and did not answer: one that is
- * ending has stopped listening and leaves its place once it has closed its browsers. Says whether it `left`, is still
- * `there`, or the caller `stopped` waiting. A holder that died, or none, has left at once.
+ * Waits, at most `endWithinMs`, while a holder still holds the project: one that is ending, whose fresh mark says it is
+ * still closing its browsers and app servers, or one that still takes a connection at the project's address and did not
+ * answer. A dead holder's socket takes nothing and its mark goes stale, so a dead holder has left at once, whatever
+ * process has its id now.
  */
-async function leaving(place: HolderPlace, signal: AbortSignal | undefined): Promise<'left' | 'there' | 'stopped'> {
+async function leaving(place: HolderPlace, signal: AbortSignal | undefined): Promise<Leaving> {
   const deadline = performance.now() + endWithinMs
-  while (holderEnding(place)) {
-    if (signal?.aborted === true) return 'stopped'
-    if (performance.now() > deadline) return 'there'
-    await sleep(25)
+  for (;;) {
+    if (signal?.aborted === true) return { kind: 'stopped' }
+    const ending = holderEnding(place)
+    if (!ending && !(await listensAt(place, signal))) return { kind: 'left' }
+    if (performance.now() > deadline) return { kind: 'there', ending }
+    await sleep(ending ? 25 : 250)
   }
-  return 'left'
+}
+
+/**
+ * Whether something takes a connection at the project's address. A holder listens until it begins to end, and a dead
+ * holder's socket or pipe takes nothing, so this is the holder itself, alive, whatever its record says.
+ */
+async function listensAt(place: HolderPlace, signal: AbortSignal | undefined): Promise<boolean> {
+  const address = currentAddress(place)
+  if (address === undefined) return false
+  const context: CallContext = { id: `probe-${randomUUID()}`, retest: retestVersion, config: place.project }
+  const probe = await exchange(address, context, { call: 'hello', args: {} }, { connectWithinMs, answerWithinMs: probeAnswerMs, ...(signal === undefined ? {} : { signal }) })
+  return probe.kind === 'answered' || probe.kind === 'cut'
+}
+
+/**
+ * The refusal of a call while the project's holder still holds it, and so holds its browsers and app servers: what it is
+ * doing, and how to stop it. No second holder starts beside it, since a run beside it could reuse its app server.
+ */
+function stillHeld(place: HolderPlace, ending: boolean): Failure {
+  const last = readLastHolder(place)
+  const pid = last?.kind === 'died' ? last.pid : undefined
+  const named = pid === undefined ? '' : ` (process ${pid})`
+  const stop = pid === undefined ? '' : process.platform === 'win32' ? `taskkill /PID ${pid} /F` : `kill -9 ${pid}`
+  const message = ending
+    ? `The session holder for this project${named} is still closing its browsers and app servers after ${endWithinMs} ms, so Retest started nothing. Run again once it has ended${stop === '' ? '' : `, or stop it with ${stop}`}.`
+    : `The session holder for this project${named} takes calls and answers none, so Retest started nothing. ${stop === '' ? 'End its process' : `Stop it with ${stop}`}, then run again.`
+  return refusal('setup_failed', `${message} Its log is ${place.log}.`, 'holder-busy')
 }
 
 // With no holder, a list is empty, and any other call says why there is no session to answer it.

@@ -1,12 +1,16 @@
 import type { TestContext } from 'node:test'
+import type { Socket } from 'node:net'
 import type { ClientAnswer, StartHolder } from '../../src/session/client.ts'
 import type { HolderPlace } from '../../src/session/place.ts'
+import type { FakeHolderOptions } from './session-fakes.ts'
 import assert from 'node:assert/strict'
-import { rmSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { describe, test } from 'node:test'
 import { parse } from '../../src/protocol/schema.ts'
 import { endingRecordMs, endWithinMs, SessionClient } from '../../src/session/client.ts'
-import { configOf, holderPlace } from '../../src/session/place.ts'
+import { configOf, holderPlace, listeningAddress, preparePlace } from '../../src/session/place.ts'
 import { serveHolder } from '../../src/session/server.ts'
 import { listAnswerSchema, openAnswerSchema, refusedAs } from '../../src/session/wire.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -33,9 +37,9 @@ function project(t: TestContext): Project {
 }
 
 // Starts a holder in this process, as holder-main.ts does in its own, and records how each start went.
-function startHere(t: TestContext, made: Project): StartHolder {
+function startHere(t: TestContext, made: Project, options: FakeHolderOptions = {}): StartHolder {
   return async ({ place, token }) => {
-    const { holder } = fakeHolder(place.project, { starter: token })
+    const { holder } = fakeHolder(place.project, { ...options, starter: token })
     const served = await serveHolder(holder, place)
     t.after(async () => {
       await holder.stop('stopped')
@@ -176,6 +180,63 @@ describe('the session client', () => {
       assert.ok((await caller.call({ call: 'close', args: {} })).ok)
       await waitForEnding(made.place)
     }
+  })
+
+  test('a holder still closing a browser past the time its first mark names is waited for and refused, never run beside, until it has ended', { timeout: 120_000 }, async (t) => {
+    const made = project(t)
+    const launch = Promise.withResolvers<void>()
+    t.after(() => launch.resolve())
+    // The holder's one browser never finishes starting, so its end waits for that launch, as a slow first launch does.
+    const opener = new SessionClient({ config: made.configFile, env: {}, start: startHere(t, made, { launchAfter: launch.promise }) })
+    const opening = opener.call({ call: 'open', args: {} })
+    const listened = performance.now() + 10_000
+    while (!existsSync(made.place.record)) {
+      if (performance.now() > listened) assert.fail('the holder did not start listening')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    // A run's client ends the holder. The holder closes its browsers before it answers, so the answer never comes in time.
+    const runner = new SessionClient({ config: made.configFile, env: {}, answerWithinMs: 500, start: async () => assert.fail('no holder starts beside one that is ending') })
+    const began = performance.now()
+    for (const attempt of ['first', 'second']) {
+      const ended = await runner.endForRun()
+      assert.ok(!ended.ok, `the ${attempt} run went on beside a holder that is still ending`)
+      assert.equal(refusedAs(ended.failure), 'holder-busy')
+      assert.match(ended.failure.message, /^The session holder for this project \(process \d+\) is still closing its browsers and app servers after 10000 ms, so Retest started nothing\. Run again once it has ended, or stop it with (?:kill -9|taskkill \/PID) \d+(?: \/F)?\. Its log is /)
+    }
+    assert.ok(performance.now() - began > endingRecordMs, 'the second refusal came after the time one mark names, which only a renewed mark covers')
+    launch.resolve()
+    await opening
+    await waitForEnding(made.place)
+    assert.deepEqual(await runner.endForRun(), { ok: true }, 'once the holder has ended, the run goes on at once')
+  })
+
+  test('a holder that takes calls and answers none holds the project: a run waits, says how to stop it, and goes on once nothing takes the call', { timeout: 60_000 }, async (t) => {
+    const made = project(t)
+    assert.equal(preparePlace(made.place), undefined)
+    // A holder whose event loop is blocked: its socket takes each connection, and no answer comes.
+    const sockets: Socket[] = []
+    const silent = createServer((socket) => void sockets.push(socket))
+    const address = listeningAddress(made.place)
+    silent.listen(address)
+    await once(silent, 'listening')
+    const closeSilent = async (): Promise<void> => {
+      for (const socket of sockets) socket.destroy()
+      if (!silent.listening) return
+      const closed = once(silent, 'close')
+      silent.close()
+      await closed
+    }
+    t.after(closeSilent)
+    writeFileSync(made.place.record, `${JSON.stringify({ pid: process.pid, startedAt: '2026-12-02T10:00:00.000Z', retest: '0.6.0', project: made.place.project, address })}\n`)
+    const runner = new SessionClient({ config: made.configFile, env: {}, answerWithinMs: 500, start: async () => assert.fail('no holder starts beside one that still listens') })
+    const ended = await runner.endForRun()
+    assert.ok(!ended.ok, 'the run went on beside a holder that still takes calls')
+    assert.equal(refusedAs(ended.failure), 'holder-busy')
+    assert.match(ended.failure.message, /^The session holder for this project \(process \d+\) takes calls and answers none, so Retest started nothing\. Stop it with (?:kill -9|taskkill \/PID) \d+(?: \/F)?, then run again\. Its log is /)
+    await closeSilent()
+    const started = performance.now()
+    assert.deepEqual(await runner.endForRun(), { ok: true }, 'once nothing takes the call, the holder is gone, whatever process has its id')
+    assert.ok(performance.now() - started < endWithinMs / 2, 'and the run goes on at once')
   })
 
   test('two clients that start at once share one holder, and the second holder never listens', async (t) => {

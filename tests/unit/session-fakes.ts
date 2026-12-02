@@ -39,12 +39,14 @@ export type FakeHolderOptions = {
   readonly settings?: Partial<HolderSettings>
   readonly emptyMs?: number
   readonly env?: Record<string, string>
+  /** Holds every browser launch until it settles, as a browser slow to start does. */
+  readonly launchAfter?: Promise<void>
 }
 
 /** A holder of the project at `root`, its browsers from a fake launcher, its session numbers counted from 1. */
 export function fakeHolder(root: string, options: FakeHolderOptions = {}): { holder: SessionHolder; fake: ReturnType<typeof agentFakeLauncher> } {
   const config = loadedConfig(root, fakeConfig(root))
-  const fake = agentFakeLauncher()
+  const fake = agentFakeLauncher(options.launchAfter === undefined ? {} : { launchAfter: options.launchAfter })
   let numbers = 0
   const holder = new SessionHolder({
     project: root,

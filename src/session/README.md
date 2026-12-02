@@ -53,7 +53,7 @@ Beside the socket the holder keeps:
 
 | File | What it holds |
 | --- | --- |
-| `<key>.json` | The running holder: its process id, when it started, its Retest version and its project. Written once it listens, marked with `endingAt` as it begins to end, removed when it ends. A client waits for a holder only while its record says it is ending, less than a minute ago, and its process runs; never for a process id alone, which another process may have now. Left behind with no mark, it says the holder died. |
+| `<key>.json` | The running holder: its process id, when it started, its Retest version and its project. Written once it listens, marked with `endingAt` as it begins to end, removed when it ends. An ending holder renews the mark every 5 seconds until it has ended, and a client takes a mark as fresh for 15. A client waits for a holder while its fresh mark says it is ending, or while something still takes a connection at the project's address, never for a process id alone, which another process may have now. Left behind with no mark, and with nothing listening, it says the holder died. |
 | `<key>.ended.json` | How the last holder ended, and how each of its sessions ended. |
 | `<key>.count` | The last session number used, so a new holder never hands out an id an old one used. |
 | `<key>.lock` | Held while a holder starts, so two holders never both listen. |
@@ -143,6 +143,7 @@ when one ended on its own. With no holder, `list` answers `{ sessions: [], holde
 | `no-holder` | No holder runs for this project, so no session is open |
 | `holder-died` | The holder for this project died; its sessions and their browsers ended with it. The next `open` starts a fresh one |
 | `holder-start` | A holder was needed and could not start |
+| `holder-busy` | The project's holder still holds it, ending or answering nothing, so no second holder starts beside it; the refusal says how to stop it |
 | `holder-ending` | The holder is ending. The client starts a new one for `open`; other calls get this answer |
 | `other-config` | The holder serves another config file of the same folder |
 | `config-changed` | The config file changed since the holder read it, as it opened the sessions it holds. Close them, and the next `open` reads it again |
