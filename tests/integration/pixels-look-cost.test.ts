@@ -6,9 +6,10 @@ import { test } from 'node:test'
 import { budgets, configSource, runProject, writeProject } from './cli-harness.ts'
 
 // What watching a typed secret costs the page under test: the page counts the tiny tasks its own thread runs each second,
-// for three seconds before a secret goes into a field and four after, once with a text field, which has the page looked
-// at, and once with a password field, which does not. A measurement, run when RETEST_MEASURE_LOOK_COST is set: it prints
-// the counts and judges nothing.
+// for three seconds before a secret goes into a field and eight after, once with a text field, which has the page looked
+// at, and once with a password field, which does not. The fill itself holds a large page's thread for seconds, so what
+// counts is the last four seconds, once the fill's work is done. A measurement, run when RETEST_MEASURE_LOOK_COST is set:
+// it prints the medians and judges nothing.
 
 type Engine = 'chromium' | 'firefox' | 'webkit'
 const engines = (process.env['RETEST_MEASURE_ENGINES'] ?? 'chromium,firefox').split(',').filter((name): name is Engine => name === 'chromium' || name === 'firefox' || name === 'webkit')
@@ -61,7 +62,7 @@ test('cost', async ({ page }) => {
   await page.goto('/')
   await new Promise((resolve) => setTimeout(resolve, 3500)) // three seconds counted before any secret
   await page.getByLabel('Key').fill(secret('apiKey'))
-  await new Promise((resolve) => setTimeout(resolve, 4500)) // four seconds counted while the secret is watched
+  await new Promise((resolve) => setTimeout(resolve, 8500)) // eight seconds counted while the secret is watched
 })
 `
 
@@ -82,10 +83,10 @@ for (const engine of engines) {
         })
         const run = await runProject(t, root, { timeouts: budgets({ test: 60_000, setup: 30_000, cleanup: 15_000 }), env: { RETEST_PIXELS_KEY: value } }) // a whole test of eight seconds, with room for a loaded machine
         assert.ok(run.result, run.stderr)
-        // The second around the fill is left out on each side: it holds the fill's own work.
-        const before = counts.slice(0, 3)
-        const after = counts.slice(4)
-        t.diagnostic(`${engine}, ${type}, ${elements} elements: before ${JSON.stringify(before)}, after ${JSON.stringify(after)}, every second ${JSON.stringify(counts)}`)
+        const median = (values: readonly number[]): number => [...values].sort((left, right) => left - right)[Math.floor(values.length / 2)] ?? 0
+        const before = median(counts.slice(0, 3))
+        const after = median(counts.slice(-5, -1))
+        t.diagnostic(`${engine}, ${type}, ${elements} elements: before ${before}, after ${after}, ${Math.round((1 - after / before) * 100)}% fewer; every second ${JSON.stringify(counts)}`)
       })
     }
   }

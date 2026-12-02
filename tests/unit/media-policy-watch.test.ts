@@ -80,6 +80,8 @@ describe('a secret typed into a password field', () => {
     assert.equal(kept(made, frame(6000, 6030)), false, 'the field may have shown the secret until the read answered')
     assert.equal(pending(made, frame(6050, 6100)), true, 'after it, captures wait for the next read')
     made.fieldRead(entry, read('masks', 6200, 6210))
+    assert.equal(pending(made, frame(6050, 6100)), true, 'once the field showed its text, the page is looked at too')
+    made.pageLooked(web, look('clear', 6200, 6210))
     assert.equal(kept(made, frame(6050, 6100)), true)
     const [stretch] = made.stretches()
     assert.deepEqual([stretch?.fromUs, stretch?.untilUs, stretch?.endedBy, stretch?.cause], [2000, 6040, 'field_masked', 'text'])
