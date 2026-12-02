@@ -11,6 +11,8 @@ Each case reaches the part of Retest that holds its rule, so it fails if that pa
 | R1 | rules.test.ts | R1: a secret typed into a field that shows its text leaves no picture of it, and its recording is withheld from the fill on, as Retest records it |
 | R1 | rules.test.ts | R1: the browser lives only in Retest's process, never in the test's |
 | R2 | rules.test.ts | R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning |
+| R2 | proof-warnings.test.ts | a misspelt test id inside toBeHidden() passes with a warning that names it |
+| R2 | proof-warnings.test.ts | a page the test made up passes with a warning that names the route |
 | R3 | rules.test.ts | R3: a test whose only passed check is a model's passes with R2's warning, never as proof |
 | R4 | rules.test.ts | R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown |
 | R4 | runner-lifecycle.test.ts (unit) | lost during an action that does not answer in time: its outcome is unknown, reported once |
@@ -226,8 +228,31 @@ A test that checked nothing on the page is never a clean pass.
 A test with no checks, or whose checks never looked at the page, such as `expect(1).toBe(1)`, passes with a warning.
 A forgotten `await`, a second command sent while one runs, and a promise handed to `expect` fail.
 
-A check that passed because nothing matched, as `toBeHidden()` on an element that is not there or `toHaveCount(0)`,
-did look at the page, so it carries no warning. On its own it proves little about a flow.
+A test whose checks of the page all proved nothing about the app passes with the warning too. A check proves nothing
+when:
+
+- It passed because nothing matched, as `toBeHidden()`, `toHaveCount(0)` or `.not.toBeVisible()` do, on a locator that
+  matched nothing during the whole test, as a misspelt test id does. A locator matched when a look or an action of the
+  test found its element, or found an element inside it, so a banner seen before the click that hides it counts.
+- It read a page whose document the test's own route answered, with `page.route()` or `context.route()`. A route that
+  answers the page's requests for data, a script or a picture leaves the app's own page standing.
+
+One check that proved something keeps the test clean. The warning names each locator that matched nothing and each
+route, with the line of the first check that met it, and `details` lists them. A test's result counts the documents its
+routes answered in `madeUpDocuments`.
+
+```
+Warning: R2 must-check
+Every check of the page in this test passed on something that was never on the page: getByTestId('eror-banner') matched nothing during the test (checkout.retest.ts:14). A check that nothing matches passes whatever the app does.
+Check the spelling, or add a check of something the page shows.
+```
+
+What R2 cannot do:
+
+- A check that something is gone, of something the test never looked at before, gives the warning even when the app
+  did show it. Check that it shows before the action that takes it away.
+- It reads the page's main document. A check inside a frame whose document a route made up, on the app's own page,
+  counts as proof.
 
 ```
 Refused: R2 must-check
