@@ -4,6 +4,7 @@ import type { Failure } from '../protocol/failures.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { ConfiguredApps } from './contract.ts'
 import type { HeldLineTools } from './held-page.ts'
+import type { MatchedLocators } from './matched-locators.ts'
 import type { BodyReport, InboxAccess, RunningTestOptions } from './running-test.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -43,8 +44,8 @@ import { TestFileProcess } from './test-file-process.ts'
  * are left out.
  *
  * - Every rule of a test holds, but one: a line that made no check carries no warning for it (R2), since one line that
- *   only clicks is not a test. A line that forgets its `await`, or sends two commands to the page at once, fails as a
- *   test does.
+ *   only clicks is not a test. A check that passed on a locator that matched nothing is still named in the answer. A
+ *   line that forgets its `await`, or sends two commands to the page at once, fails as a test does.
  * - A line sees no variable of an earlier line. Each call is its own body.
  * - One line at a time on a page: a second call while one runs on the same page is refused with `concurrent_commands`,
  *   and nothing reaches the page.
@@ -66,7 +67,10 @@ import { TestFileProcess } from './test-file-process.ts'
  * line's process starts with `environment`, or this process's own, without the variables the config's secrets and
  * judges read from. `redactor` is the session's own, which every value a line reads (a secret a function gives, an
  * inbox code, a link with a token) is taught to and every word of every line is hidden by, so a value one line learned
- * stays hidden from the next line and from the session's looks (R1); a line given none gets one of its own.
+ * stays hidden from the next line and from the session's looks (R1); a line given none gets one of its own. `matched`
+ * is the session's own record of the locators its lines found an element for, which each line adds to, so a check is
+ * judged against every line of the session as a test's check is judged against the whole test; a line given none
+ * judges its checks against itself alone.
  */
 export type LinePage = {
   readonly page: OwnedPage
@@ -77,6 +81,7 @@ export type LinePage = {
   readonly openedAt?: Date
   readonly environment?: Readonly<Record<string, string>>
   readonly redactor?: Redactor
+  readonly matched?: MatchedLocators
 }
 
 export type LineOptions = {
@@ -104,6 +109,11 @@ export type LineAnswer = {
   /** What the line printed, both streams in the order they came, redacted. */
   readonly output: string
   readonly durationMs: number
+  /**
+   * Each locator a check of the line passed on while it matched nothing, as the record writes it, once. Nothing matched
+   * it in this line, nor in any earlier line that shared the page's `matched`. Absent when there is none.
+   */
+  readonly neverMatched?: readonly string[]
 }
 
 /** What a line needs, from a held page or a page the caller owns. */
@@ -122,6 +132,8 @@ type LineSetup = {
   readonly testIdAttribute?: string
   /** Why no line may run on the page now, when something says so. */
   readonly refusal?: Failure
+  /** What the session's earlier lines found on its pages, which this line adds to. */
+  readonly matched?: MatchedLocators
 }
 
 const lineFile = 'line.retest.ts'
@@ -194,12 +206,13 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
     hiddenVariables: setup.hiddenVariables,
     ...(setup.environment === undefined ? {} : { environment: setup.environment }),
   })
-  const answer = (problem: Failure | undefined): LineAnswer => {
+  const answer = (problem: Failure | undefined, report?: BodyReport): LineAnswer => {
     output.push(streams.stdout.end(), streams.stderr.end())
     const steps = events.filter((event): event is LineStep => event.type === 'action.completed' || event.type === 'action.failed' || event.type === 'assertion.passed' || event.type === 'assertion.failed')
     const looks = events.filter((event): event is LineLook => event.type === 'observation')
     const shown = problem === undefined ? {} : { failure: redactor.redactFailure(problem) }
-    return { status: problem === undefined ? 'passed' : 'failed', ...shown, steps, looks, events, output: output.join(''), durationMs: elapsedMs(startedAt) }
+    const unmatched = [...new Set((report?.checks.hollow ?? []).flatMap((check) => (check.neverMatched === undefined ? [] : [check.neverMatched])))]
+    return { status: problem === undefined ? 'passed' : 'failed', ...shown, steps, looks, events, output: output.join(''), durationMs: elapsedMs(startedAt), ...(unmatched.length === 0 ? {} : { neverMatched: unmatched }) }
   }
   // The stop and the page's release are heard from the moment the line's process starts: before the line runs, either
   // ends the process and the line answers that it was stopped; once it runs, either stops it as a stopped test stops.
@@ -229,6 +242,7 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
       ...(setup.inbox === undefined ? {} : { inbox: setup.inbox }),
       ...(setup.touch ? { touch: new Set([setup.app]) } : {}),
       ...(setup.testIdAttribute === undefined ? {} : { testIdAttribute: setup.testIdAttribute }),
+      ...(setup.matched === undefined ? {} : { matched: setup.matched }),
     })
     stop = (problem: Failure): void => running.revoke(problem, abortGraceMs)
     let report: BodyReport
@@ -241,8 +255,8 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
     const closed = await child.close(abortGraceMs)
     const ended = fileProcessFailure({ file: lineFile, closed, errors: child.errors, killed: child.killed, exitRecorded: laterTestsReason(lineTestName, report) !== undefined })
     const verdict = withEvaluationFailures({ reported: report.failure, recorded: [], observed: [...(report.observed ?? []), ...running.sentAfterReport] })
-    if (verdict === undefined) return answer(ended)
-    return answer(ended === undefined ? verdict : withAlso(verdict, [ended]))
+    if (verdict === undefined) return answer(ended, report)
+    return answer(ended === undefined ? verdict : withAlso(verdict, [ended]), report)
   } finally {
     signal?.removeEventListener('abort', stopped)
     stopHearing?.()
@@ -281,7 +295,7 @@ function ownedSetup(on: LinePage): LineSetup {
   const redactor = on.redactor ?? new Redactor()
   const app = on.app ?? 'page'
   const attribute = on.apps?.config.testIdAttribute
-  const base = { page: on.page, app, touch: on.touch === true, timeouts: on.timeouts, redactor, ...(on.environment === undefined ? {} : { environment: on.environment }), ...(attribute === undefined ? {} : { testIdAttribute: attribute }) }
+  const base = { page: on.page, app, touch: on.touch === true, timeouts: on.timeouts, redactor, ...(on.environment === undefined ? {} : { environment: on.environment }), ...(attribute === undefined ? {} : { testIdAttribute: attribute }), ...(on.matched === undefined ? {} : { matched: on.matched }) }
   const { apps } = on
   if (apps === undefined) return { ...base, hiddenVariables: [] }
   const { config } = apps

@@ -27,6 +27,7 @@ import { parse } from '../protocol/schema.ts'
 import { defaultTimeouts, mergeTimeouts } from '../protocol/timeouts.ts'
 import { shortTrace } from '../reporters/trace.ts'
 import { AppServerError, startAppServer } from '../runner/app-server.ts'
+import { MatchedLocators } from '../runner/matched-locators.ts'
 import { Redactor } from '../runner/redactor.ts'
 import { resolveSecrets, SecretFiller, secretVariables } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
@@ -101,7 +102,8 @@ export type HolderOptions = {
  * A session the holder keeps: its id, the agent session, the app and target it runs, its engine and base URL, the
  * secrets it may type, when it opened and was last called, and the call it runs now. `redactor` is the holder's own, which
  * knows every value any of its opened sessions may type or read, `lineSecrets` are the secrets a line on it may type, `watch` hears its page between two looks, and
- * `looked` says whether it was looked at yet.
+ * `looked` says whether it was looked at yet. `matched` holds every locator its lines found an element for, for as long
+ * as it is open.
  */
 export type HeldSession = {
   readonly id: string
@@ -115,6 +117,7 @@ export type HeldSession = {
   readonly redactor: Redactor
   readonly lineSecrets: ReadonlyMap<string, ResolvedSecret>
   readonly watch: ScreenWatch
+  readonly matched: MatchedLocators
   lastCallAt: Date
   running: string | undefined
   looked: boolean
@@ -411,6 +414,7 @@ export class SessionHolder {
       redactor,
       lineSecrets,
       watch,
+      matched: new MatchedLocators(),
       lastCallAt: now,
       running: undefined,
       looked: false,
@@ -691,7 +695,8 @@ export class SessionHolder {
     try {
       if (call.call === 'try') {
         // The session's own redactor, so what one line reads stays hidden from every later line and look (R1).
-        const on: LinePage = { page: held.session.page, app: held.app, timeouts: bound.timeouts, apps: { kind: 'config', config: bound.loaded, secrets: held.lineSecrets }, openedAt: held.openedAt, redactor: held.redactor }
+        // And its own record of what its lines found, so a check passes on nothing only when no line of the session found it.
+        const on: LinePage = { page: held.session.page, app: held.app, timeouts: bound.timeouts, apps: { kind: 'config', config: bound.loaded, secrets: held.lineSecrets }, openedAt: held.openedAt, redactor: held.redactor, matched: held.matched }
         return await tryLine({ session: held.id, on, redactor: held.redactor }, call.args, signal)
       }
       // The project's config, which the holder read, names the attribute a test id is read from (C-004); a line reads it

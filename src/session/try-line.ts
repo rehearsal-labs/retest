@@ -13,8 +13,10 @@ import { runLine } from '../runner/run-line.ts'
 // session's pages by their app names and as `page`, with `expect`, `secret` and `inbox`, and no variable of an earlier
 // line. "This test made no check" is not raised for a line. The answer says what the line did. On an opened session, the
 // job of writing a test, it gives the line back to keep only when it passed, as it was written, since it is test code the
-// agent wrote. On the screen a failed test kept it never does: that screen shows the app as it fails, so a check that
-// passes there checks the bug, and the test's own checks stay as they are (the fix job: never change a check).
+// agent wrote. It does not when a check of the line passed on a locator no line of the session ever matched: such a
+// check passes whatever the app does, and a run would warn about it. On the screen a failed test kept it never gives a
+// line back: that screen shows the app as it fails, so a check that passes there checks the bug, and the test's own
+// checks stay as they are (the fix job: never change a check).
 
 /** The most lines of what a line printed that its answer shows. */
 const printedLines = 5
@@ -39,6 +41,7 @@ function tryAnswer({ session, line, answer, redactor, failingScreen }: { readonl
   const shown = { session, status: answer.status, steps, durationMs: answer.durationMs, ...(printed === undefined ? {} : { printed }), ...(failingScreen ? { failingScreen: true as const } : {}) }
   if (answer.status === 'failed') return { ...shown, ...(answer.failure === undefined ? {} : { failure: redactor.redactFailure(sessionFailure(answer.failure)) }) }
   if (failingScreen) return shown
+  if (answer.neverMatched !== undefined) return { ...shown, neverMatched: answer.neverMatched.map((locator) => printable(redactor.redact(locator))) }
   const written = line.trim()
   // A line that holds the value of a secret is never given back: a test never holds one (R1).
   if (redactor.redact(written) !== written) return { ...shown, notKept: 'The line holds the value of a secret, so Retest does not give it back. Type the secret by its name, with secret().' }

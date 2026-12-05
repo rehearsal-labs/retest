@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { parse } from '../../src/protocol/schema.ts'
+import { answerText } from '../../src/session/answer-text.ts'
 import { holderSessionLimit } from '../../src/session/holder.ts'
 import { closeAnswerSchema, listAnswerSchema, lookAnswerSchema, openAnswerSchema, refusedAs, tryAnswerSchema, wireName, wireVersion } from '../../src/session/wire.ts'
 import { retestVersion } from '../../src/version.ts'
@@ -249,6 +250,67 @@ describe("one holder's sessions", () => {
     const said = JSON.stringify(checked)
     assert.equal(said.includes(token), false, `the second session's failed check holds nothing of the value the first read:\n${said}`)
     assert.match(said, /\{\{token\}\}/, 'it names the secret instead')
+  })
+})
+
+// What a try on an opened session gives back to keep. A check that passed on a locator that matched nothing proves
+// nothing, as R2 says of a test, and "matched" is judged against every line the session ran, as a test's check is judged
+// against the whole test: the session keeps what its lines found while it is open, and each session keeps its own.
+describe('what a try on an opened session gives back to keep', () => {
+  const misspelt = "await expect(page.getByTestId('eror-banner')).toBeHidden()"
+
+  test('a check that passed on a locator nothing in the session matched is not given back, and says what to do', async (t) => {
+    const made = makeHolder(t)
+    const { session } = await open(made)
+    made.fake.browsers[0]?.pages[0]?.show([{ testId: 'error-banner', text: 'Card declined' }])
+    const tried = await tryLine(made, session.id, misspelt)
+    assert.equal(tried.status, 'passed', 'the line still passed')
+    assert.equal(tried.keep, undefined, 'it is not given back to keep')
+    assert.deepEqual(tried.neverMatched, ["getByTestId('eror-banner')"])
+    const words = answerText({ call: 'try', args: { session: session.id, line: misspelt } }, { ok: true, answer: tried }, Date.now())
+    assert.equal(words.ok, true)
+    assert.deepEqual(words.ok ? words.text.split('\n') : [], [
+      `The line passed in ${(tried.durationMs / 1000).toFixed(1)}s.`,
+      `  ${'expect testId "eror-banner" toBeHidden'.padEnd(36)}  passed`,
+      "getByTestId('eror-banner') matched nothing at any point in this session.",
+      'A check on a locator that matches nothing passes whatever the app does.',
+      'A try is not a pass. Only run decides whether the test passes.',
+      'Check the spelling, or first check that it is there.',
+    ])
+  })
+
+  test('a check on what an earlier line of the session found is given back: a banner seen, then gone, then checked gone', async (t) => {
+    const made = makeHolder(t)
+    const first = await open(made)
+    const second = await open(made)
+    const [page, other] = made.fake.browsers[0]?.pages ?? []
+    page?.show([{ testId: 'cookie-banner', text: 'We use cookies' }])
+    const seen = await tryLine(made, first.session.id, "await expect(page.getByTestId('cookie-banner')).toBeVisible()")
+    assert.equal(seen.keep, "await expect(page.getByTestId('cookie-banner')).toBeVisible()")
+    page?.show([])
+    const gone = "await expect(page.getByTestId('cookie-banner')).toBeHidden()"
+    const checked = await tryLine(made, first.session.id, gone)
+    assert.equal(checked.status, 'passed')
+    assert.equal(checked.keep, gone, 'an earlier line of the same session found the banner')
+    assert.equal(checked.neverMatched, undefined)
+    other?.show([])
+    const elsewhere = await tryLine(made, second.session.id, gone)
+    assert.equal(elsewhere.keep, undefined, 'another session of the holder never found it')
+    assert.deepEqual(elsewhere.neverMatched, ["getByTestId('cookie-banner')"])
+  })
+
+  test('an action is given back as before, and what it acted on counts as found', async (t) => {
+    const made = makeHolder(t)
+    const { session } = await open(made)
+    const page = made.fake.browsers[0]?.pages[0]
+    page?.show([{ testId: 'dismiss', role: 'button', name: 'Dismiss', text: 'Dismiss' }])
+    const click = "await page.getByTestId('dismiss').click()"
+    const clicked = await tryLine(made, session.id, click)
+    assert.equal(clicked.keep, click)
+    assert.equal(clicked.neverMatched, undefined)
+    page?.show([])
+    const gone = "await expect(page.getByTestId('dismiss')).toBeHidden()"
+    assert.equal((await tryLine(made, session.id, gone)).keep, gone, 'the click found the button, so its check of being gone proves something')
   })
 })
 

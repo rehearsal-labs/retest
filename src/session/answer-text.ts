@@ -124,8 +124,16 @@ const failingScreenWords = [
   "It is not a line to keep. Leave the test's checks as they are and fix the app.",
 ]
 
+// What a line that passed comes to when a check of it passed on a locator nothing in the session matched: the run's own
+// words for such a check, said of the session, and, last, the way forward.
+function neverMatchedWords(locators: readonly string[]): { readonly happened: string[]; readonly todo: string } {
+  const happened = `${listWords(locators, 'and')} matched nothing at any point in this session.`
+  return { happened: [...wrapped(happened, traceWidth), 'A check on a locator that matches nothing passes whatever the app does.'], todo: 'Check the spelling, or first check that it is there.' }
+}
+
 // A try's answer: whether the line passed and in how long, each action and check it made, its failure, what it printed,
-// and the line to keep, given back only when it passed. The last line says a try is not a pass. A line that failed
+// and the line to keep, given back only when it passed and each of its checks rested on something the session found.
+// Then a line says a try is not a pass, and a check that rested on nothing ends with what to do. A line that failed
 // exits 1, as a failed test does; the call itself went through.
 function tryText(answer: unknown): AnswerText {
   const parsed = parse(tryAnswerSchema, answer)
@@ -136,11 +144,14 @@ function tryText(answer: unknown): AnswerText {
   const { failure } = tried
   if (failure !== undefined) lines.push(...tryFailureLines(failure))
   if (tried.printed !== undefined) lines.push('It printed:', ...tried.printed.split('\n').map((line) => cut(`  ${line}`, traceWidth)))
+  const unmatched = passed && tried.neverMatched !== undefined && tried.failingScreen !== true ? neverMatchedWords(tried.neverMatched) : undefined
   if (passed && tried.failingScreen === true) lines.push(...failingScreenWords)
+  else if (unmatched !== undefined) lines.push(...unmatched.happened)
   else if (tried.keep !== undefined) lines.push('Keep this line in the test:', `  ${tried.keep}`)
   else if (tried.notKept !== undefined) lines.push(...wrapped(tried.notKept, traceWidth))
   else lines.push('A line that failed is never one to keep.')
   lines.push('A try is not a pass. Only run decides whether the test passes.')
+  if (unmatched !== undefined) lines.push(unmatched.todo)
   return passed ? { ok: true, text: lines.join('\n') } : { ok: true, text: lines.join('\n'), exitCode: 1 }
 }
 

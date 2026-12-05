@@ -27,7 +27,8 @@ A test is done when `retest run` passes it cleanly, with no warning.
 - Check what the person should see after each important step, not only that a click went through. A test with no check of the page gets a warning, not a pass.
 - Wrap an action that opens a dialog, a popup, a file picker or a download in its wait, such as `page.dialog(() => …)`.
 - Each `try` runs alone. A line sees the pages by their app names, `expect`, `secret` and `inbox`, and no variable from an earlier line.
-- `try` gives no R2 warning, since one line is not a test. The test still needs its checks.
+- `try` gives no R2 warning for a line with no check, since one line is not a test. The test still needs its checks.
+- A line whose check passed on a locator that matched nothing in the session is not given back. Check the spelling, or first check that it is there.
 - A line's action really happens, and the screen stays changed.
 - From a terminal, only a session opened by the command that started the session holder types secrets. To type them in another, close every session and open again, or use the MCP tools.
 - Never ask for raw access, `{ raw: true }`, to get past a refusal: a test that passed with it is not a clean pass.

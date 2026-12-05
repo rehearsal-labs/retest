@@ -67,7 +67,7 @@ const listed = [
   {
     name: 'try',
     description:
-      "Run one line of test code, an action or a check, on an open screen, under every rule a test follows. The answer says what each action and check did, and why the line failed. An action really happens, and the screen stays changed. On a screen opened to write a test, a line that passed comes back to keep. On the screen a failed test kept, no line comes back: that screen is the page as it stood when the test failed, and may still run the code as it was, so after a change to the code, run again. A line that passed is not a pass of the test.",
+      "Run one line of test code, an action or a check, on an open screen, under every rule a test follows. The answer says what each action and check did, and why the line failed. An action really happens, and the screen stays changed. On a screen opened to write a test, a line that passed comes back to keep. A line does not come back when a check passed on a locator that matched nothing in the session. On the screen a failed test kept, no line comes back: that screen is the page as it stood when the test failed, and may still run the code as it was, so after a change to the code, run again. A line that passed is not a pass of the test.",
     inputSchema: {
       type: 'object',
       properties: {

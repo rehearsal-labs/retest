@@ -20,6 +20,8 @@ import { filesHolding, textHolds } from './secret-search.ts'
 // Retest's own drivers it says the tree needs that driver, on Chromium. Then close leaves no browser. The secret gate's
 // search runs twice, while the session is open, its browser's profile in the project's temporary folder, and after the
 // holder ended: no file of the project, the holder's own files and the browser's included, holds the value in any form.
+// Then, on Chromium, a check that passed on a locator nothing in the session matched is not given back to keep, and one
+// on a banner an earlier line saw, which a click then took away, is.
 
 type Command = { code: number | null; stdout: string; stderr: string }
 
@@ -162,3 +164,54 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   assert.equal(printed.some((text) => textHolds(text, email)), false, "nothing any command printed holds the secret's value in any form")
   assert.deepEqual(filesHolding(folder, email, locked), [], "after the holder ended, no file of the project holds the secret's value")
 }
+
+// A cookie banner whose Close button removes it from the page.
+const bannerPage = `<!doctype html><title>Banner · Door test</title>
+<h1>Shop</h1>
+<div role="status" id="banner">We use cookies <button type="button" onclick="document.getElementById('banner').remove()">Close</button></div>`
+
+test('an opened session gives back no check that passed on a locator nothing in the session matched, and gives back one on a banner a line saw and a click took away', { timeout: 600_000 }, async (t) => {
+  const site = await servePages(t, { '/': bannerPage })
+  const folder = await scratchFolder(t, 'retest-session-matched-')
+  await writeFiles(folder, { 'retest.config.ts': configSource(`{ apps: { web: ${targetOf('chromium', site.url)} } }`) })
+  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  const project: Project = { folder, env: { ...process.env } }
+  const holders: number[] = []
+  const browsers: number[] = []
+  t.after(() => {
+    for (const pid of holders) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
+    for (const pid of browsers) if (!browserGone(pid)) process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL')
+  })
+  const opened = await retest(project, ['session', 'open'])
+  assert.equal(opened.code, 0, opened.stderr)
+  const listed = await retest(project, ['session', 'list', '--json'])
+  const answer: unknown = JSON.parse(listed.stdout)
+  const sessions = isPlainObject(answer) ? parse(listAnswerSchema, answer['answer']) : undefined
+  assert.ok(sessions?.ok === true, listed.stdout)
+  browsers.push(...(sessions.value.sessions[0]?.browser.processIds ?? []))
+  if (sessions.value.holder !== null) holders.push(sessions.value.holder.pid)
+  const tried = async (line: string): Promise<Command> => {
+    const done = await retest(project, ['session', 'try', line])
+    shown(t, `retest session try ${line}`, done)
+    return done
+  }
+
+  assert.equal((await tried("await page.goto('/')")).code, 0)
+  const misspelt = await tried("await expect(page.getByTestId('eror-banner')).toBeHidden()")
+  assert.equal(misspelt.code, 0, 'the line passed')
+  assert.match(misspelt.stdout, /^The line passed in /)
+  assert.match(misspelt.stdout, /\ngetByTestId\('eror-banner'\) matched nothing at any point in this session\.\nA check on a locator that matches nothing passes whatever the app does\.\n/)
+  assert.doesNotMatch(misspelt.stdout, /Keep this line/, 'a check that matched nothing is not given back')
+  assert.match(misspelt.stdout, /\nCheck the spelling, or first check that it is there\.\n$/, 'it ends with what to do')
+
+  for (const line of ["await expect(page.getByRole('status')).toBeVisible()", "await page.getByRole('button', { name: 'Close' }).click()", "await expect(page.getByRole('status')).toBeHidden()"]) {
+    const done = await tried(line)
+    assert.equal(done.code, 0, done.stdout)
+    assert.ok(done.stdout.includes(`\nKeep this line in the test:\n  ${line}\n`), `${line} is given back to keep:\n${done.stdout}`)
+  }
+
+  const closed = await retest(project, ['session', 'close'])
+  assert.equal(closed.code, 0, closed.stderr)
+  await waitFor('the browser to end after the close', () => browsers.every(browserGone), 30_000)
+  await waitFor('the holder to end with its last session', () => !holders.some(isRunning), 30_000)
+})

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
+import { MatchedLocators } from '../../src/runner/matched-locators.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
 import { runLine } from '../../src/runner/run-line.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
@@ -261,6 +262,26 @@ describe('one line of test code on a page the caller owns', () => {
     assert.deepEqual(answer.steps.map((step) => step.type), ['action.completed', 'assertion.passed'])
     const refused = await runLine({ page, app: 'shop', timeouts: quickTimeouts }, "await shop.getByTestId('task-title').fill(secret('password'))")
     assert.equal(refused.status, 'failed', 'a page with no config types no secret')
+    await browser.close(1000)
+  })
+
+  test('names a check that passed on a locator nothing matched, judged against every line that shared the record of what was found', async () => {
+    const { launch, browsers } = fakeLauncher()
+    const browser = await launch({ executablePath: '/fake/chromium', logFile: join(newRunFolder(), 'browser.log'), headless: true }, 1000)
+    const page = await browser.newPage({ baseUrl: 'http://127.0.0.1:4173' }, 1000)
+    const fake = browsers[0]?.pages[0]
+    assert.ok(fake !== undefined)
+    const matched = new MatchedLocators()
+    const seen = await runLine({ page, timeouts: quickTimeouts, matched }, "await expect(page.getByTestId('remember-me')).toBeVisible()")
+    assert.equal(seen.neverMatched, undefined)
+    fake.checkboxes.delete('remember-me')
+    const gone = "await expect(page.getByTestId('remember-me')).toBeHidden()"
+    const shared = await runLine({ page, timeouts: quickTimeouts, matched }, gone)
+    assert.equal(shared.status, 'passed', JSON.stringify(shared.failure))
+    assert.equal(shared.neverMatched, undefined, 'an earlier line that shared the record found it')
+    const alone = await runLine({ page, timeouts: quickTimeouts }, gone)
+    assert.equal(alone.status, 'passed', 'a line still passes on a locator that matched nothing')
+    assert.deepEqual(alone.neverMatched, ["getByTestId('remember-me')"], 'a line with a record of its own found nothing')
     await browser.close(1000)
   })
 })

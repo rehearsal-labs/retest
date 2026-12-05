@@ -231,6 +231,11 @@ export type TryAnswer = {
   failure?: Failure
   keep?: string
   notKept?: string
+  /**
+   * Each locator a check of the line passed on while it matched nothing at any point in the session, as the record
+   * writes it. Such a line is not given back to keep.
+   */
+  neverMatched?: string[]
   /** The line ran on the screen a failed test kept, which shows the app as it fails: no line of it is one to keep. */
   failingScreen?: true
   printed?: string
@@ -354,6 +359,7 @@ export const tryAnswerSchema: Schema<TryAnswer> = s.object({
   failure: s.optional(failureSchema),
   keep: s.optional(s.string()),
   notKept: s.optional(s.string()),
+  neverMatched: s.optional(s.array(s.string())),
   failingScreen: s.optional(s.literal(true)),
   printed: s.optional(s.string()),
   durationMs: s.number({ min: 0 }),

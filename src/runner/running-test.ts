@@ -137,6 +137,12 @@ export type RunningTestOptions = {
    * `data-testid` (C-004). The runner writes it into each test id step of a command to a web page.
    */
   testIdAttribute?: string
+  /**
+   * What the pages were found to hold before this attempt began, which the attempt adds to. A session's lines share
+   * one, so a check that passed on no element is judged against every line run while the session was open, as a test's
+   * check is judged against the whole test. Without it, the attempt starts with nothing found.
+   */
+  matched?: MatchedLocators
 }
 
 /**
@@ -345,7 +351,7 @@ export class RunningTest {
   #unguardedSteps = 0
   // What the attempt found on its pages, and each check of the page it judged that passed, for R2: a check that passed
   // on nothing the attempt ever found, or on a page the test made up, proves nothing about the app.
-  readonly #matched = new MatchedLocators()
+  readonly #matched: MatchedLocators
   readonly #passedChecks: PassedPageCheck[] = []
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
@@ -355,6 +361,7 @@ export class RunningTest {
 
   constructor(options: RunningTestOptions) {
     this.#options = options
+    this.#matched = options.matched ?? new MatchedLocators()
     this.#observations = new ServedObservations(options.redactor)
     const host = {
       testId: options.testId,
