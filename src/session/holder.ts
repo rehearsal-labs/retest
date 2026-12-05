@@ -35,7 +35,7 @@ import { timerMs } from '../runner/timer.ts'
 import { endedSessionFailure } from './endings.ts'
 import { redactFolder } from './holder-files.ts'
 import { lookAt } from './look.ts'
-import { planHeldRun, runWithRunner, traceOfFolder, traceReporter } from './run-call.ts'
+import { keepRunCall, planHeldRun, runWithRunner, traceOfFolder, traceReporter } from './run-call.ts'
 import { ScreenWatch } from './screen-watch.ts'
 import { chooseTarget, hostTargets } from './targets.ts'
 import { tryLine } from './try-line.ts'
@@ -545,7 +545,9 @@ export class SessionHolder {
     if (signal?.aborted === true && typeof made !== 'string') await this.#endKept(made, 'stopped')
     const screen: TraceScreen = typeof made === 'string' ? { kind: 'not-kept', reason: made } : { kind: 'kept', session: made.id }
     const session = typeof made === 'string' ? null : this.#keptFacts(made)
-    const answer: RunAnswer = { runFolder, exitCode: kept.result.exitCode, report: traced.report(), trace, screen, session, holder: this.facts() }
+    // A call that did not ask to keep the screen is told the call that would.
+    const keepRun = args.keep === undefined && trace !== null ? keepRunCall(kept.result, traced.events, args) : undefined
+    const answer: RunAnswer = { runFolder, exitCode: kept.result.exitCode, report: traced.report(), trace, screen, session, holder: this.facts(), ...(keepRun === undefined ? {} : { keepRun }) }
     return { ok: true, answer }
   }
 

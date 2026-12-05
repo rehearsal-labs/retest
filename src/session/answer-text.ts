@@ -7,6 +7,7 @@ import { formatLine } from '../protocol/location.ts'
 import { ruleInMessage } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { failureLabel } from '../reporters/format.ts'
+import { keepWords } from '../reporters/keep-offer.ts'
 import { traceLines, traceWidth } from '../reporters/trace.ts'
 import { listWords } from '../shared/list-words.ts'
 import { endingWords, holderEndWords } from './endings.ts'
@@ -48,13 +49,15 @@ export function answerText(call: SessionCall, answer: ClientAnswer, now: number)
 function runText(answer: unknown, last: LastHolder | undefined): AnswerText {
   const parsed = parse(runAnswerSchema, answer)
   if (!parsed.ok) return { ok: false, text: shapeProblem(parsed.issues) }
-  const { trace, screen, report, exitCode } = parsed.value
+  const { trace, screen, report, exitCode, keepRun } = parsed.value
   const body = trace === null ? report.trimEnd().split('\n') : traceLines(trace, screen)
   // The holder before remembers every session it ever ended; those its end closed ended as stopped.
   const closed = last?.kind === 'ended' ? last.sessions.filter((session) => session.ending === 'stopped').map((session) => session.id) : []
   const before = last?.kind === 'died' ? [`The session holder before this run died (process ${last.pid}), and its sessions ended with it.`] : []
   const replaced = closed.length === 0 ? [] : [`Retest closed ${listWords(closed, 'and')} to start this run in a session holder of its own.`]
-  return { ok: true, text: [...body, ...before, ...replaced].join('\n'), exitCode }
+  // Last, the same run call that keeps the screen, as the run tool takes it.
+  const keep = keepRun === undefined || trace === null ? [] : [`next: run ${JSON.stringify(keepRun)}`, `      ${keepWords(trace.otherTests + 1)}`]
+  return { ok: true, text: [...body, ...before, ...replaced, ...keep].join('\n'), exitCode }
 }
 
 // A failure's lines: its message, under the name it was refused by. A rule's id, in `details.rule`, names it first;

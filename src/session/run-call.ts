@@ -1,6 +1,7 @@
 import type { LoadedConfig } from '../config/loaded.ts'
 import type { RetestEvent } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { RunResult } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
 import type { Reporter } from '../reporters/reporter.ts'
 import type { FileLine, ResolvedSecret, RunOptions, Selection } from '../runner/contract.ts'
@@ -15,7 +16,11 @@ import { readFileArguments } from '../cli/test-files.ts'
 import { formatLine } from '../protocol/location.ts'
 import { defaultRunFolder } from '../protocol/run-folder.ts'
 import { defaultTimeouts, mergeTimeouts } from '../protocol/timeouts.ts'
+import { variantPairs } from '../protocol/variant.ts'
 import { createAgentReporter } from '../reporters/agent.ts'
+import { keepOffer } from '../reporters/keep-offer.ts'
+import { recordEvents } from '../reporters/run-record.ts'
+import { runTargets } from '../reporters/targets.ts'
 import { shortTrace } from '../reporters/trace.ts'
 import { readRunFolder, RunFolderReadError } from '../store/read-run-folder.ts'
 import { refusal } from './wire.ts'
@@ -128,6 +133,28 @@ export function traceReporter(shownFolder: string): TraceReporter {
     },
   }
   return { reporter, report: () => text, events }
+}
+
+/**
+ * The run call that runs the first test that did not pass in a run that kept no screen again, and keeps its screen, when
+ * `keep` can keep that test's; `retest run` decides the same for the command it prints. The call names the test's line
+ * and row, the targets that pick out its variant, and `strict` when the call that ran it was strict.
+ *
+ * @example keepRunCall(result, events, { file: 'tests/checkout.retest.ts' }) // { file: 'tests/checkout.retest.ts', line: 3, keep: 'on-failure' }
+ */
+export function keepRunCall(result: RunResult, events: readonly RetestEvent[], args: RunArgs): RunArgs | undefined {
+  const record = recordEvents(events)
+  const offer = keepOffer(result, record, runTargets(record, result))
+  if (offer === undefined) return undefined
+  const targets = variantPairs(offer.targets)
+  return {
+    file: offer.file,
+    line: offer.line,
+    ...(offer.row === undefined ? {} : { row: offer.row }),
+    ...(targets.length === 0 ? {} : { targets }),
+    ...(args.strict === true ? { strict: true } : {}),
+    keep: 'on-failure',
+  }
 }
 
 /**

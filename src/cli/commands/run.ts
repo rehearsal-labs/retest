@@ -100,7 +100,7 @@ export const runCommand: Command = {
     if (parsed.flag('keep')) return runKept(args, dependencies, connectClient)
     const plan = await planRun(parsed, dependencies)
     if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
-    const { reporter, onOutput } = await createReporter(plan.reporter, plan.runFolder, dependencies)
+    const { reporter, onOutput } = await createReporter(plan, dependencies)
     const watched = watchRunEnd(reporter)
     const runOptions = { ...plan.options, ...(onOutput === undefined ? {} : { onOutput }) }
     const result = await dependencies.runFiles(runOptions, [watched.reporter])
@@ -257,11 +257,15 @@ function checkRunFolder(runFolder: string, outputDir: string): void {
 
 type ChosenReporter = { reporter: Reporter; onOutput?: (output: ChildOutput) => void }
 
-// Only the reporter the run prints with is loaded.
-async function createReporter(name: ReporterName, runFolder: string, dependencies: CliDependencies): Promise<ChosenReporter> {
+// Only the reporter the run prints with is loaded. This run keeps no screen, so the agent report can say how to keep one.
+async function createReporter(plan: RunPlan, dependencies: CliDependencies): Promise<ChosenReporter> {
+  const { reporter: name, runFolder } = plan
   const { stdout, stderr } = dependencies
   if (name === 'jsonl') return { reporter: (await import('../../reporters/jsonl.ts')).createJsonlReporter({ stdout }) }
-  if (name === 'agent') return { reporter: (await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder }) }
+  if (name === 'agent') {
+    const plain = { directory: resolve(dependencies.cwd, runFolder), strict: plan.options.strict === true }
+    return { reporter: (await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain }) }
+  }
   const { createHumanReporter } = await import('../../reporters/human.ts')
   const human = createHumanReporter({ stdout, stderr, color: shouldUseColor(stdout, dependencies.env), marks: terminalMarks(stdout, dependencies.env), runFolder })
   const reporter = name === 'html' ? (await import('../../reporters/html/reporter.ts')).createHtmlReporter({ terminal: human, stdout, runFolder, directory: resolve(dependencies.cwd, runFolder) }) : human

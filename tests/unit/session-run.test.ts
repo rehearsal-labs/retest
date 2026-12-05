@@ -66,6 +66,7 @@ describe('the run call', () => {
     assert.equal(answer.trace?.line, lineOf("toHaveText('Release checklist')"))
     assert.equal(answer.trace?.failure.saw, '"Draft"')
     assert.match(answer.report, /^retest: 1 failed \(1\)/, 'the report is the agent report a run prints')
+    assert.equal(answer.keepRun, undefined, 'a run that asked to keep its screen is offered no call to keep it')
     assert.deepEqual([answer.session?.id, answer.session?.app, answer.session?.address, answer.session?.kept?.file], ['s1', 'web', 'http://127.0.0.1:4173/', runFile])
     assert.equal(answer.runFolder.startsWith(holder.project.root), true, 'the run folder is in the project')
 
@@ -95,6 +96,26 @@ describe('the run call', () => {
     const ending = await endedWithin(holder.holder, 5000)
     assert.equal(ending.why, 'empty')
     assert.equal(holder.browsers.every((browser) => browser.closed), true, 'the run closed its browser')
+  })
+
+  test('a run that did not ask to keep its screen ends with the run call that keeps the first failed screen', async (t) => {
+    const holder = made(t)
+    const call: SessionCall = { call: 'run', args: { file: runFile, strict: true } }
+    const answer = await ask(holder, call)
+    assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+    const parsed = parse(runAnswerSchema, answer.answer)
+    assert.ok(parsed.ok, parsed.ok ? '' : JSON.stringify(parsed.issues))
+    assert.deepEqual(parsed.value.screen, { kind: 'not-kept', reason: 'The run was not asked to keep its screen.' })
+    const line = lineOf("test('saves a draft'")
+    assert.deepEqual(parsed.value.keepRun, { file: runFile, line, strict: true, keep: 'on-failure' }, 'the first test that failed, with the strict the call gave')
+    const words = answerText(call, answer, Date.now())
+    assert.ok(words.ok)
+    assert.deepEqual(words.text.split('\n').slice(-2), [
+      `next: run {"file":"${runFile}","line":${line},"strict":true,"keep":"on-failure"}`,
+      '      keeps the first of 2 failing screens open, to look at and try a line on',
+    ])
+    const ending = await endedWithin(holder.holder, 5000)
+    assert.equal(ending.why, 'empty', 'the run kept nothing, so the holder ends')
   })
 
   test('only the command that started the holder may run, since the run types the secrets of its environment', async (t) => {

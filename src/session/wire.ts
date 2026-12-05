@@ -159,9 +159,11 @@ export type HelloAnswer = { holder: HolderFacts }
 /**
  * `run`'s answer: the run folder, absolute; the run's own exit code, as `retest run` exits with it; the run's report,
  * as `retest run --reporter agent` prints it; the short trace of its first test that did not pass, or null when every
- * test passed; where that test's screen is; the session the screen was kept as, or null; and the holder.
+ * test passed; where that test's screen is; the session the screen was kept as, or null; and the holder. `keepRun` is
+ * the run call that runs that test again and keeps its screen, given when the call did not ask to keep one and `keep`
+ * can keep that test's.
  */
-export type RunAnswer = { runFolder: string; exitCode: ExitCode; report: string; trace: ShortTrace | null; screen: TraceScreen; session: SessionFacts | null; holder: HolderFacts }
+export type RunAnswer = { runFolder: string; exitCode: ExitCode; report: string; trace: ShortTrace | null; screen: TraceScreen; session: SessionFacts | null; holder: HolderFacts; keepRun?: RunArgs }
 
 /**
  * `trace`'s answer: the run folder, the run's exit code, the short trace of its first test that did not pass or null,
@@ -289,6 +291,15 @@ export const listAnswerSchema: Schema<ListAnswer> = s.object({ sessions: s.array
 
 export const helloAnswerSchema: Schema<HelloAnswer> = s.object({ holder: holderFactsSchema })
 
+const runArgsSchema: Schema<RunArgs> = s.object({
+  file: s.string(),
+  line: s.optional(s.number({ integer: true, min: 1 })),
+  row: s.optional(s.number({ integer: true, min: 1 })),
+  targets: s.optional(s.array(s.string())),
+  strict: s.optional(s.boolean()),
+  keep: s.optional(s.literal('on-failure')),
+})
+
 export const runAnswerSchema: Schema<RunAnswer> = s.object({
   runFolder: s.string(),
   exitCode: exitCodeSchema,
@@ -297,6 +308,7 @@ export const runAnswerSchema: Schema<RunAnswer> = s.object({
   screen: traceScreenSchema,
   session: s.nullable(sessionFactsSchema),
   holder: holderFactsSchema,
+  keepRun: s.optional(runArgsSchema),
 })
 
 export const traceAnswerSchema: Schema<TraceAnswer> = s.object({
@@ -371,14 +383,6 @@ const longestId = 100
 
 const openArgsSchema: Schema<OpenArgs> = s.object({ app: s.optional(s.string()), target: s.optional(s.string()) })
 const closeArgsSchema: Schema<CloseArgs> = s.object({ session: s.optional(s.string()) })
-const runArgsSchema: Schema<RunArgs> = s.object({
-  file: s.string(),
-  line: s.optional(s.number({ integer: true, min: 1 })),
-  row: s.optional(s.number({ integer: true, min: 1 })),
-  targets: s.optional(s.array(s.string())),
-  strict: s.optional(s.boolean()),
-  keep: s.optional(s.literal('on-failure')),
-})
 const lookArgsSchema: Schema<LookArgs> = s.object({ session: s.optional(s.string()), in: s.optional(s.string()), trace: s.optional(s.boolean()) })
 const tryArgsSchema: Schema<TryArgs> = s.object({ session: s.optional(s.string()), line: s.string() })
 

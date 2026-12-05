@@ -93,6 +93,27 @@ function changedTimeouts(timeouts: Timeouts): string {
   return formatTimeouts(changed)
 }
 
+/**
+ * What `retest run --keep` needs to run one test again and keep its screen: the test by its file, the line its `test(`
+ * starts on and its row, the targets that pick out its variant, the config when it is not the default one, and whether
+ * `--strict` was given.
+ */
+export type KeepCommandRequest = { file: string; line: number; row?: number | undefined; targets?: Variant | undefined; config?: string | undefined; strict: boolean }
+
+/**
+ * The command that runs one test again in the session holder and keeps its screen when it fails.
+ *
+ * @example formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, strict: false }) // 'npx retest run tests/checkout.retest.ts:3 --keep'
+ */
+export function formatKeepCommand(request: KeepCommandRequest, platform: NodeJS.Platform = process.platform): string {
+  const where = formatLine({ file: commandPath(request.file, platform), line: request.line, row: request.row })
+  const parts = [retestCommand, 'run', shellQuote(where, platform), '--keep']
+  if (request.config !== undefined && request.config !== defaultConfigFile) parts.push('--config', shellQuote(commandPath(request.config, platform), platform))
+  parts.push(...targetOptions(request.targets, platform))
+  if (request.strict) parts.push('--strict')
+  return parts.join(' ')
+}
+
 export type InspectCommandOptions = {
   runFolder: string
   testId?: string | undefined

@@ -23,7 +23,8 @@ import { filesHolding, textHolds } from './secret-search.ts'
 // passes and is not offered for keeping, since that screen shows the app as it fails; a try that types a secret into a field shows nothing of its value, nor does the next look; close
 // leaves no browser. A second red test, which pays with the cookie banner open, keeps its page, and a try of its click
 // on "Pay now" is refused, naming the banner that covers the button. Then the same calls through `retest mcp`, whose
-// tools answer with the same text, and the server closes the screen it kept when its input ends.
+// tools answer with the same text, and the server closes the screen it kept when its input ends. A second test runs the
+// red test without --keep, and the command its report ends with keeps the screen when run as printed.
 //
 // It runs on the engine under test: Chromium from the shop's own config, and through door-sample-door-firefox.test.ts
 // and door-sample-door-webkit.test.ts, Firefox and WebKit on the Playwright driver.
@@ -419,4 +420,34 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     for (const client of clients) shown(t, 'retest mcp, standard error', client.stderr)
     throw error
   }
+})
+
+// A run without --keep keeps no screen, and its agent report ends with the command that keeps the failed test's screen.
+// That command, run as printed, keeps it.
+test(`the lamp shop's failed run without --keep ends with a command that, run as printed, keeps the screen${on}`, { timeout: 600_000 }, async (t) => {
+  const files = shopFiles()
+  const shop = await shopProject(t, files)
+  const browsers = new Set<number>()
+  endAfter(t, shop, browsers, [])
+  const redLine = lineOf(files, redTest, "test('pays for a cart'")
+  const plain = await retest(shop, ['run', redTest, '--agent'])
+  shown(t, `retest run ${redTest} --agent, exit ${String(plain.code)}`, plain.stdout)
+  assert.equal(plain.code, 1, `the run's own exit code for a failed test. stderr:\n${plain.stderr}`)
+  const lines = plain.stdout.trimEnd().split('\n')
+  assert.match(lines.at(-3) ?? '', /^next: npx retest inspect /)
+  assert.deepEqual(lines.slice(-2), [`next: npx retest run ${redTest}:${redLine} --keep`, '      keeps the failing screen open, to look at and try a line on'])
+  assert.ok(lines.some((line) => line.startsWith('  console  ')) && lines.some((line) => line.startsWith('  network  ')), "the failed test's block gives the console and network lines")
+  assert.equal(holderPid(shop), undefined, 'the run kept no screen, so no holder runs')
+
+  const printed = (lines.at(-2) ?? '').replace(/^next: npx retest /, '')
+  assert.ok(!/["']/.test(printed), `the command holds nothing to unquote: ${printed}`)
+  const kept = await retest(shop, printed.split(' '))
+  shown(t, `retest ${printed}, exit ${String(kept.code)}`, kept.stdout)
+  assert.equal(kept.code, 1, kept.stderr)
+  assert.match(kept.stdout, / {2}screen {3}kept open as session s\d+ +next: look s\d+\n$/)
+  const held = await openBrowsers(shop, browsers)
+  const closed = await retest(shop, ['session', 'close'])
+  assert.equal(closed.code, 0, closed.stderr)
+  await waitFor('the kept browser to end after the close', () => held.every(browserGone), 30_000)
+  await waitFor('the holder to end with its last screen', () => holderPid(shop) === undefined, 30_000)
 })

@@ -203,6 +203,8 @@ fail examples/task.retest.ts:7 saves a task
   check_failed toHaveText getByTestId('saved-task')
   expected "Release checklist" received "Release checklis" waited 5002ms for toHaveText, looked 14 times, limit 5000ms
   compared whole text, ends trimmed, each run of spaces or line breaks read as one space
+  console  none
+  network  no failed requests
   screenshot .retest/runs/…/artifacts/…-failure.png
   diagnostics console empty · network 2 requests · .retest/runs/…/diagnostics/….jsonl
   scope console covers top level document, same process frames, dedicated workers; network covers top level document, same process frames
@@ -226,6 +228,8 @@ npx retest run tests/checkout.retest.ts:3 --keep
 ```
 
 It prints the short trace: the line that failed, what the check expected and saw, the app's errors, and the session the screen is kept as, such as `s1`. A session holder keeps that browser open between commands. The agent can then read the screen and try one line of test code on it, change the app's code, and run the test again. Only a run decides whether a test passed.
+
+A failed run without `--keep` ends its agent report with this command, for the first test that failed. The command is left out when `--keep` cannot keep that screen, as in a run without a config.
 
 There are three ways in, all to the same session holder:
 
