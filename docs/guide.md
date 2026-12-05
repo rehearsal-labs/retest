@@ -2068,7 +2068,7 @@ diagnostics: {
 
 ### Reports
 
-The terminal shows counts, never what a message says. A failed test's card has a line for each page, naming a partial or unavailable capture with its reason, and, beside its artifact, what the capture covers:
+The human report shows counts, never what a message says. The agent report adds one thing to each failed test: the short trace's `console` and `network` lines, which name the first error the page logged and its failed requests, with every known secret hidden. A failed test's card has a line for each page, naming a partial or unavailable capture with its reason, and, beside its artifact, what the capture covers:
 
 ```text
     Diagnostics      web: console 18 entries, 2 errors, 1 warning, 2 runtime errors · network 14 requests, 2 HTTP errors, 1 failed, 1 pending, 2 out of scope · .retest/runs/…/diagnostics/….jsonl
