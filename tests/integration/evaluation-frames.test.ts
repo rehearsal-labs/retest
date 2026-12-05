@@ -327,7 +327,7 @@ test(`checks over frames of a real ${engine} recording`, async (t) => {
 
   stop.abort()
   const ended = await recording
-  t.diagnostic(JSON.stringify({ recordingFrames: ended.frames, recordingGaps: ended.gaps, sourceFrames: delivered }))
+  t.diagnostic(JSON.stringify({ recordingFrames: ended.frames, recordingGaps: ended.gaps, captureGaps: ended.ended?.captureGaps, sourceFrames: delivered }))
   assert.equal(ended.status, 'ended', JSON.stringify({ status: ended.status, reason: ended.reason, problems: ended.problems }))
 
   await t.test('after the recording ended, the same step is judged on frames that are all placed, and a pass counts', async (t) => {

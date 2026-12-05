@@ -355,9 +355,10 @@ export class PlaywrightStreamSource implements FrameSource {
     const capture = this.#capture
     if (capture === undefined || (this.#state !== 'starting' && this.#state !== 'running' && this.#state !== 'stopping')) return
     if (capture.withheld?.() === true) this.#withholding(true)
+    // A frame that comes while the stream is paused comes inside the withheld stretch, which reaches the recording as a
+    // gap when it closes. Its read window says what it could show, not where it belongs in the recording.
     if (this.#paused) {
       this.#dropped += 1
-      this.#withheldGap(this.#streamStartedUs ?? this.#startedAtUs ?? capture.clock(), capture.clock())
       return
     }
     if (this.#lastStamp !== undefined && frame.timestamp < this.#lastStamp) {
@@ -451,8 +452,11 @@ export class PlaywrightStreamSource implements FrameSource {
     this.#paused = true
     this.#withheldFromUs = capture.clock()
     this.#clearTimer()
+    // The frame waiting for its turn is dropped. The recording would have placed it when it came, after every frame
+    // handed on, so the stretch without it runs from then. Its read window can reach back to the stream's start, but
+    // the frames handed on in that window are in the recording, and a gap from there would mark them missing too.
     if (this.#waiting !== undefined) {
-      this.#withheldGap(this.#waiting.earliestUs ?? this.#waiting.timestampUs, capture.clock())
+      this.#withheldGap(this.#waiting.timestampUs, capture.clock())
       this.#dropped += 1
       this.#waiting = undefined
     }

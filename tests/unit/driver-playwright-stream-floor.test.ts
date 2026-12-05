@@ -1,4 +1,4 @@
-import type { CapturedFrame, StartCapture } from '../../src/media/capture.ts'
+import type { CapturedFrame, SourceGap, StartCapture } from '../../src/media/capture.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -22,6 +22,8 @@ type FakePage = {
   readonly session: PageSession
   /** Sends a stream frame Chrome painted at `paintedAt`, on the wall clock in milliseconds. */
   paint(paintedAt?: number): void
+  /** A frame Chrome painted now that is still on its way: it comes when the returned function is called, even after the stream stopped. */
+  inFlight(): () => void
   /** The main frame commits a document, as Playwright's `framenavigated` tells it. */
   navigate(): void
   /** How many pictures were asked for. */
@@ -71,6 +73,11 @@ function fakePage(): FakePage {
   return {
     session,
     paint: (paintedAt = Date.now()) => onFrame?.({ data: streamBytes, timestamp: paintedAt }),
+    inFlight: () => {
+      const sending = onFrame
+      const paintedAt = Date.now()
+      return () => sending?.({ data: streamBytes, timestamp: paintedAt })
+    },
     navigate: () => emit('framenavigated', { parentFrame: () => null }),
     pictures: () => asked,
     failPictures: () => {
@@ -87,20 +94,23 @@ function fakePage(): FakePage {
   }
 }
 
-type Started = { readonly source: PlaywrightStreamSource; readonly frames: CapturedFrame[]; withhold(held: boolean): void }
+type Started = { readonly source: PlaywrightStreamSource; readonly frames: CapturedFrame[]; readonly gaps: SourceGap[]; readonly clock: () => number; withhold(held: boolean): void }
 
 async function started(page: FakePage): Promise<Started> {
   const identity = { testId: 'floor', attemptId: 'floor1', app: 'web', sessionId: 'floor1:web' }
   const source = new PlaywrightStreamSource(page.session, identity, { holdMs: 0, refused: undefined })
   const frames: CapturedFrame[] = []
+  const gaps: SourceGap[] = []
+  const clock = microsecondsSince(performance.now())
   let withheld = false
   const watchers = new Set<(held: boolean) => void>()
   const capture: StartCapture = {
     fps: 10,
-    clock: microsecondsSince(performance.now()),
+    clock,
     deliver: (frame) => void frames.push(frame),
     ended: () => undefined,
     timeoutMs: 5000,
+    gap: (gap) => void gaps.push(gap),
     withheld: () => withheld,
     onWithholdingChange: (listener) => {
       watchers.add(listener)
@@ -114,6 +124,8 @@ async function started(page: FakePage): Promise<Started> {
   return {
     source,
     frames,
+    gaps,
+    clock,
     withhold: (held) => {
       withheld = held
       for (const watcher of watchers) watcher(held)
@@ -228,6 +240,55 @@ describe('the floor under the frame stream', () => {
     await source.stop(1000)
     await delay(paintFloorMs + 200)
     assert.equal(page.pictures(), 0)
+  })
+})
+
+// A stream frame's read window runs back to the stream's start, since Playwright lets several frames be in flight. A
+// frame dropped as a stretch begins still belongs after every frame handed on before it, so the gap it leaves starts
+// there. A gap from the stream's start would mark the frames already in the recording as missing, and every check of a
+// step before the stretch would be inconclusive (GitHub's macOS runner, evaluation-frames.test.ts).
+describe('the gap a frame withheld at a stretch leaves', () => {
+  test('a frame waiting for its turn when a stretch begins leaves a gap from when it came, not from the stream\'s start', async () => {
+    const page = fakePage()
+    const { source, frames, gaps, clock, withhold } = await started(page)
+    page.paint()
+    const [handed] = frames
+    assert.ok(handed !== undefined, 'a frame due at once is handed on')
+    await delay(10)
+    const beforeWaiting = clock()
+    page.paint() // due 100 ms after the frame before it, so it waits for its turn
+    assert.equal(frames.length, 1, 'the second frame waits for its turn')
+    withhold(true)
+    assert.equal(gaps.length, 1, JSON.stringify(gaps))
+    const [gap] = gaps
+    assert.equal(gap?.reason, 'pixels_withheld')
+    assert.ok((gap?.fromUs ?? 0) >= beforeWaiting, `the gap starts when the dropped frame came: ${JSON.stringify({ gap, beforeWaiting })}`)
+    assert.ok((gap?.fromUs ?? 0) > handed.timestampUs, 'the gap does not reach back over the frame handed on')
+    assert.ok((handed.earliestUs ?? 0) < handed.timestampUs, 'the frames\' read windows still run from the stream\'s start')
+    withhold(false)
+    const stats = await source.stop(1000)
+    assert.equal(frames.length, 1, 'the dropped frame is never handed on')
+    assert.ok(stats.dropped >= 1)
+    for (const each of gaps) assert.ok(each.fromUs > handed.timestampUs, `no gap reaches back over the frame handed on: ${JSON.stringify(gaps)}`)
+  })
+
+  test('a frame that comes after its stream stopped for a stretch is dropped inside the stretch\'s own gap', async () => {
+    const page = fakePage()
+    const { source, frames, gaps, withhold } = await started(page)
+    page.paint()
+    const [handed] = frames
+    assert.ok(handed !== undefined)
+    await delay(150) // past the cadence, so nothing waits
+    const late = page.inFlight()
+    withhold(true)
+    late()
+    assert.equal(gaps.length, 0, `the stretch reports its gap when it closes: ${JSON.stringify(gaps)}`)
+    const stats = await source.stop(1000)
+    assert.equal(frames.length, 1, 'the late frame is never handed on')
+    assert.ok(stats.dropped >= 1)
+    assert.equal(gaps.length, 1, JSON.stringify(gaps))
+    assert.equal(gaps[0]?.reason, 'pixels_withheld')
+    assert.ok((gaps[0]?.fromUs ?? 0) > handed.timestampUs, `the stretch's gap starts after the frame handed on: ${JSON.stringify(gaps)}`)
   })
 })
 
