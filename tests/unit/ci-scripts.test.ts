@@ -327,4 +327,21 @@ describe('ci/run-tests', () => {
     assert.equal(receipt.exitCode, 0)
     assert.deepEqual(receipt.files, [])
   })
+
+  test('files and output directory can come from environment variables without leaking into test files', async (context) => {
+    const folder = await project(context)
+    await writeFile(join(folder, 'tests/unit/env-check.test.ts'), "import assert from 'node:assert/strict'; import { test } from 'node:test'; test('no wrapper env leak', () => { assert.equal(process.env['RETEST_CI_FILES_JSON'], undefined); assert.equal(process.env['RETEST_CI_OUTPUT_DIR'], undefined) })\n")
+    const files = ['tests/unit/env-check.test.ts']
+    const result = await execute(process.execPath, [runner], {
+      cwd: folder,
+      timeout: 10000,
+      env: { ...process.env, RETEST_CI_FILES_JSON: JSON.stringify(files), RETEST_CI_OUTPUT_DIR: join(folder, 'env-results') },
+    })
+    assert.match(result.stdout, /TAP version 13/)
+    const receipt: unknown = JSON.parse(await readFile(join(folder, 'env-results/results.json'), 'utf8'))
+    assert.ok(typeof receipt === 'object' && receipt !== null && 'completed' in receipt && 'exitCode' in receipt && 'plannedFiles' in receipt)
+    assert.equal(receipt.completed, true)
+    assert.equal(receipt.exitCode, 0)
+    assert.deepEqual(receipt.plannedFiles, files)
+  })
 })
