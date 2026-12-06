@@ -8,27 +8,376 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isPlainObject, parse, s } from '../../src/protocol/schema.ts'
-import { alive, readApps, readJsonFile } from './native-fake-executor.ts'
+import { alive, readApps, readJsonFile, solidPng } from './native-fake-executor.ts'
 
 const toolMain = fileURLToPath(new URL('./native-fake-tool.ts', import.meta.url))
 const names = { xcrun: 'xcrun', xcodebuild: 'xcodebuild', plutil: 'plutil', git: 'git', codesign: 'codesign', ps: 'ps', lsappinfo: 'lsappinfo', swVers: 'sw_vers', automationModeTool: 'automationmodetool', osascript: 'osascript', screencapture: 'screencapture', lsof: 'lsof' } as const
+type FakeToolName = (typeof names)[keyof typeof names]
+
+const runnerAppCdHash = Buffer.from('WebDriverAgentRunner-Runner.app').toString('hex').slice(0, 40)
+const defaultAutomation = 'Automation Mode is disabled.\nThis device DOES NOT REQUIRE user authentication to enable Automation Mode.'
 
 /** A folder of fake macOS tools and the state they share, removed after the test with everything they started. */
 export type FakeTools = { readonly root: string; readonly tools: NativeTools; configure(config: Record<string, unknown>): Promise<void>; calls(): Promise<{ tool: string; args: string[] }[]> }
 
+// Writes pre-rendered fast-path files for pure-/bin/sh tool stubs, keeping tools-copy.json in sync with tools.json so
+// any external direct edit to tools.json automatically falls back to Node.
+async function writeFastConfig(root: string, config: Record<string, unknown>, writeToolsJson: boolean): Promise<void> {
+  const fast = join(root, 'fast')
+  const json = JSON.stringify(config)
+  const setFlag = (file: string, on: boolean): Promise<void> =>
+    on ? writeFile(join(fast, file), '') : rm(join(fast, file), { force: true })
+  const xcodeBuild = typeof config['xcodeBuild'] === 'string' ? config['xcodeBuild'] : '17F42'
+  const safeXcodeBuild = !/["\\\n\r\t]/.test(xcodeBuild)
+  const automation = typeof config['automation'] === 'string' ? config['automation'] : defaultAutomation
+  const running = Array.isArray(config['lsappinfoRunning'])
+    ? config['lsappinfoRunning'].filter((entry): entry is string => typeof entry === 'string')
+    : []
+  const rawRuntimes = Array.isArray(config['runtimes'])
+    ? config['runtimes'].filter((item): item is { version: string; build: string } => isPlainObject(item) && typeof item['version'] === 'string' && typeof item['build'] === 'string')
+    : undefined
+  const runtimes = rawRuntimes ?? [{ version: '26.5', build: '23F77' }]
+  const runtimesJson = JSON.stringify({
+    runtimes: runtimes.map((runtime) => ({
+      identifier: `com.apple.CoreSimulator.SimRuntime.iOS-${runtime.version.replace('.', '-')}`,
+      name: `iOS ${runtime.version}`,
+      version: runtime.version,
+      buildversion: runtime.build,
+      platform: 'iOS',
+      isAvailable: true,
+    })),
+  })
+  const simctl = isPlainObject(config['simctl']) ? config['simctl'] : undefined
+  const simctlClean = (command: string): boolean => {
+    const step = simctl?.[command]
+    if (!isPlainObject(step)) return true
+    return step['delayMs'] === undefined && step['fail'] === undefined && step['hang'] !== true
+  }
+  await Promise.all([
+    writeFile(join(fast, 'automation.txt'), `${automation}\n`),
+    writeFile(join(fast, 'xcode-version.txt'), `Xcode 26.5\nBuild version ${xcodeBuild}\n`),
+    safeXcodeBuild ? writeFile(join(fast, 'xcode-build.txt'), xcodeBuild) : rm(join(fast, 'xcode-build.txt'), { force: true }),
+    setFlag('xcode-fail', config['executorStart'] === 'fail' && config['xcodebuildReplacesRecord'] !== true),
+    setFlag('git-dirty', config['dirtySource'] === true),
+    setFlag('git-untracked', config['untrackedSource'] === true),
+    setFlag('ps-fails', config['psFails'] === true),
+    setFlag('lsappinfo-fails', config['lsappinfoFails'] === true),
+    writeFile(join(fast, 'lsappinfo-running.txt'), running.length === 0 ? '' : `${running.join('\n')}\n`),
+    writeFile(join(fast, 'runtimes.json'), runtimesJson),
+    setFlag('simctl-list-ok', simctlClean('list')),
+    setFlag('simctl-get-app-container-ok', simctlClean('get_app_container')),
+    setFlag('simctl-io-ok', simctlClean('io')),
+  ])
+  await writeFile(join(fast, 'tools-copy.json'), json)
+  if (writeToolsJson) await writeFile(join(root, 'tools.json'), json)
+}
+
+const fastHelpers = [
+  "_NL='",
+  "'",
+  '_fast_log() {',
+  '  _t=$1; shift',
+  '  _out="{\\"tool\\":\\"$_t\\",\\"args\\":["',
+  "  _sep=''",
+  '  for _a in "$@"; do',
+  '    case "$_a" in',
+  '      *\\"*|*\\\\*|*"$_NL"*|*[[:cntrl:]]*) return 1 ;;',
+  '    esac',
+  '    _out="${_out}${_sep}\\"${_a}\\""',
+  "    _sep=','",
+  '  done',
+  '  printf \'%s]}\\n\' "$_out" >> "$FAKE_NATIVE_ROOT/calls.jsonl"',
+  '  return 0',
+  '}',
+  '_config_fresh() {',
+  '  [ ! -f "$FAKE_NATIVE_ROOT/tools.json" ] || cmp -s "$FAKE_NATIVE_ROOT/tools.json" "$FAKE_NATIVE_ROOT/fast/tools-copy.json"',
+  '}',
+]
+
+function fastPathLines(name: FakeToolName): readonly string[] {
+  switch (name) {
+    case 'sw_vers':
+      return [
+        ...fastHelpers,
+        'if _fast_log sw_vers "$@"; then',
+        '  if [ "${1-}" = "-productVersion" ]; then printf \'27.0.1\\n\'; else printf \'26A434\\n\'; fi',
+        '  exit 0',
+        'fi',
+      ]
+    case 'automationmodetool':
+      return [
+        ...fastHelpers,
+        'if _config_fresh && _fast_log automationmodetool "$@"; then',
+        '  cat "$FAKE_NATIVE_ROOT/fast/automation.txt"',
+        '  exit 0',
+        'fi',
+      ]
+    case 'codesign':
+      return [
+        ...fastHelpers,
+        "_last=''",
+        'for _a in "$@"; do _last=$_a; done',
+        'case "$_last" in',
+        '  WebDriverAgentRunner-Runner.app|*/WebDriverAgentRunner-Runner.app)',
+        '    if _fast_log codesign "$@"; then',
+        `      printf 'Identifier=io.appium.WebDriverAgentRunner.xctrunner\\nCDHash=${runnerAppCdHash}\\nSignature=adhoc\\n' >&2`,
+        '      exit 0',
+        '    fi',
+        '    ;;',
+        'esac',
+      ]
+    case 'plutil':
+      return [
+        ...fastHelpers,
+        "_last=''",
+        'for _a in "$@"; do _last=$_a; done',
+        'if [ "${1-}" != "-extract" ]; then',
+        '  if [ -f "$_last" ] && _fast_log plutil "$@"; then',
+        '    cat "$_last"',
+        '    exit 0',
+        '  fi',
+        'elif [ -f "$_last" ] && [ -n "${2-}" ]; then',
+        '  _content=$(cat "$_last")',
+        '  case "$_content" in',
+        '    *"\\"$2\\":\\""*)',
+        '      _rest=${_content#*"\\"$2\\":\\""}',
+        '      _val=${_rest%%\\"*}',
+        '      case "$_val" in',
+        '        *\\\\*) ;;',
+        '        *)',
+        '          if _fast_log plutil "$@"; then',
+        '            printf \'%s\\n\' "$_val"',
+        '            exit 0',
+        '          fi',
+        '          ;;',
+        '      esac',
+        '      ;;',
+        '  esac',
+        'fi',
+      ]
+    case 'git':
+      return [
+        ...fastHelpers,
+        'if _config_fresh; then',
+        "  _folder=''",
+        "  _prev=''",
+        '  _revparse=0',
+        '  _untracked_flag=0',
+        '  for _a in "$@"; do',
+        '    if [ -z "$_folder" ] && [ "$_prev" = "-C" ]; then _folder=$_a; fi',
+        '    if [ "$_a" = "rev-parse" ]; then _revparse=1; fi',
+        '    if [ "$_a" = "--untracked-files=all" ]; then _untracked_flag=1; fi',
+        '    _prev=$_a',
+        '  done',
+        '  if [ ! -f "$_folder/.fake-git.json" ]; then',
+        '    if _fast_log git "$@"; then',
+        '      printf \'fatal: not a git repository\\n\' >&2',
+        '      exit 128',
+        '    fi',
+        '  else',
+        '    _content=$(cat "$_folder/.fake-git.json")',
+        '    case "$_content" in',
+        '      \'{"head":"\'*\'"}\')',
+        '        _head=${_content#\'{"head":"\'}',
+        '        _head=${_head%\'"}\'}',
+        '        case "$_head" in',
+        '          *\\"*|*\\\\*) ;;',
+        '          *)',
+        '            if _fast_log git "$@"; then',
+        '              if [ "$_revparse" = "1" ]; then',
+        '                printf \'%s\\n\' "$_head"',
+        '              else',
+        '                if [ -f "$FAKE_NATIVE_ROOT/fast/git-dirty" ]; then printf \' M WebDriverAgentLib/FBSession.m\\n\'; fi',
+        '                if [ "$_untracked_flag" = "1" ] && [ -f "$FAKE_NATIVE_ROOT/fast/git-untracked" ]; then printf \'?? WebDriverAgentLib/Extra.m\\n\'; fi',
+        '              fi',
+        '              exit 0',
+        '            fi',
+        '            ;;',
+        '        esac',
+        '        ;;',
+        '    esac',
+        '  fi',
+        'fi',
+      ]
+    case 'xcodebuild':
+      return [
+        ...fastHelpers,
+        'if _config_fresh; then',
+        '  _ver=0',
+        '  for _a in "$@"; do',
+        '    if [ "$_a" = "-version" ]; then _ver=1; fi',
+        '  done',
+        '  if [ "$_ver" = "1" ]; then',
+        '    if _fast_log xcodebuild "$@"; then',
+        '      cat "$FAKE_NATIVE_ROOT/fast/xcode-version.txt"',
+        '      exit 0',
+        '    fi',
+        '  elif [ "${1-}" = "build-for-testing" ] && [ -f "$FAKE_NATIVE_ROOT/fast/xcode-build.txt" ]; then',
+        "    _derived=''",
+        "    _dest=''",
+        "    _prev=''",
+        '    for _a in "$@"; do',
+        '      if [ -z "$_derived" ] && [ "$_prev" = "-derivedDataPath" ]; then _derived=$_a; fi',
+        '      if [ -z "$_dest" ] && [ "$_prev" = "-destination" ]; then _dest=$_a; fi',
+        '      _prev=$_a',
+        '    done',
+        '    if [ -n "$_derived" ] && _fast_log xcodebuild "$@"; then',
+        '      _xb=$(cat "$FAKE_NATIVE_ROOT/fast/xcode-build.txt")',
+        '      _products="$_derived/Build/Products"',
+        '      case "$_dest" in',
+        '        *iOS*)',
+        '          _folder="$_products/Debug-iphonesimulator"',
+        '          _info="$_folder/WebDriverAgentRunner-Runner.app/PlugIns/WebDriverAgentRunner.xctest/Info.plist"',
+        "          _sdk='iphonesimulator26.5'",
+        "          _run='WebDriverAgentRunner_iphonesimulator26.5-arm64-x86_64.xctestrun'",
+        '          ;;',
+        '        *)',
+        '          _folder="$_products/Debug"',
+        '          _info="$_folder/WebDriverAgentRunner-Runner.app/Contents/PlugIns/WebDriverAgentRunner.xctest/Contents/Info.plist"',
+        "          _sdk='macosx26.5'",
+        "          _run='WebDriverAgentRunner_macosx26.5-arm64.xctestrun'",
+        '          ;;',
+        '      esac',
+        '      mkdir -p "$(dirname "$_info")"',
+        '      printf \'{"DTXcodeBuild":"%s","DTSDKName":"%s"}\' "$_xb" "$_sdk" > "$_info"',
+        '      printf \'fake runner binary\' > "$_folder/WebDriverAgentRunner-Runner.app/runner"',
+        '      printf \'fake test run\' > "$_products/$_run"',
+        '      printf \'** TEST BUILD SUCCEEDED **\\n\'',
+        '      exit 0',
+        '    fi',
+        '  elif [ "${1-}" = "test-without-building" ] && [ -f "$FAKE_NATIVE_ROOT/fast/xcode-fail" ]; then',
+        '    if _fast_log xcodebuild "$@"; then',
+        '      printf \'** TEST EXECUTE FAILED **\\n\'',
+        '      exit 65',
+        '    fi',
+        '  fi',
+        'fi',
+      ]
+    case 'xcrun':
+      return [
+        ...fastHelpers,
+        'if _config_fresh && [ "${1-}" = "simctl" ]; then',
+        '  if [ "${2-}" = "list" ] && [ -f "$FAKE_NATIVE_ROOT/fast/simctl-list-ok" ]; then',
+        '    if [ "${3-}" = "runtimes" ] && [ -f "$FAKE_NATIVE_ROOT/fast/runtimes.json" ]; then',
+        '      if _fast_log xcrun "$@"; then',
+        '        cat "$FAKE_NATIVE_ROOT/fast/runtimes.json"',
+        '        exit 0',
+        '      fi',
+        '    elif [ "${3-}" = "devicetypes" ]; then',
+        '      if _fast_log xcrun "$@"; then',
+        '        printf \'{"devicetypes":[{"identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17","name":"iPhone 17"}]}\'',
+        '        exit 0',
+        '      fi',
+        '    elif [ "${3-}" = "devices" ] && [ ! -f "$FAKE_NATIVE_ROOT/devices.json" ]; then',
+        '      if _fast_log xcrun "$@"; then',
+        '        printf \'{"devices":{}}\'',
+        '        exit 0',
+        '      fi',
+        '    fi',
+        '  elif [ "${2-}" = "get_app_container" ] && [ -f "$FAKE_NATIVE_ROOT/fast/simctl-get-app-container-ok" ]; then',
+        '    if _fast_log xcrun "$@"; then',
+        '      _container="$FAKE_NATIVE_ROOT/containers/${3-}/${4-}.app"',
+        '      if [ -e "$_container" ]; then',
+        '        printf \'%s\\n\' "$_container"',
+        '        exit 0',
+        '      else',
+        '        printf \'No such app\\n\' >&2',
+        '        exit 2',
+        '      fi',
+        '    fi',
+        '  elif [ "${2-}" = "io" ] && [ -f "$FAKE_NATIVE_ROOT/fast/simctl-io-ok" ]; then',
+        "    _last=''",
+        '    for _a in "$@"; do _last=$_a; done',
+        '    if [ -n "$_last" ] && _fast_log xcrun "$@"; then',
+        '      cp "$FAKE_NATIVE_ROOT/fast/solid-12x26.png" "$_last"',
+        '      exit 0',
+        '    fi',
+        '  fi',
+        'fi',
+      ]
+    case 'ps':
+      return [
+        ...fastHelpers,
+        'if _config_fresh; then',
+        '  if [ -f "$FAKE_NATIVE_ROOT/fast/ps-fails" ]; then',
+        '    if _fast_log ps "$@"; then',
+        '      printf \'ps: could not run\\n\' >&2',
+        '      exit 1',
+        '    fi',
+        '  elif [ ! -f "$FAKE_NATIVE_ROOT/processes.json" ] && [ ! -f "$FAKE_NATIVE_ROOT/apps.json" ]; then',
+        '    _has_p=0',
+        '    for _a in "$@"; do',
+        '      if [ "$_a" = "-p" ]; then _has_p=1; fi',
+        '    done',
+        '    if [ "$_has_p" = "0" ] && _fast_log ps "$@"; then',
+        '      printf \'\\n\'',
+        '      exit 0',
+        '    fi',
+        '  fi',
+        'fi',
+      ]
+    case 'lsappinfo':
+      return [
+        ...fastHelpers,
+        'if _config_fresh; then',
+        '  if [ -f "$FAKE_NATIVE_ROOT/fast/lsappinfo-fails" ]; then',
+        '    if _fast_log lsappinfo "$@"; then',
+        '      printf \'lsappinfo: could not run\\n\' >&2',
+        '      exit 1',
+        '    fi',
+        '  elif [ "${1-}" = "find" ] && [ ! -f "$FAKE_NATIVE_ROOT/apps.json" ]; then',
+        '    if _fast_log lsappinfo "$@"; then',
+        '      _wanted=${2#bundleid=}',
+        '      if [ -s "$FAKE_NATIVE_ROOT/fast/lsappinfo-running.txt" ] && grep -Fxq -- "$_wanted" "$FAKE_NATIVE_ROOT/fast/lsappinfo-running.txt"; then',
+        '        printf \'ASN:0x0-0x1-"%s":\\n\' "$_wanted"',
+        '      fi',
+        '      exit 0',
+        '    fi',
+        '  fi',
+        'fi',
+      ]
+    case 'osascript':
+    case 'screencapture':
+    case 'lsof':
+      return []
+  }
+}
+
 /**
- * Writes the fake tools into a new folder: each a shell wrapper that keeps its identity while Node runs `native-fake-tool.ts` as that tool.
+ * Writes the fake tools into a new folder: each a shell wrapper that keeps its identity while handling stateless calls
+ * directly in `/bin/sh` and running `native-fake-tool.ts` for stateful or long-lived calls.
  * After the test, every app process, runner app and hung child they started is ended and the folder removed.
  */
 export async function fakeTools(t: TestContext): Promise<FakeTools> {
   const root = await mkdtemp(join(tmpdir(), 'retest-native-fake-'))
-  await mkdir(join(root, 'bin'))
-  for (const name of Object.values(names)) {
-    const path = join(root, 'bin', name)
-    const node = `${quoteShellArgument(process.execPath)} --conditions=retest-source ${quoteShellArgument(toolMain)}`
-    await writeFile(path, `#!/bin/sh\nexport FAKE_NATIVE_ROOT=${quoteShellArgument(root)}\ntask_child=''\ntrap 'trap - TERM; if [ -n "$task_child" ]; then kill -TERM "$task_child" 2>/dev/null || :; wait "$task_child" 2>/dev/null || :; fi; exit 143' TERM\ncase "\${1-}" in\n  runner-app|runner-app-silent) ${node} "$@" & ;;\n  *) ${node} ${quoteShellArgument(name)} "$@" & ;;\nesac\ntask_child=$!\nwait "$task_child"\ntask_status=$?\ntask_child=''\nexit "$task_status"\n`)
-    await chmod(path, 0o755)
-  }
+  await Promise.all([mkdir(join(root, 'bin')), mkdir(join(root, 'fast'))])
+  const node = `${quoteShellArgument(process.execPath)} --conditions=retest-source ${quoteShellArgument(toolMain)}`
+  await Promise.all([
+    writeFile(join(root, 'fast', 'solid-12x26.png'), solidPng(12, 26)),
+    writeFastConfig(root, {}, false),
+    ...Object.values(names).map(async (name) => {
+      const path = join(root, 'bin', name)
+      const script = [
+        '#!/bin/sh',
+        `export FAKE_NATIVE_ROOT=${quoteShellArgument(root)}`,
+        ...fastPathLines(name),
+        "task_child=''",
+        'trap \'trap - TERM; if [ -n "$task_child" ]; then kill -TERM "$task_child" 2>/dev/null || :; wait "$task_child" 2>/dev/null || :; fi; exit 143\' TERM',
+        'case "${1-}" in',
+        `  runner-app|runner-app-silent) ${node} "$@" & ;;`,
+        `  *) ${node} ${quoteShellArgument(name)} "$@" & ;;`,
+        'esac',
+        'task_child=$!',
+        'wait "$task_child"',
+        'task_status=$?',
+        "task_child=''",
+        'exit "$task_status"',
+        '',
+      ].join('\n')
+      await writeFile(path, script)
+      await chmod(path, 0o755)
+    }),
+  ])
   const tools: NativeTools = {
     xcrun: join(root, 'bin', names.xcrun),
     xcodebuild: join(root, 'bin', names.xcodebuild),
@@ -52,7 +401,7 @@ export async function fakeTools(t: TestContext): Promise<FakeTools> {
   return {
     root,
     tools,
-    configure: (config) => writeFile(join(root, 'tools.json'), JSON.stringify(config)),
+    configure: (config) => writeFastConfig(root, config, true),
     calls: async () => {
       const text = await readFile(join(root, 'calls.jsonl'), 'utf8').catch(() => '')
       const callSchema = s.object({ tool: s.string(), args: s.array(s.string()) })

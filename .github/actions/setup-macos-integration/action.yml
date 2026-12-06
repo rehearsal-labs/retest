@@ -47,9 +47,33 @@ runs:
       with:
         path: ${{ runner.temp }}/retest-archive-cache
         key: ${{ steps.archive-cache.outputs.cache-primary-key }}
+    - name: Restore Playwright browser cache
+      id: playwright-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/Library/Caches/ms-playwright
+        key: retest-playwright-macos-arm64-${{ hashFiles('package-lock.json') }}
+    - name: Restore retest-media cache
+      id: media-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/Library/Caches/retest/media
+        key: retest-media-macos-arm64-${{ steps.pins.outputs.rust }}-${{ hashFiles('media/Cargo.toml', 'media/Cargo.lock', 'media/build.rs', 'media/src/**') }}
     - name: Install Playwright's browsers, the pinned Electron and media
       shell: bash
       run: node dist/cli/main.js install chromium firefox webkit electron media
+    - name: Save Playwright browser cache
+      if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/Library/Caches/ms-playwright
+        key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
+    - name: Save retest-media cache
+      if: ${{ steps.media-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/Library/Caches/retest/media
+        key: ${{ steps.media-cache.outputs.cache-primary-key }}
     - name: Name Playwright's Chromium and its headless shell to the tests
       shell: bash
       run: node scripts/ci/playwright-paths.ts
@@ -68,6 +92,3 @@ runs:
         "$RETEST_TEST_MEDIA_BINARY" --version
         "$RETEST_TEST_FFMPEG" -version
         "$RETEST_TEST_FFPROBE" -version
-    - name: Verify media reply delivery
-      shell: bash
-      run: cargo test --locked --offline --manifest-path media/Cargo.toml replies::tests

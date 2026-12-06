@@ -12,7 +12,7 @@ import { runInstall } from '../../src/cli/init/package-install.ts'
 import { detectPackageManager, installCommand } from '../../src/cli/init/package-manager.ts'
 import { missingPackages } from '../../src/cli/init/project-files.ts'
 import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
-import { projectPackages } from '../../src/cli/init/templates.ts'
+import { browserInstallCommand, projectPackages, workflowSource } from '../../src/cli/init/templates.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { answering, fakeCli } from './cli-fixtures.ts'
@@ -771,5 +771,30 @@ describe('running an install', () => {
       controller.abort(stop)
       assert.deepEqual(await running, { kind: 'signalled', signal: stop })
     }
+  })
+})
+
+describe('init with Firefox or WebKit', () => {
+  for (const [browser, named] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
+    test(`--browser ${browser} writes a ${browser}() target, a workflow that installs it, and says how to install it here`, async () => {
+      const project = temporaryFolder()
+      const { code, stdout } = await init(project, ['--yes', '--no-install', '--browser', browser, '--ci', 'github'])
+      assert.equal(code, 0)
+      const config = read(project, 'retest.config.ts')
+      assert.match(config, new RegExp(`^import \\{ defineConfig, ${browser} \\} from '@rehearsal-labs/retest'$`, 'm'))
+      assert.match(config, new RegExp(`^    web: ${browser}\\(\\{$`, 'm'))
+      assert.match(read(project, '.github/workflows/retest.yml'), new RegExp(`^      - run: npx retest install --with-deps ${browser}$`, 'm'))
+      assert.ok(stdout.includes(`${browser}() runs Playwright's ${named}. Install it with npx retest install --with-deps ${browser}.`), stdout)
+    })
+  }
+})
+
+describe("the workflow's install step", () => {
+  test("names each browser as Playwright's installer does, and every engine when no browser is known", () => {
+    assert.equal(browserInstallCommand('chromium'), 'npx retest install --with-deps chromium')
+    assert.equal(browserInstallCommand('chrome'), 'npx retest install --with-deps chrome')
+    assert.equal(browserInstallCommand('edge'), 'npx retest install --with-deps msedge')
+    assert.equal(browserInstallCommand(undefined), 'npx retest install --with-deps chromium firefox webkit')
+    assert.match(workflowSource(undefined), /^ {6}- run: npx retest install --with-deps chromium firefox webkit\n {6}- run: npm run typecheck:e2e$/m)
   })
 })

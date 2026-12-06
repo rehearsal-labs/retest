@@ -2,6 +2,7 @@ import type { TestContext } from 'node:test'
 import type { CapturedFrame, StartCapture } from '../../src/media/capture.ts'
 import type { NativeCaptureSession } from '../../src/native/capture.ts'
 import type { ExecutorBuild } from '../../src/native/executors.ts'
+import type { RequestBounds } from '../../src/native/webdriver-client.ts'
 import type { FakeTools } from './native-fake-tools.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -18,6 +19,7 @@ import { appWindow, automationOverlayPids, coveringWindows, MacosDesktop, macosA
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { decodePng } from '../../src/native/png.ts'
 import { commandOf, listProcesses, ProcessListUnread, recordedIdentity, systemTools, terminationGraceMs } from '../../src/native/processes.ts'
+import { ExecutorClient } from '../../src/native/webdriver-client.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
 import { controlledClock } from '../support/controlled-clock.ts'
 import { alive, readApps, readJsonFile, readRequests } from './native-fake-executor.ts'
@@ -33,11 +35,12 @@ const darwinOnly = { skip: process.platform === 'darwin' ? false : 'the macOS de
 
 const owner = { runId: 'run', testId: 'test', attemptId: 'k3v9q0x2mb', app: 'desk' }
 const bundleId = 'dev.retest.fixtures.taskdesk'
+const defaultExecutorConfig = { appName: 'TaskDesk', screen: { width: 40, height: 30, scale: 2 }, window: { x: 4, y: 3, width: 20, height: 10 } }
 
 async function setUp(t: TestContext, tools: Record<string, unknown> = {}, executor: Record<string, unknown> = {}): Promise<{ readonly fake: FakeTools; readonly appPath: string; readonly build: ExecutorBuild }> {
   const fake = await fakeTools(t)
   await fake.configure(tools)
-  await writeFile(join(fake.root, 'config.json'), JSON.stringify({ appName: 'TaskDesk', screen: { width: 40, height: 30, scale: 2 }, window: { x: 4, y: 3, width: 20, height: 10 }, ...executor }))
+  await writeFile(join(fake.root, 'config.json'), JSON.stringify({ ...defaultExecutorConfig, ...executor }))
   // The runtime launches the app at its real path, as macOS shows it, so the test speaks of the same path.
   const appPath = await realpath(await fakeAppBundle(fake.root, { platform: 'macos', name: 'TaskDesk', bundleId }))
   const products = join(fake.root, 'derived', 'Build', 'Products')
@@ -54,6 +57,18 @@ async function startDesktop(t: TestContext, setup: { readonly fake: FakeTools; r
   const { desktop } = started
   t.after(() => desktop.close(20_000).catch(() => undefined))
   return desktop
+}
+
+async function resetDesktopFixture(fake: FakeTools): Promise<void> {
+  await fake.configure({})
+  await writeFile(join(fake.root, 'config.json'), JSON.stringify(defaultExecutorConfig))
+  await writeFile(join(fake.root, 'calls.jsonl'), '')
+  await writeFile(join(fake.root, 'requests.jsonl'), '')
+  await Promise.all(
+    ['apps.json', 'app-window-readings.txt', 'window-list-readings.txt', 'osascript-calls.txt', 'screencapture-hangs.txt'].map((file) =>
+      rm(join(fake.root, file), { force: true }),
+    ),
+  )
 }
 
 const session = { owner, launch: { arguments: ['-reset'], environment: { RETEST_SERVICE_URL: 'http://127.0.0.1:9' } }, redact: (text: string): string => text }
@@ -168,63 +183,6 @@ test('a runner already on the desktop, or a second one in this process, is refus
   assert.match(!other.ok ? other.failure.message : '', new RegExp(`cannot recognise as its own runs on this Mac \\(pid ${stranger.pid}\\)`))
 })
 
-test('a copy of the app already running blocks the launch, and Retest touches it not', darwinOnly, async (t) => {
-  const setup = await setUp(t, { lsappinfoRunning: [bundleId] })
-  const desktop = await startDesktop(t, setup)
-  const app = await desktop.openApp(setup.appPath)
-  if (!app.ok) throw new Error(app.failure.message)
-  const opened = await app.runtime.openSession(session, 5000)
-  if (!opened.ok) throw new Error(opened.failure.message)
-  const launched = await opened.session.launch(10_000)
-  assert.equal(launched.input, 'not_sent')
-  assert.match(!launched.result.ok ? launched.result.failure.message : '', /already running/)
-  assert.equal(readRequests(setup.fake.root).some((request) => request.path.endsWith('/wda/apps/launch')), false)
-  await opened.session.dispose(5000)
-})
-
-test('sessions on one desktop run one after another', darwinOnly, async (t) => {
-  const setup = await setUp(t)
-  const desktop = await startDesktop(t, setup)
-  const app = await desktop.openApp(setup.appPath)
-  if (!app.ok) throw new Error(app.failure.message)
-  const first = await app.runtime.openSession(session, 5000)
-  if (!first.ok) throw new Error(first.failure.message)
-  const order: string[] = []
-  const second = app.runtime.openSession({ ...session, owner: { ...owner, attemptId: 'second' } }, 10_000).then((opened) => {
-    order.push('second opened')
-    return opened
-  })
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  order.push('first disposed')
-  await first.session.dispose(5000)
-  const opened = await second
-  assert.deepEqual(order, ['first disposed', 'second opened'])
-  if (!opened.ok) throw new Error(opened.failure.message)
-  try {
-    assert.deepEqual(await opened.session.appState(5000), { ok: true, state: 'not_running' }, 'the waiting session acquired a usable executor')
-  } finally {
-    await opened.session.dispose(5000)
-  }
-})
-
-test('an app killed under the session has ended unexpectedly, and activate does not launch it again', darwinOnly, async (t) => {
-  const setup = await setUp(t)
-  const desktop = await startDesktop(t, setup)
-  const app = await desktop.openApp(setup.appPath)
-  if (!app.ok) throw new Error(app.failure.message)
-  const opened = await app.runtime.openSession(session, 5000)
-  if (!opened.ok) throw new Error(opened.failure.message)
-  await opened.session.launch(10_000)
-  const pid = readApps(setup.fake.root)[setup.appPath]?.pid
-  if (pid !== undefined) process.kill(pid, 'SIGKILL')
-  await new Promise((resolve) => setTimeout(resolve, 100))
-  assert.deepEqual(await opened.session.appState(5000), { ok: true, state: 'not_running' })
-  assert.equal(opened.session.appStatus.endedUnexpectedly, true)
-  const activated = await opened.session.activate(5000)
-  assert.equal(!activated.result.ok && activated.result.failure.class, 'session_lost')
-  await opened.session.dispose(5000)
-})
-
 test('a lost runner loses the open session and tells the desktop once', darwinOnly, async (t) => {
   const setup = await setUp(t)
   const desktop = await startDesktop(t, setup)
@@ -255,7 +213,29 @@ test('a start that throws lets the next start in this process go ahead', darwinO
 
 test('a start whose runner app appears and never answers ends that runner app too', darwinOnly, async (t) => {
   const setup = await setUp(t, { executorStart: 'runner-not-ready' })
-  const started = await MacosDesktop.start({ build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 3000, desktopLock: join(setup.fake.root, 'desktop.lock') })
+  const realNow = performance.now.bind(performance)
+  let fastForward = 0
+  const nowMock = t.mock.method(performance, 'now', () => realNow() + fastForward)
+  const realStatus = ExecutorClient.prototype.status
+  let runnerSeenBeforeStatus = false
+  const reading = t.mock.method(ExecutorClient.prototype, 'status', async function (this: ExecutorClient, bounds: RequestBounds) {
+    const wasReady = runnerSeenBeforeStatus
+    const listed = readJsonFile(join(setup.fake.root, 'processes.json'))
+    if (Array.isArray(listed) && listed.some((entry) => isPlainObject(entry) && typeof entry['command'] === 'string' && entry['command'].includes('WebDriverAgentRunner-Runner.app'))) {
+      runnerSeenBeforeStatus = true
+    }
+    const answer = await realStatus.call(this, bounds)
+    if (fastForward > 0) nowMock.mock.restore()
+    else if (wasReady) fastForward = 20_000
+    return answer
+  })
+  let started: Awaited<ReturnType<typeof MacosDesktop.start>>
+  try {
+    started = await MacosDesktop.start({ build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 10_000, desktopLock: join(setup.fake.root, 'desktop.lock') })
+  } finally {
+    reading.mock.restore()
+    nowMock.mock.restore()
+  }
   assert.match(!started.ok ? started.failure.message : '', /did not answer \/status/)
   const runners = readJsonFile(join(setup.fake.root, 'processes.json'))
   assert.ok(Array.isArray(runners) && runners.some((entry) => isPlainObject(entry) && typeof entry['command'] === 'string' && entry['command'].includes('WebDriverAgentRunner-Runner.app')), 'the runner app had appeared')
@@ -289,40 +269,235 @@ test('the desktop is held across processes: a live holder is refused, and a dead
   if (taken.ok) await taken.desktop.close(20_000)
 })
 
-test('a launch is refused by name when Retest cannot read whether a copy runs', darwinOnly, async (t) => {
-  const setup = await setUp(t, { lsappinfoFails: true })
+test('a running macOS desktop enforces launch blockers, session queueing, crash detection and window-crop capture', darwinOnly, async (t) => {
+  const setup = await setUp(t)
   const desktop = await startDesktop(t, setup)
   const app = await desktop.openApp(setup.appPath)
   if (!app.ok) throw new Error(app.failure.message)
-  const opened = await app.runtime.openSession(session, 5000)
-  if (!opened.ok) throw new Error(opened.failure.message)
-  const launched = await opened.session.launch(10_000)
-  assert.equal(launched.input, 'not_sent')
-  assert.match(!launched.result.ok ? launched.result.failure.message : '', /could not read whether a copy of .* runs/)
-  await opened.session.dispose(5000)
-})
+  const runtime = app.runtime
 
-test('a window of another process over the app\'s window leaves the capture to the app\'s own window, by its number, in front or not', darwinOnly, async (t) => {
-  const setup = await setUp(t, { coveringWindow: { layer: 1000, x: 10, y: 5, width: 6, height: 6 } })
-  const desktop = await startDesktop(t, setup)
-  const app = await desktop.openApp(setup.appPath)
-  if (!app.ok) throw new Error(app.failure.message)
-  const opened = await app.runtime.openSession(session, 5000)
-  if (!opened.ok) throw new Error(opened.failure.message)
-  await opened.session.launch(10_000)
-  const pid = opened.session.processIds[0]
-  const asked = readRequests(setup.fake.root).length
-  const capture = await opened.session.capture(10_000)
-  assert.ok(capture.ok, capture.ok ? '' : capture.failure.message)
-  if (capture.ok) assert.deepEqual([capture.capture.width, capture.capture.height], [40, 20])
-  const shots = (await setup.fake.calls()).filter((call) => call.tool === 'screencapture')
-  assert.equal(shots.length, 1)
-  const file = shots[0]?.args.at(-1) ?? ''
-  // The fake numbers the app's window by its owner's pid.
-  assert.deepEqual(shots[0]?.args, ['-l', String(pid), '-o', '-x', '-t', 'png', file])
-  await assert.rejects(access(file), 'the image file is removed once read')
-  assert.deepEqual(readRequests(setup.fake.root).slice(asked).map((request) => request.path).filter((path) => path.endsWith('/screenshot') || path.endsWith('/wda/apps/state')), [], 'neither the display nor whether the app is in front is asked')
-  await opened.session.dispose(5000)
+  async function withSession<T>(run: (opened: Awaited<ReturnType<typeof runtime.openSession>> & { readonly ok: true }) => Promise<T>): Promise<T> {
+    await resetDesktopFixture(setup.fake)
+    const opened = await runtime.openSession(session, 5000)
+    if (!opened.ok) throw new Error(opened.failure.message)
+    try {
+      return await run(opened)
+    } finally {
+      await opened.session.dispose(5000)
+    }
+  }
+
+  await t.test('a copy of the app already running blocks the launch, and Retest touches it not', async () => {
+    await withSession(async (opened) => {
+      await setup.fake.configure({ lsappinfoRunning: [bundleId] })
+      const launched = await opened.session.launch(10_000)
+      assert.equal(launched.input, 'not_sent')
+      assert.match(!launched.result.ok ? launched.result.failure.message : '', /already running/)
+      assert.equal(readRequests(setup.fake.root).some((request) => request.path.endsWith('/wda/apps/launch')), false)
+    })
+  })
+
+  await t.test('a launch is refused by name when Retest cannot read whether a copy runs', async () => {
+    await withSession(async (opened) => {
+      await setup.fake.configure({ lsappinfoFails: true })
+      const launched = await opened.session.launch(10_000)
+      assert.equal(launched.input, 'not_sent')
+      assert.match(!launched.result.ok ? launched.result.failure.message : '', /could not read whether a copy of .* runs/)
+    })
+  })
+
+  await t.test('a copy of the app running from another path, with the same bundle id, blocks the launch by its pid', async () => {
+    await withSession(async (opened) => {
+      const elsewhereFolder = join(setup.fake.root, 'elsewhere')
+      await mkdir(elsewhereFolder, { recursive: true })
+      const elsewhere = await realpath(await fakeAppBundle(elsewhereFolder, { platform: 'macos', name: 'TaskDesk', bundleId }))
+      const copy = spawn('sleep', ['600'], { detached: true, stdio: 'ignore' })
+      try {
+        await writeFile(join(setup.fake.root, 'apps.json'), JSON.stringify({ ...readApps(setup.fake.root), [elsewhere]: { pid: copy.pid, command: join(elsewhere, 'Contents', 'MacOS', 'TaskDesk') } }))
+        const launched = await opened.session.launch(10_000)
+        assert.equal(launched.input, 'not_sent')
+        assert.match(!launched.result.ok ? launched.result.failure.message : '', new RegExp(`already running \\(pid ${copy.pid}\\)`))
+        assert.equal(alive(copy.pid), true)
+      } finally {
+        copy.kill('SIGKILL')
+        await writeFile(join(setup.fake.root, 'apps.json'), JSON.stringify({}))
+      }
+    })
+  })
+
+  await t.test('sessions on one desktop run one after another', async () => {
+    await resetDesktopFixture(setup.fake)
+    const first = await app.runtime.openSession(session, 5000)
+    if (!first.ok) throw new Error(first.failure.message)
+    const order: string[] = []
+    const second = app.runtime.openSession({ ...session, owner: { ...owner, attemptId: 'second' } }, 10_000).then((opened) => {
+      order.push('second opened')
+      return opened
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    order.push('first disposed')
+    await first.session.dispose(5000)
+    const opened = await second
+    assert.deepEqual(order, ['first disposed', 'second opened'])
+    if (!opened.ok) throw new Error(opened.failure.message)
+    try {
+      assert.deepEqual(await opened.session.appState(5000), { ok: true, state: 'not_running' }, 'the waiting session acquired a usable executor')
+    } finally {
+      await opened.session.dispose(5000)
+    }
+  })
+
+  await t.test('an app killed under the session has ended unexpectedly, and activate does not launch it again', async () => {
+    await withSession(async (opened) => {
+      await opened.session.launch(10_000)
+      const pid = readApps(setup.fake.root)[setup.appPath]?.pid
+      if (pid !== undefined) process.kill(pid, 'SIGKILL')
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      assert.deepEqual(await opened.session.appState(5000), { ok: true, state: 'not_running' })
+      assert.equal(opened.session.appStatus.endedUnexpectedly, true)
+      const activated = await opened.session.activate(5000)
+      assert.equal(!activated.result.ok && activated.result.failure.class, 'session_lost')
+    })
+  })
+
+  await t.test('a session that has recorded no process of its app captures nothing', async () => {
+    await withSession(async (opened) => {
+      const capture = await opened.session.capture(10_000)
+      assert.equal(!capture.ok && capture.failure.message, 'The session has recorded no process of the app, so Retest cannot tell which window is the app\'s. Retest captured nothing.')
+      assert.equal((await setup.fake.calls()).some((call) => call.tool === 'screencapture'), false)
+    })
+  })
+
+  await t.test('a window of another process over the app\'s window leaves the capture to the app\'s own window, by its number, in front or not', async () => {
+    await withSession(async (opened) => {
+      await setup.fake.configure({ coveringWindow: { layer: 1000, x: 10, y: 5, width: 6, height: 6 } })
+      await opened.session.launch(10_000)
+      const pid = opened.session.processIds[0]
+      const asked = readRequests(setup.fake.root).length
+      const capture = await opened.session.capture(10_000)
+      assert.ok(capture.ok, capture.ok ? '' : capture.failure.message)
+      if (capture.ok) assert.deepEqual([capture.capture.width, capture.capture.height], [40, 20])
+      const shots = (await setup.fake.calls()).filter((call) => call.tool === 'screencapture')
+      assert.equal(shots.length, 1)
+      const file = shots[0]?.args.at(-1) ?? ''
+      // The fake numbers the app's window by its owner's pid.
+      assert.deepEqual(shots[0]?.args, ['-l', String(pid), '-o', '-x', '-t', 'png', file])
+      await assert.rejects(access(file), 'the image file is removed once read')
+      assert.deepEqual(readRequests(setup.fake.root).slice(asked).map((request) => request.path).filter((path) => path.endsWith('/screenshot') || path.endsWith('/wda/apps/state')), [], 'neither the display nor whether the app is in front is asked')
+    })
+  })
+
+  await t.test('a full-screen window at layer 1000 leaves the capture to the app\'s window, whether the system overlay or another app owns it, and a disposed session captures nothing', async () => {
+    await resetDesktopFixture(setup.fake)
+    const opened = await app.runtime.openSession(session, 5000)
+    if (!opened.ok) throw new Error(opened.failure.message)
+    try {
+      const overlay = await fakeWindowProcess(setup.fake, '/System/Library/PrivateFrameworks/AutomationMode.framework/AutomationModeUI.app/Contents/MacOS/AutomationModeUI')
+      const window = { layer: 1000, x: 0, y: 0, width: 40, height: 30 }
+      await setup.fake.configure({ coveringWindow: { pid: overlay, ...window } })
+      assert.deepEqual(await opened.session.launch(10_000), { result: { ok: true }, input: 'sent' })
+      const underOverlay = await opened.session.capture(10_000)
+      assert.ok(underOverlay.ok, underOverlay.ok ? '' : underOverlay.failure.message)
+      if (underOverlay.ok) assert.deepEqual([underOverlay.capture.width, underOverlay.capture.height], [40, 20])
+      const other = await fakeWindowProcess(setup.fake, '/Applications/Another.app/Contents/MacOS/AutomationModeUI')
+      await setup.fake.configure({ coveringWindow: { pid: other, ...window } })
+      const underAnother = await opened.session.capture(10_000)
+      assert.ok(underAnother.ok, underAnother.ok ? '' : underAnother.failure.message)
+      if (underAnother.ok) assert.deepEqual([underAnother.capture.width, underAnother.capture.height], [40, 20])
+    } finally {
+      await opened.session.dispose(5000)
+    }
+    const ended = await opened.session.capture(5000)
+    assert.equal(ended.ok, false, 'a disposed session captures nothing')
+  })
+
+  await t.test('another window changing between the readings around the image leaves the capture taken', async () => {
+    await withSession(async (opened) => {
+      await setup.fake.configure({ windowsChange: true })
+      await opened.session.launch(10_000)
+      const capture = await opened.session.capture(10_000)
+      assert.ok(capture.ok, capture.ok ? '' : capture.failure.message)
+    })
+  })
+
+  await t.test('a capture is refused when the app\'s window changes its number or its owner between the readings around the image', async () => {
+    await withSession(async (opened) => {
+      await opened.session.launch(10_000)
+      const pid = opened.session.processIds[0] ?? 0
+      const stranger = await fakeWindowProcess(setup.fake, '/Applications/Floating.app/Contents/MacOS/Floating')
+      const cases = [
+        { readings: [{}, { number: 999 }], refusal: new RegExp(`^The app's window changed while its image was taken \\(window ${pid} of pid ${pid}, then window 999 of pid ${pid}\\)\\. Retest captured nothing\\.$`) },
+        { readings: [{}, { pid: stranger }], refusal: /^After the image was taken: No window of the app is on screen where its tree places it \(4,3 20x10\); a minimised or hidden window, or one on another Space, is not on screen\. Retest captured nothing\.$/ },
+      ]
+      for (const { readings, refusal } of cases) {
+        await rm(join(setup.fake.root, 'app-window-readings.txt'), { force: true })
+        await setup.fake.configure({ appWindowReadings: readings })
+        const capture = await opened.session.capture(10_000)
+        assert.match(!capture.ok ? capture.failure.message : '', refusal)
+      }
+      assert.equal((await setup.fake.calls()).filter((call) => call.tool === 'screencapture').length, 2, 'each image was taken, and neither handed over')
+    })
+  })
+
+  await t.test('a capture is refused before any image when the app\'s window is not on screen, or two of its windows lie where its tree places it', async () => {
+    await withSession(async (opened) => {
+      await opened.session.launch(10_000)
+      await setup.fake.configure({ appWindowReadings: [{ absent: true }] })
+      const minimised = await opened.session.capture(10_000)
+      assert.equal(!minimised.ok && minimised.failure.message, 'No window of the app is on screen where its tree places it (4,3 20x10); a minimised or hidden window, or one on another Space, is not on screen. Retest captured nothing.')
+      await rm(join(setup.fake.root, 'app-window-readings.txt'), { force: true })
+      await setup.fake.configure({ appWindowReadings: [{ twice: true }] })
+      const several = await opened.session.capture(10_000)
+      assert.equal(!several.ok && several.failure.message, '2 windows of the app are on screen where its tree places it, so Retest cannot tell which one to capture. Retest captured nothing.')
+      assert.equal((await setup.fake.calls()).some((call) => call.tool === 'screencapture'), false)
+    })
+  })
+
+  await t.test('a capture is refused, naming screencapture and the permission it needs, when macOS gives no image, and an image of another size is refused', async () => {
+    await withSession(async (opened) => {
+      await opened.session.launch(10_000)
+      await setup.fake.configure({ screencaptureFails: 'could not create image from window' })
+      const denied = await opened.session.capture(10_000)
+      assert.equal(!denied.ok && denied.failure.message, 'macOS gave no image of the app\'s window (screencapture ended with exit code 1: could not create image from window). The image needs Screen Recording for the terminal or agent that runs Retest: macOS grants it in System Settings, Privacy & Security, Screen & System Audio Recording, and that app may need a relaunch. npx retest doctor checks it.')
+      await setup.fake.configure({ screencaptureSize: { width: 41, height: 20 } })
+      const sized = await opened.session.capture(10_000)
+      assert.equal(!sized.ok && sized.failure.message, 'The window\'s image is 41x20, not the 20x10-point window at a whole scale. Retest captured nothing.')
+      for (const call of (await setup.fake.calls()).filter((entry) => entry.tool === 'screencapture')) await assert.rejects(access(call.args.at(-1) ?? ''), 'no image file is left')
+    })
+  })
+
+  await t.test('a window list that cannot be read after the image refuses the capture, naming that reading', async () => {
+    await withSession(async (opened) => {
+      await opened.session.launch(10_000)
+      await writeFile(join(setup.fake.root, 'window-list-readings.txt'), '')
+      await setup.fake.configure({ windowListReadings: 1 })
+      const capture = await opened.session.capture(10_000)
+      assert.equal(capture.ok, false)
+      assert.match(!capture.ok ? capture.failure.message : '', /^After the image was taken: Retest could not read which windows are on screen \(osascript ended with exit code 1: execution error: the window server did not answer \(-1712\)\)\. Retest captured nothing\.$/)
+    })
+  })
+
+  await t.test('a capture whose tree is not yet the app\'s says so, as a refusal that may clear', async () => {
+    await withSession(async (opened) => {
+      await opened.session.launch(10_000)
+      await writeFile(join(setup.fake.root, 'config.json'), JSON.stringify({ ...defaultExecutorConfig, appName: 'Elsewhere' }))
+      const capture = await opened.session.capture(10_000)
+      assert.deepEqual(!capture.ok && capture.failure, { class: 'not_actionable', message: 'Capturing the screen: The tree is not of the owned app: its root names another app, not "TaskDesk".', details: { transient: true } })
+    })
+  })
+
+  await t.test('a capture is taken whatever covers the app\'s window: the whole screen, its centre or its corner, of any owner', async () => {
+    await withSession(async (opened) => {
+      await opened.session.launch(10_000)
+      const windowOwner = await fakeWindowProcess(setup.fake, '/Applications/Floating.app/Contents/MacOS/Floating')
+      for (const window of [{ x: 0, y: 0, width: 40, height: 30 }, { x: 12, y: 6, width: 4, height: 4 }, { x: 22, y: 11, width: 6, height: 6 }]) {
+        await setup.fake.configure({ coveringWindow: { layer: 1000, pid: windowOwner, ...window } })
+        const taken = await opened.session.capture(10_000)
+        assert.ok(taken.ok, taken.ok ? '' : taken.failure.message)
+        if (taken.ok) assert.deepEqual([taken.capture.width, taken.capture.height], [40, 20])
+      }
+    })
+  })
 })
 
 test('the app\'s window is the one window of its processes where its tree places it, within a point', () => {
@@ -381,93 +556,11 @@ test('the overlay\'s owner is found by the exact path of macOS\'s AutomationMode
   assert.deepEqual(automationOverlayPids(listed), [74449, 74450])
 })
 
-test('a full-screen window at layer 1000 leaves the capture to the app\'s window, whether the system overlay or another app owns it, and a disposed session captures nothing', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  const overlay = await fakeWindowProcess(setup.fake, '/System/Library/PrivateFrameworks/AutomationMode.framework/AutomationModeUI.app/Contents/MacOS/AutomationModeUI')
-  const window = { layer: 1000, x: 0, y: 0, width: 40, height: 30 }
-  await setup.fake.configure({ coveringWindow: { pid: overlay, ...window } })
-  assert.deepEqual(await opened.session.launch(10_000), { result: { ok: true }, input: 'sent' })
-  const underOverlay = await opened.session.capture(10_000)
-  assert.ok(underOverlay.ok, underOverlay.ok ? '' : underOverlay.failure.message)
-  if (underOverlay.ok) assert.deepEqual([underOverlay.capture.width, underOverlay.capture.height], [40, 20])
-  const other = await fakeWindowProcess(setup.fake, '/Applications/Another.app/Contents/MacOS/AutomationModeUI')
-  await setup.fake.configure({ coveringWindow: { pid: other, ...window } })
-  const underAnother = await opened.session.capture(10_000)
-  assert.ok(underAnother.ok, underAnother.ok ? '' : underAnother.failure.message)
-  if (underAnother.ok) assert.deepEqual([underAnother.capture.width, underAnother.capture.height], [40, 20])
-  await opened.session.dispose(5000)
-  const ended = await opened.session.capture(5000)
-  assert.equal(ended.ok, false, 'a disposed session captures nothing')
-})
-
 test('two runner apps launched by the fake executor refuse its identity and are cleaned through recorded ancestry', darwinOnly, async (t) => {
   const setup = await setUp(t, { extraRunnerApp: true })
   const started = await MacosDesktop.start({ build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 20_000, desktopLock: join(setup.fake.root, 'desktop.lock') })
   assert.match(!started.ok ? started.failure.message : '', /2 runner apps \(pid \d+, \d+\) appeared during this start, so Retest cannot tell which one is its own/)
   assert.deepEqual((await startedProcesses(setup.fake.root)).filter(alive), [], 'the fake xcodebuild itself launched both apps; verified ancestry owns them')
-})
-
-test('another window changing between the readings around the image leaves the capture taken', darwinOnly, async (t) => {
-  const setup = await setUp(t, { windowsChange: true })
-  const desktop = await startDesktop(t, setup)
-  const app = await desktop.openApp(setup.appPath)
-  if (!app.ok) throw new Error(app.failure.message)
-  const opened = await app.runtime.openSession(session, 5000)
-  if (!opened.ok) throw new Error(opened.failure.message)
-  await opened.session.launch(10_000)
-  const capture = await opened.session.capture(10_000)
-  assert.ok(capture.ok, capture.ok ? '' : capture.failure.message)
-  await opened.session.dispose(5000)
-})
-
-test('a capture is refused when the app\'s window changes its number or its owner between the readings around the image', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  const pid = opened.session.processIds[0] ?? 0
-  const stranger = await fakeWindowProcess(setup.fake, '/Applications/Floating.app/Contents/MacOS/Floating')
-  const cases = [
-    { readings: [{}, { number: 999 }], refusal: new RegExp(`^The app's window changed while its image was taken \\(window ${pid} of pid ${pid}, then window 999 of pid ${pid}\\)\\. Retest captured nothing\\.$`) },
-    { readings: [{}, { pid: stranger }], refusal: /^After the image was taken: No window of the app is on screen where its tree places it \(4,3 20x10\); a minimised or hidden window, or one on another Space, is not on screen\. Retest captured nothing\.$/ },
-  ]
-  for (const { readings, refusal } of cases) {
-    await rm(join(setup.fake.root, 'app-window-readings.txt'), { force: true })
-    await setup.fake.configure({ appWindowReadings: readings })
-    const capture = await opened.session.capture(10_000)
-    assert.match(!capture.ok ? capture.failure.message : '', refusal)
-  }
-  assert.equal((await setup.fake.calls()).filter((call) => call.tool === 'screencapture').length, 2, 'each image was taken, and neither handed over')
-})
-
-test('a capture is refused before any image when the app\'s window is not on screen, or two of its windows lie where its tree places it', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  await setup.fake.configure({ appWindowReadings: [{ absent: true }] })
-  const minimised = await opened.session.capture(10_000)
-  assert.equal(!minimised.ok && minimised.failure.message, 'No window of the app is on screen where its tree places it (4,3 20x10); a minimised or hidden window, or one on another Space, is not on screen. Retest captured nothing.')
-  await rm(join(setup.fake.root, 'app-window-readings.txt'), { force: true })
-  await setup.fake.configure({ appWindowReadings: [{ twice: true }] })
-  const several = await opened.session.capture(10_000)
-  assert.equal(!several.ok && several.failure.message, '2 windows of the app are on screen where its tree places it, so Retest cannot tell which one to capture. Retest captured nothing.')
-  assert.equal((await setup.fake.calls()).some((call) => call.tool === 'screencapture'), false)
-})
-
-test('a capture is refused, naming screencapture and the permission it needs, when macOS gives no image, and an image of another size is refused', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  await setup.fake.configure({ screencaptureFails: 'could not create image from window' })
-  const denied = await opened.session.capture(10_000)
-  assert.equal(!denied.ok && denied.failure.message, 'macOS gave no image of the app\'s window (screencapture ended with exit code 1: could not create image from window). The image needs Screen Recording for the terminal or agent that runs Retest: macOS grants it in System Settings, Privacy & Security, Screen & System Audio Recording, and that app may need a relaunch. npx retest doctor checks it.')
-  await setup.fake.configure({ screencaptureSize: { width: 41, height: 20 } })
-  const sized = await opened.session.capture(10_000)
-  assert.equal(!sized.ok && sized.failure.message, 'The window\'s image is 41x20, not the 20x10-point window at a whole scale. Retest captured nothing.')
-  for (const call of (await setup.fake.calls()).filter((entry) => entry.tool === 'screencapture')) await assert.rejects(access(call.args.at(-1) ?? ''), 'no image file is left')
-})
-
-test('a session that has recorded no process of its app captures nothing', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  const capture = await opened.session.capture(10_000)
-  assert.equal(!capture.ok && capture.failure.message, 'The session has recorded no process of the app, so Retest cannot tell which window is the app\'s. Retest captured nothing.')
-  assert.equal((await setup.fake.calls()).some((call) => call.tool === 'screencapture'), false)
 })
 
 // A recording start on the session's own clock, collecting what it hands over and why it ended.
@@ -490,34 +583,9 @@ async function until(condition: () => boolean | Promise<boolean>, what: string, 
   const deadline = performance.now() + timeoutMs
   while (!(await condition())) {
     if (performance.now() > deadline) assert.fail(`Timed out waiting for ${what}.`)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise((resolve) => setTimeout(resolve, 25))
   }
 }
-
-test('a window recording that starts before the app\'s window is on screen asks again within its start budget, and a running one drops that frame', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  const [pid] = opened.session.processIds
-  assert.ok(pid !== undefined)
-  const checkTarget = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
-  // The window list lists no window of the app at its first two readings, as just after a launch.
-  await setup.fake.configure({ appWindowReadings: [{ absent: true }, { absent: true }] })
-  const source = nativeFrameSource(opened.session, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
-  const frames: CapturedFrame[] = []
-  const ended: string[] = []
-  assert.deepEqual(await source.start(recordingStart(frames, ended, 20_000)), { ok: true, mode: 'screenshot-loop' })
-  assert.ok(frames.length >= 1, 'the start handed over the first image once the window was there')
-  await rm(join(setup.fake.root, 'app-window-readings.txt'), { force: true })
-  const before = frames.length
-  await setup.fake.configure({ appWindowReadings: [{ absent: true }] })
-  await until(() => frames.length >= before + 1, 'a frame after the one the running loop dropped', 20_000)
-  const stats = await source.stop(10_000)
-  const absent = 'No window of the app is on screen where its tree places it (4,3 20x10); a minimised or hidden window, or one on another Space, is not on screen. Retest captured nothing.'
-  assert.deepEqual(ended, [])
-  assert.equal(stats.endedEarly, undefined)
-  assert.equal(stats.problems.filter((problem) => problem === absent).length, 3, 'two readings at the start and one while running, each a dropped frame')
-  assert.equal(stats.dropped, 3)
-})
 
 // Sets whether the fake executor's tree holds the app's window, keeping its other settings. The executor reads the
 // file on every request, while a recording is asking for trees, so the new settings replace the file in one step: a
@@ -528,107 +596,6 @@ async function treeWithoutWindow(root: string, windowless: boolean): Promise<voi
   await writeFile(next, JSON.stringify({ ...(isPlainObject(config) ? config : {}), windowless }))
   await rename(next, join(root, 'config.json'))
 }
-
-test('a window recording that starts before the app\'s tree holds its window asks again within its start budget, and a running one drops that frame', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  const [pid] = opened.session.processIds
-  assert.ok(pid !== undefined)
-  const checkTarget = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
-  const trees = (): number => readRequests(setup.fake.root).filter((request) => request.path.endsWith('/source')).length
-  await treeWithoutWindow(setup.fake.root, true)
-  const source = nativeFrameSource(opened.session, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
-  const frames: CapturedFrame[] = []
-  const ended: string[] = []
-  const read = trees()
-  const starting = source.start(recordingStart(frames, ended, 20_000))
-  await until(() => trees() >= read + 2, 'two readings of a tree with no window at the start', 20_000)
-  await treeWithoutWindow(setup.fake.root, false)
-  assert.deepEqual(await starting, { ok: true, mode: 'screenshot-loop' })
-  assert.ok(frames.length >= 1, 'the start handed over the first image once the window was in the tree')
-  const running = trees()
-  await treeWithoutWindow(setup.fake.root, true)
-  await until(() => trees() >= running + 2, 'a reading of a tree with no window while running', 20_000)
-  const before = frames.length
-  await treeWithoutWindow(setup.fake.root, false)
-  await until(() => frames.length > before || ended.length > 0, 'a frame once the window is in the tree again', 20_000)
-  const stats = await source.stop(10_000)
-  assert.deepEqual(ended, [], 'neither the start nor the running loop ended')
-  assert.equal(stats.endedEarly, undefined)
-  assert.ok(stats.dropped >= 3, `two readings at the start and one while running were dropped frames, not ${stats.dropped}`)
-  assert.deepEqual(new Set(stats.problems), new Set(['Capturing the screen: The app has no window in its tree.']))
-  assert.equal(stats.problems.length, stats.dropped)
-})
-
-test('a window recording whose window never comes retains its confirmed absence until the startup deadline', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  await setup.fake.configure({ appWindowReadings: Array.from({ length: 400 }, () => ({ absent: true })) })
-  const absent = 'No window of the app is on screen where its tree places it (4,3 20x10); a minimised or hidden window, or one on another Space, is not on screen. Retest captured nothing.'
-  const absentCapture = await opened.session.capture(nativeCaptureTimeoutMs, { source: 'window-crop' })
-  assert.ok(!absentCapture.ok, 'an actual window capture refuses the absent app window')
-  assert.deepEqual(absentCapture.failure, { class: 'not_actionable', message: absent, details: { transient: true } })
-  assert.equal((await setup.fake.calls()).some((call) => call.tool === 'screencapture'), false)
-  assert.equal(opened.session.processIds.length, 1)
-  const [pid] = opened.session.processIds
-  assert.ok(pid !== undefined)
-  const targetCheck = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
-  const checkTarget: ReturnType<typeof nativeCaptureTargetCheck> = async (bounds) => {
-    const problem = await targetCheck(bounds)
-    assert.equal(problem, undefined, 'the fixture app remains a confirmed owned process')
-    return problem
-  }
-  const clock = controlledClock(t)
-  let nextCapture = Promise.withResolvers<void>()
-  // The real capture above proves the refusal. Subsequent fixture replies are explicit observations, without
-  // predicting whether another command will fit from the duration of a previous command.
-  const windowAbsent: NativeCaptureSession = {
-    get identity() { return opened.session.identity },
-    get ended() { return opened.session.ended },
-    get cancelled() { return opened.session.cancelled },
-    get appStatus() { return opened.session.appStatus },
-    capture: async (timeoutMs, options) => {
-      assert.ok(timeoutMs > 0 && timeoutMs <= nativeCaptureTimeoutMs)
-      assert.equal(options.source, 'window-crop')
-      nextCapture.resolve()
-      return absentCapture
-    },
-  }
-  try {
-    for (const budgetMs of [4500, nativeCaptureTimeoutMs + 3000]) {
-      nextCapture = Promise.withResolvers<void>()
-      const source = nativeFrameSource(windowAbsent, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
-      const frames: CapturedFrame[] = []
-      const ended: string[] = []
-      const asked = clock.now()
-      let answered = false
-      const starting = source.start(recordingStart(frames, ended, budgetMs)).then((answer) => { answered = true; return answer })
-      assert.equal(await Promise.race([nextCapture.promise.then(() => true), starting.then(() => false)]), true, 'startup reaches the checked capture')
-      await clock.flush()
-      for (let elapsed = 100; elapsed < budgetMs; elapsed += 100) {
-        nextCapture = Promise.withResolvers<void>()
-        await clock.advance(100)
-        assert.equal(await Promise.race([nextCapture.promise.then(() => true), starting.then(() => false)]), true, 'startup reaches its next checked capture')
-        await clock.flush()
-        assert.equal(answered, false, 'an absent window does not end startup before its deadline')
-      }
-      await clock.advance(99)
-      assert.equal(answered, false)
-      await clock.advance(1)
-      assert.deepEqual(await starting, { ok: false, reason: `The first window-crop capture failed: ${absent}` }, `a start of ${budgetMs} ms`)
-      const stats = await source.stop(10_000)
-      assert.deepEqual(ended, [])
-      assert.equal(frames.length, 0)
-      assert.equal(clock.now() - asked, budgetMs, 'startup uses its whole deadline')
-      assert.ok(stats.problems.every((problem) => problem === absent), stats.problems.join(' | '))
-      assert.ok(stats.problems.length >= (budgetMs > nativeCaptureTimeoutMs ? 2 : 1), `the start of ${budgetMs} ms asked ${stats.problems.length} times`)
-    }
-    await clock.advance(1000)
-  } finally {
-    // The owned process teardown uses the host clock after the controlled deadline assertions.
-    clock.restore()
-  }
-})
 
 // Window and capture deadline tests read app metadata directly; forked tool stand-ins pay for process-group cleanup.
 // The actual app birth is read afresh, and the production target check still refuses an unowned process.
@@ -656,102 +623,291 @@ async function fixtureTargetCheck(fake: FakeTools, appPath: string, pid: number)
   } }, (entry) => recordedIdentity(owned, entry) === 'same' && entry.command === owned.command)
 }
 
-test('a window capture at the start that runs past its budget is a dropped frame, and the start asks again', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  assert.equal(opened.session.processIds.length, 1)
-  const [pid] = opened.session.processIds
-  assert.ok(pid !== undefined)
-  const checkTarget = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
-  const asked = hangingShots(setup.fake.root)
-  // The first screencapture never answers and ignores SIGTERM, so only the kill after its grace ends it.
-  await setup.fake.configure({ screencaptureHangs: true })
-  const source = nativeFrameSource(opened.session, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
-  const frames: CapturedFrame[] = []
-  const ended: string[] = []
-  const starting = source.start(recordingStart(frames, ended, 20_000))
-  await until(() => hangingShots(setup.fake.root) > asked, 'a screencapture that hangs at the start', 20_000)
-  await setup.fake.configure({})
-  assert.deepEqual(await starting, { ok: true, mode: 'screenshot-loop' })
-  const stats = await source.stop(10_000)
-  assert.deepEqual(ended, [])
-  assert.equal(stats.endedEarly, undefined)
-  assert.ok(frames.length >= 1, 'the start handed over the image it asked again for')
-  assert.deepEqual(stats.problems, ['macOS gave no image of the app\'s window in time (screencapture did not finish in time and was ended). Retest captured nothing.'])
-  assert.equal(stats.dropped, 1)
-  assert.ok((stats.captureMs?.maxMs ?? Infinity) < nativeCaptureTimeoutMs, `the longest capture took ${stats.captureMs?.maxMs} ms`)
-})
+test('window recordings retry absent windows and drop over-budget captures without ending the loop', darwinOnly, async (t) => {
+  const setup = await setUp(t)
+  const desktop = await startDesktop(t, setup)
+  const app = await desktop.openApp(setup.appPath)
+  if (!app.ok) throw new Error(app.failure.message)
+  const runtime = app.runtime
 
-test('a window capture given less than a whole capture\'s time keeps the grace back, so a screencapture that ignores its stop is a dropped frame inside that time', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  // screencapture never answers and ignores SIGTERM, so only the kill after its grace ends it.
-  await setup.fake.configure({ screencaptureHangs: true })
-  const source = opened.session.frameSource(sessionRecordIdentity(opened.session.identity))
-  const frames: CapturedFrame[] = []
-  const ended: string[] = []
-  const budgetMs = 4000
-  const start = await source.start(recordingStart(frames, ended, budgetMs))
-  const stats = await source.stop(10_000)
-  const late = 'macOS gave no image of the app\'s window in time (screencapture did not finish in time and was ended). Retest captured nothing.'
-  assert.deepEqual(start, { ok: false, reason: `The first window-crop capture failed: ${late}` }, 'the start ends on its dropped frame, never on a capture that did not answer')
-  assert.deepEqual(ended, [])
-  assert.equal(stats.captureMs?.count, 1, 'only the capture with room for its cleanup was requested')
-  assert.equal(frames.length, 0)
-  assert.deepEqual(stats.problems, [late], 'no capture was asked for with too little time left to finish')
+  async function withLaunched<T>(run: (opened: Awaited<ReturnType<typeof runtime.openSession>> & { readonly ok: true }) => Promise<T>): Promise<T> {
+    await resetDesktopFixture(setup.fake)
+    const opened = await runtime.openSession(session, 5000)
+    if (!opened.ok) throw new Error(opened.failure.message)
+    try {
+      await opened.session.launch(10_000)
+      return await run(opened)
+    } finally {
+      await opened.session.dispose(5000)
+    }
+  }
+
+  await t.test('a window recording that starts before the app\'s window is on screen asks again within its start budget, and a running one drops that frame', async () => {
+    await withLaunched(async (opened) => {
+      const [pid] = opened.session.processIds
+      assert.ok(pid !== undefined)
+      const checkTarget = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
+      // The window list lists no window of the app at its first two readings, as just after a launch.
+      await setup.fake.configure({ appWindowReadings: [{ absent: true }, { absent: true }] })
+      const source = nativeFrameSource(opened.session, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
+      const frames: CapturedFrame[] = []
+      const ended: string[] = []
+      assert.deepEqual(await source.start(recordingStart(frames, ended, 20_000)), { ok: true, mode: 'screenshot-loop' })
+      assert.ok(frames.length >= 1, 'the start handed over the first image once the window was there')
+      await rm(join(setup.fake.root, 'app-window-readings.txt'), { force: true })
+      const before = frames.length
+      await setup.fake.configure({ appWindowReadings: [{ absent: true }] })
+      await until(() => frames.length >= before + 1, 'a frame after the one the running loop dropped', 20_000)
+      const stats = await source.stop(10_000)
+      const absent = 'No window of the app is on screen where its tree places it (4,3 20x10); a minimised or hidden window, or one on another Space, is not on screen. Retest captured nothing.'
+      assert.deepEqual(ended, [])
+      assert.equal(stats.endedEarly, undefined)
+      assert.equal(stats.problems.filter((problem) => problem === absent).length, 3, 'two readings at the start and one while running, each a dropped frame')
+      assert.equal(stats.dropped, 3)
+    })
+  })
+
+  await t.test('a window recording that starts before the app\'s tree holds its window asks again within its start budget, and a running one drops that frame', async () => {
+    await withLaunched(async (opened) => {
+      const [pid] = opened.session.processIds
+      assert.ok(pid !== undefined)
+      const checkTarget = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
+      const trees = (): number => readRequests(setup.fake.root).filter((request) => request.path.endsWith('/source')).length
+      await treeWithoutWindow(setup.fake.root, true)
+      const source = nativeFrameSource(opened.session, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
+      const frames: CapturedFrame[] = []
+      const ended: string[] = []
+      const read = trees()
+      const starting = source.start(recordingStart(frames, ended, 20_000))
+      await until(() => trees() >= read + 2, 'two readings of a tree with no window at the start', 20_000)
+      await treeWithoutWindow(setup.fake.root, false)
+      assert.deepEqual(await starting, { ok: true, mode: 'screenshot-loop' })
+      assert.ok(frames.length >= 1, 'the start handed over the first image once the window was in the tree')
+      const running = trees()
+      await treeWithoutWindow(setup.fake.root, true)
+      await until(() => trees() >= running + 2, 'a reading of a tree with no window while running', 20_000)
+      const before = frames.length
+      await treeWithoutWindow(setup.fake.root, false)
+      await until(() => frames.length > before || ended.length > 0, 'a frame once the window is in the tree again', 20_000)
+      const stats = await source.stop(10_000)
+      assert.deepEqual(ended, [], 'neither the start nor the running loop ended')
+      assert.equal(stats.endedEarly, undefined)
+      assert.ok(stats.dropped >= 3, `two readings at the start and one while running were dropped frames, not ${stats.dropped}`)
+      assert.deepEqual(new Set(stats.problems), new Set(['Capturing the screen: The app has no window in its tree.']))
+      assert.equal(stats.problems.length, stats.dropped)
+    })
+  })
+
+  await t.test('a window recording whose window never comes retains its confirmed absence until the startup deadline', async (st) => {
+    await withLaunched(async (opened) => {
+      await setup.fake.configure({ appWindowReadings: Array.from({ length: 400 }, () => ({ absent: true })) })
+      const absent = 'No window of the app is on screen where its tree places it (4,3 20x10); a minimised or hidden window, or one on another Space, is not on screen. Retest captured nothing.'
+      const absentCapture = await opened.session.capture(nativeCaptureTimeoutMs, { source: 'window-crop' })
+      assert.ok(!absentCapture.ok, 'an actual window capture refuses the absent app window')
+      assert.deepEqual(absentCapture.failure, { class: 'not_actionable', message: absent, details: { transient: true } })
+      assert.equal((await setup.fake.calls()).some((call) => call.tool === 'screencapture'), false)
+      assert.equal(opened.session.processIds.length, 1)
+      const [pid] = opened.session.processIds
+      assert.ok(pid !== undefined)
+      const targetCheck = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
+      const checkTarget: ReturnType<typeof nativeCaptureTargetCheck> = async (bounds) => {
+        const problem = await targetCheck(bounds)
+        assert.equal(problem, undefined, 'the fixture app remains a confirmed owned process')
+        return problem
+      }
+      const clock = controlledClock(st)
+      let nextCapture = Promise.withResolvers<void>()
+      const windowAbsent: NativeCaptureSession = {
+        get identity() { return opened.session.identity },
+        get ended() { return opened.session.ended },
+        get cancelled() { return opened.session.cancelled },
+        get appStatus() { return opened.session.appStatus },
+        capture: async (timeoutMs, options) => {
+          assert.ok(timeoutMs > 0 && timeoutMs <= nativeCaptureTimeoutMs)
+          assert.equal(options.source, 'window-crop')
+          nextCapture.resolve()
+          return absentCapture
+        },
+      }
+      try {
+        for (const budgetMs of [4500, nativeCaptureTimeoutMs + 3000]) {
+          nextCapture = Promise.withResolvers<void>()
+          const source = nativeFrameSource(windowAbsent, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
+          const frames: CapturedFrame[] = []
+          const ended: string[] = []
+          const asked = clock.now()
+          let answered = false
+          const starting = source.start(recordingStart(frames, ended, budgetMs)).then((answer) => { answered = true; return answer })
+          assert.equal(await Promise.race([nextCapture.promise.then(() => true), starting.then(() => false)]), true, 'startup reaches the checked capture')
+          await clock.flush()
+          for (let elapsed = 100; elapsed < budgetMs; elapsed += 100) {
+            nextCapture = Promise.withResolvers<void>()
+            await clock.advance(100)
+            assert.equal(await Promise.race([nextCapture.promise.then(() => true), starting.then(() => false)]), true, 'startup reaches its next checked capture')
+            await clock.flush()
+            assert.equal(answered, false, 'an absent window does not end startup before its deadline')
+          }
+          await clock.advance(99)
+          assert.equal(answered, false)
+          await clock.advance(1)
+          assert.deepEqual(await starting, { ok: false, reason: `The first window-crop capture failed: ${absent}` }, `a start of ${budgetMs} ms`)
+          const stats = await source.stop(10_000)
+          assert.deepEqual(ended, [])
+          assert.equal(frames.length, 0)
+          assert.equal(clock.now() - asked, budgetMs, 'startup uses its whole deadline')
+          assert.ok(stats.problems.every((problem) => problem === absent), stats.problems.join(' | '))
+          assert.ok(stats.problems.length >= (budgetMs > nativeCaptureTimeoutMs ? 2 : 1), `the start of ${budgetMs} ms asked ${stats.problems.length} times`)
+        }
+        await clock.advance(1000)
+      } finally {
+        // The owned process teardown uses the host clock after the controlled deadline assertions.
+        clock.restore()
+      }
+    })
+  })
+
+  await t.test('a window capture at the start that runs past its budget is a dropped frame, and the start asks again', async () => {
+    await withLaunched(async (opened) => {
+      assert.equal(opened.session.processIds.length, 1)
+      const [pid] = opened.session.processIds
+      assert.ok(pid !== undefined)
+      const checkTarget = await fixtureTargetCheck(setup.fake, setup.appPath, pid)
+      const asked = hangingShots(setup.fake.root)
+      // The first screencapture never answers and ignores SIGTERM, so only the kill after its grace ends it.
+      await setup.fake.configure({ screencaptureHangs: true })
+      const source = nativeFrameSource(opened.session, sessionRecordIdentity(opened.session.identity), async () => { throw new Error('The macOS fixture does not capture a simulator display.') }, checkTarget)
+      const frames: CapturedFrame[] = []
+      const ended: string[] = []
+      const starting = source.start(recordingStart(frames, ended, 20_000))
+      await until(() => hangingShots(setup.fake.root) > asked, 'a screencapture that hangs at the start', 20_000)
+      await setup.fake.configure({})
+      assert.deepEqual(await starting, { ok: true, mode: 'screenshot-loop' })
+      const stats = await source.stop(10_000)
+      assert.deepEqual(ended, [])
+      assert.equal(stats.endedEarly, undefined)
+      assert.ok(frames.length >= 1, 'the start handed over the image it asked again for')
+      assert.deepEqual(stats.problems, ['macOS gave no image of the app\'s window in time (screencapture did not finish in time and was ended). Retest captured nothing.'])
+      assert.equal(stats.dropped, 1)
+      assert.ok((stats.captureMs?.maxMs ?? Infinity) < nativeCaptureTimeoutMs, `the longest capture took ${stats.captureMs?.maxMs} ms`)
+    })
+  })
+
+  await t.test('a window capture given less than a whole capture\'s time keeps the grace back, so a screencapture that ignores its stop is a dropped frame inside that time', async () => {
+    await withLaunched(async (opened) => {
+      // screencapture never answers and ignores SIGTERM, so only the kill after its grace ends it.
+      await setup.fake.configure({ screencaptureHangs: true })
+      const source = opened.session.frameSource(sessionRecordIdentity(opened.session.identity))
+      const frames: CapturedFrame[] = []
+      const ended: string[] = []
+      const budgetMs = 3000
+      const start = await source.start(recordingStart(frames, ended, budgetMs))
+      const stats = await source.stop(10_000)
+      const late = 'macOS gave no image of the app\'s window in time (screencapture did not finish in time and was ended). Retest captured nothing.'
+      assert.deepEqual(start, { ok: false, reason: `The first window-crop capture failed: ${late}` }, 'the start ends on its dropped frame, never on a capture that did not answer')
+      assert.deepEqual(ended, [])
+      assert.equal(stats.captureMs?.count, 1, 'only the capture with room for its cleanup was requested')
+      assert.equal(frames.length, 0)
+      assert.deepEqual(stats.problems, [late], 'no capture was asked for with too little time left to finish')
+    })
+  })
+
+  await t.test('a window capture that runs past its budget is a dropped frame inside the loop\'s limit, and the loop asks again', async () => {
+    await withLaunched(async (opened) => {
+      const source = opened.session.frameSource(sessionRecordIdentity(opened.session.identity))
+      const frames: CapturedFrame[] = []
+      const ended: string[] = []
+      assert.deepEqual(await source.start(recordingStart(frames, ended, 20_000)), { ok: true, mode: 'screenshot-loop' })
+      const asked = hangingShots(setup.fake.root)
+      // screencapture never answers and ignores SIGTERM, so only the kill after its grace ends it.
+      await setup.fake.configure({ screencaptureHangs: true })
+      await until(() => hangingShots(setup.fake.root) > asked, 'a screencapture that hangs', 20_000)
+      await setup.fake.configure({})
+      const before = frames.length
+      await until(() => frames.length > before || ended.length > 0, 'a frame after the capture that ran over', 30_000)
+      const stats = await source.stop(10_000)
+      assert.deepEqual(ended, [], 'the loop went on after the capture that ran over')
+      assert.equal(stats.endedEarly, undefined)
+      assert.ok(stats.problems.some((problem) => /^macOS gave no image of the app's window in time \(screencapture did not finish in time and was ended\)\. Retest captured nothing\.$/.test(problem)), stats.problems.join(' | '))
+      assert.ok(stats.dropped >= 1)
+      assert.ok((stats.captureMs?.maxMs ?? Infinity) < nativeCaptureTimeoutMs, `the longest capture took ${stats.captureMs?.maxMs} ms`)
+    })
+  })
 })
 
 test('the window route\'s readings keep the default grace: one that ignores SIGTERM is killed only once that grace has passed', macDriver, async (t) => {
-  const tool = await stubbornTool(t)
-  const tools = { ...systemTools, lsappinfo: tool.path, ps: tool.path, osascript: tool.path }
-  // What came first: the tool saying it set its trap, or the reading ending.
-  const firstOf = (reading: Promise<unknown>): Promise<string> => Promise.race([tool.ready().then((said) => (said ? 'trapped' : 'silent')), reading.then(() => 'ended')])
-  // A reading that takes a stop is stopped once the tool has set its trap, so nothing but the grace ends it however
-  // late the shell sets the trap; its timeout bounds a reading that never says so.
-  const stoppable: readonly (readonly [string, (signal: AbortSignal) => Promise<unknown>])[] = [
-    ['lsappinfo', (signal) => macosAppProcesses(tools, bundleId, { timeoutMs: 60_000, signal })],
-    ['osascript', (signal) => windowsOnScreen(tools, { timeoutMs: 60_000, signal })],
-  ]
-  for (const [name, read] of stoppable) {
-    const stop = new AbortController()
-    const reading = read(stop.signal)
-    assert.equal(await firstOf(reading), 'trapped', `${name} set its trap before anything signalled it`)
-    const stoppedAt = performance.now()
-    stop.abort()
-    await reading
-    const tookMs = performance.now() - stoppedAt
-    assert.ok(tookMs >= terminationGraceMs, `${name} was ended ${tookMs} ms after it was stopped`)
-  }
-  // A ps reading takes no stop, so it runs out of its time, the 10 s commandOf gives by default: real time, which leaves
-  // the shell all of it to set its trap.
-  const commandReadingMs = 10_000
-  const began = performance.now()
-  const reading = commandOf(tools, process.pid, commandReadingMs)
-  assert.equal(await firstOf(reading), 'trapped', 'ps set its trap before anything signalled it')
-  await reading
-  const tookMs = performance.now() - began
-  assert.ok(tookMs >= commandReadingMs + terminationGraceMs, `ps was ended after ${tookMs} ms`)
+  const [lsappinfoTool, osascriptTool, psTool] = await Promise.all([stubbornTool(t), stubbornTool(t), stubbornTool(t)])
+  const firstOf = (tool: Awaited<ReturnType<typeof stubbornTool>>, reading: Promise<unknown>): Promise<string> =>
+    Promise.race([tool.ready().then((said) => (said ? 'trapped' : 'silent')), reading.then(() => 'ended')])
+
+  // Run the three stubborn-tool grace assertions in parallel (each with its own FIFO) and bound commandOf to 1000 ms
+  // instead of waiting 10 s + 2 s sequentially.
+  const commandReadingMs = 1000
+  await Promise.all([
+    (async () => {
+      const stop = new AbortController()
+      const reading = macosAppProcesses({ ...systemTools, lsappinfo: lsappinfoTool.path }, bundleId, { timeoutMs: 60_000, signal: stop.signal })
+      assert.equal(await firstOf(lsappinfoTool, reading), 'trapped', 'lsappinfo set its trap before anything signalled it')
+      const stoppedAt = performance.now()
+      stop.abort()
+      await reading
+      const tookMs = performance.now() - stoppedAt
+      assert.ok(tookMs >= terminationGraceMs, `lsappinfo was ended ${tookMs} ms after it was stopped`)
+    })(),
+    (async () => {
+      const stop = new AbortController()
+      const reading = windowsOnScreen({ ...systemTools, osascript: osascriptTool.path }, { timeoutMs: 60_000, signal: stop.signal })
+      assert.equal(await firstOf(osascriptTool, reading), 'trapped', 'osascript set its trap before anything signalled it')
+      const stoppedAt = performance.now()
+      stop.abort()
+      await reading
+      const tookMs = performance.now() - stoppedAt
+      assert.ok(tookMs >= terminationGraceMs, `osascript was ended ${tookMs} ms after it was stopped`)
+    })(),
+    (async () => {
+      const began = performance.now()
+      const reading = commandOf({ ...systemTools, ps: psTool.path }, process.pid, commandReadingMs)
+      assert.equal(await firstOf(psTool, reading), 'trapped', 'ps set its trap before anything signalled it')
+      await reading
+      const tookMs = performance.now() - began
+      assert.ok(tookMs >= commandReadingMs + terminationGraceMs, `ps was ended after ${tookMs} ms`)
+    })(),
+  ])
 })
 
 test('a window list or process list that ran out of its time is told from one that could not be read', macDriver, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'retest-macos-readings-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
-  const slow = await silentTool(t)
+  const [slowWindows, slowProcesses] = await Promise.all([silentTool(t), silentTool(t)])
   const failing = join(folder, 'failing')
   await writeFile(failing, "#!/bin/sh\necho 'execution error: the window server did not answer (-1712)' >&2\nexit 1\n")
   await chmod(failing, 0o755)
-  // A slow reading gets the 10 s a step gets by default: real time, since the subject is a time that runs out, and all
-  // of it for the tool to start before its time is up, which the tool says it did before the reading ends.
-  const readingMs = 10_000
-  const ranOut = async <Read>(reading: Promise<Read>): Promise<Read> => {
+  const readingMs = 1000
+  const ranOut = async <Read>(slow: Awaited<ReturnType<typeof silentTool>>, reading: Promise<Read>): Promise<Read> => {
     const first = await Promise.race([slow.ready().then((said) => (said ? 'running' : 'silent')), reading.then(() => 'ended', () => 'ended')])
     assert.equal(first, 'running', 'the slow tool was running before its time ran out')
     return reading
   }
-  assert.deepEqual(await ranOut(readWindowsOnScreen({ ...systemTools, osascript: slow.path }, { timeoutMs: readingMs })), { ok: false, problem: 'osascript did not finish in time and was ended', timedOut: true })
-  assert.deepEqual(await readWindowsOnScreen({ ...systemTools, osascript: failing }, { timeoutMs: 10_000 }), { ok: false, problem: 'osascript ended with exit code 1: execution error: the window server did not answer (-1712)', timedOut: false })
-  await assert.rejects(ranOut(listProcesses({ ...systemTools, ps: slow.path }, readingMs)), (error: unknown) => error instanceof ProcessListUnread && error.timedOut && error.message === 'ps did not finish in time and was ended')
-  await assert.rejects(listProcesses({ ...systemTools, ps: failing }, 10_000), (error: unknown) => error instanceof ProcessListUnread && !error.timedOut)
+  await Promise.all([
+    (async () => {
+      assert.deepEqual(
+        await ranOut(slowWindows, readWindowsOnScreen({ ...systemTools, osascript: slowWindows.path }, { timeoutMs: readingMs })),
+        { ok: false, problem: 'osascript did not finish in time and was ended', timedOut: true },
+      )
+    })(),
+    (async () => {
+      await assert.rejects(
+        ranOut(slowProcesses, listProcesses({ ...systemTools, ps: slowProcesses.path }, readingMs)),
+        (error: unknown) => error instanceof ProcessListUnread && error.timedOut && error.message === 'ps did not finish in time and was ended',
+      )
+    })(),
+    (async () => {
+      assert.deepEqual(
+        await readWindowsOnScreen({ ...systemTools, osascript: failing }, { timeoutMs: 10_000 }),
+        { ok: false, problem: 'osascript ended with exit code 1: execution error: the window server did not answer (-1712)', timedOut: false },
+      )
+      await assert.rejects(listProcesses({ ...systemTools, ps: failing }, 10_000), (error: unknown) => error instanceof ProcessListUnread && !error.timedOut)
+    })(),
+  ])
 })
 
 test('a window image a capture wrote is gone when Retest exits before the capture removed it', darwinOnly, async (t) => {
@@ -790,36 +946,6 @@ test('a window image a capture wrote is gone when Retest exits before the captur
   await assert.rejects(access(dirname(file)), 'and so did the desktop\'s folder it was written to')
 })
 
-test('a capture whose tree is not yet the app\'s says so, as a refusal that may clear', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  await writeFile(join(setup.fake.root, 'config.json'), JSON.stringify({ appName: 'Elsewhere', screen: { width: 40, height: 30, scale: 2 }, window: { x: 4, y: 3, width: 20, height: 10 } }))
-  const capture = await opened.session.capture(10_000)
-  assert.deepEqual(!capture.ok && capture.failure, { class: 'not_actionable', message: 'Capturing the screen: The tree is not of the owned app: its root names another app, not "TaskDesk".', details: { transient: true } })
-})
-
-test('a window capture that runs past its budget is a dropped frame inside the loop\'s limit, and the loop asks again', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  const source = opened.session.frameSource(sessionRecordIdentity(opened.session.identity))
-  const frames: CapturedFrame[] = []
-  const ended: string[] = []
-  assert.deepEqual(await source.start(recordingStart(frames, ended, 20_000)), { ok: true, mode: 'screenshot-loop' })
-  const asked = hangingShots(setup.fake.root)
-  // screencapture never answers and ignores SIGTERM, so only the kill after its grace ends it.
-  await setup.fake.configure({ screencaptureHangs: true })
-  await until(() => hangingShots(setup.fake.root) > asked, 'a screencapture that hangs', 20_000)
-  await setup.fake.configure({})
-  const before = frames.length
-  await until(() => frames.length > before || ended.length > 0, 'a frame after the capture that ran over', 30_000)
-  const stats = await source.stop(10_000)
-  assert.deepEqual(ended, [], 'the loop went on after the capture that ran over')
-  assert.equal(stats.endedEarly, undefined)
-  assert.ok(stats.problems.some((problem) => /^macOS gave no image of the app's window in time \(screencapture did not finish in time and was ended\)\. Retest captured nothing\.$/.test(problem)), stats.problems.join(' | '))
-  assert.ok(stats.dropped >= 1)
-  assert.ok((stats.captureMs?.maxMs ?? Infinity) < nativeCaptureTimeoutMs, `the longest capture took ${stats.captureMs?.maxMs} ms`)
-})
-
 // The pids that were sent SIGTERM, as the fake runner apps note them.
 async function signalled(root: string): Promise<number[]> {
   return (await readFile(join(root, 'signals.txt'), 'utf8').catch(() => '')).split('\n').filter((line) => line.endsWith(' SIGTERM')).map((line) => Number.parseInt(line, 10))
@@ -853,36 +979,12 @@ test('the app\'s process is found by its bundle id wherever macOS runs it from',
   assert.deepEqual(await opened.session.terminate(10_000), { result: { ok: true }, input: 'sent' })
 })
 
-test('a copy of the app running from another path, with the same bundle id, blocks the launch by its pid', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  const elsewhereFolder = join(setup.fake.root, 'elsewhere')
-  await mkdir(elsewhereFolder, { recursive: true })
-  const elsewhere = await realpath(await fakeAppBundle(elsewhereFolder, { platform: 'macos', name: 'TaskDesk', bundleId }))
-  const copy = spawn('sleep', ['600'], { detached: true, stdio: 'ignore' })
-  t.after(() => copy.kill('SIGKILL'))
-  await writeFile(join(setup.fake.root, 'apps.json'), JSON.stringify({ ...readApps(setup.fake.root), [elsewhere]: { pid: copy.pid, command: join(elsewhere, 'Contents', 'MacOS', 'TaskDesk') } }))
-  const launched = await opened.session.launch(10_000)
-  assert.equal(launched.input, 'not_sent')
-  assert.match(!launched.result.ok ? launched.result.failure.message : '', new RegExp(`already running \\(pid ${copy.pid}\\)`))
-  assert.equal(alive(copy.pid), true)
-})
-
 test('a start whose desktop record cannot be written stops what it started and leaves nothing running', darwinOnly, async (t) => {
   const setup = await setUp(t, { xcodebuildReplacesRecord: true })
   const started = await MacosDesktop.start({ build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 20_000, desktopLock: join(setup.fake.root, 'desktop.lock') })
   assert.match(!started.ok ? started.failure.message : '', /could not record the executor's processes: The desktop record .* is not this process's/)
-  for (let tries = 0; tries < 50 && (await startedProcesses(setup.fake.root)).some(alive); tries += 1) await new Promise((resolve) => setTimeout(resolve, 100))
+  for (let tries = 0; tries < 200 && (await startedProcesses(setup.fake.root)).some(alive); tries += 1) await new Promise((resolve) => setTimeout(resolve, 25))
   assert.deepEqual((await startedProcesses(setup.fake.root)).filter(alive), [], 'xcodebuild and the runner app are gone')
-})
-
-test('a window list that cannot be read after the image refuses the capture, naming that reading', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  await writeFile(join(setup.fake.root, 'window-list-readings.txt'), '')
-  await setup.fake.configure({ windowListReadings: 1 })
-  const capture = await opened.session.capture(10_000)
-  assert.equal(capture.ok, false)
-  assert.match(!capture.ok ? capture.failure.message : '', /^After the image was taken: Retest could not read which windows are on screen \(osascript ended with exit code 1: execution error: the window server did not answer \(-1712\)\)\. Retest captured nothing\.$/)
 })
 
 test('the desktop never runs its runner on the executor\'s default port', darwinOnly, async (t) => {
@@ -904,8 +1006,8 @@ test('a start killed before its runner app answered leaves that runner app named
   t.after(() => starter.kill('SIGKILL'))
   // Waits until the record names the runner app as one not yet tied to the start, then kills the starter outright.
   let untied: { pid: number; command: string } | undefined
-  for (let tries = 0; tries < 200 && untied === undefined; tries += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
+  for (let tries = 0; tries < 400 && untied === undefined; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25))
     const record = readJsonFile(join(setup.fake.root, 'desktop.json'))
     const listed = isPlainObject(record) && Array.isArray(record['untied']) ? record['untied'][0] : undefined
     if (isPlainObject(listed) && typeof listed['pid'] === 'number' && typeof listed['command'] === 'string') untied = { pid: listed['pid'], command: listed['command'] }
@@ -921,18 +1023,6 @@ test('a start killed before its runner app answered leaves that runner app named
   const taken = await MacosDesktop.start({ build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 20_000, desktopLock: lock })
   assert.ok(taken.ok, taken.ok ? '' : taken.failure.message)
   if (taken.ok) await taken.desktop.close(20_000)
-})
-
-test('a capture is taken whatever covers the app\'s window: the whole screen, its centre or its corner, of any owner', darwinOnly, async (t) => {
-  const { setup, opened } = await launchedSession(t)
-  await opened.session.launch(10_000)
-  const owner = await fakeWindowProcess(setup.fake, '/Applications/Floating.app/Contents/MacOS/Floating')
-  for (const window of [{ x: 0, y: 0, width: 40, height: 30 }, { x: 12, y: 6, width: 4, height: 4 }, { x: 22, y: 11, width: 6, height: 6 }]) {
-    await setup.fake.configure({ coveringWindow: { layer: 1000, pid: owner, ...window } })
-    const taken = await opened.session.capture(10_000)
-    assert.ok(taken.ok, taken.ok ? '' : taken.failure.message)
-    if (taken.ok) assert.deepEqual([taken.capture.width, taken.capture.height], [40, 20])
-  }
 })
 
 function desktopOptions(setup: { readonly fake: FakeTools; readonly build: ExecutorBuild }): Parameters<typeof MacosDesktop.start>[0] {

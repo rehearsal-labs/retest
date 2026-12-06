@@ -1,12 +1,47 @@
-import type { EventBody } from '../../src/protocol/events.ts'
+import type { CliDependencies } from '../../src/cli/command.ts'
+import type { EventBody, RetestEvent } from '../../src/protocol/events.ts'
+import type { RecordingClock } from '../../src/protocol/recording.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { describe, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
+import { eventsFile } from '../../src/protocol/run-folder.ts'
+import { jumpScript, jumpScriptHash } from '../../src/reporters/html/jump-script.ts'
 import { contentSecurityPolicy } from '../../src/reporters/html/page.ts'
 import { styleSheet } from '../../src/reporters/html/style.ts'
-import { jumpScript, jumpScriptHash } from '../../src/reporters/html/jump-script.ts'
-import { execution, configFiles, configFolder, configRun, configScreenshot, configTest, diagnosticsArtifact, diagnosticsLines, failureScreenshot, judgedScreenshot, mp4, png, recordedRun, recordingPath, recordingRecord, reportOf, writeFolder } from './reporters-html-fixtures.ts'
-import { actionFailureRun, failingRun, lostBrowserRun, passingRun, projectFolder, resultOf } from './reporters-fixtures.ts'
+import { fakeCli } from './cli-fixtures.ts'
+import {
+  actionFailureRun,
+  browserPath,
+  failingRun,
+  file,
+  lostBrowserRun,
+  passingRun,
+  plain,
+  projectFolder,
+  resultOf,
+} from './reporters-fixtures.ts'
+import {
+  configFiles,
+  configFolder,
+  configRun,
+  configScreenshot,
+  configTest,
+  diagnosticsArtifact,
+  diagnosticsLines,
+  execution,
+  failureScreenshot,
+  judgedScreenshot,
+  mp4,
+  png,
+  recordedRun,
+  recordingPath,
+  recordingRecord,
+  reportOf,
+  writeFolder,
+} from './reporters-html-fixtures.ts'
 
 const root = projectFolder()
 const dataBlockPattern = /<script type="application\/json" id="retest-outcome">([^<]*)<\/script>/g
@@ -37,7 +72,7 @@ function section(html: string, testId: string): string {
 }
 
 describe('the HTML report of a failed run', async () => {
-  const events = failingRun(root).map((event) => event.type === 'test.started' ? { ...event, execution } : event)
+  const events = failingRun(root).map((event) => (event.type === 'test.started' ? { ...event, execution } : event))
   const folder = writeFolder(root, 'failed', { events, result: resultOf(events), files: { [failureScreenshot]: png(80, 60) } })
   const html = await reportOf(folder)
   const failing = section(html, 'examples/task.retest.ts > saves a task')
@@ -322,5 +357,218 @@ describe('a route answer the report says was refused', () => {
   test('says Retest withheld an answer it refused under R1', async () => {
     const text = await refusedBy('route-withheld', 'R1')
     assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Retest withheld under R1, so the page saw a network error"), text)
+  })
+})
+
+describe('retest report and --reporter html', () => {
+  const commandRoot = projectFolder()
+
+  /**
+   * A runner that plays recorded events as a run hands them out: each is written to the run folder's events.jsonl before
+   * any reporter receives it, which is where the html reporter reads them back from.
+   */
+  function playingWritten(events: readonly RetestEvent[]): CliDependencies['runFiles'] {
+    return async (options, reporters) => {
+      const result = resultOf([...events])
+      for (const event of events) {
+        appendFileSync(join(options.outputDir, eventsFile), `${JSON.stringify(event)}\n`)
+        for (const reporter of reporters) await reporter.onEvent(event)
+      }
+      for (const reporter of reporters) await reporter.onRunEnd(result)
+      return result
+    }
+  }
+
+  /** What a report marks about the run and each test, without where its result came from. */
+  function outcomeMarks(html: string): string[] {
+    return [...html.matchAll(/data-(?:status|exit-code|complete|test-id|failure-class|evidence)="[^"]*"/g)].map(([mark]) => mark)
+  }
+
+  test('writes report.html into the run folder and prints where it is', async () => {
+    const events = failingRun(commandRoot)
+    const folder = writeFolder(commandRoot, 'report-finished', { events, result: resultOf(events), files: { [failureScreenshot]: png(8, 8) } })
+    const fake = fakeCli({ cwd: commandRoot })
+    const code = await fake.cli(['report', relative(commandRoot, folder)])
+    assert.equal(code, 0, fake.stderr.text)
+    assert.equal(fake.stdout.text, `${join(relative(commandRoot, folder), 'report.html')}\n`)
+    assert.equal(fake.stderr.text, '')
+    const html = readFileSync(join(folder, 'report.html'), 'utf8')
+    assert.match(html, /^<!doctype html>/)
+    assert.match(html, /data-status="failed" data-exit-code="1" data-complete="true" data-source="result\.json"/)
+  })
+
+  test('replaces an earlier report and leaves no temporary file behind', async () => {
+    const events = failingRun(commandRoot)
+    const folder = writeFolder(commandRoot, 'report-again', { events, result: resultOf(events) })
+    writeFileSync(join(folder, 'report.html'), 'an earlier report')
+    const fake = fakeCli({ cwd: commandRoot })
+    assert.equal(await fake.cli(['report', folder]), 0, fake.stderr.text)
+    assert.match(readFileSync(join(folder, 'report.html'), 'utf8'), /^<!doctype html>/)
+    assert.deepEqual(readdirSync(folder).filter((name) => name.includes('.partial')), [])
+  })
+
+  test('warns that a run without result.json did not finish, and reports it as incomplete', async () => {
+    const events = failingRun(commandRoot)
+    const folder = writeFolder(commandRoot, 'report-cut', { events: events.slice(0, 6) })
+    const fake = fakeCli({ cwd: commandRoot })
+    assert.equal(await fake.cli(['report', folder]), 0, fake.stderr.text)
+    assert.match(fake.stderr.text, /^warning: result\.json is missing, so the run did not finish\./)
+    assert.match(readFileSync(join(folder, 'report.html'), 'utf8'), /data-status="error" data-exit-code="2" data-complete="false" data-source="events\.jsonl"/)
+  })
+
+  test('refuses a folder that is not a run folder, and a command line without one folder', async () => {
+    mkdirSync(join(commandRoot, 'not-a-run'), { recursive: true })
+    const empty = fakeCli({ cwd: commandRoot })
+    assert.equal(await empty.cli(['report', 'not-a-run']), 2)
+    assert.match(empty.stderr.text, /error: not-a-run has neither result\.json nor events\.jsonl, so it is not a run folder\./)
+    assert.equal(existsSync(join(commandRoot, 'not-a-run', 'report.html')), false)
+    const missing = fakeCli({ cwd: commandRoot })
+    assert.equal(await missing.cli(['report']), 2)
+    assert.match(missing.stderr.text, /Name the run folder to report on/)
+    const two = fakeCli({ cwd: commandRoot })
+    assert.equal(await two.cli(['report', 'a', 'b']), 2)
+    assert.match(two.stderr.text, /report reads one run folder, received 2\./)
+  })
+
+  test('is listed in the help', async () => {
+    const fake = fakeCli({ cwd: commandRoot })
+    assert.equal(await fake.cli(['--help']), 0)
+    assert.match(fake.stdout.text, /report <run-folder> +Write an HTML report of a run folder/)
+    const own = fakeCli({ cwd: commandRoot })
+    assert.equal(await own.cli(['help', 'report']), 0)
+    assert.match(own.stdout.text, /retest report <run-folder>/)
+  })
+
+  test('retest run --reporter html prints the human report, writes report.html into the run folder, and says where', async () => {
+    const events = failingRun(commandRoot)
+    mkdirSync(join(commandRoot, 'html-run'), { recursive: true })
+    const fake = fakeCli({ cwd: commandRoot, runFiles: playingWritten(events) })
+    const code = await fake.cli(['run', file, '--browser', browserPath, '--output', 'html-run', '--reporter', 'html'])
+    assert.equal(code, 1, fake.stderr.text)
+    const printed = plain(fake.stdout.text)
+    assert.match(printed, /✗ saves a task {2}5\.6s/)
+    assert.ok(printed.endsWith(`Exit    1\n\n  Report  ${join('html-run', 'report.html')}\n\n`), printed)
+    const fromRun = readFileSync(join(commandRoot, 'html-run', 'report.html'), 'utf8')
+    assert.match(fromRun, /data-source="run"/)
+
+    // The same run's folder, reported afterwards, states the same outcome.
+    const folder = writeFolder(commandRoot, 'html-run-folder', { events, result: resultOf(events) })
+    const later = fakeCli({ cwd: commandRoot })
+    assert.equal(await later.cli(['report', folder]), 0, later.stderr.text)
+    assert.deepEqual(outcomeMarks(fromRun), outcomeMarks(readFileSync(join(folder, 'report.html'), 'utf8')))
+  })
+
+  test('retest run --reporter html is one of the reporters the run command names', async () => {
+    const fake = fakeCli({ cwd: commandRoot })
+    assert.equal(await fake.cli(['help', 'run']), 0)
+    assert.match(fake.stdout.text, /human, jsonl, agent or html/)
+    assert.match(fake.stdout.text, /html prints the human report and writes report\.html in the run folder/)
+  })
+})
+
+describe('recording jump script', () => {
+  const clock: RecordingClock = { capture: 'run_us', videoZeroUs: 500_000, durationUs: 4_000_000, shortened: [{ captureUs: 3_000_000, shortenedByUs: 1_000_000 }], shortenedCount: 1 }
+
+  function playback(mapping: RecordingClock | null = clock, recordingId = 'rec-1') {
+    const clicks: (() => void)[] = []
+    const loads: (() => void)[] = []
+    const note = { textContent: '' }
+    const button: { dataset: { elapsedMs: string; jumpApp?: string }; addEventListener: (type: string, listener: () => void) => void } = {
+      dataset: { elapsedMs: '3500' },
+      addEventListener(type, listener) { assert.equal(type, 'click'); clicks.push(listener) },
+    }
+    const video = { currentTime: 0.25, duration: 4, readyState: 1, addEventListener(type: string, listener: () => void) { assert.equal(type, 'loadedmetadata'); loads.push(listener) } }
+    const sectionElement = {
+      dataset: { recordingId },
+      querySelector(selector: string) {
+        if (selector === 'video') return video
+        assert.equal(selector, '[data-jump-note]')
+        return note
+      },
+    }
+    const rootElement = {
+      querySelectorAll(selector: string) {
+        if (selector === '[data-recording-id]') return [sectionElement]
+        assert.equal(selector, '[data-jump-step]')
+        return [button]
+      },
+    }
+    const data = { version: 1, tests: [{ elementId: 'test-1', recordings: [{ recordingId, app: 'web', clock: mapping }] }] }
+    const document = {
+      getElementById(id: string) {
+        if (id === 'retest-recording-clocks') return { textContent: JSON.stringify(data) }
+        assert.equal(id, 'test-1')
+        return rootElement
+      },
+    }
+    runInNewContext(jumpScript, { document })
+    return { video, button, note, click() { for (const listener of clicks) listener() }, loaded() { for (const listener of loads) listener() } }
+  }
+
+  test('the fixed script seeks from run milliseconds, subtracting only shortened gaps up to that moment', () => {
+    const player = playback()
+    player.click()
+    assert.equal(player.video.currentTime, 2)
+    player.button.dataset.elapsedMs = '2500.5'
+    player.click()
+    assert.equal(player.video.currentTime, 2.0005, 'sub-millisecond event timing is preserved')
+    player.button.dataset.elapsedMs = '3000'
+    player.click()
+    assert.equal(player.video.currentTime, 1.5, 'a gap applies at its following frame timestamp')
+  })
+
+  test('seek clamps inside both the recording interval and the actual playable interval', () => {
+    const player = playback()
+    player.button.dataset.elapsedMs = '0'
+    player.click()
+    assert.equal(player.video.currentTime, 0)
+    player.button.dataset.elapsedMs = '10000'
+    player.click()
+    assert.equal(player.video.currentTime, 4)
+    player.video.duration = 2.75
+    player.click()
+    assert.equal(player.video.currentTime, 2.75)
+  })
+
+  for (const [label, mapping] of [
+    ['absent', null],
+    ['truncated gaps', { ...clock, shortenedCount: 2 }],
+    ['unordered gaps', { ...clock, shortened: [{ captureUs: 3_000_000, shortenedByUs: 1_000_000 }, { captureUs: 2_000_000, shortenedByUs: 500_000 }], shortenedCount: 2 }],
+    ['impossible shortening', { ...clock, shortened: [{ captureUs: 3_000_000, shortenedByUs: 4_000_000 }] }],
+    ['empty interval', { ...clock, durationUs: 0 }],
+    ['unsafe timestamp', { ...clock, videoZeroUs: Number.MAX_SAFE_INTEGER + 1 }],
+  ] satisfies [string, RecordingClock | null][]) {
+    test(`a ${label} clock mapping leaves the video untouched and names the refusal`, () => {
+      const player = playback(mapping)
+      player.click()
+      assert.equal(player.video.currentTime, 0.25)
+      assert.equal(player.note.textContent, 'Cannot jump to a step: the recording clock mapping is incomplete.')
+    })
+  }
+
+  test('a named app step seeks only its own recording, and hostile recording ids are equality data', () => {
+    const player = playback(clock, '</script><script>alert(1)</script>" ] #test-2')
+    player.button.dataset.jumpApp = 'other'
+    player.click()
+    assert.equal(player.video.currentTime, 0.25)
+    player.button.dataset.jumpApp = 'web'
+    player.click()
+    assert.equal(player.video.currentTime, 2)
+  })
+
+  test('metadata loading keeps the latest requested step and an unavailable interval never seeks', () => {
+    const player = playback()
+    player.video.readyState = 0
+    player.click()
+    assert.equal(player.video.currentTime, 0.25)
+    player.button.dataset.elapsedMs = '1000'
+    player.click()
+    player.video.readyState = 1
+    player.loaded()
+    assert.equal(player.video.currentTime, 0.5)
+    player.video.duration = Number.NaN
+    player.click()
+    assert.equal(player.video.currentTime, 0.5)
+    assert.equal(player.note.textContent, 'Cannot jump to a step: the video interval is unavailable.')
   })
 })

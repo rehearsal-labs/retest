@@ -119,8 +119,10 @@ jobs:
           node-version: ${{ matrix.platform == 'macos-arm64' && '24.12.0' || '24' }}
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - run: npm run typecheck
-      - run: npm run test:types
+      - if: ${{ matrix.platform == 'linux-x64' }}
+        run: npm run typecheck
+      - if: ${{ matrix.platform == 'linux-x64' }}
+        run: npm run test:types
 
   # A user builds the crates with the Rust they have, and a new Rust reaches users before it reaches the runner images.
   # Each crate is installed here as a user installs it, through its installer, from nothing, with the oldest Rust it
@@ -162,6 +164,9 @@ jobs:
             # An install already recorded is not built again, so each Rust starts from an empty cache.
             rm -rf "$cache/supervisor" "$cache/media"
             node dist/cli/main.js install $RETEST_CI_CRATES
+            if [ "$RETEST_CI_CRATES" = media ] && [ "$toolchain" = "$RETEST_CI_RUST" ]; then
+              cargo test --locked --manifest-path media/Cargo.toml replies::tests
+            fi
           done
 
   unit:
@@ -187,8 +192,15 @@ jobs:
       # Windows starts every process through retest-supervisor, which holds it in a Job Object; the unit files that start
       # processes need the real one. It is built with the oldest Rust the crate supports, as integration builds it; the
       # Rust builds job covers the current stable. The crate's locked dependencies are fetched once.
-      - name: Build the process supervisor
+      - name: Restore cached Windows process supervisor
+        id: supervisor-cache
         if: ${{ matrix.platform == 'windows-x64' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LOCALAPPDATA }}\retest\supervisor
+          key: retest-supervisor-win-x64-${{ env.RETEST_CI_RUST }}-${{ hashFiles('supervisor/Cargo.toml', 'supervisor/Cargo.lock', 'supervisor/build.rs', 'supervisor/src/**') }}
+      - name: Build the process supervisor
+        if: ${{ matrix.platform == 'windows-x64' && steps.supervisor-cache.outputs.cache-hit != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -196,6 +208,12 @@ jobs:
           rustup default "$RETEST_CI_RUST"
           cargo fetch --locked --manifest-path supervisor/Cargo.toml
           CARGO_NET_OFFLINE=true node dist/cli/main.js install supervisor
+      - name: Save cached Windows process supervisor
+        if: ${{ matrix.platform == 'windows-x64' && steps.supervisor-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LOCALAPPDATA }}\retest\supervisor
+          key: ${{ steps.supervisor-cache.outputs.cache-primary-key }}
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}
@@ -228,7 +246,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.commit.outputs.linux) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

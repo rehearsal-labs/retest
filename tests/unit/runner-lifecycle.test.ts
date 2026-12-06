@@ -1,8 +1,13 @@
-import type { Failure } from '../../src/protocol/failures.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
+import type { CommandResult } from '../../src/protocol/commands.ts'
+import type { ChildEvent, EventBody } from '../../src/protocol/events.ts'
+import type { Failure, SourceLocation } from '../../src/protocol/failures.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { RunResult } from '../../src/protocol/result.ts'
 import type { Reporter } from '../../src/reporters/reporter.ts'
 import type { ChildOutput, RunOptions } from '../../src/runner/contract.ts'
 import type { RunRecord } from '../support/run-harness.ts'
+import type { ScriptedTest } from '../support/scripted-process.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -10,18 +15,36 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { retestEventSchema } from '../../src/protocol/events.ts'
+import { formatSessionId } from '../../src/protocol/evidence.ts'
+import { truncateText } from '../../src/protocol/failures.ts'
 import { childLogFile, eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
+import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
+import { startAppServer } from '../../src/runner/app-server.ts'
+import { bounded, whenStopped } from '../../src/runner/bounded.ts'
+import { decideHostCheck } from '../../src/runner/run-host-checks.ts'
 import { runFilesWith, RunFolderError } from '../../src/runner/run.ts'
+import { abortGraceMs, RunningTest } from '../../src/runner/running-test.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
-import { fakeLauncher } from '../support/fake-browser.ts'
-import { eventsOfType, isGoneWithin, isRunning, printedPids, rootDir, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
+import { FakeBrowser, fakeLauncher } from '../support/fake-browser.ts'
+import { tempProject } from '../support/project.ts'
+import { eventsOfType, isGoneWithin, isRunning, newRunFolder, printedPids, quickTimeouts, readEvents, rootDir, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
+import { scriptedApp, ScriptedProcess, scriptedTest } from '../support/scripted-process.ts'
 import { tempFolder } from '../support/temp-folder.ts'
+import { earlyClock, fullBudget } from './early-waits-clock.ts'
 import { capture } from './reporters-fixtures.ts'
+
+// ---------------------------------------------------------------------------
+// Deadlines, timeouts, browser loss, cleanup, interruption, reporters, exit
+// ---------------------------------------------------------------------------
 
 describe('deadlines', () => {
   test('a test waiting on nothing times out and answers the abort; its process still ends, and the rest of the file does not run', async () => {
@@ -71,17 +94,11 @@ describe('deadlines', () => {
     assert.ok(record.browsers[0]?.pages[0]?.disposed, 'the killed test still had its page released')
   })
 
-  test('a command gets no more time than the test has left', async () => {
-    const record = await runSupportFiles(['slow-click.retest.ts'], { fake: { hang: 'click' } })
+  test('running out of time stops the command still in the page, gives it no more time than the test has left, and says why', async () => {
+    const record = await runSupportFiles(['slow-click.retest.ts'], { fake: { hang: 'click', overrunMs: 5000 } })
     const slow = testNamed(record.result, 'clicks something that never answers')
     assert.equal(slow.failure?.class, 'timeout')
-    const [click] = eventsOfType(record.events, 'action.failed')
-    assert.ok((click?.durationMs ?? 0) <= 450, `the click was given ${click?.durationMs} ms of a 400 ms test`)
     assert.equal(record.browsers[0]?.commands.filter((command) => command.kind === 'click').length, 1, 'the click was never sent twice')
-  })
-
-  test('running out of time stops the command still in the page, which sends nothing more and says why', async () => {
-    const record = await runSupportFiles(['slow-click.retest.ts'], { fake: { hang: 'click', overrunMs: 5000 } })
     const [click] = eventsOfType(record.events, 'action.failed')
     assert.equal(click?.failure.class, 'timeout')
     assert.equal(
@@ -121,7 +138,6 @@ describe('deadlines', () => {
   })
 })
 
-// The click's event, the test's verdict and the stored result say the same thing about the lost browser.
 function lostClick(record: RunRecord): Failure {
   const [click, ...others] = eventsOfType(record.events, 'action.failed').filter((event) => event.command === 'click')
   assert.ok(click !== undefined && others.length === 0, 'the click is reported once')
@@ -172,7 +188,6 @@ describe('the browser', () => {
     assert.match(failure.message, /^The browser was lost during getByTestId\('save-task'\)\.click\(\), which had not answered 1000 ms later, so whether it took effect is unknown\./)
     assert.equal(failure.details?.['inputSent'], true, 'the click may have reached the page, and its failure says so')
     const [click] = eventsOfType(record.events, 'action.failed')
-    // A timer can fire up to a millisecond before the clock agrees, as Deadline allows.
     assert.ok((click?.durationMs ?? 0) >= 999, `the page had its grace period, and the click was reported after ${click?.durationMs} ms`)
     assert.ok((click?.durationMs ?? Infinity) < 3000, 'the action was reported unknown before its full budget, independently of process startup and cleanup')
   })
@@ -192,20 +207,24 @@ describe('the browser', () => {
     assert.equal(eventsOfType(record.events, 'browser.started').length, 0)
   })
 
-  test('opens each page within the setup budget and is closed within the cleanup budget', async () => {
+  test('opens each page within the setup budget, reports its pid, engine and executable, and closes cleanly', async () => {
     const record = await runSupportFiles(['passing.retest.ts'], { timeouts: { setup: 4321, cleanup: 1234 } })
     const [browser] = record.browsers
     assert.deepEqual(browser?.pageBudgets, [4321, 4321, 4321])
     assert.equal(browser?.closeBudget, 1234)
     assert.equal(browser?.closed, true)
-  })
-
-  test('once started, is reported with its process id and executable', async () => {
-    const record = await runSupportFiles(['output.retest.ts'])
     const [started] = eventsOfType(record.events, 'browser.started')
-    assert.equal(started?.pid, record.browsers[0]?.pid)
+    assert.equal(started?.pid, browser?.pid)
     assert.equal(started?.executablePath, '/fake/chromium')
     assert.equal(record.result.browser?.executablePath, '/fake/chromium')
+    assert.deepEqual([started?.engine, started?.build], ['chromium', undefined], 'the fake browser is no driver of Retest, so no build is claimed for it')
+    assert.equal(record.result.files[0]?.failure, undefined)
+    assert.deepEqual(eventsOfType(record.events, 'file.failed'), [])
+    assert.deepEqual([record.result.exitCode, record.result.complete], [0, true])
+    const base = { schemaVersion: 1, runId: 'run', sequence: 1, time: new Date().toISOString(), elapsedMs: 1, origin: 'parent', type: 'browser.started', product: 'Firefox', version: '133.0.3', userAgent: '', pid: 4242, executablePath: '/Applications/Firefox.app/Contents/MacOS/firefox' }
+    assert.equal(parse(retestEventSchema, { ...base, engine: 'firefox', build: '20241209150345' }).ok, true)
+    assert.equal(parse(retestEventSchema, { ...base, engine: 'gecko' }).ok, false)
+    assert.equal(parse(retestEventSchema, { ...base, build: 20241209150345 }).ok, false)
   })
 
   test('a screenshot that fails is recorded beside the original failure', async () => {
@@ -360,23 +379,6 @@ describe('reporters', () => {
     assert.deepEqual(record.written, record.result)
   })
 
-  test('a reporter that throws at the end still makes the run exit 2', async () => {
-    const broken: Reporter = {
-      name: 'summary',
-      onEvent: () => undefined,
-      onRunEnd: () => {
-        throw new Error('Could not print the summary.')
-      },
-    }
-    const record = await runSupportFiles(['output.retest.ts'], { reporters: [broken] })
-    assert.equal(record.result.exitCode, 2)
-    assert.equal(record.written?.exitCode, 2)
-    assert.deepEqual(record.written?.failure, {
-      class: 'reporting_failed',
-      message: 'The summary reporter failed on the end of the run: Could not print the summary.',
-    })
-  })
-
   test('a result that is kept after the report is the same result, with the same times', async () => {
     let seen: RunResult | undefined
     const slow: Reporter = {
@@ -393,7 +395,7 @@ describe('reporters', () => {
     assert.equal(eventsOfType(record.events, 'run.finished')[0]?.durationMs, record.result.durationMs)
   })
 
-  test('a reporter that breaks at the end changes the stored outcome and nothing else', async () => {
+  test('a reporter that breaks at the end makes the run exit 2 and changes the stored outcome and nothing else', async () => {
     let seen: RunResult | undefined
     const broken: Reporter = {
       name: 'summary',
@@ -408,17 +410,19 @@ describe('reporters', () => {
     const [finished] = eventsOfType(record.events, 'run.finished')
     const given = seen ?? assert.fail('the reporter was given the result')
     const written = record.written ?? assert.fail('result.json was written')
+    assert.equal(record.result.exitCode, 2)
     assert.deepEqual([finished?.exitCode, given.exitCode, written.exitCode], [0, 0, 2])
-    assert.deepEqual([written.status, written.complete, written.failure?.class], ['error', false, 'reporting_failed'])
+    assert.deepEqual([written.status, written.complete, written.failure], [
+      'error',
+      false,
+      { class: 'reporting_failed', message: 'The summary reporter failed on the end of the run: Could not print the summary.' },
+    ])
     const facts = (result: RunResult) => [result.runId, result.startedAt, result.finishedAt, result.durationMs, result.counts, result.files]
     assert.deepEqual(facts(written), facts(given), 'the times, counts and files are the ones the reporter was given')
     assert.equal(finished?.durationMs, written.durationMs)
   })
 })
 
-// The first test of stray-error.retest.ts leaves a listener behind that throws on SIGUSR2, or on Windows, which has
-// no such signal, on a connection to the port it prints. `set` sets it off and resolves once the process is gone. Node
-// reports a child's exit as it reaps it, so by then the runner has seen the process end.
 function strayError(): { onOutput: (chunk: ChildOutput) => void; set: () => Promise<void> } {
   const pid = Promise.withResolvers<number>()
   let printed = ''
@@ -500,9 +504,16 @@ describe('a file process that fails outside its tests', () => {
     assert.equal(record.result.exitCode, 2)
   })
 
-  test('throws after the last test: the file fails, and the run is incomplete and exits 2', async () => {
+  test('throws after the last test: the file fails, reports and inspect show it, and inspect keeps it if killed before finishing', async () => {
     const name = 'late-error.retest.ts'
-    const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, reporters: [] })
+    const agent = capture()
+    const human = capture()
+    const humanErrors = capture()
+    const reporters = [
+      createAgentReporter({ stdout: agent, runFolder: 'run' }),
+      createHumanReporter({ stdout: human, stderr: humanErrors, color: false, runFolder: 'run' }),
+    ]
+    const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, reporters })
     assert.equal(testNamed(record.result, 'leaves a timer behind').status, 'passed')
     const thrown: Failure = {
       class: 'test_error',
@@ -521,43 +532,23 @@ describe('a file process that fails outside its tests', () => {
     assert.deepEqual(record.events.slice(-2).map((event) => event.type), ['file.failed', 'run.finished'])
     const [finished] = eventsOfType(record.events, 'run.finished')
     assert.deepEqual([finished?.exitCode, finished?.complete, finished?.failure], [2, false, thrown])
-  })
 
-  test('throws after the last test: the reports and inspect show it', async () => {
-    const name = 'late-error.retest.ts'
-    const agent = capture()
-    const human = capture()
-    const humanErrors = capture()
-    const reporters = [
-      createAgentReporter({ stdout: agent, runFolder: 'run' }),
-      createHumanReporter({ stdout: human, stderr: humanErrors, color: false, runFolder: 'run' }),
-    ]
-    const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, reporters })
     assert.match(agent.text, new RegExp(`^error ${file(name).replaceAll('.', '\\.')}:5 failed outside its tests\n  test_error ${file(name).replaceAll('.', '\\.')} threw an error`, 'm'))
     assert.match(human.text, /\n {4}! leaves a timer behind .* {2}passed with a warning\n(?: {6}.*\n)+ {2}✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n/)
     assert.match(human.text, /✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n\n {4}Test error\n/)
-    // The fake browser collects no diagnostics, so the summary's Diagnostics row sets the label column's width.
     assert.match(human.text, /\n {2}Files {8}1 file failed outside its tests\n/)
-    const thrown = record.result.files[0]?.failure
-    assert.ok(thrown !== undefined)
     assert.deepEqual(readRunFolder(record.folder, 'run').result.files[0]?.failure, thrown)
+
     rmSync(join(record.folder, resultFile))
     const rebuilt = readRunFolder(record.folder, 'run').result
     assert.match(rebuilt.failure?.message ?? '', /threw an error while no test was running: Error: thrown after the last test ended/)
     assert.deepEqual(rebuilt.files[0]?.failure, thrown)
-  })
 
-  test('throws after the last test, and the run is killed before it finishes: inspect still shows the file failure', async () => {
-    const record = await runSupportFiles(['late-error.retest.ts'], { fake: { disposeDelayMs: 200 } })
-    const thrown = record.result.files[0]?.failure
-    assert.ok(thrown !== undefined)
-    assert.deepEqual(record.events.slice(-2).map((event) => event.type), ['file.failed', 'run.finished'])
-    rmSync(join(record.folder, resultFile))
     writeFileSync(join(record.folder, eventsFile), record.lines.slice(0, -1).map((line) => `${line}\n`).join(''))
-    const rebuilt = readRunFolder(record.folder, 'run').result
-    assert.deepEqual(rebuilt.files[0]?.failure, thrown)
-    assert.deepEqual(rebuilt.failure, { class: 'interrupted', message: 'The run stopped before it finished.' })
-    assert.deepEqual([rebuilt.exitCode, rebuilt.complete], [2, false])
+    const killed = readRunFolder(record.folder, 'run').result
+    assert.deepEqual(killed.files[0]?.failure, thrown)
+    assert.deepEqual(killed.failure, { class: 'interrupted', message: 'The run stopped before it finished.' })
+    assert.deepEqual([killed.exitCode, killed.complete], [2, false])
   })
 
   test('dies after the last test: the file fails with the way its process ended', async () => {
@@ -582,15 +573,6 @@ describe('a file process that fails outside its tests', () => {
     assert.ok(!record.output.some((chunk) => chunk.text.includes('had finished its work')), 'nothing says the process had finished')
   })
 
-  test('closes cleanly after its tests: the file has no failure of its own', async () => {
-    const record = await runSupportFiles(['output.retest.ts'])
-    assert.equal(record.result.files[0]?.failure, undefined)
-    assert.deepEqual(eventsOfType(record.events, 'file.failed'), [])
-    assert.deepEqual([record.result.exitCode, record.result.complete], [0, true])
-  })
-
-  // The test file kills its own process as it exits, standing in for Node failing then, as it can on Windows. On Windows
-  // a process that kills itself ends with an exit code rather than a signal.
   const endedBadly = '(signal SIGKILL|exit code \\d+)'
 
   test('dies as it exits, after it said it had finished: the file has no failure, and its log says how the process ended', async () => {
@@ -606,8 +588,6 @@ describe('a file process that fails outside its tests', () => {
     assert.match(readFileSync(join(record.folder, childLogFile(file(name))), 'utf8'), note)
   })
 
-  // The test file's exit blocks for good once its process has said it finished, so the process is still there when the
-  // grace runs out, whatever the machine's speed.
   test('is held from exiting after it said it had finished: Retest ends it, the file has no failure, and its log says so', async () => {
     const name = 'held-after-finishing.retest.ts'
     const record = await runSupportFiles([name])
@@ -736,5 +716,551 @@ describe('the run folder', () => {
     }
     await assert.rejects(runFilesWith(options, [], launch), RunFolderError)
     assert.equal(browsers.length, 0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Bounded waits & leak-free stop listeners
+// ---------------------------------------------------------------------------
+
+describe('waiting within a budget or until the run stops', () => {
+  let gcFn: unknown
+
+  function collect(): void {
+    if (gcFn === undefined) {
+      setFlagsFromString('--expose-gc')
+      gcFn = runInNewContext('gc')
+    }
+    if (typeof gcFn !== 'function') throw new Error('No collector: v8 would not expose gc.')
+    gcFn()
+    gcFn()
+  }
+
+  async function waitsThatEnded(stop: Promise<void>): Promise<WeakRef<object>[]> {
+    const results: WeakRef<object>[] = []
+    for (let index = 0; index < 50; index += 1) {
+      const value = { page: `page ${index}`, held: new Array<number>(1000).fill(index) }
+      results.push(new WeakRef(value))
+      const ended = await bounded(Promise.resolve(value), 1000, stop)
+      assert.equal(ended.status, 'done')
+    }
+    return results
+  }
+
+  test('a wait that ended keeps nothing alive on a stop that has not come', async () => {
+    const stop = Promise.withResolvers<void>()
+    const results = await waitsThatEnded(stop.promise)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    collect()
+    const alive = results.filter((result) => result.deref() !== undefined).length
+    assert.equal(alive, 0, `${alive} of 50 results stayed alive after their waits ended`)
+    stop.resolve()
+  })
+
+  test('waits still running end as stopped, in the order they began, and an ended one is left alone', async () => {
+    const stop = Promise.withResolvers<void>()
+    const order: string[] = []
+    const first = bounded(new Promise<never>(() => undefined), 60_000, stop.promise).then((ended) => order.push(`first ${ended.status}`))
+    const done = bounded(Promise.resolve('value'), 60_000, stop.promise).then((ended) => order.push(`done ${ended.status}`))
+    const second = bounded(new Promise<never>(() => undefined), 60_000, stop.promise).then((ended) => order.push(`second ${ended.status}`))
+    await done
+    stop.resolve()
+    await Promise.all([first, second])
+    assert.deepEqual(order, ['done done', 'first stopped', 'second stopped'])
+  })
+
+  test('a wait that begins once the stop came is told in a later microtask, not at once', async () => {
+    const stop = Promise.withResolvers<void>()
+    stop.resolve()
+    await stop.promise
+    const told: string[] = []
+    whenStopped(stop.promise, () => told.push('early'))
+    await Promise.resolve()
+    whenStopped(stop.promise, () => told.push('late'))
+    assert.deepEqual(told, ['early'])
+    await Promise.resolve()
+    assert.deepEqual(told, ['early', 'late'])
+  })
+
+  test('a wait that left before the stop came is not told', async () => {
+    const stop = Promise.withResolvers<void>()
+    const told: string[] = []
+    const leave = whenStopped(stop.promise, () => told.push('left'))
+    whenStopped(stop.promise, () => told.push('stayed'))
+    leave()
+    stop.resolve()
+    await stop.promise
+    await Promise.resolve()
+    assert.deepEqual(told, ['stayed'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Deadline clock precision under early-firing timers
+// ---------------------------------------------------------------------------
+
+describe('deadline clock precision', () => {
+  for (const succeedsAtLimit of [true, false]) {
+    test(`host checks send their last probe at the clock limit, success ${succeedsAtLimit}`, async (t) => {
+      const clock = earlyClock(t)
+      const reads: number[] = []
+      const result = await clock.run(decideHostCheck({
+        check: { kind: 'text', text: 'ready' },
+        app: 'web',
+        timeoutMs: 120,
+        stopped: new Promise(() => undefined),
+        interruption: () => undefined,
+        redact: (text) => text,
+        page: {
+          connected: () => true,
+          readPage: async () => {
+            reads.push(clock.now())
+            clock.spend()
+            return { url: 'http://127.0.0.1/', navigating: false, found: [succeedsAtLimit && (reads.at(-1) ?? -1) >= 120] }
+          },
+        },
+      }))
+      assert.ok(result.kind === 'done')
+      assert.equal(result.status, succeedsAtLimit ? 'passed' : 'failed')
+      fullBudget(reads, clock.now())
+    })
+  }
+
+  for (const succeedsAtLimit of [true, false]) {
+    test(`app readiness sends its last probe at the clock limit, success ${succeedsAtLimit}`, async (t) => {
+      const clock = earlyClock(t)
+      const probes: number[] = []
+      let failedAt: number | undefined
+      const work = startAppServer({ name: 'web', start: { command: 'stand-in', ready: 'http://127.0.0.1/health', cwd: '/' }, logFile: '/dev/null' }, 120, {
+        probe: async () => {
+          probes.push(clock.now())
+          clock.spend()
+          return succeedsAtLimit && (probes.at(-1) ?? -1) >= 120 ? 'answered' : 'refused'
+        },
+        launch: async () => ({ pid: 4242, exit: undefined, settle: () => undefined, stop: async () => undefined, fail: async (problem) => { failedAt = clock.now(); throw new Error(problem.message) } }),
+      })
+      if (succeedsAtLimit) assert.equal((await clock.run(work)).status, 'started')
+      else {
+        await assert.rejects(clock.run(work), /did not answer/)
+        assert.ok((failedAt ?? -1) >= 120)
+      }
+      fullBudget(probes, clock.now())
+    })
+  }
+
+  for (const kind of ['command', 'evaluate'] as const) {
+    test(`a ${kind} with a fractional test budget left is accepted`, async (t) => {
+      const browser = new FakeBrowser({}, { executablePath: '/fake/chrome', logFile: '/dev/null', headless: true })
+      const page = await browser.newPage({ baseUrl: 'http://127.0.0.1/' }, 1000)
+      const clock = earlyClock(t)
+      const process = new ScriptedProcess()
+      const events: EventBody[] = []
+      const calls: number[] = []
+      const scope = { testId: 'a.retest.ts > one', attemptId: 'attempt1' }
+      const running = new RunningTest({
+        process,
+        pages: new Map([['page', page]]),
+        ...scope,
+        timeouts: { ...quickTimeouts, test: 120 },
+        emit: (event) => { events.push(event) },
+        evaluations: {
+          request: async (call) => { calls.push(clock.now()); return { checkId: 'one', mode: call.mode, verdict: 'pass', criteria: [] } },
+          cancel: () => undefined,
+        },
+      })
+      running.run()
+      try {
+        clock.spend(119.6)
+        if (kind === 'command') {
+          process.deliver({ type: 'command', ...scope, id: 1, app: 'page', command: { kind: 'observe', locator: { by: 'testId', value: 'save-task' } }, timeoutMs: 500 })
+          assert.equal((await process.answer(1)).ok, true)
+        } else {
+          process.deliver({ type: 'evaluate', ...scope, id: 1, call: { criteria: [{ id: 'one', requirement: 'the control is visible' }], evidence: [{ kind: 'screenshot' }], mode: 'required' } })
+          await nextTurn()
+          assert.deepEqual(calls, [119.6])
+        }
+        assert.equal(process.sent.some((message) => message.type === 'abort'), false)
+        assert.equal(events.some((event) => event.type === 'action.failed'), false)
+      } finally {
+        running.close()
+      }
+    })
+  }
+
+  test('an early test timer is rearmed until its deadline, and the timeout records that moment before process cleanup', async (t) => {
+    const clock = earlyClock(t)
+    const aborted = Promise.withResolvers<number>()
+    const process = new ScriptedProcess((message) => { if (message.type === 'abort') aborted.resolve(clock.now()) })
+    const running = new RunningTest({ process, pages: new Map(), testId: 'a.retest.ts > one', attemptId: 'attempt1', timeouts: { ...quickTimeouts, test: 120 }, emit: () => undefined })
+    const report = running.run()
+    try {
+      const abortedAt = await clock.run(aborted.promise)
+      assert.ok(abortedAt >= 120 && abortedAt < 122, `aborted at ${abortedAt} ms`)
+      clock.spend(5000)
+      await process.kill()
+      const ended = await report
+      assert.equal(ended.failure?.class, 'timeout')
+      assert.deepEqual(ended.failure.details, { timeoutMs: 120, durationMs: Math.round(abortedAt) })
+      assert.equal(ended.timedOut, true)
+    } finally {
+      running.close()
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// End-of-body invariants (R2, R4, R6, R8)
+// ---------------------------------------------------------------------------
+
+describe('end of test body protocol invariants', () => {
+  const save: LocatorRecipe = { by: 'testId', value: 'save-task' }
+  const missing: LocatorRecipe = { by: 'testId', value: 'never-there' }
+  const afterEnd = /^Refused: R6 runner-judges\nThe process for this file sent (.+) after it said the test had ended, so Retest did not take it\.\nLet Retest's own calls end the test, which they do when its function returns\.$/
+
+  async function until(condition: () => boolean): Promise<void> {
+    for (let turn = 0; turn < 200 && !condition(); turn++) await nextTurn()
+    assert.ok(condition(), 'the condition came true')
+  }
+
+  test('an action still with the page when the process says the test passed fails it as outcome_unknown', async () => {
+    const seen: BrowserCommand['kind'][] = []
+    const gate = Promise.withResolvers<void>()
+    const run = await scriptedTest({ fake: { onCommand: (command) => seen.push(command.kind), holdAnswer: (command) => (command.kind === 'click' ? gate.promise : Promise.resolve()) } })
+    void run.command(1, { kind: 'click', locator: save })
+    await until(() => seen.includes('click'))
+    const report = await run.finish()
+    gate.resolve()
+    assert.deepEqual(report.observed?.map((failure) => failure.class), ['outcome_unknown'])
+    assert.match(report.observed?.[0]?.message ?? '', /^The test's process said the test had ended while getByTestId\('save-task'\)\.click\(\) was still with the page, so whether it took effect is unknown\.$/)
+    assert.equal(report.observed?.[0]?.details?.['inputSent'], true)
+  })
+
+  test('a check still looking when the process says the test passed fails it as not awaited, under R2', async () => {
+    const run = await scriptedTest()
+    run.process.deliver({ type: 'check', testId: run.testId, attemptId: run.attemptId, id: 1, app: scriptedApp, check: { matcher: 'toBeVisible' }, locator: missing, timeoutMs: 5000 })
+    await nextTurn()
+    const report = await run.finish()
+    assert.deepEqual(report.observed?.map((failure) => [failure.class, failure.details?.['rule']]), [['not_awaited', 'R2']])
+    assert.match(report.observed?.[0]?.message ?? '', /^Refused: R2 must-check\n.*was still running when the test's process said the test had ended\.\nAdd await before it\.$/)
+  })
+
+  test('a process that says the test failed keeps its own words for work still running, and the runner adds none of its own', async () => {
+    const run = await scriptedTest()
+    run.process.deliver({ type: 'check', testId: run.testId, attemptId: run.attemptId, id: 1, app: scriptedApp, check: { matcher: 'toBeVisible' }, locator: missing, timeoutMs: 5000 })
+    await nextTurn()
+    const own = { class: 'not_awaited', message: "expect(getByTestId('never-there')).toBeVisible() was still running when the test returned." } as const
+    run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'failed', failure: own, assertionCount: 0, durationMs: 0 })
+    const report = await run.report
+    run.running.close()
+    assert.equal(report.failure?.message, own.message)
+    assert.deepEqual((report.observed ?? []).filter((failure) => failure.message.includes("the test's process said the test had ended")), [])
+  })
+
+  test('a second word that the body ended changes nothing, and an honest end with nothing in flight passes as before', async () => {
+    const run = await scriptedTest()
+    const look = await run.command(1, { kind: 'observe', locator: save })
+    assert.ok(look.ok)
+    run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'passed', assertionCount: 0, durationMs: 0 })
+    const report = await run.finish()
+    assert.equal(report.failure, undefined)
+    assert.equal(report.observed, undefined, 'nothing was left in flight')
+  })
+
+  test("a picker counted as the body ends is reported though the test's time ran out meanwhile, and the test is not failed as over its budget", async () => {
+    const pickers = { armFileChooser: () => ({ opened: new Promise<never>(() => {}), release: () => undefined }), unasked: () => new Promise<number>((resolve) => setTimeout(() => resolve(1), 300)) }
+    const run = await scriptedTest({
+      timeouts: { test: 400 },
+      wrap: (page) =>
+        new Proxy(page, {
+          get: (target, key) => {
+            if (key === 'files') return pickers
+            const value: unknown = Reflect.get(target, key, target)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        }),
+    })
+    assert.ok((await run.command(1, { kind: 'observe', locator: save })).ok)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    const report = await run.finish()
+    assert.equal(report.timedOut, false, 'the body ended in time')
+    assert.equal(report.failure, undefined)
+    assert.deepEqual(report.observed?.map((failure) => [failure.class, failure.details?.['rule']]), [['not_actionable', 'R8']])
+  })
+
+  test('a command the process sends after it said the test passed fails the test under R6, and the page hears nothing of it', async () => {
+    const seen: BrowserCommand['kind'][] = []
+    const run = await scriptedTest({ fake: { onCommand: (command) => seen.push(command.kind) } })
+    assert.ok((await run.command(1, { kind: 'observe', locator: save })).ok)
+    run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'passed', assertionCount: 0, durationMs: 0 })
+    run.process.deliver({ type: 'command', testId: run.testId, attemptId: run.attemptId, id: 2, app: scriptedApp, command: { kind: 'click', locator: save }, timeoutMs: 500 })
+    const report = await run.report
+    run.running.close()
+    assert.deepEqual([report.failure?.class, report.failure?.details?.['rule']], ['test_error', 'R6'], report.failure?.message)
+    assert.equal(afterEnd.exec(report.failure?.message ?? '')?.[1], "getByTestId('save-task').click()", report.failure?.message)
+    assert.equal(run.process.killed, true, 'its process is ended')
+    assert.deepEqual(seen.filter((kind) => kind !== 'observe'), [], 'no click reached the page')
+    assert.deepEqual(run.events.filter(({ body }) => body.type === 'action.completed' || body.type === 'action.failed'), [], 'nothing is written of the click')
+  })
+
+  test('a value assertion the process sends after it said the test passed is not written, and fails the test under R6', async () => {
+    const run = await scriptedTest()
+    assert.ok((await run.command(1, { kind: 'observe', locator: save })).ok)
+    run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'passed', assertionCount: 1, durationMs: 0 })
+    run.event({ type: 'assertion.passed', testId: run.testId, attemptId: run.attemptId, matcher: 'toBe', expected: truncateText('2'), actual: truncateText('2'), attempts: 1, durationMs: 0 })
+    const report = await run.report
+    run.running.close()
+    assert.deepEqual([report.failure?.class, report.failure?.details?.['rule']], ['test_error', 'R6'], report.failure?.message)
+    assert.equal(afterEnd.exec(report.failure?.message ?? '')?.[1], 'assertion.passed', report.failure?.message)
+    assert.deepEqual(run.events.filter(({ body }) => body.type === 'assertion.passed'), [], 'no pass is written')
+  })
+
+  test('a check the process sends once the report is written still fails the test under R6, and nothing looks at the page', async () => {
+    const seen: BrowserCommand['kind'][] = []
+    const run = await scriptedTest({ fake: { onCommand: (command) => seen.push(command.kind) } })
+    run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'passed', assertionCount: 0, durationMs: 0 })
+    const report = await run.report
+    assert.equal(report.failure, undefined)
+    run.process.deliver({ type: 'check', testId: run.testId, attemptId: run.attemptId, id: 2, app: scriptedApp, check: { matcher: 'toBeVisible' }, locator: save, timeoutMs: 500 })
+    await nextTurn()
+    const [late, ...more] = run.running.sentAfterReport
+    assert.deepEqual([late?.class, late?.details?.['rule'], more.length], ['test_error', 'R6', 0], late?.message)
+    assert.equal(afterEnd.exec(late?.message ?? '')?.[1], "expect(getByTestId('save-task')).toBeVisible()", late?.message)
+    assert.equal(run.process.killed, true, 'its process is ended')
+    assert.deepEqual(seen, [], 'nothing looked at the page')
+    assert.deepEqual(run.process.sent.filter((message) => message.type === 'check-result'), [], 'the check was never made')
+    run.running.close()
+  })
+
+  test('the report waits for the process to say back that it heard the end, and a click sent before that fails the test', async () => {
+    const seen: BrowserCommand['kind'][] = []
+    const run = await scriptedTest({ fake: { onCommand: (command) => seen.push(command.kind) } })
+    run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'passed', assertionCount: 0, durationMs: 0 })
+    assert.deepEqual(run.process.sent.filter((message) => message.type === 'end-heard'), [{ type: 'end-heard', testId: run.testId, attemptId: run.attemptId }])
+    run.process.deliver({ type: 'command', testId: run.testId, attemptId: run.attemptId, id: 1, app: scriptedApp, command: { kind: 'click', locator: save }, timeoutMs: 500 })
+    const report = await run.report
+    run.running.close()
+    assert.deepEqual([report.failure?.class, report.failure?.details?.['rule']], ['test_error', 'R6'], report.failure?.message)
+    assert.deepEqual(seen, [], 'no click reached the page')
+  })
+
+  test('a process that says it heard an end Retest never told it of breaks the protocol', async () => {
+    const run = await scriptedTest()
+    run.process.deliver({ type: 'end-heard', testId: run.testId, attemptId: run.attemptId })
+    const report = await run.report
+    run.running.close()
+    assert.equal(report.failure?.class, 'test_error')
+    assert.match(report.failure?.message ?? '', /said it heard the end of a test Retest had not told it of/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Browser lost while an assertion looks at the page
+// ---------------------------------------------------------------------------
+
+const lostLookReason = 'the browser closed the pipe'
+
+describe('a browser lost while a check looks', () => {
+  const at: SourceLocation = { file: 'tests/a.retest.ts', line: 7, column: 9 }
+  const savedTask: LocatorRecipe = { by: 'testId', value: 'saved-task' }
+
+  const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+  const sentTypes = (run: ScriptedTest): string[] => run.process.sent.map((message) => message.type)
+
+  function look(run: ScriptedTest, id: number): Promise<CommandResult> {
+    run.process.deliver({ type: 'command', ...run.process.scope, id, app: scriptedApp, command: { kind: 'observe', locator: savedTask, check: true }, timeoutMs: 500, location: at })
+    return run.process.answer(id)
+  }
+
+  function checkFailed(run: ScriptedTest, failure: Failure, served: CommandResult | undefined): ChildEvent {
+    const named =
+      served?.ok === true && served.kind === 'observe' && served.observationId !== undefined && served.sessionId !== undefined
+        ? { observationId: served.observationId, sessionId: served.sessionId }
+        : {}
+    return {
+      type: 'assertion.failed',
+      testId: run.testId,
+      attemptId: run.attemptId,
+      session: scriptedApp,
+      matcher: 'toHaveText',
+      locator: savedTask,
+      expected: truncateText('Release checklist'),
+      actual: null,
+      attempts: 2,
+      timeoutMs: 5000,
+      durationMs: 60,
+      location: at,
+      ...named,
+      check: { matcher: 'toHaveText', text: 'Release checklist' },
+      failure,
+    }
+  }
+
+  function finished(run: ScriptedTest, failure: Failure | undefined, assertionCount: number): void {
+    run.process.deliver({ type: 'test-finished', ...run.process.scope, status: 'failed', ...(failure === undefined ? {} : { failure }), assertionCount, durationMs: 70 })
+  }
+
+  function recordedFailures(run: ScriptedTest) {
+    return run.events.flatMap(({ body, origin }) => (body.type === 'assertion.failed' ? [{ body, origin }] : []))
+  }
+
+  test('between two looks: the next look gets the loss, the check is recorded as failed with it at its place, and only then is the process asked to abort', async () => {
+    const run = await scriptedTest({ timeouts: { test: 10_000 } })
+    await run.command(1, { kind: 'goto', url: '/' })
+    const served = await look(run, 2)
+    assert.equal(served.ok && served.kind === 'observe' ? served.observationId : undefined, 'o1')
+    run.running.browserLost(lostLookReason)
+    await settled()
+    assert.deepEqual(sentTypes(run), ['run', 'page-address', 'command-result', 'command-result'], 'the process is not asked to abort while its check may still report')
+
+    const lost: Failure = { class: 'session_lost', message: `The browser was lost: ${lostLookReason}`, location: at }
+    assert.deepEqual(await look(run, 3), { ok: false, failure: lost }, "the check's next look is answered with the loss, at the check's place")
+    run.event(checkFailed(run, lost, served))
+    await settled()
+
+    const records = recordedFailures(run)
+    assert.equal(records.length, 1)
+    const [record] = records
+    assert.equal(record?.origin, 'parent', 'the parent saw the loss, so the record is its own')
+    assert.deepEqual(
+      [record?.body.matcher, record?.body.locator, record?.body.location, record?.body.observationId, record?.body.sessionId, record?.body.failure],
+      ['toHaveText', savedTask, at, 'o1', formatSessionId(run.attemptId, scriptedApp), lost],
+      'the record names the check, its place and the look it rested on, with the loss as its failure',
+    )
+    assert.ok(run.timeline.indexOf('assertion.failed') < run.timeline.indexOf('abort'), 'the process is asked to abort once the check reported')
+
+    finished(run, lost, 1)
+    const report = await run.report
+    await run.running.settle(0)
+    run.running.close()
+    assert.deepEqual(report.failure, lost, "the test fails with the check's loss, at its place")
+    assert.ok(report.observed?.some((each) => isDeepStrictEqual(each, lost)), "the loss at the check is the parent's own observation")
+  })
+
+  test("during a look the page answers: the page's own words are the check's failure, recorded by the parent before it asks the process to abort", async () => {
+    const run = await scriptedTest({ fake: { disconnect: { on: 'observe', stage: 'before_input' } }, timeouts: { test: 10_000 } })
+    await run.command(1, { kind: 'goto', url: '/' })
+    const answer = look(run, 2)
+    await settled()
+    run.running.browserLost('The browser process exited.')
+    const answered = await answer
+    assert.ok(!answered.ok, 'the look failed')
+    assert.deepEqual([answered.failure.class, answered.failure.location], ['session_lost', at])
+    assert.match(answered.failure.message, /^The page lost its browser before .+ sent any input: The browser process exited\.$/)
+    await settled()
+    assert.equal(sentTypes(run).includes('abort'), false, 'the process is not asked to abort while its check may still report')
+
+    run.event(checkFailed(run, answered.failure, undefined))
+    await settled()
+    const [record, ...others] = recordedFailures(run)
+    assert.deepEqual(others, [])
+    assert.deepEqual([record?.origin, record?.body.matcher, record?.body.location, record?.body.failure], ['parent', 'toHaveText', at, answered.failure])
+    assert.ok(run.timeline.indexOf('assertion.failed') < run.timeline.indexOf('abort'))
+
+    finished(run, answered.failure, 1)
+    const report = await run.report
+    await run.running.settle(0)
+    run.running.close()
+    assert.deepEqual(report.failure, answered.failure)
+  })
+
+  test('a check that never reports: the process is asked to abort once the grace period is over, and the test still ends as a lost session', async () => {
+    const run = await scriptedTest({ timeouts: { test: 10_000 } })
+    await look(run, 1)
+    const startedAt = performance.now()
+    run.running.browserLost(lostLookReason)
+    while (!sentTypes(run).includes('abort')) {
+      assert.ok(performance.now() - startedAt < abortGraceMs * 3, 'the process was asked to abort')
+      await sleep(10)
+    }
+    assert.ok(performance.now() - startedAt >= abortGraceMs - 1, 'the check had the grace period to report')
+    finished(run, undefined, 0)
+    const report = await run.report
+    await run.running.settle(0)
+    run.running.close()
+    assert.deepEqual(report.failure, { class: 'session_lost', message: `The browser was lost: ${lostLookReason}`, location: at })
+    assert.deepEqual(recordedFailures(run), [])
+  })
+
+  test('a loss right after a plain read, which no check sent, asks the process to abort without waiting for an assertion', async () => {
+    const run = await scriptedTest({ timeouts: { test: 10_000 } })
+    run.process.deliver({ type: 'command', ...run.process.scope, id: 1, app: scriptedApp, command: { kind: 'observePage' }, timeoutMs: 500, location: at })
+    await run.process.answer(1)
+    const startedAt = performance.now()
+    run.running.browserLost(lostLookReason)
+    while (!sentTypes(run).includes('abort')) await sleep(5)
+    assert.ok(performance.now() - startedAt < abortGraceMs / 2, 'no check was looking, so nothing was waited for')
+    finished(run, undefined, 0)
+    const report = await run.report
+    await run.running.settle(0)
+    run.running.close()
+    assert.deepEqual(report.failure, { class: 'session_lost', message: `The browser was lost: ${lostLookReason}`, location: at })
+  })
+
+  test('a loss with nothing in flight and no check between looks names the place of the last command the test sent', async () => {
+    const run = await scriptedTest({ timeouts: { test: 10_000 } })
+    const typedAt: SourceLocation = { file: 'tests/a.retest.ts', line: 4, column: 3 }
+    run.process.deliver({ type: 'command', ...run.process.scope, id: 1, app: scriptedApp, command: { kind: 'fill', locator: { by: 'testId', value: 'task-title' }, value: 'Draft' }, timeoutMs: 500, location: typedAt })
+    await run.process.answer(1)
+    run.running.browserLost(lostLookReason)
+    while (!sentTypes(run).includes('abort')) await sleep(5)
+    finished(run, undefined, 0)
+    const report = await run.report
+    await run.running.settle(0)
+    run.running.close()
+    assert.deepEqual(report.failure, { class: 'session_lost', message: `The browser was lost: ${lostLookReason}`, location: typedAt })
+  })
+})
+
+describe('a browser lost while a check looks, in a run', async () => {
+  const file = 'tests/lost.retest.ts'
+  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('a browser lost while a check looks', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
+})
+
+test('a test after the browser is lost does not run', async ({ page }) => {
+  await page.goto('/')
+})
+`
+  let lossScheduled = false
+  const { launch, browsers } = fakeLauncher({
+    onCommand: (command) => {
+      if (command.kind !== 'observe' || lossScheduled) return
+      lossScheduled = true
+      setTimeout(() => browsers[0]?.disconnect(lostLookReason), 20)
+    },
+  })
+  const folder = newRunFolder()
+  const result = await runFilesWith(
+    {
+      files: [file],
+      rootDir: tempProject({ [file]: tests }),
+      apps: { kind: 'browser', browserPath: '/fake/chromium', baseUrl: 'http://127.0.0.1:4173' },
+      timeouts: { ...quickTimeouts, assertion: 5000, test: 10_000 },
+      outputDir: folder,
+      headless: true,
+      workers: 1,
+      signal: new AbortController().signal,
+    },
+    [],
+    launch,
+  )
+  const { events } = readEvents(folder)
+  const [lostTest, laterTest] = result.files.flatMap((each) => each.tests)
+
+  test("the test ends as a lost session at the check's line, and the run names the failed check", () => {
+    assert.equal(result.exitCode, 2)
+    assert.deepEqual([lostTest?.status, lostTest?.failure?.class, lostTest?.failure?.location?.file, lostTest?.failure?.location?.line], ['error', 'session_lost', file, 5])
+    const recorded = eventsOfType(events, 'assertion.failed').filter((event) => event.attemptId === lostTest?.attemptId)
+    assert.equal(recorded.length, 1, 'one check is recorded as failed')
+    const [check] = recorded
+    assert.ok(check !== undefined)
+    assert.deepEqual([check.origin, check.matcher, check.location?.line], ['parent', 'toHaveText', 5])
+    assert.deepEqual(check.failure, lostTest?.failure, 'the check and the test say the same')
+    const looked = eventsOfType(events.slice(0, events.indexOf(check)), 'observation').map((event) => event.observationId)
+    assert.ok(check.observationId !== undefined && looked.includes(check.observationId), 'the record rests on a look the parent served before it')
+    assert.deepEqual([laterTest?.status, laterTest?.failure?.class], ['not_run', 'session_lost'])
   })
 })

@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { assertSucceeded, readEvents, readResult, repositoryRoot, runProgram } from './cli-harness.ts'
-import { proofRoot } from './evidence-support.test.ts'
+import { proofRoot } from './evidence-support.ts'
 import { nativeSkipReason } from './native-harness.ts'
 
 export type TimelineOverlay = {

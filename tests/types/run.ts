@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,15 +21,43 @@ const projects = [
     .filter((entry) => entry.isDirectory() && existsSync(join(fixtures, entry.name, 'tsconfig.json')))
     .map((entry) => relative(root, join(fixtures, entry.name, 'tsconfig.json'))),
 ]
+const concurrency = 6
+
+type CompilerResult = { readonly status: number | null; readonly stdout: string; readonly stderr: string }
+type Job =
+  | { readonly kind: 'version'; readonly compilerIndex: number; readonly compiler: string }
+  | { readonly kind: 'project'; readonly compilerIndex: number; readonly compiler: string; readonly projectIndex: number; readonly project: string }
 
 const { markers, malformed } = readMarkers()
 let failed = malformed.length > 0
 for (const marker of malformed) console.error(`malformed marker ${describe(marker)} ${marker.text}`)
 
-for (const compiler of compilers) {
-  const version = runCompiler(compiler, ['--version']).stdout.trim().replace(/^Version /, 'TypeScript ')
-  const runs = projects.map((project) => {
-    const run = runCompiler(compiler, ['-p', project, '--pretty', 'false'])
+const jobs: Job[] = compilers.flatMap((compiler, compilerIndex) => [
+  { kind: 'version' as const, compilerIndex, compiler },
+  ...projects.map((project, projectIndex) => ({ kind: 'project' as const, compilerIndex, compiler, projectIndex, project })),
+])
+
+const completed = await mapWithConcurrency(jobs, concurrency, async (job): Promise<CompilerResult> =>
+  job.kind === 'version' ? runCompiler(job.compiler, ['--version']) : runCompiler(job.compiler, ['-p', job.project, '--pretty', 'false']),
+)
+
+const versions = new Array<string>(compilers.length)
+const projectRuns: CompilerResult[][] = compilers.map(() => new Array<CompilerResult>(projects.length))
+for (const [index, job] of jobs.entries()) {
+  const result = completed[index]
+  if (result === undefined) continue
+  if (job.kind === 'version') versions[job.compilerIndex] = result.stdout.trim().replace(/^Version /, 'TypeScript ')
+  else {
+    const bucket = projectRuns[job.compilerIndex]
+    if (bucket !== undefined) bucket[job.projectIndex] = result
+  }
+}
+
+for (let compilerIndex = 0; compilerIndex < compilers.length; compilerIndex += 1) {
+  const version = versions[compilerIndex] ?? ''
+  const compilerProjects = projectRuns[compilerIndex] ?? []
+  const runs = projects.map((project, projectIndex) => {
+    const run = compilerProjects[projectIndex] ?? { status: null, stdout: '', stderr: '' }
     return { project, run, ...parseDiagnostics(run.stdout, (file) => resolve(root, file)) }
   })
   const diagnostics = runs.flatMap((entry) => entry.diagnostics)
@@ -60,11 +88,42 @@ function readMarkers(): { markers: Marker[]; malformed: MalformedMarker[] } {
   return { markers: found.flatMap((entry) => entry.markers), malformed: found.flatMap((entry) => entry.malformed) }
 }
 
-function runCompiler(compiler: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const run = spawnSync(process.execPath, [compiler, ...args], { cwd: root, encoding: 'utf8' })
-  if (run.error) throw run.error
-  if (run.signal) throw new Error(`${compiler} stopped on ${run.signal}.`)
-  return { status: run.status, stdout: run.stdout, stderr: run.stderr }
+async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next
+      next += 1
+      const item = items[index]
+      if (item === undefined) break
+      results[index] = await worker(item)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+function runCompiler(compiler: string, args: readonly string[]): Promise<CompilerResult> {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(process.execPath, [compiler, ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk
+    })
+    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk
+    })
+    child.on('error', rejectRun)
+    child.on('close', (status, signal) => {
+      if (signal !== null) {
+        rejectRun(new Error(`${compiler} stopped on ${signal}.`))
+        return
+      }
+      resolveRun({ status, stdout, stderr })
+    })
+  })
 }
 
 function describe(position: Diagnostic | Marker | MalformedMarker): string {

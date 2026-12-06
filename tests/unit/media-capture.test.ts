@@ -1,13 +1,18 @@
-import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GapTally, MediaRecorder, RecordingTarget, RecordSourceOptions, SourceRecording, StartCapture } from '../../src/media/capture.ts'
+import type { SessionIdentity } from '../../src/driver/contract.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GapTally, MediaRecorder, RecordingTarget, RecordSourceOptions, SourceGap, SourceRecording, StartCapture } from '../../src/media/capture.ts'
 import type { CaptureGap, Ended, Frame, FrameOutcome, RecordingIdentity, StartRecording, Started } from '../../src/media/client.ts'
-import type { OwnedProcessIdentity, ProcessOwnershipSystem } from '../../src/shared/process-ownership.ts'
+import type { NativeCaptureSession, NativeTargetProblem } from '../../src/native/capture.ts'
 import type { CaptureSourceName, RecordIdentity } from '../../src/protocol/identity.ts'
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { describe, test } from 'node:test'
-import { CaptureSuspension, microsecondsSince, recordSource } from '../../src/media/capture.ts'
-import { captureEncoderOwnership, MAX_FRAME_BYTES } from '../../src/media/client.ts'
-import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
+import { setTimeout as delay } from 'node:timers/promises'
+import { CaptureSuspension, microsecondsSince, recordSource, ScreenshotLoopSource } from '../../src/media/capture.ts'
+import { MAX_FRAME_BYTES } from '../../src/media/client.ts'
+import { defaultAppPixelRules, PixelCapturePolicy } from '../../src/media/policy.ts'
+import { nativeFrameSource, sessionFrameSource, simulatorDisplayFrameSource } from '../../src/native/capture.ts'
+import { systemTools } from '../../src/native/processes.ts'
+import { PolicedSource } from '../../src/runner/policed-source.ts'
 
 const identity: RecordIdentity = { testId: 'tests/tasks.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }
 const recordingIdentity: RecordingIdentity = { runId: 'run-7', testId: identity.testId, attemptId: identity.attemptId, app: identity.app, sessionId: identity.sessionId }
@@ -929,191 +934,211 @@ test('the run clock counts whole microseconds from its start, and a reading befo
   assert.equal(clock(), -1000)
 })
 
+// Pixel withholding on the frame sources Retest keeps beside the Playwright driver's own, whose stream
+// driver-playwright-capture proves in a real browser: the native sources, a Mac window crop under the display policy
+// every session shares, the loop of screenshots and the policed source.
+describe('pixel withholding across frame sources', () => {
+  const withholdIdentity = { testId: 'withhold', attemptId: 'a1', app: 'web', sessionId: 'a1:web' }
+  const png = Uint8Array.of(137, 80, 78, 71)
+  function run(suspension: CaptureSuspension, frames: CapturedFrame[] = [], gaps: SourceGap[] = []): StartCapture & { onWithholdingChange: (listener: (held: boolean) => void) => () => void } {
+    return {
+      fps: 100,
+      clock: microsecondsSince(performance.now()),
+      timeoutMs: 100,
+      deliver: (captured) => frames.push(captured),
+      ended: () => undefined,
+      gap: (gap) => gaps.push(gap),
+      withheld: () => suspension.suspended,
+      onWithholdingChange: (listener) => suspension.listen(listener),
+    }
+  }
+  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
-/** A host snapshot and signal recorder. No system process is read or signaled by these tests. */
-class OwnershipHost implements ProcessOwnershipSystem {
-  processes: OwnedProcessIdentity[]
-  readonly signals: { pid: number; signal: NodeJS.Signals }[] = []
-  unreadable = false
-
-  constructor(processes: OwnedProcessIdentity[]) {
-    this.processes = processes
+  function nativeSession(platform: 'ios-simulator' | 'macos', asked: () => void): NativeCaptureSession {
+    const runtime: SessionIdentity['runtime'] = platform === 'ios-simulator'
+      ? { kind: platform, bundleId: 'fixture', appPath: '/fixture.app', device: 'phone', runtime: '26', processIds: [] }
+      : { kind: platform, bundleId: 'fixture', appPath: '/fixture.app', processIds: [] }
+    return {
+      identity: { sessionId: withholdIdentity.sessionId, owner: { runId: 'r', ...withholdIdentity }, runtime },
+      ended: false,
+      cancelled: false,
+      appStatus: { generation: 1, expectedRunning: true },
+      capture: async () => {
+        asked()
+        return { ok: true, capture: { png, source: 'window-crop', width: 1, height: 1, capturedAt: '', reference: { sessionId: withholdIdentity.sessionId, instance: 'i', generation: 1, observationId: 'o' } } }
+      },
+    }
   }
 
-  read(): OwnedProcessIdentity[] {
-    if (this.unreadable) throw new Error('The process table could not be read.')
-    return this.processes.map((entry) => ({ ...entry }))
+  for (const platform of ['ios-simulator', 'macos'] as const) {
+    test(`${platform} rechecks withholding between its target check and pixel request`, async () => {
+      let requests = 0
+      const checked = Promise.withResolvers<NativeTargetProblem | undefined>()
+      const suspension = new CaptureSuspension()
+      const source = nativeFrameSource(nativeSession(platform, () => requests++), withholdIdentity, async () => {
+        requests++
+        return { status: 'answered', value: png, durationMs: 0 }
+      }, () => checked.promise)
+      const starting = source.start(run(suspension))
+      suspension.suspend()
+      checked.resolve(undefined)
+      try {
+        await starting
+        assert.equal(requests, 0, 'the target check returning cannot authorize pixels after withholding opened')
+      } finally {
+        await source.stop(100)
+      }
+    })
   }
 
-  signal(pid: number, signal: NodeJS.Signals | 0): void {
-    const present = this.processes.some((entry) => pid < 0 ? entry.groupId === -pid : entry.pid === pid)
-    if (!present) throw Object.assign(new Error('The process is gone.'), { code: 'ESRCH' })
-    if (signal === 0) return
-    assert.ok(pid > 0, 'cleanup must signal a verified pid, never a numeric group')
-    this.signals.push({ pid, signal })
-    if (signal === 'SIGKILL') this.processes = this.processes.filter((entry) => entry.pid !== pid)
-  }
-}
-
-function ownedProcess(pid: number, parentPid: number, groupId: number, command: string): OwnedProcessIdentity {
-  return { pid, parentPid, groupId, command, startedAt: `start-${pid}` }
-}
-
-function encoderHost(): OwnershipHost {
-  return new OwnershipHost([
-    ownedProcess(100, 50, 100, '/usr/bin/time retest-media'),
-    ownedProcess(101, 100, 100, 'retest-media'),
-    ownedProcess(200, 101, 200, 'ffmpeg output.partial'),
-    ownedProcess(201, 200, 200, 'encoder-helper'),
-  ])
-}
-
-describe('media cleanup uses recorded launch ownership', () => {
-  test('a confirmed zombie is ended even when ps changes its displayed command, and receives no signal', () => {
-    const process = ownedProcess(100, 50, 100, 'retest-media')
-    const host = new OwnershipHost([process])
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    host.processes = [
-      { ...process, command: '(retest-media)', state: 'Z' },
-      { ...ownedProcess(101, 1, 100, '(unrecorded-child)'), state: 'Z' },
-    ]
-    assert.deepEqual(worker.capture(), [])
-    assert.deepEqual(worker.signal('SIGKILL'), [])
-    assert.deepEqual(host.signals, [])
-    host.unreadable = true
-    assert.equal(worker.remains(), true, 'an unanswered reading still cannot prove completion')
-    host.unreadable = false
-    assert.equal(worker.remains(), false)
-  })
-
-  test('an encoder under a wrapped worker is recorded before worker death, including its verified helper', () => {
-    const host = encoderHost()
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    const ownership = captureEncoderOwnership(worker, 200)
-    assert.deepEqual(ownership.problems, [])
-    assert.ok(ownership.owner !== undefined)
-    host.processes = host.processes.filter((entry) => entry.pid !== 100 && entry.pid !== 101).map((entry) => entry.pid === 200 ? { ...entry, parentPid: 1 } : entry)
-    assert.deepEqual(ownership.owner.signal('SIGKILL'), [])
-    assert.deepEqual(host.signals, [{ pid: 201, signal: 'SIGKILL' }, { pid: 200, signal: 'SIGKILL' }])
-    assert.equal(ownership.owner.remains(), false)
-  })
-
-  test('a late started reply cannot claim a live encoder after the recorded worker has ended', () => {
-    const host = encoderHost()
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    host.processes = host.processes.filter((entry) => entry.pid !== 100 && entry.pid !== 101).map((entry) => entry.pid === 200 ? { ...entry, parentPid: 1 } : entry)
-    const ownership = captureEncoderOwnership(worker, 200)
-    assert.equal(ownership.owner, undefined)
-    assert.match(ownership.problems.join(' '), /worker could not be verified.*cleanup are unknown/)
-    assert.deepEqual(host.signals, [])
-    assert.equal(host.processes.some((entry) => entry.pid === 200), true)
-  })
-
-  test('a reported pid or encoder group that belongs to no recorded launch chain is left alone', () => {
-    const host = encoderHost()
-    host.processes = host.processes.map((entry) => entry.pid === 200 ? { ...entry, parentPid: 1 } : entry)
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    const ownership = captureEncoderOwnership(worker, 200)
-    assert.equal(ownership.owner, undefined)
-    assert.match(ownership.problems.join(' '), /not recorded.*left alone.*completion is unknown/)
-    assert.deepEqual(host.signals, [])
-  })
-
-  test('the final SIGKILL checks both the exact command and the start identity again', () => {
-    for (const changed of ['command', 'startedAt'] as const) {
-      const host = encoderHost()
-      const worker = new OwnedProcessGroup(100, 50, host)
-      assert.deepEqual(worker.capture(), [])
-      const ownership = captureEncoderOwnership(worker, 200)
-      assert.ok(ownership.owner !== undefined)
-      assert.deepEqual(ownership.owner.signal('SIGTERM'), [])
-      host.processes = host.processes.map((entry) => entry.pid === 200 ? { ...entry, [changed]: 'another process' } : entry)
-      const problems = ownership.owner.signal('SIGKILL')
-      assert.match(problems.join(' '), /different identity.*left alone/)
-      assert.equal(host.signals.some((entry) => entry.pid === 200 && entry.signal === 'SIGKILL'), false)
-      assert.equal(host.processes.some((entry) => entry.pid === 200), true)
-      assert.equal(ownership.owner.remains(), changed === 'command', 'an exec with the same birth reading stays unknown and held; a different birth reading is a replacement')
-      host.processes.push(ownedProcess(202, 1, 200, 'another group member'))
-      assert.equal(ownership.owner.remains(), changed === 'command', 'a reused numeric group cannot revive ended ownership')
+  test('a Mac window crop asks the shared display policy before pixels when another session is withheld', async () => {
+    let requests = 0
+    const session = nativeSession('macos', () => requests++)
+    const policy = new PixelCapturePolicy({ rules: () => defaultAppPixelRules, clock: microsecondsSince(performance.now()) })
+    const source = new PolicedSource({
+      open: () => nativeFrameSource(session, withholdIdentity, async () => { throw new Error('Mac must use crop') }, async () => undefined),
+      judge: policy,
+      suspension: new CaptureSuspension(),
+      clock: microsecondsSince(performance.now()),
+      stopTimeoutMs: 100,
+    })
+    const suspension = new CaptureSuspension()
+    try {
+      assert.equal((await source.start(run(suspension))).ok, true)
+      policy.beginSecretEntry({ identity: { ...withholdIdentity, app: 'other', sessionId: 'a1:other' }, secret: 'named', field: 'f', fact: { kind: 'unread', reason: 'no field read' } })
+      const before = requests
+      await delay(65)
+      assert.equal(requests, before, 'a crop on the shared display must ask for no images while any session is withheld')
+    } finally {
+      await source.stop(100)
     }
   })
 
-  test('an unreadable process table is unknown ownership, and a missed initial launch cannot later claim a reused pid', () => {
-    const host = encoderHost()
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    host.unreadable = true
-    assert.equal(worker.remains(), true, 'a failed reading keeps cleanup unknown')
-    const unreadable = captureEncoderOwnership(worker, 200)
-    assert.equal(unreadable.owner, undefined)
-    assert.match(unreadable.problems.join(' '), /could not be read|could not be verified/)
-    assert.deepEqual(host.signals, [])
-    const missed = new OwnershipHost([])
-    const unrecorded = new OwnedProcessGroup(100, 50, missed)
-    assert.match(unrecorded.capture().join(' '), /could not be recorded/)
-    missed.processes = encoderHost().processes.map((entry) => entry.pid === 100 ? { ...entry, command: 'another media process' } : entry)
-    assert.equal(captureEncoderOwnership(unrecorded, 200).owner, undefined)
-    assert.deepEqual(missed.signals, [])
-    const failed = encoderHost()
-    failed.unreadable = true
-    const failedFirst = new OwnedProcessGroup(100, 50, failed)
-    assert.match(failedFirst.capture().join(' '), /could not be read/)
-    failed.unreadable = false
-    assert.equal(captureEncoderOwnership(failedFirst, 200).owner, undefined, 'an initially failed read cannot later adopt a launch')
-    assert.equal(failedFirst.remains(), true, 'a failed first read cannot make a still-live launch free')
-    assert.deepEqual(failed.signals, [])
+  for (const route of ['screenshot-loop', 'executor-screen', 'window-crop', 'simulator-display'] as const) {
+    test(`${route} asks for no images on withheld ticks`, async () => {
+      let requests = 0
+      const session = nativeSession('ios-simulator', () => requests++)
+      const source = route === 'executor-screen' || route === 'window-crop'
+        ? sessionFrameSource(session, withholdIdentity, route)
+        : route === 'simulator-display'
+          ? simulatorDisplayFrameSource({ session, udid: 'stand-in', format: 'png', tools: { ...systemTools, get xcrun() { requests++; return '/never-called' } } }, withholdIdentity)
+          : new ScreenshotLoopSource({ name: 'chromium', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: async () => { requests++; return { ok: true, format: 'png', bytes: png } } })
+      const suspension = new CaptureSuspension()
+      suspension.suspend()
+      try {
+        assert.equal((await source.start(run(suspension))).ok, true)
+        await delay(45)
+        assert.equal(requests, 0)
+      } finally {
+        const stopped = await source.stop(100)
+        assert.equal(stopped.captureMs, undefined, 'withheld ticks attempt no grabs')
+        assert.deepEqual(stopped.problems, [])
+      }
+    })
+  }
+
+  test('an in-flight screenshot arriving after a closed withheld stretch is discarded and named withheld', async () => {
+    const answer = Promise.withResolvers<{ ok: true; format: 'png'; bytes: Uint8Array }>()
+    const source = new ScreenshotLoopSource({ name: 'firefox', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
+    const suspension = new CaptureSuspension()
+    const frames: CapturedFrame[] = []
+    const gaps: SourceGap[] = []
+    const starting = source.start(run(suspension, frames, gaps))
+    suspension.suspend()
+    suspension.resume()
+    answer.resolve({ ok: true, format: 'png', bytes: png })
+    try {
+      await starting
+      assert.deepEqual(frames, [])
+      assert.ok(gaps.some((gap) => gap.reason === 'pixels_withheld'))
+    } finally {
+      await source.stop(100)
+    }
   })
 
-  test('a child first seen after its recorded parent exits holds cleanup without granting signal authority', () => {
-    const host = new OwnershipHost([ownedProcess(100, 50, 100, 'retest-media')])
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    host.processes = [ownedProcess(101, 1, 100, 'unrecorded-child')]
-    assert.match(worker.capture().join(' '), /ownership could not be verified/)
-    assert.equal(worker.remains(), true)
-    assert.match(worker.signal('SIGKILL').join(' '), /left alone/)
-    assert.deepEqual(host.signals, [])
-    host.processes = []
-    assert.equal(worker.remains(), false)
+  test('withholding does not hide an in-flight target-loss failure', async () => {
+    const answer = Promise.withResolvers<{ ok: false; problem: string; lost: true }>()
+    const source = new ScreenshotLoopSource({ name: 'firefox', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
+    const suspension = new CaptureSuspension()
+    const reasons: string[] = []
+    const starting = source.start({ ...run(suspension), ended: (reason) => reasons.push(reason) })
+    suspension.suspend()
+    answer.resolve({ ok: false, problem: 'target connection lost', lost: true })
+    try {
+      assert.equal((await starting).ok, false)
+      assert.match(reasons.join(' '), /target connection lost/)
+    } finally {
+      assert.match((await source.stop(100)).endedEarly ?? '', /target connection lost/)
+    }
   })
 
-  test('natural exit cannot retire ownership before a newly observed group child is gone', () => {
-    const host = new OwnershipHost([ownedProcess(100, 50, 100, 'retest-media')])
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    host.processes = [ownedProcess(101, 1, 100, 'unrecorded-child')]
-    assert.equal(worker.remains(), true, 'liveness alone must retain the unknown child')
-    assert.match(worker.signal('SIGKILL').join(' '), /ownership could not be verified/)
-    assert.deepEqual(host.signals, [])
-    host.processes = []
-    assert.equal(worker.remains(), false)
+  test('PolicedSource sends the source stop as withholding opens, before resume is requested', async () => {
+    let stops = 0
+    const source = new PolicedSource({
+      open: () => ({
+        name: 'chromium',
+        identity: withholdIdentity,
+        availability: () => ({ available: true, mode: 'screencast' }),
+        start: async () => ({ ok: true, mode: 'screencast' }),
+        stop: async () => {
+          stops++
+          return { mode: 'screencast', requestedFps: 10, delivered: 0, dropped: 0, superseded: 0, problems: [] }
+        },
+      }),
+      suspension: new CaptureSuspension(),
+      clock: () => 0,
+      stopTimeoutMs: 100,
+    })
+    await source.start(run(new CaptureSuspension()))
+    source.withhold()
+    try {
+      assert.equal(stops, 1, 'stop dispatch cannot wait until resume')
+    } finally {
+      await source.stop(100)
+    }
   })
 
-  test('a new group leader with a different birth identity cannot hold a fully ended launch', () => {
-    const host = new OwnershipHost([ownedProcess(100, 50, 100, 'retest-media')])
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    host.processes = [{ ...ownedProcess(100, 70, 100, 'another app'), startedAt: 'a later start' }, ownedProcess(101, 100, 100, 'another child')]
-    assert.match(worker.signal('SIGKILL').join(' '), /different identity/)
-    assert.deepEqual(host.signals, [])
-    assert.equal(worker.remains(), false)
+  test('a refused withheld-gap callback is retained without delivering the in-flight pixels', async () => {
+    const answer = Promise.withResolvers<{ ok: true; format: 'png'; bytes: Uint8Array }>()
+    const source = new ScreenshotLoopSource({ name: 'firefox', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
+    const suspension = new CaptureSuspension()
+    const frames: CapturedFrame[] = []
+    const starting = source.start({ ...run(suspension, frames), gap: () => { throw new Error('gap receiver unavailable') } })
+    suspension.suspend()
+    answer.resolve({ ok: true, format: 'png', bytes: png })
+    assert.equal((await starting).ok, true)
+    const stopped = await source.stop(100)
+    assert.deepEqual(frames, [])
+    assert.match(stopped.problems.join(' '), /gap receiver unavailable/)
   })
 
-  test('an already recorded helper survives reparenting before the encoder ownership handoff', () => {
-    const host = encoderHost()
-    const worker = new OwnedProcessGroup(100, 50, host)
-    assert.deepEqual(worker.capture(), [])
-    host.processes = host.processes.map((entry) => entry.pid === 201 ? { ...entry, parentPid: 1 } : entry)
-    const ownership = captureEncoderOwnership(worker, 200)
-    assert.ok(ownership.owner !== undefined)
-    assert.deepEqual(ownership.problems, [])
-    host.processes = host.processes.filter((entry) => entry.pid !== 100 && entry.pid !== 101).map((entry) => entry.pid === 200 ? { ...entry, parentPid: 1 } : entry)
-    assert.deepEqual(ownership.owner.signal('SIGKILL'), [])
-    assert.deepEqual(host.signals, [{ pid: 201, signal: 'SIGKILL' }, { pid: 200, signal: 'SIGKILL' }])
-    assert.equal(ownership.owner.remains(), false)
+  test('an in-flight Mac crop rejected by another session’s closed stretch records a withheld gap', async () => {
+    const session = nativeSession('macos', () => undefined)
+    const image = Promise.withResolvers<Awaited<ReturnType<NativeCaptureSession['capture']>>>()
+    const original = session.capture.bind(session)
+    session.capture = () => image.promise
+    const clock = microsecondsSince(performance.now())
+    const policy = new PixelCapturePolicy({ rules: () => defaultAppPixelRules, clock })
+    const source = new PolicedSource({
+      open: () => nativeFrameSource(session, withholdIdentity, async () => { throw new Error('must crop') }, async () => undefined),
+      judge: policy,
+      suspension: new CaptureSuspension(),
+      clock,
+      stopTimeoutMs: 100,
+    })
+    const frames: CapturedFrame[] = []
+    const gaps: SourceGap[] = []
+    const starting = source.start({ ...run(new CaptureSuspension(), frames, gaps), clock })
+    await turn()
+    const entry = policy.beginSecretEntry({ identity: { ...withholdIdentity, app: 'other', sessionId: 'a1:other' }, secret: 'named', field: 'f', fact: { kind: 'unread', reason: 'no field read' } })
+    policy.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'no field read' }, input: 'not_sent' })
+    image.resolve(await original(100, {}))
+    try {
+      assert.equal((await starting).ok, true)
+      assert.deepEqual(frames, [], 'the overlapping crop is never handed to retention')
+      assert.ok(gaps.some((gap) => gap.reason === 'pixels_withheld'), 'the rejected capture cannot leave an unexplained missing interval')
+    } finally {
+      await source.stop(100)
+    }
   })
 })
