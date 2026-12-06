@@ -113,8 +113,7 @@ function save(): Promise<void> {
 }
 
 const requestedConcurrency = Number(process.env['RETEST_CI_CONCURRENCY'] ?? '')
-const allUnit = toRun.length > 1 && toRun.every((file) => file.startsWith('tests/unit/'))
-const concurrency = Number.isInteger(requestedConcurrency) && requestedConcurrency >= 1 ? Math.min(requestedConcurrency, toRun.length) : allUnit ? Math.min(2, toRun.length) : 1
+const concurrency = Number.isInteger(requestedConcurrency) && requestedConcurrency >= 1 ? Math.min(requestedConcurrency, toRun.length) : 1
 
 async function runOne(file: string, buffered: boolean): Promise<void> {
   if (stoppedBy !== undefined) return
