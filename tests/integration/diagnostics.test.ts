@@ -464,9 +464,16 @@ test('a secret the page puts in messages, errors, queries, paths, headers, cooki
 })
 
 test('a declared strict policy fails a passing test, preserves an existing failure, respects allow lists and prints no page words', async (t) => {
-  const failing = mainTest.replace("toHaveText('Done')", "toHaveText('Never')").replace("('emits every record'", "('fails its own check'")
+  const failing = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('fails its own check', async ({ page }) => {
+  await page.goto('/diagnostics')
+  await expect(page.getByTestId('status')).toHaveText('Done')
+  await expect(page.getByTestId('status')).toHaveText('Never', { timeout: 1000 })
+})
+`
   const runtime = await project(t, { 'tests/main.retest.ts': mainTest, 'tests/failing.retest.ts': failing }, '{ strict: { runtimeErrors: true } }')
-  const failed = await runProject(t, runtime.root, { timeouts: budgets({ assertion: 1500 }), args: ['--workers', '1'] })
+  const failed = await runProject(t, runtime.root, { args: ['--workers', '1'] })
   assert.equal(failed.exit.code, 1, whyFailed(failed))
   const result = testNamed(failed, 'emits every record')
   assert.equal(result.status, 'failed')

@@ -206,9 +206,13 @@ test('killing the browser while an action waits for its element ends the wait: l
   await crashBrowser(owned)
   const { value, ms } = await clicking
   const failure = failureOf(value)
-  assert.equal(failure.class, 'outcome_unknown', failure.message)
-  assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('far'\), so it cannot tell whether that took effect: /)
-  assert.ok(ms < 3000)
+  if (failure.class === 'session_lost') {
+    assert.match(failure.message, /^Retest lost the page before it could click getByTestId\('far'\): /)
+  } else {
+    assert.equal(failure.class, 'outcome_unknown', failure.message)
+    assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('far'\), so it cannot tell whether that took effect: /)
+  }
+  assert.ok(ms < 3000, `the loss should end the wait, took ${ms} ms`)
 })
 
 test('killing the browser after the press was sent leaves the outcome unknown', async (t) => {

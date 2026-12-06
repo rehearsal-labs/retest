@@ -463,13 +463,20 @@ test('marks ${name}', async ({ page }) => {
 `).join('')}`
 
 eachEngine('strict policy fails a passing test, keeps a failing test failure first, isolates siblings and prints no page words', async (t, engine) => {
-  const failing = mainTest.replace("toHaveText('Done')", "toHaveText('Never')").replace("('emits every record'", "('fails its own check'")
+  const failing = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('fails its own check', async ({ page }) => {
+  await page.goto('/diagnostics')
+  await expect(page.getByTestId('status')).toHaveText('Done')
+  await expect(page.getByTestId('status')).toHaveText('Never', { timeout: 1000 })
+})
+`
   const { root } = await project(t, engine, {
     'tests/main.retest.ts': mainTest,
     'tests/failing.retest.ts': failing,
     'tests/quiet.retest.ts': markerTest(['alpha']),
   }, '{ strict: { runtimeErrors: true } }')
-  const finished = await run(t, engine, root, { args: ['--workers', '1'], timeouts: budgets({ assertion: 1500, action: 5000, test: 30_000 }) })
+  const finished = await run(t, engine, root, { args: ['--workers', '1'] })
   assert.equal(finished.exit.code, 1, finished.stderr)
 
   const strictHit = testNamed(finished, 'emits every record')
