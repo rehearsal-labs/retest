@@ -5,7 +5,7 @@ import type { LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.
 import type { RunResult, TestResult } from '../protocol/result.ts'
 import type { Schema } from '../protocol/schema.ts'
 import type { EventOfType, TestEvent } from './run-record.ts'
-import { mapRecordText, readArtifact } from '../diagnostics/artifact.ts'
+import { readArtifact } from '../diagnostics/artifact.ts'
 import { evaluationWarnings } from '../evaluation/report.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
@@ -221,19 +221,6 @@ export function traceLines(trace: ShortTrace, screen: TraceScreen): string[] {
     ...(trace.otherTests === 0 ? [] : [labelled('others', `${trace.otherTests} more ${trace.otherTests === 1 ? 'test' : 'tests'} did not pass`)]),
     ...screenLines(screen),
   ]
-}
-
-/**
- * The console and network lines of the short trace for one test, read from its diagnostics in the run folder at
- * `directory`, worded and cut as `traceLines` prints them. Each text that came from the page passes through `redact`
- * before it is cut into lines, so a value split by the cut is still found whole.
- *
- * @example traceDiagnosticsLines(runFolder, test.diagnostics ?? [], redact)[0] // '  console  1 error   Payment failed: …'
- */
-export function traceDiagnosticsLines(directory: string, summaries: readonly DiagnosticsSummary[], redact: (text: string) => string): string[] {
-  const read = readDiagnostics(directory, summaries)
-  const diagnostics = { ...read, records: read.records.map((record) => mapRecordText(record, redact)) }
-  return [...consoleLines(consoleOf(diagnostics)), ...networkLines(networkOf(diagnostics))]
 }
 
 // The trace's layout: two spaces, a label of nine, then the content; a step's label column is thirty wide.

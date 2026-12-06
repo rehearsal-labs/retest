@@ -214,17 +214,6 @@ test('a page with every kind of record leaves one artifact whose records say wha
   assert.ok(startedAt !== -1 && startedAt < firstNavigation, 'capture started before the first navigation')
 })
 
-/** A report with the short trace's console line taken out, and the lines its text runs on to. */
-function withoutConsoleLines(report: string): string {
-  const kept: string[] = []
-  let inConsole = false
-  for (const line of report.split('\n')) {
-    inConsole = line.startsWith('  console  ') || (inConsole && line.startsWith(' '.repeat(11)))
-    if (!inConsole) kept.push(line)
-  }
-  return kept.join('\n')
-}
-
 test('the reports say how much was captured and where, never what a message said, and inspect shows the records', async (t) => {
   const { root } = await project(t, { 'tests/main.retest.ts': mainTest })
   const human = await runProject(t, root, { reporter: 'human' })
@@ -335,13 +324,10 @@ test('a declared strict policy fails a test that otherwise passed, in the parent
   const httpLines = artifactLines(httpRun, testNamed(httpRun, 'emits every record'))
   assert.equal(named, requestTo(httpLines, '/diagnostics/broken').requestId, 'the failure names the 500 by its id, not the allowed 404')
 
-  // A policy's failure prints counts and ids in the reports, never a word the page wrote. The agent report also gives
-  // the failed test the short trace's console line, which names the page's first error as `run --keep` prints it.
+  // A policy's failure prints counts and ids in the reports, never a word the page wrote.
   for (const reporter of ['human', 'agent'] as const) {
     const shown = await runProject(t, runtime.root, { reporter })
-    const outside = reporter === 'agent' ? withoutConsoleLines(shown.stdout) : shown.stdout
-    if (reporter === 'agent') assert.match(shown.stdout, /\n {2}console {2}/, "the agent report gives the short trace's console line")
-    for (const word of Object.values(DIAGNOSTICS_WORDS)) assert.equal(outside.includes(word), false, `the ${reporter} report of a strict failure prints ${word} nowhere but the console line`)
+    for (const word of Object.values(DIAGNOSTICS_WORDS)) assert.equal(shown.stdout.includes(word), false, `the ${reporter} report of a strict failure never prints ${word}`)
     assert.match(shown.stdout, /2 runtime errors, and the policy allows none\. Records: /)
   }
 

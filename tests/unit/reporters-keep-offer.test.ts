@@ -1,11 +1,10 @@
-import type { DiagnosticsSummary } from '../../src/protocol/diagnostics.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { NativeInfo, RunResult, TestResult } from '../../src/protocol/result.ts'
 import type { Reporter } from '../../src/reporters/reporter.ts'
 import type { EventOfType } from '../../src/reporters/run-record.ts'
 import type { RunOptions } from '../../src/runner/contract.ts'
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
@@ -15,20 +14,17 @@ import { formatKeepCommand } from '../../src/reporters/commands.ts'
 import { keepOffer, keepWords } from '../../src/reporters/keep-offer.ts'
 import { recordEvents } from '../../src/reporters/run-record.ts'
 import { runTargets } from '../../src/reporters/targets.ts'
-import { traceDiagnosticsLines } from '../../src/reporters/trace.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
-import { tempFolder } from '../support/temp-folder.ts'
 import { capture } from './reporters-fixtures.ts'
 import { lineOf, runConfig, runFile, runProject } from './session-run-fixtures.ts'
 
 // What a run that kept no screen offers to keep: the agent report of `retest run` without `--keep` ends with the command
-// that runs its first failed test again and keeps the screen, when `--keep` can keep that test's, and each failed test's
-// block gives the console and network lines of the short trace. The runs are real runs of the runner on the fake
-// browser; the cases the fake cannot make, a phone, an Electron app or a test that asked for raw access, change what a
-// real run left.
+// that runs its first failed test again and keeps the screen, when `--keep` can keep that test's. The runs are real runs
+// of the runner on the fake browser; the cases the fake cannot make, a phone, an Electron app or a test that asked for
+// raw access, change what a real run left.
 
 type Ran = { readonly result: RunResult; readonly events: RetestEvent[]; readonly lines: string[]; readonly root: string }
 
@@ -78,7 +74,7 @@ async function ran(shape: RunShape = {}): Promise<Ran> {
   const events: RetestEvent[] = []
   const collector: Reporter = { name: 'collector', onEvent: (event) => void events.push(event), onRunEnd: () => undefined }
   const stdout = capture()
-  const plain = shape.plain === false ? {} : { plain: { directory: folder, strict: shape.strict === true } }
+  const plain = shape.plain === false ? {} : { plain: { strict: shape.strict === true } }
   const agent = createAgentReporter({ stdout, runFolder: folder, ...plain })
   const options: RunOptions = {
     files: [...(shape.testFiles ?? [runFile])],
@@ -126,46 +122,9 @@ describe('the command that keeps the screen of a failed run', () => {
     assert.deepEqual(lines.slice(-2), [`next: npx retest run ${runFile}:${failedLine} --keep`, '      keeps the failing screen open, to look at and try a line on'])
   })
 
-  test("the failed test's block gives the short trace's console and network lines, before its screenshot", async () => {
-    const { lines } = await ran({ grep: 'saves a draft' })
-    const block = lines.findIndex((line) => line.startsWith('fail '))
-    const consoleLine = lines.findIndex((line) => line.startsWith('  console  '))
-    const networkLine = lines.findIndex((line) => line.startsWith('  network  '))
-    const screenshot = lines.findIndex((line) => line.startsWith('  screenshot '))
-    assert.ok(block !== -1 && block < consoleLine && consoleLine < networkLine, lines.join('\n'))
-    assert.ok(screenshot === -1 || networkLine < screenshot, lines.join('\n'))
-  })
-
-  test('a page text is redacted whole before the console line is cut, so a secret the cut splits is still hidden', () => {
-    const folder = tempFolder('keep-offer-')
-    const path = 'diagnostics/late.jsonl'
-    mkdirSync(join(folder, 'diagnostics'))
-    const counts = { dropped: 0, truncated: 0, bytes: 0 }
-    const summary: DiagnosticsSummary = {
-      app: 'web',
-      sessionId: 'a1-web',
-      path,
-      console: { state: 'complete', entries: 1, errors: 1, warnings: 0, runtimeErrors: 0, handledLater: 0, ...counts },
-      network: { state: 'complete', requests: 0, httpErrors: 0, transportFailures: 0, canceled: 0, pending: 0, outOfScope: 0, ...counts },
-    }
-    const secret = 'Ada Canary 93f1'
-    const hidden = (text: string): string => text.replaceAll(secret, '{{cardholder}}')
-    // The padding that puts the cut inside the secret, found by trying each one.
-    const split = Array.from({ length: 40 }, (_, padding) => {
-      const text = `Payment failed for ${'x'.repeat(padding)} ${secret} declined the order at the bank`
-      const record = { testId: 'tests/tasks.retest.ts > pays', attemptId: 'a1', app: 'web', sessionId: 'a1-web', type: 'console', id: 'c1', consoleType: 'error', level: 'error', origin: 'page', text: { text, truncated: false, length: text.length }, time: '2026-12-05T22:00:00.000Z' }
-      writeFileSync(join(folder, path), `${JSON.stringify(record)}\n`)
-      return { shown: traceDiagnosticsLines(folder, [summary], (text) => text), redacted: traceDiagnosticsLines(folder, [summary], hidden) }
-    }).find(({ shown }) => shown.join('\n').includes('Ada') && !shown.some((line) => line.includes(secret)))
-    assert.ok(split !== undefined, 'a padding cuts the console line inside the secret')
-    assert.equal(split.redacted.some((line) => /Ada|Canary|93f1/.test(line)), false, split.redacted.join('\n'))
-    assert.ok(split.redacted.join('\n').includes('{{cardholder}}'), split.redacted.join('\n'))
-  })
-
   test('with several failed tests it names the first and says how many failed', async () => {
     const { lines } = await ran()
     assert.deepEqual(lines.slice(-2), [`next: npx retest run ${runFile}:${failedLine} --keep`, '      keeps the first of 2 failing screens open, to look at and try a line on'])
-    assert.equal(lines.filter((line) => line.startsWith('  console  ')).length, 2, 'each failed block has its console line')
   })
 
   test('the command repeats --strict and a config other than the default one', async () => {
@@ -178,7 +137,6 @@ describe('the command that keeps the screen of a failed run', () => {
     const first = result.files.flatMap((file) => file.tests).find((each) => each.status === 'failed')
     assert.deepEqual(first?.variant, { web: 'stable' }, 'the first failed test ran on stable')
     assert.deepEqual(lines.slice(-2), [`next: npx retest run "${rowsFile}:3#1" --keep --target web=stable`, '      keeps the first of 4 failing screens open, to look at and try a line on'])
-    assert.equal(lines.filter((line) => line.startsWith('  console  ')).length, 4, 'each row on each target has its console line')
   })
 
   test('a run that passed, and a report not told the run kept no screen, print what they printed before', async () => {
@@ -187,7 +145,7 @@ describe('the command that keeps the screen of a failed run', () => {
     assert.equal(passed.lines.some((line) => line.includes('--keep')), false)
     const kept = await ran({ grep: 'saves a draft', plain: false })
     assert.match(kept.lines.at(-1) ?? '', /^next: npx retest inspect /, kept.lines.join('\n'))
-    assert.equal(kept.lines.some((line) => line.startsWith('  console  ') || line.startsWith('  network  ')), false)
+    assert.equal(kept.lines.some((line) => line.includes('--keep')), false)
   })
 })
 

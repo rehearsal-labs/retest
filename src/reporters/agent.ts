@@ -48,16 +48,15 @@ import {
 import { keepOffer, keepWords } from './keep-offer.ts'
 import { RunRecord } from './run-record.ts'
 import { acrossTargets, describeNotEnforced, runTargets, targetSummaries, unenforcedTargets, variantLabel, type RunTargets } from './targets.ts'
-import { traceDiagnosticsLines } from './trace.ts'
 
 /**
- * `plain` is set by `retest run` for a run that keeps no screen. With it, each failed test's block also gives the console
- * and network lines of the short trace, and the report ends with the command that keeps the first failed test's screen.
+ * `plain` is set by `retest run` for a run that keeps no screen. With it, the report ends with the command that keeps the
+ * first failed test's screen.
  */
 export type AgentReporterOptions = { stdout: Writer; runFolder: string; plain?: PlainRun }
 
-/** A run `retest run` started without `--keep`: its run folder as this process reads it, and whether `--strict` was given. */
-export type PlainRun = { readonly directory: string; readonly strict: boolean }
+/** A run `retest run` started without `--keep`, and whether `--strict` was given. */
+export type PlainRun = { readonly strict: boolean }
 
 /**
  * The short report for a coding agent, printed once the run ends: counts, one block per failure, and a
@@ -87,22 +86,18 @@ export function createAgentReporter(options: AgentReporterOptions): Reporter {
           if (redacted.type === 'action.completed' || redacted.type === 'action.failed') unguarded[index] = redacted
         }
       }
-      const plain = options.plain === undefined ? undefined : { ...options.plain, redactText: context?.redactText ?? ((text: string) => text) }
-      options.stdout.write(renderAgentReport(result, record, options.runFolder, unguarded, plain))
+      options.stdout.write(renderAgentReport(result, record, options.runFolder, unguarded, options.plain))
     },
   }
 }
 
-type ShownPlainRun = PlainRun & { readonly redactText: (text: string) => string }
-
-function renderAgentReport(result: RunResult, record: RunRecord, runFolder: string, unguarded: readonly ActionEvent[], plain: ShownPlainRun | undefined): string {
+function renderAgentReport(result: RunResult, record: RunRecord, runFolder: string, unguarded: readonly ActionEvent[], plain: PlainRun | undefined): string {
   const targets = runTargets(record, result)
   const cards = failureCards(result, { record, runFolder, targets })
-  const tests = result.files.flatMap((file) => file.tests)
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
   const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten)}`]
   const lines = [firstLine(result, targets), ...warnedLine(result), ...rawPassedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
-  for (const card of cards) lines.push(...cardLines(card, plain === undefined ? [] : traceDiagnostics(card, tests, targets, plain)))
+  for (const card of cards) lines.push(...cardLines(card))
   for (const test of result.files.flatMap((file) => file.tests)) if (test.status === 'passed') lines.push(...warningLines(test))
   for (const test of result.files.flatMap((file) => file.tests)) lines.push(...rawAccessLines(test))
   for (const test of result.files.flatMap((file) => file.tests)) lines.push(...unguardedLines(test, unguarded))
@@ -113,15 +108,8 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   return `${lines.join('\n')}\n`
 }
 
-// The console and network lines of the short trace, for the block of a test whose body reached its pages.
-function traceDiagnostics(card: FailureCard, tests: readonly TestResult[], targets: RunTargets, plain: ShownPlainRun): string[] {
-  const test = tests.find((each) => each.testId === card.test?.testId && variantLabel(each.variant, targets) === card.variant)
-  const summaries = test?.diagnostics ?? []
-  return summaries.length === 0 ? [] : traceDiagnosticsLines(plain.directory, summaries, plain.redactText)
-}
-
 // The command that runs the first failed test again and keeps its screen, and what it does, when `--keep` can keep it.
-function keepLines(result: RunResult, record: RunRecord, targets: RunTargets, plain: ShownPlainRun): string[] {
+function keepLines(result: RunResult, record: RunRecord, targets: RunTargets, plain: PlainRun): string[] {
   const offer = keepOffer(result, record, targets)
   if (offer === undefined) return []
   const command = formatKeepCommand({ ...offer, config: record.started?.options.config, strict: plain.strict })
@@ -168,7 +156,7 @@ function runFailureLines(result: RunResult): string[] {
   return lines.map((line, index) => (index === 0 ? `run failed: ${line}` : `  ${line}`))
 }
 
-function cardLines(card: FailureCard, traced: readonly string[]): string[] {
+function cardLines(card: FailureCard): string[] {
   const status = card.test?.status === 'failed' ? 'fail' : card.test?.status === 'inconclusive' ? 'inconclusive' : 'error'
   const where = card.location === undefined ? card.file : formatLine(card.location)
   const subject = card.test === undefined ? describeFileProblem(card.fileProblem) : titleWithin(card.test.name, card.test.describePath)
@@ -179,7 +167,6 @@ function cardLines(card: FailureCard, traced: readonly string[]): string[] {
     ...card.alsoFailedChecks.flatMap(hostCheckLines),
     ...card.notRunChecks.map(({ check, app }) => `  not run host check ${describeHostCheck(check, app)}`),
     ...card.evaluations.map(({ label, value }) => `  ${label.toLowerCase()} ${value}`),
-    ...traced,
     ...card.screenshots.map((path) => `  screenshot ${path}`),
     ...card.evidenceProblems.map((problem) => `  screenshot not saved: ${problem}`),
     ...(card.attachments ?? []).map(({ name, path }) => `  ${name} ${path}`),

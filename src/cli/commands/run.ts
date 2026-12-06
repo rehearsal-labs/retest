@@ -263,7 +263,7 @@ async function createReporter(plan: RunPlan, dependencies: CliDependencies): Pro
   const { stdout, stderr } = dependencies
   if (name === 'jsonl') return { reporter: (await import('../../reporters/jsonl.ts')).createJsonlReporter({ stdout }) }
   if (name === 'agent') {
-    const plain = { directory: resolve(dependencies.cwd, runFolder), strict: plan.options.strict === true }
+    const plain = { strict: plan.options.strict === true }
     return { reporter: (await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain }) }
   }
   const { createHumanReporter } = await import('../../reporters/human.ts')

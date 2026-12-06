@@ -186,17 +186,6 @@ function assertConsoleHolds(engine: TestEngine, capture: DiagnosticsSummary['con
   assert.deepEqual(consoles(lines).filter(pick).map((line) => line.text.text), texts, what)
 }
 
-/** A report with the short trace's console line taken out, and the lines its text runs on to. */
-function withoutConsoleLines(report: string): string {
-  const kept: string[] = []
-  let inConsole = false
-  for (const line of report.split('\n')) {
-    inConsole = line.startsWith('  console  ') || (inConsole && line.startsWith(' '.repeat(11)))
-    if (!inConsole) kept.push(line)
-  }
-  return kept.join('\n')
-}
-
 /** A text as a regular expression that matches it word for word. */
 function literally(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -803,7 +792,7 @@ eachEngine('a secret the page puts in messages, errors, queries, paths, headers,
   }
 })
 
-eachEngine('a declared strict policy fails a test that otherwise passed, in the parent, names what matched, and puts no word the page wrote in the failure', async (t, engine) => {
+eachEngine('a declared strict policy fails a test that otherwise passed, in the parent, names what matched, and prints no word the page wrote', async (t, engine) => {
   // A rule on runtime or console errors reads the console; on an engine with no console source it cannot judge.
   const consoleReason = expected[engine.name].consoleUnavailable
   const runtime = await project(t, engine, { 'tests/main.retest.ts': mainTest }, '{ strict: { runtimeErrors: true } }')
@@ -834,11 +823,7 @@ eachEngine('a declared strict policy fails a test that otherwise passed, in the 
 
   for (const reporter of ['human', 'agent'] as const) {
     const shown = await run(t, engine, runtime.root, { reporter })
-    // The agent report gives a failed test the short trace's console line, which names the page's first error as
-    // `run --keep` prints it. Every other line, the failure's own included, holds no word the page wrote.
-    const outside = reporter === 'agent' ? withoutConsoleLines(shown.stdout) : shown.stdout
-    if (reporter === 'agent') assert.match(shown.stdout, /\n {2}console {2}/, "the agent report gives the short trace's console line")
-    for (const word of Object.values(DIAGNOSTICS_WORDS)) assert.equal(outside.includes(word), false, `the ${reporter} report of a strict failure prints ${word} nowhere but the console line`)
+    for (const word of Object.values(DIAGNOSTICS_WORDS)) assert.equal(shown.stdout.includes(word), false, `the ${reporter} report of a strict failure never prints ${word}`)
     assert.match(shown.stdout, consoleReason === undefined ? /2 runtime errors, and the policy allows none\. Records: / : /could not judge the test: its strict rules read capture that was not complete/)
   }
 

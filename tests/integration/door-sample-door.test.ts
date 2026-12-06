@@ -436,7 +436,6 @@ test(`the lamp shop's failed run without --keep ends with a command that, run as
   const lines = plain.stdout.trimEnd().split('\n')
   assert.match(lines.at(-3) ?? '', /^next: npx retest inspect /)
   assert.deepEqual(lines.slice(-2), [`next: npx retest run ${redTest}:${redLine} --keep`, '      keeps the failing screen open, to look at and try a line on'])
-  assert.ok(lines.some((line) => line.startsWith('  console  ')) && lines.some((line) => line.startsWith('  network  ')), "the failed test's block gives the console and network lines")
   assert.equal(holderPid(shop), undefined, 'the run kept no screen, so no holder runs')
 
   const printed = (lines.at(-2) ?? '').replace(/^next: npx retest /, '')

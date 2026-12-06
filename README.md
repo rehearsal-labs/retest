@@ -203,8 +203,6 @@ fail examples/task.retest.ts:7 saves a task
   check_failed toHaveText getByTestId('saved-task')
   expected "Release checklist" received "Release checklis" waited 5002ms for toHaveText, looked 14 times, limit 5000ms
   compared whole text, ends trimmed, each run of spaces or line breaks read as one space
-  console  none
-  network  no failed requests
   screenshot .retest/runs/…/artifacts/…-failure.png
   diagnostics console empty · network 2 requests · .retest/runs/…/diagnostics/….jsonl
   scope console covers top level document, same process frames, dedicated workers; network covers top level document, same process frames
