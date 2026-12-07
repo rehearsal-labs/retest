@@ -18,7 +18,7 @@ export async function recordingPreflight(output: string): Promise<void> {
     const benchmark = node && /(?:^|\s)(?:\S*\/)?benchmarks\/(?:run|recording)\.ts(?:\s|$)/.test(command)
     const browser = command.startsWith('/Applications/Google Chrome') || /^\S*(?:\/firefox|\/MiniBrowser|\/WebKit[^/ ]*)(?:\s|$)/.test(command)
     const ownedBrowser = browser && /--remote-debugging-pipe|--inspector-pipe|retest-(?:chromium|firefox|webkit)-|retest-browser-/.test(command)
-    const media = /^(?:\S*\/)?(?:retest-media|ffmpeg)(?:\s|$)/.test(command)
+    const media = /^(?:\S*\/)?ffmpeg(?:-mac|-linux)?(?:\s|$)/.test(command)
     const simulator = /^\S*\/Simulator\.app\//.test(command)
     if (pid === process.pid) continue
     if (test || benchmark || ownedBrowser || media || simulator) {

@@ -4,14 +4,13 @@ import type { ProcessExit } from '../shared/process-exit.ts'
 import { lstatSync, unlinkSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
-import { playwrightRecorderProfile } from './build-identity.ts'
 import { MEDIA_PROTOCOL_VERSION } from './protocol.ts'
 import { findPlaywrightFfmpeg, probeFfmpeg } from './playwright-ffmpeg.ts'
 import { PlaywrightRecording } from './playwright-recording.ts'
 
 // The recorder a run uses for every session it records, in Retest's own process over Playwright's own ffmpeg
-// (decision D37 of the round). It answers what the run asks of its media process, as `retest-media` does: its greeting
-// and encoder probe, recordings, the kept frames of an interval, their release, what killed runs left, and its close.
+// (decision D37 of the round). It answers what the run asks of its recorder: its greeting and encoder probe,
+// recordings, the kept frames of an interval, their release, what killed runs left, and its close.
 // It starts no program of its own: each recording starts one ffmpeg, which ends with it.
 
 /** Where the recorder's ffmpeg is: Playwright's own, named as a media location is. */
@@ -21,14 +20,14 @@ export type PlaywrightMediaLocation = { readonly executable: string; readonly ff
 const probeTimeoutMs = 10_000
 
 /**
- * Finds Playwright's ffmpeg for a run that records on the Playwright driver. A media binary or ffmpeg the run was given
- * is for `retest-media` and is not used. Answers with the location, or why there is none, in words a report shows.
+ * Finds Playwright's ffmpeg for a run that records. A location the run was given is not used. Answers with the
+ * location, or why there is none, in words a report shows.
  *
  * @example await discoverPlaywrightMedia(undefined, process.env, 5000) // { executable: '/home/node/.cache/ms-playwright/ffmpeg-1013/ffmpeg-linux', ffmpeg: … }
  */
 export function discoverPlaywrightMedia(_given: PlaywrightMediaLocation | undefined, env: Readonly<Record<string, string | undefined>>, _timeoutMs: number, _signal?: AbortSignal): Promise<PlaywrightMediaLocation | string> {
   const found = findPlaywrightFfmpeg(env)
-  return Promise.resolve(found.ok ? { executable: found.path, ffmpeg: found.path } : `Recording on the Playwright driver uses Playwright's own ffmpeg, and it is not there: ${found.message}`)
+  return Promise.resolve(found.ok ? { executable: found.path, ffmpeg: found.path } : `Recording uses Playwright's own ffmpeg, and it is not there: ${found.message}`)
 }
 
 /**
@@ -74,7 +73,7 @@ export class PlaywrightMedia {
       type: 'hello',
       protocol: MEDIA_PROTOCOL_VERSION,
       version: revision === undefined ? 'ffmpeg' : `ffmpeg-${revision}`,
-      build: { target: `${process.platform}-${process.arch}`, profile: playwrightRecorderProfile },
+      build: { target: `${process.platform}-${process.arch}`, profile: 'playwright' },
       ffmpeg,
       encoder,
     }

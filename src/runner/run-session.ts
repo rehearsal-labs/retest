@@ -102,7 +102,7 @@ import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
 import { runConfig } from './run-config.ts'
 import { runHostChecks } from './run-host-checks.ts'
-import { AttemptRecorder, LeftoverSweep, RunMedia } from './run-media.ts'
+import { AttemptRecorder, RunMedia } from './run-media.ts'
 import { abortGraceMs, RunningTest } from './running-test.ts'
 import { attemptKey, phasesOf, scheduleRun, selectionFingerprint, shardFiles, shardPlan, shardRepeatProblems } from './schedule.ts'
 import { AttemptScreenshots, pictureApp, ScreenshotBaselines } from './screenshot-baselines.ts'
@@ -562,7 +562,6 @@ export class RunSession {
         emit: (body) => void this.#events.emit(body),
         timeouts: { start: timeouts.setup, close: timeouts.cleanup, leftovers: timeouts.cleanup },
         runFolder: store.directory,
-        sweep: new LeftoverSweep(),
       })
     }
   }

@@ -11,7 +11,6 @@ const IGNORED_DIRS = new Set([
   'node_modules',
   'dist',
   'coverage',
-  'media',
   'supervisor',
   'fixtures',
   'examples',

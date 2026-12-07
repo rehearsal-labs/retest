@@ -8,7 +8,6 @@ export type RecordingOptions = {
   readonly output: string
   readonly workspace: string
   readonly observer: string
-  readonly media: string
   readonly ffmpeg: string
   readonly ffprobe: string
   readonly runs: number
@@ -27,7 +26,6 @@ export const recordingUsage: string = `Usage: node benchmarks/recording.ts --wor
   --chrome <path>     Installed Chrome binary
   --firefox <path>    Installed Firefox binary
   --webkit <path>     Unpacked WebKit build folder
-  --media <path>      Explicit production media binary
   --ffmpeg <path>     Explicit host encoder
   --ffprobe <path>    Explicit host artifact probe
   --help              Show this help
@@ -39,7 +37,7 @@ export function recordingOptions(argv: readonly string[]): RecordingOptions | nu
     runs: { type: 'string', default: '5' }, engines: { type: 'string', default: 'chromium,firefox,webkit' },
     'no-comparison': { type: 'boolean', default: false }, chrome: { type: 'string' }, firefox: { type: 'string' }, webkit: { type: 'string' },
     'comparison-only': { type: 'boolean', default: false },
-    media: { type: 'string', default: 'media/target/release/retest-media' }, ffmpeg: { type: 'string', default: '/opt/homebrew/bin/ffmpeg' },
+    ffmpeg: { type: 'string', default: '/opt/homebrew/bin/ffmpeg' },
     ffprobe: { type: 'string', default: '/opt/homebrew/bin/ffprobe' }, help: { type: 'boolean', default: false },
   } })
   if (values.help) return null
@@ -53,7 +51,7 @@ export function recordingOptions(argv: readonly string[]): RecordingOptions | nu
   if (values['comparison-only'] && (values['no-comparison'] || engines.length !== 1 || engines[0] !== 'chromium')) throw new Error('--comparison-only requires --engines chromium and permits the comparison.')
   return {
     output: resolve(values.output ?? `.retest/benchmarks/recording-${new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-')}`),
-    workspace: resolve(values.workspace), observer: resolve(values.observer), media: resolve(values.media), ffmpeg: resolve(values.ffmpeg), ffprobe: resolve(values.ffprobe),
+    workspace: resolve(values.workspace), observer: resolve(values.observer), ffmpeg: resolve(values.ffmpeg), ffprobe: resolve(values.ffprobe),
     runs: Number(values.runs), engines, comparison: !values['no-comparison'], comparisonOnly: values['comparison-only'],
     paths: { chromium: values.chrome ?? browserPath(), firefox: values.firefox ?? '/Applications/Firefox.app/Contents/MacOS/firefox', webkit: values.webkit ?? join(homedir(), 'Library/Caches/ms-playwright/webkit-2359') },
   }

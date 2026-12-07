@@ -14,12 +14,12 @@ import { Timeline } from './playwright-timeline.ts'
 // them, are placed on the ticks of a constant-rate video by `Timeline`, and go to Playwright's ffmpeg one frame per
 // tick in a Matroska stream, which encodes VP9 in WebM at `<output>.webm.partial` and is linked to `<output>.webm` once
 // it is whole. Each frame taken from the queue is kept as it came in `<output>.frames`, so an AI check can ask for the
-// frames of an interval while the recording runs and after it ends. It answers as the Rust recorder's recordings do:
+// frames of an interval while the recording runs and after it ends. It answers with
 // one `Ended` per recording, with every frame's fate, the gaps, the evidence and the encoder's exit.
 
-/** Defaults a start names none of, as the Rust recorder has them (`StartRecording`). */
+/** Defaults a start names none of (`StartRecording`). */
 const defaults = { queueFrames: 60, queueBytes: 64 * 1024 * 1024, maxGapMs: 10_000, maxDurationMs: 30 * 60 * 1000, stallMs: 10_000, frameStoreBytes: 512 * 1024 * 1024 }
-// The most frames an ending lists by id, the gaps it lists and the capture gaps it lists, as the Rust recorder keeps them.
+// The most frames an ending lists by id, the gaps it lists and the capture gaps it lists.
 const frameMapLimit = 200_000
 const listedGaps = 64
 // The most stretches a frame sequence lists.
@@ -91,7 +91,7 @@ export class PlaywrightRecording {
   #over = false
   #storeFd: number | undefined
   #storeBytes = 0
-  // The capture time of the newest frame kept so far, the whole recording's, as retest-media reports it.
+  // The capture time of the newest frame kept so far, the whole recording's.
   #storedThroughUs: number | undefined
   #storeProblem: string | undefined
   #released = false
@@ -674,7 +674,7 @@ function choose<T extends { readonly captureUs: number }>(kept: readonly T[], re
   return kept.filter((entry) => picked.has(entry))
 }
 
-/** The facts a recording's evidence is judged from, as the Rust recorder judges them (`evidence_of`). */
+/** The facts a recording's evidence is judged from. */
 export type EvidenceFacts = { readonly status: EndStatus; readonly frames: FrameCounts; readonly captureGapsReported: number; readonly gapsShortened: number; readonly endClipped: boolean; readonly frameMapOmitted: number; readonly encoderLines: number }
 
 /**

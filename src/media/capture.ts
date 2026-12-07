@@ -1,6 +1,7 @@
 import type { Clock } from '../protocol/deadline.ts'
 import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
-import type { CaptureGap, Ended, Frame, FrameFormat, FrameOutcome, Recording, RecordingIdentity, StartRecording, Started } from './client.ts'
+import type { CaptureGap, Ended, Frame, FrameFormat, FrameOutcome, RecordingIdentity, StartRecording, Started } from './client.ts'
+import type { PlaywrightRecording } from './playwright-recording.ts'
 import { waitBeforeRead, waitUntilDeadline } from '../assertions/wait-before-read.ts'
 import { Deadline, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
@@ -508,9 +509,9 @@ export class ScreenshotLoopSource implements FrameSource {
 }
 
 /** What `recordSource` needs of a recording: the process's start reply, its one ending, frames, capture gaps and the finish. */
-export type RecordingTarget = Pick<Recording, 'started' | 'ended' | 'frame' | 'captureGap' | 'finish'>
+export type RecordingTarget = Pick<PlaywrightRecording, 'started' | 'ended' | 'frame' | 'captureGap' | 'finish'>
 
-/** What `recordSource` needs of the media process: to start a recording. `MediaProcess` is one. */
+/** What `recordSource` needs of the recorder: to start a recording. `PlaywrightMedia` is one. */
 export type MediaRecorder = {
   record(start: StartRecording, timeoutMs: number): Promise<{ kind: 'started'; recording: RecordingTarget } | { kind: 'ended'; ended: Ended }>
 }
