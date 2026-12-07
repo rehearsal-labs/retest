@@ -1,5 +1,5 @@
 name: Set up Windows integration
-description: Prepare the checked source, Playwright's browsers and the same pinned Electron for each isolated shard on Windows x64.
+description: Prepare the checked source, Playwright's browsers and Electron for each isolated shard on Windows x64.
 runs:
   using: composite
   steps:
@@ -38,41 +38,29 @@ runs:
         "$rust_tools/rustc" --version
         "$rust_tools/cargo" --version
         "$rust_tools/cargo" fetch --locked --manifest-path supervisor/Cargo.toml
-    # The archive cache key comes from the product's own pins. It names every archive's address, size and SHA-256, so a
-    # changed pin starts a new cache, and an archive is reused only when its size and SHA-256 match the pin. The archive
-    # cache is saved as soon as it is made, so a shard whose tests fail still leaves it; setup-node saves npm's cache
-    # only when the job succeeds.
-    - name: Read the archive cache key
-      id: pins
+    - name: Name Chrome, ffmpeg and ffprobe to the tests
       shell: bash
-      run: node scripts/ci/windows-cache-keys.ts
-    - name: Restore the pinned Electron archive
-      id: archive-cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/retest-archive-cache
-        key: ${{ steps.pins.outputs.archives-key }}
-    - name: Prepare the pinned Electron archive and paths
+      run: node scripts/ci/prepare-windows-integration.ts
+    # The Electron tests run the release of Electron's own npm package, installed outside the checkout. Its installer
+    # checks the download against the checksums the package ships.
+    - name: Install Electron for the Electron tests
       shell: bash
-      run: node scripts/ci/prepare-windows-integration.ts "$RUNNER_TEMP/retest-integration" "$RUNNER_TEMP/retest-archive-cache"
-    - name: Save the pinned Electron archive
-      if: ${{ steps.archive-cache.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/retest-archive-cache
-        key: ${{ steps.archive-cache.outputs.cache-primary-key }}
+      run: |
+        set -euo pipefail
+        npm install --prefix "$RUNNER_TEMP/electron" --no-save --no-audit --no-fund electron@44.5.1
+        node "$RUNNER_TEMP/electron/node_modules/electron/install.js"
+        echo "RETEST_TEST_ELECTRON=$(node -p 'require(process.argv[1])' "$RUNNER_TEMP/electron/node_modules/electron")" >> "$GITHUB_ENV"
     - name: Restore Playwright browser cache
       id: playwright-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/AppData/Local/ms-playwright
         key: retest-playwright-win-x64-${{ hashFiles('package-lock.json') }}
-    # The installer unpacks with Windows' own tar.exe; the tar a Git shell puts first on PATH is GNU tar.
-    - name: Install the supervisor, Playwright's browsers and the pinned Electron
+    - name: Install the supervisor and Playwright's browsers
       shell: bash
       env:
         CARGO_NET_OFFLINE: 'true'
-      run: node dist/cli/main.js install supervisor chromium firefox webkit electron
+      run: node dist/cli/main.js install supervisor chromium firefox webkit
     - name: Save Playwright browser cache
       if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -97,7 +85,6 @@ runs:
       run: |
         set -euo pipefail
         cmd //c ver
-        powershell -NoProfile -Command '& (Join-Path $env:SystemRoot System32\tar.exe) --version'
         node dist/cli/main.js install --list --verify
         "$RETEST_TEST_FFMPEG" -version | head -1
         "$RETEST_TEST_FFPROBE" -version | head -1

@@ -1,71 +1,17 @@
-import type { ArchiveEngine, ArchivePin, BuildInspection, BuildPin, BuildPlatform } from './builds.ts'
-import type { LoadedAgentDeviceTarget, LoadedConfig, LoadedNativeTarget, LoadedTarget } from '../../config/loaded.ts'
+import type { BuildPin, BuildPlatform } from './builds.ts'
+import type { LoadedAgentDeviceTarget, LoadedConfig, LoadedNativeTarget } from '../../config/loaded.ts'
 import type { AgentDeviceLoader } from '../../native/agent-device/package.ts'
 import type { ExecutorName } from '../../native/executors.ts'
 import type { NativeTools } from '../../native/processes.ts'
 import type { Check } from '../doctor/checks.ts'
 import type { Environment } from '../terminal.ts'
-import { existsSync } from 'node:fs'
-import { lstat, realpath } from 'node:fs/promises'
-import { isAbsolute, relative, sep } from 'node:path'
+import { lstat } from 'node:fs/promises'
 import { agentDeviceTarget } from '../../config/native-targets.ts'
 import { agentDeviceVersion, loadAgentDevice } from '../../native/agent-device/package.ts'
 import { buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, findPin, inspectBuild, pinnedBuilds } from './builds.ts'
 import { screenRecordingAllowed, screenRecordingGrant, screenRecordingHolder } from '../../native/macos-app.ts'
 import { systemTools } from '../../native/processes.ts'
 import { retestCommand } from '../../reporters/commands.ts'
-import { targetDriver } from '../../runner/target-drivers.ts'
-
-/**
- * What `checkBuilds` reads beyond the config: the pins, the platform, and which targets have a driver, the machine's
- * own and the runner's unless a test passes others.
- */
-export type BuildRowOptions = {
-  readonly pins?: readonly BuildPin[]
-  readonly platform?: BuildPlatform | undefined
-  readonly driven?: (app: string, target: LoadedTarget) => boolean
-}
-
-/** One target's need of a pinned build: the engine, and the path its config names for the binary. */
-type BuildNeed = { readonly engine: ArchiveEngine; readonly configured: string }
-
-const group = 'builds'
-
-/**
- * The `builds` rows of `doctor`, one per pinned engine a checked target uses, read from the cache alone: nothing is
- * downloaded or installed. An Electron target whose binary is the build Retest installed shows its version and
- * checksum, or what no longer matches its record; "installed by Retest" is said of nothing else. A configured path is
- * named only where it wins over an installed pinned build, or where it lies in the folder of a build Retest does not
- * install, which the row says Retest never checked. Targets doctor refuses for want of a driver get no row, nor do
- * browsers, which are Playwright's, nor does anything without a home folder, which leaves no cache to read.
- *
- * @example await checkBuilds(config, process.env)
- */
-export async function checkBuilds(config: LoadedConfig, env: Environment, options: BuildRowOptions = {}): Promise<Check[]> {
-  const platform = 'platform' in options ? options.platform : buildPlatform()
-  const folders = cacheFolders(env)
-  if (folders === undefined || platform === undefined) return []
-  const rows = new Map<string, Check>()
-  for (const app of config.apps.values()) {
-    for (const target of app.targets.values()) {
-      if (!(options.driven ?? hasDriver)(app.name, target)) continue
-      const need = buildNeed(target)
-      if (need === undefined) continue
-      const key = `${need.engine}\u0000${need.configured}`
-      if (rows.has(key)) continue
-      const pin = findPin(need.engine, platform, options.pins ?? pinnedBuilds)
-      if (pin?.kind !== 'archive') continue
-      const inspection = await inspectBuild(pin, folders)
-      const row = await configuredRow(need.engine, need.configured, pin, inspection)
-      if (row !== undefined) rows.set(key, row)
-    }
-  }
-  return [...rows.values()]
-}
-
-function hasDriver(app: string, target: LoadedTarget): boolean {
-  return targetDriver(app, target).ok
-}
 
 /**
  * What `checkNativeTarget` reads beyond the target: the pins and the platform, this machine's unless a test passes
@@ -97,7 +43,7 @@ export async function checkNativeTarget(request: { readonly app: string; readonl
   }
   const platform = 'platform' in options ? options.platform : buildPlatform()
   const pin = platform === undefined ? undefined : findPin(engine, platform, pins)
-  if (pin?.kind !== 'source') {
+  if (pin === undefined) {
     const machine = platform === undefined ? `${process.platform} ${process.arch}` : describePlatform(platform)
     return { ...check, ok: false, text: `Retest builds the ${engine} executor only on macOS arm64, and this machine is ${machine}, so the target ${target.name} of the app ${app} cannot start.` }
   }
@@ -147,44 +93,4 @@ export async function checkScreenRecording(config: LoadedConfig, options: Screen
   if (!reading.ok) return [{ ...check, ok: false, text: `Retest could not read whether ${screenRecordingHolder} may record the screen (${reading.problem}).`, fix }]
   if (!reading.allowed) return [{ ...check, ok: false, text: `Screen Recording is off for ${screenRecordingHolder}, so Retest cannot capture a macOS app's window.`, fix }]
   return [{ ...check, ok: true, text: `on for ${screenRecordingHolder}, which the capture of a macOS app's window needs` }]
-}
-
-// An Electron target names its binary, which may be the build Retest installs; a browser is Playwright's.
-function buildNeed(target: LoadedTarget): BuildNeed | undefined {
-  if ('platform' in target || target.browser !== 'electron') return undefined
-  return { engine: 'electron', configured: target.executablePath }
-}
-
-// A configured path that is the installed build is reported as the build; one elsewhere only when an installed build
-// is there for it to win over. A path with nothing at it is left to the target's own row. A configured path inside the
-// folder of a build Retest does not install is the target's own choice: it runs, and the row says Retest never
-// checked it rather than calling it installed.
-async function configuredRow(engine: ArchiveEngine, configured: string, pin: ArchivePin, inspection: BuildInspection): Promise<Check | undefined> {
-  if (await isInside(configured, inspection.folder)) {
-    if (inspection.state === 'installed') return installedRow(engine, pin, inspection, '')
-    if (inspection.state === 'damaged') return damagedRow(engine, pin, inspection)
-    if (inspection.state === 'unverifiable') return { group, subject: engine, ok: true, text: `found at a configured path in ${inspection.folder}, which holds a build Retest does not install and never checked`, detail: configured }
-    return undefined
-  }
-  if (inspection.state !== 'installed' || !existsSync(configured)) return undefined
-  return { group, subject: engine, ok: true, text: `found at a configured path, which wins over the installed ${describePin(pin)}`, detail: configured }
-}
-
-// Said only of a build `retest install` installs, whose record names the pin's archive checksum and whose executable,
-// pinned files and licence notices read as the pin has them: inspection never calls anything else installed.
-function installedRow(engine: ArchiveEngine, pin: ArchivePin, inspection: BuildInspection, after: string): Check {
-  const sha256 = inspection.sha256 === undefined ? '' : ` · sha256 ${inspection.sha256.slice(0, 12)}`
-  return { group, subject: engine, ok: true, text: `${describePin(pin)}, installed by Retest${sha256}${after}`, ...(inspection.executablePath === undefined ? {} : { detail: inspection.executablePath }) }
-}
-
-// Only a pin `retest install` installs is ever damaged, since a folder for one it refuses is unverifiable, so running
-// the install again is always a fix it accepts.
-function damagedRow(engine: ArchiveEngine, pin: ArchivePin, inspection: BuildInspection): Check {
-  return { group, subject: engine, ok: false, text: `${describePin(pin)} in ${inspection.folder} does not match its record: ${inspection.problems.join(' ')}`, fix: `Remove ${inspection.folder} and run ${retestCommand} install ${engine} again.` }
-}
-
-async function isInside(path: string, folder: string): Promise<boolean> {
-  const [real, base] = await Promise.all([realpath(path).catch(() => path), realpath(folder).catch(() => folder)])
-  const inside = relative(base, real)
-  return inside !== '' && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
 }

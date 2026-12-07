@@ -455,8 +455,8 @@ describe('terminal colour, marks and pipes', () => {
 
   test('the install reports draw the marks they are given', () => {
     const refused = { ok: false, message: 'Nothing is pinned here.', stopped: false } as const
-    assert.equal(describeResult('electron', refused, createStyle(false, consoleMarks)).startsWith('  × electron'), true)
-    assert.equal(describeResult('electron', refused, createStyle(false)).startsWith('  ✗ electron'), true)
+    assert.equal(describeResult('mac2', refused, createStyle(false, consoleMarks)).startsWith('  × mac2'), true)
+    assert.equal(describeResult('mac2', refused, createStyle(false)).startsWith('  ✗ mac2'), true)
     assert.equal(renderMediaInstall(refused, consoleMarks), '  × media            Nothing is pinned here.\n')
     assert.equal(renderMediaInstall(refused), '  ✗ media            Nothing is pinned here.\n')
   })

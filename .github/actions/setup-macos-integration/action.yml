@@ -1,5 +1,5 @@
 name: Set up macOS integration
-description: Prepare the checked source, Playwright's browsers and the same pinned Electron and media prerequisites for each isolated shard.
+description: Prepare the checked source, Playwright's browsers, Electron and the same media prerequisites for each isolated shard.
 runs:
   using: composite
   steps:
@@ -11,11 +11,8 @@ runs:
       shell: bash
     - run: npm run build
       shell: bash
-    # The Rust version and the archive cache key come from the product's own pins. The key names every archive's address,
-    # size and SHA-256, so a changed pin starts a new cache, and an archive is reused only when its size and SHA-256
-    # match the pin. The archive cache is saved as soon as it is made, so a shard whose tests fail still leaves it;
-    # setup-node saves npm's cache only when the job succeeds.
-    - name: Read the pinned versions and the archive cache key
+    # The Rust version comes from the product's own pins.
+    - name: Read the pinned Rust version
       id: pins
       shell: bash
       run: node scripts/ci/macos-cache-keys.ts
@@ -32,21 +29,18 @@ runs:
         echo "$rust_tools" >> "$GITHUB_PATH"
         "$rust_tools/rustc" --version
         "$rust_tools/cargo" --version
-    - name: Restore the pinned Electron archive
-      id: archive-cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/retest-archive-cache
-        key: ${{ steps.pins.outputs.archives-key }}
-    - name: Prepare the pinned Electron archive and paths
+    - name: Name the media binary, ffmpeg and ffprobe to the tests
       shell: bash
-      run: node scripts/ci/prepare-macos-integration.ts "$RUNNER_TEMP/retest-integration" "$RUNNER_TEMP/retest-archive-cache"
-    - name: Save the pinned Electron archive
-      if: ${{ steps.archive-cache.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/retest-archive-cache
-        key: ${{ steps.archive-cache.outputs.cache-primary-key }}
+      run: node scripts/ci/prepare-macos-integration.ts
+    # The Electron tests run the release of Electron's own npm package, installed outside the checkout. Its installer
+    # checks the download against the checksums the package ships.
+    - name: Install Electron for the Electron tests
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm install --prefix "$RUNNER_TEMP/electron" --no-save --no-audit --no-fund electron@44.5.1
+        node "$RUNNER_TEMP/electron/node_modules/electron/install.js"
+        echo "RETEST_TEST_ELECTRON=$(node -p 'require(process.argv[1])' "$RUNNER_TEMP/electron/node_modules/electron")" >> "$GITHUB_ENV"
     - name: Restore Playwright browser cache
       id: playwright-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -61,9 +55,9 @@ runs:
           ~/Library/Caches/retest/media
           ~/.cargo/registry
         key: retest-media-macos-arm64-v2-${{ steps.pins.outputs.rust }}-${{ hashFiles('media/Cargo.toml', 'media/Cargo.lock', 'media/build.rs', 'media/src/**') }}
-    - name: Install Playwright's browsers, the pinned Electron and media
+    - name: Install Playwright's browsers and media
       shell: bash
-      run: node dist/cli/main.js install chromium firefox webkit electron media
+      run: node dist/cli/main.js install chromium firefox webkit media
     - name: Save Playwright browser cache
       if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

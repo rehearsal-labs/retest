@@ -2,7 +2,7 @@ import type { Dirent } from 'node:fs'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { readZipMember } from '../../src/cli/install/zip-member.ts'
+import { readZipMember } from '../support/zip-member.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 
 // The secret gate's search (R1), ported from the door's tests (feat/agent-door): a value looked for whole, in every form a
