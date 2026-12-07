@@ -1,14 +1,18 @@
-import type { CacheFolders, SourcePin } from './builds.ts'
+import type { BuildInspection, BuildPin, CacheFolders } from './builds.ts'
 import type { NativeTools } from '../../native/processes.ts'
-import type { InstallResult } from './install-archive.ts'
 import { join } from 'node:path'
 import { describePin, inspectBuild } from './builds.ts'
 import { ensureExecutorBuild } from '../../native/executors.ts'
 import { systemTools } from '../../native/processes.ts'
 
+/** How an install ended: the build installed now or found installed, or why it is not, and whether it was stopped. */
+export type InstallResult =
+  | { readonly ok: true; readonly action: 'installed' | 'already_installed'; readonly inspection: BuildInspection }
+  | { readonly ok: false; readonly message: string; readonly stopped: boolean }
+
 /** What building one native executor needs. `tools` are the system's unless a test passes stand-ins. */
 export type InstallExecutorOptions = {
-  readonly pin: SourcePin
+  readonly pin: BuildPin
   readonly folders: CacheFolders
   /** The user's home folder, under which the runner keeps the executors' source checkouts. */
   readonly home: string

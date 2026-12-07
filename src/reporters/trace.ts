@@ -11,7 +11,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
-import { printable, quoteRecorded, titleWithin } from './format.ts'
+import { plural, printable, quoteRecorded, titleWithin } from './format.ts'
 import { recordEvents } from './run-record.ts'
 
 /*
@@ -57,9 +57,6 @@ import { recordEvents } from './run-record.ts'
 
 /** The longest line the trace prints, in characters: under the 80 columns of a terminal. */
 export const traceWidth = 79
-
-/** The most lines the trace prints, so it fits on a terminal of 24 lines. */
-export const traceHeight = 22
 
 /** How a step of the trace ended: an action that was done, a check or a step that passed, one that failed, or one that never finished. */
 export type TraceOutcome = 'done' | 'passed' | 'failed' | 'unfinished'
@@ -206,7 +203,7 @@ export function traceSubject(test: TestResult): boolean {
 }
 
 /**
- * The trace as the lines a terminal shows, each shorter than `traceWidth`, at most `traceHeight` of them.
+ * The trace as the lines a terminal shows, each shorter than `traceWidth`.
  *
  * @example traceLines(trace, { kind: 'kept', session: 's1' }).at(-1) // '  screen   kept open as session s1       next: look s1'
  */
@@ -410,12 +407,8 @@ function clock(milliseconds: number): string {
   return hours === 0 ? `${minutes}:${secondsLeft}` : `${hours}:${String(minutes).padStart(2, '0')}:${secondsLeft}`
 }
 
-function seconds(milliseconds: number): string {
+export function seconds(milliseconds: number): string {
   return `${(milliseconds / 1000).toFixed(1)}s`
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
 // Reading a run.

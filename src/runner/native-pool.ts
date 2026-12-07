@@ -28,7 +28,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { BrowserError } from '../driver/browser-error.ts'
 import { endHolder, holdKernelLock } from '../native/desktop-lock.ts'
-import { readAppBundle } from '../native/identity.ts'
+import { readAppBundle, refused } from '../native/identity.ts'
 import { ensureExecutorBuild } from '../native/executors.ts'
 import { IosSimulatorRuntime } from '../native/ios-simulator.ts'
 import { commandCapabilities, declares, notSupported } from '../driver/capabilities.ts'
@@ -594,5 +594,4 @@ async function stopLogged(logged: Promise<LoggedNativeLaunch | undefined>, deadl
   return [`The app launched with its standard output kept did not end within ${deadline.commandTimeoutMs} ms.`]
 }
 
-function refused(message: string): { readonly ok: false; readonly failure: Failure } { return { ok: false, failure: { class: 'setup_failed', message } } }
 function unsupported(message: string): { readonly ok: false; readonly failure: Failure } { return { ok: false, failure: { class: 'unsupported', message } } }

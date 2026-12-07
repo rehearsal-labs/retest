@@ -9,10 +9,11 @@ import { after, afterEach, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
 import { automationOverlayPids, coveringWindows, MacosDesktop, macosAppProcesses, windowsOnScreen } from '../../src/native/macos-app.ts'
-import { decodePng, distinctColours } from '../../src/native/png.ts'
+import { decodePng } from '../../src/native/png.ts'
 import { macosResetPolicy } from '../../src/native/reset-policy.ts'
 import { endRecorded, runCommand, systemTools } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
+import { distinctColours } from '../support/png.ts'
 import { executorBuild, listeningAddresses, mainScreen, nativeSkipReason, prepareFixtureService, processesWith, taskDeskApp, within } from './native-harness.ts'
 
 // The macOS app lifecycle on the real macOS runner and the TaskDesk fixture. It takes the desktop: run it only under the

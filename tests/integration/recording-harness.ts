@@ -9,7 +9,7 @@ import { mediaExecutable, mediaTarget } from '../../src/cli/install/media-pins.t
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
-import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { browserPath, openApp, waitForGroupEnd } from './browser-harness.ts'
 import { budgets, configSource, finishRun, repositoryRoot, startRun, writeProject } from './cli-harness.ts'
 

@@ -122,15 +122,6 @@ export async function gatherFrames(options: FramesOptions): Promise<GatheredFram
 }
 
 /**
- * Whether a check's evidence holds frames of a recording, whose declared kinds use the parent's capture rules.
- *
- * @example holdsFrames([{ kind: 'recording', step: 'save' }]) // true
- */
-export function holdsFrames(selectors: readonly EvidenceSelector[]): boolean {
-  return selectors.some((selector) => selector.kind === 'recording')
-}
-
-/**
  * Where a check's frame of a recording goes in the run folder, beside its screenshots.
  *
  * @example evaluationFrameFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1', 'e2', 0, 'jpeg')

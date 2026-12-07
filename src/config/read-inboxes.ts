@@ -4,6 +4,7 @@ import type { Problems } from './problems.ts'
 import type { InboxContext } from './types.ts'
 import { describeValue, isArray, isPlainObject } from '../protocol/schema.ts'
 import { readOrigin } from '../protocol/url.ts'
+import { kindOf } from './read-secrets.ts'
 
 const sourceKeys: ReadonlySet<string> = new Set(['messages', 'origins'])
 
@@ -69,10 +70,4 @@ function readOrigins(value: unknown, path: Path, problems: Problems): string[] |
 // The function may answer at once or later, or throw at once: each becomes a promise the run waits for within its time.
 function reader(source: Function): (context: InboxContext) => Promise<unknown> {
   return (context) => new Promise<unknown>((resolve) => resolve(source(context)))
-}
-
-// A value written where a source belongs may hold a message's text, so only its kind is named.
-function kindOf(value: unknown): string {
-  if (value === null) return 'null'
-  return Array.isArray(value) ? 'array' : typeof value
 }

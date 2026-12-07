@@ -1,9 +1,8 @@
 import { crc32, inflateRawSync } from 'node:zlib'
 
-// Reads one member out of a zip already in memory, for a notice a build keeps inside an archive of its own, such as
-// the licence page in Firefox's omni.ja. Windows has no unzip, and its tar.exe reads no member of omni.ja, whose central
-// directory Mozilla moves to the front of the file. Only what the end of the archive says is trusted, every offset is
-// checked against the bytes there are, and the member's CRC-32 must hold.
+// Reads one member out of a zip already in memory, so the secret search can read inside each zip a run wrote. Only what
+// the end of the archive says is trusted, every offset is checked against the bytes there are, and the member's CRC-32
+// must hold. The reader also takes a zip whose central directory comes before its members.
 
 /** One member's bytes, or why they were not read. */
 export type ZipMemberReading = { readonly ok: true; readonly bytes: Buffer } | { readonly ok: false; readonly problem: string }
@@ -17,7 +16,7 @@ const endSearchBytes = 22 + 0xffff
 /**
  * The bytes of the member `name` of the zip `archive`, stored or deflated, when they are at most `maximumBytes`.
  *
- * @example readZipMember(omni, 'chrome/toolkit/content/global/license.html', 16 * 1024 * 1024) // { ok: true, bytes }
+ * @example readZipMember(trace, 'trace.trace', 16 * 1024 * 1024) // { ok: true, bytes }
  */
 export function readZipMember(archive: Buffer, name: string, maximumBytes: number): ZipMemberReading {
   const end = findEnd(archive)

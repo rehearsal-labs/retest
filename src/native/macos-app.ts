@@ -17,7 +17,7 @@ import { windowImageGraceMs } from './capture.ts'
 import { defaultDesktopLock, takeDesktopLock } from './desktop-lock.ts'
 import { freePort, isListening, startExecutor, watchExecutor } from './executor-process.ts'
 import { checkXcode, nativePins } from './executors.ts'
-import { appNames, nativeExecutionIdentity, readAppBundle, readMacosVersion, runtimeIdentity } from './identity.ts'
+import { appNames, nativeExecutionIdentity, readAppBundle, readMacosVersion, refused, runtimeIdentity } from './identity.ts'
 import { pngSize } from './png.ts'
 import type { ListedProcess } from './processes.ts'
 import { commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, runCommand } from './processes.ts'
@@ -736,10 +736,6 @@ function outOfTime(deadline: Deadline, step: string): DriverAnswer<Uint8Array> |
 
 /** A refusal to start the desktop's runner. `idle` says the start left nothing running and holds no lock. */
 export type DesktopRefusal = { readonly ok: false; readonly failure: Failure; readonly idle?: true }
-
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
-  return { ok: false, failure: { class: 'setup_failed', message } }
-}
 
 function idle(message: string): DesktopRefusal {
   return { ok: false, failure: { class: 'setup_failed', message }, idle: true }

@@ -106,12 +106,3 @@ function modifierName(text: string): ModifierName | undefined {
 function refused(message: string): ParsedKey {
   return { ok: false, failure: { class: 'usage', message } }
 }
-
-/**
- * How many keys a press holds and presses: its modifiers and the key, each released once.
- *
- * @example keyStrokes({ kind: 'named', name: 'Tab', held: ['Shift'] }) // 2
- */
-export function keyStrokes(key: Key): number {
-  return key.held.length + 1
-}

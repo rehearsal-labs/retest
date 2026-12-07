@@ -54,10 +54,10 @@ function browserOf(sessions: readonly SessionRecord[], sessionId: string): strin
 }
 
 /** Places a record's time on the test's timeline, and names the action running then. */
-type TimelineClock = { at: (time: string) => number | undefined; during: (elapsed: number) => string | undefined }
+export type TimelineClock = { at: (time: string) => number | undefined; during: (elapsed: number) => string | undefined }
 
 // The timeline counts from the test's first event; `test.started` ties the parent's wall clock to that count.
-function timelineClock(events: readonly TestEvent[]): TimelineClock {
+export function timelineClock(events: readonly TestEvent[]): TimelineClock {
   const start = events[0]?.elapsedMs ?? 0
   const anchor = events.find((event) => event.type === 'test.started') ?? events[0]
   const actions = events.flatMap((event) =>
@@ -188,7 +188,7 @@ function mockedBy(route: string | undefined, scope: 'context' | undefined, refus
 }
 
 // A hop handed outside the scope is not pending: its end is reported where Retest does not listen.
-function describePending({ reason, lastState }: NetworkPendingRecord): string {
+export function describePending({ reason, lastState }: NetworkPendingRecord): string {
   return reason === 'out_of_scope' ? `out of scope after it was ${lastState}` : `pending, ${lastState}, ${reason.replaceAll('_', ' ')}`
 }
 
@@ -210,7 +210,7 @@ function describeScope(scope: KindScope): string {
   return `${words(scope.covered) || 'nothing'}, not ${words(scope.notCovered) || 'anything else'}`
 }
 
-function formatMilliseconds(milliseconds: number): string {
+export function formatMilliseconds(milliseconds: number): string {
   return milliseconds < 10 ? `${milliseconds.toFixed(1)} ms` : formatDuration(milliseconds)
 }
 

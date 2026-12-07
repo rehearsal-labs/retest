@@ -14,6 +14,7 @@ import { answerPart, collectPart, lookEngineName, newRequest, readAnswer } from 
 import { frameWindow } from './finders-viewport.ts'
 import { checkJoined, orIn, ownPartIn } from './joined-selector.ts'
 import { buildSteps } from './locators.ts'
+import { firstLine } from './input-state.ts'
 
 // How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
 // found one document at a time, and the refusals a look makes before it reads anything. Every call here runs in
@@ -275,9 +276,4 @@ function unreadable(step: SelectorStep, recipe: LocatorRecipe): Refusal {
     message: `Could not ${command}: the page cannot read the ${kind} in ${selector}. ${stringLiteral(written)} ${valid}.`,
     details: { selector },
   }))
-}
-
-function firstLine(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  return message.split('\n')[0] ?? ''
 }

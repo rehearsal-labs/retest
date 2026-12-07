@@ -19,6 +19,7 @@ import { CaptureSuspension } from '../../src/media/capture.ts'
 import { notAnEncoder, programFileName } from '../../src/media/host.ts'
 import { locateFfmpeg, locateMedia } from '../../src/media/locate.ts'
 import { appPixelRules, appPixelRulesSchema, defaultAppPixelRules, fieldMasking, PixelCapturePolicy, refusedNow, unpaintedLimitMs } from '../../src/media/policy.ts'
+import { MEDIA_PROTOCOL_VERSION } from '../../src/media/protocol.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { PolicedSource } from '../../src/runner/policed-source.ts'
 import { RunMedia } from '../../src/runner/run-media.ts'
@@ -251,6 +252,36 @@ describe('media install and cache verification', () => {
       if (!result.ok) assert.match(result.message, /No checksum is pinned/)
     }
     assert.deepEqual(await fsPromises.readdir(home), [])
+  })
+
+  test('refuses a mirror with a query, a fragment, credentials, or an address that is not https or this machine, for a pinned prebuilt, before anything is fetched or written, and never repeats it', { skip: unpinnedMedia }, async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'retest-media-mirror-'))
+    const realFetch = globalThis.fetch
+    let fetches = 0
+    globalThis.fetch = async () => {
+      fetches += 1
+      throw new Error('a refused mirror is never fetched')
+    }
+    t.after(async () => {
+      globalThis.fetch = realFetch
+      await rm(home, { recursive: true, force: true })
+    })
+    const pins = [{ target, version: mediaVersion, protocol: MEDIA_PROTOCOL_VERSION, sourceDigest: mediaSourceDigest, sha256: sha256Hex('a stand-in binary'), size: 17, url: 'https://downloads.example.com/retest-media' }]
+    const refusals = [
+      ['https://mirror.example.com/?token=mirror-secret', "--media-mirror carries a query, which Retest neither sends to a mirror nor records. Give the mirror's address without the query."],
+      ['https://mirror.example.com/?', "--media-mirror carries a query, which Retest neither sends to a mirror nor records. Give the mirror's address without the query."],
+      ['https://mirror.example.com/builds#mirror-secret', "--media-mirror carries a fragment, which Retest neither sends to a mirror nor records. Give the mirror's address without the fragment."],
+      ['https://user:password@mirror.example.com', '--media-mirror: Retest does not send credentials written in an address; the address it was given carries some.'],
+      ['http://mirror.example.com', '--media-mirror: Retest downloads only over https, or over http from this machine, and was sent to http://mirror.example.com.'],
+      ['ftp://127.0.0.1', '--media-mirror: Retest downloads only over https, or over http from this machine, and was sent to ftp://127.0.0.1.'],
+      ['not an address', "--media-mirror is not an address. Give the mirror's https address, such as https://mirror.example.com."],
+    ] as const
+    for (const [mirror, message] of refusals) {
+      const result = await installMedia({ env: cacheHome(home), signal: new AbortController().signal, version: '0.1.0', report: () => assert.fail('no step before refusal'), pins, mirror })
+      assert.deepEqual(result, { ok: false, message, stopped: false }, mirror)
+    }
+    assert.equal(fetches, 0)
+    assert.deepEqual(await fsPromises.readdir(home), [], 'no cache was made')
   })
 
   test('a damaged media cache is named and left untouched by a source install', { skip: unpinnedMedia }, async (t) => {

@@ -358,12 +358,6 @@ export function visibilityReading(element: NativeElement, platform: NativeKind):
   return { kind: 'read', value: true }
 }
 
-/** Whether the element is on screen as `visibilityReading` reads it; a visibility the executor did not report is not on screen. */
-export function visibleOf(element: NativeElement, tree: NativeTree): boolean {
-  const reading = visibilityReading(element, tree.platform)
-  return reading.kind === 'read' && reading.value
-}
-
 /**
  * The element's own text as `textOf` reads it, `none` for a field, and `unreported` when the tree carries none of the
  * attributes it is read from: a static text with neither `value` nor `label`, or another element with no `label` (and on

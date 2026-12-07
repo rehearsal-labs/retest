@@ -25,22 +25,6 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * The `href` value for a page address an app gave, escaped for a quoted attribute, or undefined when it is not an
- * `http:` or `https:` address, so the report shows it as text instead of a link. A `javascript:`, `data:`, `file:` or
- * any other scheme, and text that is not an absolute address, never becomes a link. A user name and password in the
- * address are left out.
- *
- * @example const href = pageHref(navigation.url); href === undefined ? escapeHtml(navigation.url) : `<a href="${href}" rel="noreferrer noopener">…</a>`
- */
-export function pageHref(address: string): string | undefined {
-  const url = URL.parse(address)
-  if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) return undefined
-  url.username = ''
-  url.password = ''
-  return escapeHtml(url.href)
-}
-
-/**
  * The `href` or `src` value for an artifact, from its portable reference, relative to the run folder, where the
  * report sits: each part percent-encoded and the whole escaped for a quoted attribute. Undefined when the reference is
  * not a portable reference (`..`, an absolute path, a scheme, a backslash and the rest `referenceProblem` refuses), so
