@@ -4,7 +4,9 @@ import type { ExecutorBuild } from '../../src/native/executors.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
-import { mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { runChecks } from '../../src/cli/doctor/checks.ts'
@@ -106,7 +108,7 @@ describe('the cache', () => {
   })
 })
 
-// Every inspection and doctor builds row reads files only. The global fetch is replaced by one that fails the test,
+// Every inspection and doctor row reads files only. The global fetch is replaced by one that fails the test,
 // so any reading that reached for the network would show here.
 describe('build records, cache inspection, and doctor checks', () => {
   let fetches = 0
@@ -241,6 +243,93 @@ describe('build records, cache inspection, and doctor checks', () => {
       const fifo = await inspectBuild(pin, piped.folders)
       assert.equal(fifo.state, 'damaged')
       assert.deepEqual(fifo.problems, ['Its build.json cannot be read: it is a FIFO, not a file.'])
+    })
+
+    test('is damaged by a record Retest did not write, and by one past the size of any record it writes, which is not read', async () => {
+      const { folders } = temporaryCache()
+      const { folder, build } = await writeExecutorBuild(folders)
+      const record = join(folder, recordFile)
+      for (const text of ['[]', '{not json']) {
+        await writeFile(record, text)
+        const unreadable = await inspectBuild(pin, folders, { verify: true })
+        assert.equal(unreadable.state, 'damaged', text)
+        assert.match(unreadable.problems.join('\n'), text === '[]' ? /^Its build\.json cannot be read: it is not a build record Retest wrote \(.+\)\.$/ : /^Its build\.json cannot be read: .+\.$/, text)
+      }
+      // Still the build's own record, padded past the size of any record Retest writes; refused before it is read.
+      await writeFile(record, `${JSON.stringify(build)}${' '.repeat(1024 * 1024)}`)
+      const oversized = await inspectBuild(pin, folders)
+      assert.equal(oversized.state, 'damaged')
+      assert.match(oversized.problems.join('\n'), /^Its build\.json cannot be read: it is \d+ bytes, more than the 1048576 a record Retest writes may take\.$/)
+    })
+
+    test('is damaged by a changed licence file, naming the file and both checksums', async () => {
+      const { folders } = temporaryCache()
+      const { folder } = await writeExecutorBuild(folders)
+      const licence = join(folder, 'licenses/Stand-in-LICENSE.txt')
+      await writeFile(licence, 'another licence\n')
+      const inspection = await inspectBuild(pin, folders)
+      assert.equal(inspection.state, 'damaged')
+      assert.deepEqual(inspection.problems, [`${licence} has SHA-256 ${sha256Hex('another licence\n')}, not the ${sha256Hex('licence text\n')} recorded at install.`])
+    })
+
+    test('is damaged at once by a link put where a licence file was, never following it, even to a file with the same bytes', async () => {
+      const { folders } = temporaryCache()
+      const { folder } = await writeExecutorBuild(folders)
+      const elsewhere = join(tempFolder('retest-elsewhere-'), 'Stand-in-LICENSE.txt')
+      await writeFile(elsewhere, 'licence text\n')
+      const licence = join(folder, 'licenses/Stand-in-LICENSE.txt')
+      await rm(licence)
+      await symlink(elsewhere, licence)
+      const inspection = await inspectBuild(pin, folders)
+      assert.equal(inspection.state, 'damaged')
+      assert.deepEqual(inspection.problems, [`${licence} is a link, not a file.`])
+    })
+
+    test('is damaged at once by a FIFO where a licence file belongs, never waiting on it', { timeout: 10_000, skip: noFifos }, async () => {
+      const { folders } = temporaryCache()
+      const { folder } = await writeExecutorBuild(folders)
+      const licence = join(folder, 'licenses/Stand-in-LICENSE.txt')
+      await rm(licence)
+      assert.equal(spawnSync('/usr/bin/mkfifo', [licence]).status, 0)
+      const inspection = await inspectBuild(pin, folders)
+      assert.equal(inspection.state, 'damaged')
+      assert.deepEqual(inspection.problems, [`${licence} is a FIFO, not a file.`])
+    })
+
+    test('a full check finds a file with a set-id bit, a FIFO and a socket in its products, naming each, and reads none of them', { timeout: 10_000, skip: unixOnly('a Windows file system has no FIFOs, sockets in folders or set-id bits') }, async () => {
+      const { folders } = temporaryCache()
+      const { build } = await writeExecutorBuild(folders)
+      const app = join(build.products, 'WebDriverAgentRunner-Runner.app')
+      const runner = join(app, 'runner')
+      const fullCheck = async (): Promise<readonly string[]> => {
+        assert.equal((await inspectBuild(pin, folders)).state, 'installed', 'only a full check walks the products')
+        const inspection = await inspectBuild(pin, folders, { verify: true })
+        assert.equal(inspection.state, 'damaged')
+        return inspection.problems
+      }
+      const inProducts = (sentences: string): string[] => [`In its products at ${build.products}: ${sentences}`]
+      const setIdSentence = 'It holds files that would run as their owner or group: WebDriverAgentRunner-Runner.app/runner.'
+      // Permissions are not part of the products checksum, so only the walk sees the bit.
+      for (const [mode, bit] of [[0o4755, 'set-user-id'], [0o2755, 'set-group-id']] as const) {
+        await chmod(runner, mode)
+        assert.equal((await lstat(runner)).mode & 0o7777, mode, `the file system kept the ${bit} bit`)
+        assert.deepEqual(await fullCheck(), inProducts(setIdSentence), bit)
+      }
+      const pipe = join(app, 'pipe')
+      assert.equal(spawnSync('/usr/bin/mkfifo', [pipe]).status, 0, 'mkfifo made the FIFO')
+      assert.deepEqual(await fullCheck(), inProducts(`It holds entries that are not files, folders or links: WebDriverAgentRunner-Runner.app/pipe (a FIFO). ${setIdSentence}`))
+      await chmod(runner, 0o644)
+      await rm(pipe)
+      // A socket's path must be short, so it is made in the temporary folder and moved into the build.
+      const short = join(tmpdir(), `rt-${process.pid}.sock`)
+      const listening = createServer()
+      await new Promise<void>((resolve) => listening.listen(short, resolve))
+      try {
+        await rename(short, join(app, 'control'))
+        assert.deepEqual(await fullCheck(), inProducts('It holds entries that are not files, folders or links: WebDriverAgentRunner-Runner.app/control (a socket).'))
+      } finally {
+        await new Promise<void>((resolve) => listening.close(() => resolve()))
+      }
     })
 
     test('is never installed for a pin retest install refuses, whatever its record and files say', async () => {

@@ -1,6 +1,6 @@
 import type { ExecutorBuild, ExecutorName } from '../../native/executors.ts'
-import { lstat, readdir, readlink } from 'node:fs/promises'
-import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
+import { lstat, readdir } from 'node:fs/promises'
+import { basename, isAbsolute, join, posix, relative, sep, win32 } from 'node:path'
 import { folderChecksum, nativePins, pinKey, readBuildRecord } from '../../native/executors.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { isMissingFile } from '../../shared/error-code.ts'
@@ -206,18 +206,17 @@ export const recordFile = 'build.json'
 const setIdBits = 0o4000 | 0o2000
 
 /** What a walk of a build's tree found that no build Retest installs may hold, each entry by its path in the build. */
-export type TreeProblems = { readonly leaving: readonly string[]; readonly special: readonly string[]; readonly setId: readonly string[] }
+type TreeProblems = { readonly special: readonly string[]; readonly setId: readonly string[] }
 
 /**
- * Walks a build's tree without following a link and names what no installed build may hold: a link that leads outside
- * it, unless `links` is `any`; an entry that is neither a folder, a file nor a link, such as a FIFO, a socket or a
- * device; and a file with its set-user-id or set-group-id bit. A folder may carry the set-group-id bit, which Linux
- * gives every folder made under one that has it, and which lets nothing run as anyone else.
+ * Walks a build's tree without following a link and names what no installed build may hold: an entry that is neither
+ * a folder, a file nor a link, such as a FIFO, a socket or a device; and a file with its set-user-id or set-group-id
+ * bit. Xcode's products hold links of their own, so a link is passed over. A folder may carry the set-group-id bit,
+ * which Linux gives every folder made under one that has it, and which lets nothing run as anyone else.
  *
- * @example (await scanTree(products, { links: 'any' })).special // []
+ * @example (await scanTree(products)).special // []
  */
-export async function scanTree(root: string, options: { readonly links: 'inside' | 'any' } = { links: 'inside' }): Promise<TreeProblems> {
-  const leaving: string[] = []
+async function scanTree(root: string): Promise<TreeProblems> {
   const special: string[] = []
   const setId: string[] = []
   const walk = async (folder: string): Promise<void> => {
@@ -225,28 +224,23 @@ export async function scanTree(root: string, options: { readonly links: 'inside'
       const path = join(folder, name)
       const stats = await lstat(path)
       if (stats.isDirectory()) await walk(path)
-      else if (stats.isSymbolicLink()) {
-        if (options.links === 'any') continue
-        const target = await readlink(path)
-        const inside = relative(root, isAbsolute(target) ? target : resolve(folder, target))
-        if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) leaving.push(`${relative(root, path)} -> ${target}`)
-      } else if (!stats.isFile()) special.push(`${relative(root, path)} (${entryKind(stats)})`)
+      else if (stats.isSymbolicLink()) continue
+      else if (!stats.isFile()) special.push(`${relative(root, path)} (${entryKind(stats)})`)
       else if ((stats.mode & setIdBits) !== 0) setId.push(relative(root, path))
     }
   }
   await walk(root)
-  return { leaving, special, setId }
+  return { special, setId }
 }
 
 /**
  * The problems a tree walk found, as one sentence per kind naming the first five entries of each, the first with
  * `subject`, or undefined when it found none.
  *
- * @example describeTreeProblems({ leaving: [], special: ['LICENSE (a FIFO)'], setId: [] }) // 'It holds entries that are not files, folders or links: LICENSE (a FIFO).'
+ * @example describeTreeProblems({ special: ['LICENSE (a FIFO)'], setId: [] }) // 'It holds entries that are not files, folders or links: LICENSE (a FIFO).'
  */
-export function describeTreeProblems(problems: TreeProblems, subject = 'It'): string | undefined {
+function describeTreeProblems(problems: TreeProblems, subject = 'It'): string | undefined {
   const sentences = [
-    problems.leaving.length === 0 ? undefined : `holds links that lead outside the build: ${problems.leaving.slice(0, 5).join(', ')}.`,
     problems.special.length === 0 ? undefined : `holds entries that are not files, folders or links: ${problems.special.slice(0, 5).join(', ')}.`,
     problems.setId.length === 0 ? undefined : `holds files that would run as their owner or group: ${problems.setId.slice(0, 5).join(', ')}.`,
   ].filter((sentence) => sentence !== undefined)
@@ -321,8 +315,7 @@ async function inspectExecutorBuild(pin: BuildPin, folder: string, options: Insp
     else problems.push(...(await checkRecordedFile(folder, { path: relativeTo(folder, entry.path), sha256: entry.sha256 })))
   }
   if (options.verify === true && problems.length === 0) {
-    // Xcode's products hold links of their own, so only the entries no build may hold are refused here.
-    const unsafe = await scanTree(build.products, { links: 'any' }).then(describeTreeProblems, (error: unknown) => `Its products cannot be walked: ${errorMessage(error)}.`)
+    const unsafe = await scanTree(build.products).then(describeTreeProblems, (error: unknown) => `Its products cannot be walked: ${errorMessage(error)}.`)
     const products = unsafe === undefined ? await folderChecksum(build.products).catch((error: unknown) => `unreadable (${errorMessage(error)})`) : undefined
     if (unsafe !== undefined) problems.push(`In its products at ${build.products}: ${unsafe}`)
     else if (products !== build.productsSha256) problems.push(`Its products at ${build.products} read as ${products}, not the recorded ${build.productsSha256}.`)

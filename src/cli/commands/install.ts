@@ -24,7 +24,7 @@ const options = {
   'media-mirror': value({ placeholder: '<url>', description: 'Install a pinned prebuilt media binary from this mirror; checksums still apply' }),
   offline: flag('Build media with cargo --offline, using already cached pinned crates'),
   list: flag('List the pinned builds for this machine and what the cache holds. Nothing is downloaded'),
-  verify: flag('With --list, read every file of each installed build again and compare the whole with its pin, or with its record where the pin holds no checksum of the whole'),
+  verify: flag("With --list, read each installed build's products again and compare them with its record"),
   json: flag('With --list, print one JSON document'),
 }
 
@@ -35,8 +35,9 @@ export const installCommand: Command = {
   description: [
     'Installs each browser named, chromium, firefox, webkit, chrome or msedge, with the installer of Playwright 1.65.1,',
     'the release Retest drives, where that installer puts it. With no engine named, installs chromium.',
-    'Retest keeps what it builds in its cache: ~/Library/Caches/retest on macOS, $XDG_CACHE_HOME/retest or',
-    '~/.cache/retest on Linux, %LOCALAPPDATA%\\retest on Windows. Nothing is downloaded unless install runs:',
+    'Retest keeps what it builds in its cache. On macOS that is ~/Library/Caches/retest.',
+    'On Linux it is $XDG_CACHE_HOME/retest, or ~/.cache/retest when that is not set.',
+    'On Windows it is %LOCALAPPDATA%\\retest. Nothing is downloaded unless install runs:',
     'run, doctor and --list never download. The native executors are built on this Mac from their pinned commits,',
     'from the checkouts a native run builds from; nothing is cloned. install media builds the shipped Rust crate',
     'with cargo --locked.',
@@ -149,5 +150,5 @@ function pinnedPlatform(platform: BuildPlatform | undefined): BuildPlatform {
 }
 
 function unpinnedMachine(): string {
-  return `Retest pins builds for macOS arm64 and Windows x64, and this machine is ${process.platform} ${process.arch}.`
+  return `Retest pins builds only for macOS arm64, Linux x64 and Windows x64, and this machine is ${process.platform} ${process.arch}.`
 }

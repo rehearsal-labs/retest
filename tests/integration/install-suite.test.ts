@@ -71,7 +71,7 @@ describe('media install', () => {
     await rm(stage, { recursive: true })
     const home = join(folder, 'host-home')
     await mkdir(home)
-    env = { ...process.env, ...cacheHome(home), CARGO_HOME: process.env['CARGO_HOME'] ?? join(homedir(), '.cargo'), RUSTUP_HOME: process.env['RUSTUP_HOME'] ?? join(homedir(), '.rustup'), CARGO_TARGET_DIR: join(folder, 'fresh-target'), RETEST_MEDIA_BINARY: undefined, RETEST_FFMPEG: undefined, RETEST_DOWNLOAD_MIRROR: undefined }
+    env = { ...process.env, ...cacheHome(home), CARGO_HOME: process.env['CARGO_HOME'] ?? join(homedir(), '.cargo'), RUSTUP_HOME: process.env['RUSTUP_HOME'] ?? join(homedir(), '.rustup'), CARGO_TARGET_DIR: join(folder, 'fresh-target'), RETEST_MEDIA_BINARY: undefined, RETEST_FFMPEG: undefined }
   })
 
   after(async () => {

@@ -47,12 +47,12 @@ export function mirrorProblem(mirror: string): string | undefined {
   try {
     url = new URL(mirror)
   } catch {
-    return `${mirrorOption} is not an address.`
+    return `${mirrorOption} is not an address. Give the mirror's https address, such as https://mirror.example.com.`
   }
   const problem = addressProblem(url)
   if (problem !== undefined) return `${mirrorOption}: ${problem}`
-  if (url.search !== '' || mirror.includes('?')) return `${mirrorOption} carries a query, which Retest neither sends to a mirror nor records. Give the mirror's address without it.`
-  if (url.hash !== '' || mirror.includes('#')) return `${mirrorOption} carries a fragment, which Retest neither sends to a mirror nor records. Give the mirror's address without it.`
+  if (url.search !== '' || mirror.includes('?')) return `${mirrorOption} carries a query, which Retest neither sends to a mirror nor records. Give the mirror's address without the query.`
+  if (url.hash !== '' || mirror.includes('#')) return `${mirrorOption} carries a fragment, which Retest neither sends to a mirror nor records. Give the mirror's address without the fragment.`
   return undefined
 }
 
@@ -123,7 +123,8 @@ export function renderInspections(report: InspectionReport): string {
     ...(damaged === 0 ? [] : [style.red(`  ${damaged === 1 ? 'One build does' : `${damaged} builds do`} not match ${damaged === 1 ? 'its record' : 'their records'}.`)]),
     ...(unverifiable === 0 ? [] : [style.red(`  ${unverifiable === 1 ? 'One folder holds a build' : `${unverifiable} folders hold builds`} that Retest does not install and did not check.`)]),
   ]
-  lines.push('', ...(closing.length === 0 ? ['  Nothing was downloaded.'] : closing), '')
+  // The heading's blank line already closes a list with no build in it.
+  lines.push(...(report.inspections.length === 0 ? [] : ['']), ...(closing.length === 0 ? ['  Nothing was downloaded.'] : closing), '')
   return lines.join('\n')
 }
 

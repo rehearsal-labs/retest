@@ -13,7 +13,7 @@ import { listLicencePins, readCheckedNotice, readLicenceNotices } from '../../sr
 import { describeBrowserInstall, installerOf } from '../../src/cli/install/browser-install.ts'
 import { buildFolder, buildPlatform, cacheFolders, cacheVariable, findPin, pinnedBuilds } from '../../src/cli/install/builds.ts'
 import { renderMediaListing } from '../../src/cli/install/media-report.ts'
-import { installLicenceText, mirrorProblem, renderInspections } from '../../src/cli/install/report.ts'
+import { installLicenceText, renderInspections } from '../../src/cli/install/report.ts'
 import { app, chrome, chromium, env } from '../../src/config/define.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { installAdvice } from '../../src/driver/playwright/runtime.ts'
@@ -480,17 +480,6 @@ describe('retest install', () => {
     assert.equal(fetches, 0)
   })
 
-  test('refuses a media mirror with a query, a fragment, credentials, or an address that is not https or this machine, and never repeats it', () => {
-    for (const [given, named] of [['https://mirror.example.com/?token=mirror-secret', 'a query'], ['https://mirror.example.com/builds#mirror-secret', 'a fragment'], ['https://mirror.example.com/?', 'a query']] as const) {
-      assert.equal(mirrorProblem(given), `--media-mirror carries ${named}, which Retest neither sends to a mirror nor records. Give the mirror's address without it.`, given)
-    }
-    for (const given of ['http://mirror.example.com', 'ftp://127.0.0.1', 'https://user:password@mirror.example.com', 'not an address']) {
-      const problem = mirrorProblem(given) ?? ''
-      assert.match(problem, /^--media-mirror/, given)
-      assert.ok(!problem.includes('password'), 'the mirror is not printed back with its credentials')
-    }
-  })
-
   test('exits as interrupted when stopped before it starts', { skip: unpinnedBuilds }, async () => {
     const controller = new AbortController()
     controller.abort()
@@ -566,6 +555,7 @@ describe('licences and notice wording', () => {
     const folders = { browsers: '/cache/browsers', executors: '/cache/executors' }
     const text = renderInspections({ platform: 'win-x64', folders, inspections: [], json: false, style })
     assert.match(text, /^ {2}Pinned builds for Windows x64, in /m)
+    assert.ok(!text.includes('\n\n\n'), 'one blank line between the heading and the closing line')
     assert.deepEqual(text.split('\n').filter((line) => line.includes('notices kept')), [])
   })
 

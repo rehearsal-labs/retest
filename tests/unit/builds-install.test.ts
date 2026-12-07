@@ -128,19 +128,19 @@ describe('archive downloads', () => {
     test('refuses a declared size other than the pinned one before reading the body, and leaves no file', async () => {
       const download = request('/archive.zip', { expectedSize: payload.length + 1 })
       const result = await download.run()
-      assert.deepEqual(result, { ok: false, message: `127.0.0.1:${new URL(origin).port} offers ${payload.length} bytes, and the pinned archive is ${payload.length + 1} bytes.`, stopped: false })
+      assert.deepEqual(result, { ok: false, message: `127.0.0.1:${new URL(origin).port} offers ${payload.length} bytes, and the pinned file is ${payload.length + 1} bytes.`, stopped: false })
       assert.equal(existsSync(download.to), false)
     })
 
     test('stops a body that grows past the pinned size, or ends short of it, and leaves no file', async () => {
       const longer = request('/chunked.zip', { expectedSize: 500 })
-      assert.deepEqual(await longer.run(), { ok: false, message: 'The archive grew past the pinned 500 bytes.', stopped: false })
+      assert.deepEqual(await longer.run(), { ok: false, message: 'The file grew past the pinned 500 bytes.', stopped: false })
       assert.equal(existsSync(longer.to), false)
       const shorter = request('/chunked.zip', { expectedSize: payload.length + 10 })
-      assert.deepEqual(await shorter.run(), { ok: false, message: `The download ended after ${payload.length} bytes, and the pinned archive is ${payload.length + 10} bytes.`, stopped: false })
+      assert.deepEqual(await shorter.run(), { ok: false, message: `The download ended after ${payload.length} bytes, and the pinned file is ${payload.length + 10} bytes.`, stopped: false })
       assert.equal(existsSync(shorter.to), false)
       const unpinned = request('/chunked.zip', { maximumBytes: 2000 })
-      assert.deepEqual(await unpinned.run(), { ok: false, message: 'The archive grew past the 2000 bytes Retest downloads for one archive.', stopped: false })
+      assert.deepEqual(await unpinned.run(), { ok: false, message: 'The file grew past the 2000 bytes Retest downloads for one file.', stopped: false })
     })
 
     test('gives up on a server that stops sending, and on a stop, leaving no file either time', async () => {

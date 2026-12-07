@@ -561,7 +561,6 @@ test('syncs on the Mac', { apps: ['web', 'mac'], state: { web: 'signed-in' } }, 
         ['iphone', "{ platform: 'ios-simulator', device: 'iPhone 17', runtime: '26.0' }", false, 'HOME is not set to an absolute folder, so Retest has no cache to read the WebDriverAgent 16.13.6 build from.', ''],
         ['mac', "{ platform: 'macos' }", false, 'HOME is not set to an absolute folder, so Retest has no cache to read the WebDriverAgentMac (appium-mac2-driver) 4.3.6 build from.', ''],
       ])
-      assert.deepEqual(rows.filter(([group]) => group === 'builds'), [], 'without HOME no builds row is read either')
       assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
     })
 

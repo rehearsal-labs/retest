@@ -32,15 +32,34 @@ runs:
     - name: Name the media binary, ffmpeg and ffprobe to the tests
       shell: bash
       run: node scripts/ci/prepare-macos-integration.ts
-    # The Electron tests run the release of Electron's own npm package, installed outside the checkout. Its installer
-    # checks the download against the checksums the package ships.
+    # The Electron tests run Electron 44.5.1 from Electron's own release, outside the checkout. The zip is checked
+    # against the SHA-256 below, from the release's SHASUMS256.txt, before it is unpacked.
+    - name: Restore the Electron zip
+      id: electron-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/electron-zip
+        key: electron-44.5.1-darwin-arm64
     - name: Install Electron for the Electron tests
       shell: bash
+      env:
+        RETEST_CI_ELECTRON_SHA256: 1d75703019bb16461ae65f3081d7e6f5c0b11e901d0ccb5c343bcf7bcdd6435c
       run: |
         set -euo pipefail
-        npm install --prefix "$RUNNER_TEMP/electron" --no-save --no-audit --no-fund electron@44.5.1
-        node "$RUNNER_TEMP/electron/node_modules/electron/install.js"
-        echo "RETEST_TEST_ELECTRON=$(node -p 'require(process.argv[1])' "$RUNNER_TEMP/electron/node_modules/electron")" >> "$GITHUB_ENV"
+        zip="$RUNNER_TEMP/electron-zip/electron-v44.5.1-darwin-arm64.zip"
+        mkdir -p "$RUNNER_TEMP/electron-zip" "$RUNNER_TEMP/electron"
+        if [ ! -f "$zip" ]; then
+          curl --fail --location --retry 5 --retry-all-errors --output "$zip" https://github.com/electron/electron/releases/download/v44.5.1/electron-v44.5.1-darwin-arm64.zip
+        fi
+        echo "$RETEST_CI_ELECTRON_SHA256  $zip" | shasum -a 256 --check
+        ditto -x -k "$zip" "$RUNNER_TEMP/electron"
+        echo "RETEST_TEST_ELECTRON=$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" >> "$GITHUB_ENV"
+    - name: Save the Electron zip
+      if: ${{ steps.electron-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/electron-zip
+        key: ${{ steps.electron-cache.outputs.cache-primary-key }}
     - name: Restore Playwright browser cache
       id: playwright-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
