@@ -110,6 +110,25 @@ export function countParts(counts: Counts, apart: PassedApart = {}): string[] {
   return parts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`)
 }
 
+/** @example describeStart({ retry: 1 }) // 'started retry 1' */
+export function describeStart(event: { retry?: number | undefined }): string {
+  return event.retry === undefined ? 'started' : `started retry ${event.retry}`
+}
+
+/**
+ * The summary's Tests row, and the Unsteady row apart from it when a test passed only on a retry, as every report
+ * gives them. `across` follows the counts, such as ' across 2 targets'.
+ *
+ * @example testsRows({ passed: 0, failed: 0, error: 0, notRun: 0, inconclusive: 0, unsteady: 1 }, {}, '') // [['Tests', '0 passed'], ['Unsteady', '1 test did not pass at first, then passed on a retry']]
+ */
+export function testsRows(counts: Counts, apart: PassedApart, across: string): [string, string][] {
+  const unsteady = counts.unsteady ?? 0
+  const counted = countParts({ ...counts, unsteady: 0 }, apart).join(' · ') || (unsteady > 0 ? '0 passed' : 'none')
+  const rows: [string, string][] = [['Tests', `${counted}${across}`]]
+  if (unsteady > 0) rows.push(['Unsteady', `${plural(unsteady, 'test')} did not pass at first, then passed on a retry`])
+  return rows
+}
+
 /** What a reader must know about how the run ended besides its exit code: that it checked less than its files hold. */
 export function runNotes(result: { status: RunStatus; complete: boolean; narrowed?: Narrowed | undefined }): string[] {
   return [

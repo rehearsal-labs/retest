@@ -13,7 +13,7 @@ import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
 import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
 import { plural, printable, quoteRecorded, titleWithin } from './format.ts'
-import { recordEvents } from './run-record.ts'
+import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
 
 /*
  * The short trace: what a coding agent reads after a test fails, on one screen whatever the test did.
@@ -94,7 +94,7 @@ export type TraceNetwork =
  */
 export type ShortTrace = {
   /** How the test ended: it failed, ended in an error or could not be decided, or it passed with a warning (`warned`). */
-  status: 'failed' | 'error' | 'inconclusive' | 'warned'
+  status: (typeof cardedStatuses)[number] | 'warned'
   title: string
   file: string
   line: number
@@ -126,7 +126,7 @@ const traceNetworkSchema: Schema<TraceNetwork> = s.discriminatedUnion('state', [
 
 /** The short trace as it travels between the session holder and a door. */
 export const shortTraceSchema: Schema<ShortTrace> = s.object({
-  status: s.enum(['failed', 'error', 'inconclusive', 'warned']),
+  status: s.enum([...cardedStatuses, 'warned']),
   title: s.string(),
   file: s.string(),
   line: s.number({ integer: true, min: 1 }),
@@ -153,7 +153,7 @@ export type TracedRun = { readonly result: RunResult; readonly events: readonly 
 const keptRequests = 10
 
 /**
- * The short trace of a finished run: of its first test that did not pass; when every test passed, of its first test
+ * The short trace of a finished run: of its first test that did not pass or was unsteady; else of its first test
  * that passed with a warning, so such a test never reads as a clean pass; or undefined when every test passed cleanly.
  *
  * @example shortTrace({ result, events, runFolder })?.failure.saw // '"Card declined"'
@@ -165,7 +165,7 @@ export function shortTrace(run: TracedRun): ShortTrace | undefined {
   const test = failed ?? warned
   if (test === undefined) return undefined
   const warning = testWarning(test)
-  const status = test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive' ? test.status : warning === undefined ? undefined : 'warned'
+  const status = isCarded(test.status) ? test.status : warning === undefined ? undefined : 'warned'
   if (status === undefined) return undefined
   const events = attemptEvents(run.events, test)
   const call = failingCall(events, test.failure)
@@ -198,9 +198,9 @@ function warningSentence(warning: { readonly message: string }): string {
   return rest.length === 0 ? rule : `${rule}: ${rest.join(' ')}`
 }
 
-/** Whether a test is one the trace is about: one that failed, ended in an error, or could not be decided. */
+/** Whether a test is one the trace is about: one that failed, ended in an error, could not be decided or was unsteady. */
 export function traceSubject(test: TestResult): boolean {
-  return test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive'
+  return isCarded(test.status)
 }
 
 /**
@@ -230,7 +230,8 @@ const stepColumn = 30
 const shownSteps = 4
 
 function headLines(trace: ShortTrace): string[] {
-  const word = trace.status === 'failed' ? 'FAIL' : trace.status === 'error' ? 'ERROR' : trace.status === 'warned' ? 'WARNING' : 'INCONCLUSIVE'
+  const words = { failed: 'FAIL', error: 'ERROR', warned: 'WARNING', inconclusive: 'INCONCLUSIVE', unsteady: 'UNSTEADY' } as const
+  const word = words[trace.status]
   const head = `${word} ${trace.title}`
   const where = `${trace.file}:${trace.line}`
   const right = `${where}   ${clock(trace.durationMs)}`

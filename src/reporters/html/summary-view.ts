@@ -7,7 +7,7 @@ import type { TestEntry } from './test-view.ts'
 import { diagnosticsTotals } from '../../diagnostics/report.ts'
 import { countEvaluations } from '../../evaluation/report.ts'
 import { describeFileProblem, runFailureToShow } from '../failure-card.ts'
-import { countParts, describeBaselinesWritten, describeNarrowed, failureLabel, formatDetail, formatDuration, runNotes, testTitle } from '../format.ts'
+import { describeBaselinesWritten, describeNarrowed, failureLabel, formatDetail, formatDuration, runNotes, testsRows, testTitle } from '../format.ts'
 import { countHostChecks } from '../host-checks.ts'
 import { describeBrowser, describeNative, describeNotEnforced, targetSummaries, unenforcedTargets, variantLabel } from '../targets.ts'
 import { countRawPassed, rawPassedSentence } from '../../protocol/raw-access.ts'
@@ -22,6 +22,7 @@ const runWords: Record<RunStatus, { mark: string; word: string; tone: string }> 
   failed: { mark: '✗', word: 'Failed', tone: 'failed' },
   error: { mark: '!', word: 'Could not check everything', tone: 'error' },
   interrupted: { mark: '!', word: 'Interrupted', tone: 'error' },
+  unsteady: { mark: '~', word: 'Unsteady', tone: 'unsteady' },
 }
 
 /** How a run ended, in words, as the page title and heading say it. */
@@ -50,7 +51,7 @@ function countsView(context: ReportContext): Markup {
   const { result } = context.input
   const tests = result.files.flatMap((file) => file.tests)
   const summaries = targetSummaries(result, context.targets)
-  const rows: [string, string][] = [['Tests', `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || 'none'}${summaries.length > 1 ? ` across ${summaries.length} targets` : ''}`]]
+  const rows = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, summaries.length > 1 ? ` across ${summaries.length} targets` : '')
   const checks = countChecks(context)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   const hostChecks = countHostChecks(tests)

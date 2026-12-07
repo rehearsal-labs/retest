@@ -64,6 +64,7 @@ import { sha256Hex } from '../shared/sha256.ts'
 import { attemptEnding, canonicalJson, withFinalBundle } from '../protocol/execution.ts'
 import { errorMessage, failure, withAlso } from '../protocol/failures.ts'
 import { runResultSchema } from '../protocol/result.ts'
+import { retriesProblem } from '../protocol/retries.ts'
 import { appLogFile, browserLogFile, childLogFile, stateFile, targetBrowserLogFile, testId, testTitle } from '../protocol/run-folder.ts'
 import { originOf, withoutCredentials } from '../protocol/url.ts'
 import { variantKey } from '../protocol/variant.ts'
@@ -146,6 +147,15 @@ const finishMarginMs = 5000
 // run.
 const lossHearingMs = 1000
 
+// Whether an attempt runs again: it failed or ended in an error a retry can change, with nothing left to clean up, or
+// it passed a retry with a warning. A refusal of the test's code fails again, and an action whose outcome is unknown may
+// already have reached the app (R4).
+function retryable({ status, failure: ended, cleanupFailures, warning }: { status: TestStatus; failure?: Failure | undefined; cleanupFailures?: readonly Failure[] | undefined; warning?: TestWarning | undefined }): boolean {
+  if (status === 'unsteady') return warning !== undefined
+  const fixed = ['usage', 'unsupported', 'outcome_unknown'].includes(ended?.class ?? '')
+  return (status === 'failed' || status === 'error') && (cleanupFailures ?? []).length === 0 && !fixed
+}
+
 // Whether an attempt's verdict is its page answering that it was lost, in the words every web driver shares
 // (`connectionEnded`): lost before its input, or after it with the outcome unknown, marked `lost` in its details. An
 // outcome the guard could not tell carries a reason too, with the browser alive, and is no loss (review 3, finding 8).
@@ -210,6 +220,8 @@ type Finished = Described & {
   evaluated?: EvaluationRecord[]
   /** The file's process ended on its own during the body. */
   crashed?: boolean
+  /** The file's process ended during the attempt, or Retest ended it, so no later attempt runs in it. */
+  processEnded?: true
   /** Every failure the parent saw for itself during the attempt, which an ending that names a check, a crash or an unknown outcome needs. */
   seen?: readonly Failure[]
   /** A browser of the attempt was gone when its checks were over. */
@@ -387,6 +399,7 @@ export class RunSession {
   readonly #recording: RecordingSettings
   /** Keeps a page open past the run's end, in a run of one test that asks. */
   readonly #keeper: PageKeeper | undefined
+  readonly #retries: number
   readonly #pixels: ReadonlyMap<string, AppPixelRules>
   /** Whether any app of the run is recorded; only then is a media process ever started, or evidence written. */
   readonly #recordsApps: boolean
@@ -506,9 +519,13 @@ export class RunSession {
     this.#hostProblems = [sessionOptionsProblem(options.sessions), preparationsProblem, requirementProblem, appBuildsProblem(options.appBuilds, appNames)]
     const keepProblem = keep === undefined ? undefined : keepOptionProblem(keep)
     if (keepProblem !== undefined) this.#hostProblems.push(keepProblem)
+    const retriesIssue = options.retries === undefined ? undefined : retriesProblem(options.retries)
+    if (retriesIssue !== undefined) this.#hostProblems.push(failure('usage', `retries: ${retriesIssue}.`))
     const environment = options.testEnvironment === undefined ? {} : { environment: options.testEnvironment }
     const secretNames = apps.kind === 'config' ? [...apps.secrets.keys()] : []
     this.#keeper = keep === undefined || keepProblem !== undefined ? undefined : new PageKeeper({ when: keep, redactor: this.#redactor, store, secrets: secretNames, hiddenVariables: this.#hiddenVariables, ...environment, ...this.#testIdAttribute() })
+    // A run that keeps a screen keeps the first failure's, so it runs no retry, whatever the config says.
+    this.#retries = keep === undefined ? (options.retries ?? (apps.kind === 'config' ? apps.config.retries : undefined) ?? 0) : 0
     // The host's block replaces the config's; one that cannot be read refuses the run before it loads anything.
     const diagnostics = resolveDiagnostics(options.diagnostics, apps.kind === 'config' ? apps.config.diagnostics : undefined)
     this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
@@ -981,20 +998,21 @@ export class RunSession {
   }
 
   // A test that failed or ended in an error runs again in the same process, up to the run's retries, while the process
-  // lives and the run goes on. Its result stays its first attempt's, failure included (R5): a later attempt that passed
-  // makes it unsteady, never passed, and a pass with a rule's warning proves nothing, so the test stays failed.
+  // lives and the run goes on. Its result stays its first attempt's, failure included (R5). It is unsteady only when a
+  // retry passed with no warning: a retry that passed with one proves nothing, so the next retry runs.
   async #runRetried(child: TestFileProcess, attempt: Attempt, described: Described, planned: Planned, place: { notRunReason: Failure | undefined; worker: number; modules: AttemptModules }): Promise<TestOutcome> {
     const first = await this.#runAttempt(child, described, planned, place)
     let last = first
     let attempts = 1
-    const retries = this.#options.retries ?? (this.#options.apps.kind === 'config' ? this.#options.apps.config.retries : undefined) ?? 0
-    while ((last.result.status === 'failed' || last.result.status === 'error') && attempts <= retries && last.laterTests === undefined && child.exit === undefined && this.#stopReason === undefined) {
+    while (retryable(last.result) && attempts <= this.#retries && last.laterTests === undefined && child.exit === undefined && this.#stopReason === undefined) {
       const modules = { ...place.modules, known: last.paths ?? place.modules.known }
       last = await this.#runAttempt(child, { ...this.#describe(attempt, planned), retry: attempts }, planned, { ...place, modules })
       attempts += 1
     }
     if (attempts === 1) return first
-    return { ...last, result: { ...first.result, status: last.result.status === 'unsteady' ? 'unsteady' : first.result.status, attempts } }
+    const status = last.result.status === 'unsteady' && last.result.warning === undefined ? 'unsteady' : first.result.status
+    // A setup that ends failed keeps its state from its dependents, whatever a retry saved.
+    return { ...last, result: this.#settled(described, { ...first.result, status, attempts }) }
   }
 
   // An attempt acquires everything it needs before anything is launched for it, in the acquisition order of
@@ -1256,7 +1274,8 @@ export class RunSession {
     const recorded = ran.kind === 'not_run' && ran.recordings !== undefined ? { recordings: ran.recordings } : {}
     if (ran.kind === 'not_run') return { result: this.#notRun(described, ran.reason, [...ran.cleanupFailures, ...quitFailures, ...cleaned.failures], { ...records, ...recorded }), ...leftOpen }
     const grown = this.#finalBundle(modules, ran.paths, execution)
-    const result = this.#finishTest({ ...ran.finished, ...records, ...grown, cleanupFailures: [...ran.finished.cleanupFailures, ...quitFailures, ...cleaned.failures] })
+    const ended = ran.laterTests === undefined ? {} : { processEnded: true as const }
+    const result = this.#finishTest({ ...ran.finished, ...records, ...grown, ...ended, cleanupFailures: [...ran.finished.cleanupFailures, ...quitFailures, ...cleaned.failures] })
     return { result, ...(ran.laterTests === undefined ? {} : { laterTests: ran.laterTests }), ...(ran.paths === undefined ? {} : { paths: ran.paths }), ...leftOpen }
   }
 
@@ -1620,7 +1639,7 @@ export class RunSession {
     const target = app === undefined ? undefined : targets[app]
     if (test.registered.setup !== true || target === undefined) return result
     const key = stateKey(test.registered.name, target)
-    if (result.failure === undefined) this.#states.set(key, { ok: true })
+    if (result.failure === undefined || result.status === 'unsteady') this.#states.set(key, { ok: true })
     else this.#states.set(key, { ok: false, failure: result.failure, target })
     return result
   }
@@ -1767,13 +1786,16 @@ export class RunSession {
   }
 
   // A passed attempt that proved nothing keeps its status, carries no failure and says why in its own `warning`; its
-  // ending is a pass too. A retry that passed with no warning is unsteady, in its event and its result.
+  // ending is a pass too. A retry that passed is unsteady, never passed, in its event, its ending and its result, its
+  // warning kept.
   #finishTest(finished: Finished): TestResult {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
     const warning = status === 'passed' ? finished.warning : undefined
-    const shown = finished.retry !== undefined && status === 'passed' && warning === undefined ? 'unsteady' : status
+    const shown = finished.retry !== undefined && status === 'passed' ? 'unsteady' : status
+    // A test whose file's process ended runs no retry it had left, and its last attempt says so.
+    const stopped = finished.processEnded === true && (finished.retry ?? 0) < this.#retries && retryable({ status: shown, failure: problem, cleanupFailures, warning })
     // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
     const unguarded = {
@@ -1790,7 +1812,7 @@ export class RunSession {
     const checks = hostCheckResults(finished.checked ?? notRunHostChecks(finished.hostChecks))
     const evaluated = evaluationResults(finished.evaluated ?? this.#notRunEvaluations(finished))
     const ending = attemptEnding({
-      status,
+      status: shown,
       failure: problem,
       cleanupFailures,
       hostChecks: checks.hostChecks,
@@ -1803,8 +1825,8 @@ export class RunSession {
     const { finalBundle } = finished
     const bundle = finalBundle === undefined ? {} : { bundle: finalBundle }
     const evidenceStatus = this.#evidenceOf(attemptId, finished.recordings)
-    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status: shown, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
-    const recordings = this.#retain(attemptId, status, finished.recordings)
+    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status: shown, durationMs, assertionCount, ...outcome, ending, ...(stopped ? { retriesStopped: true } : {}), ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
+    const recordings = this.#retain(attemptId, shown, finished.recordings)
     const execution = finished.execution === undefined ? undefined : withFinalBundle(finished.execution, finalBundle)
     const records = attemptRecords({ ...finished, ...(execution === undefined ? {} : { execution }) })
     const diagnostics = finished.diagnostics === undefined || finished.diagnostics.length === 0 ? {} : { diagnostics: finished.diagnostics }

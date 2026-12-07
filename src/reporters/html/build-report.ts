@@ -3,7 +3,7 @@ import type { ReportContext, ReportInput } from './report-context.ts'
 import type { TestEntry } from './test-view.ts'
 import { readReportCodeFrame, type CodeFrame } from '../code-frame.ts'
 import { failureCards, testCard } from '../failure-card.ts'
-import { recordEvents } from '../run-record.ts'
+import { isCarded, recordEvents } from '../run-record.ts'
 import { runTargets } from '../targets.ts'
 import { ArtifactFiles } from './artifact-files.ts'
 import { testEvidence } from './evidence-status.ts'
@@ -37,8 +37,7 @@ export async function buildReport(input: ReportInput): Promise<string> {
   const cardOptions = { record, runFolder: input.shown, targets }
   const entries: TestEntry[] = input.result.files.flatMap((file) => file.tests).map((test, index) => {
     const events = record.test(test.testId, test.variantKey)?.events ?? []
-    const failing = test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive' || test.status === 'unsteady'
-    return { test, id: `test-${index + 1}`, events, card: failing ? testCard(test, cardOptions) : undefined, evidence: testEvidence(test, events, context.files) }
+    return { test, id: `test-${index + 1}`, events, card: isCarded(test.status) ? testCard(test, cardOptions) : undefined, evidence: testEvidence(test, events, context.files) }
   })
   const cards = failureCards(input.result, cardOptions)
   const sources = new Map<string, CodeFrame>()

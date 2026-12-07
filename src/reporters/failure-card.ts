@@ -6,7 +6,7 @@ import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { FileResult, RunResult, TestResult } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
 import type { FailedHostCheck, NotRunHostCheck } from './host-checks.ts'
-import type { EventOfType, RunRecord, TestEvent } from './run-record.ts'
+import { isCarded, type EventOfType, type RunRecord, type TestEvent } from './run-record.ts'
 import type { RunTargets } from './targets.ts'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -40,6 +40,8 @@ export type CardTest = {
   targets?: Variant
   /** How many attempts ran, when the test was retried. */
   attempts?: number
+  /** The file's process ended, so the retries the test had left did not run. */
+  retriesStopped?: true
 }
 
 type CardSubject = { test: CardTest; fileProblem?: never } | { test?: never; fileProblem: FileProblem }
@@ -105,7 +107,7 @@ export function failureCards(result: RunResult, options: CardOptions): FailureCa
     const problem = fileProblemOf(file)
     if (problem === 'collection') cards.push(fileCard(file, problem, options))
     for (const test of file.tests) {
-      if (test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive' || test.status === 'unsteady') cards.push(testCard(test, options))
+      if (isCarded(test.status)) cards.push(testCard(test, options))
     }
     if (problem === 'process') cards.push(fileCard(file, problem, options))
   }
@@ -118,6 +120,7 @@ export function failureCards(result: RunResult, options: CardOptions): FailureCa
  * @example describeAttempts({ ...test, status: 'unsteady', attempts: 2 }) // '2, the last one passed'
  */
 export function describeAttempts(test: CardTest | undefined): string | undefined {
+  if (test?.retriesStopped === true) return `${test.attempts ?? 1}. The process for this file ended, so ${test.attempts === undefined ? 'no retry' : 'no further retry'} ran`
   if (test?.attempts === undefined) return undefined
   return test.status === 'unsteady' ? `${test.attempts}, the last one passed` : String(test.attempts)
 }
@@ -255,6 +258,7 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
       durationMs,
       ...(targets === undefined ? {} : { targets }),
       ...(attempts === undefined ? {} : { attempts }),
+      ...(record?.finished?.retriesStopped === true ? { retriesStopped: true } : {}),
     },
     ...(variant === undefined ? {} : { variant }),
     ...(failure === undefined ? {} : { failure }),

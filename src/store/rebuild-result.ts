@@ -109,18 +109,21 @@ function fileResult(file: FileRecord, { endMs, finished, removed }: { endMs: num
   }
   const failed = file.failed === undefined ? {} : { failure: file.failed.failure }
   const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : file.tests
-  return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => retried(testResult(test, endMs, removed), test)) }
+  return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => retried(test, endMs, removed)) }
 }
 
-// A retried test keeps its first attempt's status and failure, and is unsteady when its last attempt was, as the run
-// wrote it (R5).
-function retried(result: TestResult, test: TestRecord): TestResult {
+// A retried test is its first attempt, as the run wrote it (R5), with the attempts that ran. It is unsteady when its
+// last retry passed with no warning.
+function retried(test: TestRecord, endMs: number, removed: ReadonlySet<string>): TestResult {
   const ends = test.events.filter((event): event is EventOfType<'test.finished'> => event.type === 'test.finished')
   const [first] = ends
-  if (first === undefined || ends.length < 2) return result
-  const { failure: _last, ...rest } = result
-  const status = result.status === 'unsteady' ? 'unsteady' : first.status
-  return { ...rest, status, ...(first.failure === undefined ? {} : { failure: first.failure }), attempts: ends.length }
+  const last = ends.at(-1)
+  if (first === undefined || last === undefined || ends.length < 2) return testResult(test, endMs, removed)
+  const events = test.events.filter((event) => !('attemptId' in event) || event.attemptId === first.attemptId)
+  const started = events.find((event): event is EventOfType<'test.started'> => event.type === 'test.started')
+  const result = testResult({ ...test, events, started, finished: first }, endMs, removed)
+  const status = last.status === 'unsteady' && last.warning === undefined ? 'unsteady' : result.status
+  return { ...result, status, attempts: ends.length }
 }
 
 function browserInfo(event: EventOfType<'browser.started'>): BrowserInfo {

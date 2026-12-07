@@ -76,7 +76,8 @@ export type RunOutcome = { status: RunStatus; exitCode: ExitCode; complete: bool
  * caller stopped it with; 2 when nothing trustworthy came out, a host's check among it; 1 when a test failed its checks; 2 when anything
  * else did not finish cleanly, including a file whose process failed outside its tests, evidence the run required
  * that is missing or incomplete, and a test that passed with a rule's warning in a strict run; otherwise 0.
- * A test that passed with a warning counts as passed. An unsteady test, which passed only on a retry, fails nothing here.
+ * A test that passed with a warning counts as passed. An unsteady test, which passed only on a retry, fails nothing, and
+ * a run that exits 0 with one is unsteady.
  *
  * @example runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files }).exitCode
  */
@@ -84,7 +85,7 @@ export function runOutcome(facts: RunFacts): RunOutcome {
   const counts = countTests(facts.files)
   const exitCode = decideExitCode(facts, counts)
   const problem = runFailure(facts, counts)
-  const outcome = { status: runStatus(exitCode), exitCode, complete: isComplete(facts), counts }
+  const outcome = { status: runStatus(exitCode, counts), exitCode, complete: isComplete(facts), counts }
   return problem === undefined ? outcome : { ...outcome, failure: problem }
 }
 
@@ -205,10 +206,10 @@ function hasUnfinishedWork(files: readonly FileResult[]): boolean {
   return files.some((file) => file.failure !== undefined || file.tests.some((test) => (test.cleanupFailures?.length ?? 0) > 0))
 }
 
-function runStatus(exitCode: ExitCode): RunStatus {
+function runStatus(exitCode: ExitCode, counts: Counts): RunStatus {
   switch (exitCode) {
     case 0:
-      return 'passed'
+      return (counts.unsteady ?? 0) > 0 ? 'unsteady' : 'passed'
     case 1:
       return 'failed'
     case 2:

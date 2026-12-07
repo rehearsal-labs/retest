@@ -17,7 +17,7 @@ import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
 import { describeRouteChange } from '../../reporters/routes.ts'
-import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describeLooksCount, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
+import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describeLooksCount, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStart, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
 import { describeLeaseParts } from '../../runner/resources.ts'
 import { describeHostCheck, hostCheckPage } from '../../reporters/host-checks.ts'
 import { visibleLength } from '../../reporters/style.ts'
@@ -125,7 +125,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'native.ended':
       return ['native session ended', ...(event.unknownOutcomes.length === 0 ? [] : [`${event.unknownOutcomes.length} unknown outcomes were retained`])]
     case 'test.started':
-      return [event.retry === undefined ? 'started' : `started retry ${event.retry}`]
+      return [describeStart(event)]
     case 'lock.acquired':
       return [describeLocks(event)]
     case 'session.reserved':
@@ -197,7 +197,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'diagnostics.started':
       return [style.dim('diagnostics capture started')]
     case 'diagnostics.finished':
-      return [style.dim(`diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}`)]
+      return [style.dim(`diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}`), ...(event.diagnostics.path === undefined ? [] : [`file ${join(options.runFolder, event.diagnostics.path)}`])]
     case 'recording.started':
       return [`recording ${event.number} started: ${event.source}, ${event.mode}, ${event.fps} fps`, `session ${event.sessionId}`, `output ${join(options.runFolder, event.path)}`]
     case 'recording.finished': {

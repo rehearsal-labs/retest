@@ -13,6 +13,10 @@ import { hasElementIdentity } from '../../src/agent/identity.ts'
 import { stepFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { formatGitHubAnnotations, formatGitHubSummary } from '../../src/reporters/github.ts'
+import { renderJunitXml } from '../../src/reporters/junit.ts'
+import { recordEvents } from '../../src/reporters/run-record.ts'
 import { shortTrace } from '../../src/reporters/trace.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { stepsRecordSchema, type StepsRecord } from '../../src/runner/step-pictures.ts'
@@ -1123,7 +1127,37 @@ test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
       assert.equal(eventsOf(run.events, 'assertion.failed').length, 1, "the first attempt's failed check stays in the events")
       assert.match(run.stdout, /- Expected +"Saved"\n.*\+ Received +"Ready"/s, 'the terminal prints the first failure in full')
       assert.match(run.stdout, /^ +Attempts +2, the last one passed$/m)
-      assert.match(run.stdout, /^ {2}Tests +0 passed\n {2}Unsteady +1 test failed, then passed on a retry$/m)
+      assert.match(run.stdout, /^ {2}Tests +0 passed\n {2}Unsteady +1 test did not pass at first, then passed on a retry$/m)
+    })
+
+    await t.test('R5: no report shows a run whose only test was unsteady as passed', async () => {
+      const result = resultOf(run)
+      const record = recordEvents(run.events)
+      assert.deepEqual([result.status, result.exitCode], ['unsteady', 0], 'result.json')
+      assert.deepEqual(eventsOf(run.events, 'run.finished').map((event) => event.status), ['unsteady'], 'the events, as jsonl prints them')
+      assert.match(run.stdout, /retry 1 · \d+ ms {2}unsteady$/m, 'the terminal')
+      assert.doesNotMatch(run.stdout, /^ {2}Tests .*[1-9] passed/m)
+      let agent = ''
+      const reporter = createAgentReporter({ stdout: { write: (text: string) => void (agent += text) }, runFolder: run.output })
+      for (const event of run.events) await reporter.onEvent(event)
+      await reporter.onRunEnd(result)
+      assert.match(agent, /^unsteady \S+ R5: a failed check stays/m, 'the agent report')
+      assert.match(agent, /^ {2}attempts 2, the last one passed$/m)
+      const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
+      assert.equal(reported.exit.code, 0, reported.stderr)
+      const html = await readFile(join(run.output, 'report.html'), 'utf8')
+      assert.match(html, /<title>Retest run \S+: Unsteady<\/title>/, 'the HTML report')
+      assert.match(html, /<h1>Retest run <span class="status status-unsteady">~ Unsteady<\/span><\/h1>/)
+      assert.match(html, /"status":"unsteady","exitCode":0/)
+      assert.match(html, /Unsteady<\/span> 1 test did not pass at first, then passed on a retry/)
+      assert.match(html, /Attempts<\/[a-z]+>.*2, the last one passed/s)
+      const junit = renderJunitXml(result, { record, runFolder: run.output })
+      assert.match(junit, /failures="0" errors="0"/, 'the JUnit report')
+      assert.match(junit, /<testcase [^>]*>\n\s*<flakyFailure message="[^"]*" type="check_failed">/)
+      assert.match(formatGitHubAnnotations(result, { record, runFolder: run.output }), /^::warning file=[^:]+,line=\d+::/m, 'the GitHub annotation')
+      assert.match(formatGitHubSummary(result, { record, runFolder: run.output }), /\| Tests \| Unsteady \| Time \| Exit \|\n\| --- \| --- \| --- \| --- \|\n\| 0 passed \| 1 test did not pass at first/)
+      const trace = shortTrace({ result, events: run.events, runFolder: run.output })
+      assert.equal(trace?.status, 'unsteady', 'the short trace')
     })
   })
 

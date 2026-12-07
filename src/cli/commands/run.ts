@@ -12,6 +12,7 @@ import type { ConnectSession } from './session.ts'
 import { readdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { maxRetries } from '../../protocol/retries.ts'
 import { defaultRunFolder } from '../../protocol/run-folder.ts'
 import { defaultTimeouts, formatTimeouts, mergeTimeouts, parseTimeouts, type Timeouts } from '../../protocol/timeouts.ts'
 import { retestCommand } from '../../reporters/commands.ts'
@@ -72,7 +73,7 @@ const options = {
   }),
   retries: value({
     placeholder: '<n>',
-    description: 'How many times a test that failed runs again. A test that passes\non a retry is unsteady, never passed. Default: the config\'s retries, or 0',
+    description: `How many times a test that failed or ended in an error runs again,\nfrom 0 to ${maxRetries}. A test that passes on a retry is unsteady, never passed.\nA test that ran out of time or whose process crashed is not retried.\nDefault: the config's retries, or 0`,
   }),
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
@@ -170,6 +171,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   })
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
+  const retries = readCount('--retries', parsed.value('retries'), 0, maxRetries)
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
   if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
   if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
@@ -193,23 +195,18 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
     ...(parsed.flag('strict') ? { strict: true } : {}),
-    ...readRetries(parsed.value('retries')),
+    ...(retries === undefined ? {} : { retries }),
     ...(recording === undefined ? {} : { recording }),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
 }
 
-function readCount(flagName: string, value: string | undefined): number | undefined {
+function readCount(flagName: string, value: string | undefined, least = 1, most = Number.MAX_SAFE_INTEGER): number | undefined {
   if (value === undefined) return undefined
-  if (!/^[1-9]\d*$/.test(value)) throw new UsageError(`${flagName} takes a whole number from 1, not ${value}.`)
-  return Number(value)
-}
-
-function readRetries(value: string | undefined): { retries?: number } {
-  if (value === undefined) return {}
-  if (!/^\d+$/.test(value)) throw new UsageError(`--retries takes a whole number from 0, not ${value}.`)
-  return { retries: Number(value) }
+  const count = /^\d+$/.test(value) ? Number(value) : Number.NaN
+  if (count >= least && count <= most) return count
+  throw new UsageError(`${flagName} takes a whole number from ${least}${most === Number.MAX_SAFE_INTEGER ? '' : ` to ${most}`}, not ${value}.`)
 }
 
 function recordingOverride(mode: string | undefined, configured: RecordingSettings | undefined): RecordingConfig | undefined {

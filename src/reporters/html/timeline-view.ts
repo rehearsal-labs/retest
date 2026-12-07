@@ -24,6 +24,7 @@ import {
   describeResources,
   describeSessions,
   describeSessionsReleased,
+  describeStart,
   describeStateEvent,
   failureLabel,
   formatDuration,
@@ -136,7 +137,7 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
     case 'native.ended':
       return { what: 'native session ended', ...(event.unknownOutcomes.length === 0 ? {} : { mark: 'warning' as const, details: [`${plural(event.unknownOutcomes.length, 'action')} with an unknown outcome kept`] }) }
     case 'test.started':
-      return { what: event.retry === undefined ? 'started' : `started retry ${event.retry}` }
+      return { what: describeStart(event) }
     case 'lock.acquired':
       return { what: describeLocks(event) }
     case 'session.reserved':
@@ -199,7 +200,9 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
     case 'recording.finished': {
       const { recording } = event
       const what = `recording ${recording.sequence} ${recording.status === 'complete' ? 'complete' : recording.status}`
-      return recording.status === 'complete' ? { what } : { what, mark: 'warning', details: recording.gaps.map((gap) => gap.message) }
+      // Each attempt's video is named, so a retry's is found as its first attempt's is.
+      const video = recording.path === undefined ? [] : [`video ${recording.path}`]
+      return recording.status === 'complete' ? { what, details: video } : { what, mark: 'warning', details: [...recording.gaps.map((gap) => gap.message), ...video] }
     }
     case 'artifact.removal_requested':
       return { what: `retention removal requested: ${event.kind} ${event.path}`, details: [`${event.reason}, ${event.moment}, ${event.bytes} bytes`] }
@@ -216,7 +219,7 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
     case 'diagnostics.started':
       return { what: 'diagnostics capture started' }
     case 'diagnostics.finished':
-      return { what: `diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}` }
+      return { what: `diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}`, details: event.diagnostics.path === undefined ? [] : [`file ${event.diagnostics.path}`] }
     case 'test.finished':
       return { what: statusLabel(event.status).toLowerCase(), ...(event.status === 'not_run' || event.status === 'skipped' ? {} : { took: event.durationMs }) }
     default:

@@ -10,6 +10,7 @@ import { readDiagnostics } from '../diagnostics/policy.ts'
 import { defaultTestIdAttribute, testIdAttributeProblem } from '../protocol/locator.ts'
 import { tagOperators } from '../protocol/names.ts'
 import { describeChoices, describeValue, isPlainObject, s } from '../protocol/schema.ts'
+import { retriesProblem } from '../protocol/retries.ts'
 import { maxTimeout, partialTimeoutsSchema } from '../protocol/timeouts.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { configKey, Problems } from './problems.ts'
@@ -71,7 +72,9 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const pixels = readPixels(value['pixels'], problems, declaredApps)
   const recording = readRecording(value['recording'], problems, declaredApps, pixels ?? new Map())
   const strict = value['strict'] === undefined ? undefined : problems.check(s.boolean(), value['strict'], ['strict'])
-  const retries = value['retries'] === undefined ? undefined : problems.check(s.number({ integer: true, min: 0 }), value['retries'], ['retries'])
+  const retriesIssue = value['retries'] === undefined ? undefined : retriesProblem(value['retries'])
+  if (retriesIssue !== undefined) problems.add(['retries'], retriesIssue)
+  const retries = retriesIssue === undefined && typeof value['retries'] === 'number' ? value['retries'] : undefined
   return {
     file,
     apps,

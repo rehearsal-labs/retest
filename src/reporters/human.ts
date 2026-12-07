@@ -38,6 +38,7 @@ import {
   messageLines,
   plural,
   runNotes,
+  testsRows,
   testTitle,
   titleWithin,
 } from './format.ts'
@@ -251,7 +252,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const unsteady = event.status === 'unsteady' ? `  ${style.yellow('unsteady')}` : ''
   const borrowed = test?.setupFor === undefined || event.status === 'not_run' ? [] : [describeBorrowedSetup(test.name, test.file, test.setupFor)]
   const states = (test?.events ?? []).flatMap((noted) => {
-    if (noted.type === 'state.saved' || noted.type === 'state.restored') return [describeStateEvent(noted)]
+    if ((noted.type === 'state.saved' || noted.type === 'state.restored') && noted.attemptId === event.attemptId) return [describeStateEvent(noted)]
     if (noted.type === 'session.reserved' && noted.attemptId === event.attemptId) return [describeSessions(noted)]
     if (noted.type === 'lease.expired' && noted.attemptId === event.attemptId) return [describeLeaseExpired(noted)]
     if (noted.type === 'resource.acquired' && noted.attemptId === event.attemptId) return waitNotes(describeResources(noted), noted)
@@ -365,11 +366,7 @@ function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
   const summaries = targetSummaries(result, context.targets)
   const tests = result.files.flatMap((file) => file.tests)
-  // Unsteady tests are counted on a line of their own, apart from the tests that passed or failed.
-  const unsteady = result.counts.unsteady ?? 0
-  const counted = countParts({ ...result.counts, unsteady: 0 }, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || (unsteady > 0 ? '0 passed' : 'none')
-  const rows: [string, string][] = [['Tests', `${counted}${acrossTargets(summaries.length)}`]]
-  if (unsteady > 0) rows.push(['Unsteady', `${plural(unsteady, 'test')} failed, then passed on a retry`])
+  const rows = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, acrossTargets(summaries.length))
   const checks = countChecks(context.checks)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   if (result.neverMatchedChecks !== undefined) rows.push(['No match', describeNeverMatched(result.neverMatchedChecks)])
