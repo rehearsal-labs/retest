@@ -2,6 +2,63 @@
 
 Retest publishes releases from `main` through the Promote workflow. Each entry names what a test can do that it could not before, and on which engines it was checked.
 
+## 0.7.0
+
+Retest 0.7.0 makes strict runs the default and runs a file's targets side by side.
+It adds retries with the unsteady outcome, block hooks, fixtures, shares, watch mode, a step viewer and CI reports.
+One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the package to 2.2 MB.
+
+### Breaking changes
+
+- **Strict runs are the default.** A test that passes with a rule's warning, such as no check, makes the run exit 2. Pass `--no-strict` or set `strict: false` in `retest.config.ts` for the old behaviour ([Strict runs](docs/run.md#strict-runs-and-warnings)).
+- **Tests with `{ raw: true }` do not start in a strict run.** Retest refuses them before any browser starts. Pass `--no-strict` or set `strict: false` to run them ([Raw Playwright access](docs/rules.md#raw-playwright-access)).
+- **Checks in hooks and fixtures do not count for R2.** A test whose only page checks sit in hooks or fixtures gets a warning and exits 2. Add an `expect()` in the test itself ([Rule R2](docs/rules.md#r2-must-check)).
+- **A stopped `start` app server ends the run.** After each test, Retest checks `start.ready` with a 1 s limit. No answer ends the test as `Server lost` with exit 2, or 1 if another test failed. Keep the server up, or use `baseUrl` alone ([Starting the app server](docs/start.md#starting-the-app-server)).
+- **Short trace labels use sentence case, and `--keep` prints the outcome first.** Short traces print `Failed`, `Error`, `Warning`, `Inconclusive` and `Unsteady` where 0.6.0 printed capitals. `retest run --keep` and MCP `run` print the run outcome before the trace; update parsers that read them ([Coding agents](docs/coding-agents.md)).
+- **`retest install media` is removed.** Calling it exits 2. Run `npx retest install chromium`, which installs Playwright's `ffmpeg` beside the browser ([CLI reference](docs/reference/cli.md#retest-install-options)).
+- **`retest install electron` is removed.** Point `executablePath` in `retest.config.ts` at your app's own Electron binary. `retest install --list` and `retest licences` no longer list Electron ([Electron apps](docs/phones-and-desktop.md#electron-apps)).
+- **Native media variables, install flags and host overrides are gone.** `RETEST_MEDIA_BINARY`, `RETEST_FFMPEG` and `RETEST_DOWNLOAD_MIRROR` are no longer read, and `runFiles`'s `media` option does nothing. `retest install` drops `--offline`, `--media-binary` and `--media-mirror`. Remove them from scripts and use `PLAYWRIGHT_BROWSERS_PATH` or `PLAYWRIGHT_DOWNLOAD_HOST` for browsers ([CLI reference](docs/reference/cli.md#environment-variables), [Host API](docs/reference/host-api.md#run-tests-from-code-runfiles)).
+- **Counts with leading zeros are refused.** `--workers`, `--browsers`, `--retries`, `--repeat-each`, `--repeat` and `--shard` refuse values such as `01` or `01/03`. Pass plain numbers such as `--workers 1` ([CLI reference](docs/reference/cli.md#retest-run-options)).
+- **`result.browser` follows app and target order.** In a config run, `result.browsers` lists targets by app name, then target name, and `result.browser` is the first entry, not the first launched. Read `result.browsers` to match a named target ([Artifacts and events](docs/reference/artifacts-and-events.md#events-and-schemas-schemaversion-1)).
+
+### Added
+
+- **Retries and the unsteady outcome.** Set `retries` in `retest.config.ts` or pass `--retries <n>` (0 to 100) to rerun failed tests. A test that passes on a retry ends `unsteady`, keeps its first failure, and exits 0 ([Retries](docs/run.md#retries)).
+- **Block hooks and fixtures.** `test.beforeAll()` and `test.afterAll()` run around a `test.describe()` block, and `test.extend()` defines typed fixtures. Both also work in `--playwright` files ([Block hooks and fixtures](docs/write.md#block-hooks-and-fixtures)).
+- **Opened Playwright calls.** `page.mouse`, `page.clock`, `page.request` and `context().request` now run under Retest's rules. Under `--playwright`, the `request` fixture maps to the default app's `page.request` ([From Playwright](docs/from-playwright.md)).
+- **More page and locator reads.** Selector reads on `page` (`getAttribute`, `textContent`, `innerText`, `inputValue`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`) and locator `isHidden()`, `isDisabled()`, `isEditable()` and `allInnerTexts()` are available ([Test API reference](docs/reference/test-api.md)).
+- **Shares, report merge and repeats.** Split files into shares with `--shard=<i>/<n>`, merge share folders with `retest report merge`, and repeat tests with `--repeat-each <n>` ([Shares and repeats](docs/run.md#shares-and-repeats)).
+- **Watch mode and `--record`.** Pass `--watch` to rerun chosen tests on file changes, and `--record <off|on|on-failure>` to set recording for one run ([Recording a run](docs/run.md#recording-a-run), [Watch mode](docs/run.md#watch-mode)).
+- **Step viewer.** In recorded runs, failed attempts keep pictures, page trees, console lines and requests for their last 200 steps in `report.html` ([Step viewer](docs/fix.md#step-viewer)).
+- **JUnit and GitHub Actions reports.** `--reporter junit` writes `<run>/junit.xml`, and `GITHUB_ACTIONS` and `GITHUB_STEP_SUMMARY` emit annotations and a summary table ([CI and containers](docs/ci.md#reports-and-github-actions)).
+- **Updated `retest init --ci github` workflow.** The generated workflow now pins Node `^24.12`, adds an Ubuntu AppArmor step for Chromium and notes where `env()` secrets go ([CI and containers](docs/ci.md#github-actions)).
+- **Shorter failure cards and updated skill.** Cards drop the long `Scope` block (except for Electron), hide secrets in terminal code frames and add an R5 note for caught failures. Near test ids and longer-text hints appear in cards and `retest session try`, and `skill/SKILL.md` opens with the write, run and read loop ([Fix failures](docs/fix.md#read-a-failure-card), [Coding agents](docs/coding-agents.md)).
+- **Docs site and split pages.** The guide is split into focused pages under `docs/`, readable through `retest guide docs` and built as a static site under `site/` ([Releasing](docs/releasing.md#docs-site)).
+
+### Changed
+
+- **A file's targets run side by side.** Each target in a multi-target file runs in its own process, so a run takes about as long as its slowest browser. On one Mac running a shop app's five tests, one browser took 8.7 s and three browsers took 12.1 s, down from about 28 s ([Parallelism and locks](docs/run.md#parallelism-and-locks)).
+- **Block hooks run once in each target's process.** `test.beforeAll()` and `test.afterAll()` run per target, and module state is not shared between targets ([Parallelism and locks](docs/run.md#parallelism-and-locks)).
+- **One recorder for every recorded app.** Web pages, Electron's first window, WebDriverAgent iOS simulators and macOS apps record VP9 WebM with Playwright's `ffmpeg`, with no thumbnails and no machine `ffmpeg`. `retest doctor` checks Playwright's `ffmpeg` whenever a config records an app ([Recording a run](docs/run.md#recording-a-run), [Artifacts and events](docs/reference/artifacts-and-events.md#recordings)).
+- **Reworded `retest report merge` refusals.** Merge refusals name the share folder, state the valid range or mismatched selection, and say what to run next ([Merge shares](docs/run.md#merge-shares-retest-report-merge)).
+- **Smaller package.** Sharing `$defs` in the generated JSON Schemas and removing the Rust recorder cut the packed package from 9.07 MB to 2.2 MB.
+
+### Removed
+
+- **The Rust recorder `retest-media`.** Removed the `media/` Rust crate, `retest install media`, `src/cli/install/media-notices.txt`, recording thumbnails and host-`ffmpeg` recording. `retest install supervisor` stays for Windows.
+- **Pinned Electron builds.** Removed `retest install electron`, Electron pins, the archive installer and unpacker, `RETEST_DOWNLOAD_MIRROR` and `retest doctor`'s Electron build row.
+- **Unused code.** Removed unreachable declarations and duplicated internal helpers.
+
+### Not checked
+
+- **Phone and Mac app recording through Playwright's `ffmpeg`.** Recording a WebDriverAgent iOS simulator or a macOS app through the one recorder was not run on a real simulator or window. Apps driven through `agent-device` are not recorded yet ([Support matrix](docs/reference/support-matrix.md#phones-and-desktop-apps)).
+- **Block hooks, fixtures and retries outside Chrome.** `test.beforeAll`, `test.afterAll`, `test.extend` and retries were run on Chrome only, not yet on Firefox or WebKit (nor retries on Electron or phones) ([Support matrix](docs/reference/support-matrix.md#web-browsers-via-playwright-1651)).
+- **Shares, report merge and repeats outside Chrome.** `--shard`, `retest report merge` and `--repeat-each` were run on Chrome only, not yet on Firefox, WebKit, Electron or phones ([Support matrix](docs/reference/support-matrix.md#web-browsers-via-playwright-1651)).
+- **Watch mode outside macOS and Linux Chrome.** `--watch` was not checked on Windows, in a real terminal's raw mode, or with Firefox, WebKit, Electron or phones ([Support matrix](docs/reference/support-matrix.md#web-browsers-via-playwright-1651)).
+- **GitHub Actions output on GitHub.** Annotations, step summary tables and the `retest init --ci github` workflow were not run on GitHub ([CI and containers](docs/ci.md#reports-and-github-actions)).
+- **Opened Playwright call edge cases.** `page.mouse`, `page.clock` and `page.request` were not checked on zoomed phone pages or with secret requests from a held page ([Support matrix](docs/reference/support-matrix.md#web-browsers-via-playwright-1651)).
+- **Headed Firefox and WebKit.** `--headed` was checked on Chrome and Chromium (including Linux under `Xvfb`), not yet on Firefox or WebKit ([Support matrix](docs/reference/support-matrix.md#web-browsers-via-playwright-1651)).
+
 ## 0.6.0
 
 Retest runs on Playwright. The `playwright` library drives Chromium, Firefox and WebKit on Linux, macOS and Windows, and Electron apps, and Retest's own browser drivers are removed. Retest stays the runner: it looks before every action, judges every check, holds the nine trust rules and writes the record. A coding agent can now run a test, read why it failed and try a line on the screen it failed on, from the command line or over MCP. [Moving to 0.6](docs/migrating-to-0.6.md) lists what a test written for 0.5.2 meets, in the order it meets it.
