@@ -1,6 +1,6 @@
 import type { CallOptions } from '../api/call-options.ts'
 import type { KeyArgument } from '../api/key-argument.ts'
-import type { ClickOptions, DblclickOptions, PointOptions, PositionOptions, PressOptions, RoleOptions, TextOptions } from '../api/page.ts'
+import type { ApiRequest, ClickOptions, Clock, DblclickOptions, Mouse, PointOptions, PositionOptions, PressOptions, RoleOptions, TextOptions } from '../api/page.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 
 /**
@@ -166,4 +166,10 @@ export interface Page extends Finders {
   /** Reads the page's title. */
   title(): Promise<string>
   readonly keyboard: Keyboard
+  /** Playwright's mouse, at points of the viewport. A press goes through the guard on input. */
+  readonly mouse: Mouse
+  /** Playwright's fake clock of the page. */
+  readonly clock: Clock
+  /** Requests from the page's browser context, with its cookies. A relative address goes to the base URL. */
+  readonly request: ApiRequest
 }

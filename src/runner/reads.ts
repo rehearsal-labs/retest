@@ -69,7 +69,7 @@ export async function runRead(request: ReadRequest, timeoutMs: number, context: 
 
 /**
  * The facts a read's look must read besides what every look reads, by the method the test called: none for `count`,
- * `isVisible`, `isEnabled` and `isChecked`, which every look reads.
+ * `isVisible`, `isHidden`, `isEnabled`, `isDisabled` and `isChecked`, which every look reads.
  *
  * @example readFacts({ method: 'getAttribute', name: 'href' }) // { attribute: 'href' }
  */
@@ -87,6 +87,10 @@ export function readFacts(read: ElementRead): LookFacts | undefined {
       return { box: true }
     case 'allTextContents':
       return { texts: true }
+    case 'allInnerTexts':
+      return { texts: 'inner' }
+    case 'isEditable':
+      return { editable: true }
     default:
       return undefined
   }
@@ -119,13 +123,14 @@ async function readNow(request: Extract<ReadRequest, { kind: 'element' }>, read:
   if (!looked.ok) return looked
   const { observation } = looked
   if (read.method === 'count') return { ok: true, value: observation.count }
-  if (read.method === 'allTextContents') {
+  if (read.method === 'allTextContents' || read.method === 'allInnerTexts') {
     const texts = observation.facts?.texts
     if (observation.facts?.withheld !== undefined) return { ok: false, failure: withheld(request, observation.facts.withheld) }
     return texts === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: texts }
   }
   if (observation.count > 1) return { ok: false, failure: ambiguous(request, observation.count) }
-  return { ok: true, value: observation.count === 1 && observation.visible === true }
+  const visible = observation.count === 1 && observation.visible === true
+  return { ok: true, value: read.method === 'isHidden' ? !visible : visible }
 }
 
 // The value a look with exactly one match gives a read, a failure the element itself gives, or, for a box the page took
@@ -147,7 +152,11 @@ function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: Eleme
     case 'boundingBox':
       return facts.box === undefined ? 'look again' : { ok: true, value: facts.box }
     case 'isEnabled':
-      return { ok: true, value: observation.enabled === true }
+    case 'isDisabled':
+      return { ok: true, value: (observation.enabled === true) === (read.method === 'isEnabled') }
+    case 'isEditable':
+      if (facts.editable === undefined) return { ok: false, failure: unread(request) }
+      return facts.editable === null ? { ok: false, failure: unfit(request, 'is not an <input>, a <textarea>, a <select> or an editable element') } : { ok: true, value: facts.editable === 'editable' }
     case 'isChecked':
       return observation.checked === null ? { ok: false, failure: unfit(request, 'is not a checkbox, a radio button or an element with a checkable role') } : { ok: true, value: observation.checked }
     default:

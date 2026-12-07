@@ -502,9 +502,10 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
 /**
  * A command added in step 2 that only a driver declaring its capability takes, through `executeAdded`, never through
  * `execute` (lane D6): moving the focus onto an element (`focus`) or off it (`blur`), scrolling an element into view,
- * and waiting for a load state of the page's document. A `clear` reaches a page as the `fill('')` it is.
+ * and waiting for a load state of the page's document. Part 4 of 0.7 adds `page.mouse`, `page.clock` and `page.request`. A `clear`
+ * reaches a page as the `fill('')` it is.
  */
-export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' }>
+export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' | 'mouse' | 'clock' | 'request' }>
 
 /** A document a route of the test answered: the route's pattern as the record names it, and the address, origin and path. */
 export type MadeUpDocument = { readonly route: string; readonly address: string }

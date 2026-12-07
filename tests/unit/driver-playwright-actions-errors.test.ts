@@ -151,7 +151,7 @@ describe('driver capabilities contract', () => {
   test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
     assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
     assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-    assert.equal(capabilityNames.length, 59)
+    assert.equal(capabilityNames.length, 61)
     assert.ok(isCapability('swipe'))
     assert.ok(isCapability('extra.biometrics'))
     assert.equal(isCapability('Swipe'), false)
@@ -227,12 +227,15 @@ describe('driver capabilities contract', () => {
       [{ kind: 'scrollIntoView', locator: button }, ['scroll']],
       [{ kind: 'observeLoadState', state: 'domcontentloaded' }, ['loadStates']],
       [{ kind: 'observe', locator: button, facts: { textContent: true } }, ['elementReads']],
+      [{ kind: 'mouse', method: 'click', x: 4, y: 2 }, ['mouse']],
+      [{ kind: 'clock', method: 'install' }, ['clock']],
+      [{ kind: 'request', method: 'GET', url: '/api/tasks' }, ['requests']],
     ]
     for (const [command, needed] of cases) assert.deepEqual(commandCapabilities(command), needed, command.kind)
   })
 
   test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
-    const unreachable: readonly Capability[] = ['longPress', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
+    const unreachable: readonly Capability[] = ['longPress', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
     for (const [name, declaration] of Object.entries(declarations)) {
       for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
       for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)

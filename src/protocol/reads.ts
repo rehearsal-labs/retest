@@ -33,7 +33,7 @@ export const elementStates = ['attached', 'detached', 'visible', 'hidden'] as co
 export type ElementState = (typeof elementStates)[number]
 
 /** The reads of a locator's elements, by the method a test calls. */
-export const elementReadMethods = ['textContent', 'innerText', 'inputValue', 'getAttribute', 'boundingBox', 'count', 'isVisible', 'isEnabled', 'isChecked', 'allTextContents'] as const
+export const elementReadMethods = ['textContent', 'innerText', 'inputValue', 'getAttribute', 'boundingBox', 'count', 'isVisible', 'isHidden', 'isEnabled', 'isDisabled', 'isEditable', 'isChecked', 'allTextContents', 'allInnerTexts'] as const
 
 /** A read of a locator's elements, by the method a test calls. */
 export type ElementReadMethod = (typeof elementReadMethods)[number]
@@ -62,7 +62,7 @@ export type ReadValue = string | number | boolean | null | ElementBox | string[]
 export type ReadAnswer = { ok: true; value: ReadValue } | { ok: false; failure: Failure }
 
 const elementReadSchema: Schema<ElementRead> = s.union([
-  s.object({ method: s.enum(['textContent', 'innerText', 'inputValue', 'boundingBox', 'count', 'isVisible', 'isEnabled', 'isChecked', 'allTextContents']) }),
+  s.object({ method: s.enum(['textContent', 'innerText', 'inputValue', 'boundingBox', 'count', 'isVisible', 'isHidden', 'isEnabled', 'isDisabled', 'isEditable', 'isChecked', 'allTextContents', 'allInnerTexts']) }),
   s.object({ method: s.literal('getAttribute'), name: s.string() }),
 ])
 
@@ -117,5 +117,5 @@ export function readRequestProblem(request: ReadRequest): string | undefined {
 
 /** Whether a read waits for exactly one element first, as Playwright's do, rather than reading the page as it is now. */
 export function readWaitsForOne(read: ElementRead): boolean {
-  return read.method !== 'count' && read.method !== 'isVisible' && read.method !== 'allTextContents'
+  return !['count', 'isVisible', 'isHidden', 'allTextContents', 'allInnerTexts'].includes(read.method)
 }

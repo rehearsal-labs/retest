@@ -57,7 +57,7 @@ export async function openedFromElectron(desktop: ElectronPage): Promise<void> {
   const help: ElectronPage = await settings.popup(() => settings.getByRole('link', { name: 'Help' }).click())
   await help.close()
   await settings.goto('/settings') // type-error TS2349 An Electron app has no address. Its page is the first window the app opens.
-  const browserPage: Page = await desktop.popup(() => desktop.getByRole('link').click()) // type-error TS2322 Type 'ElectronPage' is not assignable to type 'Page<boolean>'.
+  const browserPage: Page = await desktop.popup(() => desktop.getByRole('link').click()) // type-error TS2739 Type 'ElectronPage' is missing the following properties from type 'Page<boolean>': mouse, clock, request
   await desktop.popup('/terms') // type-error TS2345 Argument of type 'string' is not assignable to parameter of type '() => Promise<unknown>'
   await expect(browserPage).toHaveTitle('Terms')
 }

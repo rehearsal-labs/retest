@@ -6,7 +6,7 @@ import type { AppDialog } from './dialog.ts'
 import type { InboxLink } from './inbox.ts'
 import type { PlaywrightPage } from './raw-page.ts'
 import type { BuiltRecipe, HeldLocator } from './locator-recipes.ts'
-import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
+import type { Alert, ApiRequest, BrowserContext, Clock, Download, FileChooser, Frame, Locator, Mouse, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
 import type { PointerOptions } from '../protocol/pointer.ts'
 import type { PointerOptionName } from './action-options.ts'
 import type { ActionCommand, TestRun } from './test-run.ts'
@@ -33,6 +33,7 @@ import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
 import { leftOutForm, leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
+import { pageClock, pageMouse, pageRequest } from './page-calls.ts'
 import { route, unroute, unrouteAll } from './route.ts'
 import { Secret } from './secret.ts'
 import { waitForEvent } from './wait-for-event.ts'
@@ -65,6 +66,9 @@ const swipeDirections: ReadonlySet<unknown> = new Set<SwipeDirection>(['up', 'do
 export class AppPage implements Page<true> {
   readonly keyboard: AppKeyboard
   readonly alert: AppAlert
+  readonly mouse: Mouse
+  readonly clock: Clock
+  readonly request: ApiRequest
   readonly #run: TestRun
   readonly #app: string
   readonly #dialect: LocatorDialect | undefined
@@ -80,6 +84,9 @@ export class AppPage implements Page<true> {
     this.#dialect = dialect
     this.keyboard = new AppKeyboard({ run, app })
     this.alert = new AppAlert({ run, app })
+    this.mouse = pageMouse({ run, app })
+    this.clock = pageClock({ run, app })
+    this.request = pageRequest({ run, app })
   }
 
 
@@ -125,6 +132,47 @@ export class AppPage implements Page<true> {
 
   locator(selector: string | NativeLocatorStep, options?: unknown): AppLocator {
     return withOptions(this.#locator(locatorArgumentRecipe(selector)), options)
+  }
+
+  // Playwright's page reads by selector: each is the same read of page.locator(selector).
+  getAttribute(selector: string, name: string, options?: unknown): Promise<string | null> {
+    return this.locator(selector).getAttribute(name, options)
+  }
+
+  textContent(selector: string, options?: unknown): Promise<string> {
+    return this.locator(selector).textContent(options)
+  }
+
+  innerText(selector: string, options?: unknown): Promise<string> {
+    return this.locator(selector).innerText(options)
+  }
+
+  inputValue(selector: string, options?: unknown): Promise<string> {
+    return this.locator(selector).inputValue(options)
+  }
+
+  isVisible(selector: string, options?: unknown): Promise<boolean> {
+    return this.locator(selector).isVisible(options)
+  }
+
+  isHidden(selector: string, options?: unknown): Promise<boolean> {
+    return this.locator(selector).isHidden(options)
+  }
+
+  isEnabled(selector: string, options?: unknown): Promise<boolean> {
+    return this.locator(selector).isEnabled(options)
+  }
+
+  isDisabled(selector: string, options?: unknown): Promise<boolean> {
+    return this.locator(selector).isDisabled(options)
+  }
+
+  isEditable(selector: string, options?: unknown): Promise<boolean> {
+    return this.locator(selector).isEditable(options)
+  }
+
+  isChecked(selector: string, options?: unknown): Promise<boolean> {
+    return this.locator(selector).isChecked(options)
   }
 
   frameLocator(selector: string): AppFrame {
@@ -329,12 +377,14 @@ export class AppPage implements Page<true> {
  * them. It is reached through the app's page, and the parent finds the context by that page.
  */
 export class AppContext implements BrowserContext {
+  readonly request: ApiRequest
   readonly #run: TestRun
   readonly #app: string
 
   constructor(run: TestRun, app: string) {
     this.#run = run
     this.#app = app
+    this.request = pageRequest({ run, app })
   }
 
   route(pattern: unknown, answer: unknown): Promise<void> {
@@ -630,6 +680,22 @@ export class AppLocator implements Locator<true> {
 
   isEnabled(options?: unknown): Promise<boolean> {
     return readElement(this.#target, { method: 'isEnabled' }, options, asYesNo)
+  }
+
+  isHidden(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isHidden' }, options, asYesNo)
+  }
+
+  isDisabled(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isDisabled' }, options, asYesNo)
+  }
+
+  isEditable(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isEditable' }, options, asYesNo)
+  }
+
+  allInnerTexts(): Promise<string[]> {
+    return readElement(this.#target, { method: 'allInnerTexts' }, undefined, asTexts)
   }
 
   isChecked(options?: unknown): Promise<boolean> {

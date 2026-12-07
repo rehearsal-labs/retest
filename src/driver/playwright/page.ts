@@ -8,6 +8,7 @@ import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/obs
 import type { FrameSource } from '../../media/capture.ts'
 import type { SecretFieldWatch } from '../../media/policy.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import { describeCommand as describeTestCommand } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
@@ -28,6 +29,7 @@ import { describeOptionChoice, describeOptionChoices } from '../../protocol/opti
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
 import { check, click, fill, heardFocus, hover, reasonForTimeout, tap, touchScreen } from './actions.ts'
+import { clockCommand, mouseCommand, requestCommand } from './actions-calls.ts'
 import { dragTo } from './actions-drag.ts'
 import { focusCommand } from './actions-focus.ts'
 import { setInputFiles } from './actions-files.ts'
@@ -231,7 +233,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   /**
    * Lane D6: a command added in step 2, run as every command is, within `timeoutMs`: `focus`, `blur` and
-   * `scrollIntoView` (actions-focus.ts), and the wait for a load state (runtime-load-states.ts). With `key`, the
+   * `scrollIntoView` (actions-focus.ts), the wait for a load state (runtime-load-states.ts), and the mouse, the clock and
+   * a request (actions-calls.ts). With `key`, the
    * element the runner judged before the action (review finding 7), the command acts on that node or on none, as
    * `dispatchTo` holds an action to it.
    */
@@ -245,7 +248,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
     const session = this.#session
     const stand = wrappedAs(command)
-    const run = (): Promise<CommandResult> => (command.kind === 'observeLoadState' ? waitForLoadState(session, command, call) : focusCommand(session, command, call))
+    const run = (): Promise<CommandResult> => runAdded(session, command, call, described)
     const work = async (): Promise<CommandResult> => withInputSaid(command.kind, await this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run)), { input: call.input, stopped: call.signal?.aborted === true })
     if (key === undefined) return work()
     return (await dispatchPinned(stand, key, async () => ({ result: await work(), input: call.input }))).result
@@ -476,14 +479,44 @@ export function describeAdded(command: AddedCommand): string {
       return `scroll ${describeLocator(command.locator)} into view`
     case 'observeLoadState':
       return `wait for the page's ${JSON.stringify(command.state)} state`
+    case 'mouse':
+    case 'clock':
+    case 'request':
+      return `run ${describeTestCommand(command)}`
+  }
+}
+
+function runAdded(session: PageSession, command: AddedCommand, call: Call, described: string): Promise<CommandResult> {
+  switch (command.kind) {
+    case 'observeLoadState':
+      return waitForLoadState(session, command, call)
+    case 'mouse':
+      return mouseCommand(session, command, call, described)
+    case 'clock':
+      return clockCommand(session, command, call, described)
+    case 'request':
+      return requestCommand(session, command, call, described)
+    default:
+      return focusCommand(session, command, call)
   }
 }
 
 // The page's events read only whether a command acts and whether its input is a gesture: moving the focus or scrolling
-// an element into view acts as a hover does, with no gesture, and a wait for a load state only looks, as a look at the
+// an element into view acts as a hover does, with no gesture, and so do the clock and a mouse that moves or turns its
+// wheel. A mouse button is a gesture, as a key is. A wait for a load state and a request only look, as a look at the
 // page does.
 function wrappedAs(command: AddedCommand): BrowserCommand {
-  return command.kind === 'observeLoadState' ? { kind: 'observePage' } : { kind: 'hover', locator: command.locator }
+  switch (command.kind) {
+    case 'observeLoadState':
+    case 'request':
+      return { kind: 'observePage' }
+    case 'clock':
+      return { kind: 'scroll', x: 0, y: 0 }
+    case 'mouse':
+      return command.method === 'move' || command.method === 'wheel' ? { kind: 'scroll', x: 0, y: 0 } : { kind: 'press', key: '' }
+    default:
+      return { kind: 'hover', locator: command.locator }
+  }
 }
 
 /**

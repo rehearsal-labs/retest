@@ -1616,6 +1616,11 @@ export class RunSession {
     // A window the app opened later, which page.popup() gave the test, is the app's as much as its first.
     const electron = new Set(test.apps.filter((app) => isElectronTarget(targetOf(config, app, described.targets[app]))))
     const fillSecret: RunningTestOptions['fillSecret'] = (command, context) => this.#secrets.resolve(command, { ...context, appOrigins, ...(this.#inElectron(electron, context.app) ? { target: 'electron' as const } : {}) })
+    // A secret a request may not carry fails the step, as a refused fill does; a secret Retest cannot read stays a setup failure.
+    const requestSecret: RunningTestOptions['requestSecret'] = async (app, name, url, call) => {
+      const value = await this.#secrets.settingValue(name, { origin: URL.parse(url, config.apps.get(app)?.baseUrl)?.origin ?? url, appOrigins, setting: 'a request' }, call)
+      return typeof value === 'string' || value.details?.['rule'] !== 'R1' ? value : { ...value, class: 'not_actionable' }
+    }
     const inbox = this.#inboxAccess(described, appOrigins, electron)
     const popups = new AttemptPopups({ pages, runId: this.#runId, rooted: (popup, app) => this.#popupRoots.set(popup, app) })
     const files = new AttemptFiles({
@@ -1645,7 +1650,7 @@ export class RunSession {
       ...(variant === undefined ? {} : { variant }),
       timeouts,
       emit: (body, origin) => this.#emitFor(described, body, origin),
-      ...(config.variants ? { fillSecret } : {}),
+      ...(config.variants ? { fillSecret, requestSecret } : {}),
       redactor: this.#redactor,
       touch: new Set(pages.filter((page) => page.touch).map(({ app }) => app)),
       evaluations,

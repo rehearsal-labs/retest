@@ -176,7 +176,7 @@ export const lookEngineSource: string = String.raw`(() => {
     // R1 (D143): the class attributes are withheld whole when one of a password field or a secret field holds its value.
     const classesWithheld = wanted.classes ? classesWithheldOf(found.slice(0, limit)) : undefined
     if (wanted.classes && classesWithheld === undefined) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
-    if (wanted.texts) read.facts = textsOf(found)
+    if (wanted.texts) read.facts = textsOf(found, wanted.texts === 'inner')
     if (classesWithheld !== undefined) read.facts = { ...read.facts, withheld: classesWithheld, holdsFieldValue: true }
     if (found.length !== 1) return read
     const element = found[0]

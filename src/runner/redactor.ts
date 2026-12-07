@@ -132,7 +132,8 @@ export class Redactor {
 
   /**
    * An answer for the test file's process with the page text in it redacted: an observation, an address, the page
-   * the command went to, whose title is also cleaned and cut to the length Retest records, or a failure.
+   * the command went to, whose title is also cleaned and cut to the length Retest records, a request's response, or a
+   * failure.
    */
   redactCommandResult(result: CommandResult): CommandResult {
     if (!result.ok) return { ok: false, failure: this.redactFailure(result.failure) }
@@ -142,6 +143,12 @@ export class Redactor {
       return { ...result, observation: this.redactPageLook(result.observation), ...base, ...page }
     }
     if (result.kind === 'observe') return { ...result, observation: this.redactObservation(result.observation), ...page }
+    if (result.kind === 'request') {
+      const { url, status, statusText, headers, headersArray, body } = result.response
+      const redactedHeaders = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, this.redact(value)]))
+      const response = { url: this.redact(url), status, statusText: this.redact(statusText), headers: redactedHeaders, headersArray: headersArray.map(({ name, value }) => ({ name, value: this.redact(value) })), body: this.redact(body) }
+      return { ...result, response, ...page }
+    }
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
   }
 
