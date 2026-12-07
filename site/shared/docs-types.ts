@@ -1,4 +1,4 @@
-export type DocCodeLanguage = 'shell' | 'typescript' | 'json' | 'yaml' | 'text';
+export type DocCodeLanguage = 'shell' | 'typescript' | 'json' | 'text';
 
 export type DocHeading = {
   level: 2 | 3;
@@ -16,11 +16,9 @@ export type DocMeta = {
   path: string;
   mdPath: string;
   title: string;
-  navTitle?: string;
   description: string;
   group: string;
   groupTitle: string;
-  order: number;
 };
 
 export type DocSectionGroup = {
@@ -39,7 +37,6 @@ export type DocPageData = {
   meta: DocMeta;
   headings: DocHeading[];
   html: string;
-  markdown: string;
   previous?: DocMeta;
   next?: DocMeta;
 };

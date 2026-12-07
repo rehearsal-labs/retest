@@ -3,7 +3,7 @@
     v-if="page"
     :groupTitle="page.meta.groupTitle"
     :headings="page.headings"
-    :pageTitle="page.meta.navTitle ?? page.meta.title"
+    :pageTitle="page.meta.title"
   >
     <DocsArticle :page="page" />
   </DocsShell>

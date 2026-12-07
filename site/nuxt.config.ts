@@ -2,15 +2,24 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
-import { getPrerenderRoutes } from './shared/docs-source.ts';
+import { getPrerenderRoutes, readPackageFacts } from './shared/docs-source.ts';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const STYLESHEET_LINK = /<link rel="stylesheet" href="(\/_nuxt\/[^"]+\.css)"[^>]*>/g;
 const RELATIVE_CSS_URL = /url\((\.\.?\/[^)]+)\)/g;
+const packageFacts = readPackageFacts();
 
 export default defineNuxtConfig({
   devtools: {
     enabled: false,
+  },
+
+  runtimeConfig: {
+    public: {
+      version: packageFacts.version,
+      nodeVersion: packageFacts.nodeVersion,
+      playwrightVersion: packageFacts.playwrightVersion,
+    },
   },
 
   experimental: {

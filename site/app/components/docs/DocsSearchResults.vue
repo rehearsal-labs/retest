@@ -26,7 +26,10 @@
         <span class="min-w-0 flex-1">
           <span class="block truncate text-foreground">
             {{ result.heading ?? result.pageTitle }}
-            <span class="text-muted-foreground">
+            <span
+              v-if="result.heading || result.groupTitle"
+              class="text-muted-foreground"
+            >
               · {{ result.heading ? result.pageTitle : result.groupTitle }}
             </span>
           </span>
@@ -50,7 +53,7 @@
       <CommandGroup
         v-for="section in manifest.sections"
         :key="section.group.id"
-        :heading="section.group.title"
+        :heading="section.group.title || undefined"
       >
         <CommandItem
           v-for="page in section.pages"

@@ -79,7 +79,11 @@
         </div>
       </aside>
 
-      <div class="min-w-0 flex-1">
+      <div
+        id="content"
+        class="min-w-0 flex-1 scroll-mt-20 focus:outline-none"
+        tabindex="-1"
+      >
         <slot />
       </div>
 

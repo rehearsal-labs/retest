@@ -122,7 +122,7 @@
                 Menu
               </SheetTitle>
               <SheetDescription class="sr-only">
-                Open the documentation, search or repository links.
+                Open the docs, search or repository links.
               </SheetDescription>
 
               <div class="border-t border-border py-3">

@@ -9,8 +9,10 @@
                 Docs
               </NuxtLink>
             </li>
-            <li aria-hidden="true">/</li>
-            <li>{{ page.meta.groupTitle }}</li>
+            <template v-if="page.meta.groupTitle">
+              <li aria-hidden="true">/</li>
+              <li>{{ page.meta.groupTitle }}</li>
+            </template>
           </ol>
         </nav>
 
@@ -21,7 +23,7 @@
           >
             .md
           </a>
-          <DocsCopyPage :markdown="page.markdown" />
+          <DocsCopyPage :mdPath="page.meta.mdPath" />
         </div>
       </div>
 

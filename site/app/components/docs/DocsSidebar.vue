@@ -1,14 +1,17 @@
 <template>
-  <nav aria-label="Documentation">
+  <nav aria-label="Docs">
     <div
       v-for="section in manifest.sections"
       :key="section.group.id"
       class="mt-6 first:mt-0"
     >
-      <p class="text-xs font-medium text-muted-foreground">
+      <p
+        v-if="section.group.title"
+        class="text-xs font-medium text-muted-foreground"
+      >
         {{ section.group.title }}
       </p>
-      <ul class="mt-1.5 flex flex-col gap-0.5 pl-2">
+      <ul :class="cn('flex flex-col gap-0.5', section.group.title && 'mt-1.5 pl-2')">
         <li
           v-for="page in section.pages"
           :key="page.slug"
@@ -24,7 +27,7 @@
             :to="page.path"
             @click="emit('navigate')"
           >
-            {{ page.navTitle ?? page.title }}
+            {{ page.title }}
           </NuxtLink>
         </li>
       </ul>

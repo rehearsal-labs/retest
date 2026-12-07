@@ -1,23 +1,27 @@
 import type { DocsManifest } from '~~/shared/docs-types';
 
-const EMPTY_MANIFEST: DocsManifest = {
-  version: '0.0.0',
-  hasIndexPage: false,
-  sections: [],
-  pages: [],
-};
+function emptyManifest(version: string): DocsManifest {
+  return {
+    version,
+    hasIndexPage: false,
+    sections: [],
+    pages: [],
+  };
+}
 
 export function loadDocsManifest() {
+  const version = String(useRuntimeConfig().public.version || '0.0.0');
   return useAsyncData<DocsManifest>(
     'docs-manifest',
-    () => $fetch<DocsManifest>('/api/docs-manifest'),
-    { default: () => EMPTY_MANIFEST },
+    () => $fetch<DocsManifest>('/docs-manifest.json'),
+    { default: () => emptyManifest(version) },
   );
 }
 
 export function useDocsManifest() {
+  const version = String(useRuntimeConfig().public.version || '0.0.0');
   const { data } = useNuxtData<DocsManifest>('docs-manifest');
-  return computed(() => data.value ?? EMPTY_MANIFEST);
+  return computed(() => data.value ?? emptyManifest(version));
 }
 
 export function useDocsSearchOpen() {

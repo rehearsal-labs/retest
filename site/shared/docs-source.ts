@@ -19,39 +19,36 @@ type MarkdownToken = ReturnType<InstanceType<typeof MarkdownIt>['parse']>[number
 export const SITE_ORIGIN = 'https://retest.rehearsal.dev';
 export const RETEST_REPOSITORY_URL = 'https://github.com/rehearsal-labs/retest';
 
-const GROUP_TITLES: Record<string, string> = {
-  'get-started': 'Get started',
-  'documentation': 'Documentation',
-  'essentials': 'Essentials',
-  'guides': 'Guides',
-  'platforms': 'Platforms',
-  'scaling-up': 'Scaling up',
-  'reference': 'Reference',
-  'compatibility': 'Compatibility',
-  'project': 'Project',
-};
+const USER_PAGE_ORDER = [
+  'start',
+  'write',
+  'run',
+  'fix',
+  'ci',
+  'rules',
+  'from-playwright',
+  'phones-and-desktop',
+  'coding-agents',
+  'reference/README',
+  'reference/cli',
+  'reference/config',
+  'reference/test-api',
+  'reference/matchers',
+  'reference/artifacts-and-events',
+  'reference/host-api',
+  'reference/support-matrix',
+  'guide',
+  'migrating-to-0.6',
+  'compatibility/playwright',
+  'compatibility/firefox',
+  'compatibility/webkit',
+  'compatibility/conformance',
+  'compatibility/workflow-cases',
+] as const;
 
-const GROUP_ORDER = [
-  'get-started',
-  'documentation',
-  'essentials',
-  'guides',
-  'platforms',
-  'scaling-up',
-  'reference',
-  'compatibility',
-  'project',
-];
-
-const DEFAULT_SLUG_ORDER: Record<string, number> = {
-  '': 0,
-  'guide': 10,
-  'rules': 20,
-  'architecture': 30,
-  'migrating-to-0.6': 40,
-  'releasing': 50,
-  'naming': 60,
-};
+const USER_PAGE_RANK = new Map<string, number>(
+  USER_PAGE_ORDER.map((slug, index) => [slug, index]),
+);
 
 const TONE_CLASS: Record<CodeTone, string> = {
   plain: '',
@@ -72,17 +69,13 @@ const LANGUAGE_LABEL: Record<DocCodeLanguage, string> = {
   shell: 'Terminal',
   typescript: 'TypeScript',
   json: 'JSON',
-  yaml: 'YAML',
   text: 'Output',
 };
 
-type Frontmatter = {
-  title?: string;
-  navTitle?: string;
-  description?: string;
-  group?: string;
-  order?: number;
-  draft?: boolean;
+export type PackageFacts = {
+  version: string;
+  nodeVersion: string;
+  playwrightVersion: string;
 };
 
 type LoadedDoc = {
@@ -97,34 +90,32 @@ type LoadedDoc = {
 type LoadedSite = {
   signature: string;
   version: string;
+  nodeVersion: string;
+  playwrightVersion: string;
   hasIndexPage: boolean;
   sections: DocSectionGroup[];
-  pages: LoadedDoc[];
+  allPages: LoadedDoc[];
+  listedPages: LoadedDoc[];
+  listedIndexBySlug: Map<string, number>;
   bySlug: Map<string, LoadedDoc>;
   byMdPath: Map<string, LoadedDoc>;
 };
 
 let cachedSite: LoadedSite | null = null;
 
-function findRepoRoot(): string {
-  let current = process.cwd();
-  for (let depth = 0; depth < 8; depth += 1) {
-    const pkgPath = join(current, 'package.json');
-    const docsPath = join(current, 'docs');
-    if (existsSync(pkgPath) && existsSync(docsPath)) {
-      try {
-        const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: string };
-        if (parsed.name === '@rehearsal-labs/retest') return current;
-      }
-      catch {
-        // Keep searching upward.
-      }
-    }
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  return resolve(process.cwd(), '..');
+const REPO_ROOT = existsSync(join(process.cwd(), 'docs')) ? process.cwd() : resolve(process.cwd(), '..');
+
+export function readPackageFacts(): PackageFacts {
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
+    version?: string;
+    engines?: { node?: string };
+    dependencies?: { playwright?: string };
+  };
+  return {
+    version: pkg.version || '0.0.0',
+    nodeVersion: (pkg.engines?.node ?? '').replace(/^[>=^~\s]+/, ''),
+    playwrightVersion: pkg.dependencies?.playwright ?? '',
+  };
 }
 
 function walkMarkdown(dir: string): string[] {
@@ -151,38 +142,7 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith('\'') && trimmed.endsWith('\''))) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-function parseFrontmatter(source: string): { data: Frontmatter; body: string } {
-  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  if (!match) return { data: {}, body: source };
-  const data: Frontmatter = {};
-  for (const rawLine of (match[1] ?? '').split(/\r?\n/)) {
-    const colon = rawLine.indexOf(':');
-    if (colon <= 0) continue;
-    const key = rawLine.slice(0, colon).trim();
-    const value = unquote(rawLine.slice(colon + 1));
-    if (!value) continue;
-    if (key === 'title') data.title = value;
-    else if (key === 'navTitle' || key === 'nav_title') data.navTitle = value;
-    else if (key === 'description') data.description = value;
-    else if (key === 'group') data.group = value.toLowerCase().replace(/\s+/g, '-');
-    else if (key === 'order') {
-      const parsed = Number(value);
-      if (Number.isFinite(parsed)) data.order = parsed;
-    }
-    else if (key === 'draft') data.draft = value === 'true';
-  }
-  return { data, body: source.slice(match[0].length) };
-}
-
-/** Strips HTML comments outside fenced code blocks so internal review tables never leak. */
+/** Strips HTML comments outside fenced code blocks. */
 function stripHtmlComments(markdown: string): string {
   const parts = markdown.split(/(```[\s\S]*?```)/g);
   return parts
@@ -202,18 +162,9 @@ function slugifyHeading(text: string): string {
 
 function humanizeSlug(slug: string): string {
   const last = slug.split('/').at(-1) ?? slug;
-  if (!last) return 'Documentation';
+  if (!last) return 'Docs';
   const words = last.replace(/-/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-function groupTitleOf(groupId: string): string {
-  return GROUP_TITLES[groupId] ?? humanizeSlug(groupId);
-}
-
-function groupRank(groupId: string): number {
-  const index = GROUP_ORDER.indexOf(groupId);
-  return index === -1 ? GROUP_ORDER.length : index;
 }
 
 function stripInlineSyntax(line: string): string {
@@ -276,9 +227,6 @@ function normalizeLanguage(info: string): { lang: DocCodeLanguage; label: string
   }
   if (raw === 'json' || raw === 'jsonc') {
     return { lang: 'json', label: LANGUAGE_LABEL.json };
-  }
-  if (raw === 'yaml' || raw === 'yml') {
-    return { lang: 'yaml', label: LANGUAGE_LABEL.yaml };
   }
   if (raw && raw !== 'text' && raw !== 'txt') {
     return { lang: 'text', label: raw.toUpperCase() };
@@ -386,7 +334,7 @@ function rewriteMarkdownLinks(
 }
 
 function loadSite(): LoadedSite {
-  const repoRoot = findRepoRoot();
+  const repoRoot = REPO_ROOT;
   const pkgPath = join(repoRoot, 'package.json');
   const docsDir = join(repoRoot, 'docs');
   const files = walkMarkdown(docsDir);
@@ -398,8 +346,7 @@ function loadSite(): LoadedSite {
   const signature = sigParts.join('|');
   if (cachedSite && cachedSite.signature === signature) return cachedSite;
 
-  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-  const version = pkg.version || '0.0.0';
+  const { version, nodeVersion, playwrightVersion } = readPackageFacts();
 
   type RawEntry = {
     filePath: string;
@@ -416,19 +363,14 @@ function loadSite(): LoadedSite {
     const rel = relative(docsDir, filePath).replace(/\\/g, '/');
     const rawSlug = rel.replace(/\.md$/, '');
     const slug = rawSlug === 'index' ? '' : rawSlug.replace(/\/index$/, '');
-    const source = readFileSync(filePath, 'utf8');
-    const { data, body: afterFrontmatter } = parseFrontmatter(source);
-    if (data.draft) continue;
+    const cleaned = stripHtmlComments(readFileSync(filePath, 'utf8'));
 
     slugByFile.set(filePath, slug);
-    const cleaned = stripHtmlComments(afterFrontmatter);
     const { h1, rest } = extractH1AndBody(cleaned);
-    const title = data.title ?? h1 ?? humanizeSlug(slug);
-    const description = data.description ?? extractDescription(rest);
-    const folder = slug.includes('/') ? slug.split('/')[0] ?? 'documentation' : 'documentation';
-    const group = data.group ?? (slug === '' ? 'get-started' : folder);
-    const groupTitle = groupTitleOf(group);
-    const order = data.order ?? DEFAULT_SLUG_ORDER[slug] ?? 1000;
+    const title = h1 ?? humanizeSlug(slug);
+    const description = extractDescription(rest);
+    const folder = slug.includes('/') ? slug.split('/')[0] ?? '' : '';
+    const groupTitle = folder ? humanizeSlug(folder) : '';
     const path = slug ? `/docs/${slug}` : '/docs';
     const mdPath = slug ? `/docs/${slug}.md` : '/docs.md';
 
@@ -440,24 +382,14 @@ function loadSite(): LoadedSite {
         path,
         mdPath,
         title,
-        navTitle: data.navTitle,
         description,
-        group,
+        group: folder,
         groupTitle,
-        order,
       },
       bodyWithoutH1: rest,
       plainSource: cleaned,
     });
   }
-
-  rawEntries.sort((a, b) => {
-    const groupDiff = groupRank(a.meta.group) - groupRank(b.meta.group);
-    if (groupDiff !== 0) return groupDiff;
-    if (a.meta.group !== b.meta.group) return a.meta.group.localeCompare(b.meta.group);
-    if (a.meta.order !== b.meta.order) return a.meta.order - b.meta.order;
-    return a.slug.localeCompare(b.slug);
-  });
 
   const md = new MarkdownIt({ html: false, linkify: false, typographer: false });
   md.renderer.rules.fence = (tokens, idx) => {
@@ -476,7 +408,7 @@ function loadSite(): LoadedSite {
     return `${anchor}${self.renderToken(tokens, idx, options)}`;
   };
 
-  const pages: LoadedDoc[] = [];
+  const allPages: LoadedDoc[] = [];
 
   for (const entry of rawEntries) {
     const tokens = md.parse(entry.bodyWithoutH1, {});
@@ -565,7 +497,7 @@ function loadSite(): LoadedSite {
     const resolvedMarkdown = rewriteMarkdownLinks(entry.plainSource, entry.filePath, docsDir, repoRoot, slugByFile).trimEnd();
     const markdown = `${resolvedMarkdown}\n`;
 
-    pages.push({
+    allPages.push({
       filePath: entry.filePath,
       meta: entry.meta,
       headings,
@@ -575,9 +507,14 @@ function loadSite(): LoadedSite {
     });
   }
 
+  const bySlug = new Map(allPages.map(page => [page.meta.slug, page]));
+  const listedRaw = allPages
+    .filter(page => USER_PAGE_RANK.has(page.meta.slug))
+    .sort((a, b) => (USER_PAGE_RANK.get(a.meta.slug) ?? 0) - (USER_PAGE_RANK.get(b.meta.slug) ?? 0));
+
   const sections: DocSectionGroup[] = [];
   const sectionMap = new Map<string, DocSectionGroup>();
-  for (const page of pages) {
+  for (const page of listedRaw) {
     let section = sectionMap.get(page.meta.group);
     if (!section) {
       const group: DocGroup = { id: page.meta.group, title: page.meta.groupTitle };
@@ -588,14 +525,21 @@ function loadSite(): LoadedSite {
     section.pages.push(page.meta);
   }
 
+  const listedPages = sections.flatMap(section => section.pages.map(meta => bySlug.get(meta.slug)!));
+  const listedIndexBySlug = new Map(listedPages.map((page, index) => [page.meta.slug, index]));
+
   cachedSite = {
     signature,
     version,
-    hasIndexPage: pages.some(page => page.meta.slug === ''),
+    nodeVersion,
+    playwrightVersion,
+    hasIndexPage: bySlug.has(''),
     sections,
-    pages,
-    bySlug: new Map(pages.map(page => [page.meta.slug, page])),
-    byMdPath: new Map(pages.map(page => [page.meta.mdPath, page])),
+    allPages,
+    listedPages,
+    listedIndexBySlug,
+    bySlug,
+    byMdPath: new Map(allPages.map(page => [page.meta.mdPath, page])),
   };
   return cachedSite;
 }
@@ -606,23 +550,22 @@ export function getDocsManifest(): DocsManifest {
     version: site.version,
     hasIndexPage: site.hasIndexPage,
     sections: site.sections,
-    pages: site.pages.map(page => page.meta),
+    pages: site.listedPages.map(page => page.meta),
   };
 }
 
 export function getDocPage(slug: string): DocPageData | null {
   const site = loadSite();
   const normalized = slug.replace(/^\/+|\/+$/g, '');
-  const index = site.pages.findIndex(page => page.meta.slug === normalized);
-  if (index === -1) return null;
-  const page = site.pages[index]!;
+  const page = site.bySlug.get(normalized);
+  if (!page) return null;
+  const listedIndex = site.listedIndexBySlug.get(normalized);
   return {
     meta: page.meta,
     headings: page.headings,
     html: page.html,
-    markdown: page.markdown,
-    previous: site.pages[index - 1]?.meta,
-    next: site.pages[index + 1]?.meta,
+    previous: listedIndex !== undefined ? site.listedPages[listedIndex - 1]?.meta : undefined,
+    next: listedIndex !== undefined ? site.listedPages[listedIndex + 1]?.meta : undefined,
   };
 }
 
@@ -631,7 +574,7 @@ export function getDocMarkdownByPath(mdPath: string): string | null {
 }
 
 export function getSearchIndex(): SearchSection[] {
-  return loadSite().pages.flatMap(page => page.searchSections);
+  return loadSite().listedPages.flatMap(page => page.searchSections);
 }
 
 export function getPrerenderRoutes(): string[] {
@@ -639,12 +582,13 @@ export function getPrerenderRoutes(): string[] {
   const routes = new Set<string>([
     '/',
     '/docs',
+    '/docs-manifest.json',
     '/llms.txt',
     '/llms-full.txt',
     '/sitemap.xml',
     '/search-index.json',
   ]);
-  for (const page of site.pages) {
+  for (const page of site.allPages) {
     routes.add(page.meta.path);
     routes.add(page.meta.mdPath);
   }
@@ -655,7 +599,7 @@ export function getLlmsIndex(): string {
   const site = loadSite();
   const sections = site.sections.map(({ group, pages }) => {
     const lines = pages.map(page => `- [${page.title}](${SITE_ORIGIN}${page.mdPath}): ${page.description}`);
-    return `## ${group.title}\n\n${lines.join('\n')}`;
+    return `## ${group.title || 'Docs'}\n\n${lines.join('\n')}`;
   });
   sections.push(
     `## Optional\n\n- [Every docs page in one file](${SITE_ORIGIN}/llms-full.txt): All Retest docs pages in reading order as plain markdown.`,
@@ -664,7 +608,7 @@ export function getLlmsIndex(): string {
   return [
     `# Retest (${site.version})`,
     '> Open-source test runner for browsers, iOS simulators, macOS apps and Electron.',
-    `Retest is \`@rehearsal-labs/retest\` under the Apache-2.0 licence. It runs on Node.js 24.12 or later with Playwright 1.65.1. Docs live at ${SITE_ORIGIN}.`,
+    `Retest is \`@rehearsal-labs/retest\` under the Apache-2.0 licence. It runs on Node.js ${site.nodeVersion} or later with Playwright ${site.playwrightVersion}. Docs live at ${SITE_ORIGIN}.`,
     ...sections,
   ].join('\n\n') + '\n';
 }
@@ -675,13 +619,13 @@ export function getLlmsFull(): string {
     `# Retest docs (${site.version})`,
     '> Open-source test runner for browsers, iOS simulators, macOS apps and Electron.',
   ].join('\n\n');
-  const pages = site.pages.map(page => `Source: ${SITE_ORIGIN}${page.meta.path}\n\n${page.markdown.trimEnd()}`);
+  const pages = site.listedPages.map(page => `Source: ${SITE_ORIGIN}${page.meta.path}\n\n${page.markdown.trimEnd()}`);
   return `${[header, ...pages].join('\n\n---\n\n')}\n`;
 }
 
 export function getSitemapXml(): string {
   const site = loadSite();
-  const paths = new Set<string>(['/', '/docs', ...site.pages.map(page => page.meta.path)]);
+  const paths = new Set<string>(['/', '/docs', ...site.listedPages.map(page => page.meta.path)]);
   const urls = [...paths].map(path => `  <url><loc>${SITE_ORIGIN}${path}</loc></url>`);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

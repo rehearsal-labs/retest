@@ -3,7 +3,7 @@
     class="shrink-0"
     size="sm"
     variant="outline"
-    @click="copy(markdown)"
+    @click="copyPage"
   >
     <CheckIcon
       v-if="copied"
@@ -20,7 +20,17 @@
 <script setup lang="ts">
 import { CheckIcon, CopyIcon } from '@lucide/vue';
 
-defineProps<{ markdown: string }>();
+const props = defineProps<{ mdPath: string }>();
 
 const { copy, copied } = useClipboard({ copiedDuring: 1600, legacy: true });
+
+async function copyPage() {
+  try {
+    const markdown = await $fetch<string>(props.mdPath, { responseType: 'text' });
+    await copy(markdown);
+  }
+  catch {
+    // Copy may fail if the markdown file or clipboard is unavailable.
+  }
+}
 </script>

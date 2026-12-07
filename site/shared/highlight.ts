@@ -1,15 +1,15 @@
 import type { DocCodeLanguage } from './docs-types.ts';
 
-// Line-by-line syntax highlighter for TypeScript, JSON, YAML and shell code
+// Line-by-line syntax highlighter for TypeScript, JSON and shell code
 // blocks. Tokens it cannot classify stay plain.
 
 /**
- * What a piece of code is, which decides its colour (`CODE_TONE_CLASS` in
- * app/utils/code-tokens.ts).
+ * What a piece of code is, which decides its colour (`TONE_CLASS` in
+ * shared/docs-source.ts).
  *
  * - `function`: a name being called, such as `goto` in `page.goto('/')`.
  * - `property`: a key or a member that is read, such as `baseUrl:` or `env` in
- *   `process.env`, and a key in JSON and YAML.
+ *   `process.env`, and a key in JSON.
  * - `number`: a literal value that is not a string: numbers, booleans, `null`, `undefined`.
  * - `type`: a type name where one is easy to tell: after a type annotation's
  *   colon, inside `<...>`, after `interface`, `extends`, `new` and the like.
@@ -241,108 +241,6 @@ function jsonLine(line: string): CodeToken[] {
   }));
 }
 
-// YAML ---------------------------------------------------------------------
-
-// A key at the start of a line, after any list dashes: `runs-on:`, `- name:`.
-const YAML_KEY = /^(\s*)((?:-\s+)*)("(?:\\.|[^"\\])*"|'[^']*'|[\w$./][\w$./ -]*)(:)(?=\s|$)/;
-// A list item that is not a key: `- npm ci`.
-const YAML_ITEM = /^(\s*)((?:-\s+)+)/;
-// A value that is a number, a boolean or null, and nothing else.
-const YAML_LITERAL = /^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/;
-// A quoted string, or a comment: `#` at the start or after a space, outside
-// quotes. A quote starts a string only where a value can start, as in YAML,
-// which also means an escaped quote is never tried as the start of another.
-const YAML_QUOTE_OR_COMMENT = /((?<=^|[\s,[{])(?:'(?:[^']|'')*'|"(?:\\.|[^"\\])*"))|(?:^|\s)(#.*)$/g;
-// Inside `[...]` or `{...}`: a quoted string, punctuation, or a plain value of
-// words separated by spaces, where a colon counts as part of a word unless a
-// space or the end follows it (`node:24` is one value, `name: x` is a key).
-const YAML_FLOW = /('(?:[^']|'')*'|"(?:\\.|[^"\\])*")|([{}[\],]|:(?=\s|$))|((?:[^\s{}[\],:'"]|:(?=[^\s{}[\],]))(?:[^\s{}[\],:]|:(?=[^\s{}[\],]))*(?:\s+(?:[^\s{}[\],:]|:(?=[^\s{}[\],]))+)*)/g;
-// `|`, `>` and their variants: the lines below, indented further, are text.
-const YAML_BLOCK = /^[|>][+-]?\d*$/;
-
-/** A value's text and the comment after it, found outside quotes. */
-function splitComment(text: string): { value: string; comment: string } {
-  for (const match of text.matchAll(YAML_QUOTE_OR_COMMENT)) {
-    if (!match[2]) continue;
-    const at = (match.index ?? 0) + match[0].length - match[2].length;
-    return { value: text.slice(0, at), comment: text.slice(at) };
-  }
-  return { value: text, comment: '' };
-}
-
-/** One plain word or quoted string inside a flow collection, or the whole of a plain value. */
-function scalarTone(text: string): CodeTone {
-  return YAML_LITERAL.test(text.trim()) ? 'number' : 'string';
-}
-
-function yamlFlow(text: string): CodeToken[] {
-  return tokensFrom(text, YAML_FLOW, (match, { after }) => {
-    if (match[1]) return 'string';
-    if (match[2]) return 'punctuation';
-    return /^\s*:(?:\s|$)/.test(after) ? 'property' : scalarTone(match[0]);
-  });
-}
-
-/** A value after a key, or a list item: a flow collection, a quoted or plain string, a literal, a trailing comment. */
-function yamlValue(text: string): CodeToken[] {
-  const { value, comment } = splitComment(text);
-  const body = value.trim();
-  const lead = value.slice(0, value.length - value.trimStart().length);
-  const trail = value.slice(lead.length + body.length);
-  let tokens: CodeToken[];
-  if (!body) tokens = [];
-  else if (YAML_BLOCK.test(body)) tokens = [{ text: body, tone: 'punctuation' }];
-  else if (/^[[{]/.test(body)) tokens = yamlFlow(body);
-  else tokens = [{ text: body, tone: scalarTone(body) }];
-  return [{ text: lead, tone: 'plain' }, ...tokens, { text: trail, tone: 'plain' }, { text: comment, tone: 'comment' }];
-}
-
-/** List dashes as punctuation, the spaces between them plain. */
-function yamlDashes(dashes: string): CodeToken[] {
-  return tokensFrom(dashes, /-/g, () => 'punctuation');
-}
-
-/** One YAML line outside a block of text: a comment, a key and its value, a list item, or a bare value. */
-function yamlLine(line: string): CodeToken[] {
-  if (/^\s*#/.test(line)) return [{ text: line, tone: 'comment' }];
-  const key = YAML_KEY.exec(line);
-  if (key) {
-    const [whole, indent = '', dashes = '', name = '', colon = ''] = key;
-    return [
-      { text: indent, tone: 'plain' },
-      ...yamlDashes(dashes),
-      { text: name, tone: 'property' },
-      { text: colon, tone: 'punctuation' },
-      ...yamlValue(line.slice(whole.length)),
-    ];
-  }
-  const item = YAML_ITEM.exec(line);
-  if (!item) return yamlValue(line);
-  const [whole, indent = '', dashes = ''] = item;
-  return [{ text: indent, tone: 'plain' }, ...yamlDashes(dashes), ...yamlValue(line.slice(whole.length))];
-}
-
-const indentOf = (line: string) => line.length - line.trimStart().length;
-
-/**
- * Every YAML line. After a `|` or `>` value, the lines indented past the key
- * are text, however much they look like keys (a `run: |` block of commands).
- */
-function yamlLines(lines: string[]): CodeToken[][] {
-  let blockIndent: number | null = null;
-  return lines.map((line) => {
-    if (blockIndent !== null && (!line.trim() || indentOf(line) > blockIndent)) {
-      const indent = line.slice(0, indentOf(line));
-      return merged([{ text: indent, tone: 'plain' }, { text: line.slice(indent.length), tone: 'string' }]);
-    }
-    blockIndent = null;
-    const tokens = merged(yamlLine(line));
-    const value = tokens.filter(token => token.tone !== 'comment' && token.text.trim()).at(-1);
-    if (value?.tone === 'punctuation' && YAML_BLOCK.test(value.text)) blockIndent = indentOf(line);
-    return tokens;
-  });
-}
-
 // Shell --------------------------------------------------------------------
 
 const SHELL_WORDS = new RegExp([
@@ -407,8 +305,6 @@ export function highlight(source: string, language: DocCodeLanguage): CodeToken[
       return typescriptLines(lines);
     case 'json':
       return lines.map(jsonLine);
-    case 'yaml':
-      return yamlLines(lines);
     case 'text':
       return lines.map(line => (line ? [{ text: line, tone: 'plain' }] : []));
   }

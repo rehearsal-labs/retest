@@ -1,5 +1,9 @@
 <template>
-  <div>
+  <div
+    id="content"
+    class="scroll-mt-20 focus:outline-none"
+    tabindex="-1"
+  >
     <section class="site-container pt-14 pb-16 text-center md:pt-20 md:pb-24">
       <div class="flex justify-center">
         <a
@@ -56,9 +60,9 @@
           target="_blank"
         >Apache-2.0</a>
         <span aria-hidden="true">·</span>
-        <span>Node.js 24.12+</span>
+        <span>Node.js {{ nodeVersion }}+</span>
         <span aria-hidden="true">·</span>
-        <span>Playwright 1.65.1</span>
+        <span>Playwright {{ playwrightVersion }}</span>
         <span aria-hidden="true">·</span>
         <a
           class="font-mono underline-offset-4 transition-colors hover:text-foreground hover:underline"
@@ -73,10 +77,13 @@
           v-for="section in manifest.sections"
           :key="section.group.id"
         >
-          <h2 class="text-sm font-medium text-muted-foreground">
+          <h2
+            v-if="section.group.title"
+            class="text-sm font-medium text-muted-foreground"
+          >
             {{ section.group.title }}
           </h2>
-          <div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div :class="section.group.title ? 'mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3' : 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3'">
             <NuxtLink
               v-for="page in section.pages"
               :key="page.slug"
@@ -84,9 +91,12 @@
               :to="page.path"
             >
               <div class="flex items-start justify-between gap-3">
-                <h3 class="text-base font-medium text-foreground">
+                <component
+                  :is="section.group.title ? 'h3' : 'h2'"
+                  class="text-base font-medium text-foreground"
+                >
                   {{ page.title }}
-                </h3>
+                </component>
                 <ArrowRightIcon
                   aria-hidden="true"
                   class="mt-1 size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-foreground motion-reduce:transition-none"
@@ -110,6 +120,7 @@
 import { ArrowRightIcon, ArrowUpRightIcon, CheckIcon, CopyIcon } from '@lucide/vue';
 
 const INSTALL_COMMAND = 'npx @rehearsal-labs/retest init';
+const { nodeVersion, playwrightVersion } = useRuntimeConfig().public;
 const manifest = useDocsManifest();
 const firstDocPath = computed(() => manifest.value.pages[0]?.path ?? '/docs');
 const { copy, copied } = useClipboard({ copiedDuring: 1600, legacy: true });

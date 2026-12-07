@@ -40,6 +40,10 @@ async function followChoice(event: Event) {
   if (!path) return;
   event.preventDefault();
   chosen.value = null;
+  if (useError().value) {
+    await clearError({ redirect: path });
+    return;
+  }
   await navigateTo(path);
 }
 </script>

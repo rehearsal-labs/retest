@@ -1,5 +1,11 @@
 <template>
   <div class="flex min-h-screen flex-col bg-background text-foreground">
+    <a
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-60 focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
+      href="#content"
+    >
+      Skip to content
+    </a>
     <RetestNav />
     <main class="flex-1">
       <slot />
