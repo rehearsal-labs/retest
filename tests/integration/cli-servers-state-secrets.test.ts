@@ -237,9 +237,9 @@ test('opens the page after', async ({ page }) => {
 })
 `
 
-test('a server Retest started that exits before a failing action leaves that test unfinished, names its exit, and stops the run with exit 2', async (t) => {
+test('a server Retest started that exits before a failing action leaves that test unfinished, names its exit, stops the run with exit 2, and is not retried', async (t) => {
   const { root, port } = await servedProject(t, { tests: killingTests })
-  const run = await runProject(t, root)
+  const run = await runProject(t, root, { args: ['--retries', '1'] })
 
   assert.equal(run.exit.code, 2, run.stderr)
   const [stopped, after] = [testNamed(run, 'the server stops in the middle'), testNamed(run, 'opens the page after')]
@@ -248,6 +248,7 @@ test('a server Retest started that exits before a failing action leaves that tes
   assert.match(String(stopped.failure?.details?.['also']), /^[a-z_]+: .*ERR_CONNECTION_REFUSED/m, 'the failed action stays under the lost server')
   assert.notEqual(after.status, 'passed', JSON.stringify(after))
   assert.equal(after.failure?.message, stopped.failure?.message)
+  assert.deepEqual([stopped.attempts, after.attempts, eventsOf(run.events, 'test.started').filter((event) => event.retry !== undefined)], [undefined, undefined, []], 'a gone server stays gone, so no retry runs')
   assert.deepEqual(await appServersOn(port), [])
 })
 

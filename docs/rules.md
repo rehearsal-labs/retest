@@ -80,9 +80,9 @@ Work Retest could not finish, such as a lost browser or an input whose delivery 
 
 ### R5 failure-is-final
 
-Nothing in a run turns a failure into a pass.
+A failure is never removed from the record and never becomes a pass.
 
-Not a retry, not a later passing check, not a `try/catch` in the test, and not an action inside `expect.poll()`. A failed check caught by test code still fails the test. A failure the test caught keeps its check message, carries `details.rule: "R5"`, and prints the card note "R5 failure-is-final: the test caught this failure. A caught failure still fails the test."
+Not a retry, not a later passing check, not a `try/catch` in the test, and not an action inside `expect.poll()`. A failed check caught by test code still fails the test. A failure the test caught keeps its check message, carries `details.rule: "R5"`, and prints the card note "R5 failure-is-final: the test caught this failure. A caught failure still fails the test." A test that fails and then passes on a retry is unsteady, never passed. Its result keeps its first failure, and its events keep every attempt.
 
 **To do:** let failures stand and fix the cause.
 

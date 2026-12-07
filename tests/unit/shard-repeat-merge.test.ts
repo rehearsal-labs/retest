@@ -392,10 +392,15 @@ describe('CLI validation and report merge', () => {
       if ('testId' in event && typeof event.testId === 'string') return { ...event, attemptId: 'setup-pass-att', testId: event.testId.replace(file, 'tests/setup.retest.ts') }
       return event
     })
+    // Share 1 also retried its setup, so the copy the merge drops has two tries.
+    const retriedPassEvents = setupPassEvents.flatMap((event): RetestEvent[] => {
+      if (event.type === 'test.started') return [event, { ...event, attemptId: 'setup-pass-retry', retry: 1 }]
+      return event.type === 'test.finished' ? [event, { ...event, attemptId: 'setup-pass-retry' }] : [event]
+    }).map((event, sequence) => ({ ...event, sequence }))
     const setupBase1 = resultOf(setupPassEvents)
     const setupBase2 = resultOf(setupFailEvents)
     const setupShare1 = writeRunFolder(dir, 'setup-1', {
-      events: setupPassEvents,
+      events: retriedPassEvents,
       result: { ...setupBase1, status: 'passed', exitCode: 0, shard: { current: 1, total: 2, fingerprint: 'setup-fp' }, files: setupBase1.files.map((f) => ({ ...f, tests: f.tests.map((t) => ({ ...t, setup: true as const, status: 'passed' as const, evidence: [{ kind: 'screenshot' as const, path: 'artifacts/from-share-1.png' }] })) })) },
     })
     const setupShare2 = writeRunFolder(dir, 'setup-2', {
@@ -410,6 +415,8 @@ describe('CLI validation and report merge', () => {
     const setupRecord = recordEvents(setupMerged.events)
     const card = testCard(failedSetup, { record: setupRecord, runFolder: 'merged', targets: runTargets(setupRecord, setupMerged.result) })
     assert.deepEqual(card.screenshots, ['merged/artifacts/from-share-2.png'])
+    const dropped = setupMerged.events.flatMap((event) => ('attemptId' in event && typeof event.attemptId === 'string' && event.attemptId.startsWith('setup-pass') ? [event.attemptId] : []))
+    assert.deepEqual(dropped, [], 'no try of the dropped copy stays, its retry included')
 
     // Finding 11: crafted artifact path (`events.jsonl` or symlink) is refused with a plain sentence naming folder and path.
     makeShare('s2-crafted', failEvents, { current: 2, total: 3, fingerprint: fp }, 'tests/b.retest.ts', {

@@ -15,6 +15,10 @@ import { hasElementIdentity } from '../../src/agent/identity.ts'
 import { stepFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { formatGitHubAnnotations, formatGitHubSummary } from '../../src/reporters/github.ts'
+import { renderJunitXml } from '../../src/reporters/junit.ts'
+import { recordEvents } from '../../src/reporters/run-record.ts'
 import { shortTrace } from '../../src/reporters/trace.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { stepsRecordSchema, type StepsRecord } from '../../src/runner/step-pictures.ts'
@@ -770,6 +774,7 @@ describe('trust rules (R1-R9)', () => {
     r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
     r4After: 'R4: the test after the browser was lost does not run',
     r5: 'R5: a failed check the test caught still fails the test',
+    r5Retry: 'R5: a failed check stays in the record when a retry passes, and the test is unsteady, never passed',
     r5Then: 'R5: a caught failure names R5, and an uncaught one after it does not lead',
     r5Escaped: 'R5: a failure nobody caught never names R5, though the test caught a later one',
     r5Before: 'R5: a failure a beforeEach hook caught names R5',
@@ -1149,6 +1154,71 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
       const after = testNamed(run, names.r4After)
       assert.deepEqual([after.status, after.failure?.class], ['not_run', 'session_lost'], JSON.stringify(after.failure))
       assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
+    })
+  })
+
+  // The test counts its attempts in a file beside it, and checks for the right text only from its second attempt on.
+  const retriedTests = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { expect, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
+  const counter = new URL('./attempts.txt', import.meta.url)
+  const attempt = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) + 1 : 1
+  writeFileSync(counter, String(attempt))
+  await page.goto('/')
+  await expect(page.getByTestId('status')).toHaveText(attempt === 1 ? 'Saved' : 'Ready', { timeout: 300 })
+})
+`
+
+  test(`gate C: R5, a retry that passes after a failed check, on ${engine.label}`, async (t) => {
+    const site = await servePages(t, { '/': page })
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+      'tests/retried.retest.ts': retriedTests,
+    })
+    const run = await runProject(t, root, { reporter: 'human', args: ['--retries', '1'], env: engine.environment })
+
+    await t.test(names.r5Retry, () => {
+      assert.equal(run.exit.code, 0, run.stderr)
+      const retried = testNamed(run, names.r5Retry)
+      assert.deepEqual([retried.status, retried.attempts, retried.failure?.class, retried.failure?.details?.['expected']], ['unsteady', 2, 'check_failed', { text: 'Saved', truncated: false, length: 5 }], 'the result keeps the first failure')
+      assert.deepEqual([resultOf(run).counts.passed, resultOf(run).counts.unsteady], [0, 1])
+      assert.deepEqual(eventsOf(run.events, 'test.started').map((event) => event.retry), [undefined, 1])
+      assert.deepEqual(eventsOf(run.events, 'test.finished').map((event) => event.status), ['failed', 'unsteady'], 'no attempt ends as passed')
+      assert.equal(eventsOf(run.events, 'assertion.failed').length, 1, "the first attempt's failed check stays in the events")
+      assert.match(run.stdout, /- Expected +"Saved"\n.*\+ Received +"Ready"/s, 'the terminal prints the first failure in full')
+      assert.match(run.stdout, /^ +Attempts +2, the last one passed$/m)
+      assert.match(run.stdout, /^ {2}Tests +0 passed\n {2}Unsteady +1 test did not pass at first, then passed on a retry$/m)
+    })
+
+    await t.test('R5: no report shows a run whose only test was unsteady as passed', async () => {
+      const result = resultOf(run)
+      const record = recordEvents(run.events)
+      assert.deepEqual([result.status, result.exitCode], ['unsteady', 0], 'result.json')
+      assert.deepEqual(eventsOf(run.events, 'run.finished').map((event) => event.status), ['unsteady'], 'the events, as jsonl prints them')
+      assert.match(run.stdout, /retry 1 · \d+ ms {2}unsteady$/m, 'the terminal')
+      assert.doesNotMatch(run.stdout, /^ {2}Tests .*[1-9] passed/m)
+      let agent = ''
+      const reporter = createAgentReporter({ stdout: { write: (text: string) => void (agent += text) }, runFolder: run.output })
+      for (const event of run.events) await reporter.onEvent(event)
+      await reporter.onRunEnd(result)
+      assert.match(agent, /^unsteady \S+ R5: a failed check stays/m, 'the agent report')
+      assert.match(agent, /^ {2}attempts 2, the last one passed$/m)
+      const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
+      assert.equal(reported.exit.code, 0, reported.stderr)
+      const html = await readFile(join(run.output, 'report.html'), 'utf8')
+      assert.match(html, /<title>Retest run \S+: Unsteady<\/title>/, 'the HTML report')
+      assert.match(html, /<h1>Retest run <span class="status status-unsteady">~ Unsteady<\/span><\/h1>/)
+      assert.match(html, /"status":"unsteady","exitCode":0/)
+      assert.match(html, /Unsteady<\/span> 1 test did not pass at first, then passed on a retry/)
+      assert.match(html, /Attempts<\/[a-z]+>.*2, the last one passed/s)
+      const junit = renderJunitXml(result, { record, runFolder: run.output })
+      assert.match(junit, /failures="0" errors="0"/, 'the JUnit report')
+      assert.match(junit, /<testcase [^>]*>\n\s*<flakyFailure message="[^"]*" type="check_failed">/)
+      assert.match(formatGitHubAnnotations(result, { record, runFolder: run.output }), /^::warning file=[^:]+,line=\d+::/m, 'the GitHub annotation')
+      assert.match(formatGitHubSummary(result, { record, runFolder: run.output }), /\| Tests \| Unsteady \| Time \| Exit \|\n\| --- \| --- \| --- \| --- \|\n\| 0 passed \| 1 test did not pass at first/)
+      const trace = shortTrace({ result, events: run.events, runFolder: run.output })
+      assert.equal(trace?.status, 'unsteady', 'the short trace')
     })
   })
 

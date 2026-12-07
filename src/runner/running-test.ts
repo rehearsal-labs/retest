@@ -199,6 +199,8 @@ export type BodyReport = {
   timedOut: boolean
   /** The path of every project module the file's process had loaded when the test finished, as it said with its verdict. */
   modules?: string[]
+  /** The test failed by the failure of its block's `beforeAll` in the file's process, as the process said. */
+  blockFailed?: true
   /**
    * The failures the parent saw for itself during the body, in order: a page command's failed answer, an assertion
    * failure on a look it served, an AI check it refused because the run has no judges, its own stop of the test and
@@ -1553,7 +1555,8 @@ export class RunningTest {
     // test, which the verdict then says.
     await heard
     const modules = message.modules === undefined ? {} : { modules: message.modules }
-    this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules })
+    const block = message.blockFailed === true ? { blockFailed: true as const } : {}
+    this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules, ...block })
   }
 
   #isOwn(scope: TestScope): boolean {

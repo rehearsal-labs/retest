@@ -44,10 +44,13 @@ export function renderJunitXml(result: RunResult, options: CiReportOptions): str
   const cardOptions: CardOptions = { record: options.record, runFolder: options.runFolder, targets }
   const reportFolder = redact(options.runFolder)
 
-  const failureCase = (kind: 'failure' | 'error', classname: string, name: string, durationMs: number, type: string, raw: string, location?: SourceLocation): CaseEntry => {
+  const failureXml = (tag: 'failure' | 'error' | 'flakyFailure', type: string, raw: string, location?: SourceLocation): string => {
     const message = redact(raw)
     const lines = [...messageLines(message), ...(location === undefined ? [] : [`Location: ${formatLine(location)}`]), `Report: ${reportFolder}`]
-    return { kind, durationMs, xml: testCaseXml(classname, name, durationMs, `<${kind} message="${xmlAttr(singleLine(message))}" type="${xmlAttr(type)}">${xmlText(lines.join('\n'))}</${kind}>`) }
+    return `<${tag} message="${xmlAttr(singleLine(message))}" type="${xmlAttr(type)}">${xmlText(lines.join('\n'))}</${tag}>`
+  }
+  const failureCase = (kind: 'failure' | 'error', classname: string, name: string, durationMs: number, type: string, raw: string, location?: SourceLocation): CaseEntry => {
+    return { kind, durationMs, xml: testCaseXml(classname, name, durationMs, failureXml(kind, type, raw, location)) }
   }
 
   const testCase = (test: TestResult): CaseEntry => {
@@ -61,7 +64,10 @@ export function renderJunitXml(result: RunResult, options: CiReportOptions): str
     }
     const card = testCard(test, cardOptions)
     const message = [card.failure?.message ?? statusLabel(test.status), ...card.cleanupFailures.map((item) => item.message)].join('\n')
-    return failureCase(test.status === 'failed' ? 'failure' : 'error', test.file, name, test.durationMs, card.failure?.class ?? test.status, message, card.location ?? test.location)
+    const type = card.failure?.class ?? test.status
+    // An unsteady test is no failure of the run, and keeps its first attempt's failure beside it.
+    if (test.status === 'unsteady') return { kind: 'passed', durationMs: test.durationMs, xml: testCaseXml(test.file, name, test.durationMs, failureXml('flakyFailure', type, message, card.location ?? test.location)) }
+    return failureCase(test.status === 'failed' ? 'failure' : 'error', test.file, name, test.durationMs, type, message, card.location ?? test.location)
   }
 
   const fileCases = (file: FileResult): CaseEntry[] => {

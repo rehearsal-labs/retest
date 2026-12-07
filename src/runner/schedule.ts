@@ -87,9 +87,10 @@ export function selectionFingerprint(plan: Plan, schedule: Schedule, options: { 
   return createHash('sha256').update(JSON.stringify({ total: options.total, strict: options.strict, repeatEach: options.repeatEach ?? 1, files, attempts })).digest('hex')
 }
 
-export function parseCount(value: string | number, label: string): number | string {
+export function parseCount(value: string | number, label: string, least: number = 1, most: number = Number.MAX_SAFE_INTEGER): number | string {
   const count = typeof value === 'string' ? (/^\d+$/.test(value) ? Number(value) : Number.NaN) : value
-  return Number.isInteger(count) && count >= 1 ? count : `${label} takes a whole number from 1, not ${value}.`
+  if (Number.isInteger(count) && count >= least && count <= most) return count
+  return `${label} takes a whole number from ${least}${most === Number.MAX_SAFE_INTEGER ? '' : ` to ${most}`}, not ${value}.`
 }
 
 export function checkShard(value: string | Shard, label = 'shard'): Shard | string {

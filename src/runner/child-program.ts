@@ -151,8 +151,10 @@ async function run({ testId, attemptId, timeouts, apps, addresses }: RunMessage)
   // Lane D9: the browsers the test joined through raw access are let go before it reports; the parent ends them.
   await testRun.leaveRaw(rawLeaveMs)
   if (current === testRun) current = undefined
+  // A test of a block whose beforeAll failed here failed by that failure, which a retry in this process only repeats.
+  const blockFailed = found.test.setup !== true && (found.test.hooks.blocks ?? []).some((block) => openBlocks.get(block) !== undefined)
   // A module the test imported while it ran belongs to the bundle it ran, so the list goes with the verdict.
-  send({ type: 'test-finished', testId, attemptId, ...verdict, modules: loadedPaths() })
+  send({ type: 'test-finished', testId, attemptId, ...verdict, ...(blockFailed ? { blockFailed: true } : {}), modules: loadedPaths() })
 }
 
 // The parent hashes each module from disk itself, so the process names them and nothing more.
