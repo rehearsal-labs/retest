@@ -726,7 +726,9 @@ async function startLateApp(t: TestContext, code: string): Promise<string> {
 test('a code learned in the last test is gone from the diagnostics the first test wrote', async (t) => {
   const code = String(randomInt(10_000_000, 100_000_000))
   const url = await startLateApp(t, code)
+  // The later test checks the inbox's message, not a page, so it passes with R2's warning, and the config is not strict.
   const config = `{
+  strict: false,
   apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} }) },
   inboxes: { owner: async ({ signal }) => (await fetch(${JSON.stringify(`${url}/outbox`)}, { signal })).json() },
 }`
