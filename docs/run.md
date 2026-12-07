@@ -1,6 +1,6 @@
 # Run tests
 
-After this page you can run and filter tests, choose browsers and devices, split runs into shares, repeat tests, control parallelism and timeouts, pick reporters, and read exit codes.
+After this page you can run and filter tests, choose browsers and devices, split runs into shares, repeat or retry tests, control parallelism and timeouts, pick reporters, and read exit codes.
 
 For every command and flag, see [CLI reference](reference/cli.md).
 
@@ -29,7 +29,7 @@ Combine selection flags to narrow a run. Setups required by selected tests run a
 - `--grep <text | /pattern/flags>`: keep tests whose full title (`describe > test name`) contains `<text>` or matches `/pattern/flags`. The `g` and `y` flags are refused.
 - `--tag "<expression>"`: boolean expression with `and`, `or`, `not` and parentheses (for example `"smoke and not slow"`). Tags must be declared in `retest.config.ts`.
 - `--target <app=name>`: run only that target for the app. Repeat for additional apps.
-- `--last-failed`: run only tests that did not pass in `.retest/last-run.json`. Every run overwrites `.retest/last-run.json`.
+- `--last-failed`: run only tests that did not pass in `.retest/last-run.json`, including unsteady tests ([Retries](#retries)). With `--repeat-each`, Retest keeps each test's worst status: failed, error, unsteady, then not run. Every run overwrites `.retest/last-run.json`.
 - `--base-url <url | app=url>`: override an app's base URL (for example against a preview deployment).
 
 A selection that matches nothing, or only skipped tests, exits 2.
@@ -94,7 +94,8 @@ npx retest report merge retest-share-1 retest-share-2 retest-share-3 retest-shar
 - `retest report merge <folder>... [--output <dir>]` writes `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html` into a new folder (default `.retest/runs/<time>`). It prints the terminal summary.
 - The merged folder does not hold the shares' `logs/`.
 - Merge takes sharded run folders only. It exits 2 and names the folders when a share is missing, given twice, of another total, from another selection, or names a file it cannot copy safely.
-- The merged exit code is worked out again from the merged tests and is never better than the worst share: `0` passed, `1` a test failed, `2` a share is incomplete or the run could not check everything, `130` interrupted, `143` stopped by SIGTERM.
+- The merged exit code is worked out again from the merged tests and is never better than the worst share: `0` passed or unsteady, `1` a test failed, `2` a share is incomplete or the run could not check everything, `130` interrupted, `143` stopped by SIGTERM.
+- Shares run with different `--retries` counts still merge, and a merged run exiting `0` with an unsteady test ends `unsteady` ([Retries](#retries)).
 
 ### Repeat each test (`--repeat-each`)
 
@@ -107,8 +108,64 @@ npx retest run tests/tasks.retest.ts --repeat-each 5
 - Each repeat is its own result (`repeat: 1` to `n` when `n` is 2 or more). One failed repeat fails the run. Setups run once per target.
 - Repeats of a test run in the file's process. A value kept at the top of the file carries from one repeat to the next.
 - Open one repeat with `npx retest inspect <run-folder> --test "<id>" --repeat <k>`. Failure cards, the agent's `next:` line and `report.html` name the repeat.
+- With [Retries](#retries), each repeat retries on its own, and its card and `retest inspect --repeat <k>` name the repeat and its attempts.
 
 Shares, report merge and repeats are not yet checked on Firefox, WebKit, Electron or phones.
+
+## Retries
+
+Retries are off by default.
+Turn them on with `retries` in `retest.config.ts` or `--retries <n>` on the command line.
+Both take a whole number from `0` to `100`.
+`--retries` overrides the config, so `--retries 0` turns retries off.
+
+```ts
+// retest.config.ts
+import { chrome, defineConfig } from '@rehearsal-labs/retest'
+
+export default defineConfig({
+  apps: { web: chrome({ baseUrl: 'http://127.0.0.1:4310' }) },
+  retries: 2,
+})
+```
+
+```sh
+npx retest run tests/checkout.retest.ts --retries 1
+```
+
+A test that passes on a retry is unsteady, never passed ([rule R5](rules.md#r5-failure-is-final)).
+An unsteady run exits `0`.
+
+What runs again:
+
+- A test that failed or ended in an error runs again in the same file process against the same app server.
+- State left in the file process or the app server can carry into a retry.
+- `beforeEach`, `afterEach` and fixtures run again on each attempt.
+- `beforeAll` and `afterAll` run once around a test and all its retries.
+- A retry that passes with a rule warning (such as R2) is marked `unsteady` with that warning, and the next retry runs.
+- A test ends `unsteady` only when a retry passes with no rule warning; otherwise it keeps its first status and failure.
+- A setup that ends `unsteady` shares its saved state; one that ends failed shares no state (`not_run` for dependents).
+
+What never runs again:
+
+- A test that hit the test timeout or whose file process crashed.
+- A test whose cleanup failed, or whose run was stopped.
+- A `usage`, `unsupported` or `outcome_unknown` failure, or an `inconclusive` AI check.
+- A test whose `start` app server stopped answering.
+- A test failed by its block's `beforeAll` (and later tests in that block, with no `Attempts` line).
+- A file failure from `afterAll`.
+- Any test run with `--keep` or the host API's `keep`.
+
+What `unsteady` means and what the terminal prints:
+
+- **Unsteady test:** it did not pass at first and passed on a retry with no rule warning; it keeps its first failure and records `attempts`.
+- **Unsteady run:** the run exits `0` with at least one `unsteady` test, and no report shows it as passed.
+- **Attempt line:** `~ <name>  retry 1 · 186 ms  unsteady`.
+- **Summary row:** `Unsteady  1 test did not pass at first, then passed on a retry`.
+- **Card line:** `Attempts  2, the last one passed` when unsteady, or `Attempts  3` when every attempt failed.
+- **Process ended:** `Attempts  1. The process for this file ended, so no retry ran` (or `no further retry ran` after a retry).
+
+Retries are not yet checked on Firefox, WebKit, Electron or phones.
 
 ## Timeouts
 
@@ -139,6 +196,7 @@ Every run is strict by default.
 A test that proves nothing about the page (no checks, only value or AI checks, checks only in hooks or fixtures, checks only on locators that never matched, or checks only on a route-mocked main document) gets a `Warning: R2 must-check`.
 
 - In a strict run, a test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
+- A test that fails and passes a retry only with a rule warning ends failed with exit `1`, not `unsteady` ([Retries](#retries)).
 - A test declaring `{ raw: true }` does not start in a strict run.
 - Pass `--no-strict`, or set `strict: false` in `retest.config.ts`, for the old behaviour: warned runs exit 0 and `{ raw: true }` tests run. Warnings are still printed.
 - `--strict` is still accepted and wins over `strict: false` in the config. Passing `--strict` and `--no-strict` together is a usage error.
@@ -196,7 +254,7 @@ npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
 
 | Code | Meaning |
 | --- | --- |
-| `0` | All selected tests passed and cleaned up. |
+| `0` | Every selected test passed or ended unsteady, and cleaned up. |
 | `1` | At least one test failed a check, host check, required AI check or strict diagnostics rule. |
 | `2` | Usage error, invalid config, missing secret, setup/collection/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning or `{ raw: true }` test in a strict run (the default). |
 | `130` | Interrupted by Ctrl+C (SIGINT) or programmatic stop. |

@@ -22,7 +22,7 @@ happened, and ends with what to do.
 - Instead: never report it as green. Find why the browser or the app went away, then run again.
 
 **R5 failure-is-final.** Nothing turns a failure into a pass: not a rerun, a later check, a `catch`.
-- Retest says: the test keeps its first failure, whatever runs after it.
+- Retest says: the test keeps its first failure, whatever runs after it. A test that passes on a retry is unsteady, never passed.
 - Instead: fix the cause. Do not wrap a check in `try`, or run again until it happens to pass.
 
 **R6 runner-judges.** A pass on the page is the runner's judgement, on a look it recorded.

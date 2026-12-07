@@ -88,10 +88,13 @@ Pass `--reporter junit` to print the terminal report and write `<run>/junit.xml`
     path: .retest/ci/junit.xml
 ```
 
+In `junit.xml`, an unsteady test is not a failure or error.
+Its `<testcase>` holds `<flakyFailure message="..." type="...">` with its first failure ([Retries](run.md#retries)).
+
 Retest also reads GitHub Actions environment variables automatically:
 
-- When `GITHUB_ACTIONS` is set and the reporter is not `jsonl`, Retest prints a `::error file=...,line=...::...` annotation for each failed check. Paths are relative to `GITHUB_WORKSPACE` when it is set.
-- When `GITHUB_STEP_SUMMARY` is set, Retest appends a summary table to that file. The table lists `Tests`, `Files` (only when a file failed), `Time` and `Exit`, then one row per failed test.
+- When `GITHUB_ACTIONS` is set and the reporter is not `jsonl`, Retest prints a `::error file=...,line=...::...` annotation for each failed check, and a `::warning` annotation for an unsteady test's first failure. Paths are relative to `GITHUB_WORKSPACE` when it is set.
+- When `GITHUB_STEP_SUMMARY` is set, Retest appends a summary table to that file. The table lists `Tests`, `Unsteady` (when any test is unsteady), `Files` (only when a file failed), `Time` and `Exit`, then one row per failed or unsteady test.
 - How the annotations and summary table display on GitHub itself has not yet been checked.
 
 Upload `.retest/runs` (or your `--output` folder) on `if: always()` so screenshots, diagnostics, `events.jsonl`, `result.json`, `report.html` and `junit.xml` are kept on failure.
