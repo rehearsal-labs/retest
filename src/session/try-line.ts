@@ -7,6 +7,7 @@ import { printable } from '../reporters/format.ts'
 import { shortLocator } from '../reporters/trace.ts'
 import { HeldPage } from '../runner/held-page.ts'
 import { runLine } from '../runner/run-line.ts'
+import { describeNotFoundNear } from '../shared/near-match.ts'
 
 // The try: one line of test code on a session's open screen, run by the runner's own `runLine`, so every rule is the one
 // a test gets. The runner judges each look, a secret is typed by name only, and no click is forced. The line sees the
@@ -39,7 +40,12 @@ function tryAnswer({ session, line, answer, redactor, failingScreen }: { readonl
   const output = printedOf(answer.output)
   const printed = output === undefined ? undefined : redactor.redact(output)
   const shown = { session, status: answer.status, steps, durationMs: answer.durationMs, ...(printed === undefined ? {} : { printed }), ...(failingScreen ? { failingScreen: true as const } : {}) }
-  if (answer.status === 'failed') return { ...shown, ...(answer.failure === undefined ? {} : { failure: redactor.redactFailure(sessionFailure(answer.failure)) }) }
+  if (answer.status === 'failed') {
+    const base = answer.failure === undefined ? undefined : redactor.redactFailure(sessionFailure(answer.failure))
+    const failed = base?.class === 'not_found' ? answer.steps.findLast((step) => (step.type === 'assertion.failed' || step.type === 'action.failed') && step.failure.class === 'not_found') : undefined
+    const near = failed === undefined || base === undefined ? undefined : describeNotFoundNear(failed.locator, base.details)
+    return { ...shown, ...(base === undefined ? {} : { failure: near === undefined ? base : { ...base, message: redactor.redact(near) } }) }
+  }
   if (failingScreen) return shown
   if (answer.neverMatched !== undefined) return { ...shown, neverMatched: answer.neverMatched.map((locator) => printable(redactor.redact(locator))) }
   const written = line.trim()

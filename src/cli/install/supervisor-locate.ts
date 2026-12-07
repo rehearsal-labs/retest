@@ -34,8 +34,8 @@ const recordSchema: Schema<SupervisorRecord> = s.object({ schemaVersion: s.liter
 export const supervisorInstallCommand: string = 'npx retest install supervisor'
 
 /**
- * The cache folder one supervisor build is installed in: `%LOCALAPPDATA%\retest\supervisor\…`, beside the browsers in
- * the root `cacheFolders` gives on Windows, the one platform it is built for. LOCALAPPDATA is read in any case, as
+ * The cache folder one supervisor build is installed in: `%LOCALAPPDATA%\retest\supervisor\…`, in the root
+ * `cacheFolders` gives on Windows, the one platform it is built for. LOCALAPPDATA is read in any case, as
  * Windows reads it.
  *
  * @example supervisorFolder(process.env, 'x86_64-pc-windows-msvc') // 'C:\\Users\\ada\\AppData\\Local\\retest\\supervisor\\supervisor-0.1.0-x86_64-pc-windows-msvc'

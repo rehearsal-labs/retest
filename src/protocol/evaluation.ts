@@ -6,7 +6,7 @@ import { failureSchema, sourceLocationSchema } from './failures.ts'
 import { captureSourceNameSchema } from './identity.ts'
 import { isName } from './names.ts'
 import { describeValue, formatPath, isArray, isPlainObject, parse, s, type Schema } from './schema.ts'
-import { maxTimeout } from './timeouts.ts'
+import { isBudget, maxTimeout } from './timeouts.ts'
 
 /**
  * How a check's verdict counts. A `required` check keeps its test from passing unless it passes; an `advisory` one
@@ -688,10 +688,6 @@ function diagnosticsProblem(diagnostics: unknown, path: Path, add: AddProblem): 
 
 function defined(value: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined))
-}
-
-function isBudget(value: unknown): boolean {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxTimeout
 }
 
 function isEvidenceList(evidence: HostEvaluation['evidence']): evidence is readonly HostEvidence[] {

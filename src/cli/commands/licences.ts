@@ -2,7 +2,7 @@ import type { BuildPin, CacheFolders, LicenceFile } from '../install/builds.ts'
 import type { Command } from '../command.ts'
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
-import { buildEngines, buildPlatform, describePin, findPin, inspectBuild, cacheFolders, pinnedBuilds, readInstalledRecord, treeFolder } from '../install/builds.ts'
+import { buildEngines, buildPlatform, describePin, findPin, inspectBuild, cacheFolders, pinnedBuilds } from '../install/builds.ts'
 import { readBuildRecord } from '../../native/executors.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { describeRefusal, openRegularFile } from '../../shared/regular-file.ts'
@@ -71,26 +71,18 @@ export async function readLicenceNotices(pin: BuildPin, folders: CacheFolders | 
   if (inspection !== undefined && inspection.state !== 'missing' && !installed) {
     return { complete: false, text: `${[...lines, ...inspection.problems, '', ...sourcePointers(pin)].join('\n')}\n` }
   }
-  if (!pin.licences.inspected) return { complete: false, text: `${[...lines, pin.licences.reason, '', ...sourcePointers(pin)].join('\n')}\n` }
   const checksums = new Map<string, string>()
   if (installed) {
-    if (pin.kind === 'archive') {
-      const record = await readInstalledRecord(inspection.folder)
-      if (record.kind !== 'found') throw new CliError('The build record changed while reading its licence notices.')
-      for (const file of record.record.licences) checksums.set(file.path, file.sha256)
-    } else {
-      const record = await readBuildRecord(inspection.folder)
-      if (record.kind !== 'found') throw new CliError('The executor record changed while reading its licence notices.')
-      for (const file of [...record.build.licenses, ...record.build.notices]) checksums.set(`licenses/${basename(file.path)}`, file.sha256)
-    }
+    const record = await readBuildRecord(inspection.folder)
+    if (record.kind !== 'found') throw new CliError('The executor record changed while reading its licence notices.')
+    for (const file of [...record.build.licenses, ...record.build.notices]) checksums.set(`licenses/${basename(file.path)}`, file.sha256)
   }
   for (const file of pin.licences.files) {
     if (signal.aborted) break
     let text: string | undefined
     if (installed) {
-      const root = pin.kind === 'archive' ? join(inspection.folder, treeFolder) : inspection.folder
       const checksum = file.sha256 ?? checksums.get(file.path)
-      const reading = await readNoticeFile(join(root, file.path), file, checksum, signal)
+      const reading = await readNoticeFile(join(inspection.folder, file.path), file, checksum, signal)
       if (reading.ok) text = reading.text
       else problems.push(reading.problem)
     } else {
@@ -104,7 +96,7 @@ export async function readLicenceNotices(pin: BuildPin, folders: CacheFolders | 
 }
 
 function sourcePointers(pin: BuildPin): string[] {
-  return [pin.kind === 'source' ? `Source ${pin.repository}/tree/${pin.commit}` : `Source ${pin.archive.url}`]
+  return [`Source ${pin.repository}/tree/${pin.commit}`]
 }
 
 type NoticeText = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly problem: string }
@@ -120,7 +112,7 @@ export type PositionedRead = (buffer: Buffer, offset: number, length: number, po
 
 /**
  * The bytes of an opened notice of `size` bytes, kept only when they have `checksum`. The recorded checksum, not a
- * size, says what a notice must be, and notices differ widely in size: Chromium's licence page in Electron is 20 MB.
+ * size, says what a notice must be, and no size limit is set on a notice.
  * So the file is first read through a chunk at a time and kept only when it has that checksum, then read again into a
  * buffer of the size just read and checked once more: a file of other bytes is never held, whatever its size, and one
  * that changed between the readings is refused.

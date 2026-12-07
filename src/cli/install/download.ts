@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto'
 import { open, rm } from 'node:fs/promises'
 import { errorMessage } from '../../protocol/failures.ts'
 
-// Fetches one archive to a file and hashes it on the way, so the bytes are checked before anything reads them. Every
-// address, the first and each redirect, is https, or http to this machine for a stand-in or mirror under test.
+// Fetches one pinned file, such as the media binary, and hashes it on the way, so the bytes are checked before anything
+// reads them. Every address, the first and each redirect, is https, or http to this machine for a stand-in or mirror.
 
 /** How many redirects a download follows: the publishers' own hand a request on once or twice. */
 const maximumRedirects = 5
@@ -48,18 +48,7 @@ export function addressProblem(url: URL): string | undefined {
 }
 
 /**
- * An address as Retest prints and records it: its origin and path, and nothing else. A user name, password, query or
- * fragment can carry a token or a signature, such as the one on a release asset a publisher redirects to.
- *
- * @example shownAddress('https://objects.example.com/asset.zip?X-Amz-Signature=abc') // 'https://objects.example.com/asset.zip'
- */
-export function shownAddress(address: string | URL): string {
-  const url = typeof address === 'string' ? URL.parse(address) : address
-  return url === null ? '(an address that does not parse)' : `${url.origin}${url.pathname}`
-}
-
-/**
- * The address to fetch a pinned archive from: the publisher's, or the same path under a mirror, with the publisher's
+ * The address to fetch a pinned file from: the publisher's, or the same path under a mirror, with the publisher's
  * host as its first folder, so one mirror can serve every publisher.
  *
  * @example mirroredUrl('https://github.com/a/b.zip', 'http://127.0.0.1:4100') // 'http://127.0.0.1:4100/github.com/a/b.zip'
@@ -129,11 +118,11 @@ async function follow(request: DownloadRequest, signal: AbortSignal): Promise<An
     const size = declared === null ? undefined : Number(declared)
     if (size !== undefined && request.expectedSize !== undefined && size !== request.expectedSize) {
       await response.body?.cancel()
-      return { ok: false, message: `${current.host} offers ${size} bytes, and the pinned archive is ${request.expectedSize} bytes.` }
+      return { ok: false, message: `${current.host} offers ${size} bytes, and the pinned file is ${request.expectedSize} bytes.` }
     }
     if (size !== undefined && size > request.maximumBytes) {
       await response.body?.cancel()
-      return { ok: false, message: `${current.host} offers ${size} bytes, more than the ${request.maximumBytes} Retest downloads for one archive.` }
+      return { ok: false, message: `${current.host} offers ${size} bytes, more than the ${request.maximumBytes} Retest downloads for one file.` }
     }
     return { ok: true, response, url: current }
   }
@@ -156,7 +145,7 @@ async function writeBody(answer: { readonly response: Response; readonly url: UR
       touch()
       size += chunk.byteLength
       if (size > limit) {
-        failure = request.expectedSize === undefined ? `The archive grew past the ${request.maximumBytes} bytes Retest downloads for one archive.` : `The archive grew past the pinned ${request.expectedSize} bytes.`
+        failure = request.expectedSize === undefined ? `The file grew past the ${request.maximumBytes} bytes Retest downloads for one file.` : `The file grew past the pinned ${request.expectedSize} bytes.`
         break
       }
       hash.update(chunk)
@@ -173,7 +162,7 @@ async function writeBody(answer: { readonly response: Response; readonly url: UR
   }
   if (request.expectedSize !== undefined && size !== request.expectedSize) {
     await rm(request.to, { force: true })
-    return { ok: false, message: `The download ended after ${size} bytes, and the pinned archive is ${request.expectedSize} bytes.`, stopped: false }
+    return { ok: false, message: `The download ended after ${size} bytes, and the pinned file is ${request.expectedSize} bytes.`, stopped: false }
   }
   return { ok: true, size, sha256: hash.digest('hex'), answeredBy: answer.url.href }
 }

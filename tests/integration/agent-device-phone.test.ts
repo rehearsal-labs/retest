@@ -9,7 +9,7 @@ import { startTaskService } from '../../fixtures/cross-platform/service/task-ser
 import { agentDeviceVersion, loadAgentDevice } from '../../src/native/agent-device/package.ts'
 import { listSimulatorRuntimes, listSimulators } from '../../src/native/ios-simulator.ts'
 import { runCommand, systemTools } from '../../src/native/processes.ts'
-import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { budgets, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { processesWith, taskPhoneApp } from './native-harness.ts'
 

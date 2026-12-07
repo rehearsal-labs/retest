@@ -6,10 +6,10 @@ Retest is a separate project beside Rehearsal. Read `README.md`, `CONTRIBUTING.m
 
 - Own the runner, test API, assertions, trust rules, protocol, events, and reports. Playwright 1.65.1, pinned exactly, is the one runtime dependency: it drives every browser through the Playwright driver in `src/driver/playwright/`. Phones and Mac apps have Retest's own drivers in `src/native/`. Do not add another required dependency on a test or automation framework without a new user decision.
 - Every driver implements the contract in `src/driver/contract.ts` and declares its capabilities (`src/driver/capabilities.ts`). The runner calls nothing a driver did not declare, and a missing capability fails with the one error, `notSupported`, by name.
-- Browsers, Node.js, and operating-system APIs are explicit platform prerequisites. `retest install` runs Playwright's installer for a browser, and installs Retest's own pinned builds only for Electron, the native executors, `retest-media` (phone and Mac apps, on macOS and Linux), and the Windows supervisor.
+- Browsers, Node.js, and operating-system APIs are explicit platform prerequisites. `retest install` runs Playwright's installer for a browser, and installs Retest's own pinned builds only for the native executors, `retest-media` (phone and Mac apps, on macOS and Linux), and the Windows supervisor.
 - Start with one package. Keep modules internal until a real independent consumer or deployment requires another package.
 - A claim that a browser or platform works today needs it exercised and verified; anything not yet verified is labelled as planned.
-- Do not copy code, secrets, environment files, customer data, or private product logic from the sibling Rehearsal or Gruvi repositories. Public upstream code requires its license and attribution obligations to be respected.
+- Do not copy code, secrets, environment files, customer data, or private product logic from the sibling Rehearsal or Gruvi repositories, except the docs site code under `site/`. Public upstream code requires its license and attribution obligations to be respected.
 - Local use must not require Rehearsal credentials or cloud services.
 
 ## Implementation
@@ -52,6 +52,6 @@ npm run test:types
 | Local setup, test suites, synchronization rules, code style | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Source tree, driver contract, execution, evidence, processes | [docs/architecture.md](docs/architecture.md) |
 | Nine trust rules (R1 to R9) and mapped test cases | [docs/rules.md](docs/rules.md) |
-| Config, test API, CLI flags, platform limits | [docs/guide.md](docs/guide.md) |
+| Start, write, run, fix, CI, platforms and reference | [docs/start.md](docs/start.md), [docs/reference/README.md](docs/reference/README.md) |
 | Release and manual CI gate commands | [docs/releasing.md](docs/releasing.md) |
 | Shipped coding-agent skill | [skill/SKILL.md](skill/SKILL.md) |

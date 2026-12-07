@@ -515,7 +515,7 @@ function sameDocument(left: string, right: string): boolean {
   return withoutFragment(left) === withoutFragment(right)
 }
 
-function withoutFragment(url: string): string {
+export function withoutFragment(url: string): string {
   const hash = url.indexOf('#')
   return hash === -1 ? url : url.slice(0, hash)
 }

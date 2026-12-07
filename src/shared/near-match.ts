@@ -1,0 +1,47 @@
+import type { Observation } from '../protocol/commands.ts'
+import type { FailureDetail } from '../protocol/failures.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
+import { suggest } from '../cli/suggest.ts'
+import { defaultTestIdAttribute } from '../protocol/locator.ts'
+import { checkText, quoteText } from '../protocol/text.ts'
+
+/** Near-match request for a plain single-step locator: test ids or a longer text. */
+export type NearRequest = { readonly attr: string } | { readonly text: string }
+type Target = { readonly kind: 'testId' | 'text'; readonly sought: string; readonly request: NearRequest }
+const secretMarker = /\{\{[^{}]+\}\}|\[withheld\]/
+
+function targetOf(recipe: LocatorRecipe): Target | undefined {
+  if ((recipe.within?.length ?? 0) > 0 || (recipe.frame?.length ?? 0) > 0 || recipe.pick !== undefined) return undefined
+  if (recipe.by === 'testId' && typeof recipe.value === 'string') return { kind: 'testId', sought: recipe.value, request: { attr: recipe.attribute ?? defaultTestIdAttribute } }
+  return recipe.by === 'text' && typeof recipe.text === 'string' && (recipe.dialect === 'playwright' ? recipe.exact === true : recipe.exact !== false) ? { kind: 'text', sought: recipe.text, request: { text: recipe.text } } : undefined
+}
+/** Candidates to gather after a plain single-step locator finds nothing. */
+export const nearRequestFor = (recipe: LocatorRecipe): NearRequest | undefined => targetOf(recipe)?.request
+/** Picks a test id typo (`near`) or a longer visible text (`longerText`), dropping placeholders and exact repeats. */
+export function notFoundNearDetails(recipe: LocatorRecipe, observation: Observation | undefined): Record<string, string> {
+  const target = observation?.emptyStep === undefined && (observation?.near?.length ?? 0) > 0 ? targetOf(recipe) : undefined
+  if (target === undefined || observation?.near === undefined) return {}
+  const candidates = observation.near.filter((each) => !secretMarker.test(each))
+  if (target.kind === 'text') {
+    const sought = checkText(target.sought), lower = sought.toLowerCase()
+    const pick = (fold: boolean): string | undefined => sought === '' ? undefined : candidates.find((each) => { const t = checkText(each); return t.length > sought.length && (fold ? t.toLowerCase().includes(lower) : t.includes(sought)) })
+    const longer = pick(false) ?? pick(true)
+    return longer === undefined ? {} : { longerText: longer }
+  }
+  const guess = suggest(target.sought, candidates.filter((each) => each !== target.sought))
+  return guess === undefined || guess === target.sought ? {} : { near: guess }
+}
+/** Formats a plain single-step not-found failure with its test id typo or longer text, or undefined to keep the original. */
+export function describeNotFoundNear(recipe: LocatorRecipe | undefined, details: Readonly<Record<string, FailureDetail>> | undefined): string | undefined {
+  const target = recipe === undefined || details === undefined ? undefined : targetOf(recipe)
+  if (target === undefined || details === undefined) return undefined
+  if (target.kind === 'text' && typeof details['longerText'] === 'string' && !secretMarker.test(details['longerText'])) return `No element has the whole text ${quoteText(target.sought)}. A longer text holds the words: ${quoteText(details['longerText'])}.`
+  return target.kind === 'testId' && typeof details['near'] === 'string' && details['near'] !== target.sought && !secretMarker.test(details['near']) ? `No element has the test id ${quoteText(target.sought)}. Did you mean ${quoteText(details['near'])}?` : undefined
+}
+/** States when a whole-text `toHaveText` received text holds the expected text inside a longer text. */
+export function wholeTextHint(expected: string, actual: string, comparison: string | undefined): string | undefined {
+  if (comparison === undefined || !comparison.startsWith('whole text') || actual.includes('[withheld]')) return undefined
+  const fold = (value: string): string => (comparison.includes('in any case') ? checkText(value).toLowerCase() : checkText(value))
+  const wanted = fold(expected), received = fold(actual)
+  return wanted !== '' && received.length > wanted.length && received.includes(wanted) ? 'The received text holds the expected text inside a longer text.' : undefined
+}

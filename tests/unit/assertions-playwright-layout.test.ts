@@ -8,7 +8,7 @@ import type { ImageState, ObservedFacts } from '../../src/protocol/look-facts.ts
 import type { Responder } from '../support/api/in-process-run.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { isNotSupported, notSupported } from '../../src/driver/capabilities.ts'
+import { notSupported } from '../../src/driver/capabilities.ts'
 import { measureLayout } from '../../src/driver/playwright/layout.ts'
 import { expect } from '../../src/index.ts'
 import { mac2Capabilities, webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
@@ -245,7 +245,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
         message: "expect(getByTestId('title')).toBeFocused() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.",
         details: { matcher: 'toBeFocused', target: 'native' },
       })
-      assert.equal(isNotSupported(refused ?? { class: 'unsupported', message: '' }), false, 'not the one error of an undeclared capability')
+      assert.equal(typeof refused?.details?.['capability'], 'undefined', 'not the one error of an undeclared capability')
       assert.equal(lookFactsRefusal({ matcher: 'toBeFocused' }, title, { driver: 'playwright', who: 'The Playwright driver on Firefox' }), undefined)
       assert.equal(lookFactsRefusal({ matcher: 'toBeVisible' }, title, webDriverAgentCapabilities), undefined, 'a check every look serves')
       assert.equal(

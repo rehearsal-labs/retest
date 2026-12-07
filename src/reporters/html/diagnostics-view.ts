@@ -13,11 +13,12 @@ import type {
   RuntimeErrorRecord,
 } from '../../protocol/diagnostics.ts'
 import type { SessionRecord } from '../../protocol/execution.ts'
+import type { TestResult } from '../../protocol/result.ts'
 import type { TestEvent } from '../run-record.ts'
 import type { ArtifactFiles } from './artifact-files.ts'
 import type { DiagnosticsFile } from './artifact-files.ts'
 import type { Markup } from './markup.ts'
-import { describeConsole, describeNetwork } from '../../diagnostics/report.ts'
+import { describeConsole, describeNetwork, scopeNote } from '../../diagnostics/report.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { formatDuration } from '../format.ts'
 import { missingFileView } from './artifact-files.ts'
@@ -44,6 +45,35 @@ export function diagnosticsView(summaries: readonly DiagnosticsSummary[], events
   return html`${summaries.map((summary) => sessionView(summary, clock, files, browserOf(sessions, summary.sessionId)))}`
 }
 
+/**
+ * The console and network rows of one app between two times on its test's timeline, after `fromMs` and up to `toMs`,
+ * as one step shows them, at most as many of each as a session shows.
+ *
+ * @example diagnosticsBetween(test, events, files)('web', 1200, 1450)
+ */
+export function diagnosticsBetween(test: TestResult, events: readonly TestEvent[], files: ArtifactFiles): (app: string, fromMs: number, toMs: number) => Markup {
+  const clock = timelineClock(events)
+  return (app, fromMs, toMs) => {
+    const own = (test.diagnostics ?? []).filter((summary) => (summary.app ?? app) === app)
+    const read = own.map((summary) => (summary.path === undefined ? undefined : files.diagnostics(summary.path)))
+    const lines = read.flatMap((file) => (file?.ok === true ? file.lines : []))
+    const within = (time: string): boolean => {
+      const at = clock.at(time)
+      return at !== undefined && at > fromMs && at <= toMs
+    }
+    const entries = lines.filter((line): line is ConsoleRecord | RuntimeErrorRecord => (line.type === 'console' || line.type === 'runtime_error') && within(line.time))
+    const requests = requestRows(lines).filter((row) => within(row.request.time))
+    const browser = browserOf(test.execution?.sessions ?? [], own[0]?.sessionId ?? '')
+    const none = (kind: 'console' | 'network', what: string): Markup => {
+      if (!own.some((summary) => summary[kind].state === 'complete' || summary[kind].state === 'partial')) return html`<p class="muted small">This test kept no ${kind} records of ${app}.</p>`
+      return html`<p class="muted small">${read.every((file) => file?.ok === true) ? `No ${what} in this step.` : `The ${kind} records of ${app} are not readable here. Console and network below says why.`}</p>`
+    }
+    const consoleRows = html`${consoleTable('console', entries.slice(0, shownEntries).map((entry) => consoleRow(entry, clock)))}${more(entries.length, shownEntries)}`
+    const requestLines = html`${networkTable(requests.slice(0, shownRequests).map((row) => requestRow(row, clock, browser)))}${more(requests.length, shownRequests)}`
+    return html`${entries.length === 0 ? none('console', 'console lines') : consoleRows}${requests.length === 0 ? none('network', 'requests') : requestLines}`
+  }
+}
+
 // The engines by the names failures give them, as the runner's own failure for a refused answer names them.
 const engineNames: Readonly<Record<string, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
@@ -54,10 +84,10 @@ function browserOf(sessions: readonly SessionRecord[], sessionId: string): strin
 }
 
 /** Places a record's time on the test's timeline, and names the action running then. */
-type TimelineClock = { at: (time: string) => number | undefined; during: (elapsed: number) => string | undefined }
+export type TimelineClock = { at: (time: string) => number | undefined; during: (elapsed: number) => string | undefined }
 
 // The timeline counts from the test's first event; `test.started` ties the parent's wall clock to that count.
-function timelineClock(events: readonly TestEvent[]): TimelineClock {
+export function timelineClock(events: readonly TestEvent[]): TimelineClock {
   const start = events[0]?.elapsedMs ?? 0
   const anchor = events.find((event) => event.type === 'test.started') ?? events[0]
   const actions = events.flatMap((event) =>
@@ -79,7 +109,8 @@ function sessionView(summary: DiagnosticsSummary, clock: TimelineClock, files: A
   const name = summary.app ?? summary.sessionId
   const consoleName = summary.scope?.source === 'owned_app' ? 'app log' : 'console'
   const heading = html`<h4>${name}: ${describeConsole(summary.console, consoleName)} · ${describeNetwork(summary.network)}</h4>`
-  const scope = summary.scope === undefined ? undefined : html`<p class="muted small words">${consoleName} covers ${describeScope(summary.scope.console)}; network covers ${describeScope(summary.scope.network)}${summary.scope.reason === undefined ? '' : `. ${summary.scope.reason}`}</p>`
+  const note = scopeNote(summary.scope)
+  const scope = summary.scope === undefined ? undefined : html`<p class="muted small words">${consoleName} covers ${describeScope(summary.scope.console)}; network covers ${describeScope(summary.scope.network)}${note === undefined ? '' : `. ${note}`}</p>`
   const file = summary.path === undefined ? undefined : files.diagnostics(summary.path)
   const artifact = artifactLine(summary, file)
   const lines = file?.ok === true ? file.lines : []
@@ -103,7 +134,11 @@ function consoleView(capture: ConsoleCapture, name: string, lines: readonly Diag
   if (!readable) return lost
   if (entries.length === 0) return html`${lost}<p class="muted small">The page wrote nothing to the ${name} and threw no uncaught error.</p>`
   const rows = entries.slice(0, shownEntries).map((entry) => consoleRow(entry, clock))
-  return html`${lost}<div class="table-wrap"><table><caption class="muted small">${name}</caption><thead><tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Kind</th><th scope="col">Text</th><th scope="col">Where</th></tr></thead><tbody>${rows}</tbody></table></div>${more(entries.length, shownEntries)}`
+  return html`${lost}${consoleTable(name, rows)}${more(entries.length, shownEntries)}`
+}
+
+function consoleTable(name: string, rows: readonly Markup[]): Markup {
+  return html`<div class="table-wrap"><table><caption class="muted small">${name}</caption><thead><tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Kind</th><th scope="col">Text</th><th scope="col">Where</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
 function consoleRow(entry: ConsoleRecord | RuntimeErrorRecord, clock: TimelineClock): Markup {
@@ -137,7 +172,11 @@ function networkView(capture: NetworkCapture, lines: readonly DiagnosticLine[], 
   const requests = requestRows(lines)
   if (requests.length === 0) return html`${lost}<p class="muted small">The page made no requests in the capture's scope.</p>`
   const rows = requests.slice(0, shownRequests).map((request) => requestRow(request, clock, browser))
-  return html`${lost}<div class="table-wrap"><table><caption class="muted small">network</caption><thead><tr><th scope="col">Time</th><th scope="col">Id</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col">Address</th></tr></thead><tbody>${rows}</tbody></table></div>${more(requests.length, shownRequests)}`
+  return html`${lost}${networkTable(rows)}${more(requests.length, shownRequests)}`
+}
+
+function networkTable(rows: readonly Markup[]): Markup {
+  return html`<div class="table-wrap"><table><caption class="muted small">network</caption><thead><tr><th scope="col">Time</th><th scope="col">Id</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col">Address</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
 function requestRows(lines: readonly DiagnosticLine[]): RequestRow[] {
@@ -188,7 +227,7 @@ function mockedBy(route: string | undefined, scope: 'context' | undefined, refus
 }
 
 // A hop handed outside the scope is not pending: its end is reported where Retest does not listen.
-function describePending({ reason, lastState }: NetworkPendingRecord): string {
+export function describePending({ reason, lastState }: NetworkPendingRecord): string {
   return reason === 'out_of_scope' ? `out of scope after it was ${lastState}` : `pending, ${lastState}, ${reason.replaceAll('_', ' ')}`
 }
 
@@ -210,7 +249,7 @@ function describeScope(scope: KindScope): string {
   return `${words(scope.covered) || 'nothing'}, not ${words(scope.notCovered) || 'anything else'}`
 }
 
-function formatMilliseconds(milliseconds: number): string {
+export function formatMilliseconds(milliseconds: number): string {
   return milliseconds < 10 ? `${milliseconds.toFixed(1)} ms` : formatDuration(milliseconds)
 }
 

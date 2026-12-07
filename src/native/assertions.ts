@@ -17,6 +17,7 @@ import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
 import { unverifiedSentence } from './actionability.ts'
 import { checkedReading, describeElement, enabledReading, fieldTypes, labelAsText, locate, platformName, readValue, selectedReading, textReading, valueReading, visibilityReading } from './locators.ts'
+import { nullableText } from '../assertions/check-loop.ts'
 
 // Native checks, judged from the session's own scoped tree, as the parent judges the web's: each look reads the tree,
 // finds the locator's elements and builds an observation of the same shape the web's checks read, with a selected
@@ -305,8 +306,4 @@ function lookedTooLong(check: LocatorCheck, recipe: LocatorRecipe, last: NativeL
   const [element] = last?.matches ?? []
   const named = element === undefined ? {} : { element: describeElement(element, platform) }
   return { class: 'check_failed', message: `${check.mismatch(observation, locator)} ${looked}`, details: { ...details, ...named } }
-}
-
-function nullableText(text: string | null): TruncatedText | null {
-  return text === null ? null : truncateText(text)
 }

@@ -120,3 +120,8 @@ function parseMilliseconds(text: string): number | undefined {
 function usage(message: string): ParsedTimeouts {
   return { ok: false, failure: { class: 'usage', message } }
 }
+
+/** Whether a value is a whole number of milliseconds from 1 to `maxTimeout`. */
+export function isBudget(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxTimeout
+}

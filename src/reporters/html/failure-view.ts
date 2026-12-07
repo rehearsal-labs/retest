@@ -10,16 +10,17 @@ import {
   callLocator,
   callName,
   callNotes,
+  cardText,
   describeWait,
-  messageRepeatsValues,
   recordedValues,
   unshownDetails,
   type FailureCard,
   type RecordedValues,
 } from '../failure-card.ts'
-import { describePage, failureLabel, formatDetail, formatDuration, statusLabel } from '../format.ts'
+import { describePage, failureLabel, formatDetail, formatDuration } from '../format.ts'
 import { describeHostCheck, describeHostCheckWait, hostCheckExpectation, hostCheckHeading, hostCheckMessageRepeats, hostCheckPage } from '../host-checks.ts'
 import { html, join } from './markup.ts'
+import { headline } from '../human-card.ts'
 
 /** One labelled line of a check: what it names, and what it says. */
 type Line = [label: string, value: Part]
@@ -41,24 +42,21 @@ export function failureView(card: FailureCard): Markup {
 }
 
 function callBlock(card: FailureCard): Markup {
-  const { failure, call } = card
+  const { call } = card
   const values = recordedValues(call)
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
-  const message = failure !== undefined && !messageRepeatsValues(card) ? messageBlock(failure.message) : undefined
+  const { message: cardMsg, hint } = cardText(card)
+  const message = cardMsg === undefined ? undefined : messageBlock(cardMsg)
   const rows: Line[] = []
   if (locator !== undefined) rows.push(['Locator', html`<code class="words">${describeLocator(locator)}</code>`])
   if (call?.pageUrl !== undefined) rows.push(['Page', html`<span class="words">${describePage(call.pageUrl, call.pageTitle)}</span>`])
   if (values !== undefined) rows.push(...valueLines(values))
-  if (call?.type === 'assertion.failed' && call.comparison !== undefined) rows.push(['Compared', call.comparison])
+  if (hint !== undefined) rows.push(['Hint', hint])
+  if (values !== undefined && call?.type === 'assertion.failed' && call.comparison !== undefined) rows.push(['Compared', call.comparison])
   if (call !== undefined) rows.push(['Waited', describeWait(call, formatDuration)])
   const diff = values === undefined ? undefined : diffView(values)
   return html`<div class="check"><p><span class="check-name">${headline(card)}</span> ${name === '' ? '' : html`<code class="words">${name}</code>`}</p>${message}${lines(rows)}${diff}</div>`
-}
-
-function headline(card: FailureCard): string {
-  if (card.failure !== undefined) return failureLabel(card.failure.class)
-  return card.test === undefined ? failureLabel('collection_failed') : statusLabel(card.test.status)
 }
 
 function hostCheckBlock(check: FailedHostCheck): Markup {

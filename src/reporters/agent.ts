@@ -13,10 +13,10 @@ import {
   callLocator,
   callName,
   callNotes,
+  cardText,
   describeFileProblem,
   describeWait,
   failureCards,
-  messageRepeatsValues,
   notRunReason,
   recordedValues,
   runFailureToShow,
@@ -182,12 +182,14 @@ function failureLines(card: FailureCard): string[] {
   const recipe = callLocator(call)
   const locator = recipe === undefined ? '' : ` ${describeLocator(recipe)}`
   const notes = callNotes(call).map((note) => `, ${note}`)
+  const { message, hint } = cardText(card)
   const lines = [`  ${failureClass} ${callName(call)}${locator}${notes.join('')}`]
-  if (failure !== undefined && !messageRepeatsValues(card)) lines.push(...indent(messageLines(failure.message)))
+  if (message !== undefined) lines.push(...indent(messageLines(message)))
   const waited = `waited ${describeWait(call, milliseconds)}`
   const values = recordedValues(call)
   lines.push(values === undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected)} received ${quoteRecorded(values.actual)} ${waited}`)
-  if (call.type === 'assertion.failed' && call.comparison !== undefined) lines.push(`  compared ${call.comparison}`)
+  if (hint !== undefined) lines.push(`  hint ${hint}`)
+  if (values !== undefined && call.type === 'assertion.failed' && call.comparison !== undefined) lines.push(`  compared ${call.comparison}`)
   return lines
 }
 
