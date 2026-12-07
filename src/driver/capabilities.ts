@@ -16,11 +16,11 @@ import { newerFinder } from '../protocol/locator.ts'
 
 /** Every capability a driver may declare, by group, as SURFACE.md part 5 names them. */
 export const capabilityGroups = {
-  actions: ['click', 'doubleClick', 'clickAt', 'tap', 'longPress', 'hover', 'fill', 'press', 'holdKeys', 'typeKeys', 'selectOption', 'check', 'scroll', 'swipe', 'dragTo', 'setInputFiles', 'focus'],
+  actions: ['click', 'doubleClick', 'clickAt', 'tap', 'longPress', 'hover', 'fill', 'press', 'holdKeys', 'typeKeys', 'selectOption', 'check', 'scroll', 'swipe', 'dragTo', 'setInputFiles', 'focus', 'mouse'],
   navigation: ['navigate', 'address', 'title', 'loadStates', 'referer'],
   finding: ['locatorForms'],
   pageOpens: ['dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots'],
-  network: ['routes', 'proxy', 'consoleRecords', 'networkRecords'],
+  network: ['routes', 'proxy', 'consoleRecords', 'networkRecords', 'requests'],
   environment: ['emulation', 'touch', 'mobileLayout', 'savedState', 'clock'],
   secrets: ['secretFill', 'secretFieldMask', 'keyGuard'],
   capture: ['elementPicture', 'fullPagePicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'pdf', 'liveFrames', 'layout', 'pageTree', 'elementIdentity', 'elementReads'],
@@ -178,6 +178,11 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       return ['scroll']
     case 'observeLoadState':
       return ['loadStates']
+    case 'mouse':
+    case 'clock':
+      return [command.kind]
+    case 'request':
+      return ['requests']
     case 'click':
     case 'tap':
     case 'hover':
@@ -383,6 +388,8 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   mobileLayout: { cannot: 'lay a page out as a phone does', instead: 'Give this target a screen with isMobile false.' },
   savedState: { cannot: 'save or restore a sign-in state' },
   clock: { cannot: 'set the clock' },
+  mouse: { cannot: 'use the mouse at a point on the page' },
+  requests: { cannot: "send requests from the page's context" },
   secretFill: { cannot: 'type a secret', instead: 'Fill the field with text that is not a secret, or run this test on a target that types secrets.' },
   secretFieldMask: { cannot: 'tell which fields hide what is typed' },
   keyGuard: { cannot: 'stop a key that would land on another element' },

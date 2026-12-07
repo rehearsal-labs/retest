@@ -14,7 +14,7 @@ import { callerLocation } from './source-location.ts'
 // own types to keep true.
 //
 // Each is a member of the class's prototype that refuses when it is called, or when it is read for a property such as
-// `page.mouse`, installed once from this table when the class is defined. The objects are Retest's own classes with
+// `page.touchscreen`, installed once from this table when the class is defined. The objects are Retest's own classes with
 // private fields: a proxy would break those fields and `instanceof`, and stubs written into the classes would put the
 // members in Retest's types, where a type check would pass a call that fails when it runs. None of these is in the
 // types; the `--playwright` compatibility's types and its guard keep their own wording for them (`isLeftOut`).
@@ -31,7 +31,6 @@ export type LeftOutMember = {
 }
 
 const pageScript = 'a script in the page could read a typed secret'
-const credentials = 'it carries cookies, which are credentials'
 const checkInstead = 'Check what the page shows with expect() instead.'
 const scripted = 'it sends an event by script, which is not real input (R7)'
 const htmlHides = "it hands the test the element's HTML, where what was typed into a field can hide"
@@ -64,15 +63,12 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'routeWebSocket', why: 'a made-up socket answers from the test, outside the record' },
     { name: 'routeFromHAR', instead: 'Answer each request with page.route().' },
     { name: 'setContent', why: 'a page it writes would stand in for the app (R6)', instead: 'Serve the page from the app and open it with page.goto().' },
-    { name: 'request', read: true, why: credentials },
     { name: 'setExtraHTTPHeaders', why: 'headers can carry credentials' },
-    { name: 'mouse', read: true, why: 'it presses at a point no element was named for', instead: "Click the element with a locator's click()." },
     { name: 'touchscreen', read: true, why: 'it taps at a point no element was named for', instead: "Tap the element with a locator's tap()." },
     { name: 'addLocatorHandler', why: 'a handler closes what the page opened with no failure (R8)', instead: 'Wait for a dialog with page.dialog() and answer it.' },
     { name: 'removeLocatorHandler', why: 'a handler closes what the page opened with no failure (R8)' },
     { name: 'bringToFront' },
     { name: 'dragAndDrop', instead: "Drag with a locator's dragTo()." },
-    { name: 'clock', read: true },
     { name: 'pdf' },
     { name: 'screenshot', instead: 'Compare the page with expect(page).toHaveScreenshot().' },
     { name: 'opener' },
@@ -82,13 +78,10 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'mainFrame', instead: "The page itself is the main frame's: find on it with its own finders." },
     { name: 'workers', instead: checkInstead },
     { name: 'viewportSize', instead: "Set the viewport on the target, change it with page.setViewportSize(), and check the page's layout with expect()." },
-    ...throughLocator(['check', 'click', 'dblclick', 'fill', 'focus', 'getAttribute', 'hover', 'innerText', 'inputValue', 'isChecked', 'isEnabled', 'isVisible', 'press', 'selectOption', 'setChecked', 'setInputFiles', 'tap', 'textContent', 'uncheck']),
+    ...throughLocator(['check', 'click', 'dblclick', 'fill', 'focus', 'hover', 'press', 'selectOption', 'setChecked', 'setInputFiles', 'tap', 'uncheck']),
     { name: 'type', instead: "Use a locator's fill(), or its pressSequentially() to type key by key." },
     { name: 'dispatchEvent', why: scripted, instead: "Act on the element with a locator's click(), press() or fill()." },
     { name: 'innerHTML', why: htmlHides, instead: 'Check what the element shows with toHaveText().' },
-    { name: 'isDisabled', instead: 'Check it with expect(locator).toBeDisabled().' },
-    { name: 'isEditable', instead: 'Check it with expect(locator).toBeEditable().' },
-    { name: 'isHidden', instead: 'Check it with expect(locator).toBeHidden().' },
     { name: 'waitForSelector', instead: 'Wait for the element with expect(locator).toBeVisible(), or with locator.waitFor().' },
     { name: 'waitForNavigation', instead: 'Wait for the address with expect(page).toHaveURL(), or for what the next page shows.' },
     { name: 'addListener', why: listening, instead: listenInstead },
@@ -128,7 +121,6 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'ariaSnapshot', instead: 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().' },
     { name: 'selectText', why: 'it selects the text by script', instead: 'Press the keys that select all in the field.' },
     { name: 'type', instead: 'Use fill(), or pressSequentially() to type key by key.' },
-    { name: 'allInnerTexts', instead: 'Read the texts with allTextContents(), or check them with toHaveText([...]).' },
     { name: 'ariaSnapshotJSON', instead: ariaInstead },
     { name: 'contentFrame', instead: 'Open the frame with page.frame(locator).' },
     { name: 'describe', instead: 'Name the steps around the action with test.step().' },
@@ -137,9 +129,6 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'drop', why: 'it sends the drag and drop events by script, which is not real input (R7)', instead: 'Drag an element with dragTo(), or give files to an input with setInputFiles().' },
     { name: 'hideHighlight', why: highlight },
     { name: 'innerHTML', why: htmlHides, instead: 'Check what the element shows with toHaveText().' },
-    { name: 'isDisabled', instead: 'Check it with expect(locator).toBeDisabled(), or read isEnabled().' },
-    { name: 'isEditable', instead: 'Check it with expect(locator).toBeEditable().' },
-    { name: 'isHidden', instead: 'Check it with expect(locator).toBeHidden(), or read isVisible().' },
     { name: 'normalize', instead: 'Name the element by its role, label or test id.' },
     { name: 'page', instead: 'Use the page the test was given.' },
     { name: 'visible', instead: 'Keep the visible matches with filter({ visible: true }).' },
@@ -155,7 +144,6 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
   ],
   context: [
     { name: 'pages' },
-    { name: 'request', read: true, why: credentials },
     { name: 'cookies', why: 'cookies are credentials' },
     { name: 'addCookies', why: 'cookies are credentials' },
     { name: 'clearCookies', why: 'cookies are credentials' },

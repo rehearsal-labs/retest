@@ -1,8 +1,9 @@
 import type { ActionKind, PageCommand } from '../protocol/commands.ts'
 import type { EventOfType } from './run-record.ts'
-import { describeCommand } from '../protocol/commands.ts'
+import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { pointerOptionsOf } from '../protocol/pointer.ts'
+import { parse } from '../protocol/schema.ts'
 import { plural, printable } from './format.ts'
 
 /** An action as the parent recorded it, whether it completed or failed. */
@@ -11,7 +12,7 @@ export type ActionEvent = EventOfType<'action.completed'> | EventOfType<'action.
 /**
  * An action as the test wrote it, for the actions whose kind and locator do not say what they did: a press with its
  * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close,
- * and a click, a double click, a tap or a hover with the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which a report then names by its
+ * a call of page.mouse, page.clock or page.request, and a click, a double click, a tap or a hover with the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which a report then names by its
  * kind and locator.
  *
  * @example describeWrittenAction(event) // "getByLabel('Country').select('Canada')"
@@ -55,6 +56,12 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
       const { drag } = event
       if (locator === undefined || drag === undefined) return undefined
       return { kind: 'dragTo', locator, target: drag.target, ...(drag.steps === undefined ? {} : { steps: drag.steps }) }
+    }
+    case 'mouse':
+    case 'clock':
+    case 'request': {
+      const read = parse(pageCommandSchema, { kind: event.command, ...event.call })
+      return read.ok ? read.value : undefined
     }
     default:
       return undefined

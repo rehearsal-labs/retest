@@ -56,6 +56,7 @@ import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evalua
 import { microsecondsSince } from '../media/capture.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
 import { discoverPlaywrightMedia, sessionRecorder, startPlaywrightMedia } from '../media/playwright-media.ts'
+import { describeCommand } from '../protocol/commands.ts'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { retestEventSchema } from '../protocol/events.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
@@ -1646,6 +1647,13 @@ export class RunSession {
     // A window the app opened later, which page.popup() gave the test, is the app's as much as its first.
     const electron = new Set(test.apps.filter((app) => isElectronTarget(targetOf(config, app, described.targets[app]))))
     const fillSecret: RunningTestOptions['fillSecret'] = (command, context) => this.#secrets.resolve(command, { ...context, appOrigins, ...(this.#inElectron(electron, context.app) ? { target: 'electron' as const } : {}) })
+    // A secret a request may not carry fails the step, as a refused fill does; a secret Retest cannot read stays a setup failure.
+    // A popup's relative address goes to its opener app's base URL.
+    const requestSecret: RunningTestOptions['requestSecret'] = async (app, name, command, call) => {
+      const origin = URL.parse(command.url, config.apps.get(this.#popupRoots.get(app) ?? app)?.baseUrl)?.origin ?? command.url
+      const value = await this.#secrets.settingValue(name, { origin, appOrigins, setting: describeCommand(command) }, call)
+      return typeof value === 'string' || value.details?.['rule'] !== 'R1' ? value : { ...value, class: 'not_actionable' }
+    }
     const inbox = this.#inboxAccess(described, appOrigins, electron)
     const popups = new AttemptPopups({ pages, runId: this.#runId, rooted: (popup, app) => this.#popupRoots.set(popup, app) })
     const files = new AttemptFiles({
@@ -1666,7 +1674,7 @@ export class RunSession {
       },
       testFile: test.file,
     })
-    this.#keeper?.prepare(attemptId, { timeouts, targets: described.targets, baseUrl: (app) => config.apps.get(app)?.baseUrl, ...(config.variants ? { fillSecret } : {}), ...(inbox === undefined ? {} : { inbox }) })
+    this.#keeper?.prepare(attemptId, { timeouts, targets: described.targets, baseUrl: (app) => config.apps.get(app)?.baseUrl, ...(config.variants ? { fillSecret, requestSecret } : {}), ...(inbox === undefined ? {} : { inbox }) })
     const running = new RunningTest({
       process: child,
       pages: new Map(pages.map(({ app, page }) => [app, page])),
@@ -1678,7 +1686,7 @@ export class RunSession {
         const sequence = this.#emitFor(described, body, origin)
         named?.(sequence)
       },
-      ...(config.variants ? { fillSecret } : {}),
+      ...(config.variants ? { fillSecret, requestSecret } : {}),
       redactor: this.#redactor,
       touch: new Set(pages.filter((page) => page.touch).map(({ app }) => app)),
       evaluations,
