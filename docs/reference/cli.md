@@ -67,11 +67,11 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 - `--reporter <name>`: `human`, `jsonl`, `agent`, `html` or `junit` (`junit` prints the human report and writes `<run>/junit.xml`).
 - `--output <dir>`: write run folder to `<dir>` (must be empty or nonexistent; default `.retest/runs/<time>`).
 - `--timeouts <list>`: comma-separated millisecond timeouts (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`).
-- `--workers <n>`: parallel test file processes (default half CPU cores, min 1).
+- `--workers <n>`: parallel file processes (default half CPU cores, min 1). Retest refuses counts with leading zeros, such as `01`.
 - `--browsers <n>`: browsers per target (default one per worker).
 - `--retries <n>`: rerun a test that failed or ended in an error, from `0` to `100` (default: config `retries`, or `0`). Overrides config `retries`, so `--retries 0` turns retries off. A test that passes on a retry is `unsteady`, never `passed`. Cannot go with `--keep`. See [Retries](../run.md#retries).
 - `--shard <i/n>`: run one share of the test files (such as `1/4` or `--shard=1/4`). Files are sorted by path and cut into `n` near equal shares. Every share plans the whole selection first and writes a selection fingerprint. An empty share exits 0 and prints `Share <i>/<n> has no tests to run.` when other shares have tests to run; when the whole selection matches nothing or only skipped tests, every share exits 2.
-- `--repeat-each <n>`: run each chosen test `n` times in the file's process. Each repeat is its own result (`repeat: 1` to `n` when `n` is 2 or more). One failed repeat fails the run. Setups run once per target.
+- `--repeat-each <n>`: run each chosen test `n` times in its target's process. Each repeat is its own result (`repeat: 1` to `n` when `n` is 2 or more). One failed repeat fails the run. Setups run once per target.
 - `--playwright`: run Playwright `.spec.*` files via `@rehearsal-labs/retest/playwright`.
 - `--allow-only`: permit `test.only` when `CI` is set.
 - `--update-screenshots`: update baselines for `toHaveScreenshot()`.
@@ -87,7 +87,7 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 
 - **`inspect <run-folder>`:** `--json`, `--test <id>`, `--target <app=name>` (repeatable), `--repeat <n>` (with `--test`, counted from 1). `inspect` does not hide a secret in its code frame.
 - **`report <run-folder>`:** writes `report.html` into `<run-folder>` (no options beyond `-h`/`--help`).
-- **`report merge <folder>...`:** `--output <dir>` (new folder for merged `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`; default `.retest/runs/<time>`; does not copy `logs/`). Prints the terminal summary. Takes sharded run folders only and exits 2 on missing, duplicate, mismatched or unsafe shares.
+- **`report merge <folder>...`:** `--output <dir>` (new folder for merged `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`; default `.retest/runs/<time>`; does not copy `logs/`). Prints the terminal summary. Takes share folders from `--shard` only and exits 2 on missing, out-of-range, duplicate, mismatched or unsafe shares.
 - **`guide [topic]`:** skill overview (no topic), skill topic (`fix`, `playwright`, `refused`, `rules`, `shape`, `write`), user doc index (`docs`), or user doc page (`docs/start`, `docs/write`, `docs/reference/cli`, etc.).
 - **`session <open|look|try|close|list> [id]`:** `--config <path>`, `--app <name>` (with `open`), `--target <name>` (with `open`), `--in <part>` (with `look`), `--trace` (with `look`), `--from <file | ->` (with `try`), `--json`.
 - **`mcp`:** `--config <path>`.

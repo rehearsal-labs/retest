@@ -90,6 +90,7 @@ Pass `--reporter junit` to print the terminal report and write `<run>/junit.xml`
 
 In `junit.xml`, an unsteady test is not a failure or error.
 Its `<testcase>` holds `<flakyFailure message="..." type="...">` with its first failure ([Retries](run.md#retries)).
+When a test repeats under `--repeat-each`, JUnit test case names and GitHub annotations add `(repeat <n>)`.
 
 Retest also reads GitHub Actions environment variables automatically:
 

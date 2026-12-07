@@ -38,11 +38,11 @@ When a test fails, Retest prints one card with:
 
 Card details:
 
-- **Diagnostics scope:** a failure card leaves out the long `Scope` paragraph. Only an Electron failure keeps one `Scope` sentence about the main process running outside its windows. `retest inspect` keeps the full scope paragraph under `Diagnostics`.
+- **Diagnostics scope:** a failure card leaves out the long `Scope` paragraph. Only an Electron failure keeps a `Scope` note: Retest does not capture the main process, and each window's capture covers that window only. `retest inspect` keeps the full scope paragraph under `Diagnostics`.
 - **Mistyped test id:** a one-step `getByTestId('totl')` with no scope, filter or pick that finds nothing prints `No element has the test id "totl". Did you mean "total"?` (test ids only).
 - **Whole-text mismatch:** a whole-text `getByText('Signed in as sam.')` that finds nothing prints `No element has the whole text "Signed in as sam.". A longer text holds the words: "Signed in as sam. Help".`
 - **Longer received text:** a `toHaveText` failure whose received text holds the expected text adds a `Hint` line: `The received text holds the expected text inside a longer text.` No card tells you to change a check.
-- **Look counts:** the failure card, `retest inspect` and the HTML timeline print the same count, such as `looked 6 times` or `looked 6 times, 1 gave no answer`.
+- **Look counts:** the failure card, `retest inspect` and the HTML timeline print the same count for a failed check, such as `looked 6 times` or `looked 6 times, 1 gave no answer`. Passed checks leave out the unanswered count.
 - **Caught failures:** a failure the test caught keeps its check message, carries `details.rule: "R5"`, and adds the note `R5 failure-is-final: the test caught this failure. A caught failure still fails the test.`
 - **Special labels:** an app server that stops answering after a test is labelled `Server lost` (class `session_lost`). A strict run's failure for warned tests is labelled `Warning in a strict run` (class `no_assertions`).
 - **Repeats:** in a `--repeat-each` run, failure cards, the agent's `next:` line and `report.html` name the repeat.
@@ -77,7 +77,9 @@ npx retest report .retest/runs/<time>
 npx retest report merge retest-share-1 retest-share-2 --output retest-merged
 ```
 
-`retest report merge <folder>... [--output <dir>]` merges sharded run folders into one new folder (default `.retest/runs/<time>`). It writes `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`, and prints the terminal summary. The merged folder does not hold the shares' `logs/`.
+`retest report merge <folder>... [--output <dir>]` merges share folders from `--shard` into one new folder (default `.retest/runs/<time>`).
+It writes `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`, and prints the terminal summary.
+The merged folder does not hold the shares' `logs/`.
 
 `report.html` lives inside the run folder, needs no server and makes no network requests. Open it directly in a browser. It shows:
 

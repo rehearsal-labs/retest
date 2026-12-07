@@ -35,11 +35,14 @@ test.describe('tasks', { tags: ['smoke'] }, (test) => {
 - `test.skip` and `test.describe.skip` declare tests that do not run (reported as `skipped`, never `passed`).
 - `test.only` and `test.describe.only` narrow a local run; CI refuses them unless `--allow-only` is passed.
 
-Each test gets fresh browser contexts and pages. A fresh browser context does not reset your app's backend database. Test files load more than once: once to plan the run, then for each visit. Top-level code runs each time, and tests in one file share module state.
+Each test gets fresh browser contexts and pages.
+A fresh browser context does not reset your app's backend database.
+Test files load once to plan the run, then once per visit.
+Top-level code runs each time, and tests share module state within one target's process ([Parallelism and locks](run.md#parallelism-and-locks)).
 
 ### Block hooks and fixtures
 
-Use `test.beforeAll(fn)` and `test.afterAll(fn)` to run shared setup or cleanup once in the file's process.
+Use `test.beforeAll(fn)` and `test.afterAll(fn)` for shared setup or cleanup around a block.
 `beforeAll` runs before the block's first test, outer blocks first.
 `afterAll` runs when the next test outside the block starts, or as the process closes, inner blocks first.
 Both take no arguments and do not run around `test.setup()`.
@@ -51,7 +54,7 @@ Retest sets up a fixture when a test or hook names it in `{ ... }`.
 Code after `await use(value)` runs after `afterEach` hooks, last set up first.
 A fixture can wrap `page` or override an earlier fixture by naming it.
 A check inside a hook or fixture does not count as the test's own check ([rule R2](rules.md#r2-must-check)).
-See [Block hooks and fixtures](reference/test-api.md#block-hooks-and-fixtures) for examples, error messages and limits.
+See [Block hooks and fixtures](reference/test-api.md#block-hooks-and-fixtures) for how hooks run across targets, examples, error messages and limits.
 
 ## Sign-in state
 
