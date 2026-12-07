@@ -5,7 +5,7 @@ import { inspect } from 'node:util'
 import { currentScope } from '../api/context.ts'
 import { failureFrom, fromEarlierTest } from '../api/failure.ts'
 import { collectFile, findTest, reportCollectionProblem, sourceRoot } from '../api/registry.ts'
-import { TestRun } from '../api/test-run.ts'
+import { TestRun, type OpenBlocks } from '../api/test-run.ts'
 import { explainLoadFailure, loadedModules, useProject, withSentence } from '../loader/project.ts'
 import { playwrightArgument } from '../loader/resolve.ts'
 import { failure } from '../protocol/failures.ts'
@@ -19,6 +19,8 @@ type RunMessage = Extract<ParentMessage, { type: 'run' }>
 
 let current: TestRun | undefined
 let lastCommandId = 0
+// The blocks whose beforeAll hooks have run in this process and whose afterAll hooks have not.
+const openBlocks: OpenBlocks['open'] = new Map()
 // Lane D9: how long a test's process waits for its connections to the browsers it joined through raw access to end.
 const rawLeaveMs = 2000
 // Set once an error outside any test is on its way to the parent; the process then ends with that error.
@@ -113,7 +115,7 @@ function explained(problem: Failure): Failure {
   return explanation === undefined ? problem : { ...problem, message: withSentence(problem.message, explanation) }
 }
 
-async function run({ testId, attemptId, timeouts, apps, addresses }: RunMessage): Promise<void> {
+async function run({ testId, attemptId, timeouts, apps, addresses, next }: RunMessage): Promise<void> {
   const found = findTest(testId)
   if (found === undefined) {
     const unknown = failure('test_error', `This file has no test with the id ${JSON.stringify(testId)}.`)
@@ -133,7 +135,8 @@ async function run({ testId, attemptId, timeouts, apps, addresses }: RunMessage)
     ...(addresses === undefined ? {} : { addresses }),
   })
   current = testRun
-  const verdict = await testRun.execute(found.test)
+  const nextBlocks = next === undefined ? [] : (findTest(next)?.test.hooks.blocks ?? [])
+  const verdict = await testRun.execute(found.test, { open: openBlocks, next: nextBlocks })
   // Lane D9: the browsers the test joined through raw access are let go before it reports; the parent ends them.
   await testRun.leaveRaw(rawLeaveMs)
   if (current === testRun) current = undefined

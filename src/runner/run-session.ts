@@ -173,6 +173,8 @@ type Described = {
   hostChecks: TestHostCheck[]
   hostEvaluations: AttemptHostCheck[]
   hostPreparations: TestPreparation[]
+  /** The id of the test the visit runs after this one, which the file's process needs for `afterAll`. */
+  next?: string
 }
 /**
  * `paths` names every module the file's process said it had loaded when the attempt ended. `leftOpen` holds the browsers
@@ -963,8 +965,9 @@ export class RunSession {
     // earlier test imported is that test's, so a test's bundle is the same whichever tests ran before it.
     const hashes = new Map<string, string>()
     let known: readonly string[] = loaded.modules ?? []
-    for (const attempt of attempts) {
-      const described = this.#describe(attempt, planned)
+    for (const [index, attempt] of attempts.entries()) {
+      const next = attempts[index + 1]?.test.testId
+      const described = { ...this.#describe(attempt, planned), ...(next === undefined ? {} : { next }) }
       const modules: AttemptModules = { collected: loaded.modules, known, hashes }
       const outcome: TestOutcome = declared.has(described.testId)
         ? await this.#runAttempt(child, described, planned, { notRunReason: laterTests, worker, modules })
@@ -1643,6 +1646,7 @@ export class RunSession {
       testId: id,
       attemptId,
       ...(variant === undefined ? {} : { variant }),
+      ...(described.next === undefined ? {} : { next: described.next }),
       timeouts,
       emit: (body, origin) => this.#emitFor(described, body, origin),
       ...(config.variants ? { fillSecret } : {}),

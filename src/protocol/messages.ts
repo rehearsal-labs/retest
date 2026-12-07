@@ -59,12 +59,13 @@ export type CheckAnswer = { ok: true } | { ok: false; failure: Failure; soft?: t
  * is the target of each app, when the run has a config. `run.addresses` gives, for each app whose page's driver tells
  * its whole address (the Playwright driver), that address as the test starts, redacted; `page-address` gives it again
  * each time the page commits another, and `page.url()` reads it at once (lane D6, C-066). A page missing from
- * `addresses` reads its address with a look, as before. `end-heard` tells the child the parent heard a test's end, and
- * asks it to say so back (review 3, finding 2).
+ * `addresses` reads its address with a look, as before. `run.next` is the id of the test this process runs next, so
+ * the child runs the `afterAll` hooks of each block that test is not in. `end-heard` tells the child the parent heard a
+ * test's end, and asks it to say so back (review 3, finding 2).
  */
 export type ParentMessage =
   | { type: 'collect'; file: string; rootDir: string }
-  | { type: 'run'; testId: string; attemptId: string; timeouts: Timeouts; apps: string[]; variant?: Variant; addresses?: Record<string, string> }
+  | { type: 'run'; testId: string; attemptId: string; timeouts: Timeouts; apps: string[]; variant?: Variant; addresses?: Record<string, string>; next?: string }
   | { type: 'page-address'; app: string; url: string }
   | { type: 'read-result'; id: number; answer: ReadAnswer }
   | { type: 'command-result'; id: number; result: CommandResult }
@@ -189,6 +190,7 @@ export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('
     apps: s.array(s.string()),
     variant: s.optional(variantSchema),
     addresses: s.optional(s.record(s.string())),
+    next: s.optional(s.string()),
   }),
   s.object({ type: s.literal('page-address'), app: s.string(), url: s.string() }),
   s.object({ type: s.literal('read-result'), id: count, answer: readAnswerSchema }),

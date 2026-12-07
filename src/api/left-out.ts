@@ -208,9 +208,6 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
   // Raw access gives Playwright's page, not Playwright Test's runner, so these say what to write instead and nothing of
   // raw access.
   test: [
-    { name: 'beforeAll', instead: 'Set up in test.beforeEach(), or in a test.setup() the tests depend on.' },
-    { name: 'afterAll', instead: 'Clean up in test.afterEach().' },
-    { name: 'extend', instead: 'Share what tests need through test.beforeEach() or a function of your own.' },
     { name: 'use', instead: 'Set it in retest.config.ts.' },
     { name: 'fixme', instead: 'Skip the test with test.skip().' },
     { name: 'fail' },

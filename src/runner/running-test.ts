@@ -90,6 +90,8 @@ export type RunningTestOptions = {
   attemptId: string
   /** The target of each app, which the child is told in a run from a config. */
   variant?: Variant
+  /** The id of the test this process runs next, if any, so the child knows which blocks end with this test. */
+  next?: string
   /** `test` is this test's own budget. */
   timeouts: Timeouts
   emit: (body: EventBody, origin?: EventOrigin) => void
@@ -355,6 +357,8 @@ export class RunningTest {
   readonly #passedChecks: PassedPageCheck[] = []
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
+  /** The steps hooks and fixtures ran, and the steps inside them, whose passed checks do not count for the test (R2). */
+  readonly #hookSteps = new Set<string>()
   #graceExpired = false
   #timedOut = false
   #stopNavigation: (() => void)[] = []
@@ -396,7 +400,7 @@ export class RunningTest {
 
   /** Starts the body in the child and resolves when it is over, however it ends. A process that has ended gets no body. */
   run(): Promise<BodyReport> {
-    const { process, pages, testId, attemptId, variant, timeouts } = this.#options
+    const { process, pages, testId, attemptId, variant, timeouts, next } = this.#options
     if (process.exit !== undefined) {
       this.#finish({ assertionCount: 0, endedBeforeStart: process.exit })
       return this.#finished.promise
@@ -409,7 +413,7 @@ export class RunningTest {
     // A page whose driver tells its whole address hands it to the test's `page.url()`, redacted, which reads it at once.
     const told = [...pages].flatMap(([app, page]) => (page.address === undefined ? [] : [[app, this.#redact(page.address)] as const]))
     const addresses = told.length === 0 ? {} : { addresses: Object.fromEntries(told) }
-    process.send({ type: 'run', testId, attemptId, timeouts, apps: [...pages.keys()], ...(variant === undefined ? {} : { variant }), ...addresses })
+    process.send({ type: 'run', testId, attemptId, timeouts, apps: [...pages.keys()], ...(variant === undefined ? {} : { variant }), ...addresses, ...(next === undefined ? {} : { next }) })
     this.#startedAt = monotonicClock()
     this.#deadline = new Deadline(timeouts.test, { startedAt: this.#startedAt })
     this.#armTestTimer()
@@ -1008,6 +1012,8 @@ export class RunningTest {
   // An assertion is written only as the parent judged it; one the parent cannot accept ends the test.
   #childEvent(event: ChildEvent): void {
     if (!this.#isOwn(event)) return this.#violation(`sent ${event.type} for an inactive test attempt`)
+    // R2: a step a hook or a fixture ran, and every step inside it, holds checks that are not the test's own.
+    if (event.type === 'step.started' && (event.hook !== undefined || this.#hookSteps.has(event.parentStepId ?? ''))) this.#hookSteps.add(event.stepId)
     if (event.type !== 'assertion.passed' && event.type !== 'assertion.failed') return this.#options.emit(event, 'child')
     this.#writeAssertion(event, 'child')
   }
@@ -1179,8 +1185,9 @@ export class RunningTest {
     // A class the parent did not see, and that would make the test ours rather than the app's, stays the process's claim.
     if (recorded.type === 'assertion.failed' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
     this.#assertionsSeen++
-    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy === 'parent' ? 'page' : 'value']++
-    if (recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
+    const owned = recorded.type === 'assertion.passed' && !this.#hookSteps.has(recorded.stepId ?? '')
+    if (owned) this.#checks[recorded.judgedBy === 'parent' ? 'page' : 'value']++
+    if (owned && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
     }

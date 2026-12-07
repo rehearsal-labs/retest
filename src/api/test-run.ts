@@ -1,6 +1,6 @@
 import type { CommandResult, PageCommand } from '../protocol/commands.ts'
 import type { EvaluationAnswer, EvaluationCall } from '../protocol/evaluation.ts'
-import type { ChildEvent } from '../protocol/events.ts'
+import type { ChildEvent, StepHook } from '../protocol/events.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { DialogAnswer, DialogRecord, DialogType } from '../protocol/dialogs.ts'
 import type { FilesAnswer, FilesRequest } from '../protocol/files.ts'
@@ -16,7 +16,7 @@ import type { ReadAnswer, ReadRequest, ReadValue } from '../protocol/reads.ts'
 import type { Work } from './command-lanes.ts'
 import type { JoinedRaw, PlaywrightPage } from './raw-page.ts'
 import type { RunTime } from './run-time.ts'
-import type { Hook, RunnableTest, RuntimeContext } from './test-body.ts'
+import type { BlockHooks, Hook, RunnableTest, RuntimeContext } from './test-body.ts'
 import { dirname, join } from 'node:path'
 import { describeCommand } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
@@ -141,7 +141,10 @@ export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePag
 type Progress = { readonly observed: boolean; readonly settled: boolean }
 type Tracked = Work & { kind: 'action' | 'assertion' | 'read' | 'step'; operation: Progress }
 type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
-type HookKind = 'beforeEach' | 'afterEach'
+/** The blocks whose `beforeAll` hooks ran in this process, with the failure their later tests get, and the next test's. */
+export type OpenBlocks = { readonly open: Map<BlockHooks, Failure | undefined>; readonly next: readonly BlockHooks[] }
+/** A fixture whose function has run up to `use()`: the value it handed over, and the rest of its function. */
+export type FixtureBegun = { readonly value: Promise<unknown>; readonly tearDown: () => Promise<void> }
 /** A command's budget, where the test sent it from, and the time the call gave itself, when it gave one. */
 type Sending = { readonly timeoutMs: number; readonly location: SourceLocation | undefined; readonly callTimeoutMs?: number }
 /** The times an app's page gives calls that name none: every call's, and the navigations' own. */
@@ -151,6 +154,9 @@ type DefaultTimes = { readonly all?: number; readonly navigation?: number }
 const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+// What `beforeAll` and `afterAll` hooks receive: they run once for a block's tests, so no test's pages.
+const noPages: RuntimeContext = Object.freeze({})
 
 /**
  * One test running in the child. It runs the test's hooks and function, sends each app's commands one at a
@@ -191,6 +197,9 @@ export class TestRun {
   // `page.setDefaultNavigationTimeout()` set it (C-169).
   readonly #defaultTimes = new Map<string, DefaultTimes>()
   readonly #aborted = Promise.withResolvers<void>()
+  // Each fixture's value by the fixture, and the tear-downs of those set up, in the order they were set up.
+  readonly #fixtures = new Map<object, Promise<unknown>>()
+  readonly #tearDowns: { readonly name: string; readonly run: (stepId: string) => Promise<void> }[] = []
   // Work created since the last function the test ran returned; each function answers for its own.
   #tracked: Tracked[] = []
   #assertionCount = 0
@@ -297,21 +306,61 @@ export class TestRun {
   }
 
   /**
-   * Runs the test: its `beforeEach` hooks until one throws, its function if none did, then every `afterEach`
-   * hook, and decides the verdict. It stops waiting at once when the parent aborts.
+   * Runs the test: the `beforeAll` hooks of its blocks not open yet, its `beforeEach` hooks until one throws, its function
+   * if none did, every `afterEach` hook, its fixtures' tear-down, and the `afterAll` hooks of the blocks the next test is
+   * not in. Then it decides the verdict. It stops waiting at once when the parent aborts.
    */
-  async execute(test: RunnableTest): Promise<Verdict> {
+  async execute(test: RunnableTest, blocks: OpenBlocks = { open: new Map(), next: [] }): Promise<Verdict> {
     const built = testContext(this, test.apps, this.#options.apps)
     if ('failure' in built) {
       this.record(built.failure)
       return this.#finish(false)
     }
     const { context } = built
-    let ending = await this.#hooks('beforeEach', test.hooks.beforeEach, context)
-    if (ending.kind === 'returned') ending = await this.#phase('the test', () => test.body(context))
-    if (ending.kind === 'aborted') return this.#finish(true)
-    const after = await this.#hooks('afterEach', test.hooks.afterEach, context)
-    return this.#finish(after.kind === 'aborted')
+    let ending = await this.#beforeAll(test.hooks.blocks ?? [], blocks.open)
+    if (ending.kind === 'returned') {
+      ending = await this.#hooks('beforeEach', test.hooks.beforeEach, context)
+      if (ending.kind === 'returned') ending = await this.#phase('the test', () => test.body(context))
+      if (ending.kind !== 'aborted') ending = await this.#hooks('afterEach', test.hooks.afterEach, context)
+    }
+    for (const { name, run } of this.#tearDowns.toReversed()) {
+      if (ending.kind !== 'aborted') ending = await this.#hook('fixture', undefined, run, name)
+    }
+    const ended = [...blocks.open.keys()].filter((block) => !blocks.next.includes(block)).toReversed()
+    for (const block of ended) {
+      blocks.open.delete(block)
+      if (ending.kind !== 'aborted') ending = await this.#hooks('afterAll', block.afterAll, noPages)
+    }
+    return this.#finish(ending.kind === 'aborted')
+  }
+
+  /**
+   * A fixture's value in this test, set up the first time a function of the test names it. `begin` runs the fixture's
+   * function in a step marked as a fixture, up to `use()`. The rest of the function runs in a step of its own after the
+   * afterEach hooks, the fixture set up last first, even when the test failed.
+   */
+  fixture(key: object, name: string, begin: () => Promise<FixtureBegun>): Promise<unknown> {
+    const known = this.#fixtures.get(key)
+    if (known !== undefined) return known
+    let stepId = this.#startStep(name, undefined, { hook: 'fixture' })
+    const startedAt = this.time.now()
+    // The fixture's function keeps the scope it was called in after use(), so it reads whichever of its steps is open.
+    const scope: Scope = { run: this, get stepId() { return stepId } }
+    const value = callInScope(scope, begin).then(async ({ value, tearDown }) => {
+      const given = await value
+      const run = (tearDownStep: string): Promise<void> => {
+        stepId = tearDownStep
+        return tearDown()
+      }
+      this.#tearDowns.push({ name, run })
+      return given
+    })
+    this.#fixtures.set(key, value)
+    value.then(
+      () => this.#finishStep(stepId, startedAt, undefined),
+      (error: unknown) => this.#finishStep(stepId, startedAt, failureFrom(error, this.#options.rootDir)),
+    )
+    return value
   }
 
   /** The parent stopped the test: refuse new commands and stop waiting for its code. */
@@ -906,21 +955,43 @@ export class TestRun {
     return describeLine(location, this.#options.file)
   }
 
-  // Each hook runs as a step marked with its kind. `beforeEach` hooks stop at the first that throws; every
-  // `afterEach` hook runs, so its failures sit beside the test's own.
-  async #hooks(kind: HookKind, hooks: readonly Hook[], context: RuntimeContext): Promise<Ending> {
-    for (const hook of hooks) {
-      const ending = await this.#hook(kind, hook, context)
-      if (ending.kind === 'aborted' || (ending.kind === 'threw' && kind === 'beforeEach')) return ending
+  // Each block's `beforeAll` hooks run once in this process, before the first of its tests, as steps of that test. A
+  // failure there fails that test, and each later test of the block with the same failure, without running their code.
+  async #beforeAll(blocks: readonly BlockHooks[], open: OpenBlocks['open']): Promise<Ending> {
+    for (const block of blocks) {
+      const failed = open.get(block)
+      if (failed !== undefined) {
+        this.record(failed)
+        return { kind: 'threw', error: failed }
+      }
+      if (open.has(block)) continue
+      open.set(block, undefined)
+      const recordedBefore = this.#failures.length
+      const ending = await this.#hooks('beforeAll', block.beforeAll, noPages)
+      const problem = this.#failures[recordedBefore]
+      if (ending.kind === 'aborted') return ending
+      if (problem === undefined) continue
+      open.set(block, { ...problem, message: `test.beforeAll() failed in ${JSON.stringify(this.name)}, so this test did not start. ${problem.message}` })
+      return { kind: 'threw', error: problem }
     }
     return { kind: 'returned' }
   }
 
-  async #hook(kind: HookKind, hook: Hook, context: RuntimeContext): Promise<Ending> {
-    const stepId = this.#startStep(kind, hook.location, { hook: kind })
+  // Each hook runs as a step marked with its kind. `beforeEach` and `beforeAll` hooks stop at the first that throws;
+  // every `afterEach` and `afterAll` hook runs, so its failures sit beside the test's own.
+  async #hooks(kind: StepHook, hooks: readonly Hook[], context: RuntimeContext): Promise<Ending> {
+    for (const hook of hooks) {
+      const ending = await this.#hook(kind, hook.location, () => hook.body(context))
+      if (ending.kind === 'aborted' || (ending.kind === 'threw' && kind.startsWith('before'))) return ending
+    }
+    return { kind: 'returned' }
+  }
+
+  async #hook(kind: StepHook, location: SourceLocation | undefined, body: (stepId: string) => unknown, name: string = kind): Promise<Ending> {
+    const stepId = this.#startStep(name, location, { hook: kind })
     const startedAt = this.time.now()
     const recordedBefore = this.#failures.length
-    const ending = await this.#phase(`its ${kind} hook`, () => hook.body(context), stepId)
+    const ending = await this.#phase(kind === 'fixture' ? `the fixture ${name}` : `its ${kind} hook`, () => body(stepId), stepId)
     if (ending.kind !== 'aborted') this.#finishStep(stepId, startedAt, this.#failures[recordedBefore])
     return ending
   }
@@ -944,7 +1015,7 @@ export class TestRun {
     return ending
   }
 
-  #startStep(name: string, location: SourceLocation | undefined, marks: { parentStepId?: string | undefined; hook?: HookKind }): string {
+  #startStep(name: string, location: SourceLocation | undefined, marks: { parentStepId?: string | undefined; hook?: StepHook }): string {
     this.#stepCount++
     const stepId = `step-${this.#stepCount}`
     this.emit({

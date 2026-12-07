@@ -323,6 +323,9 @@ type AssertionFields = TestScope & {
  */
 type SentAssertionFields = AssertionFields & { check?: CheckRecord }
 
+/** What a step other than `test.step()` ran: a hook of one kind, or a fixture. */
+export type StepHook = 'beforeEach' | 'afterEach' | 'beforeAll' | 'afterAll' | 'fixture'
+
 type StepEvent =
   | (TestScope & {
       type: 'step.started'
@@ -330,7 +333,7 @@ type StepEvent =
       parentStepId?: string
       name: string
       location?: SourceLocation
-      hook?: 'beforeEach' | 'afterEach'
+      hook?: StepHook
     })
   | (TestScope & { type: 'step.finished'; stepId: string; status: 'passed' | 'failed'; durationMs: number; failure?: Failure })
 
@@ -346,8 +349,8 @@ type AssertionEvent =
   | (AssertionFields & { type: 'assertion.failed'; failure: Failure })
 
 /**
- * Step and assertion events, which the child reports for the parent to stamp. `hook` marks the step a
- * `beforeEach` or `afterEach` hook ran as.
+ * Step and assertion events, which the child reports for the parent to stamp. `hook` marks the step a hook ran as,
+ * or a fixture's set-up or tear-down.
  */
 export type ChildEvent = Common &
   (
@@ -1003,7 +1006,7 @@ const stepStarted = {
   parentStepId: s.optional(s.string()),
   name: s.string(),
   location: s.optional(sourceLocationSchema),
-  hook: s.optional(s.enum(['beforeEach', 'afterEach'])),
+  hook: s.optional(s.enum(['beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'fixture'])),
 }
 const stepFinished = {
   type: s.literal('step.finished'),

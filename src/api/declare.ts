@@ -7,6 +7,7 @@ import { failure } from '../protocol/failures.ts'
 import { listWords } from '../shared/list-words.ts'
 import { describeBlock, describesOf, mergeDeclared } from './blocks.ts'
 import { currentScope } from './context.ts'
+import { namesTaken } from './fixtures.ts'
 import { formatValue } from './format-value.ts'
 import { isThenable } from './operation.ts'
 import { collectionRoot, joinCollection } from './registry.ts'
@@ -73,13 +74,17 @@ export function declareDescribe(name: unknown, rest: readonly unknown[], test: u
   }
 }
 
-/** `test.beforeEach(fn)` and `test.afterEach(fn)`: a hook for every test in the block that is open. */
-export function declareHook(kind: 'beforeEach' | 'afterEach', fn: unknown, extra: readonly unknown[]): void {
+/** `test.beforeEach(fn)` and the other hooks of the block that is open. `beforeAll` and `afterAll` take no page or fixture. */
+export function declareHook(kind: 'beforeEach' | 'afterEach' | 'beforeAll' | 'afterAll', fn: unknown, extra: readonly unknown[]): void {
   const { collection, location } = declaring(`test.${kind}()`)
+  const once = kind === 'beforeAll' || kind === 'afterAll'
   if (!isCallable(fn) || extra.length > 0) {
-    return problem(collection, `test.${kind}() takes one function, such as test.${kind}(async ({ page }) => {}).`, location)
+    return problem(collection, `test.${kind}() takes one function, such as test.${kind}(async (${once ? '' : '{ page }'}) => {}).`, location)
   }
   if (location === undefined) return problem(collection, `Retest could not find where this test.${kind}() is declared.`, location)
+  const taken = once ? namesTaken(fn) : []
+  const instead = kind === 'beforeAll' ? 'beforeEach' : 'afterEach'
+  if (taken.length > 0) return problem(collection, `test.${kind}() runs once for all the tests of its block, so it is given no ${listWords(taken, 'or')}. Use test.${instead}() for that.`, location)
   collection.block[kind].push({ body: fn, location })
 }
 

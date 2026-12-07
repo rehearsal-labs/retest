@@ -138,6 +138,31 @@ test('x', () => {})`))
     assert.equal(failure.message, 'test.beforeEach() takes one function, such as test.beforeEach(async ({ page }) => {}).')
   })
 
+  check('test.beforeAll() takes no page, and test.extend() takes an object of fixtures', async () => {
+    const takesPage = collectionFailure(await collectSource(`test.beforeAll(async ({ page, /* a note, } */ user: name = '}', ...rest }) => {})
+test('x', () => {})`))
+    assert.equal(takesPage.message, 'test.beforeAll() runs once for all the tests of its block, so it is given no page or user. Use test.beforeEach() for that.')
+    const notAnObject = collectionFailure(await collectSource(`const extended = test.extend(() => {})
+extended('x', () => {})`))
+    assert.match(notAnObject.message, /test\.extend\(\) takes an object of fixtures, such as test\.extend\(\{ list: /)
+  })
+
+  check('a fixture that needs itself, or returns without calling use(), fails the test that names it', async () => {
+    const source = await collectSource(`const extended = test.extend({
+  first: async ({ second }, use) => use(second),
+  second: async ({ first }, use) => use(first),
+  silent: async () => {},
+})
+extended('needs itself', async ({ first }) => {})
+extended('never hands it over', async ({ silent }) => {})`)
+    const failureOf = async (name: string) => {
+      const { runTest } = inProcessRun(source.file, pageWithText(''), { rootDir: source.rootDir })
+      return (await runTest({ body: collectedTest(source, name).body })).failure?.message
+    }
+    assert.equal(await failureOf('needs itself'), 'The fixture first needs itself: first uses second uses first. Remove one of these uses.')
+    assert.equal(await failureOf('never hands it over'), 'The fixture silent returned without calling use(). Call await use(value) once the value is set up.')
+  })
+
   check('declaring inside a running test fails that test', async () => {
     const source = await collectSource(`test('declares', () => {
   test.describe('inside', () => {})
