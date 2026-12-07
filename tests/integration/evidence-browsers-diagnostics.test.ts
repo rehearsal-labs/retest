@@ -13,8 +13,31 @@ import { engineUnderTest } from './engines.ts'
 import { decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
 import { recordingSkip, withoutPlaywrightFfmpeg } from './recording-harness.ts'
 
-const browserSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
+// The secret test holds each safe state until the recording took a frame of it, for at most 10 s. The observation
+// hook in `observed` shows what the recording took; a run that records nothing waits for nothing. After a secret, the
+// recording starts again 300 ms after the stretch ends, so a fixed pause can end before it does. A state the recording
+// never took still fails the check of the video.
+const browserSource = (observed: string | undefined): string => `import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, secret, test } from '@rehearsal-labs/retest'
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+const observed = ${JSON.stringify(observed ?? null)}
+const shades = new Map()
+const shade = image => {
+ if (!shades.has(image)) {
+  const [r = 0, g = 0, b = 0] = execFileSync(${JSON.stringify(ffmpeg)}, ['-v', 'error', '-i', image, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'])
+  shades.set(image, b > r + g + 80 ? 'blue' : g > r + b + 80 ? 'green' : 'other')
+ }
+ return shades.get(image)
+}
+const recorded = async colour => {
+ for (const until = Date.now() + 10000; observed !== null && Date.now() < until; await pause(50)) {
+  const folder = readdirSync(observed).map(name => join(observed, name)).find(path => existsSync(join(path, 'frames.jsonl')) && !existsSync(join(path, 'end.json')) && !existsSync(join(path, 'end-error.json')))
+  const frames = folder === undefined ? [] : readFileSync(join(folder, 'frames.jsonl'), 'utf8').split('\\n').slice(0, -1).map(line => JSON.parse(line))
+  if (frames.some(frame => frame.outcome === 'sent' && shade(join(folder, frame.image)) === colour)) return
+ }
+}
 for (const expected of ['Safe before', 'Wrong title']) test(expected, async ({page}) => {
  await page.goto('/')
  await expect(page.getByTestId('state')).toHaveText('Safe before')
@@ -28,13 +51,13 @@ for (const expected of ['Safe before', 'Wrong title']) test(expected, async ({pa
 test('secret fill', async ({page}) => {
  await page.goto('/')
  await expect(page.getByTestId('state')).toHaveText('Safe before')
- await pause(400)
+ await recorded('blue')
  await page.getByTestId('entry').fill(secret('value'))
  await expect(page.getByTestId('state')).toHaveText('Secret state')
  await pause(500)
  await page.goto('/after')
  await expect(page.getByTestId('state')).toHaveText('Safe after')
- await pause(500)
+ await recorded('green')
 })`
 
 const beforePage = '<body style="margin:0;background:#0000ff"><p data-testid="state">Safe before</p><input data-testid="entry" oninput="document.body.style.background=\'#ff0000\';document.querySelector(\'[data-testid=state]\').textContent=\'Secret state\'">'
@@ -49,7 +72,7 @@ test(`recorded evidence on real ${engineUnderTest().label}, secret pixels withhe
   const fake = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
   const make = async (record: boolean) => writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} }, secrets: { value: env('RETEST_EVIDENCE_SECRET') }, recording: { record: ${record}, fps: 10, size: {width:320,height:240} }, evaluation: { judges: { fake: {adapter:${JSON.stringify(fake)}, accepts:['images']} } } }`),
-    'evidence.retest.ts': browserSource,
+    'evidence.retest.ts': browserSource(record ? observed : undefined),
   })
   mkdirSync(proofRoot, { recursive: true })
   const run = await runProject(t, await make(true), { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: secret, NODE_OPTIONS: importOption(loader) } })
@@ -100,7 +123,7 @@ test(`recorded evidence on real ${engineUnderTest().label}, secret pixels withhe
       if (b > r + g + 80) blue += 1
       if (g > r + b + 80) green += 1
     }
-    assert.ok(blue > 0 && green > 0, 'video retains safe states before and after withholding')
+    assert.ok(blue > 0 && green > 0, `video retains safe states before and after withholding: ${blue} blue and ${green} green of ${rgb.length / 3} decoded frames`)
     assert.equal(recording.status, 'partial')
     assert.ok(recording.gaps.some((gap) => gap.code === 'pixels_withheld'))
     writeFileSync(join(observed, 'secrecy.json'), JSON.stringify({ fromUs: from, untilUs: until, withheldFrames: 0, decodedFrames: rgb.length / 3, blue, green }, null, 2))
