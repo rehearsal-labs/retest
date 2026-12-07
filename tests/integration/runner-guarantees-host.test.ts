@@ -313,8 +313,9 @@ test('waits for text that never comes', async ({ page }) => {
 })
 `,
   })
-  const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ assertion: 30_000, test: 40_000 }) })
-  // The file's two web targets run side by side. The run is killed once the first target waits and the second has saved its task.
+  // Two workers, whatever the machine has: the file's two web targets then run side by side. The run is killed once the
+  // first target waits and the second has saved its task.
+  const started = await startRun(t, { files: [], cwd: root, browser: false, args: ['--workers', '2'], timeouts: budgets({ assertion: 30_000, test: 40_000 }) })
   const waiting = await started.retest.waitForEvent('test.started', (event) => event.name === 'waits for text that never comes' && event.variantKey === 'web=chrome')
   await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto' && event.attemptId === waiting.attemptId)
   const saving = await started.retest.waitForEvent('test.started', (event) => event.name === 'saves a task' && event.variantKey === 'web=testing')
