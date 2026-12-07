@@ -36,7 +36,7 @@ export const mouseMethods = ['move', 'down', 'up', 'click', 'dblclick', 'wheel']
 export const clockMethods = ['install', 'fastForward', 'runFor', 'pauseAt', 'resume', 'setFixedTime', 'setSystemTime'] as const
 
 /** The options of `page.request`. `secrets` names each header, form field or query parameter the runner fills in. */
-export type ApiRequestRecord = { data?: string; form?: Values; headers?: Values; params?: Values; secrets?: RequestSecret[]; failOnStatusCode?: boolean; maxRedirects?: number }
+type ApiRequestRecord = { data?: string; form?: Values; headers?: Values; params?: Values; secrets?: RequestSecret[]; failOnStatusCode?: boolean; maxRedirects?: number }
 type Values = Record<string, string>
 type RequestSecret = { part: 'form' | 'headers' | 'params'; name: string; secret: string }
 
@@ -237,7 +237,7 @@ export type CommandResult =
   /**
    * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, month,
    * week, range or colour field, which the step's record then says, and `field` the input's type, as the page names it,
-   * which the runner judges against the exception (review finding 10). The runner refuses a script on any other field,
+   * which the runner judges against the exception. The runner refuses a script on any other field,
    * on a fill that names none, and on any other action, as no real input.
    */
   | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; page?: PageFacts }
@@ -371,7 +371,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     threshold: s.optional(s.number({ min: 0 })),
     previous: s.optional(s.string()),
     check: s.optional(s.literal(true)),
-    // Lane D7: how the picture is taken, as `PictureOptions` names it.
+    // How the picture is taken, as `PictureOptions` names it.
     mask: s.optional(s.array(locatorRecipeSchema)),
     maskColor: s.optional(s.string()),
     animations: s.optional(s.enum(['disabled', 'allow'])),
@@ -495,6 +495,9 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(false), failure: failureSchema }),
 ])
 
+// The methods `page.request` has a call of its own for. Any other goes through `fetch`.
+const requestMethods: ReadonlySet<string> = new Set(['get', 'post', 'put', 'patch', 'delete', 'head'])
+
 /**
  * Names a page command the way a test writes it. A `fill` value is never shown; a secret shows its name, and a code
  * or a link from an inbox its placeholder. Text typed on the page's keyboard shows only its length, as its record does.
@@ -534,7 +537,7 @@ export function describeCommand(command: PageCommand): string {
       const key = stringLiteral(shorten(command.key)) + delay
       if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
       // Text typed on the page's keyboard is named by its length, as the step's record names it, never by its text, which
-      // every failure that names the command would otherwise carry (review 3, finding 9).
+      // every failure that names the command would otherwise carry.
       if (command.typed !== undefined) {
         const characters = [...command.key].length
         return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(text of ${characters} ${characters === 1 ? 'character' : 'characters'}${delay})`
@@ -588,8 +591,11 @@ export function describeCommand(command: PageCommand): string {
       return `page.mouse.${command.method}(${[command.x, command.y].filter((value) => value !== undefined).join(', ')})`
     case 'clock':
       return `page.clock.${command.method}(${command.time === undefined ? '' : JSON.stringify(command.time)})`
-    case 'request':
-      return `page.request.${command.method.toLowerCase()}(${stringLiteral(command.url)})`
+    case 'request': {
+      const method = command.method.toLowerCase()
+      if (requestMethods.has(method)) return `page.request.${method}(${stringLiteral(command.url)})`
+      return `page.request.fetch(${stringLiteral(command.url)}, { method: ${stringLiteral(command.method)} })`
+    }
     case 'observeLoadState':
       return `a wait for the page's ${command.state === 'commit' ? 'commit' : stringLiteral(command.state)} state`
   }

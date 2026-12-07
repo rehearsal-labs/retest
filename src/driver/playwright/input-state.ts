@@ -13,7 +13,7 @@ import type { InputDispatch } from '../contract.ts'
 export type InputAction = 'click' | 'dblclick' | 'hover' | 'tap' | 'check' | 'dragTo' | 'press' | 'fill' | 'setInputFiles' | KeysHeldThrough
 
 /**
- * A pointer action that holds keys, such as Shift, through its press (lane D3). Playwright presses them after the last
+ * A pointer action that holds keys, such as Shift, through its press. Playwright presses them after the last
  * line it logs before input, `done scrolling`, and before `performing <name> action`, so a call log that stops there
  * may have sent them.
  */
@@ -41,7 +41,7 @@ const doneScrollingLine = 'done scrolling'
 
 // The lines Playwright 1.65.1 logs before any input of an action, while it looks for the element and waits for it. A
 // call log of these lines alone proves nothing went. Any other line, as a later release's wording of the line the rule
-// reads, leaves the outcome unknown, never "not sent" (review of phase B, finding 6).
+// reads, leaves the outcome unknown, never "not sent".
 const beforeInputLines: readonly RegExp[] = [
   /^waiting /,
   /^locator resolved to /,

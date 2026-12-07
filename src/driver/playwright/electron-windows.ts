@@ -1,7 +1,7 @@
 import type { WindowRecord } from '../electron.ts'
 import { elapsedMs } from '../../protocol/deadline.ts'
 
-// Lane B8: the windows of one Electron app on the Playwright driver. Playwright tells of every window the app opens
+// The windows of one Electron app on the Playwright driver. Playwright tells of every window the app opens
 // with its context's `page` event, the one `electronApplication.on('window')` follows, and names the window whose
 // document opened it, or none for a window the app's main process made. The record below is what `windows.json`
 // keeps: every window, its opener, when it opened and closed, and the page of a test it became. A window the main

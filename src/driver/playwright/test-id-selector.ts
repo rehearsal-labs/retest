@@ -29,7 +29,7 @@ function encodedAttribute(attribute: string): string {
 }
 
 // `escapeForAttributeSelector(value, true)`: text in double quotes with `\` and `"` escaped, and `s` for an exact match.
-// A pattern is not Playwright's escaping, which leaves one with the `u` or `v` flag as it is (third review, finding 2):
+// A pattern is not Playwright's escaping, which leaves one with the `u` or `v` flag as it is:
 // it is written with no character Playwright's splitter reads, in every mode (selector-patterns.ts).
 function attributeValue(value: string | RegExp): string {
   if (typeof value !== 'string') return String(selectorPattern(value))

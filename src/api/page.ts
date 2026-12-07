@@ -633,9 +633,9 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
   readonly unroute: RetestTypeError<"Retest does not answer an Electron app's requests yet. unroute() is for a browser's page.">
   readonly unrouteAll: RetestTypeError<"Retest does not answer an Electron app's requests yet. unrouteAll() is for a browser's page.">
   readonly context: RetestTypeError<"An Electron app's routes are not Retest's yet. context() is for a browser's page.">
-  readonly mouse: RetestTypeError<"An Electron app's mouse is not Retest's yet. Click an element with a locator's click().">
-  readonly clock: RetestTypeError<"An Electron app's clock is not Retest's yet. page.clock is for a browser's page.">
-  readonly request: RetestTypeError<"An Electron app's requests are not Retest's yet. page.request is for a browser's page.">
+  readonly mouse: RetestTypeError<"Retest does not support page.mouse in an Electron app yet. Click an element with a locator's click().">
+  readonly clock: RetestTypeError<"Retest does not support page.clock in an Electron app yet. Use page.clock on a browser's page.">
+  readonly request: RetestTypeError<"Retest does not support page.request in an Electron app yet. Use page.request on a browser's page.">
 }
 
 /**

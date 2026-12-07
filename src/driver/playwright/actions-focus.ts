@@ -5,10 +5,10 @@ import type { PageSession } from './session.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { awaitReady, findOne, thrownFailure } from './actions.ts'
 
-// Lane D6 (C-070, C-070b): the keyboard focus moved onto an element and taken off it, and an element scrolled into view.
+// C-070, C-070b: the keyboard focus moved onto an element and taken off it, and an element scrolled into view.
 //
 // R7, real-input: the focus goes only where a person could put it. The runner's look before the action holds the element
-// to one match, visible and enabled, as a key's (lane C2, src/runner/before-action.ts); here the driver checks once at
+// to one match, visible and enabled, as a key's (src/runner/before-action.ts); here the driver checks once at
 // the hand-over that it is still that one element, and answers `stale` with nothing sent when it is not. Then it waits,
 // in Playwright's own world (actions-world.ts) until the time runs out, until nothing covers the element's centre; then
 // one more read there checks it again and moves the focus in the same task, so no script of the page runs between the

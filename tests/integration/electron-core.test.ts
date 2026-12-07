@@ -241,7 +241,7 @@ test('an Electron app is driven through the same locators, actions and checks as
   const captureStart: unknown = JSON.parse(startLine ?? '')
   assert.ok(typeof captureStart === 'object' && captureStart !== null && 'scope' in captureStart)
   assert.deepEqual(captureStart.scope, captured.scope)
-  assert.match(captured.scope?.reason ?? '', /^An Electron app's main process runs outside its windows/)
+  assert.match(captured.scope?.reason ?? '', /^Retest does not capture the console or the requests of an Electron app's main process\./)
 
   const flow = testNamed(run, names.flow)
   const [firstLook] = eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === flow.testId && event.matcher === 'toHaveURL')

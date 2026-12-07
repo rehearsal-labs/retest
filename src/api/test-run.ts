@@ -24,6 +24,7 @@ import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
+import { capitalize } from '../protocol/text.ts'
 import { readCallOptions, type ReadCallOptions } from './call-options.ts'
 import { CommandLanes } from './command-lanes.ts'
 import { callInScope, currentScope, type Scope } from './context.ts'
@@ -32,7 +33,6 @@ import { Operation } from './operation.ts'
 import { hostTime } from './run-time.ts'
 import { callerLocation, describeLine } from './source-location.ts'
 import { testContext } from './test-context.ts'
-import { capitalize } from '../protocol/dialogs.ts'
 
 export type TestRunOptions = {
   testId: string
@@ -50,11 +50,11 @@ export type TestRunOptions = {
   nextCommandId: () => number
   /** The clock the test's budgets and durations count on, and the waits assertions poll with. The host's by default. */
   time?: RunTime
-  /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
+  /** The test asked for raw Playwright access with `{ raw: true }`. */
   raw?: boolean
   /**
    * The whole address of each app's page whose driver tells it, redacted, from the `run` message, which `page.url()`
-   * reads at once (lane D6, C-066); `notePageAddress` keeps it current.
+   * reads at once (C-066); `notePageAddress` keeps it current.
    */
   addresses?: Readonly<Record<string, string>>
 }
@@ -195,7 +195,7 @@ export class TestRun {
   readonly #reads = new Map<number, (answer: ReadAnswer) => void>()
   // The whole address of each app's page, on a driver that tells it, as the parent last said it committed (C-066).
   readonly #addresses: Map<string, string>
-  // Lane D9: each app's share of the browser launched for this test alone, by app, joined once; and the parent's answers.
+  // Each app's share of the browser launched for this test alone, by app, joined once; and the parent's answers.
   readonly #rawJoins = new Map<string, Promise<JoinedRaw>>()
   readonly #rawAnswers = new Map<number, (answer: RawAnswer) => void>()
   readonly #lanes = new CommandLanes()
@@ -226,7 +226,7 @@ export class TestRun {
 
   /**
    * The whole address of an app's page as the parent last told it, redacted, or undefined for a page whose driver does not
-   * tell it, whose address is read with a look (lane D6, C-066).
+   * tell it, whose address is read with a look (C-066).
    */
   address(app: string): string | undefined {
     return this.#addresses.get(app)
@@ -238,7 +238,7 @@ export class TestRun {
   }
 
   /**
-   * Asks the parent for a read of an app's page or of an element, or for a wait (lane D6): the parent looks itself
+   * Asks the parent for a read of an app's page or of an element, or for a wait: the parent looks itself
    * through the looks it serves and records, until it can answer or `timeoutMs` runs out, and answers with the value
    * alone, which `take` turns into what the test's method gives. It runs as `read` does: at once, on no app where an
    * action is running. A failure is the parent's own.
@@ -279,7 +279,7 @@ export class TestRun {
     return this.#options.apps
   }
 
-  /** Lane D9: whether the test asked for raw Playwright access, and so is typed no secret. */
+  /** Whether the test asked for raw Playwright access, and so is typed no secret. */
   get raw(): boolean {
     return this.#options.raw === true
   }
@@ -692,7 +692,7 @@ export class TestRun {
   }
 
   /**
-   * Lane D9: Playwright's own page for an app's page, in a test with raw Playwright access. The parent shares the browser
+   * Playwright's own page for an app's page, in a test with raw Playwright access. The parent shares the browser
    * it launched for this test alone, and this process joins it, once for each app: every later call gives the same page.
    * It sends nothing to the page, and needs no action running on the app, as a read does.
    */
@@ -718,7 +718,7 @@ export class TestRun {
   }
 
   /**
-   * Lane D9: ends this process's connections to the browsers it joined, within `timeoutMs`. The browsers go on for the
+   * Ends this process's connections to the browsers it joined, within `timeoutMs`. The browsers go on for the
    * parent, which ends them with the test.
    */
   async leaveRaw(timeoutMs: number): Promise<void> {
@@ -1017,7 +1017,8 @@ export class TestRun {
   }
 
   // Each hook runs as a step marked with its kind. `beforeEach` and `beforeAll` hooks stop at the first that throws, and
-  // `beforeAll` at one that records a failure; every `afterEach` and `afterAll` hook runs, beside the test's failures.
+  // `beforeAll` at one that records a failure. Every `afterEach` runs beside the test's failures, and every `afterAll`
+  // runs for the file.
   async #hooks(kind: StepHook, hooks: readonly Hook[], context: RuntimeContext): Promise<Ending> {
     const recordedBefore = this.#failures.length
     for (const hook of hooks) {
@@ -1144,7 +1145,7 @@ export class TestRun {
 
   #whileReading(work: Work): RetestError | undefined {
     if (currentScope()?.reading !== true) return undefined
-    // R5: an action repeated inside a check could turn a failure into a pass (lane C4).
+    // R5: an action repeated inside a check could turn a failure into a pass.
     const happened = `expect.poll() calls its function again on every look, so the function may only read. ${work.label} on ${this.describeLine(work.location)} would run again each time.`
     return this.fail(ruleRefusal('R5', { class: 'usage', happened, todo: 'Take the action out of the function, and run it once before expect.poll().', location: work.location }))
   }
@@ -1156,7 +1157,7 @@ export class TestRun {
     const runningLine = this.describeLine(running.location)
     const happened = `${capitalize(runningLine)} (${running.label}) was still running when ${this.describeLine(next.location)} (${next.label}) sent the next command to ${app}. Retest sends one command at a time to each app.`
     const details = { running: lineOrNull(running.location), next: lineOrNull(next.location) }
-    // R2: a second command sent while one runs fails, in the rule's form (lane C4).
+    // R2: a second command sent while one runs fails, in the rule's form.
     return this.fail(ruleRefusal('R2', { class: 'concurrent_commands', happened, todo: `Add await on ${runningLine}.`, details, location: next.location }))
   }
 
@@ -1193,7 +1194,7 @@ export class TestRun {
     this.#tracked = []
     return tracked.flatMap((work) => {
       const where = this.describeLine(work.location)
-      // R2: a forgotten await fails, in the rule's form (lane C4).
+      // R2: a forgotten await fails, in the rule's form.
       if (work.kind !== 'step' && !work.operation.observed) {
         // The test's code never took this work's failure, so the test did not catch it (R5).
         if (work.operation.reason instanceof RetestError) this.#escaped.add(work.operation.reason.failure)
@@ -1214,7 +1215,7 @@ export class TestRun {
 function calledMethod(command: ActionCommand): string {
   switch (command.kind) {
     case 'press':
-      // Lane D3: the page keyboard's other members are presses too (C-023).
+      // The page keyboard's other members are presses too (C-023).
       if (command.stroke !== undefined) return `keyboard.${command.stroke}`
       if (command.typed !== undefined) return command.typed === 'keys' ? 'keyboard.type' : 'keyboard.insertText'
       return command.locator === undefined ? 'keyboard.press' : 'press'

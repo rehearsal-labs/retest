@@ -11,9 +11,10 @@ export type ActionEvent = EventOfType<'action.completed'> | EventOfType<'action.
 
 /**
  * An action as the test wrote it, for the actions whose kind and locator do not say what they did: a press with its
- * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close,
- * a call of page.mouse, page.clock or page.request, and a click, a double click, a tap or a hover with the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which a report then names by its
- * kind and locator.
+ * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close, a
+ * call of page.mouse, page.clock or page.request, and a click, a double click, a tap or a hover with the pointer
+ * options it went with. Undefined for any other action, and for an event without what the call needs, which a report
+ * then names by its kind and locator.
  *
  * @example describeWrittenAction(event) // "getByLabel('Country').select('Canada')"
  */

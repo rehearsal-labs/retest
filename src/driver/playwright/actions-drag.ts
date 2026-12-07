@@ -27,7 +27,7 @@ import { locate } from './locators.ts'
 // must match one element each and the target must stand uncovered, so a drag that cannot drop sends nothing. Whether
 // the page began an HTML drag is heard by the guard, and by a watch apart from the page's scripts. A drag whose time ran
 // out after the press lets the button go, so the page takes input again. A test that gives no steps gets five, as
-// before; C-028 moves the default to Playwright's one in phase D.
+// before; C-028 moves the default to Playwright's one.
 
 /** `dragTo`: the source dragged onto the centre of the target. */
 export async function dragTo(session: PageSession, command: Extract<BrowserCommand, { kind: 'dragTo' }>, call: Call): Promise<CommandResult> {
@@ -91,7 +91,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
 
 type Ends = { readonly from: Extract<Located, { ok: true }>; readonly to: Extract<Located, { ok: true }> }
 
-// Checks once, at the hand-over, that each end is still the one element the runner's look found (lane C2), and answers
+// Checks once, at the hand-over, that each end is still the one element the runner's look found, and answers
 // with the page the source's look read; an end the page changed since answers `stale`, naming it, and nothing is sent.
 async function bothStill(session: PageSession, { from, to }: Ends, command: { readonly locator: LocatorRecipe; readonly target: LocatorRecipe }, call: Call): Promise<{ readonly ok: true; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }> {
   const sourceLook = await readLook(session, from, command.locator, call)
@@ -235,7 +235,7 @@ async function targetGone(to: Extract<Located, { ok: true }>): Promise<boolean> 
 // Lets a drag go whose press went and whose drop did not, so the page takes input again. Each step has a short time of
 // its own, since the command's may be spent: an HTML drag is cancelled with Escape, a key for the page's keyboard sent
 // through the guard on input; then the button is let go through the guard armed to stop every release and every drop,
-// wherever it lands, so the page hears no drop (review of phase B, finding 4). Both are input of their own. Says
+// wherever it lands, so the page hears no drop. Both are input of their own. Says
 // whether the release went through the guard, which only a guard not in place or a release that could not go denies.
 async function letGo(session: PageSession, through: DragThrough): Promise<boolean> {
   if (through === 'drag-events') {

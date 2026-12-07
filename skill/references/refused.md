@@ -26,7 +26,7 @@ A warning keeps the test green. Retest does not accept that test as proof, so th
 - "Nothing in this test checked the page": its checks only compared values, such as `expect(1).toBe(1)`, or only an AI check passed. Add a check of the page.
 - "Only a hook or a fixture checked the page": only a hook or a fixture ran an `expect` on the page. Add an `expect()` in the test itself.
 
-A test with a warning is not done. The test passes, but Retest does not accept it as proof. The short trace names the test `WARNING`. Every run is strict by default and counts only clean proof. So a warning makes the run exit 2. Fix the test. `retest run --no-strict`, `strict: false` in the config, or the `run` tool's `strict: false` lets the run exit 0, and the warning stays.
+A test with a warning is not done. The test passes, but Retest does not accept it as proof. The short trace names the test `Warning`. Every run is strict by default and counts only clean proof. So a warning makes the run exit 2. Fix the test. `retest run --no-strict`, `strict: false` in the config, or the `run` tool's `strict: false` lets the run exit 0, and the warning stays.
 
 `retest session try` gives no R2 warning: one line that only clicks is not a test. The test you write still needs its checks.
 

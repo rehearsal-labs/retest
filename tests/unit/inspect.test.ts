@@ -415,8 +415,8 @@ describe('inspect looks and timeline rendering', () => {
       assert.deepEqual(render([look('o1', 'page'), look('o2', 'page'), passed('page')]), ["✓ toBeVisible getByTestId('saved')  40 ms", '  looked 2 times, last o2: 1 match, text "Saved"'])
     })
 
-    test('an assertion that names a look it did not take names it by its id alone', () => {
-      assert.deepEqual(render([look('o1', 'page'), passed('page', 'o9')]), ["✓ toBeVisible getByTestId('saved')  40 ms", '  looked 1 time, passed on o9'])
+    test('an assertion that names a look it did not take names it by its id alone, and counts every look it sent', () => {
+      assert.deepEqual(render([look('o1', 'page'), passed('page', 'o9')]), ["✓ toBeVisible getByTestId('saved')  40 ms", '  looked 2 times, passed on o9'])
     })
 
     test('without looks, the assertion counts its own attempts', () => {
@@ -428,6 +428,8 @@ describe('inspect looks and timeline rendering', () => {
       assert.deepEqual(render([look('o1', 'page'), failedWithLook]), ["✗ toHaveText getByTestId('saved')  5s  check_failed", '  looked 14 times, 1 gave no answer, failed on o1: 1 match, text "Saved"'])
       const failedNoLook: EventBody = { type: 'assertion.failed', ...scope, session: 'page', matcher: 'toBeVisible', locator: saved, expected: truncateText('visible'), actual: null, attempts: 1, unanswered: 1, durationMs: 100, failure: { class: 'session_lost', message: 'lost' } }
       assert.deepEqual(render([failedNoLook]), ["✗ toBeVisible getByTestId('saved')  100 ms  session_lost", '  looked 1 time, 1 gave no answer'])
+      const passedAfterNoAnswer: EventBody = { type: 'assertion.passed', ...scope, session: 'page', matcher: 'toBeVisible', locator: saved, expected: null, actual: null, attempts: 2, unanswered: 1, durationMs: 40, judgedBy: 'parent' }
+      assert.deepEqual(render([passedAfterNoAnswer]), ["✓ toBeVisible getByTestId('saved')  40 ms, 2 looks"], 'a passed check prints no such count')
     })
   })
 

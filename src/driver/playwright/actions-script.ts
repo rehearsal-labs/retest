@@ -10,7 +10,7 @@ import { scriptedFields } from '../../protocol/real-input.ts'
 import { shorten } from '../../protocol/text.ts'
 import { afterInputAnswered, awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 
-// Lane D3 (C-014): R7's named exception. A date, time, month, week, datetime-local, range or colour field has no
+// C-014: R7's named exception. A date, time, month, week, datetime-local, range or colour field has no
 // keyboard route that works alike in every browser, so Playwright's fill sets its value by script and sends the page
 // `input` and `change`, and so does Retest, once the field is visible, enabled, editable and not covered. Playwright
 // 1.65.1 reports such a fill done whatever the field kept, as an empty date field when the value is not a date, so
@@ -52,7 +52,7 @@ export async function setByScript(session: PageSession, command: ResolvedFill, {
   const at = await afterInputAnswered(session, command.locator, located, call)
   const held = 'locator' in at ? await heldValue(at.locator, call) : undefined
   const wanted = command.value.trim()
-  // The answer names the field's type, which the runner judges against R7's exception (review finding 10).
+  // The answer names the field's type, which the runner judges against R7's exception.
   if (held !== undefined && sameValue(type, held, wanted)) return { ok: true, kind: 'fill', input: 'script', field: type, ...(page === undefined ? {} : { page }) }
   return { ok: false, failure: kept(named, { type, wanted, held }) }
 }

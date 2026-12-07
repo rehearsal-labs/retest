@@ -6,6 +6,7 @@ import { s, type Schema } from '../protocol/schema.ts'
 import { pageTree, redactTree } from '../session/look.ts'
 import { lookTreeSchema } from '../session/wire.ts'
 import { bounded } from './bounded.ts'
+import { runStoppedNoPicture } from './running-test.ts'
 import { stepPicture } from './test-pages.ts'
 
 /**
@@ -78,9 +79,9 @@ export class AttemptSteps {
       return hidden
     }
     const read = await bounded(Promise.all([stepPicture(this.#context, page, stepBudgetMs), pageTree(page.page, redact, stepBudgetMs)]), 3 * stepBudgetMs, this.#context.stopped)
-    if (read.status === 'stopped') return { kept: { noPicture: 'The run was stopped before the picture.' } }
-    if (read.status === 'failed') return { kept: { noPicture: `Retest could not take the picture: ${errorMessage(read.error)}. Run the test again to take it.` } }
-    if (read.status === 'timed_out') return { kept: { noPicture: `Retest took no picture within ${3 * stepBudgetMs} ms.` } }
+    if (read.status === 'stopped') return { kept: { noPicture: runStoppedNoPicture } }
+    if (read.status === 'failed') return { kept: { noPicture: `Retest could not take the step picture: ${errorMessage(read.error)}. Run the test again.` } }
+    if (read.status === 'timed_out') return { kept: { noPicture: `Retest could not take the step picture within ${3 * stepBudgetMs} ms. Run the test again.` } }
     const [picture, tree] = read.value
     return { kept: shown ? { noPicture: 'The page showed a secret in its text, so Retest kept no picture.' } : picture, tree }
   }

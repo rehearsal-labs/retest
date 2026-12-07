@@ -224,7 +224,7 @@ export type BrowserCommand =
 
 /**
  * A `check` or `uncheck` as the page runs it. `tap` says the runner decided that its click is a tap, since the app's
- * target emulates a touch screen (R7, lane C2). A driver that leaves the look to the runner (`runnerLooks`) taps or
+ * target emulates a touch screen (R7). A driver that leaves the look to the runner (`runnerLooks`) taps or
  * clicks as told.
  */
 export type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
@@ -373,7 +373,7 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   openingDocument?(): boolean
   /**
-   * Set by a driver that leaves the look before an action to the runner (SURFACE part 5, "Who does what"; lane C2). The
+   * Set by a driver that leaves the look before an action to the runner (SURFACE part 5, "Who does what"). The
    * runner looks once and again through `execute({ kind: 'observe' })` until each element the action names matches
    * exactly one, judges what R7 asks of it, words every refusal, and only then hands the action over with what is left of
    * its time. Such a driver's look returns every match and never picks one, and its finder names a table row from its
@@ -381,14 +381,14 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   readonly runnerLooks?: true
   /**
-   * Lane C4, review finding 2: whether this page's context emulates a touch screen, as Retest opened it; a popup shares
+   * Whether this page's context emulates a touch screen, as Retest opened it; a popup shares
    * its opener's context and answers the same. On a driver that leaves the look to the runner, a click on such a page is
    * sent as a tap (R7), so the runner asks the page the action is for, every time. Absent on drivers that tap by
    * themselves.
    */
   emulatesTouch?(timeoutMs: number): Promise<boolean>
   /**
-   * Lane C4, review finding 7: the runner's look before an action at the element the action is for, on a driver that
+   * The runner's look before an action at the element the action is for, on a driver that
    * leaves the look to the runner and offers element identity. It is `execute({ kind: 'observe' })` in every way, held
    * as every look is, and it also gives the key of each element it lists, as a keyed read does, so the runner hands the
    * action to the element it judged through `dispatchTo`.
@@ -418,7 +418,7 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   takePicture?(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture>
   /**
-   * Lane D7 (C-063, C-064), a capability of a page that declares `secretFieldMask`: the page's next secret fill reads its
+   * C-063, C-064: a capability of a page that declares `secretFieldMask`: the page's next secret fill reads its
    * field with `watch` just before the first key, and from the last key on reads it again and again while `watch` asks,
    * so the pixel policy keeps a password field's pictures and ends a stretch when the field is gone, empty or masked.
    */
@@ -479,34 +479,38 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
   /**
-   * A command added in step 2, run within `timeoutMs` and answered as `execute` answers (lane D6): `focus`, `blur` and
-   * `scrollIntoView` of the one element a locator finds, and the wait of `observeLoadState`. The runner calls it only
-   * for a capability the driver declared, after its own look before the action; a page without it is refused by name.
-   * With `key`, the element that look judged (review finding 7), the command acts on that node or on none, as
-   * `dispatchTo` holds an action to it.
+   * A command only a capable driver takes, run within `timeoutMs` and answered as `execute` answers: `focus`, `blur`
+   * and `scrollIntoView` of the one element a locator finds, and the wait of `observeLoadState`. The runner calls it
+   * only for a capability the driver declared, after its own look before the action; a page without it is refused by
+   * name. With `key`, the element that look judged, the command acts on that node or on none, as `dispatchTo` holds an
+   * action to it.
    */
   executeAdded?(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number, key?: string): Promise<CommandResult>
   /**
    * The main frame's whole address as of its latest commit, query and fragment included, as the driver has it now, on a
-   * driver that tells it (lane D6, C-066). The runner hands it, redacted, to the test's `page.url()`, which reads it at
+   * driver that tells it (C-066). The runner hands it, redacted, to the test's `page.url()`, which reads it at
    * once. Absent on the phone and Mac drivers, whose apps have no address.
    */
   readonly address?: string | undefined
   /**
    * Tells the main frame's whole address each time it changes: a new document, a move within one, and a new query or
    * fragment alone, which is no navigation. Returns a function that stops telling. A capability of the drivers that have
-   * `address` (lane D6, C-066).
+   * `address` (C-066).
    */
   onAddress?(listener: (address: string) => void): () => void
 }
 
 /**
- * A command added in step 2 that only a driver declaring its capability takes, through `executeAdded`, never through
- * `execute` (lane D6): moving the focus onto an element (`focus`) or off it (`blur`), scrolling an element into view,
- * and waiting for a load state of the page's document. Part 4 of 0.7 adds `page.mouse`, `page.clock` and `page.request`. A `clear`
- * reaches a page as the `fill('')` it is.
+ * A command only a driver that declares its capability takes, through `executeAdded`, never through `execute`: moving
+ * the focus onto an element (`focus`) or off it (`blur`), scrolling an element into view, waiting for a load state of
+ * the page's document, and a call of `page.mouse`, `page.clock` or `page.request`. A `clear` reaches a page as the
+ * `fill('')` it is.
  */
 export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' | 'mouse' | 'clock' | 'request' }>
+
+export function isAdded(command: PageCommand): command is AddedCommand {
+  return ['focus', 'blur', 'scrollIntoView', 'observeLoadState', 'mouse', 'clock', 'request'].includes(command.kind)
+}
 
 /** A document a route of the test answered: the route's pattern as the record names it, and the address, origin and path. */
 export type MadeUpDocument = { readonly route: string; readonly address: string }

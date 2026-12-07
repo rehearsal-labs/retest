@@ -9,7 +9,7 @@ import { s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { afterInput, countNow, readOrNothing } from './actions.ts'
 
-// A fill's read after input (lane E). The guard counts text as arrived once the first listener of the field's document
+// A fill's read after input. The guard counts text as arrived once the first listener of the field's document
 // hears it, and a later listener can still cancel it, as a second guard in a window that window.open opened on WebKit
 // did, so the fill answered done with its field empty. So the guard also reads the field at each of its input events,
 // before any listener of the page, and compares it with what it held when the fill was armed. A field that had changed

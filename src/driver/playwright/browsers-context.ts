@@ -11,7 +11,7 @@ import { loadPlaywright } from './library.ts'
 import { notSupported } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
-// Lane D5, browsers and targets: a page's browser context settings beside its screen, proxy and saved state, by
+// Browsers and targets: a page's browser context settings beside its screen, proxy and saved state, by
 // Playwright's names (C-082); Playwright's devices by name (C-076); and a new viewport size on an open page (C-163). A
 // page with no viewport of its own keeps Playwright's, 1280 by 720, on every engine and whether it shows or not (C-077):
 // nothing here sets one. HTTP credentials always go to one origin (R1), which the runner gives; a header, a client

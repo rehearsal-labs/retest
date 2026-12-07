@@ -16,7 +16,7 @@ const reasonLength = 160
 /** The one scope fact kept on a card and in the HTML report: an Electron window does not capture its main process. */
 export const scopeNote = (scope: DiagnosticScope | undefined): string | undefined =>
   scope !== undefined && (scope.console.notCovered.includes('main_process') || scope.network.notCovered.includes('main_process'))
-    ? "An Electron app's main process runs outside its windows, so neither its own console nor its requests are captured, and a window's capture covers that window alone."
+    ? "Retest does not capture the console or the requests of an Electron app's main process. Each window's capture covers that window only."
     : undefined
 
 /**

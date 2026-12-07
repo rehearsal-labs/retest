@@ -12,7 +12,7 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
 
 2. Read the short trace. Its first line names the line that failed:
 
-       FAIL saves a task                        tests/tasks.retest.ts:9   0:04
+       Failed saves a task                      tests/tasks.retest.ts:9   0:04
          step 2   write a title                 passed
          step 3   save it                       passed
          step 4   see it saved                  failed after 5.0s

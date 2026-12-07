@@ -217,7 +217,11 @@ function shownByHostChecks(
 
 function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, FailureDetail> {
   const shown = new Map<string, FailureDetail>()
-  if (call?.failure.class === 'not_found') for (const key of ['near', 'longerText']) if (call.failure.details?.[key] !== undefined) shown.set(key, call.failure.details[key])
+  const nearKeys = call?.failure.class === 'not_found' ? ['near', 'longerText'] : []
+  for (const key of nearKeys) {
+    const detail = call?.failure.details?.[key]
+    if (detail !== undefined) shown.set(key, detail)
+  }
   if (call?.type !== 'assertion.failed') return shown
   shown.set('attempts', call.attempts).set('received', call.actual)
   if (call.expected !== null) shown.set('expected', call.expected)
@@ -258,7 +262,8 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
       ...(describePath === undefined ? {} : { describePath }),
       status,
       durationMs,
-      ...(targets === undefined ? {} : { targets }), ...(test.repeat === undefined ? {} : { repeat: test.repeat }),
+      ...(targets === undefined ? {} : { targets }),
+      ...(test.repeat === undefined ? {} : { repeat: test.repeat }),
       ...(attempts === undefined ? {} : { attempts }),
       ...(record?.finished?.retriesStopped === true ? { retriesStopped: true } : {}),
     },

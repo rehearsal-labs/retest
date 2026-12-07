@@ -174,5 +174,3 @@ export function runtimeIdentity(identity: NativeExecutionIdentity, processIds: r
   if (identity.platform === 'android') return { kind: 'android', bundleId: app.bundleId, ...version, appPath: app.path, device: identity.android?.name ?? 'unknown', processIds: [...processIds] }
   return { kind: 'ios-simulator', bundleId: app.bundleId, ...version, appPath: app.path, device: identity.device?.type ?? 'unknown', runtime: `${identity.os.name} ${identity.os.version} (${identity.os.build})`, processIds: [...processIds] }
 }
-
-export { refused }

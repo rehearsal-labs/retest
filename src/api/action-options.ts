@@ -7,7 +7,7 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { forceRefusal } from './call-options.ts'
 import { formatValue } from './format-value.ts'
 
-// The options a pointer action or a key takes in phase D (C-017): `button`, `modifiers`, `position`, `clickCount` and
+// The options a pointer action or a key takes (C-017): `button`, `modifiers`, `position`, `clickCount` and
 // `delay`, each on the actions that take it in Playwright, beside `timeout`. `force` stays refused under R7, and
 // `trial`, `noWaitAfter`, `signal`, `steps` and `scroll` are left out (V13), each refused by name with what Retest does
 // instead.
@@ -20,7 +20,7 @@ export type ReadActionOptions =
   | { readonly ok: true; readonly pointer: PointerOptions; readonly timeoutMs?: number }
   | { readonly ok: false; readonly problem: string; readonly rule?: 'R7' }
 
-// The options phase D leaves out, with what to do instead.
+// The options Retest leaves out, with what to do instead.
 const leftOut: Readonly<Record<string, (method: string) => string>> = {
   trial: (method) => `${method}() takes no trial option: Retest runs an action only for real. Check that the element is ready with expect(), such as toBeVisible() or toBeEnabled(). ${rawAccessHas('trial')}`,
   noWaitAfter: (method) => `${method}() takes no noWaitAfter option: a navigation the action starts is the action's own, and the next look waits for its document. ${rawAccessHas('noWaitAfter')}`,

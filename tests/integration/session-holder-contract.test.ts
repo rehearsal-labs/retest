@@ -350,7 +350,7 @@ test('a raw test keeps no screen and says why, and a session line that calls pag
   const ran = await retest(folder, env, ['run', 'tests/raw.retest.ts:3', '--keep', '--no-strict'])
   shown(t, 'retest run --keep of a raw test', ran)
   assert.equal(ran.code, 1, `the test is red. stderr:\n${ran.stderr}`)
-  assert.match(ran.stdout, /^retest: 1 failed \(1\) in .+, exit 1\nFAIL reads the heading through Playwright /)
+  assert.match(ran.stdout, /^retest: 1 failed \(1\) in .+, exit 1\nFailed reads the heading through Playwright /)
   assert.match(ran.stdout.replace(/\s+/g, ' '), /screen not kept: This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove\./)
   const listed = await retest(folder, env, ['session', 'list'])
   assert.match(listed.stdout, /\bNo session is open\./, 'nothing was kept')

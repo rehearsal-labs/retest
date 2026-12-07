@@ -693,7 +693,7 @@ function textMatchProblem(call: string, text: TextMatch, exactness: boolean | un
 // (`css-tokens.ts`), and `parseCSS` (lines 2475 to 2655) reads each name after a colon, decoded and lower-cased, as a
 // pseudo-class of its own when `customCSSNames` (line 3052) lists it. Retest takes a test's string only as one CSS part
 // with no pseudo-class of Playwright's own, or as one XPath part, so no string a test writes reaches any other engine,
-// Retest's own included (phase review, finding 1; second review, finding 1).
+// Retest's own included.
 const engineName = /^[a-zA-Z_0-9-+:*]+$/
 const xpathStart = /^\(*\/\//
 // Playwright's own pseudo-classes: `customCSSNames` less the CSS ones it evaluates itself (`not`, `is`, `where`, `has`,
@@ -777,7 +777,7 @@ export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; 
     const problem = xpathProblem(expression)
     return problem === undefined ? { by: 'xpath', selector: expression } : { problem }
   }
-  // R9: Playwright's text engine matches part of a text in any case, so it is refused in the rule's form (lane C4).
+  // R9: Playwright's text engine matches part of a text in any case, so it is refused in the rule's form.
   if (engine !== undefined && engine.name.toLowerCase() === 'text') return { problem: partialText(`${received} text= is Playwright's text engine`, "Playwright's text engine") }
   if (engine !== undefined) {
     return { problem: `${received} ${engine.name}= is one of Playwright's selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. ${rawAccessHas(`the ${engine.name}= engine`)}` }

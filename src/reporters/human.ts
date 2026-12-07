@@ -245,7 +245,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   // A test that passed with a warning of either kind never reads as a clean pass: its mark is a warning's, and the
   // warnings follow, in one place.
   const warned = event.status === 'passed' && (ruleWarning !== undefined || advisory.length > 0)
-  // Lane D9 (D151): a test that passed with raw access and no warning has a mark of its own, never a clean pass's tick.
+  // D151: a test that passed with raw access and no warning has a mark of its own, never a clean pass's tick.
   const rawPassed = event.status === 'passed' && event.rawAccess !== undefined && !warned
   const mark = warned ? style.yellow('!') : rawPassed ? style.yellow(rawPassMark) : marks[event.status]
   const warnedWord = warned ? `  ${style.yellow('passed with a warning')}` : rawPassed ? `  ${style.yellow(rawPassWords)}` : ''
@@ -262,7 +262,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
     return noted.type === 'lock.acquired' && noted.attemptId === event.attemptId ? waitNotes(describeLocks(noted), noted) : []
   })
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
-  // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
+  // A test that used raw Playwright access says so under its line, whatever its status, with what it lost.
   const raw = rawLine(event.rawAccess, style)
   return `    ${mark} ${name}${setup}${repeat}${variant}  ${style.dim(after)}${warnedWord}${unsteady}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
 }
@@ -309,7 +309,7 @@ function warningBlock(result: RunResult, targets: RunTargets, style: Style): str
   return `\n  ${style.bold(style.yellow('Warnings'))}  ${style.yellow(note === undefined ? count : `${count} ${note}`)}\n${listed.join('')}`
 }
 
-// Lane D9 (D151): every test that passed with raw access and no warning, again at the end beside the warned ones, under a
+// D151: every test that passed with raw access and no warning, again at the end beside the warned ones, under a
 // heading of its own, each with what it lost. It is no rule's warning, and says nothing of proof.
 function rawPassBlock(result: RunResult, targets: RunTargets, style: Style): string {
   const tests = result.files.flatMap((file) => file.tests).filter(passedWithRawAccess)

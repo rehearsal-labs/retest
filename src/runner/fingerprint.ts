@@ -410,7 +410,7 @@ function appSettings(target: LoadedTarget, headless: boolean): AppSettings {
     headless: headless ? target.headless : false,
     ...(emulate === undefined ? {} : typeof emulate === 'string' ? { device: emulate } : { emulation: { ...emulate, viewport: { ...emulate.viewport } } }),
     ...(proxy === undefined ? {} : { proxy: { server: withoutCredentials(proxy.server), bypass: [...proxy.bypass] } }),
-    // Lane D5: the context's settings as the config gives them, each secret by its name.
+    // The context's settings as the config gives them, each secret by its name.
     ...(target.context === undefined ? {} : { context: contextRecord(target.context) }),
   }
 }

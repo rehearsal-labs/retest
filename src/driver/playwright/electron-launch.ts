@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { withoutVariables } from '../../shared/environment.ts'
 import { quietPlaywright } from './library.ts'
 
-// Lane B8: what Retest adds to Playwright's Electron launch, which adds none of it when it is given the app's own
+// What Retest adds to Playwright's Electron launch, which adds none of it when it is given the app's own
 // binary. Playwright hands the app the whole of this process's environment, makes no data folder, adds Chromium's fake
 // keychain only through a loader it uses for its own Electron build, turns the sandbox off on Linux, and lists the
 // address of the app's Node inspector to any program that asks its port. Each function here is one of Retest's

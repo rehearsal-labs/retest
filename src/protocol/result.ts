@@ -107,7 +107,7 @@ export type TestResult = {
    */
   evidenceStatus?: EvidenceStatus
   /**
-   * Lane D9: the test used raw Playwright access, and this is what it lost. Absent for a test whose browser was never
+   * The test used raw Playwright access, and this is what it lost. Absent for a test whose browser was never
    * shared with its process, and in runs recorded before it.
    */
   rawAccess?: RawAccessRecord

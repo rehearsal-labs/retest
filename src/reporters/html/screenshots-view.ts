@@ -1,9 +1,9 @@
 import type { PictureFile } from './artifact-files.ts'
 import type { ScreenshotItem } from './evidence-status.ts'
 import type { Markup } from './markup.ts'
+import { capitalize } from '../../protocol/text.ts'
 import { missingFileView } from './artifact-files.ts'
 import { html } from './markup.ts'
-import { capitalized } from '../../protocol/screenshot.ts'
 
 /**
  * A picture of the run folder, linked to its file, or a frame standing where it would have been that says why it is
@@ -24,7 +24,7 @@ export function pictureView(picture: PictureFile, alt: string, caption: string):
  * @example screenshotsView(evidence.screenshots, { missing: 'no failure screenshot was recorded' })
  */
 export function screenshotsView(items: readonly ScreenshotItem[], options: { missing?: string | undefined } = {}): Markup | undefined {
-  if (items.length === 0) return options.missing === undefined ? undefined : html`<div class="gap"><strong>No screenshot.</strong> ${capitalized(options.missing)}.</div>`
+  if (items.length === 0) return options.missing === undefined ? undefined : html`<div class="gap"><strong>No screenshot.</strong> ${capitalize(options.missing)}.</div>`
   const shown = items.map((item) => {
     const subject = item.app === undefined ? 'Failure screenshot' : `Failure screenshot of ${item.app}`
     if (!item.saved) return html`<div class="gap"><strong>${subject} not saved.</strong> ${item.message}</div>`

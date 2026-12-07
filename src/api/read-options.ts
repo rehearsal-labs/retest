@@ -8,7 +8,7 @@ export type Declared = Pick<RegisteredTest, 'apps' | 'tags' | 'state' | 'locks'>
 
 export type OptionsKind = 'test' | 'test.describe' | 'test.setup'
 
-/** Lane D9: `raw` is present only when the test asked for raw Playwright access. */
+/** `raw` is present only when the test asked for raw Playwright access. */
 export type ReadOptions = { readonly declared: Declared; readonly timeout?: number; readonly raw?: true } | { readonly problem: string }
 
 const optionNames: Readonly<Record<OptionsKind, readonly string[]>> = {
@@ -51,7 +51,7 @@ export function readOptions(kind: OptionsKind, options: unknown): ReadOptions {
   return { declared, ...(timeout === undefined ? {} : { timeout }), ...(raw === undefined ? {} : { raw }) }
 }
 
-// Lane D9: raw Playwright access is asked for with `true` alone, so it is never turned on by a value that only looks like
+// Raw Playwright access is asked for with `true` alone, so it is never turned on by a value that only looks like
 // one, and leaving it out is how a test goes without it.
 function rawProblem(value: unknown): string {
   return `The raw option asks for raw Playwright access and takes only true, received ${formatValue(value)}. Leave it out for a test without raw access.`

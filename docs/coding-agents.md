@@ -19,7 +19,7 @@ next: npx retest run tests/task.retest.ts:3 --keep
 Pass `--agent` to force this output anywhere, or `--no-agent` (or `--reporter human`) to print the full human report inside an agent shell.
 
 An unsteady test prints `unsteady <file:line> <name>` (with `(repeat <k>)` under `--repeat-each`), its first failure, and `attempts <n>, the last one passed`.
-The short trace labels an unsteady test `UNSTEADY` ([Retries](run.md#retries)).
+The short trace labels an unsteady test `Unsteady` ([Retries](run.md#retries)).
 
 ## Keep a failing screen open (`--keep` and `retest session`)
 

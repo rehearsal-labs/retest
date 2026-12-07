@@ -94,7 +94,7 @@ export type PassedApart = { readonly warned?: number; readonly raw?: number }
 
 /**
  * The non-zero counts, worst first. Of the passed tests, those with a warning and those with raw access are counted apart
- * from the clean passes (lane D9, D151).
+ * from the clean passes (D151).
  *
  * @example countParts({ passed: 2, failed: 1, error: 0, notRun: 0, inconclusive: 0 }) // ['1 failed', '2 passed']
  * @example countParts({ passed: 5, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, { warned: 1, raw: 1 }) // ['3 passed', '1 passed with a warning', '1 passed with raw access']
@@ -381,9 +381,10 @@ export function testTitle(file: string, name: string, describePath?: readonly st
   return `${file} › ${titleWithin(name, describePath)}`
 }
 
-/** A test's name inside its `test.describe` blocks, with its variant in brackets when present. */
-export function testLabel(test: { readonly name: string; readonly describePath?: readonly string[] | undefined }, variant?: string): string {
-  return `${titleWithin(test.name, test.describePath)}${variant === undefined ? '' : ` [${variant}]`}`
+/** A test's name inside its `test.describe` blocks, with its repeat and its variant when present. */
+export function testLabel(test: { readonly name: string; readonly describePath?: readonly string[] | undefined; readonly repeat?: number | undefined }, variant?: string): string {
+  const repeat = test.repeat === undefined ? '' : ` (repeat ${test.repeat})`
+  return `${titleWithin(test.name, test.describePath)}${repeat}${variant === undefined ? '' : ` [${variant}]`}`
 }
 
 type AppEvent = Extract<RetestEvent, { type: 'app.started' | 'app.reused' | 'app.failed' }>

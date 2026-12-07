@@ -29,7 +29,10 @@ export type LookOptions<Observed> = {
   delays?: readonly number[]
 }
 
-/** How the looks went: the last, how many were sent, how many gave no answer, when they began, and the failure that stopped them, if one did. */
+/**
+ * How the looks went: the last, how many were sent, how many gave no answer, when they began, and the failure that
+ * stopped them, if one did. A look whose time ran out gave no answer only when it was not the check's own time.
+ */
 export type Looked<Observed> = { last: Look<Observed> | undefined; attempts: number; unanswered: number; startedAt: number; stopped: Failure | undefined }
 
 // Without a change, looks come quickly at first, then settle at twice a second.
@@ -93,7 +96,9 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
     lastLookAt = now()
     attempts++
     const seen = result.ok ? options.read(result) : undefined
-    if (seen === undefined) unanswered++
+    // A look cut off by the check's own time, or taken while the page opened another document, is normal: neither
+    // counts.
+    if (seen === undefined && (result.ok || result.failure.class !== 'timeout')) unanswered++
     if (seen !== undefined) {
       last = seen
       if (options.passes(seen.observation)) break
@@ -113,7 +118,7 @@ type FailedLook = { expired: boolean; looked: boolean; attempts: number; timeout
 // millisecond left, so a look that ran out of time ran out of the check's: that is the deadline, and the loop looks once
 // more while time is left and ends on the last look it read. Its timeout can come back with whole milliseconds still
 // left: the process that took the look reads its timers against a clock a busy event loop leaves behind, so a timer of a
-// few milliseconds can fire early (lane D7, a picture's look handed the last 4 ms answered in less). A look the page
+// few milliseconds can fire early (a picture's look handed the last 4 ms answered in less). A look the page
 // could not take because it was still opening another document read nothing, so once the time is up it ends the check
 // as that, whatever an earlier look read of the document being left.
 function lookStopped(problem: Failure, { expired, looked, attempts, timeoutMs, location }: FailedLook): Failure | undefined {

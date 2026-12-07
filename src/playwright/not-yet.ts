@@ -27,7 +27,7 @@ type OptionsAt = { readonly index: number; readonly keys: readonly string[]; rea
 
 // A goto, a reload and every action take Retest's own `{ timeout }`; finders take the options Retest's finders take.
 const timeout = ['timeout']
-// Playwright's reads by selector, and a locator's reads part 4 of 0.7 added, take only a timeout, as Retest's do.
+// Playwright's reads by selector, and a locator's reads, take only a timeout, as Retest's do.
 const timed = (names: readonly string[], index: number, form: string): Record<string, OptionsAt> => Object.fromEntries(names.map((name) => [name, { index, keys: timeout, call: `${name}(${form})` }]))
 const locatorKeys = ['has', 'hasNot', 'hasText', 'hasNotText']
 const filterKeys = [...locatorKeys, 'visible']
@@ -58,7 +58,7 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
   },
   locator: {
     ...finders,
-    // Lane D3: Playwright's pointer options, a key's delay and typing key by key (C-017, C-022, C-023).
+    // Playwright's pointer options, a key's delay and typing key by key (C-017, C-022, C-023).
     click: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'clickCount', 'delay'], call: 'click(options)' },
     dblclick: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'delay'], call: 'dblclick(options)' },
     hover: { index: 0, keys: [...timeout, 'modifiers', 'position'], call: 'hover(options)' },

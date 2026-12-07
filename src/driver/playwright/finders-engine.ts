@@ -298,14 +298,14 @@ export const lookEngineSource: string = String.raw`(() => {
 /**
  * The facts of a frame's element a look checks: whether it holds a frame, the element as a failure names it, and whether
  * it is shown; and, for a check of what the viewport shows, where the frame's document starts and the part of the frame
- * its parent shows (lane D2).
+ * its parent shows.
  */
 export type FrameFacts = { isFrame: boolean; element: string; visible: boolean; view?: FrameView }
 
 /**
  * The one match's state, as a look reads it, and the facts a check or a read asked for of it; for `toBeInViewport`, its
- * box and the part of it its own document shows, which Retest cuts by the frames on the way (lane D2,
- * finders-viewport.ts). `valueWithheld` says the value is a password field's or a field's Retest typed a secret into,
+ * box and the part of it its own document shows, which Retest cuts by the frames on the way
+ * (finders-viewport.ts). `valueWithheld` says the value is a password field's or a field's Retest typed a secret into,
  * which Retest judges and never writes down (R1); `shownText` is its text as a record writes it, when a field Retest
  * typed a secret into changed it.
  */
@@ -375,8 +375,8 @@ const answerSchema: Schema<EngineAnswer> = s.object({
 
 /**
  * What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame, and
- * then whether it reads what of the frame its parent shows (`frameView`), and the facts a check (lane D2) or a read
- * (lane D6) asked for.
+ * then whether it reads what of the frame its parent shows (`frameView`), and the facts a check or a read
+ * asked for.
  */
 export type AnswerFlags = {
   readonly keyed?: boolean
@@ -447,7 +447,7 @@ export function pinnedAnywherePart(key: string): string {
   return ownPart(lookEngineName, `q:${key}`)
 }
 
-/** Lane D6: the selector part that notes each element the selector before it kept as a field Retest typed a secret into. */
+/** The selector part that notes each element the selector before it kept as a field Retest typed a secret into. */
 export const markPart: string = ownPart(lookEngineName, 'm')
 
 /** The selector that answers with the document's address, title and change count alone. */

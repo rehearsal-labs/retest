@@ -40,7 +40,7 @@ const customEmulationSchema = s.object({
 // A proxy written as its address alone may hold a password, which a schema issue would quote, so the schema
 // takes a string and `loadProxy` refuses it.
 const proxySchema = s.union([s.object({ server: s.string(), bypass: s.optional(s.array(s.string())) }), s.string()])
-// A browser target's context settings by Playwright's names, which read-context.ts checks further (lane D5).
+// A browser target's context settings by Playwright's names, which read-context.ts checks further.
 const namedSecret = s.object({ secret: s.string() })
 const contextSettingsShape = {
   locale: s.optional(s.string()),

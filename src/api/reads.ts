@@ -14,7 +14,7 @@ import { listWords } from '../shared/list-words.ts'
 import { formatValue } from './format-value.ts'
 import { misuse } from './misuse.ts'
 
-// Lane D6 (C-065 to C-070): the test's side of the reads, the waits and the options of a navigation. Each read and wait
+// C-065 to C-070: the test's side of the reads, the waits and the options of a navigation. Each read and wait
 // crosses to the runner as data (`ReadRequest`), and the runner looks, through the looks it serves and records, until it
 // can answer. Nothing here reads the page: what comes back is the value alone, redacted as page text is. A function of
 // the test's never crosses, so a predicate is refused by name. What Retest leaves out of Playwright's page and locator is

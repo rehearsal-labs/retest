@@ -14,7 +14,7 @@ import { startBrowser } from './runtime.ts'
 
 export { PlaywrightBrowser } from './runtime.ts'
 export { launchElectron } from './electron.ts'
-// Lane D5: Playwright's devices by name, which the browser pool reads for a target that names one.
+// Playwright's devices by name, which the browser pool reads for a target that names one.
 export { nearestDevice, playwrightDevice } from './browsers-context.ts'
 
 /**
@@ -24,10 +24,9 @@ export { nearestDevice, playwrightDevice } from './browsers-context.ts'
  * @example const browser = await launchPlaywright({ engine: 'firefox', headless: true, logFile: 'logs/browser.log' }, 30_000)
  */
 export async function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
-  // Lane B3: Retest's finder of a file input's files is in every document of every page, so it is registered first.
+  // Retest's finder of a file input's files is in every document of every page, so it is registered first.
   await registerFilesFinder()
-  // Lane B5's layout measure, lane B6's guard on input and lane D7's read of the field a secret is typed into, for the
-  // same reason.
+  // The layout measure, the guard on input and the read of the field a secret is typed into, for the same reason.
   await registerMeasureEngine()
   await registerGuardEngine()
   await registerFieldFinder()

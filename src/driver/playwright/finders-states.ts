@@ -4,7 +4,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). See NOTICE.
 
-// Lane D2: what a check reads of the one element a look found, written into the look engine (finders-engine.ts), so it
+// What a check reads of the one element a look found, written into the look engine (finders-engine.ts), so it
 // runs in Playwright's own world in the same task as the rest of the look. Nothing here calls a function the page's own
 // scripts can replace: Playwright's world has its own `Element.prototype`, `getComputedStyle` and `document`.
 //

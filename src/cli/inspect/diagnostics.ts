@@ -59,7 +59,6 @@ export function renderTestDiagnostics(sessions: readonly SessionDiagnostics[], e
   return `${lines.join('\n')}\n`
 }
 
-/** Places a record's time on the timeline: milliseconds since the test's first event, and the action running then. */
 function sessionLines(session: SessionDiagnostics, clock: TimelineClock, options: DiagnosticsViewOptions): string[] {
   const { style } = options
   const { summary } = session

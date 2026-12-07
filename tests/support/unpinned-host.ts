@@ -1,8 +1,8 @@
 import { buildPlatform } from '../../src/cli/install/builds.ts'
 import { mediaTarget } from '../../src/cli/install/media-pins.ts'
 
-// Retest pins builds only for macOS arm64, Linux x64 and Windows x64, and pins its media binary where it has a pinned
-// target. On any other machine, such as the Linux arm64 one CI also runs, the product refuses both by name before it
+// Retest reads build pins only on macOS arm64, Linux x64 and Windows x64, and pins its media binary where it has a
+// pinned target. On any other machine, such as the Linux arm64 one CI also runs, the product refuses both by name before it
 // reads a cache or starts anything, so a case that needs a pin is skipped by name there: its behaviour does not exist on
 // that machine.
 
@@ -11,7 +11,7 @@ import { mediaTarget } from '../../src/cli/install/media-pins.ts'
  *
  * @example test('lists the pins', { skip: unpinnedBuilds }, () => {})
  */
-export const unpinnedBuilds: string | false = buildPlatform() === undefined ? `unverified: Retest pins builds only for macOS arm64, Linux x64 and Windows x64, and this machine is ${process.platform} ${process.arch}` : false
+export const unpinnedBuilds: string | false = buildPlatform() === undefined ? `unverified: No builds are pinned for ${process.platform} ${process.arch}` : false
 
 /**
  * The skip for a case that discovers, installs or records with the media binary, or false where it has a pinned target.

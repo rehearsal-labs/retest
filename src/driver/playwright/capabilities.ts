@@ -2,22 +2,22 @@ import type { WebEngine } from '../contract.ts'
 import type { Capability, CapabilityAdvice, DriverDeclaration } from '../capabilities.ts'
 import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelayCapability, mouseButtonCapability, selectOptionFormsCapability, setCheckedCapability } from '../capabilities.ts'
 
-// What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
+// What the Playwright driver declares, as measured in its code (SURFACE.md part 5). A
 // capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
 // the actions Retest's test API has no command for yet (a double click, a click at a point, holding keys, typing key by
-// key) wait for the lane that adds the command, and so do a PDF and a picture of the whole page. Lane D6 adds
+// key) wait for a command that sends them, and so do a PDF and a picture of the whole page. It also declares
 // moving the focus, a navigation's load states and Referer, and the reads of an element. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
 // the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
 // it; and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone
 // (D85). A tap is on every engine: the driver taps where Retest opened the context with a touch screen, whatever the
-// page reports of its touch points, which Playwright's Firefox and WebKit report as none (lane B2, round 3).
+// page reports of its touch points, which Playwright's Firefox and WebKit report as none (round 3).
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
 // What the driver does on every engine.
 const everyEngine: readonly Capability[] = [
   'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles', 'focus',
-  // Phase D (lane D3): two fast clicks, a click at a point, another button, held modifiers, a delay, and every key.
+  // Two fast clicks, a click at a point, another button, held modifiers, a delay, and every key.
   'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys', selectOptionFormsCapability, setCheckedCapability,
   'navigate', 'address', 'title', 'loadStates', 'referer',
   'locatorForms',
@@ -43,7 +43,7 @@ const advice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
 /**
  * What the Playwright driver declares for pages of `engine`, on the system `platform` runs: everything it does on every
  * engine, a tap among it, a phone's layout on Chromium and WebKit, a proxy wherever the engine puts it in place
- * before a page's first request, and raw access (lane D9), which probe A5 measured on all three engines and systems:
+ * before a page's first request, and raw access, which probe A5 measured on all three engines and systems:
  * a test that asks for it gets a browser of its own, which the driver shares with the test's process.
  *
  * @example playwrightCapabilities('firefox').capabilities.has('mobileLayout') // false
