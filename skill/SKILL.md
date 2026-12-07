@@ -12,7 +12,7 @@ Retest runs browser tests from `.retest.ts` files. A test passes only when the p
 Write a test in a `.retest.ts` file, or build it line by line with `retest session open`, `look`, `try` and `close`. Run it with `retest run`.
 
 Read the result line by line:
-- Exit `0` with no warning and no raw Playwright access is a clean pass. A warning means the test proved nothing. A run is strict by default, so a warning makes it exit `2`.
+- Exit `0` with no unsteady test, no warning and no raw Playwright access is a clean pass. An unsteady test passed only on a retry and keeps its first failure. A warning means the test proved nothing. A run is strict by default, so a warning makes it exit `2`.
 - A failure names the check, expected and received values, and the `retest inspect` or `retest run <file>:<line> --keep` command to look closer.
 
 ## Secrets

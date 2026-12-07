@@ -46,6 +46,7 @@ Card details:
 - **Caught failures:** a failure the test caught keeps its check message, carries `details.rule: "R5"`, and adds the note `R5 failure-is-final: the test caught this failure. A caught failure still fails the test.`
 - **Special labels:** an app server that stops answering after a test is labelled `Server lost` (class `session_lost`). A strict run's failure for warned tests is labelled `Warning in a strict run` (class `no_assertions`).
 - **Repeats:** in a `--repeat-each` run, failure cards, the agent's `next:` line and `report.html` name the repeat.
+- **Retries:** a retried test keeps its first failure card and adds an `Attempts` line ([Retries](run.md#retries)).
 
 Every run saves its events to `.retest/runs/<time>/` so you can examine a failure without rerunning the suite.
 
@@ -62,6 +63,7 @@ npx retest inspect .retest/runs/<time> --test "tests/tasks.retest.ts > saves a t
 ```
 
 With `--test`, `inspect` prints the step-by-step timeline: navigations with their cause (`goto`, `action` or `page`), every action and duration, every check with the same look count as the failure card, console messages and network requests on the same clock, the full diagnostics scope paragraph under `Diagnostics`, screenshots, downloads and AI checks. Add `--repeat <k>` to open one repeat from a `--repeat-each` run.
+For a retried test, `inspect` marks each retry `started retry <n>` and prints `file <path>` for each attempt's diagnostics.
 
 `retest inspect` does not hide a secret in its code frame. The terminal card printed during `retest run` does.
 
@@ -83,6 +85,8 @@ npx retest report merge retest-share-1 retest-share-2 --output retest-merged
 - Failure screenshots, screenshot comparison diffs (expected, actual, diff side by side) and code frames.
 - Per-test timelines, console and network tables, AI check verdicts and browser/build versions.
 - Inline video playback for recorded runs, where clicking any timeline step seeks the video to that moment.
+- For an unsteady run, the page title ends with `Unsteady`, the heading reads `~ Unsteady`, and the summary adds the `Unsteady` row.
+- A retried test's card adds an `Attempts` line, and its timeline marks `started retry <n>` and lists each attempt's `video <path>` (when recorded) and `file <path>` (for diagnostics).
 
 ### Step viewer
 
@@ -159,7 +163,7 @@ Default output folder: `.retest/runs/<time>/`.
 <run>/artifacts/<attempt>/<app>/downloads/<name>       saved downloads
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png failed screenshot baseline diffs
 <run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl  console and network records per session
-.retest/last-run.json                                  failures for --last-failed
+.retest/last-run.json                                  failures and unsteady tests for --last-failed
 ```
 
 Temporary `states/` (saved sign-in cookies) and `uploads/` (files staged on disk from uploaded content) exist only while the run is active and are removed when a run ends cleanly. See [Artifacts and events reference](reference/artifacts-and-events.md) for retention rules, safe artifact reading and pixel withholding around secrets.

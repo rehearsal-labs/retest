@@ -23,6 +23,7 @@ After this page you can configure every key in `retest.config.ts`, including tar
 | `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`, `nativeWithholding`) |
 | `pixels` | Per-app pixel capture rules (`{ screenshots?: 'allowed' \| 'never', recordings?: 'allowed' \| 'never' }`) |
 | `strict` | Default `true`: exits 2 on rule warnings and refuses `{ raw: true }` tests. Set `false` to let warned runs exit 0 and run `{ raw: true }` tests |
+| `retries` | Whole number from `0` to `100` (default `0`): how many times a test that failed or ended in an error runs again ([Retries](../run.md#retries)) |
 
 Names for apps, targets, secrets, inboxes, tags, states and locks start with a letter and hold letters, digits, `_` and `-` (tags cannot be `and`, `or` or `not`). Relative `executablePath`, `appPath` and `start.cwd` resolve from the config file's directory. Unknown keys fail validation with exit 2.
 
