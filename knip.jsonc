@@ -1,0 +1,33 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/index.ts",
+    "src/runner/index.ts",
+    "src/protocol/index.ts",
+    "src/playwright/index.ts",
+    "src/agent/index.ts",
+    "src/evaluation/ai-sdk.ts",
+    "src/cli/main.ts",
+    "scripts/**/*.ts",
+    "benchmarks/run.ts",
+    "tests/unit/**/*.test.ts",
+    "tests/integration/**/*.test.ts",
+    "tests/types/run.ts"
+  ],
+  "project": [
+    "src/**/*.ts",
+    "scripts/**/*.ts",
+    "tests/**/*.ts"
+  ],
+  "ignore": [
+    "dist/**",
+    ".retest/**",
+    ".claude/**",
+    "fixtures/**",
+    "examples/**",
+    "proofs/**",
+    "media/**",
+    "supervisor/**",
+    "tests/types/fixtures/**"
+  ]
+}
