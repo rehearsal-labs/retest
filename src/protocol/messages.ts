@@ -157,6 +157,8 @@ export type ChildMessage =
       assertionCount: number
       durationMs: number
       modules?: string[]
+      /** The test is in a block whose `beforeAll` failed in this process, and failed by that failure. */
+      blockFailed?: true
     }
   | { type: 'end-heard'; testId: string; attemptId: string }
   | { type: 'process-error'; failure: Failure }
@@ -322,6 +324,7 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     assertionCount: count,
     durationMs: s.number({ min: 0 }),
     modules: s.optional(s.array(s.string())),
+    blockFailed: s.optional(s.literal(true)),
   }),
   s.object({ type: s.literal('end-heard'), testId: s.string(), attemptId: s.string() }),
   s.object({ type: s.literal('process-error'), failure: failureSchema }),

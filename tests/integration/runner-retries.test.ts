@@ -220,3 +220,72 @@ test(`a run that keeps a screen runs no retry, a test whose cleanup failed is no
   assert.equal(refused.exit.code, 2)
   assert.equal(resultOf(refused).failure?.message, 'retries: expected a whole number from 0 to 100, received 1.5.')
 })
+
+// A block whose test passes on its second attempt, and one whose beforeAll fails. Each hook writes its name to a file
+// of its block beside the test file each time it runs.
+const steadyBlock = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { expect, test } from '@rehearsal-labs/retest'
+
+const hooks = new URL('./steady.log', import.meta.url)
+
+test.describe('steady', (test) => {
+  test.beforeAll(() => appendFileSync(hooks, 'beforeAll\\n'))
+  test.afterAll(() => appendFileSync(hooks, 'afterAll\\n'))
+
+  test('passes on its second attempt in a block', async ({ page }) => {
+    const counter = new URL('./steady.count', import.meta.url)
+    const count = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) + 1 : 1
+    writeFileSync(counter, String(count))
+    await page.goto('/')
+    await expect(page.getByRole('heading')).toHaveText(count === 1 ? 'Attempt 1' : 'Tasks', { timeout: 300 })
+  })
+})
+`
+
+const unseededBlock = `import { appendFileSync } from 'node:fs'
+import { expect, test } from '@rehearsal-labs/retest'
+
+const hooks = new URL('./unseeded.log', import.meta.url)
+
+test.describe('unseeded', (test) => {
+  test.beforeAll(() => {
+    appendFileSync(hooks, 'beforeAll\\n')
+    throw new Error('the seed failed')
+  })
+  test.afterAll(() => appendFileSync(hooks, 'afterAll\\n'))
+
+  test('first after a failed beforeAll', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByRole('heading')).toHaveText('Tasks')
+  })
+
+  test('second after a failed beforeAll', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByRole('heading')).toHaveText('Tasks')
+  })
+})
+`
+
+test(`a block's beforeAll and afterAll run once around a test and its retry, and a test that failed by its block's beforeAll is not retried, on ${engine.label}`, async (t) => {
+  const site = await servePages(t, { '/': page })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+    'tests/steady.retest.ts': steadyBlock,
+    'tests/unseeded.retest.ts': unseededBlock,
+  })
+  const hooksRan = (block: string): string[] => readFileSync(join(root, 'tests', `${block}.log`), 'utf8').trim().split('\n')
+
+  const steady = await runProject(t, root, { args: ['tests/steady.retest.ts', '--retries', '1'], env: engine.environment })
+  assert.equal(steady.exit.code, 0, steady.stderr)
+  const retried = testNamed(steady, 'passes on its second attempt in a block')
+  assert.deepEqual([retried.status, retried.attempts], ['unsteady', 2])
+  assert.deepEqual(hooksRan('steady'), ['beforeAll', 'afterAll'], 'each hook ran once: the retry runs in the same process, in the open block')
+
+  const unseeded = await runProject(t, root, { reporter: 'human', args: ['tests/unseeded.retest.ts', '--retries', '2'], env: engine.environment })
+  assert.equal(unseeded.exit.code, 1, unseeded.stderr)
+  const blocked = ['first after a failed beforeAll', 'second after a failed beforeAll'].map((name) => testNamed(unseeded, name))
+  assert.deepEqual(blocked.map((result) => [result.status, result.attempts]), [['failed', undefined], ['failed', undefined]])
+  assert.deepEqual(eventsOf(unseeded.events, 'test.started').filter((event) => event.retry !== undefined), [], 'no test of the block ran again')
+  assert.doesNotMatch(unseeded.stdout, /Attempts/)
+  assert.deepEqual(hooksRan('unseeded'), ['beforeAll', 'afterAll'])
+})
