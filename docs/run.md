@@ -257,7 +257,13 @@ recording: {
 }
 ```
 
-Web and Electron targets record VP9 WebM videos inside Retest using Playwright's ffmpeg (installed with `retest install chromium`). Phone and macOS apps use `retest-media` (`retest install media`). When `required: true`, incomplete recording evidence exits 2 (unless a test already failed with exit 1).
+Recorded targets encode VP9 WebM videos inside Retest with Playwright's `ffmpeg`.
+Run `npx retest install chromium`, which installs `ffmpeg` beside the browser.
+Web pages, Electron's first window, WebDriverAgent iOS simulators and macOS apps use this recorder.
+No Rust and no machine `ffmpeg` are needed to record.
+Apps driven through `agent-device` are not recorded yet.
+`retest doctor` checks Playwright's `ffmpeg` whenever the config records an app.
+When `required: true`, incomplete recording evidence exits 2, or 1 if a test failed.
 
 In a run that records, a failed attempt saves step pictures and page trees for `report.html`. See [Fix failures](fix.md#open-the-html-report).
 

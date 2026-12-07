@@ -58,7 +58,7 @@ lockf -t 0 /tmp/retest-heavy-gate.lock sh benchmarks/recording-session.sh \
   "$PWD/.retest/benchmarks/<fresh-session>" /tmp/retest-measurements-workspace
 ```
 
-The lock stays held for the entire script. Run no tests during the session, including unit tests. Preflight refuses an active test, automation browser, simulator, media process or benchmark. Preflight stores process names and resource summaries, without unrelated command arguments. A personal browser or development service contributes host load and is named in the session report.
+The lock stays held for the entire script. Run no tests during the session, including unit tests. Preflight refuses an active test, automation browser, simulator, `ffmpeg` process or benchmark. Preflight stores process names and resource summaries, without unrelated command arguments. A personal browser or development service contributes host load and is named in the session report.
 
 Cold means a new empty `NODE_COMPILE_CACHE` for each sample. Warm means one successful uncounted priming run with the same cache, followed by the measured run. Both launch a fresh CLI, browser and isolated context. Neither clears OS filesystem caches or keeps a browser alive. Servers are started before the CLI timer. Off/on order alternates between repetitions. Five measured repetitions per cell are required; report median, min/max and quartiles. JSON also holds nearest-rank p95, which equals the observed maximum with five samples and is not a reliable population tail estimate.
 
@@ -66,7 +66,16 @@ The recording settings are 10 fps, 1280×720, all videos retained, required comp
 
 `results.json` and `results.md` follow the original output shape, with raw output under `runs/`. Each run also has `launch.json`, `runner-resource.json`, `resources.json`, observer stderr and the Retest run folder or Playwright JSON output. Warm priming results are retained separately. Valid medians require every expected test, exit 0, a CLI resource reading and, when recording is on, one complete recording with independent ffprobe facts and a successful whole decode. Invalid runs remain in the results. Decode/probe work runs after timing and before the next sample. It never overlaps a measured CLI.
 
-Complete-run wall time covers CLI spawn through close, including media readiness, capture, encoding finalization and runner cleanup. The CLI's `process.resourceUsage()` supplies own CPU and maximum RSS at its exit hook; later exit hooks may still do work. The read-only C observer uses macOS `proc_pid_rusage` to sample launched descendants every 5 ms and converts Mach CPU ticks with `mach_timebase_info`. It records native start identity and the latest readable executable path, own CPU, kernel lifetime peak physical footprint and sampled RSS. Native runner and media CPU exclude children and are lower bounds at the last sample. The footprint high-water mark is also read at the last sample; late peaks and short-lived children may be missed. Actual sampling gaps are reported. Runner RSS and media footprint are distinct measures. ffmpeg samples include readiness probes and encoding, with their CPU and maximum single-process footprint summarized separately. Neither process reading represents the whole browser/process tree.
+Complete-run wall time covers CLI spawn through close, including encoder readiness, capture, encoding finalization and runner cleanup.
+The CLI's `process.resourceUsage()` supplies own CPU and maximum RSS at its exit hook; later exit hooks may still do work.
+The read-only C observer uses macOS `proc_pid_rusage` to sample launched descendants every 5 ms and converts Mach CPU ticks with `mach_timebase_info`.
+It records native start identity and the latest readable executable path, own CPU, kernel lifetime peak physical footprint and sampled RSS.
+The recorder runs inside Retest's own process, so the observed encoder processes are Playwright's `ffmpeg` (probes and encoding), stored under `media` and `encoder`.
+Native runner and encoder CPU exclude children and are lower bounds at the last sample.
+The footprint high-water mark is also read at the last sample; late peaks and short-lived children may be missed.
+Actual sampling gaps are reported.
+Runner RSS and encoder footprint are distinct measures.
+Neither process reading represents the whole browser or process tree.
 
 Before measuring, `recording-observer.test.ts` checks CPU units against Node's independent resource reading and requires discovery of a launched child. Compile the observer, check that no benchmark is running, and run it alongside `recording-checks.test.ts` before the measurement session. Never run either check during measurements. The native API details are checked against Apple's [libproc implementation](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c) and [resource accounting](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_resource.c). No upstream implementation was copied.
 

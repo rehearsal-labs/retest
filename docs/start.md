@@ -125,6 +125,7 @@ npx retest doctor
 - Starts and stops each app's `start` server (or checks that `baseUrl` answers).
 - Verifies that every `env()` secret variable is set and valid.
 - Checks pinned build checksums and macOS Screen Recording permission when a macOS app is configured.
+- Checks Playwright's `ffmpeg` when the config records an app.
 
 `doctor` exits 0 when ready and 2 when something needs fixing, printing the exact fix. When a check fails, logs remain under `.retest/doctor/`.
 

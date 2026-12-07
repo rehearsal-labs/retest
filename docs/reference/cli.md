@@ -10,7 +10,7 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 | --- | --- |
 | `retest init [options]` | Create config, example test, `tests/tsconfig.json`, scripts, `.gitignore`, skills and optional CI workflow |
 | `retest doctor [options]` | Verify Node, browsers, app servers, secrets, pinned builds and macOS permissions without running tests |
-| `retest install [engine...]` | Install Playwright browsers or Retest pinned builds (`webdriveragent`, `mac2`, `media`, `supervisor`) |
+| `retest install [engine...]` | Install Playwright browsers or Retest pinned builds (`webdriveragent`, `mac2`, `supervisor`) |
 | `retest licences [engine]` | Print verified licence notices kept with installed pinned builds |
 | `retest list [files...]` | Collect and list tests with lines, tags, apps and targets without opening a browser |
 | `retest run [files...]` | Run `.retest.ts` files (or `.spec.*` with `--playwright`) |
@@ -37,11 +37,12 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 
 ## `retest install` options
 
-Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msedge`, `webdriveragent`, `mac2`, `media`, `supervisor`.
+Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msedge`, `webdriveragent`, `mac2`, `supervisor`.
+
+`retest install media` is removed and exits 2.
+Run `npx retest install chromium`, which installs Playwright's `ffmpeg` beside the browser.
 
 - `--with-deps`: install Linux system libraries with browsers via Playwright's installer.
-- `--offline`: build `media` using `cargo --offline` from already cached crates.
-- `--media-binary <path>` / `--media-mirror <url>`: install a prebuilt media binary only if an exact pinned checksum exists (currently refused until a prebuilt binary is pinned). `--media-mirror` is the only mirror option.
 - `--list`: show pinned builds and local cache status without downloading.
 - `--verify`: with `--list`, read each installed build's files again and compare them with the install record.
 - `--json`: with `--list`, print one JSON document.
@@ -114,7 +115,6 @@ A dead app server in the same run as an unrelated failed test exits 1, not 2. Fo
 | `GITHUB_STEP_SUMMARY` | Appends a Markdown run summary table (with `Unsteady` when any test is unsteady) and failed or unsteady test list to this file |
 | `GITHUB_WORKSPACE` | Makes GitHub Actions annotation file paths relative to this folder |
 | `PLAYWRIGHT_BROWSERS_PATH` | Custom folder for Playwright browser installs |
-| `RETEST_MEDIA_BINARY`, `RETEST_FFMPEG` | Override `retest-media` binary or host `ffmpeg` path for native recordings |
 | `RETEST_NATIVE_WITHHOLDING` | Literal `true` or `false` overriding `recording.nativeWithholding` |
 | `RETEST_SESSION_IDLE_MS`, `RETEST_SESSION_HOLD_MS` | Override session idle timeout (default 30 min) and max hold (default 2 h) in ms |
 | `XDG_RUNTIME_DIR`, `TMPDIR` (`TEMP`, `TMP` on Windows) | Shared temporary/socket location for session holder and raw Playwright sockets |
