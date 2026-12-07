@@ -13,6 +13,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { diagnosticsCardLines } from '../diagnostics/report.ts'
 import { evaluationCardLines } from '../evaluation/report.ts'
 import { holdsOneLabelNote } from '../protocol/locator-checks.ts'
+import { countRuleWarned } from '../protocol/warnings.ts'
+import { interruptionOf } from '../runner/outcome.ts'
 import { actionNotes, describeWrittenAction } from './actions.ts'
 import { canRerun, formatRerunCommand } from './commands.ts'
 import { plural, testTitle } from './format.ts'
@@ -28,6 +30,8 @@ export type FileProblem = 'collection' | 'process'
 /** A test a card is about. `targets` are the ones a command must name to pick out its variant. */
 export type CardTest = {
   testId: string
+  attemptId: string
+  variantKey?: string
   name: string
   describePath?: string[]
   status: TestStatus
@@ -73,6 +77,9 @@ export type FailureCard = CardSubject & {
 
 export type CardOptions = { record: RunRecord; runFolder: string; targets: RunTargets }
 
+/** Options shared by CI report formatters (`junit.ts` and `github.ts`). */
+export type CiReportOptions = { record: RunRecord; runFolder: string; strict?: boolean | undefined; redactText?: ((text: string) => string) | undefined }
+
 const fileProblems: Record<FileProblem, string> = {
   collection: 'could not be collected',
   process: 'failed outside its tests',
@@ -108,6 +115,14 @@ export function fileProblemOf(file: FileResult): FileProblem | undefined {
   return file.failure === undefined ? undefined : 'process'
 }
 
+/** How many files could not be collected or failed outside their tests, in the terminal's words. */
+export function fileProblemCounts(result: RunResult): string[] {
+  return (['collection', 'process'] as const).flatMap((problem) => {
+    const count = result.files.filter((file) => fileProblemOf(file) === problem).length
+    return count === 0 ? [] : [`${plural(count, 'file')} ${describeFileProblem(problem)}`]
+  })
+}
+
 /** Tests that did not run, in run order. */
 export function testsNotRun(result: RunResult): TestResult[] {
   return result.files.flatMap((file) => file.tests.filter((test) => test.status === 'not_run'))
@@ -124,6 +139,15 @@ export function runFailureToShow(result: RunResult): Failure | undefined {
   const { failure } = result
   if (failure === undefined || result.status === 'interrupted') return failure
   return result.files.some((file) => isDeepStrictEqual(file.failure, failure)) ? undefined : failure
+}
+
+/** The run's own failure for CI outputs, skipping a strict `no_assertions` duplicate and naming signal stops. */
+export function runProblem(result: RunResult, strict: boolean): Failure | undefined {
+  const failure = runFailureToShow(result)
+  if (failure !== undefined) {
+    return strict && failure.class === 'no_assertions' && countRuleWarned(result.files.flatMap((file) => file.tests)) > 0 ? undefined : failure
+  }
+  return result.status === 'interrupted' ? interruptionOf(result.exitCode === 143 ? 'SIGTERM' : 'SIGINT') : undefined
 }
 
 /** Why a test did not run, unless that is the run's own failure, which the report prints once. */
@@ -202,12 +226,14 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
   ]
   const targets = namingTargets(test.variant, options.targets)
   const variant = variantLabel(test.variant, options.targets)
-  const { testId, name, describePath, status, durationMs } = test
+  const { testId, attemptId, variantKey, name, describePath, status, durationMs } = test
   return {
     title: testTitle(test.file, name, describePath),
     file: test.file,
     test: {
       testId,
+      attemptId,
+      ...(variantKey === undefined ? {} : { variantKey }),
       name,
       ...(describePath === undefined ? {} : { describePath }),
       status,

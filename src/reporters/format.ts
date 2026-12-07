@@ -325,6 +325,11 @@ export function messageLines(message: string): string[] {
   return message.split('\n').map(printable)
 }
 
+/** A message flattened onto one printable line. */
+export function singleLine(message: string): string {
+  return messageLines(message).map((line) => line.trim()).filter((line) => line !== '').join(' ')
+}
+
 /** A failure detail as text. Text is quoted, so page text cannot pass for Retest's own words. */
 export function formatDetail(value: FailureDetail): string {
   if (typeof value === 'string') return quoteRecorded(truncateText(value))
@@ -344,6 +349,11 @@ export function titleWithin(name: string, describePath: readonly string[] = []):
 /** A test as a heading. Commands use the ASCII `>` of the test id instead. */
 export function testTitle(file: string, name: string, describePath?: readonly string[]): string {
   return `${file} › ${titleWithin(name, describePath)}`
+}
+
+/** A test's name inside its `test.describe` blocks, with its variant in brackets when present. */
+export function testLabel(test: { readonly name: string; readonly describePath?: readonly string[] | undefined }, variant?: string): string {
+  return `${titleWithin(test.name, test.describePath)}${variant === undefined ? '' : ` [${variant}]`}`
 }
 
 type AppEvent = Extract<RetestEvent, { type: 'app.started' | 'app.reused' | 'app.failed' }>

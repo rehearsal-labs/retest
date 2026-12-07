@@ -530,7 +530,7 @@ describe('artifacts: paths, references, safe reads and inventory', () => {
       const run = folder('inventory')
       const outside = folder('inventory-outside')
       writeFileSync(join(outside, 'secret.txt'), 'outside')
-      for (const own of ['events.jsonl', 'result.json', 'result.json.partial', 'report.html', 'logs/a.log', 'states/s.json']) put(run, own, 'run file')
+      for (const own of ['events.jsonl', 'result.json', 'result.json.partial', 'report.html', 'junit.xml', 'logs/a.log', 'states/s.json']) put(run, own, 'run file')
       put(run, 'artifacts/k3v9q0x2mb/web/screenshot-failure-1.png', 'png')
       put(run, 'diagnostics/k3v9q0x2mb.web.jsonl', '{}\n')
       put(run, 'artifacts/k3v9q0x2mb/web/recording-1.mp4.partial', 'partial video')

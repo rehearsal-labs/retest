@@ -217,10 +217,10 @@ describe('help, version and commands', () => {
     ]) {
       assert.ok(stdout.includes(option), option)
     }
-    for (const unbuilt of ['--watch', '--retries', '--dry-run', '--repeat-each', 'github', 'junit', '--project']) {
+    for (const unbuilt of ['--watch', '--retries', '--dry-run', '--repeat-each', 'github', '--project']) {
       assert.ok(!stdout.includes(unbuilt), unbuilt)
     }
-    assert.match(stdout, /--reporter <name> {9}Terminal output: human, jsonl, agent or html\./)
+    assert.match(stdout, /--reporter <name> {9}Terminal output: human, jsonl, agent, html or junit\./)
     assert.match(stdout, /Add :line to a file/)
     assert.match(
       stdout,

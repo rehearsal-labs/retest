@@ -12,9 +12,9 @@ export const reportPath: string = artifactPath({ kind: 'report' })
  *
  * @example writeReport('/work/.retest/runs/latest', await buildReport(input)) // '/work/.retest/runs/latest/report.html'
  */
-export function writeReport(directory: string, report: string): string {
-  const target = join(directory, reportPath)
-  const temporary = join(directory, `${reportPath}.${randomUUID()}.partial`)
+export function writeReport(directory: string, report: string, file: string = reportPath): string {
+  const target = join(directory, file)
+  const temporary = join(directory, `${file}.${randomUUID()}.partial`)
   writeFileSync(temporary, report, { flag: 'wx' })
   try {
     renameSync(temporary, target)

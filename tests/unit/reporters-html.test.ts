@@ -508,7 +508,7 @@ describe('retest report and --reporter html', () => {
   test('retest run --reporter html is one of the reporters the run command names', async () => {
     const fake = fakeCli({ cwd: commandRoot })
     assert.equal(await fake.cli(['help', 'run']), 0)
-    assert.match(fake.stdout.text, /human, jsonl, agent or html/)
+    assert.match(fake.stdout.text, /human, jsonl, agent, html or junit/)
     assert.match(fake.stdout.text, /html prints the human report and writes report\.html in the run folder/)
   })
 })
