@@ -504,11 +504,28 @@ describe('the run call', () => {
     const holder = made(t)
     const answer = await run(holder, 'shows the save button')
     assert.deepEqual([answer.exitCode, answer.trace, answer.session], [0, null, null])
-    assert.deepEqual(answer.screen, { kind: 'not-kept', reason: 'The test passed, so no page was kept.' })
+    assert.deepEqual(answer.screen, { kind: 'not-kept', reason: 'The test did not fail, so no page was kept.' })
     assert.match(answer.report, /^retest: 1 passed \(1\)/)
     const ending = await endedWithin(holder.holder, 5000)
     assert.equal(ending.why, 'empty')
     assert.equal(holder.browsers.every((browser) => browser.closed), true, 'the run closed its browser')
+  })
+
+  // What retest run --keep prints and the MCP run tool answers, for a test that checked nothing.
+  test("a strict run's text says the run failed and its exit, and a run with strict: false reads as a pass", async (t) => {
+    const texts = []
+    for (const strict of [undefined, false]) {
+      const args = { ...runArgs('opens the page and checks nothing'), ...(strict === undefined ? {} : { strict }) }
+      const answer = await ask(made(t), { call: 'run', args })
+      texts.push(answerText({ call: 'run', args }, answer.ok ? { ok: true, answer: answer.answer } : { ok: false, failure: answer.failure }, Date.now()))
+    }
+    const [strict, loose] = texts
+    assert.equal(strict?.exitCode, 2)
+    assert.match(strict?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 2\nrun failed: 1 test passed with a warning, and this run is strict\. Retest does not accept these tests as proof\.\n {2}rule "R2"\n {2}warned 1\nWARNING opens the page and checks nothing /)
+    assert.match(strict?.text ?? '', /\n {2}screen {3}not kept: The test did not fail, so no page was kept\.$/)
+    assert.equal(loose?.exitCode, 0)
+    assert.match(loose?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 0\nWARNING opens the page and checks nothing /)
+    assert.doesNotMatch(loose?.text ?? '', /run failed/)
   })
 
   test('a run that did not ask to keep its screen ends with the run call that keeps the first failed screen', async (t) => {
@@ -682,7 +699,7 @@ describe('retest run --keep', () => {
     assert.deepEqual(made.calls, [keptCall])
     assert.equal(code, 1)
     assert.equal(stdout.text, `${answerText(keptCall, { ok: true, answer: keptRunAnswer }, Date.now()).text}\n`)
-    assert.match(stdout.text, /^FAIL pays for a cart {21}tests\/checkout\.retest\.ts:42 {3}0:07\n/)
+    assert.match(stdout.text, /^retest: 1 failed \(1\) in 7\.2s, exit 1\nFAIL pays for a cart {21}tests\/checkout\.retest\.ts:42 {3}0:07\n/)
     assert.match(stdout.text, /\n {2}screen {3}kept open as session s1 {7}next: look s1\n$/)
   })
 
@@ -802,7 +819,7 @@ describe('a run through the session client', () => {
     assert.equal(made.holders[0]?.browsers.every((browser) => browser.closed), true, 'and closed the first screen')
     const shown = answerText(keptRun, second, Date.now())
     assert.equal(shown.exitCode, 1)
-    assert.match(shown.text, /^FAIL saves a draft /)
+    assert.match(shown.text, /^retest: 1 failed \(1\) in \d+ ms, exit 1\nFAIL saves a draft /)
     assert.match(shown.text, /\n {2}screen {3}kept open as session s2 +next: look s2\nRetest closed s1 to start this run in a session holder of its own\.$/)
 
     const closed = await client.call({ call: 'close', args: {} })

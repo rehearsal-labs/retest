@@ -116,7 +116,7 @@ function noticesView(context: ReportContext): Markup {
   const read = warnings.map((warning) => html`<div class="notice notice-error words">${warning}</div>`)
   const failure = runFailureToShow(result)
   const details = Object.entries(failure?.details ?? {}).map(([key, value]) => html`<div class="small words">${key} ${formatDetail(value)}</div>`)
-  const failed = failure === undefined ? undefined : html`<div class="notice notice-failed"><p><span class="check-name">Run failed: ${failureLabel(failure.class)}</span></p><pre class="words">${failure.message}</pre>${details}</div>`
+  const failed = failure === undefined ? undefined : html`<div class="notice notice-failed"><p><span class="check-name">Run failed: ${failureLabel(failure)}</span></p><pre class="words">${failure.message}</pre>${details}</div>`
   const stopped = result.status === 'interrupted' ? html`<div class="notice notice-error">The run was stopped before it finished. Tests it had not reached did not run.</div>` : undefined
   const incomplete = result.complete ? undefined : html`<div class="notice notice-error">The run is incomplete: it did not check everything it was asked to check.</div>`
   const narrowed = result.narrowed === undefined ? undefined : html`<div class="notice notice-error words">${describeNarrowed(result.narrowed)}</div>`

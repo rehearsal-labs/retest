@@ -1356,11 +1356,9 @@ export class RunSession {
     // Recordings end after the last check and before the screenshot, so their frames stop before anything is closed.
     const recordings = recorder === undefined ? {} : { recordings: await recorder.finish() }
     const ended = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
-    // A test that went on past a failure, as a catch lets it, still fails, and its failure names the rule (R5).
-    const named = ended !== undefined && report.caught === true ? { ...ended, message: `${ended.message}\nR5 failure-is-final: the test went on past this failure, and it still fails the test.` } : ended
-    // A server the run started that exited during the test leaves it unfinished, whatever its checks said (R4).
-    const lost = this.#servers.lost(described.test.apps)
-    const verdict = lost === undefined ? named : named === undefined ? lost : withAlso(named, [lost])
+    // A server of the test's apps that is gone leaves the test unfinished (R4). It leads, and what failed stays under it.
+    const lost = this.#interruption === undefined ? await this.#servers.lost(described.test.apps) : undefined
+    const verdict = lost === undefined || ended === undefined ? (lost ?? ended) : { ...lost, details: { ...lost.details, also: [`${ended.class}: ${ended.message}`, ended.details?.['also']].filter((line) => typeof line === 'string').join('\n') } }
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()])
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined

@@ -97,7 +97,7 @@ function head({ test, evidence }: TestEntry, context: ReportContext): Markup {
   const label = variantLabel(test.variant, context.targets)
   const warning = testWarning(test)
   const facts = [
-    ...(test.failure === undefined ? [] : [html`<span>${failureLabel(test.failure.class)}</span>`]),
+    ...(test.failure === undefined ? [] : [html`<span>${failureLabel(test.failure)}</span>`]),
     ...(warning === undefined ? [] : [html`<span>${messageLines(warning.message)[0]}</span>`]),
     ...(label === undefined ? [] : [html`<span class="words">${label}</span>`]),
     ...(test.setup === true ? [html`<span>setup</span>`] : []),
@@ -165,7 +165,7 @@ function notRunNote(test: TestResult, context: ReportContext): Markup | undefine
   if (test.status !== 'not_run') return undefined
   const reason = notRunReason(context.input.result, test)
   if (reason === undefined) return html`<p class="small">Not run, for the run's own reason at the top of this report.</p>`
-  return html`<p class="small"><span class="check-name">${failureLabel(reason.class)}</span></p><pre class="words">${reason.message}</pre>`
+  return html`<p class="small"><span class="check-name">${failureLabel(reason)}</span></p><pre class="words">${reason.message}</pre>`
 }
 
 function commands({ test, card }: TestEntry, context: ReportContext): Markup {

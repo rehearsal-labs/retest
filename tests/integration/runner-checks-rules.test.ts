@@ -768,6 +768,11 @@ describe('trust rules (R1-R9)', () => {
     r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
     r4After: 'R4: the test after the browser was lost does not run',
     r5: 'R5: a failed check the test caught still fails the test',
+    r5Then: 'R5: a caught failure names R5, and an uncaught one after it does not lead',
+    r5Escaped: 'R5: a failure nobody caught never names R5, though the test caught a later one',
+    r5Before: 'R5: a failure a beforeEach hook caught names R5',
+    r5After: 'R5: a failure an afterEach hook caught names R5',
+    r5Poll: 'R5: a failed expect.poll the test caught names R5',
     r6: 'R6: toHaveURL() with a function is refused, since only the runner judges the page',
     r6Forged: "R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner",
     r6End: "R6: a click the test's process sends after it said the test had ended is refused, and the test fails",
@@ -862,6 +867,45 @@ test(${JSON.stringify(names.r3)}, async ({ page }) => {
 test(${JSON.stringify(names.r5)}, async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('missing')).toBeVisible({ timeout: 300 }).catch(() => undefined)
+  await expect(page.getByTestId('status')).toHaveText('Ready')
+})
+
+test(${JSON.stringify(names.r5Then)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+  await expect(page.getByTestId('status')).toHaveText('Not caught', { timeout: 300 })
+})
+
+test(${JSON.stringify(names.r5Escaped)}, async ({ page }) => {
+  await page.goto('/')
+  void page.getByTestId('missing').click({ timeout: 150 })
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+})
+
+test.describe('caught in a beforeEach hook', (test) => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+  })
+  test(${JSON.stringify(names.r5Before)}, async ({ page }) => {
+    await expect(page.getByTestId('status')).toHaveText('Ready')
+  })
+})
+
+test.describe('caught in an afterEach hook', (test) => {
+  test.afterEach(async ({ page }) => {
+    await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+  })
+  test(${JSON.stringify(names.r5After)}, async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByTestId('status')).toHaveText('Ready')
+  })
+})
+
+test(${JSON.stringify(names.r5Poll)}, async ({ page }) => {
+  await page.goto('/')
+  await expect.poll(() => page.getByTestId('missing').textContent({ timeout: 100 }), { timeout: 300 }).toBe('x').catch(() => undefined)
   await expect(page.getByTestId('status')).toHaveText('Ready')
 })
 
@@ -1023,7 +1067,21 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
       const caught = testNamed(run, names.r5)
       assert.equal(caught.status, 'failed', JSON.stringify(caught))
       assert.ok(['not_found', 'check_failed'].includes(caught.failure?.class ?? ''), caught.failure?.message)
-      assert.match(caught.failure?.message ?? '', /\nR5 failure-is-final: the test went on past this failure, and it still fails the test\.$/)
+      // The failure names R5 in its details, and keeps the message of the check that failed, so its card finds the check.
+      assert.equal(caught.failure?.details?.['rule'], 'R5')
+      const failed = eventsOf(run.events, 'assertion.failed').filter((event) => event.testId === caught.testId).map((event) => event.failure.message)
+      assert.deepEqual(failed, [caught.failure?.message])
+    })
+    await t.test('R5 names only the failure the test caught, in the body, in a hook or in a poll', () => {
+      const ruleOf = (name: string): unknown => testNamed(run, name).failure?.details?.['rule']
+      for (const name of [names.r5Then, names.r5Before, names.r5After, names.r5Poll]) {
+        assert.deepEqual([testNamed(run, name).status, ruleOf(name)], ['failed', 'R5'], `${name}: ${JSON.stringify(testNamed(run, name).failure)}`)
+      }
+      assert.match(testNamed(run, names.r5Then).failure?.message ?? '', /"Caught"/)
+      assert.match(String(testNamed(run, names.r5Then).failure?.details?.['also']), /"Not caught"/)
+      const escaped = testNamed(run, names.r5Escaped)
+      assert.deepEqual([escaped.status, escaped.failure?.details?.['rule']], ['failed', undefined], JSON.stringify(escaped.failure))
+      assert.match(escaped.failure?.message ?? '', /getByTestId\('missing'\)/)
     })
     await t.test(names.r6, () => {
       assertRefused(run, names.r6, { rule: 'R6', title: 'runner-judges', class: 'usage', words: /\ntoHaveURL\(\) takes no function\. Only Retest's own process judges the page, on an address it read itself\.\nPass the address as a string, a RegExp or a URLPattern\.$/ })

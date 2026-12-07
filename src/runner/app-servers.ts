@@ -7,7 +7,10 @@ import { closeGraceMs } from '../driver/contract.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { describeExit } from '../shared/process-exit.ts'
-import { AppServerError, startAppServer } from './app-server.ts'
+import { AppServerError, probeReady, startAppServer } from './app-server.ts'
+
+// How long the look after a test waits for the server's answer: as long as each look while it starts.
+const lastLookMs = 1000
 
 export type AppServersOptions = {
   /** The absolute path of an app server's log. */
@@ -30,6 +33,9 @@ export class AppServers {
   readonly #options: AppServersOptions
   readonly #ready = new Map<string, Promise<Failure | undefined>>()
   readonly #started: { readonly app: string; readonly server: Extract<AppServerHandle, { status: 'started' }> }[] = []
+  // The ready address of each app whose server is ready, started or found running, and why each gone server is gone.
+  readonly #readyAt = new Map<string, string>()
+  readonly #gone = new Map<string, Failure>()
 
   constructor(options: AppServersOptions) {
     this.#options = options
@@ -37,7 +43,7 @@ export class AppServers {
 
   /** Why the app's server is not ready, or undefined once it is, or when the app has no `start`. */
   ensure(app: LoadedApp): Promise<Failure | undefined> {
-    const lost = this.lost([app.name])
+    const lost = this.#lost(app.name)
     if (lost !== undefined) return Promise.resolve(lost)
     const known = this.#ready.get(app.name)
     if (known !== undefined) return known
@@ -47,15 +53,32 @@ export class AppServers {
   }
 
   /**
-   * Why a test of these apps cannot pass: a server the run started for one of them has exited since it answered, so the
-   * test did not finish against its app (R4). Undefined while every such server runs.
+   * Why a test of these apps did not finish against them (R4): the server of one of them exited, or did not answer its
+   * ready address once more. Undefined while each answers. An app with no `start` is not asked.
    */
-  lost(apps: readonly string[]): Failure | undefined {
-    const gone = this.#started.find(({ app, server }) => apps.includes(app) && server.exit !== undefined)
-    const exit = gone?.server.exit
-    if (gone === undefined || exit === undefined) return undefined
-    const message = `The server Retest started for ${gone.app} exited with ${describeExit(exit)} after it answered. A test of ${gone.app} cannot pass without it. Its output is in ${this.#options.logFile(gone.app)}.`
-    return { ...failure('session_lost', message), details: { app: gone.app, pid: gone.server.pid } }
+  async lost(apps: readonly string[]): Promise<Failure | undefined> {
+    for (const app of apps) {
+      const ready = this.#readyAt.get(app)
+      if (this.#lost(app) === undefined && ready !== undefined && !(await probeReady(ready, lastLookMs))) this.#gone.set(app, this.#lostServer(app, ready))
+    }
+    return apps.map((app) => this.#lost(app)).find((found) => found !== undefined)
+  }
+
+  // Why the app's server is gone, once it exited or did not answer after a test.
+  #lost(app: string): Failure | undefined {
+    const ready = this.#readyAt.get(app)
+    if (!this.#gone.has(app) && ready !== undefined && this.#started.some((each) => each.app === app && each.server.exit !== undefined)) this.#gone.set(app, this.#lostServer(app, ready))
+    return this.#gone.get(app)
+  }
+
+  #lostServer(app: string, ready: string): Failure {
+    const server = this.#started.find((each) => each.app === app)?.server
+    const address = withoutCredentials(ready)
+    const what = server === undefined ? `The server of ${app} that Retest found running` : `The server Retest started for ${app}`
+    const how = server?.exit === undefined ? `did not answer at ${address} when a test of ${app} ended` : `exited with ${describeExit(server.exit)}`
+    const log = server === undefined ? '' : ` Its output is in ${this.#options.logFile(app)}.`
+    const message = `${what} ${how}. A test of ${app} cannot pass without its server.${log}`
+    return { ...failure('session_lost', message), details: { app, server: address, ...(server === undefined ? {} : { pid: server.pid }) } }
   }
 
   /** Stops every server the run started, retaining every cleanup failure after all stops settle. */
@@ -82,6 +105,7 @@ export class AppServers {
     try {
       const hidden = hiddenVariables === undefined ? {} : { hiddenVariables }
       const server = await startAppServer({ name, start, logFile: logFile(name), redactor, signal, ...hidden }, start.timeoutMs ?? setupMs)
+      this.#readyAt.set(name, start.ready)
       if (server.status === 'reused') {
         emit({ type: 'app.reused', app: name, ready })
         return undefined

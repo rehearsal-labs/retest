@@ -197,8 +197,6 @@ export type BodyReport = {
   timedOut: boolean
   /** The path of every project module the file's process had loaded when the test finished, as it said with its verdict. */
   modules?: string[]
-  /** The process said the test's function returned after a failure, as a catch lets it. */
-  caught?: true
   /**
    * The failures the parent saw for itself during the body, in order: a page command's failed answer, an assertion
    * failure on a look it served, an AI check it refused because the run has no judges, its own stop of the test and
@@ -1526,7 +1524,7 @@ export class RunningTest {
     // test, which the verdict then says.
     await heard
     const modules = message.modules === undefined ? {} : { modules: message.modules }
-    this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules, ...(message.caught === true ? { caught: true } : {}) })
+    this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules })
   }
 
   #isOwn(scope: TestScope): boolean {

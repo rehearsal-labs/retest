@@ -174,7 +174,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       const rootDir = record.started?.rootDir
       const targets = runTargets(record, result)
       for (const card of failureCards(result, { record, runFolder, targets })) {
-        write(`\n${renderCard(card, { style, runFolder, rootDir })}`)
+        write(`\n${renderCard(card, { style, runFolder, rootDir, redact: context?.redactText })}`)
       }
       write(notRunLines(result, targets, style))
       write(runFailureLines(result, style))
@@ -348,7 +348,9 @@ function runFailureLines(result: RunResult, style: Style): string {
   const failure = runFailureToShow(result)
   if (failure === undefined) return ''
   const details = Object.entries(failure.details ?? {}).map(([key, value]) => `${key}  ${formatDetail(value)}`)
-  const lines = [style.red(failureLabel(failure.class)), ...messageLines(failure.message), ...details]
+  // A strict run's failure for its warned tests says its first line: the Warnings block below names each test.
+  const said = messageLines(failure.message).slice(0, failure.details?.['warned'] === undefined ? undefined : 1)
+  const lines = [style.red(failureLabel(failure)), ...said, ...details]
   return `\n  ${style.bold('Run failed')}\n${lines.map((line) => `    ${line}`).join('\n')}\n`
 }
 

@@ -228,7 +228,7 @@ test('the server stops in the middle', async ({ page }) => {
   await expect(page.getByRole('heading')).toHaveText('Served by the app server')
   process.kill(Number(await page.getByTestId('server-pid').textContent()), 'SIGKILL')
   await new Promise((resolve) => setTimeout(resolve, 1000))
-  await page.getByRole('heading').click()
+  await page.goto('/')
 })
 
 test('opens the page after', async ({ page }) => {
@@ -237,16 +237,44 @@ test('opens the page after', async ({ page }) => {
 })
 `
 
-test('a server Retest started that exits during a test leaves that test unfinished, names its exit, and stops the run', async (t) => {
+test('a server Retest started that exits before a failing action leaves that test unfinished, names its exit, and stops the run with exit 2', async (t) => {
   const { root, port } = await servedProject(t, { tests: killingTests })
   const run = await runProject(t, root)
 
   assert.equal(run.exit.code, 2, run.stderr)
   const [stopped, after] = [testNamed(run, 'the server stops in the middle'), testNamed(run, 'opens the page after')]
   assert.deepEqual([stopped.status, stopped.failure?.class], ['error', 'session_lost'], JSON.stringify(stopped.failure))
-  assert.match(stopped.failure?.message ?? '', /^The server Retest started for web exited with (signal SIGKILL|exit code \d+) after it answered\. A test of web cannot pass without it\. Its output is in .+app-web-[a-z0-9-]+\.log\.$/)
+  assert.match(stopped.failure?.message ?? '', /^The server Retest started for web exited with (signal SIGKILL|exit code \d+)\. A test of web cannot pass without its server\. Its output is in .+app-web-[a-z0-9-]+\.log\.$/)
+  assert.match(String(stopped.failure?.details?.['also']), /^[a-z_]+: .*ERR_CONNECTION_REFUSED/m, 'the failed action stays under the lost server')
   assert.notEqual(after.status, 'passed', JSON.stringify(after))
   assert.equal(after.failure?.message, stopped.failure?.message)
+  assert.deepEqual(await appServersOn(port), [])
+})
+
+// A wrapper such as npm run start outlives its server, so only the ready address tells that the server is gone.
+const wrappedKillingTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('the server stops as the test ends', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading')).toHaveText('Served by the app server')
+  process.kill(Number(await page.getByTestId('server-pid').textContent()), 'SIGKILL')
+})
+`
+
+test('a server under a wrapper that is gone when a test ends leaves that test unfinished, though the test did not fail', async (t) => {
+  const port = await freePort()
+  const server = appServerCommand(port)
+  const command = process.platform === 'win32' ? `${server} & ping -n 30 127.0.0.1 > nul` : `${server}; sleep 30`
+  const { root, url } = await servedProject(t, { port, command, tests: wrappedKillingTests })
+  const run = await runProject(t, root, { reporter: 'human', args: ['--no-agent'] })
+
+  assert.equal(run.exit.code, 2, run.stdout)
+  const stopped = testNamed(run, 'the server stops as the test ends')
+  assert.deepEqual([stopped.status, stopped.failure?.class], ['error', 'session_lost'], JSON.stringify(stopped.failure))
+  const words = `The server Retest started for web did not answer at ${url} when a test of web ended. A test of web cannot pass without its server. Its output is in `
+  assert.ok(stopped.failure?.message.startsWith(words), stopped.failure?.message)
+  assert.match(run.stdout, /Server lost/)
+  assert.doesNotMatch(run.stdout, /Browser lost/)
   assert.deepEqual(await appServersOn(port), [])
 })
 

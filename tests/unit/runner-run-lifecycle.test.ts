@@ -180,7 +180,7 @@ describe('core runs', () => {
       'misuse.retest.js',
       'outside-scope.retest.ts',
     ])
-    const failureOf = (name: string): { class: string; message: string } | undefined => testNamed(record.result, name).failure
+    const failureOf = (name: string): { class: string; message: string; details?: Readonly<Record<string, unknown>> } | undefined => testNamed(record.result, name).failure
 
     test('an assertion never awaited fails the test', () => {
       assert.equal(failureOf('never awaits an assertion')?.class, 'not_awaited')
@@ -189,7 +189,9 @@ describe('core runs', () => {
     test('a failed assertion nobody awaited, or one the test caught, still fails it', () => {
       assert.equal(failureOf('lets a failed assertion go unawaited')?.class, 'not_found')
       assert.equal(failureOf('catches a failed assertion')?.class, 'not_found')
-      assert.match(failureOf('catches a failed assertion')?.message ?? '', /\nR5 failure-is-final: the test went on past this failure, and it still fails the test\.$/)
+      // Only the failure the test caught names R5, and the message stays the check's own.
+      assert.deepEqual([failureOf('catches a failed assertion')?.details?.['rule'], failureOf('lets a failed assertion go unawaited')?.details?.['rule']], ['R5', undefined])
+      assert.doesNotMatch(failureOf('catches a failed assertion')?.message ?? '', /R5/)
     })
 
     test('an action still running, or never awaited, fails the test', () => {

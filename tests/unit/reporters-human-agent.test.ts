@@ -15,6 +15,7 @@ import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { hostCheckRecord } from '../../src/protocol/host-check.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
 import { textComparison } from '../../src/protocol/text.ts'
+import { mustCheckWarning } from '../../src/protocol/warnings.ts'
 import { nearRequestFor, notFoundNearDetails } from '../../src/shared/near-match.ts'
 import { rawAccessStamp } from '../../src/protocol/raw-access.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -59,6 +60,7 @@ import {
   projectFolder,
   resultOf,
   runStarted,
+  showsCount,
   stamp,
   temporaryFolder,
   timedOutRun,
@@ -87,6 +89,22 @@ import {
 import { keptRunAnswer, lineOf, runConfig, runFile, runProject } from './session-run-fixtures.ts'
 
 const runFolder = '.retest/runs/2026-09-30T09-15-00.000Z'
+
+// The failing run, strict, where the other test passed with a warning.
+function failedAndWarnedRun(root: string): RetestEvent[] {
+  const warning = mustCheckWarning('no_checks', { file, line: 10, column: 1 })
+  const message = `1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.\n${file}:10 shows the count: R2 must-check`
+  return failingRun(root).map((event): RetestEvent => {
+    if (event.type === 'test.finished' && event.testId === showsCount) return { ...event, assertionCount: 0, warning }
+    if (event.type === 'run.finished') return { ...event, failure: { class: 'no_assertions', message, details: { rule: 'R2', warned: 1 } } }
+    return event
+  })
+}
+
+// The failing run, where the test caught its failed check and went on, so the failure names R5.
+function caughtRun(root: string): RetestEvent[] {
+  return failingRun(root).map((event) => (event.type === 'test.finished' && event.failure !== undefined ? { ...event, failure: { ...event.failure, details: { ...event.failure.details, rule: 'R5' } } } : event))
+}
 
 describe('human reporter', () => {
   const root = projectFolder()
@@ -212,6 +230,30 @@ describe('human reporter', () => {
       ].join('\n'),
     )
     assert.match(stdout, /\n {2}Tests {3}1 failed · 1 passed\n {2}Checks {2}1 failed · 1 passed\n {2}Time {4}6\.1s\n/)
+    assert.match(stdout, /\n {2}Exit {4}1\n\n$/)
+  })
+
+  test('a failed check the test caught keeps its whole card, and says under it that it still fails the test', () => {
+    const [caught, failed] = [render(caughtRun(root)).stdout, render(failingRun(root)).stdout]
+    const note = '    R5 failure-is-final: the test caught this failure. A caught failure still fails the test.\n'
+    assert.equal(caught, failed.replace('    Check failed     toHaveText\n', `    Check failed     toHaveText\n${note}`))
+  })
+
+  test('a strict run with a failed test and a warned one prints the failure first, then the warning, once', () => {
+    const { stdout } = render(failedAndWarnedRun(root))
+    const runFailed = [
+      '  Run failed',
+      '    Warning in a strict run',
+      '    1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.',
+      '    rule  "R2"',
+      '    warned  1',
+      '',
+      '  Warnings  1 test passed with a warning. Retest does not accept these tests as proof.',
+      '    ! examples/task.retest.ts › shows the count  examples/task.retest.ts:10',
+      '      Warning: R2 must-check',
+    ].join('\n')
+    assert.ok(stdout.indexOf('  ✗ examples/task.retest.ts › saves a task') < stdout.indexOf(runFailed), stdout)
+    assert.doesNotMatch(stdout, /No assertions/)
     assert.match(stdout, /\n {2}Exit {4}1\n\n$/)
   })
 
@@ -413,6 +455,35 @@ describe('agent reporter', () => {
     assert.match(lines[1] ?? '', /^unguarded examples\/task\.retest\.ts:\d+ saves a task$/)
     assert.match(lines[2] ?? '', /^ {2}click getByTestId\('save-task'\) went unguarded: Retest's guard on input was not in place in the page {2}examples\/task\.retest\.ts:\d+$/)
     assert.match(lines[3] ?? '', /^next: /)
+  })
+
+  test('a failed check the test caught keeps its whole block, and says under it that it still fails the test', () => {
+    const note = '  R5 failure-is-final: the test caught this failure. A caught failure still fails the test.\n'
+    assert.equal(render(caughtRun(root)), render(failingRun(root)).replace("  check_failed toHaveText getByTestId('saved-task')\n", `$&${note}`))
+  })
+
+  test('a strict run with a failed test and a warned one gives the failure first, then the warning, once', () => {
+    assert.equal(
+      render(failedAndWarnedRun(root)),
+      [
+        'retest: 1 failed, 1 passed with a warning (2) in 6.1s, exit 1',
+        'warning: 1 test passed with a warning. Retest does not accept these tests as proof.',
+        'fail examples/task.retest.ts:7 saves a task',
+        "  check_failed toHaveText getByTestId('saved-task')",
+        '  expected "Release checklist" received "Saving…" waited 5003ms for toHaveText, looked 14 times, limit 5000ms',
+        `  compared ${comparison}`,
+        `  screenshot ${join(runFolder, 'artifacts/saves-a-task-failure.png')}`,
+        'run failed: 1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.',
+        '  rule "R2"',
+        '  warned 1',
+        'warn examples/task.retest.ts:10 shows the count',
+        '  Warning: R2 must-check',
+        '  There are no checks in this test.',
+        '  Add an expect() on the page for what the person should see at the end.',
+        `next: npx retest inspect ${runFolder} --test "examples/task.retest.ts > saves a task" --json`,
+        '',
+      ].join('\n'),
+    )
   })
 
   test('a passing run is two lines', () => {

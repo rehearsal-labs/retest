@@ -5,6 +5,7 @@ import type { PackageJson } from '../../src/cli/init/project-files.ts'
 import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -240,7 +241,7 @@ describe('init --ci github', () => {
         '    steps:',
         '      - uses: actions/checkout@v4',
         '      - uses: actions/setup-node@v4',
-        '        with: { node-version: 24 }',
+        "        with: { node-version: '^24.12' }",
         '      - run: npm ci',
         '      - run: npx retest install --with-deps chrome',
         '      - run: npm run typecheck:e2e',
@@ -798,6 +799,29 @@ describe("the workflow's install step", () => {
     assert.equal(browserInstallCommand('chrome'), 'npx retest install --with-deps chrome')
     assert.equal(browserInstallCommand('edge'), 'npx retest install --with-deps msedge')
     assert.equal(browserInstallCommand(undefined), 'npx retest install --with-deps chromium firefox webkit')
-    assert.match(workflowSource(undefined), /^ {6}- run: npx retest install --with-deps chromium firefox webkit\n {6}- run: npm run typecheck:e2e$/m)
+    assert.match(workflowSource(undefined), /^ {6}- run: npx retest install --with-deps chromium firefox webkit\n {6}# Ubuntu 24\.04 starts Chrome's sandbox only when an AppArmor profile names the browser\. This step loads one\.\n/m)
+    for (const browser of ['chrome', 'edge', 'firefox', 'webkit'] as const) assert.doesNotMatch(workflowSource(browser), /apparmor/i, browser)
+  })
+
+  // The step is shell run on GitHub's Ubuntu runner. Here it runs in bash with sudo standing in: tee writes into a folder
+  // of the test's, and apparmor_parser is only noted.
+  test("a chromium workflow writes, for each of Playwright's Chromium programs, the profile Retest's own error prints", { skip: unixOnly('the step is a bash script, as on the Ubuntu runner') }, () => {
+    const home = temporaryFolder()
+    const programs = ['chromium-1200/chrome-linux64/chrome', 'chromium_headless_shell-1200/chrome-headless-shell-linux64/chrome-headless-shell'].map((path) => join(home, '.cache/ms-playwright', path))
+    for (const program of programs) {
+      mkdirSync(join(program, '..'), { recursive: true })
+      writeFileSync(program, '')
+    }
+    const source = workflowSource('chromium')
+    const script = source.slice(source.indexOf('      - run: |\n') + 15, source.indexOf('          done\n') + 15).replaceAll(/^ {10}/gm, '')
+    const out = temporaryFolder()
+    const sudo = `sudo() { if [ "$1" = tee ]; then cat > "${out}/$(basename "$2")"; else echo "$*" >> "${out}/loaded"; fi; }`
+    const ran = spawnSync('bash', ['-ec', `${sudo}\n${script}`], { env: { ...process.env, HOME: home }, encoding: 'utf8' })
+    assert.equal(ran.status, 0, ran.stderr)
+    for (const program of programs) {
+      const name = program.slice(1).replaceAll('/', '.')
+      assert.equal(readFileSync(join(out, name), 'utf8'), `abi <abi/4.0>,\ninclude <tunables/global>\n\n${program} flags=(unconfined) {\n  userns,\n}\n`)
+      assert.match(readFileSync(join(out, 'loaded'), 'utf8'), new RegExp(`^apparmor_parser -r /etc/apparmor\\.d/${name.replaceAll('.', '\\.')}$`, 'm'))
+    }
   })
 })

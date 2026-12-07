@@ -69,8 +69,8 @@ const options = {
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
-  strict: flag('Count only clean proof even when the config says strict: false,\nas every run does by default'),
-  'no-strict': flag('Let a test that passed with a rule\'s warning pass the run with exit 0,\nand run a test that asks for raw Playwright access'),
+  strict: flag('Fail the run on a rule\'s warning, even when the config says strict: false.\nA run is strict by default'),
+  'no-strict': flag('Let a test with a rule\'s warning pass the run with exit 0.\nRun a test that asks for raw Playwright access'),
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
@@ -95,7 +95,7 @@ export const runCommand: Command = {
   options,
   notes: [
     'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
-    'A test that passed with a rule\'s warning, such as one that checked nothing on the page, fails the run with exit 2, and a test that asks for raw Playwright access does not run. --no-strict, or strict: false in the config, lets such a run exit 0 with the warnings printed. An advisory AI check\'s warning never stops a run.',
+    'A test that passed with a rule\'s warning fails the run with exit 2. A test that checked nothing on the page gets such a warning. A test that asks for raw Playwright access does not run. --no-strict, or strict: false in the config, lets such a run exit 0. The warnings are still printed. An advisory AI check\'s warning never stops a run.',
   ].join('\n'),
   async run(args, dependencies) {
     const parsed = parseArguments(options, args)

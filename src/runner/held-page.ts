@@ -459,7 +459,7 @@ export class PageKeeper {
   // Why the attempt keeps nothing, before any page is looked at.
   #unkept({ failed, interrupted }: KeepChoice): string | undefined {
     if (interrupted) return 'The run was stopped, so no page was kept.'
-    if (!failed && this.#options.when === 'on-failure') return 'The test passed, so no page was kept.'
+    if (!failed && this.#options.when === 'on-failure') return 'The test did not fail, so no page was kept.'
     return undefined
   }
 }

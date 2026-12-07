@@ -127,7 +127,9 @@ export function browserInstallCommand(browser: BrowserName | undefined): string 
 /**
  * The GitHub workflow `init` writes: it installs the packages and the browser the config's target runs, or every engine
  * of Playwright's when `init` left an existing config as it was, then type-checks and runs the tests and keeps the runs.
- * The run is strict without a flag. The test step shows where the variables of the config's `env()` secrets go.
+ * The run is strict without a flag. The test step shows where the variables of the config's `env()` secrets go. On
+ * Ubuntu 24.04, Chrome's sandbox starts only when an AppArmor profile names the browser, so a step loads one for each
+ * of Playwright's Chromium programs, as Retest's own error prints it (docs/ci.md).
  */
 export function workflowSource(browser: BrowserName | undefined): string {
   return [
@@ -139,9 +141,10 @@ export function workflowSource(browser: BrowserName | undefined): string {
     '    steps:',
     '      - uses: actions/checkout@v4',
     '      - uses: actions/setup-node@v4',
-    '        with: { node-version: 24 }',
+    "        with: { node-version: '^24.12' }",
     '      - run: npm ci',
     `      - run: ${browserInstallCommand(browser)}`,
+    ...(browser === undefined || browser === 'chromium' ? appArmorStep : []),
     '      - run: npm run typecheck:e2e',
     '      - run: npm run test:e2e',
     "        # Each env() secret in the config needs its variable here, from the repository's secrets:",
@@ -153,6 +156,16 @@ export function workflowSource(browser: BrowserName | undefined): string {
     '',
   ].join('\n')
 }
+
+const appArmorStep = [
+  "      # Ubuntu 24.04 starts Chrome's sandbox only when an AppArmor profile names the browser. This step loads one.",
+  '      - run: |',
+  '          for file in ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell; do',
+  '            [ -e "$file" ] || continue; profile="/etc/apparmor.d/$(echo "${file#/}" | tr / .)"',
+  "            printf '%s\\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' \"$file flags=(unconfined) {\" '  userns,' '}' | sudo tee \"$profile\" > /dev/null",
+  '            sudo apparmor_parser -r "$profile"',
+  '          done',
+]
 
 // Single quotes, as the rest of the file is written; JSON escaping covers every other character.
 function jsString(text: string): string {
