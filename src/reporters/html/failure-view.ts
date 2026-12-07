@@ -11,6 +11,7 @@ import {
   callName,
   callNotes,
   cardText,
+  describeAttempts,
   describeWait,
   recordedValues,
   unshownDetails,
@@ -34,7 +35,8 @@ type Line = [label: string, value: Part]
  */
 export function failureView(card: FailureCard): Markup {
   const lead = card.hostCheck === undefined ? callBlock(card) : hostCheckBlock(card.hostCheck)
-  const details = unshownDetails(card).map(([key, value]): Line => [key, formatDetail(value)])
+  const attempts = describeAttempts(card.test)
+  const details = [...unshownDetails(card).map(([key, value]): Line => [key, formatDetail(value)]), ...(attempts === undefined ? [] : [['Attempts', attempts] satisfies Line])]
   const others = card.alsoFailedChecks.map((check) => hostCheckBlock(check))
   const notRun = card.notRunChecks.map(({ check, app }): Line => ['Not run', `host check ${describeHostCheck(check, app)}`])
   const cleanups = card.cleanupFailures.map((failure) => failureBlock(failure))

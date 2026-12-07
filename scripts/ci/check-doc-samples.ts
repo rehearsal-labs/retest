@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { chromium, defineConfig } from '../../src/index.ts'
 import { defaultTimeouts, resolveSecrets, runFiles, validateConfig } from '../../src/runner/index.ts'
 
-type Sample = { readonly file: string; readonly line: number; readonly playwright: boolean; readonly code: string }
+type Sample = { readonly file: string; readonly line: number; readonly playwright: boolean; readonly noStrict: boolean; readonly code: string }
 const samplePassword = 'doc-sample-password'
 
 const pages: Readonly<Record<string, string>> = {
@@ -45,12 +45,12 @@ function extractSamples(root: string): Sample[] {
   for (const file of collectMarkdown(root)) {
     const lines = readFileSync(join(root, file), 'utf8').split(/\r?\n/)
     for (let index = 0; index < lines.length; index++) {
-      const open = /^```ts\s+runnable(?:\s+(playwright))?\s*$/.exec(lines[index] ?? '')
+      const open = /^```ts\s+runnable(?:\s+(playwright))?(?:\s+(no-strict))?\s*$/.exec(lines[index] ?? '')
       if (open === null) continue
       const start = index + 1
       const body: string[] = []
       while (++index < lines.length && !/^```\s*$/.test(lines[index] ?? '')) body.push(lines[index] ?? '')
-      samples.push({ file, line: start, playwright: open[1] === 'playwright', code: `${body.join('\n')}\n` })
+      samples.push({ file, line: start, playwright: open[1] === 'playwright', noStrict: open[2] === 'no-strict', code: `${body.join('\n')}\n` })
     }
   }
   return samples
@@ -87,10 +87,11 @@ export async function checkDocSamples(root: string = process.cwd()): Promise<{ r
     if (!loaded.ok) throw new Error(loaded.failure.message)
     const secrets = resolveSecrets(loaded.config, {})
     if (!secrets.ok) throw new Error(secrets.failure.message)
-    for (const playwright of [false, true]) {
-      const group = samples.filter((sample) => sample.playwright === playwright)
+    for (const [playwright, noStrict] of [[false, false], [false, true], [true, false], [true, true]] as const) {
+      const group = samples.filter((sample) => sample.playwright === playwright && sample.noStrict === noStrict)
       if (group.length === 0) continue
-      const dir = join(work, playwright ? 'pw' : 'retest')
+      const tag = `${playwright ? 'pw' : 'retest'}${noStrict ? '-no-strict' : ''}`
+      const dir = join(work, tag)
       mkdirSync(dir, { recursive: true })
       const origin = new Map<string, Sample>()
       const files = group.map((sample, index) => {
@@ -105,10 +106,10 @@ export async function checkDocSamples(root: string = process.cwd()): Promise<{ r
           rootDir: dir,
           apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets },
           timeouts: defaultTimeouts,
-          outputDir: join(work, playwright ? 'run-pw' : 'run-retest'),
+          outputDir: join(work, `run-${tag}`),
           headless: true,
           workers: 1,
-          ...(playwright ? { playwright: true as const } : {}),
+          ...(playwright ? { playwright: true as const } : {}), ...(noStrict ? { strict: false } : {}),
           signal: new AbortController().signal,
           lastRunFile: false,
         },

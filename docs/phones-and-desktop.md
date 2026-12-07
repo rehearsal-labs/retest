@@ -88,11 +88,10 @@ androidApp: { platform: 'android', appPath: './app-debug.apk', package: 'com.exa
 
 ## Electron apps
 
-Install the pinned Electron 44.5.1 build (macOS arm64 and Windows x64) and pass the printed executable path:
+Retest does not install Electron. Point `executablePath` at your app's own Electron binary and `appPath` at the app folder or entry file. Both paths resolve from `retest.config.ts`.
 
-```sh
-npx retest install electron
-```
+- On macOS, pass the binary inside `Electron.app`, such as `./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron`.
+- On Windows, pass `electron.exe`, such as `./node_modules/electron/dist/electron.exe`.
 
 ```ts
 import { defineConfig, electron } from '@rehearsal-labs/retest'
@@ -100,7 +99,7 @@ import { defineConfig, electron } from '@rehearsal-labs/retest'
 export default defineConfig({
   apps: {
     desktop: electron({
-      executablePath: '/path/from/retest-install-electron',
+      executablePath: './node_modules/electron/dist/Electron.app/Contents/MacOS/Electron',
       appPath: './desktop',
       // userDataDir: './.electron-data', // optional: persist data across tests
     }),
@@ -113,7 +112,7 @@ export default defineConfig({
 - Downloads in the first window work with `page.download()` (checked on macOS only; Windows not yet checked).
 - Secrets require an `http` or `https` origin explicitly listed in `secretOrigins` (`file://` windows and web apps' `baseUrl` origins do not qualify).
 - Electron `args` may not carry a secret. They are recorded only as a count and a SHA-256 hash.
-- Refused by name on Electron: `page.goto()`, `page.raw()`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
+- Refused by name on Electron: `page.goto()`, `page.raw()`, `page.mouse`, `page.clock`, `page.request`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
 - Mocked responses (`page.route`) and locators inside frames on Electron are **not yet checked**.
 
 ## Native recording and diagnostics

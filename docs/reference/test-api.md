@@ -9,8 +9,95 @@ After this page you can look up exact signatures, options, edge cases and refuse
 - `test.setup(state, options?, fn)`: top-level setup using one app; saves cookies, `localStorage` and IndexedDB under `state`.
 - `test.for(rows)(name, options?, fn)`: expands one test per row; `$key` interpolates `row.key`.
 - `test.beforeEach(fn)` and `test.afterEach(fn)`: per-test hooks (outermost-first before, innermost-first after).
+- `test.beforeAll(fn)` and `test.afterAll(fn)`: once-per-block hooks in the file's process.
+- `test.extend<Added>(fixtures)`: returns a `test` with per-test fixtures.
 - `test.step(name, fn)`: named step returning `fn`'s value (`{ timeout }` and `{ box }` are refused).
 - `test.skip`, `test.describe.skip`, `test.only`, `test.describe.only`.
+
+### Block hooks and fixtures
+
+`test.beforeAll(fn: () => void | Promise<void>)` and `test.afterAll(fn: () => void | Promise<void>)` run once in the file's process.
+`beforeAll` runs before the block's first test, outer blocks first.
+`afterAll` runs when the next test outside the block starts, or at process close, inner blocks first.
+Both take no arguments.
+Passing a parameter fails collection and points to `test.beforeEach()` or `test.afterEach()`.
+
+```ts runnable
+import { expect, test } from '@rehearsal-labs/retest'
+
+let seeded = ''
+
+test.describe('tasks', (test) => {
+  test.beforeAll(async () => {
+    seeded = 'Release checklist'
+  })
+  test.afterAll(async () => {
+    seeded = ''
+  })
+
+  test('saves the seeded task', async ({ page }) => {
+    await page.goto('/')
+    await page.getByLabel('Title').fill(seeded)
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
+  })
+})
+```
+
+- A failing `beforeAll` fails every test in the block without running its body.
+- A recorded failure also stops later `beforeAll` hooks in that block.
+- The block's `afterAll` hooks still run when the block ends.
+- A failing `afterAll` fails the file, between tests and at close, so the run does not exit 0.
+- Its failure reads `<file> threw an error while no test was running: test.afterAll() of "<block>" failed: ...` (or `of the file` at the top level).
+- The next test runs and is judged on its own.
+- At process close, `afterAll` gets the test timeout.
+- If the process ends first, the result and terminal say `test.afterAll() of "<block>" did not finish: the process for <file> ended first.`
+- Repeats (`--repeat-each`) of a block's tests share one `beforeAll` and one `afterAll`.
+- `beforeAll` and `afterAll` run once across a test's retries, and their failures trigger no retries ([Retries](../run.md#retries)).
+- A share (`--shard`) runs only the block hooks of its own files.
+- Block hooks do not run around `test.setup()`.
+
+`base.extend<Added>(fixtures)` returns a `test` whose tests and hooks receive those fixtures beside their pages.
+Each fixture is a value other than a function, or an async function `(fixtures, use) => Promise<void>`.
+Retest sets up a fixture the first time a test or hook names it in `{ ... }`.
+Code after `await use(value)` runs after `afterEach` hooks, last set up first, even when a test fails.
+
+```ts runnable
+import { expect, test as base } from '@rehearsal-labs/retest'
+
+type TaskForm = { save(title: string): Promise<void> }
+
+const test = base.extend<{ form: TaskForm }>({
+  form: async ({ page }, use) => {
+    await page.goto('/')
+    await use({
+      save: async (title) => {
+        await page.getByLabel('Title').fill(title)
+        await page.getByRole('button', { name: 'Save' }).click()
+      },
+    })
+  },
+})
+
+test('saves a task through a fixture', async ({ form, page }) => {
+  await form.save('Release checklist')
+  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
+})
+```
+
+- A fixture may override `page` or a parent fixture by naming it, such as `page: async ({ page }, use) => { ...; await use(page) }`.
+- A later `extend()` may change a fixture's type.
+- Checks inside a hook or fixture do not count as the test's own check ([rule R2](../rules.md#r2-must-check)).
+- Common fixture errors:
+  - Calling `use()` twice: `The fixture <name> called use() twice. Call it once.`
+  - Returning without `use()`: `The fixture <name> returned without calling use(). Call await use(value) once the value is set up.`
+  - Options tuple: `The fixture <name> is written as [function, options]. Retest has no fixture options, such as scope: 'worker', auto or option. Pass the function alone.`
+  - Unreadable parameter (such as `(context) =>` or `{ ...rest }`): `Retest could not read the names this function takes. Write its first parameter as { page, list }, with plain names.`
+  - Unknown name: `There is no fixture or page named <name>. The fixtures here are ...`
+  - Cycle: `The fixture <name> needs itself: ... Remove one of these uses.`
+- Limits: no worker-scoped fixtures, `auto` or `option`.
+- Limits: no typed top-level fixture needing a second app's page, and pass `<{ ... }>` for typed fixtures.
+- Limits: a function value for a fixture must go through `use()`.
 
 ## Locators
 
@@ -50,13 +137,89 @@ Matching rules (R9): strings trim whitespace, collapse internal whitespace runs 
 - `locator.scroll({ x?, y? })` and `page.scroll({ x?, y? })`: mouse wheel in CSS pixels.
 - `locator.dragTo(target, { steps?, timeout? })`: `steps` 1 to 100 (default 5); supports HTML drag events and mouse drags. Cross-frame and touch drags are refused.
 
+### Mouse
+
+`page.mouse` offers `move(x, y, { steps? })`, `down({ button?, clickCount? })`, `up({ button?, clickCount? })`, `click(x, y, { button?, clickCount?, delay? })`, `dblclick(x, y, { button?, delay? })` and `wheel(deltaX, deltaY)`.
+Points are CSS pixels in the viewport, and `mouse.down()` presses at the last point a `page.mouse` call gave (or `0, 0` before any point call).
+
+```ts
+await page.mouse.move(20, 30)
+await page.mouse.down()
+await page.mouse.up()
+await page.mouse.click(40, 50)
+await page.mouse.dblclick(60, 70)
+await page.mouse.wheel(0, 120)
+```
+
+- Rule R7: Retest refuses a point outside the viewport before any input (`Refused: R7 real-input`, naming the viewport size).
+- Rule R7: Retest refuses a press (`down`, `click`, `dblclick`) on a frame before any input (`Refused: R7 real-input`), pointing to a locator inside `page.frameLocator()`.
+- A point names no element, so a press on a covered or disabled element is not refused.
+- For a press, the guard checks only that the page heard it.
+- `move`, `up` and `wheel` go unguarded, and their steps say `went unguarded: Retest's guard on input does not judge a mouse move, a release or a wheel`.
+- Step lines print as `page.mouse.click(40, 50)` and `page.mouse.wheel(0, 120)`.
+- On Electron, `page.mouse` is refused (`An Electron app's mouse is not Retest's yet. Click an element with a locator's click().` in TypeScript; `Not supported: mouse` at run time).
+
+### Fake clock
+
+`page.clock` offers `install({ time? })`, `fastForward(ticks)`, `runFor(ticks)`, `pauseAt(time)`, `resume()`, `setFixedTime(time)` and `setSystemTime(time)`.
+Install the clock before the page's scripts run, because `runFor()` and `fastForward()` do not fail before `install()`.
+Retest's own waits and recorded durations stay in real time.
+
+```ts
+await page.clock.install({ time: new Date('2031-06-01T09:00:00Z') })
+await page.goto('/')
+await page.clock.runFor(60_000)
+```
+
+- An invalid `Date` fails as `usage`: `page.clock.<method>() takes a valid Date, and this Date is invalid.`
+- A call without a time fails as `usage`: `Could not call page.clock.<method>(): give the call a time.`
+- A time Playwright refuses, such as one in the past, fails as `usage`: `Could not call page.clock.<method>(...): <reason>. Check the time given to the clock.`
+- Step lines print as `page.clock.install(1938070800000)` and `page.clock.runFor(60000)`.
+- On Electron, `page.clock` is refused (`An Electron app's clock is not Retest's yet. page.clock is for a browser's page.` in TypeScript; `Not supported: clock` at run time).
+
+### API requests
+
+`page.request` and `page.context().request` offer `get`, `post`, `put`, `patch`, `delete`, `head` and `fetch(url, { method?, ... })`.
+Options accept `data`, `form`, `headers`, `params`, `failOnStatusCode`, `maxRedirects` and `timeout`.
+A relative URL resolves against the app's `baseUrl`, and a popup's resolves against its opener app's `baseUrl`.
+
+```ts
+const created = await page.request.post('/api/tasks', {
+  data: { title: 'Milk' },
+  headers: { Authorization: secret('apiToken') },
+})
+```
+
+- Non-string `data` is sent as JSON, adding `content-type: application/json` unless a `content-type` header is already set.
+- Each response exposes `ok()`, `status()`, `statusText()`, `url()`, `headers()`, `text()`, `json()` and `dispose()`.
+- `response.body()` fails with `response.body() is not in Retest. Read the body with text() or json().`
+- `response.headersArray()` fails with `response.headersArray() is not in Retest. Read the headers with headers().`
+- Rule R1: pass `secret()` only in `headers`, `form` or `params`.
+- A secret in `data` fails with `Refused: R1 secret-stays-out` and asks to move the secret into `headers`, `form` or `params`.
+- Retest sends a secret only to an allowed origin, follows no redirect, and refuses secret requests in `{ raw: true }` tests.
+- In responses, Retest hides a secret in header names (any letter case) and values, the body, the URL and the status text.
+- Retest hides the secret as typed, URL-encoded, and in base64 or base64url.
+- Retest does not hide a copy in another letter case outside header names, or split into parts.
+- Requests share the browser context's cookies.
+- Retest withholds `Set-Cookie` and `Set-Cookie2` headers; a cookie copied into the body still reaches the test.
+- Failures:
+  - `failOnStatusCode: true` on a non-2xx response fails as `not_actionable`, naming the URL (without query or fragment), status and status text.
+  - No server at the address fails as `not_actionable`, naming the origin and stating Retest sent nothing.
+  - Running out of time fails as `outcome_unknown` (rule R4), stating the request may or may not have taken effect.
+  - A relative URL with no `baseUrl` fails as `usage` and asks to set `baseUrl` or pass a full URL.
+- Step lines print as `page.request.post('/api/tasks')`, leaving out the URL's query and fragment.
+- On Electron, `page.request` is refused (`An Electron app's requests are not Retest's yet. page.request is for a browser's page.` in TypeScript; `Not supported: requests` at run time).
+
 ## Reads and waits
 
 All run in Retest's own process, redact known secrets, wait out in-flight navigations, and refuse reading password or secret-filled fields under R1:
 
 - Page: `page.url()` (sync, whole redacted URL), `await page.title()`, `page.waitForURL(glob | RegExp | URLPattern, { waitUntil?, timeout? })`, `page.waitForLoadState('domcontentloaded' | 'load' | 'networkidle', { timeout? })`, `page.waitForTimeout(ms)`.
-- Element (wait for 1 match): `textContent()`, `innerText()`, `inputValue()`, `getAttribute(name)`, `isEnabled()`, `isChecked()`, `boundingBox()`, `waitFor({ state?: 'visible' | 'attached' | 'detached' | 'hidden', timeout? })`.
-- Element (immediate): `count()`, `isVisible()`, `allTextContents()`, `all()`.
+- Page by selector: `getAttribute(selector, name, options?)`, `textContent(selector, options?)`, `innerText(selector, options?)`, `inputValue(selector, options?)`, `isVisible(selector, options?)`, `isHidden(selector, options?)`, `isEnabled(selector, options?)`, `isDisabled(selector, options?)`, `isEditable(selector, options?)`, `isChecked(selector, options?)`.
+- Each selector read matches `page.locator(selector)` and fails as `ambiguous` on several matches, where Playwright reads the first.
+- Element (wait for 1 match): `textContent()` (returns `string`, never `null`), `innerText()`, `inputValue()`, `getAttribute(name)`, `isEnabled()`, `isDisabled()`, `isEditable()`, `isChecked()`, `boundingBox()`, `waitFor({ state?: 'visible' | 'attached' | 'detached' | 'hidden', timeout? })`.
+- Element (immediate): `count()`, `isVisible()`, `isHidden()`, `allTextContents()`, `allInnerTexts()`, `all()`.
+- `isVisible()` and `isHidden()` fail on several matches; `allInnerTexts()` fails if any match is not an HTML element (such as `<svg>`).
 
 ## Files, dialogs, popups and routes
 
@@ -77,10 +240,15 @@ All run in Retest's own process, redact known secrets, wait out in-flight naviga
 
 ## Refused Playwright members
 
-Every Playwright 1.65.1 member Retest omits fails as `unsupported` by name (and in TypeScript) with a pointer to the Retest alternative or `{ raw: true }` and `page.raw()`:
+Every Playwright 1.65.1 member Retest leaves out fails as `unsupported` by name (and in TypeScript).
+Page, locator, frame locator, context, download and file chooser refusals read `<owner>.<member>() is not in Retest` (without `()` for properties such as `page.touchscreen` and `context.clock`).
+Each names why when helpful, names the Retest alternative, and ends with `Raw Playwright access has <what>: give the test { raw: true } and call page.raw().`
+Refusals on `test`, `test.describe` and `test.step` read `<owner>.<member>() is not in Retest` with any alternative and no raw-access line.
+Refusals on `page.on()`, `page.once()` and `page.off()` use `Refused: R8 nothing-unasked` and point to `page.waitForEvent()` and raw access.
 
-- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest`, `waitForResponse`, `routeWebSocket`, `routeFromHAR`, `setContent`, `request`, `setExtraHTTPHeaders`, `mouse`, `touchscreen`, `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `clock`, `pdf`, `screenshot`, `opener`, `content`, `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `localStorage`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.).
-- **Locator:** `evaluate`, `evaluateAll`, `evaluateHandle`, `elementHandle`, `elementHandles`, `highlight`, `screenshot`, `type`, `isHidden`, `isDisabled`, `isEditable`, `innerHTML`, `allInnerTexts`, `dispatchEvent`, `drop`, `contentFrame`, `page`.
+- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest`, `waitForResponse`, `routeWebSocket`, `routeFromHAR`, `setContent`, `setExtraHTTPHeaders`, `touchscreen` (taps without naming an element; use `locator.tap()`), `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `pdf`, `screenshot`, `opener`, `content`, `innerHTML` (HTML can hide typed secrets; use `toHaveText()`), `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `localStorage`, `sessionStorage`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.; selector-string reads work).
+- **Locator:** `evaluate`, `evaluateAll`, `evaluateHandle`, `elementHandle`, `elementHandles`, `highlight`, `screenshot`, `type`, `innerHTML` (use `toHaveText()`), `dispatchEvent`, `drop`, `contentFrame`, `page`.
 - **Frame locator:** `first`, `last`, `nth`, `owner`.
-- **Context:** `pages`, `request`, `cookies`, `addCookies`, `clearCookies`, `setExtraHTTPHeaders`, `grantPermissions`, `clearPermissions`, `routeFromHAR`, `routeWebSocket`, `addInitScript`, `exposeFunction`, `exposeBinding`, `on`/`once`/`off`, `newPage`, `storageState`, `close`, `tracing`.
-- **Test, download and chooser:** `test.beforeAll`, `afterAll`, `extend`, `use`, `fixme`, `fail`, `slow`, `info`, `test.describe.configure`, `test.step.skip`; `download.url/failure/cancel/createReadStream/delete/page`; `chooser.element/page/isMultiple`.
+- **Context:** `pages`, `clock` (not in Retest; use `page.clock` or raw access), `cookies`, `addCookies`, `clearCookies`, `setExtraHTTPHeaders`, `grantPermissions`, `clearPermissions`, `routeFromHAR`, `routeWebSocket`, `addInitScript`, `exposeFunction`, `exposeBinding`, `on`/`once`/`off`, `newPage`, `storageState`, `setStorageState`, `close`, `tracing`.
+- **Test, download, chooser and response:** `test.use`, `fixme`, `fail`, `slow`, `info`, `test.describe.configure`, `test.step.skip`; `download.url/failure/cancel/createReadStream/delete/page`; `chooser.element/page/isMultiple`; `response.body` (use `text()` or `json()`) and `response.headersArray` (use `headers()`).
+- **Electron:** `page.mouse`, `page.clock` and `page.request` are refused by name (beside `page.goto()`, `page.raw()`, `route()` and `context()`).

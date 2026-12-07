@@ -34,7 +34,7 @@ src/
   agent/        agent sessions: an agent opens a page, looks and acts without a test file
   playwright/   `retest run --playwright`: Playwright's test API mapped onto Retest's
   protocol/     versioned events, results, commands, failures and their schemas
-  reporters/    terminal, agent, JSONL and HTML reports
+  reporters/    terminal, agent, JSONL, HTML, JUnit and GitHub Actions reports
   diagnostics/  console, runtime errors and network records of a page
   evaluation/   AI checks: judges, budgets, frames and screenshots as evidence
   media/        the recorders: Retest's own over Playwright's ffmpeg, and the client of retest-media

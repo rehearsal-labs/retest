@@ -2,7 +2,7 @@ import type { Counts, LeasePart, RetestEvent, RunStatus, TestStatus } from '../p
 import type { CleanupRecord, PreparationRecord } from '../protocol/execution.ts'
 import type { Narrowed } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
-import { truncateText, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
+import { truncateText, type Failure, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawPassWords } from '../protocol/raw-access.ts'
 import { describeLeaseParts } from '../runner/resources.ts'
@@ -37,8 +37,14 @@ const failureLabels: Record<FailureClass, string> = {
   evidence_incomplete: 'Evidence incomplete',
 }
 
-export function failureLabel(failureClass: FailureClass): string {
-  return failureLabels[failureClass]
+/**
+ * A failure's label, by its class. Two failures have their own: an app server that is gone, which keeps a browser's
+ * class, and a strict run's failure for its warned tests, which keeps the class of a test with no check.
+ */
+export function failureLabel(failure: FailureClass | Pick<Failure, 'class' | 'details'>): string {
+  if (typeof failure === 'string') return failureLabels[failure]
+  if (failure.class === 'session_lost' && failure.details?.['server'] !== undefined) return 'Server lost'
+  return failure.class === 'no_assertions' && failure.details?.['warned'] !== undefined ? 'Warning in a strict run' : failureLabels[failure.class]
 }
 
 const statusLabels: Record<TestStatus, string> = {
@@ -48,6 +54,7 @@ const statusLabels: Record<TestStatus, string> = {
   not_run: 'Not run',
   inconclusive: 'Inconclusive',
   skipped: 'Skipped',
+  unsteady: 'Unsteady',
 }
 
 /** @example statusLabel('not_run') // 'Not run' */
@@ -99,6 +106,7 @@ export function countParts(counts: Counts, apart: PassedApart = {}): string[] {
     [counts.failed, 'failed'],
     [counts.error, counts.error === 1 ? 'error' : 'errors'],
     [counts.inconclusive, 'inconclusive'],
+    [counts.unsteady ?? 0, 'unsteady'],
     [counts.passed - warned - raw, 'passed'],
     [warned, 'passed with a warning'],
     [raw, rawPassWords],
@@ -106,6 +114,25 @@ export function countParts(counts: Counts, apart: PassedApart = {}): string[] {
     [counts.skipped ?? 0, 'skipped'],
   ]
   return parts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`)
+}
+
+/** @example describeStart({ retry: 1 }) // 'started retry 1' */
+export function describeStart(event: { retry?: number | undefined }): string {
+  return event.retry === undefined ? 'started' : `started retry ${event.retry}`
+}
+
+/**
+ * The summary's Tests row, and the Unsteady row apart from it when a test passed only on a retry, as every report
+ * gives them. `across` follows the counts, such as ' across 2 targets'.
+ *
+ * @example testsRows({ passed: 0, failed: 0, error: 0, notRun: 0, inconclusive: 0, unsteady: 1 }, {}, '') // [['Tests', '0 passed'], ['Unsteady', '1 test did not pass at first, then passed on a retry']]
+ */
+export function testsRows(counts: Counts, apart: PassedApart, across: string): [string, string][] {
+  const unsteady = counts.unsteady ?? 0
+  const counted = countParts({ ...counts, unsteady: 0 }, apart).join(' · ') || (unsteady > 0 ? '0 passed' : 'none')
+  const rows: [string, string][] = [['Tests', `${counted}${across}`]]
+  if (unsteady > 0) rows.push(['Unsteady', `${plural(unsteady, 'test')} did not pass at first, then passed on a retry`])
+  return rows
 }
 
 /** What a reader must know about how the run ended besides its exit code: that it checked less than its files hold. */
@@ -138,7 +165,7 @@ export function describeNeverMatched(count: number): string {
 }
 
 export function totalTests(counts: Counts): number {
-  return counts.passed + counts.failed + counts.error + counts.notRun + counts.inconclusive + (counts.skipped ?? 0)
+  return counts.passed + counts.failed + counts.error + counts.notRun + counts.inconclusive + (counts.skipped ?? 0) + (counts.unsteady ?? 0)
 }
 
 /**

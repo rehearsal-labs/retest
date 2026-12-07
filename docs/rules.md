@@ -1,6 +1,6 @@
 # Trust rules
 
-After this page you can read every rule Retest enforces (R1 to R9), understand why a step was refused or warned, and decide when to use strict mode or raw Playwright access.
+After this page you can read every rule Retest enforces (R1 to R9), understand why a step was refused or warned, and decide when to turn strict mode off or use raw Playwright access.
 
 Retest holds every test to nine rules. Each rule stops a test from passing while the app is broken, or stops a secret from leaving a run. Two words this page uses: a **look** is Retest reading the page to find an element and its state, and a **record** is what a run writes down (events, result and reports).
 
@@ -36,8 +36,11 @@ Retest types each secret itself so test code never needs its value, and keeps ev
 - Retest refuses a secret where a made-up document served by a route (the page, a same-site frame, opener, popup, `by-name` window, cached routed page, or in a routed test a service-worker/`blob:`/`data:` document) could read the field, and blocks made-up documents on that site after a secret is typed.
 - In a test with a route on Chromium, a secret is refused while a service worker of the field's site is registered. Set `serviceWorkers: 'block'` on the target, or type the secret in a test with no route.
 - Retest withholds screenshots and recording frames while a secret may appear in a field that shows plain text, while keeping masked `<input type="password">` captures (except on Edge, where a browser button can reveal password text). See [Artifacts and events reference](reference/artifacts-and-events.md) for the full pixel withholding rules and limits.
+- A step keeps its picture only when its tree holds no secret Retest knows. The tree holds the headings, alerts, status messages and controls a look reads. A secret elsewhere can still show in a step's picture, as in a failure picture: in other text, in a `srcdoc` frame, in a frame of another origin, or past the tree's first 60 lines.
+- In `page.request` and `page.context().request`, secrets go only in `headers`, `form` or `params`, only to allowed origins with no redirects.
+  Responses hide known secrets and withhold `Set-Cookie` and `Set-Cookie2` (see [API requests](reference/test-api.md#api-requests)).
 
-**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user); text redaction never hides a secret the app draws onto the page in pixels; a function secret is hidden only from its first read onward (text files are redacted again when the run finishes, unless killed outright); a check of a withheld value still tells the test one fact about it (for example, `toHaveValue(/^h/)` says whether the value starts with `h`); and a closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach.
+**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user); text redaction never hides a secret the app draws onto the page in pixels; a function secret is hidden only from its first read onward (text files are redacted again when the run finishes, unless killed outright); a check of a withheld value still tells the test one fact about it (for example, `toHaveValue(/^h/)` says whether the value starts with `h`); and a closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach. `retest inspect` does not hide a secret in its code frame. The terminal card from `retest run` does.
 
 **To do:** fill with `secret('name')` and list allowed origins in `secretOrigins`.
 
@@ -46,6 +49,8 @@ Retest types each secret itself so test code never needs its value, and keeps ev
 A test that checked nothing on the page is never a clean pass.
 
 - A test with no checks, or only value checks (`expect(1).toBe(1)`) or AI checks, receives a `Warning: R2 must-check`.
+- A check inside a hook or a fixture does not count as the test's own check.
+  When only a hook or a fixture checked the page, the warning reads `Only a hook or a fixture checked the page.` and `Add an expect() in the test itself.` (exit 2 in a strict run, the default).
 - A forgotten `await`, two overlapping commands on one app, or a promise passed to `expect()` fails the test.
 - A test also receives `Warning: R2 must-check` when every passed page check either:
   - passed because nothing matched (`toBeHidden()`, `toHaveCount(0)`, `.not.toBeVisible()`) on a locator that never matched anything during the test (such as a misspelt test id), or
@@ -69,14 +74,15 @@ Work Retest could not finish, such as a lost browser or an input whose delivery 
 - Once an action is handed to Playwright, a lost browser or timeout after input may have gone ends `outcome_unknown` (never retried).
 - An action still running when the test body ends fails the test as `outcome_unknown`.
 - A test that never ran ends `not_run`, never `passed`.
+- For an app with `start`, Retest asks the app's `ready` address again after each test, with a 1 s limit. No answer ends the test as not finished: class `session_lost`, label `Server lost`, exit 2 (or exit 1 if another test failed). An app with only `baseUrl` is not asked between tests.
 
 **To do:** inspect whether input arrived, fix what stopped the run, and rerun the test.
 
 ### R5 failure-is-final
 
-Nothing in a run turns a failure into a pass.
+A failure is never removed from the record and never becomes a pass.
 
-Not a retry, not a later passing check, not a `try/catch` in the test, and not an action inside `expect.poll()`. A failed check caught by test code still fails the test.
+Not a retry, not a later passing check, not a `try/catch` in the test, and not an action inside `expect.poll()`. A failed check caught by test code still fails the test. A failure the test caught keeps its check message, carries `details.rule: "R5"`, and prints the card note "R5 failure-is-final: the test caught this failure. A caught failure still fails the test." A test that fails and then passes on a retry is unsteady, never passed. Its result keeps its first failure, and its events keep every attempt.
 
 **To do:** let failures stand and fix the cause.
 
@@ -98,6 +104,8 @@ Retest refuses or stops:
 - `force: true` on any action.
 - Keys sent to a hidden or disabled element, or `focus()` on a hidden, disabled, covered or non-focusable element.
 - Input to a field that drops keyboard focus, or clicks/presses/hovers intercepted by a covering element (stopped by Retest's input guard before page listeners hear them).
+- A `page.mouse` call at a point outside the viewport, and a press (`down`, `click`, `dblclick`) at a point over a frame.
+  The guard does not judge `move`, `up` and `wheel`, and their steps say so ([Mouse](reference/test-api.md#mouse)).
 - Values set by script, except two named exceptions recorded with `input: 'script'`: date/time/month/week/range/colour fields (which lack a portable keyboard flow) and clearing a file input. `setInputFiles()` also sets hidden `<input type="file">` controls and dispatches real browser `input` and `change` events.
 
 A click or fill whose element stays covered, hidden, disabled, read-only, inert or moving until timeout fails as `not_actionable` (Playwright's actionability wait), without naming R7 unless the input guard stopped a press.
@@ -140,10 +148,12 @@ A test can opt into Playwright's own `Page` with `{ raw: true }` and `await page
 
 ## Strict runs
 
-Enable strict mode with `--strict` or `strict: true` in `retest.config.ts` or `runFiles`:
+Every run is strict by default.
 
-- Any test with a rule warning causes the run to exit 2.
-- Any test declaring `{ raw: true }` is refused before any browser launches.
+- Any test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
+- Any test declaring `{ raw: true }` does not start.
+- Pass `--no-strict`, or set `strict: false` in `retest.config.ts` or `runFiles`, to let a warned run exit 0 and to run `{ raw: true }` tests. Warnings are still printed.
+- `--strict` is still accepted and wins over `strict: false` in the config. Passing `--strict` and `--no-strict` together is a usage error.
 - Advisory AI check warnings and `unguardedSteps` do not fail a strict run.
 
 ## What drivers do not enforce

@@ -3,8 +3,10 @@ import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +15,10 @@ import { hasElementIdentity } from '../../src/agent/identity.ts'
 import { stepFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { formatGitHubAnnotations, formatGitHubSummary } from '../../src/reporters/github.ts'
+import { renderJunitXml } from '../../src/reporters/junit.ts'
+import { recordEvents } from '../../src/reporters/run-record.ts'
 import { shortTrace } from '../../src/reporters/trace.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { stepsRecordSchema, type StepsRecord } from '../../src/runner/step-pictures.ts'
@@ -727,7 +733,7 @@ test('a heading seen, then gone', async ({ page }) => {
       [file]: source,
     })
     const run = await runProject(t, root, { reporter: 'human', timeouts: budgets() })
-    assert.equal(run.exit.code, 0, run.stdout)
+    assert.equal(run.exit.code, 2, run.stdout)
     const misspelt = testNamed(run, 'a misspelt banner check')
     const gone = testNamed(run, 'a heading seen, then gone')
     const passed = eventsOf(run.events, 'assertion.passed')
@@ -768,6 +774,12 @@ describe('trust rules (R1-R9)', () => {
     r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
     r4After: 'R4: the test after the browser was lost does not run',
     r5: 'R5: a failed check the test caught still fails the test',
+    r5Retry: 'R5: a failed check stays in the record when a retry passes, and the test is unsteady, never passed',
+    r5Then: 'R5: a caught failure names R5, and an uncaught one after it does not lead',
+    r5Escaped: 'R5: a failure nobody caught never names R5, though the test caught a later one',
+    r5Before: 'R5: a failure a beforeEach hook caught names R5',
+    r5After: 'R5: a failure an afterEach hook caught names R5',
+    r5Poll: 'R5: a failed expect.poll the test caught names R5',
     r6: 'R6: toHaveURL() with a function is refused, since only the runner judges the page',
     r6Forged: "R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner",
     r6End: "R6: a click the test's process sends after it said the test had ended is refused, and the test fails",
@@ -862,6 +874,45 @@ test(${JSON.stringify(names.r3)}, async ({ page }) => {
 test(${JSON.stringify(names.r5)}, async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('missing')).toBeVisible({ timeout: 300 }).catch(() => undefined)
+  await expect(page.getByTestId('status')).toHaveText('Ready')
+})
+
+test(${JSON.stringify(names.r5Then)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+  await expect(page.getByTestId('status')).toHaveText('Not caught', { timeout: 300 })
+})
+
+test(${JSON.stringify(names.r5Escaped)}, async ({ page }) => {
+  await page.goto('/')
+  void page.getByTestId('missing').click({ timeout: 150 })
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+})
+
+test.describe('caught in a beforeEach hook', (test) => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+  })
+  test(${JSON.stringify(names.r5Before)}, async ({ page }) => {
+    await expect(page.getByTestId('status')).toHaveText('Ready')
+  })
+})
+
+test.describe('caught in an afterEach hook', (test) => {
+  test.afterEach(async ({ page }) => {
+    await expect(page.getByTestId('status')).toHaveText('Caught', { timeout: 300 }).catch(() => undefined)
+  })
+  test(${JSON.stringify(names.r5After)}, async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByTestId('status')).toHaveText('Ready')
+  })
+})
+
+test(${JSON.stringify(names.r5Poll)}, async ({ page }) => {
+  await page.goto('/')
+  await expect.poll(() => page.getByTestId('missing').textContent({ timeout: 100 }), { timeout: 300 }).toBe('x').catch(() => undefined)
   await expect(page.getByTestId('status')).toHaveText('Ready')
 })
 
@@ -1023,6 +1074,21 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
       const caught = testNamed(run, names.r5)
       assert.equal(caught.status, 'failed', JSON.stringify(caught))
       assert.ok(['not_found', 'check_failed'].includes(caught.failure?.class ?? ''), caught.failure?.message)
+      // The failure names R5 in its details, and keeps the message of the check that failed, so its card finds the check.
+      assert.equal(caught.failure?.details?.['rule'], 'R5')
+      const failed = eventsOf(run.events, 'assertion.failed').filter((event) => event.testId === caught.testId).map((event) => event.failure.message)
+      assert.deepEqual(failed, [caught.failure?.message])
+    })
+    await t.test('R5 names only the failure the test caught, in the body, in a hook or in a poll', () => {
+      const ruleOf = (name: string): unknown => testNamed(run, name).failure?.details?.['rule']
+      for (const name of [names.r5Then, names.r5Before, names.r5After, names.r5Poll]) {
+        assert.deepEqual([testNamed(run, name).status, ruleOf(name)], ['failed', 'R5'], `${name}: ${JSON.stringify(testNamed(run, name).failure)}`)
+      }
+      assert.match(testNamed(run, names.r5Then).failure?.message ?? '', /"Caught"/)
+      assert.match(String(testNamed(run, names.r5Then).failure?.details?.['also']), /"Not caught"/)
+      const escaped = testNamed(run, names.r5Escaped)
+      assert.deepEqual([escaped.status, escaped.failure?.details?.['rule']], ['failed', undefined], JSON.stringify(escaped.failure))
+      assert.match(escaped.failure?.message ?? '', /getByTestId\('missing'\)/)
     })
     await t.test(names.r6, () => {
       assertRefused(run, names.r6, { rule: 'R6', title: 'runner-judges', class: 'usage', words: /\ntoHaveURL\(\) takes no function\. Only Retest's own process judges the page, on an address it read itself\.\nPass the address as a string, a RegExp or a URLPattern\.$/ })
@@ -1088,6 +1154,177 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
       const after = testNamed(run, names.r4After)
       assert.deepEqual([after.status, after.failure?.class], ['not_run', 'session_lost'], JSON.stringify(after.failure))
       assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
+    })
+  })
+
+  // The test counts its attempts in a file beside it, and checks for the right text only from its second attempt on.
+  const retriedTests = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { expect, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
+  const counter = new URL('./attempts.txt', import.meta.url)
+  const attempt = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) + 1 : 1
+  writeFileSync(counter, String(attempt))
+  await page.goto('/')
+  await expect(page.getByTestId('status')).toHaveText(attempt === 1 ? 'Saved' : 'Ready', { timeout: 300 })
+})
+`
+
+  test(`gate C: R5, a retry that passes after a failed check, on ${engine.label}`, async (t) => {
+    const site = await servePages(t, { '/': page })
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+      'tests/retried.retest.ts': retriedTests,
+    })
+    const run = await runProject(t, root, { reporter: 'human', args: ['--retries', '1'], env: engine.environment })
+
+    await t.test(names.r5Retry, () => {
+      assert.equal(run.exit.code, 0, run.stderr)
+      const retried = testNamed(run, names.r5Retry)
+      assert.deepEqual([retried.status, retried.attempts, retried.failure?.class, retried.failure?.details?.['expected']], ['unsteady', 2, 'check_failed', { text: 'Saved', truncated: false, length: 5 }], 'the result keeps the first failure')
+      assert.deepEqual([resultOf(run).counts.passed, resultOf(run).counts.unsteady], [0, 1])
+      assert.deepEqual(eventsOf(run.events, 'test.started').map((event) => event.retry), [undefined, 1])
+      assert.deepEqual(eventsOf(run.events, 'test.finished').map((event) => event.status), ['failed', 'unsteady'], 'no attempt ends as passed')
+      assert.equal(eventsOf(run.events, 'assertion.failed').length, 1, "the first attempt's failed check stays in the events")
+      assert.match(run.stdout, /- Expected +"Saved"\n.*\+ Received +"Ready"/s, 'the terminal prints the first failure in full')
+      assert.match(run.stdout, /^ +Attempts +2, the last one passed$/m)
+      assert.match(run.stdout, /^ {2}Tests +0 passed\n {2}Unsteady +1 test did not pass at first, then passed on a retry$/m)
+    })
+
+    await t.test('R5: no report shows a run whose only test was unsteady as passed', async () => {
+      const result = resultOf(run)
+      const record = recordEvents(run.events)
+      assert.deepEqual([result.status, result.exitCode], ['unsteady', 0], 'result.json')
+      assert.deepEqual(eventsOf(run.events, 'run.finished').map((event) => event.status), ['unsteady'], 'the events, as jsonl prints them')
+      assert.match(run.stdout, /retry 1 · \d+ ms {2}unsteady$/m, 'the terminal')
+      assert.doesNotMatch(run.stdout, /^ {2}Tests .*[1-9] passed/m)
+      let agent = ''
+      const reporter = createAgentReporter({ stdout: { write: (text: string) => void (agent += text) }, runFolder: run.output })
+      for (const event of run.events) await reporter.onEvent(event)
+      await reporter.onRunEnd(result)
+      assert.match(agent, /^unsteady \S+ R5: a failed check stays/m, 'the agent report')
+      assert.match(agent, /^ {2}attempts 2, the last one passed$/m)
+      const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
+      assert.equal(reported.exit.code, 0, reported.stderr)
+      const html = await readFile(join(run.output, 'report.html'), 'utf8')
+      assert.match(html, /<title>Retest run \S+: Unsteady<\/title>/, 'the HTML report')
+      assert.match(html, /<h1>Retest run <span class="status status-unsteady">~ Unsteady<\/span><\/h1>/)
+      assert.match(html, /"status":"unsteady","exitCode":0/)
+      assert.match(html, /Unsteady<\/span> 1 test did not pass at first, then passed on a retry/)
+      assert.match(html, /Attempts<\/[a-z]+>.*2, the last one passed/s)
+      const junit = renderJunitXml(result, { record, runFolder: run.output })
+      assert.match(junit, /failures="0" errors="0"/, 'the JUnit report')
+      assert.match(junit, /<testcase [^>]*>\n\s*<flakyFailure message="[^"]*" type="check_failed">/)
+      assert.match(formatGitHubAnnotations(result, { record, runFolder: run.output }), /^::warning file=[^:]+,line=\d+::/m, 'the GitHub annotation')
+      assert.match(formatGitHubSummary(result, { record, runFolder: run.output }), /\| Tests \| Unsteady \| Time \| Exit \|\n\| --- \| --- \| --- \| --- \|\n\| 0 passed \| 1 test did not pass at first/)
+      const trace = shortTrace({ result, events: run.events, runFolder: run.output })
+      assert.equal(trace?.status, 'unsteady', 'the short trace')
+    })
+  })
+
+  // Part 4 of 0.7: page.request carries a secret only in a header, a form field or a query parameter, and what comes back
+  // reaches the test with the secret hidden in every form the test can read; page.mouse presses on no frame.
+  const callsKey = 'Calls-Key-4Hw8Qz2Lp6Tx'
+
+  const callNames = {
+    r1Echo: 'R1: a response that echoes a secret in a header name and as base64 reaches the test and the run with the secret hidden',
+    r1Data: 'R1: page.request refuses a secret in data, and sends nothing',
+    r7Frame: 'R7: page.mouse refuses a press on a frame, and the frame hears nothing',
+    r7FrameLocator: "R7: a click on a frame's button through frameLocator() reaches it",
+  } as const
+
+  const callsPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Calls</title><link rel="icon" href="data:,"></head>
+<body>
+<iframe title="Pay" style="position:absolute;left:0;top:0;width:300px;height:120px;border:0" srcdoc="<button style='width:280px;height:100px' onpointerdown='fetch(&quot;/framed&quot; + parent.location.search, { method: &quot;POST&quot; })'>Pay</button>"></iframe>
+<p data-testid="status" style="position:absolute;top:200px">Ready</p>
+</body>
+</html>`
+
+  const callsTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(callNames.r1Echo)}, async ({ page }) => {
+  await page.goto('/')
+  const answered = await page.request.get('/echo', { headers: { Authorization: secret('callsKey') } })
+  console.log(JSON.stringify({ headers: answered.headers(), body: await answered.text() }))
+  expect(Object.keys(answered.headers())).toContain('x-echo-{{callsKey}}')
+  expect(await answered.text()).toBe('{{callsKey}}')
+  await expect(page.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
+})
+
+test(${JSON.stringify(callNames.r1Data)}, async ({ page }) => {
+  await page.goto('/')
+  await page.request.post('/echo', { data: { key: secret('callsKey') } })
+})
+
+test(${JSON.stringify(callNames.r7Frame)}, async ({ page }) => {
+  await page.goto('/?refused')
+  await page.mouse.click(100, 50)
+})
+
+test(${JSON.stringify(callNames.r7FrameLocator)}, async ({ page }) => {
+  await page.goto('/?through')
+  await page.frameLocator('iframe').getByRole('button', { name: 'Pay' }).click()
+  await expect(page.getByTestId('status')).toHaveText('Ready')
+})
+`
+
+  // The page, and an address that answers with the authorization it received in a header's name and as base64.
+  async function serveCalls(t: TestContext): Promise<{ readonly url: string; readonly heard: (path: string) => number }> {
+    const heard = new Map<string, number>()
+    const server = createServer((request, response) => {
+      const path = request.url ?? '/'
+      heard.set(path, (heard.get(path) ?? 0) + 1)
+      if (!path.startsWith('/echo')) {
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        response.end(path.startsWith('/framed') ? '' : callsPage)
+        return
+      }
+      const authorization = request.headers.authorization ?? ''
+      response.writeHead(200, { 'content-type': 'text/plain', [`x-echo-${authorization}`]: '1' })
+      response.end(Buffer.from(authorization).toString('base64'))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const address = server.address()
+    assert.ok(address !== null && typeof address === 'object')
+    return { url: `http://127.0.0.1:${address.port}`, heard: (path) => heard.get(path) ?? 0 }
+  }
+
+  test(`gate C: R1 and R7 hold for page.request and page.mouse on ${engine.label}`, async (t) => {
+    const site = await serveCalls(t)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} }, secrets: { callsKey: env('RETEST_RULES_CALLS_KEY') } }`),
+      'tests/calls.retest.ts': callsTests,
+    })
+    const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_CALLS_KEY: callsKey } })
+
+    await t.test(callNames.r1Echo, () => {
+      const result = testNamed(run, callNames.r1Echo)
+      assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
+      assert.equal(site.heard('/echo'), 1, 'the request reached the server')
+      for (const form of [callsKey, callsKey.toLowerCase()]) {
+        assert.deepEqual(filesHolding(run.output, form, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], `no file the run wrote holds ${form === callsKey ? 'the key' : 'the key in lower case'}`)
+        assert.ok(!textHolds(run.stdout, form) && !textHolds(run.stderr, form), 'nor does what the run printed')
+      }
+    })
+    await t.test(callNames.r1Data, () => {
+      assertRefused(run, callNames.r1Data, { rule: 'R1', title: 'secret-stays-out', class: 'usage', words: /\npage\.request\.post\(\) takes a secret only in headers, form or params, not in data\.\nMove the secret into headers, form or params\.$/ })
+      assert.equal(site.heard('/echo'), 1, 'the refused request never reached the server')
+    })
+    await t.test(callNames.r7Frame, () => {
+      assertRefused(run, callNames.r7Frame, { rule: 'R7', title: 'real-input', class: 'not_actionable', words: /\nCould not call page\.mouse\.click\(100, 50\): the point is on a frame, <iframe[^\n]*>, where Retest's guard on input cannot judge a press\. Retest sent nothing\.\nFind the element with a locator inside page\.frameLocator\(\), and use that locator's click\(\)\.$/ })
+      assert.equal(site.heard('/framed?refused'), 0, 'the frame heard no press')
+    })
+    await t.test(callNames.r7FrameLocator, () => {
+      const result = testNamed(run, callNames.r7FrameLocator)
+      assert.equal(result.status, 'passed', JSON.stringify(result.failure))
+      assert.equal(site.heard('/framed?through'), 1, "the frame heard the locator's press")
     })
   })
 
@@ -1564,6 +1801,7 @@ describe('proof warnings (R2)', () => {
     madeUp: 'a page the test made up passes with a warning that names the route',
     dataRoute: "a route that answers only a request for data, on the app's own page, is clean",
     both: 'a made-up page and a misspelt test id together pass with one warning that names both',
+    behindIf: 'a check behind isVisible() of something never there never runs, and the test passes with a warning',
   } as const
 
   const checkout = `<!doctype html>
@@ -1639,6 +1877,14 @@ test(${JSON.stringify(names.both)}, async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Order placed' })).toBeVisible()
   await expect(page.getByTestId('eror-banner')).toBeHidden()
 })
+
+test(${JSON.stringify(names.behindIf)}, async ({ page }) => {
+  await page.goto('/checkout')
+  await page.getByTestId('pay').click()
+  if (await page.getByTestId('order-confirmation').isVisible()) {
+    await expect(page.getByTestId('order-confirmation')).toHaveText('Thank you')
+  }
+})
 `
 
   function lineOf(text: string): number {
@@ -1651,8 +1897,9 @@ test(${JSON.stringify(names.both)}, async ({ page }) => {
       'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
       [file]: tests,
     })
-    const run = await runProject(t, root, { env: engine.environment })
-    const strict = await runProject(t, root, { env: engine.environment, args: ['--strict'] })
+    const run = await runProject(t, root, { env: engine.environment, args: ['--no-strict'] })
+    const strict = await runProject(t, root, { env: engine.environment })
+    const asked = await runProject(t, root, { env: engine.environment, args: ['--strict'] })
 
     const warned = (name: string, reason: string): string => {
       const result = testNamed(run, name)
@@ -1688,10 +1935,16 @@ test(${JSON.stringify(names.both)}, async ({ page }) => {
       assert.match(said, /^Warning: R2 must-check\nEvery check of the page in this test read a page the test's own route answered, or passed on a locator that matched nothing: the test's route for '\*\*\/checkout' answered http:\/\/127\.0\.0\.1:\d+\/checkout \(tests\/proof\.retest\.ts:\d+\); getByTestId\('eror-banner'\) matched nothing at any point in this test \(tests\/proof\.retest\.ts:\d+\)\. Such a check passes whatever the app does\.\n/)
       assert.match(said, /\nCheck a page the app serves, and first check that what you look for is there\.$/)
     })
-    await t.test('the run passes, and a strict run stops on the warnings', () => {
+    await t.test('a check that never ran', () => {
+      assert.match(warned(names.behindIf, 'no_checks'), /^Warning: R2 must-check\nThere are no checks in this test\./)
+    })
+    await t.test('a run stops on the warnings and names each warned test by its rule, --strict changes nothing, and --no-strict lets it pass', () => {
       assert.equal(run.exit.code, 0, run.stderr)
       assert.equal(strict.exit.code, 2, strict.stderr)
-      assert.match(strict.result?.failure?.message ?? '', /^4 tests passed with a warning, and this run is strict\./)
+      const message = strict.result?.failure?.message ?? ''
+      assert.match(message, /^5 tests passed with a warning, and this run is strict\./)
+      for (const name of [names.misspelt, names.countNone, names.madeUp, names.both, names.behindIf]) assert.ok(message.includes(`\n${file}:${testNamed(strict, name).location.line} ${name}: R2 must-check`), `${name}: ${message}`)
+      assert.deepEqual([asked.exit.code, asked.result?.failure?.message], [2, message])
     })
   })
 })

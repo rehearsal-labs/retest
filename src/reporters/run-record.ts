@@ -20,6 +20,7 @@ export type TestDescription = {
   describePath?: string[] | undefined
   variant?: Variant | undefined
   variantKey?: string | undefined
+  repeat?: number | undefined
   setup?: true | undefined
   /** For a setup taken from a file the run was not given, the files whose tests start from its state. */
   setupFor?: string[] | undefined
@@ -47,12 +48,17 @@ export type FileRecord = {
  *
  * @example resultKey('a.retest.ts > saves', 'web=beta') // 'a.retest.ts > saves [web=beta]'
  */
-function resultKey(testId: string, variant?: string): string {
-  return variant === undefined ? testId : `${testId} [${variant}]`
+function resultKey(testId: string, variant?: string, repeat?: number): string {
+  return `${variant === undefined ? testId : `${testId} [${variant}]`}${repeat === undefined ? '' : ` #${repeat}`}`
 }
 
-// The statuses a failure card is made for once the run ends, from every event of the test.
-const carded: ReadonlySet<TestStatus> = new Set<TestStatus>(['failed', 'error', 'inconclusive'])
+/** The statuses a test gets a failure card for, made once the run ends from every event of the test. */
+export const cardedStatuses = ['failed', 'error', 'inconclusive', 'unsteady'] as const
+
+/** @example isCarded('unsteady') // true */
+export function isCarded(status: TestStatus): status is (typeof cardedStatuses)[number] {
+  return cardedStatuses.some((carded) => carded === status)
+}
 
 /** What a run's events say so far. Reporters and `inspect` read it; it never decides an outcome. */
 export class RunRecord {
@@ -120,7 +126,7 @@ export class RunRecord {
         this.removals.push(event)
         if (event.testId !== undefined && event.attemptId !== undefined) {
           const scoped = { ...event, testId: event.testId, attemptId: event.attemptId }
-          const test = this.test(scoped.testId, scoped.variantKey) ?? [...this.tests.values()].find((record) => record.testId === scoped.testId && record.attemptId === scoped.attemptId)
+          const test = this.test(scoped.testId, scoped.variantKey, scoped.repeat) ?? [...this.tests.values()].find((record) => record.testId === scoped.testId && record.attemptId === scoped.attemptId)
           if (test === undefined) this.strays.push(scoped)
           else this.#keep(test, scoped)
         }
@@ -142,7 +148,8 @@ export class RunRecord {
         this.#file(event.file).failed = event
         return
       case 'test.started': {
-        const test = this.#test(event)
+        const base = event.repeat === undefined ? undefined : this.test(event.testId, event.variantKey)
+        const test = this.#test(base === undefined ? event : { ...event, row: base.row, setupFor: base.setupFor })
         // A new attempt of a test that was let go is kept again from its start.
         this.#released.delete(test)
         test.started = event
@@ -151,7 +158,8 @@ export class RunRecord {
         return
       }
       default: {
-        const test = this.test(event.testId, event.variantKey)
+        const base = event.repeat === undefined ? undefined : this.test(event.testId, event.variantKey)
+        const test = this.test(event.testId, event.variantKey, event.repeat) ?? (base === undefined ? undefined : this.#test({ ...base, repeat: event.repeat }))
         if (test === undefined) {
           this.strays.push(event)
           return
@@ -163,8 +171,8 @@ export class RunRecord {
   }
 
   /** The record of one test, or of one of its variants. */
-  test(testId: string, variant?: string): TestRecord | undefined {
-    return this.tests.get(resultKey(testId, variant))
+  test(testId: string, variant?: string, repeat?: number): TestRecord | undefined {
+    return this.tests.get(resultKey(testId, variant, repeat))
   }
 
   /**
@@ -176,9 +184,9 @@ export class RunRecord {
    * @example record.add(finished); print(record.test(finished.testId, finished.variantKey)); record.release(finished)
    */
   release(finished: EventOfType<'test.finished'>): void {
-    if (carded.has(finished.status)) return
-    const test = this.test(finished.testId, finished.variantKey)
-    if (test === undefined) return
+    const test = this.test(finished.testId, finished.variantKey, finished.repeat)
+    // A retry comes after an attempt that did not pass, and the test's card is made from that attempt's events.
+    if (test === undefined || isCarded(finished.status) || test.started?.retry !== undefined) return
     // Set rather than deleted, so every record keeps one shape and none turns into a slower, larger dictionary.
     test.events = []
     test.started = undefined
@@ -215,7 +223,7 @@ export class RunRecord {
   }
 
   #test(described: TestDescription): TestRecord {
-    const key = resultKey(described.testId, described.variantKey)
+    const key = resultKey(described.testId, described.variantKey, described.repeat)
     const existing = this.tests.get(key)
     if (existing !== undefined) return existing
     const test: TestRecord = {
@@ -227,6 +235,7 @@ export class RunRecord {
       describePath: described.describePath,
       variant: described.variant,
       variantKey: described.variantKey,
+      repeat: described.repeat,
       setup: described.setup,
       setupFor: described.setupFor,
       skip: described.skip,

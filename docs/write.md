@@ -37,6 +37,22 @@ test.describe('tasks', { tags: ['smoke'] }, (test) => {
 
 Each test gets fresh browser contexts and pages. A fresh browser context does not reset your app's backend database. Test files load more than once: once to plan the run, then for each visit. Top-level code runs each time, and tests in one file share module state.
 
+### Block hooks and fixtures
+
+Use `test.beforeAll(fn)` and `test.afterAll(fn)` to run shared setup or cleanup once in the file's process.
+`beforeAll` runs before the block's first test, outer blocks first.
+`afterAll` runs when the next test outside the block starts, or as the process closes, inner blocks first.
+Both take no arguments and do not run around `test.setup()`.
+A failing `beforeAll` fails every test in the block without running it.
+A failing `afterAll` fails the file while the next test is judged on its own.
+
+Use `test.extend<Added>(fixtures)` to pass per-test helpers or values beside `page`.
+Retest sets up a fixture when a test or hook names it in `{ ... }`.
+Code after `await use(value)` runs after `afterEach` hooks, last set up first.
+A fixture can wrap `page` or override an earlier fixture by naming it.
+A check inside a hook or fixture does not count as the test's own check ([rule R2](rules.md#r2-must-check)).
+See [Block hooks and fixtures](reference/test-api.md#block-hooks-and-fixtures) for examples, error messages and limits.
+
 ## Sign-in state
 
 Declare a setup with `test.setup(state, options?, fn)` at the top level of a file. When it passes, Retest saves cookies, `localStorage` and IndexedDB for each visited origin under that state name, then restores them for tests with `{ state }`.
@@ -117,10 +133,11 @@ On Chromium, full frame interactions, screenshots and layout checks are verified
 Actions send real browser input once and never retry after input goes out. `force: true` is refused under rule R7.
 
 - Navigation: `page.goto(url, { waitUntil?, referer?, timeout? })`, `page.reload()`, `page.goBack()`, `page.goForward()`.
-- Pointer: `click(options?)`, `dblclick(options?)`, `hover(options?)`, `tap(options?)` (touch targets only), `dragTo(target, { steps?, timeout? })`.
+- Pointer: `click(options?)`, `dblclick(options?)`, `hover(options?)`, `tap(options?)` (touch targets only), `dragTo(target, { steps?, timeout? })`, plus viewport pointer calls on `page.mouse` ([Mouse](reference/test-api.md#mouse)).
 - Typing and keys: `fill(value)`, `clear()`, `press(key, { delay? })`, `pressSequentially(value, { delay? })`, `focus()`, `blur()`, `page.keyboard.press/down/up/type/insertText`.
 - Forms and scrolling: `select(choice)` / `selectOption(choice)`, `check()`, `uncheck()`, `setChecked(boolean)`, `scroll({ x, y })`, `scrollIntoViewIfNeeded()`.
-- Reads and waits: `page.url()`, `page.title()`, `page.waitForURL()`, `page.waitForLoadState()`, `page.waitForTimeout()`, `locator.waitFor()`, plus element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isEnabled`, `isChecked`, `boundingBox`, `all`, `allTextContents`).
+- Clock and API requests: `page.clock` fakes page timers ([Fake clock](reference/test-api.md#fake-clock)), and `page.request` / `page.context().request` send HTTP requests with context cookies ([API requests](reference/test-api.md#api-requests)).
+- Reads and waits: `page.url()`, `page.title()`, `page.waitForURL()`, `page.waitForLoadState()`, `page.waitForTimeout()`, `locator.waitFor()`, element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `boundingBox`, `all`, `allTextContents`, `allInnerTexts`), and page reads by selector (`page.textContent(selector)` and the others).
 
 Checks on values returned from element reads run in the test process and do not count as page checks under rule R2. Assert directly on the locator with `expect(locator)` so Retest retries the look.
 

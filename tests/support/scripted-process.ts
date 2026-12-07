@@ -71,7 +71,7 @@ export class ScriptedProcess implements TestProcess {
     const parsed = parse(childMessageSchema, message)
     if (!parsed.ok) return this.#listener?.({ kind: 'invalid', problem: parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ') })
     const { value } = parsed
-    if (value.type === 'process-error') return
+    if (value.type === 'process-error' || value.type === 'after-all-due') return
     // Nobody asks this process to close, so a `finished` is one the parent did not ask for.
     if (value.type === 'finished') return this.#listener?.({ kind: 'invalid', problem: unaskedFinished })
     this.#listener?.({ kind: 'message', message: value })

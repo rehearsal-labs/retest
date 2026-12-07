@@ -9,7 +9,7 @@ import { countRawPassed } from '../protocol/raw-access.ts'
 import { countWarned } from '../protocol/warnings.ts'
 import { relativePosixPath } from '../shared/posix-path.ts'
 import { failureCards, fileProblemCounts, runProblem, type CardTest, type CiReportOptions, type FailureCard } from './failure-card.ts'
-import { countParts, formatDuration, printable, runNotes, singleLine, statusLabel, testLabel } from './format.ts'
+import { formatDuration, printable, runNotes, singleLine, statusLabel, testLabel, testsRows } from './format.ts'
 import { RunRecord, type EventOfType } from './run-record.ts'
 import { runTargets, variantLabel } from './targets.ts'
 
@@ -43,10 +43,12 @@ export function formatGitHubAnnotations(result: RunResult, options: CiReportOpti
   const redact = options.redactText ?? ((text: string) => text)
   const rootDir = canonical(options.record.started?.rootDir)
   const workspace = canonical(options.workspace)
-  const emit = (location: SourceLocation | undefined, message: string): string =>
-    `::error${location === undefined ? '' : ` file=${escapeProperty(annotationFile(location.file, rootDir, workspace))},line=${location.line}`}::${escapeData(message)}`
+  const annotate = (command: 'error' | 'warning') => (location: SourceLocation | undefined, message: string): string =>
+    `::${command}${location === undefined ? '' : ` file=${escapeProperty(annotationFile(location.file, rootDir, workspace))},line=${location.line}`}::${escapeData(message)}`
+  const emit = annotate('error')
   const lines = problemItems(result, options).flatMap((item) => {
-    if (item.card !== undefined) return testAnnotations(item.card, item.label ?? '', item.message, options.record, redact, emit)
+    // An unsteady test does not fail the run, so its first failure is a warning.
+    if (item.card !== undefined) return testAnnotations(item.card, item.label ?? '', item.message, options.record, redact, annotate(item.card.test.status === 'unsteady' ? 'warning' : 'error'))
     return [emit(item.location, item.label === undefined ? item.message : `${item.label}: ${item.message}`)]
   })
   return lines.length === 0 ? '' : `${lines.join('\n')}\n`
@@ -55,12 +57,12 @@ export function formatGitHubAnnotations(result: RunResult, options: CiReportOpti
 /** Formats a short markdown summary table of counts, followed by one row per failed test. */
 export function formatGitHubSummary(result: RunResult, options: CiReportOptions): string {
   const tests = result.files.flatMap((file) => file.tests)
-  const counts = countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || 'none'
+  const counted = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, '')
   const files = fileProblemCounts(result)
   const notes = runNotes(result)
   const exit = `${result.exitCode}${notes.length === 0 ? '' : ` · ${notes.join(', ')}`}`
-  const headers = ['Tests', ...(files.length === 0 ? [] : ['Files']), 'Time', 'Exit']
-  const values = [counts, ...(files.length === 0 ? [] : [files.join(' · ')]), formatDuration(result.durationMs), exit]
+  const headers = [...counted.map(([label]) => label), ...(files.length === 0 ? [] : ['Files']), 'Time', 'Exit']
+  const values = [...counted.map(([, value]) => value), ...(files.length === 0 ? [] : [files.join(' · ')]), formatDuration(result.durationMs), exit]
   const rows = problemItems(result, options).map((item): [string, string] => [item.summary, markdownCell(item.message)])
   const tables = [markdownTable(headers, [values]), ...(rows.length === 0 ? [] : [markdownTable(['Test', 'Message'], rows)])]
   return `### Retest\n\n${tables.join('\n\n')}\n`

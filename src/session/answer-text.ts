@@ -43,14 +43,14 @@ export function answerText(call: SessionCall, answer: ClientAnswer, now: number)
   return { ok: true, text: [...said, ...words.lines].join('\n') }
 }
 
-// A run's answer: the short trace when a test did not pass, with where its screen is; otherwise the run's report, as
-// `retest run` prints it. Its first line is the trace's or the report's own. The sessions the holder before held, which
+// A run's answer: the short trace when a test did not pass, with where its screen is, after the report's lines about the
+// run; otherwise the run's report, as `retest run` prints it. Its first line is the report's own. The sessions the holder before held, which
 // the run's own holder replaced, are named last.
 function runText(answer: unknown, last: LastHolder | undefined): AnswerText {
   const parsed = parse(runAnswerSchema, answer)
   if (!parsed.ok) return { ok: false, text: shapeProblem(parsed.issues) }
   const { trace, screen, report, exitCode, keepRun } = parsed.value
-  const body = trace === null ? report.trimEnd().split('\n') : traceLines(trace, screen)
+  const body = trace === null ? report.trimEnd().split('\n') : [...runLines(report), ...traceLines(trace, screen)]
   // The holder before remembers every session it ever ended; those its end closed ended as stopped.
   const closed = last?.kind === 'ended' ? last.sessions.filter((session) => session.ending === 'stopped').map((session) => session.id) : []
   const before = last?.kind === 'died' ? [`The session holder before this run died (process ${last.pid}), and its sessions ended with it.`] : []
@@ -58,6 +58,14 @@ function runText(answer: unknown, last: LastHolder | undefined): AnswerText {
   // Last, the same run call that keeps the screen, as the run tool takes it.
   const keep = keepRun === undefined || trace === null ? [] : [`next: run ${JSON.stringify(keepRun)}`, `      ${keepWords(trace.otherTests + 1)}`]
   return { ok: true, text: [...body, ...before, ...replaced, ...keep].join('\n'), exitCode }
+}
+
+// The report's lines about the run itself: how it ended, with its exit code, then the run's own failure.
+function runLines(report: string): string[] {
+  const lines = report.trimEnd().split('\n')
+  const from = lines.findIndex((line) => line.startsWith('run failed: '))
+  const to = lines.findIndex((line, index) => index > from && !line.startsWith('  '))
+  return [lines[0] ?? '', ...(from < 0 ? [] : lines.slice(from, to < 0 ? undefined : to))]
 }
 
 // A failure's lines: its message, under the name it was refused by. A rule's id, in `details.rule`, names it first;

@@ -18,6 +18,7 @@ export class Operation<T> extends Promise<T> {
   #start: (() => void) | undefined
   #observed = false
   #settled = false
+  #reason: unknown
 
   /** `start` runs the first time test code observes the operation; without it the operation is already under way. */
   constructor(start?: () => void) {
@@ -38,6 +39,11 @@ export class Operation<T> extends Promise<T> {
     return this.#settled
   }
 
+  /** What the operation failed with, if it failed. */
+  get reason(): unknown {
+    return this.#reason
+  }
+
   get started(): boolean {
     return this.#start === undefined
   }
@@ -51,6 +57,7 @@ export class Operation<T> extends Promise<T> {
   reject(reason: unknown): void {
     if (this.#settled) return
     this.#settled = true
+    this.#reason = reason
     this.#settle.reject(reason)
   }
 

@@ -347,7 +347,7 @@ test('a raw test keeps no screen and says why, and a session line that calls pag
   t.after(() => rm(tmp, { recursive: true, force: true }))
   const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) }
 
-  const ran = await retest(folder, env, ['run', 'tests/raw.retest.ts:3', '--keep'])
+  const ran = await retest(folder, env, ['run', 'tests/raw.retest.ts:3', '--keep', '--no-strict'])
   shown(t, 'retest run --keep of a raw test', ran)
   assert.equal(ran.code, 1, `the test is red. stderr:\n${ran.stderr}`)
   assert.match(ran.stdout, /^FAIL reads the heading through Playwright /)

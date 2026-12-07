@@ -406,7 +406,7 @@ describe('reporters', () => {
         throw new Error('Could not print the summary.')
       },
     }
-    const record = await runSupportFiles(['output.retest.ts'], { reporters: [broken] })
+    const record = await runSupportFiles(['output.retest.ts'], { reporters: [broken], strict: false })
     const [finished] = eventsOfType(record.events, 'run.finished')
     const given = seen ?? assert.fail('the reporter was given the result')
     const written = record.written ?? assert.fail('result.json was written')
@@ -513,7 +513,7 @@ describe('a file process that fails outside its tests', () => {
       createAgentReporter({ stdout: agent, runFolder: 'run' }),
       createHumanReporter({ stdout: human, stderr: humanErrors, color: false, runFolder: 'run' }),
     ]
-    const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, reporters })
+    const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, reporters, strict: false })
     assert.equal(testNamed(record.result, 'leaves a timer behind').status, 'passed')
     const thrown: Failure = {
       class: 'test_error',
@@ -553,7 +553,7 @@ describe('a file process that fails outside its tests', () => {
 
   test('dies after the last test: the file fails with the way its process ended', async () => {
     const name = 'late-exit.retest.ts'
-    const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 } })
+    const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, strict: false })
     assert.equal(testNamed(record.result, 'leaves an exit behind').status, 'passed')
     const ended = { class: 'test_error', message: `The process for ${file(name)} ended with exit code 3 while no test was running.` }
     assert.deepEqual(record.result.files[0]?.failure, ended)
@@ -577,7 +577,7 @@ describe('a file process that fails outside its tests', () => {
 
   test('dies as it exits, after it said it had finished: the file has no failure, and its log says how the process ended', async () => {
     const name = 'dies-after-finishing.retest.ts'
-    const record = await runSupportFiles([name])
+    const record = await runSupportFiles([name], { strict: false })
     assert.equal(testNamed(record.result, 'passes before its process ends badly').status, 'passed')
     assert.equal(record.result.files[0]?.failure, undefined, JSON.stringify(record.result.files[0]?.failure))
     assert.deepEqual(eventsOfType(record.events, 'file.failed'), [])
@@ -590,7 +590,7 @@ describe('a file process that fails outside its tests', () => {
 
   test('is held from exiting after it said it had finished: Retest ends it, the file has no failure, and its log says so', async () => {
     const name = 'held-after-finishing.retest.ts'
-    const record = await runSupportFiles([name])
+    const record = await runSupportFiles([name], { strict: false })
     assert.equal(testNamed(record.result, 'passes before its process is held from exiting').status, 'passed')
     assert.equal(record.result.files[0]?.failure, undefined, JSON.stringify(record.result.files[0]?.failure))
     assert.deepEqual(eventsOfType(record.events, 'file.failed'), [])

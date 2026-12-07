@@ -5,7 +5,7 @@ import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelay
 // What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
 // capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
 // the actions Retest's test API has no command for yet (a double click, a click at a point, holding keys, typing key by
-// key) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole page. Lane D6 adds
+// key) wait for the lane that adds the command, and so do a PDF and a picture of the whole page. Lane D6 adds
 // moving the focus, a navigation's load states and Referer, and the reads of an element. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
 // the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
 // it; and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone
@@ -22,7 +22,7 @@ const everyEngine: readonly Capability[] = [
   'navigate', 'address', 'title', 'loadStates', 'referer',
   'locatorForms',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
-  'routes', 'consoleRecords', 'networkRecords',
+  'routes', 'consoleRecords', 'networkRecords', 'requests', 'mouse', 'clock',
   'emulation', 'touch', 'savedState',
   'secretFill', 'secretFieldMask', 'keyGuard',
   'elementPicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'liveFrames', 'layout', 'elementIdentity', 'elementReads',
@@ -64,8 +64,8 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
  * What the Playwright driver declares for the windows of an Electron app: what it does on Chromium, but an emulated
  * screen, a touch screen and its taps, a proxy and a popup blocker, since the app shows its own windows, sends its
  * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104); a saved sign-in state,
- * since the app keeps its own storage and saving one stays out of 0.6.0 (C-096); and raw access, since Playwright has no
- * way to share an Electron app (probe A5, question 6).
+ * since the app keeps its own storage and saving one stays out of 0.6.0 (C-096); raw access, since Playwright has no
+ * way to share an Electron app (probe A5, question 6); and the mouse, the clock and API requests, untested in an app.
  */
 export const playwrightElectronCapabilities: DriverDeclaration = declareDriver(
   {
@@ -77,5 +77,5 @@ export const playwrightElectronCapabilities: DriverDeclaration = declareDriver(
       savedState: { cannot: 'save or restore a sign-in state in an app that keeps its own storage', instead: "Set userDataDir to keep the app's data from one launch to the next." },
     },
   },
-  everyEngine.filter((capability) => !['emulation', 'touch', 'popupBlocker', 'savedState'].includes(capability)),
+  everyEngine.filter((capability) => !['emulation', 'touch', 'popupBlocker', 'savedState', 'requests', 'mouse', 'clock'].includes(capability)),
 )

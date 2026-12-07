@@ -628,11 +628,12 @@ describe('protocol formats: secrets, storage state, last run, emulation and JSON
         { testId: 'tests/a.retest.ts > saves a task', status: 'failed' },
         { testId: 'tests/a.retest.ts > saves a task', variantKey: 'web=beta', status: 'error' },
         { testId: 'tests/b.retest.ts > archive > archives', variantKey: 'mobile=pixel,web=beta', status: 'not_run' },
+        { testId: 'tests/b.retest.ts > lists tasks', status: 'unsteady' },
       ],
     }
     assert.deepEqual(parse(lastRunSchema, JSON.parse(JSON.stringify(lastRun))), { ok: true, value: lastRun })
     assert.deepEqual(schemaIssues(lastRunSchema, { ...lastRun, tests: [{ testId: 'x', status: 'passed' }] }), [
-      { path: '$.tests[0].status', message: 'expected one of "failed", "error", "not_run", received "passed"' },
+      { path: '$.tests[0].status', message: 'expected one of "failed", "error", "not_run", "unsteady", received "passed"' },
     ])
     assert.deepEqual(schemaIssues(lastRunSchema, { ...lastRun, schemaVersion: 2 }), [{ path: '$.schemaVersion', message: 'expected 1, received 2' }])
 

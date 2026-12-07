@@ -21,6 +21,8 @@ Retest claims a capability works only where a test in this repository exercises 
 | Emulation (viewport, pixel ratio, touch, tap) | Checked | Checked (refuses `isMobile: true`) | Checked (refuses wheel `scroll` on `isMobile: true`) |
 | Proxy (`http` proxy without auth) | Checked | Checked | Checked on Linux and Windows; refused on macOS |
 | Drag and drop (`dragTo`) | Checked | Checked | Checked |
+| Mouse, clock and API requests (`page.mouse`, `page.clock`, `page.request`) | Checked (zoomed phone pages and secret requests from a held page not yet checked) | Checked | Checked |
+| Block hooks and fixtures (`test.beforeAll`, `test.afterAll`, `test.extend`) | Checked | Not yet checked | Not yet checked |
 | Mocked responses (`page.route`, `context.route`) | Checked | Checked | Checked (refuses made-up 3xx redirects) |
 | Frames (cross-site route & R1 secret checks) | Checked | Checked | Checked |
 | Frames (full frame actions, layout & element screenshots) | Checked | Not yet checked | Not yet checked |
@@ -30,7 +32,10 @@ Retest claims a capability works only where a test in this repository exercises 
 | Video recording (VP9 WebM) | Checked | Checked | Checked |
 | Diagnostics (console and network) | Checked (incl. service workers) | Checked (no service workers) | Checked (no service workers) |
 | Raw Playwright access (`{ raw: true }`) | Checked | Checked | Checked |
-| Headed browser (`headless: false` / `--headed`) | `headless: false` checked; CLI `--headed` end-to-end not yet checked | Not yet checked | Not yet checked |
+| Headed browser (`headless: false` / `--headed`) | Chrome and Chromium checked (`headless: false`, including Linux under `Xvfb`; without a display, the launch error does not name the missing display) | Not yet checked | Not yet checked |
+| Watch mode (`--watch`) | Checked on macOS and Linux (Windows and real terminal raw mode not yet checked) | Not yet checked | Not yet checked |
+| Shares, report merge and repeats (`--shard`, `report merge`, `--repeat-each`) | Checked (Electron and phones not yet checked) | Not yet checked | Not yet checked |
+| Retries (`retries`, `--retries`) | Checked (Electron and phones not yet checked) | Not yet checked | Not yet checked |
 | Test inboxes (`inbox()`) | Checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked |
 
 Channel notes:
@@ -48,13 +53,12 @@ See [Conformance](../compatibility/conformance.md), [Firefox differences](../com
 | iOS simulator (WebDriverAgent) | Checked on iOS 26.5 simulator (macOS arm64) | `swipe`, `keyboard.*` and `alert.*` helpers tested against stand-in only |
 | iOS simulator (`agent-device` 0.21.36) | Checked on iOS 26.5 simulator (macOS arm64) | R8 `dialog` not enforced (`notEnforced`) |
 | macOS apps (`appium-mac2-driver`) | Checked on macOS arm64 | `alert.*` helpers tested against stand-in only |
-| Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; mocked responses, frames, Linux and packaged apps not yet checked |
+| Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; `page.mouse`, `page.clock` and `page.request` refused by name; mocked responses, frames, Linux and packaged apps not yet checked |
 | Android (`agent-device` 0.21.36) | **Not yet checked** | Built and unit-tested against a stand-in only; never run on an emulator or device in the test suite; `secret()` refused under R1 |
 | Real iPhones, iPads, Android devices, Windows native apps | Not built yet | |
 
 ## Not built yet
 
-- Automatic test retries (forbidden by rule R5: failure is final).
 - Full-page screenshots (`toHaveScreenshot({ fullPage: true })`).
 - Native Windows apps, real mobile devices, device clouds and Windows on Arm supervisor.
 - Closed shadow root traversal.

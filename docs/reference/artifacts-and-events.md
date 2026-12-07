@@ -10,10 +10,12 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 <run>/events.jsonl                                        version 1 JSONL event stream
 <run>/result.json                                         summary written once at run end
 <run>/report.html                                         self-contained HTML report (when requested)
+<run>/junit.xml                                           JUnit XML report (with --reporter junit)
 <run>/logs/<file-slug>.log                                test file stdout and stderr
 <run>/logs/browser-<target>.log                           browser stderr (logs/browser.log without config)
 <run>/logs/app-<name>.log                                 managed app server stdout and stderr
 <run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png failure screenshots
+<run>/artifacts/<test-slug>-<attempt>-steps/steps.json    step viewer index for a failed recorded attempt (pictures `1.png`, ...)
 <run>/artifacts/<attempt>/<app>/recording-1.webm          web/Electron VP9 WebM recording (.mp4 for native)
 <run>/artifacts/<attempt>/<app>/thumbnail-recording-1.png recording thumbnail (or .jpg for native)
 <run>/artifacts/<attempt>/<app>/frames-1/000000.png       frames extracted for AI checks (or .jpg for native)
@@ -21,17 +23,25 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png    screenshot comparison expected/actual/diff images
 <run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl     console, runtime error and network records
 <run>/electron/<app-target>/<launch>/windows.json         Electron window tracking log
-.retest/last-run.json                                     last run failures for --last-failed
+.retest/last-run.json                                     last run failures and unsteady tests for --last-failed
 ```
 
 Temporary `<run>/states/` (saved sign-in cookies) and `<run>/uploads/<attempt>/` (files staged on disk from uploaded content) exist only while a run is active and are deleted when a run ends cleanly.
+
+A merged run folder from `retest report merge <folder>... [--output <dir>]` holds `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`. It does not hold the shares' `logs/`.
 
 ## Events and schemas (`schemaVersion: 1`)
 
 - Every line of `events.jsonl` is one JSON object with `schemaVersion: 1`, `elapsedMs` (run clock) and `origin: 'parent' | 'child'`.
 - Session records carry `testId`, `attemptId`, `session` (or `app`), `sessionId` (`<attemptId>:<app>`) and `observationId` (`o1`, `o2`, ...) when resting on a look.
 - Navigation events record `title` (redacted, control characters stripped, cut at 300 code units), `document` (`'new' | 'same'`) and `cause` (`'goto' | 'action' | 'page'`).
-- Rule R2 warning records carry `reason`: `no_checks`, `page_not_checked`, `never_matched` or `made_up_page`.
+- Rule R2 warning records carry `reason`: `no_checks`, `page_not_checked`, `hook_checks`, `never_matched` or `made_up_page`.
+- A strict run's failure for warned tests uses class `no_assertions` (labelled `Warning in a strict run`). A dead `start` app server uses class `session_lost` (labelled `Server lost`). A failure caught by test code keeps its check message and carries `details.rule: "R5"`.
+- Sharded runs record `shard` (`{ current, total, fingerprint }`) in `result.json` and `shard` in `run.started.options`. Repeated runs (`--repeat-each` 2 or more) record `repeatEach` on the run and `repeat` (from 1) on each repeated test result and attempt event.
+- Retries record `retry` (from `1`) on `test.started`, and `retriesStopped: true` on `test.finished` when the file process ended with retries left.
+- A retry that passes ends its attempt with `status: 'unsteady'` and `ending.kind: 'unsteady'`, keeping any rule `warning`.
+- A retried test in `result.json` keeps its first attempt's fields and failure, adds `attempts` (from `2`), and gets `status: 'unsteady'` only when a retry passes with no rule warning.
+- A run exiting `0` with at least one unsteady test records `status: 'unsteady'` and `counts.unsteady` in `run.finished` and `result.json` ([Retries](../run.md#retries)).
 - When a run learns a secret mid-run (such as from a function source or inbox), Retest atomically rewrites `events.jsonl` via `events.jsonl.partial` before `run.finished` so saved files hold `{{name}}`.
 - Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `@rehearsal-labs/retest/protocol`).
 - Readers built from newer releases read older v1 folders; older strict readers reject folders carrying newer optional v1 fields.
@@ -49,9 +59,10 @@ Each session diagnostics artifact is JSONL (`capture.started`, records in arriva
 
 - Retest refuses to read any artifact path that is invalid, missing, a symbolic link, outside the run folder, a hard link, not a regular file, over the caller's size limit or swapped between checks.
 - Everything is retained except:
-  - With `recording: { keep: 'failures' }`, recordings and thumbnails for passed attempts (not referenced by an AI check) are removed when the attempt finishes.
+  - With `recording: { keep: 'failures' }`, recordings and thumbnails for passed attempts (not referenced by an AI check) are removed when the attempt finishes; recordings of unsteady attempts are kept.
   - Unreferenced `.partial` recording leftovers are removed when the run finishes.
-- Screenshots, frames, downloads, diagnostics, logs and `report.html` are never deleted by retention.
+- Screenshots, frames, downloads, diagnostics, logs, `report.html`, `junit.xml` and failed-attempt step files are never deleted by retention.
+- In recorded runs, a failed attempt saves step pictures and trees for up to its last 200 steps (`steps.json` and `1.png`, ...). Passing attempts write no step files.
 
 ## Recordings
 
@@ -69,4 +80,5 @@ Text redaction never reaches pixels. Retest enforces a separate pixel capture po
 - **Plain-text secret fields:** typing a secret into a non-password field (or toggling a "show password" control) opens a withholding stretch (`capture.withheld`) before the first key. Retest pauses screencasts and discards overlapping captures until reads (every 40 ms) confirm the field is empty, removed or masked again (`capture.resumed`), plus a 300 ms paint wait before resuming video.
 - **Navigation and view transitions:** leaving a document does not end withholding until the next document paints (or renders plus 1 second) with no active view transition. Retest also polls visible fields across documents on allowed origins using salted SHA-256 digests inside Playwright's isolated world so browser back/reload autofill triggers withholding again.
 - **Native apps:** secure fields rely on platform masking plus masked length read-back. Plain native fields keep pixels by default; set `recording: { nativeWithholding: true }` or `RETEST_NATIVE_WITHHOLDING=true` to withhold them until guarded resume confirms the field is gone, masked, empty or unfocused (with no iOS keyboard).
+- **Step pictures:** in recorded runs, a step keeps its picture only when the pixel policy allows it and its page tree holds no secret Retest knows. The tree holds headings, alerts, status messages and controls in its first 60 lines. A secret in other text, in a `srcdoc` frame, in a cross-origin frame or past line 60 can still appear.
 - **Limits:** Retest cannot hide a secret the app itself renders as plain text outside tracked fields, inside a closed shadow root, or between 40 ms polls. Keep run folders where secrets can be stored safely.

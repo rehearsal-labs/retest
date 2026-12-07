@@ -76,14 +76,17 @@ import { variantSchema, type Variant } from './variant.ts'
 
 /**
  * Milestone 1 never produces `inconclusive`. `skipped` is a test that `test.skip`, or a `test.describe.skip` around
- * it, kept from running: it is never a pass. A run recorded before skipping existed has none.
+ * it, kept from running: it is never a pass. A run recorded before skipping existed has none. `unsteady` is a test that
+ * failed and then passed on a retry: it is never a pass either, and its result keeps its first failure.
  */
-export type TestStatus = 'passed' | 'failed' | 'error' | 'not_run' | 'inconclusive' | 'skipped'
-export type RunStatus = 'passed' | 'failed' | 'error' | 'interrupted'
+export type TestStatus = 'passed' | 'failed' | 'error' | 'not_run' | 'inconclusive' | 'skipped' | 'unsteady'
+/** `unsteady` is a run with no failure where a test passed only on a retry. It exits 0 and is never a pass. */
+export type RunStatus = 'passed' | 'failed' | 'error' | 'interrupted' | 'unsteady'
 /** 130 and 143 are a run stopped by SIGINT and by SIGTERM. */
 export type ExitCode = 0 | 1 | 2 | 130 | 143
-/** `skipped` is present only when a test was skipped, so a run without one reads as runs did before skipping. */
-export type Counts = { passed: number; failed: number; error: number; notRun: number; inconclusive: number; skipped?: number }
+export type Shard = { current: number; total: number }
+/** `skipped` and `unsteady` are present only when a test ended so, so a run without one reads as runs did before. */
+export type Counts = { passed: number; failed: number; error: number; notRun: number; inconclusive: number; skipped?: number; unsteady?: number }
 
 /**
  * A test as collection found it. `describePath` names its `test.describe` blocks, outermost first. `apps` are
@@ -169,7 +172,7 @@ export type EventStamp = {
 type Common = { session?: string }
 type TestScope = { testId: string; attemptId: string }
 /** Which run of the test an attempt is, when the run has a config. The parent adds it to every attempt's events. */
-type VariantScope = { variant?: Variant; variantKey?: string }
+type VariantScope = { variant?: Variant; variantKey?: string; repeat?: number }
 type AttemptScope = TestScope & VariantScope
 type StepScope = AttemptScope & { stepId?: string }
 /**
@@ -269,6 +272,8 @@ type ActionFields = StepScope & {
   referer?: string
   /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
   stayed?: true
+  /** A call of `page.mouse`, `page.clock` or `page.request`: its method, and its point, wheel distance, time or address without its query. */
+  call?: { method: string; x?: number; y?: number; time?: number | string; url?: string }
 }
 /** A check the parent ran after the test's body. `session` is the app whose page it read. */
 type HostCheckFields = AttemptScope & {
@@ -325,6 +330,9 @@ type AssertionFields = TestScope & {
  */
 type SentAssertionFields = AssertionFields & { check?: CheckRecord }
 
+/** What a step other than `test.step()` ran: a hook of one kind, or a fixture. */
+export type StepHook = 'beforeEach' | 'afterEach' | 'beforeAll' | 'afterAll' | 'fixture'
+
 type StepEvent =
   | (TestScope & {
       type: 'step.started'
@@ -332,7 +340,7 @@ type StepEvent =
       parentStepId?: string
       name: string
       location?: SourceLocation
-      hook?: 'beforeEach' | 'afterEach'
+      hook?: StepHook
     })
   | (TestScope & { type: 'step.finished'; stepId: string; status: 'passed' | 'failed'; durationMs: number; failure?: Failure })
 
@@ -348,8 +356,8 @@ type AssertionEvent =
   | (AssertionFields & { type: 'assertion.failed'; failure: Failure })
 
 /**
- * Step and assertion events, which the child reports for the parent to stamp. `hook` marks the step a
- * `beforeEach` or `afterEach` hook ran as.
+ * Step and assertion events, which the child reports for the parent to stamp. `hook` marks the step a hook ran as,
+ * or a fixture's set-up or tear-down.
  */
 export type ChildEvent = Common &
   (
@@ -422,6 +430,8 @@ export type EventBody =
               workers?: number
               /** How many browsers each target's tests were spread over, at most. */
               browsers?: number
+              shard?: Shard
+              repeatEach?: number
               /** The run was of Playwright test files, through Retest's compatibility. */
               playwright?: true
               reporter: string
@@ -542,6 +552,8 @@ export type EventBody =
             setup?: true
             /** What the attempt runs: its bundle, configuration, runtime, sessions, requirement and starting state. */
             execution?: ExecutionRecord
+            /** Which retry of the test the attempt is, from 1. Absent on its first attempt. */
+            retry?: number
           })
         | (AttemptScope & { type: 'preparation.finished'; preparation: PreparationRecord })
         | (AttemptScope & { type: 'cleanup.finished'; cleanup: CleanupRecord })
@@ -797,11 +809,13 @@ export type EventBody =
             durationMs: number
             assertionCount: number
             failure?: Failure
-            /** Why a test that passed is not accepted as proof, as the result's `warning` says it. Only on a test that passed. */
+            /** Why a test that passed is not accepted as proof, as the result's `warning` says it. Only on a test that passed or a retry that did. */
             warning?: TestWarning
             cleanupFailures?: Failure[]
             /** What ended the attempt. Absent in runs recorded before endings were. */
             ending?: Ending
+            /** The file's process ended during the attempt, so the retries the test had left did not run. */
+            retriesStopped?: true
             /** The bundle the attempt ran in the end, when its body loaded modules after `test.started` recorded it. */
             bundle?: BundleRecord
             /**
@@ -823,7 +837,7 @@ export type EventBody =
           })
         | {
             type: 'run.finished'
-            resultFacts?: { startedAt: string; finishedAt: string; namedApps?: true }
+            resultFacts?: { startedAt: string; finishedAt: string; namedApps?: true; shardFingerprint?: string }
             status: RunStatus
             exitCode: ExitCode
             complete: boolean
@@ -851,8 +865,8 @@ const duration = s.number({ min: 0 })
 const processId = s.number({ integer: true, min: 1 })
 const names = s.optional(s.array(s.string()))
 
-export const testStatusSchema: Schema<TestStatus> = s.enum(['passed', 'failed', 'error', 'not_run', 'inconclusive', 'skipped'])
-export const runStatusSchema: Schema<RunStatus> = s.enum(['passed', 'failed', 'error', 'interrupted'])
+export const testStatusSchema: Schema<TestStatus> = s.enum(['passed', 'failed', 'error', 'not_run', 'inconclusive', 'skipped', 'unsteady'])
+export const runStatusSchema: Schema<RunStatus> = s.enum(['passed', 'failed', 'error', 'interrupted', 'unsteady'])
 export const exitCodeSchema: Schema<ExitCode> = s.union([s.literal(0), s.literal(1), s.literal(2), s.literal(130), s.literal(143)])
 export const countsSchema: Schema<Counts> = s.object({
   passed: count,
@@ -861,6 +875,7 @@ export const countsSchema: Schema<Counts> = s.object({
   notRun: count,
   inconclusive: count,
   skipped: s.optional(count),
+  unsteady: s.optional(count),
 })
 export const targetInfoSchema: Schema<TargetInfo> = s.object({
   name: s.string(),
@@ -907,7 +922,7 @@ const envelope = {
   ...common,
 }
 const testScope = { testId: s.string(), attemptId: s.string() }
-const variantScope = { variant: s.optional(variantSchema), variantKey: s.optional(s.string()) }
+const variantScope = { variant: s.optional(variantSchema), variantKey: s.optional(s.string()), repeat: s.optional(s.number({ integer: true, min: 1 })) }
 const attemptScope = { ...testScope, ...variantScope }
 const stepScope = { ...attemptScope, stepId: s.optional(s.string()) }
 const actionFields = {
@@ -950,6 +965,7 @@ const actionFields = {
   waitUntil: s.optional(s.enum(loadStates)),
   referer: s.optional(s.string()),
   stayed: s.optional(s.literal(true)),
+  call: s.optional(s.object({ method: s.string(), x: s.optional(s.number()), y: s.optional(s.number()), time: s.optional(s.union([s.number(), s.string()])), url: s.optional(s.string()) })),
 }
 const assertionFields = {
   ...testScope,
@@ -1006,7 +1022,7 @@ const stepStarted = {
   parentStepId: s.optional(s.string()),
   name: s.string(),
   location: s.optional(sourceLocationSchema),
-  hook: s.optional(s.enum(['beforeEach', 'afterEach'])),
+  hook: s.optional(s.enum(['beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'fixture'])),
 }
 const stepFinished = {
   type: s.literal('step.finished'),
@@ -1043,6 +1059,8 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
       commandLineTimeouts: s.optional(partialTimeoutsSchema),
       workers: s.optional(s.number({ integer: true, min: 1 })),
       browsers: s.optional(s.number({ integer: true, min: 1 })),
+      shard: s.optional(s.object({ current: s.number({ integer: true, min: 1 }), total: s.number({ integer: true, min: 1 }) })),
+      repeatEach: s.optional(s.number({ integer: true, min: 2 })),
       playwright: s.optional(s.literal(true)),
       reporter: s.string(),
       hostChecks: s.optional(s.record(s.array(hostCheckRecordSchema))),
@@ -1144,6 +1162,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     describePath: names,
     setup: s.optional(s.literal(true)),
     execution: s.optional(executionRecordSchema),
+    retry: s.optional(s.number({ integer: true, min: 1 })),
   }),
   s.object({ ...envelope, type: s.literal('preparation.finished'), ...attemptScope, preparation: preparationRecordSchema }),
   s.object({ ...envelope, type: s.literal('cleanup.finished'), ...attemptScope, cleanup: cleanupRecordSchema }),
@@ -1348,6 +1367,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     warning: s.optional(testWarningSchema),
     cleanupFailures: s.optional(s.array(failureSchema)),
     ending: s.optional(endingSchema),
+    retriesStopped: s.optional(s.literal(true)),
     bundle: s.optional(bundleRecordSchema),
     hostChecksNotRun: s.optional(s.array(s.object({ check: hostCheckRecordSchema, app: s.string() }))),
     evidenceStatus: s.optional(evidenceStatusSchema),
@@ -1359,7 +1379,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
   s.object({
     ...envelope,
     type: s.literal('run.finished'),
-    resultFacts: s.optional(s.object({ startedAt: s.string(), finishedAt: s.string(), namedApps: s.optional(s.literal(true)) })),
+    resultFacts: s.optional(s.object({ startedAt: s.string(), finishedAt: s.string(), namedApps: s.optional(s.literal(true)), shardFingerprint: s.optional(s.string()) })),
     status: runStatusSchema,
     exitCode: exitCodeSchema,
     complete: s.boolean(),

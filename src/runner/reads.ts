@@ -69,7 +69,7 @@ export async function runRead(request: ReadRequest, timeoutMs: number, context: 
 
 /**
  * The facts a read's look must read besides what every look reads, by the method the test called: none for `count`,
- * `isVisible`, `isEnabled` and `isChecked`, which every look reads.
+ * `isVisible`, `isHidden`, `isEnabled`, `isDisabled` and `isChecked`, which every look reads.
  *
  * @example readFacts({ method: 'getAttribute', name: 'href' }) // { attribute: 'href' }
  */
@@ -87,6 +87,10 @@ export function readFacts(read: ElementRead): LookFacts | undefined {
       return { box: true }
     case 'allTextContents':
       return { texts: true }
+    case 'allInnerTexts':
+      return { texts: 'inner' }
+    case 'isEditable':
+      return { editable: true }
     default:
       return undefined
   }
@@ -119,13 +123,15 @@ async function readNow(request: Extract<ReadRequest, { kind: 'element' }>, read:
   if (!looked.ok) return looked
   const { observation } = looked
   if (read.method === 'count') return { ok: true, value: observation.count }
-  if (read.method === 'allTextContents') {
+  if (read.method === 'allTextContents' || read.method === 'allInnerTexts') {
     const texts = observation.facts?.texts
     if (observation.facts?.withheld !== undefined) return { ok: false, failure: withheld(request, observation.facts.withheld) }
+    if (observation.facts?.innerText === null) return { ok: false, failure: unfit(request, noInnerText) }
     return texts === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: texts }
   }
   if (observation.count > 1) return { ok: false, failure: ambiguous(request, observation.count) }
-  return { ok: true, value: observation.count === 1 && observation.visible === true }
+  const visible = observation.count === 1 && observation.visible === true
+  return { ok: true, value: read.method === 'isHidden' ? !visible : visible }
 }
 
 // The value a look with exactly one match gives a read, a failure the element itself gives, or, for a box the page took
@@ -138,7 +144,7 @@ function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: Eleme
       return facts.textContent === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: facts.textContent }
     case 'innerText':
       if (facts.innerText === undefined) return { ok: false, failure: unread(request) }
-      return facts.innerText === null ? { ok: false, failure: unfit(request, 'is not an HTML element, so it has no innerText') } : { ok: true, value: facts.innerText }
+      return facts.innerText === null ? { ok: false, failure: unfit(request, noInnerText) } : { ok: true, value: facts.innerText }
     case 'inputValue':
       if (facts.inputValue === undefined) return { ok: false, failure: unread(request) }
       return facts.inputValue === null ? { ok: false, failure: unfit(request, 'is not an <input>, a <textarea> or a <select>, nor the label of one') } : { ok: true, value: facts.inputValue }
@@ -147,7 +153,11 @@ function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: Eleme
     case 'boundingBox':
       return facts.box === undefined ? 'look again' : { ok: true, value: facts.box }
     case 'isEnabled':
-      return { ok: true, value: observation.enabled === true }
+    case 'isDisabled':
+      return { ok: true, value: (observation.enabled === true) === (read.method === 'isEnabled') }
+    case 'isEditable':
+      if (facts.editable === undefined) return { ok: false, failure: unread(request) }
+      return facts.editable === null ? { ok: false, failure: unfit(request, 'is not an <input>, a <textarea>, a <select> or an editable element') } : { ok: true, value: facts.editable === 'editable' }
     case 'isChecked':
       return observation.checked === null ? { ok: false, failure: unfit(request, 'is not a checkbox, a radio button or an element with a checkable role') } : { ok: true, value: observation.checked }
     default:
@@ -253,6 +263,8 @@ function notFound(request: Extract<ReadRequest, { kind: 'element' }>, observatio
   const empty = observation.emptyStep === undefined ? undefined : describeEmptyStep(request.locator, observation.emptyStep)
   return { class: 'not_found', message: `${describeRead(request)} found no element within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs } }
 }
+
+const noInnerText = 'is not an HTML element, so it has no innerText'
 
 function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string): Failure {
   return { class: 'usage', message: `${describeRead(request)} cannot read ${describeLocator(request.locator)}: its element ${why}.` }
