@@ -38,6 +38,7 @@ import {
   messageLines,
   plural,
   runNotes,
+  testsRows,
   testTitle,
   titleWithin,
   totalTests,
@@ -231,6 +232,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
     not_run: style.dim('-'),
     inconclusive: style.yellow('?'),
     skipped: style.dim('○'),
+    unsteady: style.yellow('~'),
   }
   const name = test === undefined ? event.testId : titleWithin(test.name, test.describePath)
   const setup = test?.setup === true ? ` ${style.dim('(setup)')}` : ''
@@ -247,10 +249,13 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const rawPassed = event.status === 'passed' && event.rawAccess !== undefined && !warned
   const mark = warned ? style.yellow('!') : rawPassed ? style.yellow(rawPassMark) : marks[event.status]
   const warnedWord = warned ? `  ${style.yellow('passed with a warning')}` : rawPassed ? `  ${style.yellow(rawPassWords)}` : ''
-  const after = event.status === 'not_run' ? 'not run' : event.status === 'skipped' ? 'skipped' : formatDuration(event.durationMs)
+  const ran = event.status === 'not_run' ? 'not run' : event.status === 'skipped' ? 'skipped' : formatDuration(event.durationMs)
+  const retry = test?.started?.attemptId === event.attemptId ? test.started.retry : undefined
+  const after = retry === undefined ? ran : `retry ${retry} · ${ran}`
+  const unsteady = event.status === 'unsteady' ? `  ${style.yellow('unsteady')}` : ''
   const borrowed = test?.setupFor === undefined || event.status === 'not_run' ? [] : [describeBorrowedSetup(test.name, test.file, test.setupFor)]
   const states = (test?.events ?? []).flatMap((noted) => {
-    if (noted.type === 'state.saved' || noted.type === 'state.restored') return [describeStateEvent(noted)]
+    if ((noted.type === 'state.saved' || noted.type === 'state.restored') && noted.attemptId === event.attemptId) return [describeStateEvent(noted)]
     if (noted.type === 'session.reserved' && noted.attemptId === event.attemptId) return [describeSessions(noted)]
     if (noted.type === 'lease.expired' && noted.attemptId === event.attemptId) return [describeLeaseExpired(noted)]
     if (noted.type === 'resource.acquired' && noted.attemptId === event.attemptId) return waitNotes(describeResources(noted), noted)
@@ -259,7 +264,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
   // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
   const raw = rawLine(event.rawAccess, style)
-  return `    ${mark} ${name}${setup}${repeat}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
+  return `    ${mark} ${name}${setup}${repeat}${variant}  ${style.dim(after)}${warnedWord}${unsteady}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
 }
 
 // What a test that used raw access lost, in one line under it, marked as its pass is: no rule's warning.
@@ -366,7 +371,7 @@ function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
   const summaries = targetSummaries(result, context.targets)
   const tests = result.files.flatMap((file) => file.tests)
-  const rows: [string, string][] = [['Tests', `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || 'none'}${acrossTargets(summaries.length)}`]]
+  const rows = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, acrossTargets(summaries.length))
   const checks = countChecks(context.checks)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   if (result.neverMatchedChecks !== undefined) rows.push(['No match', describeNeverMatched(result.neverMatchedChecks)])
@@ -426,6 +431,7 @@ function targetMark(summary: TargetSummary, style: Style): string {
   if (counts.failed > 0) return style.red(style.marks.failed)
   if (counts.error > 0 || counts.notRun > 0) return style.yellow('!')
   if (counts.inconclusive > 0) return style.yellow('?')
+  if ((counts.unsteady ?? 0) > 0) return style.yellow('~')
   if (summary.warned > 0) return style.yellow('!')
   if (summary.raw > 0) return style.yellow(rawPassMark)
   return style.green(style.marks.passed)

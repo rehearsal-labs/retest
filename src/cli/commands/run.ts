@@ -12,6 +12,7 @@ import type { ConnectSession } from './session.ts'
 import { readdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { maxRetries } from '../../protocol/retries.ts'
 import { defaultRunFolder } from '../../protocol/run-folder.ts'
 import { defaultTimeouts, formatTimeouts, mergeTimeouts, parseTimeouts, type Timeouts } from '../../protocol/timeouts.ts'
 import { retestCommand } from '../../reporters/commands.ts'
@@ -71,6 +72,10 @@ const options = {
     placeholder: '<n>',
     description: `How many browsers each target's tests are spread over, each worker keeping to one.\nDefault: one for each worker, ${defaultBrowsers(defaultWorkers())} here`,
   }),
+  retries: value({
+    placeholder: '<n>',
+    description: `How many times a test that failed or ended in an error runs again,\nfrom 0 to ${maxRetries}. A test that passes on a retry is unsteady, never passed.\nNo retry runs after a time limit, a crashed process or a lost app server.\nDefault: the config's retries, or 0`,
+  }),
   shard: value({ placeholder: '<i/n>', description: 'Run one share of the test files, such as 1/3.\nAn empty share exits 0 when other shares have tests' }),
   'repeat-each': value({ placeholder: '<n>', description: 'Run each chosen test n times.\nEvery repeat is its own result' }),
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
@@ -107,7 +112,7 @@ export const runCommand: Command = {
   ].join('\n'),
   options,
   notes: [
-    'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
+    'Exit codes: 0 every test passed or was unsteady, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
     'A test that passed with a rule\'s warning fails the run with exit 2. A test that checked nothing on the page gets such a warning. A test that asks for raw Playwright access does not run. --no-strict, or strict: false in the config, lets such a run exit 0. The warnings are still printed. An advisory AI check\'s warning never stops a run.',
   ].join('\n'),
   async run(args, dependencies) {
@@ -170,6 +175,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   })
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
+  const retries = readCount('--retries', parsed.value('retries'), 0, maxRetries)
   const shardValue = parsed.value('shard') === undefined ? undefined : checkShard(parsed.value('shard') ?? '', '--shard')
   if (typeof shardValue === 'string') throw new UsageError(shardValue)
   const repeatEach = readCount('--repeat-each', parsed.value('repeat-each'))
@@ -198,6 +204,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
     ...strictOption(parsed),
+    ...(retries === undefined ? {} : { retries }),
     ...(recording === undefined ? {} : { recording }),
     signal: dependencies.signal,
   }
@@ -210,9 +217,9 @@ function strictOption(parsed: Parsed): { strict?: boolean } {
   return parsed.flag('strict') ? { strict: true } : parsed.flag('no-strict') ? { strict: false } : {}
 }
 
-function readCount(flagName: string, value: string | undefined): number | undefined {
+function readCount(flagName: string, value: string | undefined, least?: number, most?: number): number | undefined {
   if (value === undefined) return undefined
-  const parsed = parseCount(value, flagName)
+  const parsed = parseCount(value, flagName, least, most)
   if (typeof parsed === 'string') throw new UsageError(parsed)
   return parsed
 }

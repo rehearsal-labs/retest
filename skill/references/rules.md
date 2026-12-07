@@ -9,7 +9,7 @@ happened, and ends with what to do.
 - Instead: find the field by its label or role, and fill it with `secret('password')`.
 
 **R2 must-check.** A test that proved nothing is never a clean pass. A forgotten `await` fails.
-- Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.`
+- Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.` Or: `Only a hook or a fixture checked the page.`
 - Instead: end with an `expect` on the page for what the person should see.
   A warning keeps the test green, but it is not proof, and it fails a strict run.
 

@@ -13,7 +13,7 @@ export function rebuildRecordedResult(events: readonly RetestEvent[]): RunResult
   const { finished, outcome } = recordEvents(events)
   if (finished?.resultFacts === undefined) throw new RunFolderReadError('The events have no exact final result facts; only an incomplete result can be rebuilt.')
   const incomplete = rebuildResult(events)
-  if ((['passed', 'failed', 'error', 'notRun', 'inconclusive'] as const).some((key) => incomplete.counts[key] !== finished.counts[key]) || (incomplete.counts.skipped ?? 0) !== (finished.counts.skipped ?? 0)) throw new RunFolderReadError('The final counts do not agree with the recorded tests.')
+  if ((['passed', 'failed', 'error', 'notRun', 'inconclusive'] as const).some((key) => incomplete.counts[key] !== finished.counts[key]) || (['skipped', 'unsteady'] as const).some((key) => (incomplete.counts[key] ?? 0) !== (finished.counts[key] ?? 0))) throw new RunFolderReadError('The final counts do not agree with the recorded tests.')
   const { failure: _missing, browsers, ...facts } = incomplete
   const settled = outcome ?? finished
   return {

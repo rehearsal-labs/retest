@@ -223,13 +223,14 @@ export type CleanupRecord = { key: string; outcome: 'done' | 'failed' | 'timed_o
  * What ended an attempt, as a caller comparing attempts reads it. `assertion_failed` is one of the test's own checks;
  * `required_check_failed` a host's check, named by `checkId` when it has an id; `action_failed` an action that failed
  * before any check decided; `crashed` a lost browser or a test process that ended on its own; `cancelled` a stopped
- * run; `outcome_unknown` an action whose effect nobody knows; `check_error` a required check the parent could not
- * complete, as when a page did not answer it or required evidence was incomplete. `notRun` names the host's required
- * checks that never ran. A kind that names a check, a crash or an unknown outcome rests on the parent's own records.
+ * run; `unsteady` a retry that passed; `outcome_unknown` an action whose effect nobody knows; `check_error` a required
+ * check the parent could not complete, as when a page did not answer it or required evidence was incomplete. `notRun`
+ * names the host's required checks that never ran. A kind that names a check, a crash or an unknown outcome rests on the parent's own records.
  */
 export type EndingKind =
   | 'passed'
   | 'skipped'
+  | 'unsteady'
   | 'not_run'
   | 'assertion_failed'
   | 'required_check_failed'
@@ -373,6 +374,7 @@ export const endingSchema: Schema<Ending> = s.object({
   kind: s.enum([
     'passed',
     'skipped',
+    'unsteady',
     'not_run',
     'assertion_failed',
     'required_check_failed',
@@ -453,7 +455,7 @@ export function attemptEnding(facts: EndingFacts): Ending {
   ]
   const listed = notRun.length === 0 ? {} : { notRun }
   const { status, failure: lead, interruption } = facts
-  if (status === 'passed' || status === 'skipped') return { kind: status }
+  if (status === 'passed' || status === 'skipped' || status === 'unsteady') return { kind: status }
   const interrupted = lead !== undefined && interruption !== undefined && sameFailure(lead, interruption)
   if (status === 'not_run') return { kind: interrupted ? 'cancelled' : 'not_run', ...listed }
   if (lead === undefined) return { kind: (facts.cleanupFailures?.length ?? 0) > 0 ? 'cleanup_failed' : 'test_error', ...listed }

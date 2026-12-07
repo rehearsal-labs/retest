@@ -15,7 +15,7 @@ import { RunFolderReadError } from './rebuild-result.ts'
 export type ShareFolder = { readonly shown: string; readonly directory: string; readonly folder: RunFolder }
 export type MergedRun = RunFolder & { readonly copies: readonly { readonly share: ShareFolder; readonly path: string }[] }
 const severity: Record<ExitCode, number> = { 0: 0, 1: 1, 2: 2, 130: 3, 143: 4 }
-const setupRank: Record<TestResult['status'], number> = { passed: 0, skipped: 1, not_run: 2, inconclusive: 3, error: 4, failed: 5 }
+const setupRank: Record<TestResult['status'], number> = { passed: 0, skipped: 1, unsteady: 2, not_run: 3, inconclusive: 4, error: 5, failed: 6 }
 const runEvents: ReadonlySet<RetestEvent['type']> = new Set(['run.started', 'run.finished', 'run.outcome', 'run.narrowed'])
 
 /** Merges sharded run folders into one run. Refuses missing, duplicate, mismatched or unsafe shares (R4). */
@@ -41,7 +41,7 @@ export function mergeRuns(shares: readonly ShareFolder[]): MergedRun {
   const result: RunResult = {
     schemaVersion: 1, runId: randomUUID(), retestVersion: first.retestVersion, startedAt, finishedAt,
     durationMs: Math.max(Date.parse(finishedAt) - Date.parse(startedAt) || 0, ...results.map((item) => item.durationMs)),
-    complete: outcome.complete && results.every((item) => item.complete) && exitCode <= 1, status: runStatus(exitCode), exitCode,
+    complete: outcome.complete && results.every((item) => item.complete) && exitCode <= 1, status: runStatus(exitCode, outcome.counts), exitCode,
     browser: browsers[0] ?? results.find((item) => item.browser !== null)?.browser ?? null, counts: outcome.counts, files,
     ...(results.some((item) => item.browsers !== undefined) ? { browsers } : {}), ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
     ...(narrowed === undefined ? {} : { narrowed }), ...(evidenceStatus === undefined ? {} : { evidenceStatus }),
@@ -98,7 +98,7 @@ function orderShares(shares: readonly ShareFolder[]): [ShareFolder, ...ShareFold
 
 function mergeFiles(shares: readonly ShareFolder[]): { files: FileResult[]; skipped: Set<string> } {
   const byFile = new Map<string, FileResult>()
-  const setups = new Map<string, { file: FileResult; index: number; test: TestResult }>()
+  const setups = new Map<string, { file: FileResult; index: number; test: TestResult; share: ShareFolder }>()
   const seen = new Map<string, string>()
   const skipped = new Set<string>()
   for (const share of shares) for (const file of share.folder.result.files) {
@@ -115,14 +115,21 @@ function mergeFiles(shares: readonly ShareFolder[]): { files: FileResult[]; skip
         continue
       }
       const prior = setups.get(key)
-      if (prior === undefined) setups.set(key, { file: target, index: target.tests.push(test) - 1, test })
+      if (prior === undefined) setups.set(key, { file: target, index: target.tests.push(test) - 1, test, share })
       else if (setupRank[test.status] > setupRank[prior.test.status]) {
-        if (prior.test.attemptId !== '') skipped.add(prior.test.attemptId)
+        for (const id of attemptIds(prior.share, prior.test)) skipped.add(id)
         prior.file.tests[prior.index] = prior.test = test
-      } else if (test.attemptId !== '') skipped.add(test.attemptId)
+        prior.share = share
+      } else for (const id of attemptIds(share, test)) skipped.add(id)
     }
   }
   return { files: [...byFile.values()].sort((left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0)), skipped }
+}
+
+// Each attempt of a setup in one share, its retries among them, so a copy the merge drops leaves none of its events.
+function attemptIds(share: ShareFolder, test: TestResult): string[] {
+  const retries = share.folder.events.flatMap((event) => (event.type === 'test.started' && event.retry !== undefined && event.testId === test.testId && event.variantKey === test.variantKey ? [event.attemptId] : []))
+  return test.attemptId === '' ? retries : [test.attemptId, ...retries]
 }
 
 function mergeEvents(shares: readonly ShareFolder[], result: RunResult, skipped: ReadonlySet<string>): RetestEvent[] {

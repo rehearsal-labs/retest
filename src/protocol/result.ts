@@ -77,6 +77,8 @@ export type TestResult = {
   durationMs: number
   assertionCount: number
   failure?: Failure
+  /** How many attempts ran, when the test was retried. The rest of the result is its first attempt's. */
+  attempts?: number
   /**
    * Why a test that passed is not accepted as proof, as a rule of Retest's says it, such as R2 for a test that checked
    * nothing on the page. Present only on a test that passed, and absent in runs recorded before warnings had a key.
@@ -199,6 +201,7 @@ const testResultSchema = s.object({
   durationMs: duration,
   assertionCount: count,
   failure: s.optional(failureSchema),
+  attempts: s.optional(s.number({ integer: true, min: 2 })),
   warning: s.optional(testWarningSchema),
   cleanupFailures: s.optional(s.array(failureSchema)),
   hostChecks: s.optional(s.array(hostCheckResultSchema)),

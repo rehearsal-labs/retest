@@ -10,6 +10,7 @@ import { readDiagnostics } from '../diagnostics/policy.ts'
 import { defaultTestIdAttribute, testIdAttributeProblem } from '../protocol/locator.ts'
 import { tagOperators } from '../protocol/names.ts'
 import { describeChoices, describeValue, isPlainObject, s } from '../protocol/schema.ts'
+import { retriesProblem } from '../protocol/retries.ts'
 import { maxTimeout, partialTimeoutsSchema } from '../protocol/timeouts.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { configKey, Problems } from './problems.ts'
@@ -22,7 +23,7 @@ import { readSecrets } from './read-secrets.ts'
 
 export type ConfigResult = { ok: true; config: LoadedConfig } | { ok: false; failure: Failure }
 
-const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'testIdAttribute', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'strict'])
+const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'testIdAttribute', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'strict', 'retries'])
 const namesSchema = s.array(s.string())
 const runsSchema = s.array(s.record(s.string()))
 const testIdsSchema = s.union([s.record(s.string()), s.array(s.string())])
@@ -71,6 +72,9 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const pixels = readPixels(value['pixels'], problems, declaredApps)
   const recording = readRecording(value['recording'], problems, declaredApps, pixels ?? new Map())
   const strict = value['strict'] === undefined ? undefined : problems.check(s.boolean(), value['strict'], ['strict'])
+  const retriesIssue = value['retries'] === undefined ? undefined : retriesProblem(value['retries'])
+  if (retriesIssue !== undefined) problems.add(['retries'], retriesIssue)
+  const retries = retriesIssue === undefined && typeof value['retries'] === 'number' ? value['retries'] : undefined
   return {
     file,
     apps,
@@ -88,6 +92,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     ...(recording === undefined ? {} : { recording }),
     ...(pixels === undefined || pixels.size === 0 ? {} : { pixels }),
     ...(strict === false ? { strict } : {}),
+    ...(retries === undefined || retries === 0 ? {} : { retries }),
   }
 }
 

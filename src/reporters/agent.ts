@@ -15,6 +15,7 @@ import {
   callNotes,
   cardText,
   caughtNote,
+  describeAttempts,
   describeFileProblem,
   describeWait,
   failureCards,
@@ -163,12 +164,14 @@ function runFailureLines(result: RunResult): string[] {
 }
 
 function cardLines(card: FailureCard): string[] {
-  const status = card.test?.status === 'failed' ? 'fail' : card.test?.status === 'inconclusive' ? 'inconclusive' : 'error'
+  const status = card.test?.status === 'failed' ? 'fail' : card.test?.status === 'inconclusive' || card.test?.status === 'unsteady' ? card.test.status : 'error'
+  const attempts = describeAttempts(card.test)
   const where = card.location === undefined ? card.file : formatLine(card.location)
   const subject = card.test === undefined ? describeFileProblem(card.fileProblem) : titleWithin(card.test.name, card.test.describePath)
   return [
     `${status} ${where} ${subject}${card.test?.repeat === undefined ? '' : ` (repeat ${card.test.repeat})`}${bracketed(card.variant)}`,
     ...(card.hostCheck === undefined ? failureLines(card) : hostCheckLines(card.hostCheck)),
+    ...(attempts === undefined ? [] : [`  attempts ${attempts}`]),
     ...unshownDetails(card).map(([key, value]) => `  ${key} ${formatDetail(value)}`),
     ...card.alsoFailedChecks.flatMap(hostCheckLines),
     ...card.notRunChecks.map(({ check, app }) => `  not run host check ${describeHostCheck(check, app)}`),

@@ -1,3 +1,4 @@
+import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -26,6 +27,34 @@ test('checks a different title', async ({ page }) => {
   await page.getByLabel('Title').fill('Actual')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByTestId('saved-task')).toHaveText('Expected', { timeout: 500 })
+})
+`
+
+  // A page that reads Flaked on its second visit and Ready on every other one.
+  async function flakyPage(t: TestContext): Promise<string> {
+    let visits = 0
+    const server = createServer((request, response) => {
+      if (request.url !== '/') {
+        response.writeHead(204)
+        response.end()
+        return
+      }
+      visits += 1
+      const label = visits === 2 ? 'Flaked' : 'Ready'
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      response.end(`<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><p data-testid="state">${label}</p>`)
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => { server.closeAllConnections(); server.close() })
+    const address = server.address()
+    assert.ok(address !== null && typeof address === 'object')
+    return `http://127.0.0.1:${address.port}`
+  }
+
+  const readyTest = (name: string): string => `test(${JSON.stringify(name)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('state')).toHaveText('Ready', { timeout: 400 })
 })
 `
 
@@ -160,33 +189,10 @@ test('checks a different title', async ({ page }) => {
   })
 
   test('--repeat-each 3 fails on repeat 2, names the repeat, and inspect opens repeat 2 from the agent hint', async (t) => {
-    let visits = 0
-    const server = createServer((request, response) => {
-      if (request.url !== '/') {
-        response.writeHead(204)
-        response.end()
-        return
-      }
-      visits += 1
-      const label = visits === 2 ? 'Flaked' : 'Ready'
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      response.end(`<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><p data-testid="state">${label}</p>`)
-    })
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    t.after(() => { server.closeAllConnections(); server.close() })
-    const address = server.address()
-    assert.ok(address !== null && typeof address === 'object')
-    const url = `http://127.0.0.1:${address.port}`
+    const url = await flakyPage(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
-      'tests/repeat.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
-
-test('stays ready', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByTestId('state')).toHaveText('Ready', { timeout: 400 })
-})
-`,
+      'tests/repeat.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('stays ready')}`,
     })
     const run = await runProject(t, root, { args: ['--repeat-each', '3'], reporter: 'agent', timeouts: budgets() })
     assert.equal(run.exit.code, 1, run.stderr)
@@ -202,5 +208,46 @@ test('stays ready', async ({ page }) => {
     assert.equal(inspect.exit.code, 0, inspect.stderr)
     const report = JSON.parse(inspect.stdout) as { test: { repeat?: number; status: string } }
     assert.deepEqual([report.test.repeat, report.test.status], [2, 'failed'])
+  })
+
+  test('--retries with --repeat-each retries each repeat on its own, and its card and inspect --repeat name the repeat and its attempts', async (t) => {
+    const url = await flakyPage(t)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
+      'tests/repeat.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('stays ready')}`,
+    })
+    const run = await runProject(t, root, { args: ['--repeat-each', '3', '--retries', '1'], reporter: 'agent', timeouts: budgets() })
+    assert.equal(run.exit.code, 0, run.stderr)
+    const results = run.result?.files[0]?.tests ?? []
+    assert.deepEqual(results.map((item) => [item.repeat, item.status, item.attempts]), [[1, 'passed', undefined], [2, 'unsteady', 2], [3, 'passed', undefined]])
+    assert.equal(run.result?.status, 'unsteady')
+    assert.match(run.stdout, /^unsteady \S+ stays ready \(repeat 2\)$/m)
+    assert.match(run.stdout, /^ {2}attempts 2, the last one passed$/m)
+
+    const inspect = await runCli(t, ['inspect', run.output, '--test', 'tests/repeat.retest.ts > stays ready', '--repeat', '2'], { cwd: root, env: { NO_COLOR: '1' } })
+    assert.equal(inspect.exit.code, 0, inspect.stderr)
+    assert.match(inspect.stdout, /started retry 1/)
+    assert.match(inspect.stdout, /stays ready \(repeat 2\)/)
+    assert.match(inspect.stdout, /^ +Attempts +2, the last one passed$/m)
+  })
+
+  test('shares run with different retries still merge, and a merged run whose only trouble is an unsteady test is unsteady and exits 0', async (t) => {
+    const url = await flakyPage(t)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
+      'tests/alpha.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('alpha first')}\n${readyTest('alpha second')}`,
+      'tests/beta.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('beta')}`,
+    })
+    const retried = await runProject(t, root, { args: ['--shard=1/2', '--retries', '1'], timeouts: budgets() })
+    const plain = await runProject(t, root, { args: ['--shard=2/2'], timeouts: budgets() })
+    assert.deepEqual([retried.exit.code, retried.result?.status, plain.exit.code], [0, 'unsteady', 0], retried.stderr)
+
+    const mergedDir = join(root, 'merged-unsteady')
+    const merged = await runCli(t, ['report', 'merge', retried.output, plain.output, '--output', mergedDir], { cwd: root, env: { NO_COLOR: '1' } })
+    assert.equal(merged.exit.code, 0, merged.stderr)
+    assert.match(merged.stdout, /Unsteady +1 test did not pass at first, then passed on a retry/)
+    const result = readRunFolder(mergedDir).result
+    assert.deepEqual([result.status, result.exitCode, result.counts], ['unsteady', 0, { passed: 2, failed: 0, error: 0, notRun: 0, inconclusive: 0, unsteady: 1 }])
+    assert.equal(result.files.flatMap((file) => file.tests).find((item) => item.status === 'unsteady')?.attempts, 2)
   })
 })

@@ -52,8 +52,13 @@ function resultKey(testId: string, variant?: string, repeat?: number): string {
   return `${variant === undefined ? testId : `${testId} [${variant}]`}${repeat === undefined ? '' : ` #${repeat}`}`
 }
 
-// The statuses a failure card is made for once the run ends, from every event of the test.
-const carded: ReadonlySet<TestStatus> = new Set<TestStatus>(['failed', 'error', 'inconclusive'])
+/** The statuses a test gets a failure card for, made once the run ends from every event of the test. */
+export const cardedStatuses = ['failed', 'error', 'inconclusive', 'unsteady'] as const
+
+/** @example isCarded('unsteady') // true */
+export function isCarded(status: TestStatus): status is (typeof cardedStatuses)[number] {
+  return cardedStatuses.some((carded) => carded === status)
+}
 
 /** What a run's events say so far. Reporters and `inspect` read it; it never decides an outcome. */
 export class RunRecord {
@@ -179,9 +184,9 @@ export class RunRecord {
    * @example record.add(finished); print(record.test(finished.testId, finished.variantKey)); record.release(finished)
    */
   release(finished: EventOfType<'test.finished'>): void {
-    if (carded.has(finished.status)) return
     const test = this.test(finished.testId, finished.variantKey, finished.repeat)
-    if (test === undefined) return
+    // A retry comes after an attempt that did not pass, and the test's card is made from that attempt's events.
+    if (test === undefined || isCarded(finished.status) || test.started?.retry !== undefined) return
     // Set rather than deleted, so every record keeps one shape and none turns into a slower, larger dictionary.
     test.events = []
     test.started = undefined
