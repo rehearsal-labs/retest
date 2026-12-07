@@ -202,9 +202,14 @@ test(`a run that keeps a screen runs no retry, a test whose cleanup failed is no
   const site = await servePages(t, { '/': page })
   const config = `{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} }, retries: 2 }`
   const files = ['tests/retried.retest.ts']
+  // The kept screen is the host's until it releases it, so the host prints its events only after the release. On
+  // Windows the harness reads what the command holds as it reads the end of the run: by then the release has closed
+  // the screen, and nothing the command started may be left.
   const kept = hostScript({ config, files, options: "keep: 'on-failure', selection: { grep: 'passes on its second' }," })
+    .replace('const reporter: Reporter = {', 'const printed: string[] = []\nconst reporter: Reporter = {')
+    .replace('void process.stdout.write(', 'void printed.push(')
     .replace('const result = await runFiles(', 'const { result, held } = await runFiles(')
-    .replace('process.stderr.write(`result', 'await held?.release()\nprocess.stderr.write(`result')
+    .replace('process.stderr.write(`result', "await held?.release()\nprocess.stdout.write(printed.join(''))\nprocess.stderr.write(`result")
   const cleaned = hostScript({ config, files, options: "selection: { grep: 'passes on its second' }, prepare: { 'tests/retried.retest.ts': { cleanup: async () => { throw new Error('The cleanup failed.') } } }," })
   const fraction = hostScript({ config, files, options: 'retries: 1.5,' })
   const root = await writeProject(t, { 'package.json': '{ "type": "module" }\n', 'kept.ts': kept, 'cleaned.ts': cleaned, 'fraction.ts': fraction, 'tests/retried.retest.ts': retriedTests })
