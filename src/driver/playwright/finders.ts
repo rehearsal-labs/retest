@@ -11,6 +11,7 @@ import type { Locator } from './library.ts'
 import type { FilterOptions, FinderScope, Located, LocatedStep, Matches, RoleFinderOptions, StepContext } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../shared/page-url.ts'
+import { nearRequestFor } from '../../shared/near-match.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, testIdAttributeProblem, xpathProblem } from '../../protocol/locator.ts'
@@ -380,7 +381,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
   }
   await notePasswordFieldsInFrames(session)
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
-  const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts }, call)
+  const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts, near: reads.length === 1 ? nearRequestFor(first.recipe) : undefined }, call)
   const observed: { observation: Observation; keys: readonly string[] }[] = []
   for (const [index, read] of answer.reads.entries()) {
     const target = targets[index]
@@ -409,6 +410,7 @@ function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, 
     items,
     itemsTruncated: count > observedItemLimit,
     ...empty,
+    ...(read.near === undefined || read.near.length === 0 ? {} : { near: read.near }),
     ...(single?.valueWithheld === undefined ? {} : { valueWithheld: single.valueWithheld }),
     ...(read.shownItems === undefined && single?.shownText === undefined ? {} : { textWithheld: { text: single?.shownText ?? single?.text ?? null, items: items.map((item, index) => read.shownItems?.[index] ?? item.text) } }),
     ...(Object.keys(facts).length === 0 ? {} : { facts }),

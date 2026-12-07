@@ -16,6 +16,7 @@ import { formatObservationId } from '../protocol/observation-record.ts'
 import { cleanTitle, recordedTitle } from '../protocol/page-facts.ts'
 import { screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
 import { quoteText } from '../protocol/text.ts'
+import { notFoundNearDetails } from '../shared/near-match.ts'
 
 /** A page as an event records it: its origin and path, and its title when it has one. */
 export type PageFields = { pageUrl?: string; pageTitle?: string }
@@ -273,7 +274,7 @@ export class ServedObservations {
     const details = judgedDetails(recorded.expected, recorded.actual(observation), recorded.comparison)
     if (recorded.single && observation.count === 0) {
       const step = observation.emptyStep === undefined ? undefined : describeEmptyStep(served.locator, observation.emptyStep)
-      return { ...failure('not_found', `${locator} matched no element.${step === undefined ? '' : ` ${step}`}`), details }
+      return { ...failure('not_found', `${locator} matched no element.${step === undefined ? '' : ` ${step}`}`), details: { ...details, ...notFoundNearDetails(served.locator, observation) } }
     }
     if (recorded.single && observation.count > 1) return { ...failure('ambiguous', `${locator} matched ${observation.count} elements, and ${recorded.matcher} needs exactly one.`), details }
     const refused = observation.count === 1 ? recorded.refused?.(observation, locator) : undefined

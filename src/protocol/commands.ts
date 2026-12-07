@@ -173,6 +173,8 @@ export type Observation = {
   items: ObservedItem[]
   itemsTruncated: boolean
   emptyStep?: EmptyStep
+  /** Candidate values seen on the page when nothing matched, to suggest a near match or longer text. */
+  near?: string[]
   facts?: ObservedFacts
   /**
    * R1 (D143): the one match's `value` is a password field's, a field's Retest typed a secret into, or a native secure
@@ -393,6 +395,7 @@ export const observationSchema: Schema<Observation> = s.object({
   items: s.array(s.object({ text: s.string(), visible: s.boolean() })),
   itemsTruncated: s.boolean(),
   emptyStep: s.optional(emptyStepSchema),
+  near: s.optional(s.array(s.string())),
   facts: s.optional(observedFactsSchema),
   valueWithheld: s.optional(s.enum(withheldValues)),
   textWithheld: s.optional(s.object({ text: s.nullable(s.string()), items: s.array(s.string()) })),

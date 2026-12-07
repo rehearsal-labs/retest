@@ -66,12 +66,13 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
   const startedAt = now()
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0
+  let tries = 0
   let last: Look<Observed> | undefined
   let lastLookAt = startedAt
   for (;;) {
     // Rounded up, so a wait cut to the deadline ends at it; a timer that fires early leaves time, and the loop waits again.
     const waitToEndMs = deadline.waitToEndMs
-    const delay = smallestBudget(options.delays === undefined ? pollDelay(attempts) : (options.delays[Math.min(attempts, options.delays.length - 1)] ?? 0), waitToEndMs)
+    const delay = smallestBudget(options.delays === undefined ? pollDelay(tries) : (options.delays[Math.min(tries, options.delays.length - 1)] ?? 0), waitToEndMs)
     let after: ObserveAfter | undefined
     const changes = last?.changes
     if (changes === undefined) {
@@ -80,7 +81,7 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
         while (!deadline.reached) await sleep(deadline.waitToEndMs)
       }
     } else {
-      const floorMs = attempts === 1 ? secondLookFloorMs : lookFloorMs
+      const floorMs = tries === 1 ? secondLookFloorMs : lookFloorMs
       const pause = Math.min(Math.max(0, floorMs - elapsedMs(lastLookAt, now)), delay)
       if (pause > 0) await sleep(pause)
       if (pause > 0 && pause === waitToEndMs) {
@@ -90,14 +91,17 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
     }
     const result = await options.look(deadline.commandTimeoutMs, after)
     lastLookAt = now()
-    attempts++
+    tries++
     const seen = result.ok ? options.read(result) : undefined
     if (seen !== undefined) {
+      attempts++
       last = seen
       if (options.passes(seen.observation)) break
     } else if (!result.ok) {
-      const stopped = lookStopped(result.failure, { expired: deadline.expired, looked: last !== undefined, attempts, timeoutMs, location })
-      if (stopped !== undefined) return { last, attempts, startedAt, stopped }
+      const stopped = lookStopped(result.failure, { expired: deadline.expired, looked: last !== undefined, attempts: attempts + 1, timeoutMs, location })
+      if (stopped !== undefined) return { last, attempts: attempts + 1, startedAt, stopped }
+    } else {
+      attempts++
     }
     if (deadline.reached) break
   }

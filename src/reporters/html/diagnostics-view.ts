@@ -79,7 +79,7 @@ function sessionView(summary: DiagnosticsSummary, clock: TimelineClock, files: A
   const name = summary.app ?? summary.sessionId
   const consoleName = summary.scope?.source === 'owned_app' ? 'app log' : 'console'
   const heading = html`<h4>${name}: ${describeConsole(summary.console, consoleName)} · ${describeNetwork(summary.network)}</h4>`
-  const scope = summary.scope === undefined ? undefined : html`<p class="muted small words">${consoleName} covers ${describeScope(summary.scope.console)}; network covers ${describeScope(summary.scope.network)}${summary.scope.reason === undefined ? '' : `. ${summary.scope.reason}`}</p>`
+  const scope = summary.scope === undefined ? undefined : html`<p class="muted small words">${consoleName} covers ${describeScope(summary.scope.console)}; network covers ${describeScope(summary.scope.network)}</p>`
   const file = summary.path === undefined ? undefined : files.diagnostics(summary.path)
   const artifact = artifactLine(summary, file)
   const lines = file?.ok === true ? file.lines : []

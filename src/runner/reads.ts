@@ -9,6 +9,7 @@ import { notSupported } from '../driver/capabilities.ts'
 import { playwrightRouteMatches } from '../driver/playwright/network-patterns.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
+import { notFoundNearDetails } from '../shared/near-match.ts'
 import { describeRead, readWaitsForOne } from '../protocol/reads.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 
@@ -251,7 +252,7 @@ function ambiguous(request: Extract<ReadRequest, { kind: 'element' | 'waitFor' }
 
 function notFound(request: Extract<ReadRequest, { kind: 'element' }>, observation: Observation, waitedMs: number): Failure {
   const empty = observation.emptyStep === undefined ? undefined : describeEmptyStep(request.locator, observation.emptyStep)
-  return { class: 'not_found', message: `${describeRead(request)} found no element within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs } }
+  return { class: 'not_found', message: `${describeRead(request)} found no element within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs, ...notFoundNearDetails(request.locator, observation) } }
 }
 
 function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string): Failure {

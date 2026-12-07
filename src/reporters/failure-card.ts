@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { diagnosticsCardLines } from '../diagnostics/report.ts'
 import { evaluationCardLines } from '../evaluation/report.ts'
 import { holdsOneLabelNote } from '../protocol/locator-checks.ts'
+import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
 import { actionNotes, describeWrittenAction } from './actions.ts'
 import { canRerun, formatRerunCommand } from './commands.ts'
 import { plural, testTitle } from './format.ts'
@@ -174,10 +175,15 @@ function shownByHostChecks(
 }
 
 function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, FailureDetail> {
-  if (call?.type !== 'assertion.failed') return new Map()
-  const values = recordedValues(call)
-  const shown = new Map<string, FailureDetail>([['attempts', call.attempts]])
-  if (values !== undefined) shown.set('expected', values.expected).set('received', values.actual)
+  if (call === undefined) return new Map()
+  const shown = new Map<string, FailureDetail>()
+  if (call.failure.class === 'not_found') {
+    for (const key of ['near', 'longerText']) if (call.failure.details?.[key] !== undefined) shown.set(key, call.failure.details[key])
+  }
+  if (call.type !== 'assertion.failed') return shown
+  shown.set('attempts', call.attempts)
+  if (call.expected !== null) shown.set('expected', call.expected)
+  shown.set('received', call.actual)
   if (call.comparison !== undefined) shown.set('comparison', call.comparison)
   if (call.timeoutMs !== undefined) shown.set('timeoutMs', call.timeoutMs)
   return shown
@@ -293,10 +299,25 @@ export function recordedValues(call: FailingCall | undefined): RecordedValues | 
  * does a screenshot comparison's, which names the baseline's file, the ratio of pixels and how many may differ, and an
  * Android text check's whose text may be the view's content description.
  */
-export function messageRepeatsValues(card: FailureCard): boolean {
+function messageRepeatsValues(card: FailureCard): boolean {
   if (card.call?.type === 'assertion.failed' && card.call.matcher === 'toHaveScreenshot') return false
   if (card.failure !== undefined && holdsOneLabelNote(card.failure.message)) return false
   return card.failure?.class === 'check_failed' && recordedValues(card.call) !== undefined
+}
+
+/** The message and optional R9 hint a card prints beside a failing call. */
+export function cardText(card: FailureCard): { readonly message?: string; readonly hint?: string } {
+  const { failure, call } = card
+  if (failure === undefined) return {}
+  if (failure.class === 'not_found') {
+    const near = describeNotFoundNear(call?.locator, failure.details)
+    if (near !== undefined) return near
+  }
+  const values = recordedValues(call)
+  const hint = failure.class === 'check_failed' && call?.type === 'assertion.failed' && call.matcher === 'toHaveText' && values !== undefined
+    ? wholeTextHint(values.expected.text, values.actual.text, call.comparison)
+    : undefined
+  return { ...(messageRepeatsValues(card) ? {} : { message: failure.message }), ...(hint === undefined ? {} : { hint }) }
 }
 
 /**

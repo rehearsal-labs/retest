@@ -358,6 +358,17 @@ describe('a route answer the report says was refused', () => {
     const text = await refusedBy('route-withheld', 'R1')
     assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Retest withheld under R1, so the page saw a network error"), text)
   })
+
+  test('omits the long scope reason paragraph in HTML diagnostics', async () => {
+    const reason = "Playwright names each request by the frame that made it, so a dedicated worker's request is recorded as its page's."
+    const events = configRun(root).map((event) =>
+      event.type === 'diagnostics.finished' && event.diagnostics.scope !== undefined
+        ? { ...event, diagnostics: { ...event.diagnostics, scope: { ...event.diagnostics.scope, reason } } }
+        : event,
+    )
+    const html = await reportOf(writeFolder(root, 'no-scope-reason', { events, result: resultOf(events), files: configFiles() }))
+    assert.equal(visible(html).includes(reason), false)
+  })
 })
 
 describe('retest report and --reporter html', () => {

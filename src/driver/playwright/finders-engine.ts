@@ -1,5 +1,6 @@
 import type { LookFacts, ObservedFacts, WithheldFact } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
+import type { NearRequest } from '../../shared/near-match.ts'
 import type { FrameView, InView } from './finders-viewport.ts'
 import { randomBytes } from 'node:crypto'
 import { observedItemLimit } from '../../protocol/commands.ts'
@@ -153,6 +154,37 @@ export const lookEngineSource: string = String.raw`(() => {
     const code = text.charCodeAt(titleLimit - 1)
     return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
   }
+  const roleTags = { button: 'button,input[type=button],input[type=submit],input[type=reset]', link: 'a[href]', heading: 'h1,h2,h3,h4,h5,h6', listitem: 'li', checkbox: 'input[type=checkbox]', radio: 'input[type=radio]', combobox: 'select', textbox: 'input,textarea' }
+  const cleanNear = (value) => value.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
+  const nearOf = (near) => {
+    const roots = [document]
+    for (let index = 0; index < roots.length; index += 1) for (const element of roots[index].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
+    const seen = new Set()
+    const safe = (text, element) => !text || (element && typedFieldOf(element) !== undefined && holdsTypedValue(text, element)) ? '' : text
+    if (near.attr) {
+      for (const root of roots) for (const element of root.querySelectorAll('[' + near.attr + ']')) {
+        const text = safe(cleanNear(element.getAttribute(near.attr) || ''), element)
+        if (text && text.length <= 200 && seen.size < 100) seen.add(text)
+      }
+      return [...seen]
+    }
+    const sought = near.text ? cleanNear(near.text) : '', lower = sought.toLowerCase()
+    let bestVisible, bestHidden
+    const selector = near.by === 'label' ? 'label,[aria-label]' : near.by === 'role' ? '[role="' + near.role + '"]' + (roleTags[near.role] ? ',' + roleTags[near.role] : '') : '*'
+    for (const root of roots) for (const element of root.querySelectorAll(selector)) {
+      if (skipped.includes(element.localName) || (near.by === 'text' && (element.localName === 'html' || element.localName === 'body') && element.children.length > 0)) continue
+      const raw = (near.by === 'text' ? '' : (element.getAttribute('aria-label') || '')) || (near.by === 'role' && element instanceof HTMLInputElement && (element.type === 'button' || element.type === 'submit' || element.type === 'reset') ? element.value : writtenTextOf(element))
+      const text = safe(cleanNear(raw), element)
+      if (!text || text.length > 500) continue
+      if (sought && text.length > sought.length && (text.includes(sought) || text.toLowerCase().includes(lower))) {
+        if (isVisible(element)) { if (bestVisible === undefined || text.length < bestVisible.length) bestVisible = text }
+        else if (bestHidden === undefined || text.length < bestHidden.length) bestHidden = text
+      }
+      if ((near.by !== 'text' || element.children.length === 0) && text.length <= 80 && seen.size < 100) seen.add(text)
+    }
+    const best = bestVisible ?? bestHidden
+    return best === undefined ? [...seen] : [best, ...[...seen].filter((item) => item !== best)]
+  }
   // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one.
   // The value and the enabled state are read as Playwright's checks read them (finders-states.ts), and the facts a check
   // or a read asked for in 'wanted' besides (finders-states.ts, finders-reads-source.ts).
@@ -178,6 +210,10 @@ export const lookEngineSource: string = String.raw`(() => {
     if (wanted.classes && classesWithheld === undefined) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
     if (wanted.texts) read.facts = textsOf(found)
     if (classesWithheld !== undefined) read.facts = { ...read.facts, withheld: classesWithheld, holdsFieldValue: true }
+    if (found.length === 0 && wanted.near) {
+      const candidates = nearOf(wanted.near)
+      if (candidates.length > 0) read.near = candidates
+    }
     if (found.length !== 1) return read
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }
@@ -305,6 +341,7 @@ export type EngineRead = {
   frame?: FrameFacts
   classes?: string[]
   facts?: ObservedFacts
+  near?: string[]
 }
 
 /** The document an answer ran in, as it stood: its address and title, each cut at Retest's limit, their whole lengths, and its change count. */
@@ -336,6 +373,7 @@ const readSchema: Schema<EngineRead> = s.object({
   frame: s.optional(frameFactsSchema),
   classes: s.optional(s.array(s.string())),
   facts: s.optional(observedFactsSchema),
+  near: s.optional(s.array(s.string())),
 })
 
 const answerSchema: Schema<EngineAnswer> = s.object({
@@ -361,6 +399,7 @@ export type AnswerFlags = {
   readonly frameCheck?: boolean
   readonly frameView?: boolean
   readonly facts?: LookFacts | undefined
+  readonly near?: NearRequest | undefined
 }
 
 let requests = 0
@@ -388,7 +427,8 @@ export function collectPart(request: string, group: number): string {
 export function answerPart(request: string, groups: number, flags: AnswerFlags = {}): string {
   const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}${flags.frameView === true ? 'v' : ''}`
   // The facts a check or a read asked for cross as base64url, which holds no character a selector reads.
-  const facts = flags.facts === undefined ? '' : `:${Buffer.from(JSON.stringify(flags.facts)).toString('base64url')}`
+  const payload = flags.facts === undefined && flags.near === undefined ? undefined : { ...flags.facts, ...(flags.near === undefined ? {} : { near: flags.near }) }
+  const facts = payload === undefined ? '' : `:${Buffer.from(JSON.stringify(payload)).toString('base64url')}`
   return ownPart(lookEngineName, `a:${request}:${groups}:${letters}${facts}`)
 }
 
