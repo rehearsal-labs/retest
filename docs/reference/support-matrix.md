@@ -32,6 +32,7 @@ Retest claims a capability works only where a test in this repository exercises 
 | Raw Playwright access (`{ raw: true }`) | Checked | Checked | Checked |
 | Headed browser (`headless: false` / `--headed`) | Chrome and Chromium checked (`headless: false`, including Linux under `Xvfb`; without a display, the launch error does not name the missing display) | Not yet checked | Not yet checked |
 | Watch mode (`--watch`) | Checked on macOS and Linux (Windows and real terminal raw mode not yet checked) | Not yet checked | Not yet checked |
+| Shares, report merge and repeats (`--shard`, `report merge`, `--repeat-each`) | Checked (Electron and phones not yet checked) | Not yet checked | Not yet checked |
 | Test inboxes (`inbox()`) | Checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked |
 
 Channel notes:

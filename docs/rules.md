@@ -1,6 +1,6 @@
 # Trust rules
 
-After this page you can read every rule Retest enforces (R1 to R9), understand why a step was refused or warned, and decide when to use strict mode or raw Playwright access.
+After this page you can read every rule Retest enforces (R1 to R9), understand why a step was refused or warned, and decide when to turn strict mode off or use raw Playwright access.
 
 Retest holds every test to nine rules. Each rule stops a test from passing while the app is broken, or stops a secret from leaving a run. Two words this page uses: a **look** is Retest reading the page to find an element and its state, and a **record** is what a run writes down (events, result and reports).
 
@@ -38,7 +38,7 @@ Retest types each secret itself so test code never needs its value, and keeps ev
 - Retest withholds screenshots and recording frames while a secret may appear in a field that shows plain text, while keeping masked `<input type="password">` captures (except on Edge, where a browser button can reveal password text). See [Artifacts and events reference](reference/artifacts-and-events.md) for the full pixel withholding rules and limits.
 - A step keeps its picture only when its tree holds no secret Retest knows. The tree holds the headings, alerts, status messages and controls a look reads. A secret elsewhere can still show in a step's picture, as in a failure picture: in other text, in a `srcdoc` frame, in a frame of another origin, or past the tree's first 60 lines.
 
-**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user); text redaction never hides a secret the app draws onto the page in pixels; a function secret is hidden only from its first read onward (text files are redacted again when the run finishes, unless killed outright); a check of a withheld value still tells the test one fact about it (for example, `toHaveValue(/^h/)` says whether the value starts with `h`); and a closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach.
+**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user); text redaction never hides a secret the app draws onto the page in pixels; a function secret is hidden only from its first read onward (text files are redacted again when the run finishes, unless killed outright); a check of a withheld value still tells the test one fact about it (for example, `toHaveValue(/^h/)` says whether the value starts with `h`); and a closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach. `retest inspect` does not hide a secret in its code frame. The terminal card from `retest run` does.
 
 **To do:** fill with `secret('name')` and list allowed origins in `secretOrigins`.
 
@@ -70,6 +70,7 @@ Work Retest could not finish, such as a lost browser or an input whose delivery 
 - Once an action is handed to Playwright, a lost browser or timeout after input may have gone ends `outcome_unknown` (never retried).
 - An action still running when the test body ends fails the test as `outcome_unknown`.
 - A test that never ran ends `not_run`, never `passed`.
+- For an app with `start`, Retest asks the app's `ready` address again after each test, with a 1 s limit. No answer ends the test as not finished: class `session_lost`, label `Server lost`, exit 2 (or exit 1 if another test failed). An app with only `baseUrl` is not asked between tests.
 
 **To do:** inspect whether input arrived, fix what stopped the run, and rerun the test.
 
@@ -77,7 +78,7 @@ Work Retest could not finish, such as a lost browser or an input whose delivery 
 
 Nothing in a run turns a failure into a pass.
 
-Not a retry, not a later passing check, not a `try/catch` in the test, and not an action inside `expect.poll()`. A failed check caught by test code still fails the test.
+Not a retry, not a later passing check, not a `try/catch` in the test, and not an action inside `expect.poll()`. A failed check caught by test code still fails the test. A failure the test caught keeps its check message, carries `details.rule: "R5"`, and prints the card note "R5 failure-is-final: the test caught this failure. A caught failure still fails the test."
 
 **To do:** let failures stand and fix the cause.
 
@@ -141,10 +142,12 @@ A test can opt into Playwright's own `Page` with `{ raw: true }` and `await page
 
 ## Strict runs
 
-Enable strict mode with `--strict` or `strict: true` in `retest.config.ts` or `runFiles`:
+Every run is strict by default.
 
-- Any test with a rule warning causes the run to exit 2.
-- Any test declaring `{ raw: true }` is refused before any browser launches.
+- Any test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
+- Any test declaring `{ raw: true }` does not start.
+- Pass `--no-strict`, or set `strict: false` in `retest.config.ts` or `runFiles`, to let a warned run exit 0 and to run `{ raw: true }` tests. Warnings are still printed.
+- `--strict` is still accepted and wins over `strict: false` in the config. Passing `--strict` and `--no-strict` together is a usage error.
 - Advisory AI check warnings and `unguardedSteps` do not fail a strict run.
 
 ## What drivers do not enforce

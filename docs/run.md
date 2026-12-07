@@ -1,6 +1,6 @@
 # Run tests
 
-After this page you can run and filter tests, choose browsers and devices, control parallelism and timeouts, pick reporters, and interpret exit codes.
+After this page you can run and filter tests, choose browsers and devices, split runs into shares, repeat tests, control parallelism and timeouts, pick reporters, and read exit codes.
 
 For every command and flag, see [CLI reference](reference/cli.md).
 
@@ -65,6 +65,51 @@ Shown Chrome and Chromium windows are checked (`headless: false`, including Linu
 - `--browsers <n>`: browser instances per target (default: one per worker).
 - **Locks:** declare `locks: ['inbox']` in `retest.config.ts` and `{ locks: ['inbox'] }` on tests that share external state (such as one mailbox or counter). Tests sharing a lock never overlap across workers within one run. Waiting for a lock does not consume the test timeout.
 
+## Shares and repeats
+
+### Split a run into shares (`--shard`)
+
+Pass `--shard=<i>/<n>` (or `--shard <i>/<n>`) to run one share of the test files:
+
+```sh
+npx retest run --shard=1/4 --output retest-share-1
+npx retest run --shard=2/4 --output retest-share-2
+npx retest run --shard=3/4 --output retest-share-3
+npx retest run --shard=4/4 --output retest-share-4
+```
+
+- Retest sorts test files by path and cuts them into `n` shares of near equal size.
+- Every share plans the whole selection first. `test.only`, filters and setups mean the same in each share.
+- A share with no tests exits 0 and prints `Share <i>/<n> has no tests to run.`, only when the whole selection has tests to run. When the whole selection matches nothing or only skipped tests, every share exits 2 with the same message a whole run gives.
+- Every share must get the same files, filters (`--grep`, `--tag`, `--target`, `--last-failed`), strict setting and `--repeat-each`. Each share writes a fingerprint of the selection that `retest report merge` compares.
+
+### Merge shares (`retest report merge`)
+
+Combine sharded run folders into one new run folder:
+
+```sh
+npx retest report merge retest-share-1 retest-share-2 retest-share-3 retest-share-4 --output retest-merged
+```
+
+- `retest report merge <folder>... [--output <dir>]` writes `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html` into a new folder (default `.retest/runs/<time>`). It prints the terminal summary.
+- The merged folder does not hold the shares' `logs/`.
+- Merge takes sharded run folders only. It exits 2 and names the folders when a share is missing, given twice, of another total, from another selection, or names a file it cannot copy safely.
+- The merged exit code is worked out again from the merged tests and is never better than the worst share: `0` passed, `1` a test failed, `2` a share is incomplete or the run could not check everything, `130` interrupted, `143` stopped by SIGTERM.
+
+### Repeat each test (`--repeat-each`)
+
+Pass `--repeat-each <n>` to run each chosen test `n` times:
+
+```sh
+npx retest run tests/tasks.retest.ts --repeat-each 5
+```
+
+- Each repeat is its own result (`repeat: 1` to `n` when `n` is 2 or more). One failed repeat fails the run. Setups run once per target.
+- Repeats of a test run in the file's process. A value kept at the top of the file carries from one repeat to the next.
+- Open one repeat with `npx retest inspect <run-folder> --test "<id>" --repeat <k>`. Failure cards, the agent's `next:` line and `report.html` name the repeat.
+
+Shares, report merge and repeats are not yet checked on Firefox, WebKit, Electron or phones.
+
 ## Timeouts
 
 Defaults (milliseconds): `collection=10000`, `setup=60000`, `action=10000`, `navigation=30000`, `assertion=5000`, `test=60000`, `cleanup=10000`.
@@ -89,9 +134,15 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 
 ## Strict runs and warnings
 
+Every run is strict by default.
+
 A test that proves nothing about the page (no checks, only value or AI checks, checks only on locators that never matched, or checks only on a route-mocked main document) gets a `Warning: R2 must-check`.
 
-Pass `--strict` (or set `strict: true` in `retest.config.ts`) so any rule warning exits 2 and tests with `{ raw: true }` are refused before any browser starts. Advisory AI warnings never stop a run.
+- In a strict run, a test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
+- A test declaring `{ raw: true }` does not start in a strict run.
+- Pass `--no-strict`, or set `strict: false` in `retest.config.ts`, for the old behaviour: warned runs exit 0 and `{ raw: true }` tests run. Warnings are still printed.
+- `--strict` is still accepted and wins over `strict: false` in the config. Passing `--strict` and `--no-strict` together is a usage error.
+- Advisory AI warnings never stop a run.
 
 ## Recording a run
 
@@ -147,8 +198,8 @@ npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
 | --- | --- |
 | `0` | All selected tests passed and cleaned up. |
 | `1` | At least one test failed a check, host check, required AI check or strict diagnostics rule. |
-| `2` | Usage error, invalid config, missing secret, setup/collection/cleanup failure, lost browser, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or rule warning / raw access under `--strict`. |
+| `2` | Usage error, invalid config, missing secret, setup/collection/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning or `{ raw: true }` test in a strict run (the default). |
 | `130` | Interrupted by Ctrl+C (SIGINT) or programmatic stop. |
 | `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
 
-Signals (`130`, `143`) take precedence over `2`, and run-level trust failures (`2`) take precedence over `1`.
+Signals (`130`, `143`) take precedence over `2`, and run-level trust failures (`2`) take precedence over `1`. A dead app server in the same run as an unrelated failed test exits `1`, not `2`.

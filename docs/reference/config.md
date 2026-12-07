@@ -22,7 +22,7 @@ After this page you can configure every key in `retest.config.ts`, including tar
 | `diagnostics` | Console/network capture, `strict`, `requireComplete` and `limits` |
 | `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`, `nativeWithholding`) |
 | `pixels` | Per-app pixel capture rules (`{ screenshots?: 'allowed' \| 'never', recordings?: 'allowed' \| 'never' }`) |
-| `strict` | `true` exits 2 on rule warnings and refuses `{ raw: true }` tests |
+| `strict` | Default `true`: exits 2 on rule warnings and refuses `{ raw: true }` tests. Set `false` to let warned runs exit 0 and run `{ raw: true }` tests |
 
 Names for apps, targets, secrets, inboxes, tags, states and locks start with a letter and hold letters, digits, `_` and `-` (tags cannot be `and`, `or` or `not`). Relative `executablePath`, `appPath` and `start.cwd` resolve from the config file's directory. Unknown keys fail validation with exit 2.
 
@@ -101,6 +101,8 @@ start: { command: 'npm run dev', ready: 'http://127.0.0.1:4173', cwd: './app', t
 ```
 
 If `ready` already accepts connections, Retest reuses it and leaves it running. Otherwise Retest launches `command` in its own process group (`sh` on macOS/Linux, `cmd.exe` on Windows), logs to `logs/app-<name>.log`, waits for any HTTP response at `ready`, and stops the process group when the run ends.
+
+After each test, Retest asks `ready` again with a 1 s limit. No answer ends the test as not finished (`session_lost`, labelled `Server lost`, exit 2, or exit 1 if another test failed). An app with only `baseUrl` is not asked between tests.
 
 ## Locks, resources and leases
 
