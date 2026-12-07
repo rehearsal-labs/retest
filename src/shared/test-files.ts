@@ -12,6 +12,11 @@ export const playwrightSpecSuffixes: readonly string[] = playwrightFileSuffixes.
 
 const skippedFolders = new Set(['node_modules'])
 
+/** Whether a folder name is skipped when walking a project for tests or file changes. */
+export function isSkippedFolder(name: string): boolean {
+  return name.startsWith('.') || skippedFolders.has(name)
+}
+
 /**
  * Every test file under `root`, as POSIX paths relative to it, in order: every file whose name ends in one of
  * `suffixes`, Retest's own by default. Folders whose names start with a dot and `node_modules` are skipped, and
@@ -24,7 +29,7 @@ export function findTestFiles(root: string, suffixes: readonly string[] = [testF
   const walk = (folder: string): void => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       const path = join(folder, entry.name)
-      if (entry.isDirectory() && !entry.name.startsWith('.') && !skippedFolders.has(entry.name)) walk(path)
+      if (entry.isDirectory() && !isSkippedFolder(entry.name)) walk(path)
       else if (entry.isFile() && suffixes.some((suffix) => entry.name.endsWith(suffix))) found.push(relativePosixPath(root, path))
     }
   }

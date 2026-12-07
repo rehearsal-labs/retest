@@ -214,10 +214,12 @@ describe('help, version and commands', () => {
       '--headed',
       '--agent',
       '--no-agent',
+      '--record <when>',
+      '--watch',
     ]) {
       assert.ok(stdout.includes(option), option)
     }
-    for (const unbuilt of ['--watch', '--retries', '--dry-run', '--repeat-each', 'github', '--project']) {
+    for (const unbuilt of ['--retries', '--dry-run', '--repeat-each', 'github', '--project']) {
       assert.ok(!stdout.includes(unbuilt), unbuilt)
     }
     assert.match(stdout, /--reporter <name> {9}Terminal output: human, jsonl, agent, html or junit\./)
