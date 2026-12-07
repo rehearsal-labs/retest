@@ -118,13 +118,14 @@ export type InspectCommandOptions = {
   runFolder: string
   testId?: string | undefined
   targets?: Variant | undefined
+  repeat?: number | undefined
   json?: boolean
 }
 
 /** @example formatInspectCommand({ runFolder: 'runs/a', json: true }) // 'npx retest inspect runs/a --json' */
 export function formatInspectCommand(options: InspectCommandOptions, platform: NodeJS.Platform = process.platform): string {
   const parts = [retestCommand, 'inspect', shellQuote(commandPath(options.runFolder, platform), platform)]
-  if (options.testId !== undefined) parts.push('--test', shellQuote(options.testId, platform), ...targetOptions(options.targets, platform))
+  if (options.testId !== undefined) parts.push('--test', shellQuote(options.testId, platform), ...targetOptions(options.targets, platform), ...(options.repeat === undefined ? [] : ['--repeat', String(options.repeat)]))
   if (options.json === true) parts.push('--json')
   return parts.join(' ')
 }

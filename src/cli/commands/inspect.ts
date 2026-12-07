@@ -7,6 +7,7 @@ import type { CliDependencies, Command } from '../command.ts'
 import { resolve } from 'node:path'
 import { matchesTargets, variantKey } from '../../protocol/variant.ts'
 import { createStyle } from '../../reporters/style.ts'
+import { parseCount } from '../../runner/schedule.ts'
 import { listWords } from '../../shared/list-words.ts'
 import { readTargetPairs } from '../app-pairs.ts'
 import { flag, list, parseArguments, value } from '../arguments.ts'
@@ -37,6 +38,7 @@ const options = {
     placeholder: '<app=name>',
     description: 'With --test, the target it ran on, when it ran on several.\nRepeat for other apps',
   }),
+  repeat: value({ placeholder: '<n>', description: 'With --test, which repeat to show, counted from 1' }),
 }
 
 export const inspectCommand: Command = {
@@ -59,8 +61,11 @@ export const inspectCommand: Command = {
     const testId = parsed.value('test')
     const json = parsed.flag('json')
     const targets = readTargets(parsed.list('target'))
+    const repeat = parsed.value('repeat') === undefined ? undefined : parseCount(parsed.value('repeat') ?? '', '--repeat')
+    if (typeof repeat === 'string') throw new UsageError(repeat)
     if (testId === undefined && targets !== undefined) throw new UsageError('--target picks a test\'s target, so it needs --test.')
-    if (testId !== undefined) await writeTest({ folder, shown, path: resolve(dependencies.cwd, shown), testId, targets, json }, dependencies)
+    if (testId === undefined && repeat !== undefined) throw new UsageError('--repeat picks one repeat of a test, so it needs --test.')
+    if (testId !== undefined) await writeTest({ folder, shown, path: resolve(dependencies.cwd, shown), testId, targets, repeat, json }, dependencies)
     else if (json) dependencies.stdout.write(`${JSON.stringify(folder.result, null, 2)}\n`)
     else await writeRun(folder, shown, dependencies)
     return 0
@@ -79,7 +84,7 @@ async function readFolder(folder: string, shown: string): Promise<RunFolder> {
   }
 }
 
-type TestRequest = { folder: RunFolder; shown: string; path: string; testId: string; targets: Variant | undefined; json: boolean }
+type TestRequest = { folder: RunFolder; shown: string; path: string; testId: string; targets: Variant | undefined; repeat: number | undefined; json: boolean }
 
 async function writeTest(request: TestRequest, dependencies: CliDependencies): Promise<void> {
   const [{ recordEvents }, { readTestDiagnostics, renderTestDiagnostics }, { runTargets }, { renderTimeline }, { testCard }, { renderCard }] = await Promise.all([
@@ -91,7 +96,7 @@ async function writeTest(request: TestRequest, dependencies: CliDependencies): P
     import('../../reporters/human-card.ts'),
   ])
   const { folder, shown, testId } = request
-  const test = findTest(folder, testId, request.targets)
+  const test = findTest(folder, testId, request.targets, request.repeat)
   const record = recordEvents(folder.events)
   const events = record.test(testId, test.variantKey, test.repeat)?.events ?? []
   const diagnostics = readTestDiagnostics(request.path, test)
@@ -129,18 +134,22 @@ function readTargets(texts: readonly string[]): Variant | undefined {
   return texts.length === 0 ? undefined : readTargetPairs(texts)
 }
 
-function findTest(folder: RunFolder, testId: string, targets: Variant | undefined): TestResult {
+function findTest(folder: RunFolder, testId: string, targets: Variant | undefined, repeat: number | undefined): TestResult {
   const tests = folder.result.files.flatMap((file) => file.tests)
   const matching = tests.filter((candidate) => candidate.testId === testId)
   if (matching.length === 0) throw unknownTest(testId, tests)
   const kept = matching.filter((candidate) => matchesTargets(candidate.variant, targets ?? {}))
-  const [only] = kept
-  if (kept.length === 1 && only !== undefined) return only
-  const ran = listWords(matching.map((candidate) => (candidate.variant === undefined ? 'no target' : variantKey(candidate.variant))), 'and')
+  const ran = listWords([...new Set(matching.map((candidate) => (candidate.variant === undefined ? 'no target' : variantKey(candidate.variant))))], 'and')
   if (kept.length === 0) {
     throw new CliError(`"${testId}" did not run on ${variantKey(targets ?? {})} in this run. It ran on ${ran}.`)
   }
-  throw new UsageError(`"${testId}" ran on ${ran}. Name one with --target, such as --target ${kept[0]?.variantKey ?? ''}.`)
+  if (new Set(kept.map((candidate) => candidate.variantKey ?? '')).size > 1) throw new UsageError(`"${testId}" ran on ${ran}. Name one with --target, such as --target ${kept[0]?.variantKey ?? ''}.`)
+  if (repeat === undefined && kept.length === 1 && kept[0] !== undefined) return kept[0]
+  if (repeat === undefined) throw new UsageError(`"${testId}" ran ${kept.length} repeats (${listWords(kept.map((c) => String(c.repeat ?? 1)), 'and')}). Name one with --repeat, such as --repeat ${kept[0]?.repeat ?? 1}.`)
+  const found = kept.find((candidate) => candidate.repeat === repeat)
+  if (found !== undefined) return found
+  const repeats = kept.flatMap((candidate) => (candidate.repeat === undefined ? [] : [String(candidate.repeat)]))
+  throw new CliError(repeats.length === 0 ? `"${testId}" did not repeat in this run, so it has no repeat ${repeat}.` : `"${testId}" has no repeat ${repeat} in this run. Its repeats are ${listWords(repeats, 'and')}.`)
 }
 
 function unknownTest(testId: string, tests: readonly TestResult[]): CliError {

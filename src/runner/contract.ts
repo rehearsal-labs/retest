@@ -118,9 +118,7 @@ export type RunOptions = {
    * or the files that use it. Absent: one browser for each worker that has a file to run.
    */
   browsers?: number
-  /** One share of the test files, in fixed path order. A share with no tests exits 0. */
   shard?: Shard
-  /** How many times to run each chosen test. Every repeat is its own result. */
   repeatEach?: number
   /**
    * Refuses a run whose files mark any test or block with `only`, as a usage failure before any test runs. The text

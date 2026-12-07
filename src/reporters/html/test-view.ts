@@ -169,7 +169,7 @@ function notRunNote(test: TestResult, context: ReportContext): Markup | undefine
 
 function commands({ test, card }: TestEntry, context: ReportContext): Markup {
   const targets = card?.test?.targets ?? namingTargets(test.variant, context.targets)
-  const inspect = formatInspectCommand({ runFolder: context.input.shown, testId: test.testId, targets })
+  const inspect = formatInspectCommand({ runFolder: context.input.shown, testId: test.testId, targets, repeat: test.repeat })
   const rerun = card?.rerun === undefined ? undefined : html`<dt>Rerun</dt><dd><code class="words">${card.rerun}</code></dd>`
   return html`<dl class="check-lines">${rerun}<dt>Inspect</dt><dd><code class="words">${inspect}</code></dd></dl>`
 }

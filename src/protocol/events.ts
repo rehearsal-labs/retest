@@ -82,7 +82,6 @@ export type TestStatus = 'passed' | 'failed' | 'error' | 'not_run' | 'inconclusi
 export type RunStatus = 'passed' | 'failed' | 'error' | 'interrupted'
 /** 130 and 143 are a run stopped by SIGINT and by SIGTERM. */
 export type ExitCode = 0 | 1 | 2 | 130 | 143
-/** One share of a sharded run, counted from 1: `current` of `total`. */
 export type Shard = { current: number; total: number }
 /** `skipped` is present only when a test was skipped, so a run without one reads as runs did before skipping. */
 export type Counts = { passed: number; failed: number; error: number; notRun: number; inconclusive: number; skipped?: number }
@@ -170,7 +169,7 @@ export type EventStamp = {
  */
 type Common = { session?: string }
 type TestScope = { testId: string; attemptId: string }
-/** Which run of the test an attempt is: its variant, and its repeat number from 1 when `--repeat-each` is above 1. */
+/** Which run of the test an attempt is, when the run has a config. The parent adds it to every attempt's events. */
 type VariantScope = { variant?: Variant; variantKey?: string; repeat?: number }
 type AttemptScope = TestScope & VariantScope
 type StepScope = AttemptScope & { stepId?: string }
@@ -825,7 +824,7 @@ export type EventBody =
           })
         | {
             type: 'run.finished'
-            resultFacts?: { startedAt: string; finishedAt: string; namedApps?: true }
+            resultFacts?: { startedAt: string; finishedAt: string; namedApps?: true; shardFingerprint?: string }
             status: RunStatus
             exitCode: ExitCode
             complete: boolean
@@ -856,7 +855,6 @@ const names = s.optional(s.array(s.string()))
 export const testStatusSchema: Schema<TestStatus> = s.enum(['passed', 'failed', 'error', 'not_run', 'inconclusive', 'skipped'])
 export const runStatusSchema: Schema<RunStatus> = s.enum(['passed', 'failed', 'error', 'interrupted'])
 export const exitCodeSchema: Schema<ExitCode> = s.union([s.literal(0), s.literal(1), s.literal(2), s.literal(130), s.literal(143)])
-export const shardSchema: Schema<Shard> = s.object({ current: s.number({ integer: true, min: 1 }), total: s.number({ integer: true, min: 1 }) })
 export const countsSchema: Schema<Counts> = s.object({
   passed: count,
   failed: count,
@@ -1045,7 +1043,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
       commandLineTimeouts: s.optional(partialTimeoutsSchema),
       workers: s.optional(s.number({ integer: true, min: 1 })),
       browsers: s.optional(s.number({ integer: true, min: 1 })),
-      shard: s.optional(shardSchema),
+      shard: s.optional(s.object({ current: s.number({ integer: true, min: 1 }), total: s.number({ integer: true, min: 1 }) })),
       repeatEach: s.optional(s.number({ integer: true, min: 2 })),
       playwright: s.optional(s.literal(true)),
       reporter: s.string(),
@@ -1363,7 +1361,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
   s.object({
     ...envelope,
     type: s.literal('run.finished'),
-    resultFacts: s.optional(s.object({ startedAt: s.string(), finishedAt: s.string(), namedApps: s.optional(s.literal(true)) })),
+    resultFacts: s.optional(s.object({ startedAt: s.string(), finishedAt: s.string(), namedApps: s.optional(s.literal(true)), shardFingerprint: s.optional(s.string()) })),
     status: runStatusSchema,
     exitCode: exitCodeSchema,
     complete: s.boolean(),

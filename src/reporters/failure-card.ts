@@ -33,6 +33,7 @@ export type CardTest = {
   status: TestStatus
   durationMs: number
   targets?: Variant
+  repeat?: number
 }
 
 type CardSubject = { test: CardTest; fileProblem?: never } | { test?: never; fileProblem: FileProblem }
@@ -190,7 +191,7 @@ function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, Failure
  */
 export function testCard(test: TestResult, options: CardOptions): FailureCard {
   const record = options.record.test(test.testId, test.variantKey, test.repeat)
-  const events = record?.events ?? []
+  const events = (record?.events ?? []).filter((event) => !('attemptId' in event) || event.attemptId === test.attemptId)
   const call = findFailingCall(events, test.failure)
   const failedChecks = failedHostChecks(events, test)
   const hostCheck = call === undefined ? failedChecks.find((check) => sameFailure(check.failure, test.failure)) : undefined
@@ -212,7 +213,7 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
       ...(describePath === undefined ? {} : { describePath }),
       status,
       durationMs,
-      ...(targets === undefined ? {} : { targets }),
+      ...(targets === undefined ? {} : { targets }), ...(test.repeat === undefined ? {} : { repeat: test.repeat }),
     },
     ...(variant === undefined ? {} : { variant }),
     ...(failure === undefined ? {} : { failure }),

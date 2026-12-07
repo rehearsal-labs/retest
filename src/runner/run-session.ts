@@ -31,7 +31,7 @@ import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import type { CheckedPages } from './run-host-checks.ts'
 import type { BodyReport, InboxAccess, RunningTestOptions } from './running-test.ts'
-import type { Attempt, Visit } from './schedule.ts'
+import type { Attempt, Schedule, Visit } from './schedule.ts'
 import type { RunJudges } from './fingerprint.ts'
 import type { HostPreparations, TestPreparation } from './preparation.ts'
 import type { AcquiredStage, HeldApp, ResourceLease, ResourceNeed } from './resources.ts'
@@ -102,7 +102,7 @@ import { runConfig } from './run-config.ts'
 import { runHostChecks } from './run-host-checks.ts'
 import { AttemptRecorder, discoverMediaLocation, LeftoverSweep, RunMedia, startMediaProcess } from './run-media.ts'
 import { abortGraceMs, RunningTest } from './running-test.ts'
-import { attemptKey, phasesOf, scheduleRun, shardFiles, shardRepeatProblems } from './schedule.ts'
+import { attemptKey, phasesOf, scheduleRun, selectionFingerprint, shardFiles, shardPlan, shardRepeatProblems } from './schedule.ts'
 import { AttemptScreenshots, pictureApp, ScreenshotBaselines } from './screenshot-baselines.ts'
 import { SecretFiller, secretValuesProblem, secretVariables } from './secrets.ts'
 import { emptySelectionFailure, selectionProblem, testSelected, variantSelected } from './selection.ts'
@@ -317,6 +317,7 @@ export class RunSession {
   readonly #files: string[]
   readonly #shard: Shard | undefined
   readonly #repeatEach: number | undefined
+  #shardState: { fingerprint: string; emptyShare: boolean } | undefined
   readonly #runId = randomUUID()
   readonly #startedAt = new Date()
   readonly #start = monotonicClock()
@@ -624,20 +625,19 @@ export class RunSession {
     const selection = this.#options.selection ?? {}
     const problem = configured.ok ? selectionProblem(selection, this.#allFiles, configured.config) : configured.failure
     const secrets = apps.kind === 'config' ? secretValuesProblem(apps.secrets) : undefined
-    for (const found of [problem, ...shardRepeatProblems(this.#options.shard, this.#options.repeatEach), secrets, this.#hostChecksProblem, this.#evaluations.shapeProblem, ...this.#hostProblems]) if (found !== undefined) this.#failRun(found)
+    for (const found of [problem, ...shardRepeatProblems(this.#options.shard, this.#options.repeatEach).map((message) => failure('usage', message)), secrets, this.#hostChecksProblem, this.#evaluations.shapeProblem, ...this.#hostProblems]) if (found !== undefined) this.#failRun(found)
     if (!configured.ok) return this.#files.map((file) => this.#collectionFailed(file, this.#notLoaded()))
-    const planned: Planned = { config: configured.config, plan: await this.#plan(configured.config) }
-    const focus = focusOf(planned.plan)
-    if (focus !== undefined && this.#stopReason === undefined) this.#narrow(focus.narrowed)
-    // Only a run that may narrow does: one that refused test.only, or stopped before, lists every test as not run.
-    const schedule = scheduleRun(planned.plan, selection, planned.config.variants, this.#narrowed === undefined ? undefined : focus, this.#repeatEach)
-    const collected = planned.plan.files.some((file) => file.ok && file.tests.length > 0)
-    if (this.#stopReason === undefined && schedule.selected === 0 && collected && this.#shard === undefined) this.#failRun(emptySelectionFailure(selection, this.#narrowed))
+    const { wholePlan, wholeSchedule, plan, schedule } = await this.#plan(configured.config, selection)
+    const planned: Planned = { config: configured.config, plan }
+    if (this.#shard !== undefined) this.#shardState = { fingerprint: selectionFingerprint(wholePlan, wholeSchedule, { total: this.#shard.total, strict: this.#isStrict(), repeatEach: this.#repeatEach }), emptyShare: wholeSchedule.visits.length > 0 }
+    const collected = wholePlan.files.some((file) => file.ok && file.tests.length > 0)
+    if (this.#stopReason === undefined && wholeSchedule.selected === 0 && collected) this.#failRun(emptySelectionFailure(selection, this.#narrowed))
+    if (this.#stopReason === undefined && this.#shard !== undefined && wholeSchedule.visits.length === 0 && wholeSchedule.skipped.length > 0) this.#failRun(failure('usage', 'Every selected test is skipped, so no test ran.'))
     const keepProblem = this.#keeper?.scheduleProblem(schedule.visits)
     if (this.#stopReason === undefined && keepProblem !== undefined) this.#failRun(keepProblem)
     // A skipped test is part of the selection, so host checks may name it, but nothing starts for it.
-    const skipped = schedule.skipped.map((attempt) => ({ file: attempt.test.file, attempts: [attempt] }))
-    const checks = this.#stopReason === undefined ? this.#hostChecksScope(planned.plan, [...schedule.visits, ...skipped]) : undefined
+    const wholeSkipped = wholeSchedule.skipped.map((attempt) => ({ file: attempt.test.file, attempts: [attempt] }))
+    const checks = this.#stopReason === undefined ? this.#hostChecksScope(wholePlan, [...wholeSchedule.visits, ...wholeSkipped]) : undefined
     if (checks !== undefined) this.#failRun(checks)
     for (const attempt of schedule.skipped) this.#skip(attempt, planned)
     // An attempt that needs a target with no driver ends here, before any server starts or browser launches, and
@@ -790,22 +790,27 @@ export class RunSession {
     return pageChecks ?? this.#evaluations.scopeProblem(tests, unloaded) ?? preparations
   }
 
-  async #plan(config: RunConfig): Promise<Plan> {
+  async #plan(config: RunConfig, selection: Selection): Promise<{ wholePlan: Plan; wholeSchedule: Schedule; plan: Plan; schedule: Schedule }> {
     const collected = await this.#collectAll()
     const search = this.#options.apps.kind === 'config' ? await searchSetups({ rootDir: this.#rootDir, collected, collect: (file) => this.#look(file) }) : undefined
-    const plan = planTests(collected, config, search)
-    for (const file of plan.files) {
+    const wholePlan = planTests(collected, config, search)
+    const focus = focusOf(wholePlan)
+    const activeFocus = focus !== undefined && this.#stopReason === undefined && this.#options.forbidOnly === undefined ? focus : undefined
+    const wholeSchedule = scheduleRun(wholePlan, selection, config.variants, activeFocus, this.#repeatEach)
+    const sliced = this.#shard === undefined ? { plan: wholePlan, schedule: wholeSchedule } : shardPlan(wholePlan, new Set(this.#files), selection, config.variants, activeFocus, this.#repeatEach)
+    for (const file of sliced.plan.files) {
       if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.map((test) => collectedTest(test, config)) })
       else this.#events.emit({ type: 'collection.failed', file: file.file, failure: file.failure })
     }
-    return plan
+    if (focus !== undefined && this.#stopReason === undefined) this.#narrow(focus.narrowed)
+    return { wholePlan, wholeSchedule, ...sliced }
   }
 
   // Files load up to `#collectionWorkers` at once, each in a process of its own. What each collected, and the output a
   // failed load kept, come back in the order the files were given, whichever load ends first.
   async #collectAll(): Promise<CollectedTests[]> {
-    const loads = await mapInWorkers(this.#files, this.#collectionWorkers, (file) => this.#collect(file))
-    for (const { collected, held } of loads) if (held !== undefined) this.#writeHeld(collected.file, held)
+    const loads = await mapInWorkers(this.#allFiles, this.#collectionWorkers, (file) => this.#collect(file))
+    for (const { collected, held } of loads) if (held !== undefined && this.#files.includes(collected.file)) this.#writeHeld(collected.file, held)
     return loads.map(({ collected }) => collected)
   }
 
@@ -2290,7 +2295,7 @@ export class RunSession {
       ...(this.#narrowed === undefined ? {} : { narrowed: this.#narrowed }),
       ...(this.#baselines.written === 0 ? {} : { baselinesWritten: this.#baselines.written }),
       ...(this.#neverMatchedChecks === 0 ? {} : { neverMatchedChecks: this.#neverMatchedChecks }),
-      ...(this.#shard === undefined ? {} : { shard: this.#shard }),
+      ...(this.#shard === undefined ? {} : { shard: { ...this.#shard, ...(this.#shardState === undefined ? {} : { fingerprint: this.#shardState.fingerprint }) } }),
       ...(this.#repeatEach === undefined ? {} : { repeatEach: this.#repeatEach }),
       ...evidence,
       files,
@@ -2298,7 +2303,7 @@ export class RunSession {
     this.#writeLastRun(facts)
     const finished = this.#result(facts)
     const { status, exitCode, complete, counts, durationMs, failure: problem } = finished
-    this.#events.emit({ type: 'run.finished', resultFacts: { startedAt: facts.startedAt, finishedAt: facts.finishedAt, ...(this.#options.apps.kind === 'config' ? { namedApps: true as const } : {}) }, status, exitCode, complete, counts, durationMs, ...(problem === undefined ? {} : { failure: problem }), ...evidence })
+    this.#events.emit({ type: 'run.finished', resultFacts: { startedAt: facts.startedAt, finishedAt: facts.finishedAt, ...(this.#options.apps.kind === 'config' ? { namedApps: true as const } : {}), ...(this.#shardState === undefined ? {} : { shardFingerprint: this.#shardState.fingerprint }) }, status, exitCode, complete, counts, durationMs, ...(problem === undefined ? {} : { failure: problem }), ...evidence })
     await this.#events.end(finished)
     const settled = this.#result(facts)
     if (!isDeepStrictEqual(settled, finished)) this.#events.recordOutcome(settled)
@@ -2339,7 +2344,7 @@ export class RunSession {
   #result(facts: ResultFacts): RunResult {
     const lacking = facts.evidenceStatus === undefined ? undefined : evidenceFailure(facts.evidenceStatus)
     const strict = this.#isStrict()
-    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(strict ? { strict } : {}), ...(this.#shard === undefined ? {} : { shard: this.#shard }), files: facts.files })
+    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(strict ? { strict } : {}), ...(this.#shardState?.emptyShare === true ? { emptyShare: true as const } : {}), files: facts.files })
     return this.#redactor.redactFields(runResultSchema, withOutcome(facts, outcome))
   }
 }

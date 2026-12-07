@@ -1,114 +1,154 @@
 import type { ExitCode, RetestEvent } from '../protocol/events.ts'
-import type { Failure, SourceLocation } from '../protocol/failures.ts'
-import type { BrowserInfo, FileResult, Narrowed, RunResult } from '../protocol/result.ts'
+import type { FileResult, RunResult, TestResult } from '../protocol/result.ts'
 import type { RunFolder } from './read-run-folder.ts'
 import type { RunStore } from './run-store.ts'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { withAlso } from '../protocol/failures.ts'
-import { defaultTimeouts } from '../protocol/timeouts.ts'
-import { runEvidence } from '../runner/evidence-status.ts'
-import { countTests, runStatus } from '../runner/outcome.ts'
+import { diagnosticsFolder } from '../protocol/run-folder.ts'
+import { evidenceFailure, runEvidence } from '../runner/evidence-status.ts'
+import { runOutcome, runStatus } from '../runner/outcome.ts'
 import { listWords } from '../shared/list-words.ts'
-import { eventArtifactReferences, readArtifactFile, resultArtifactReferences } from './artifacts.ts'
+import { artifactsFolder, checkArtifact, eventArtifactReferences, readArtifactFile, referenceProblem, resultArtifactReferences } from './artifacts.ts'
 import { RunFolderReadError } from './rebuild-result.ts'
-export type ShareFolder = { readonly shown: string; readonly directory: string; readonly folder: RunFolder }
-export type MergedRun = { readonly result: RunResult; readonly events: RetestEvent[]; readonly warnings: string[]; readonly source: 'result.json' | 'events.jsonl' }
-const severity: Record<ExitCode, number> = { 0: 0, 1: 1, 2: 2, 130: 3, 143: 4 }
-const runEvents: ReadonlySet<RetestEvent['type']> = new Set(['run.started', 'run.finished', 'run.outcome', 'run.narrowed'])
-const maxCopyBytes = 256 * 1024 * 1024
 
-/** Merges share folders into one run. Missing shares fail by name so a merged run never passes without them (R4). */
+export type ShareFolder = { readonly shown: string; readonly directory: string; readonly folder: RunFolder }
+export type MergedRun = RunFolder & { readonly copies: readonly { readonly share: ShareFolder; readonly path: string }[] }
+const severity: Record<ExitCode, number> = { 0: 0, 1: 1, 2: 2, 130: 3, 143: 4 }
+const setupRank: Record<TestResult['status'], number> = { passed: 0, skipped: 1, not_run: 2, inconclusive: 3, error: 4, failed: 5 }
+const runEvents: ReadonlySet<RetestEvent['type']> = new Set(['run.started', 'run.finished', 'run.outcome', 'run.narrowed'])
+
+/** Merges sharded run folders into one run. Refuses missing, duplicate, mismatched or unsafe shares (R4). */
 export function mergeRuns(shares: readonly ShareFolder[]): MergedRun {
   const ordered = orderShares(shares)
   const results = ordered.map((share) => share.folder.result)
-  const first = results[0]
-  if (first === undefined) throw new RunFolderReadError('Name at least one run folder to merge.')
+  const first = ordered[0].folder.result
   const { files, skipped } = mergeFiles(ordered)
-  const complete = results.every((item) => item.complete)
-  const worst = results.reduce<ExitCode>((max, item) => (severity[item.exitCode] > severity[max] ? item.exitCode : max), 0)
-  const exitCode: ExitCode = !complete && severity[worst] < severity[2] ? 2 : worst
-  const browsers = uniqueBy(results.flatMap((item) => item.browsers ?? (item.browser === null ? [] : [item.browser])), (b: BrowserInfo) => `${b.app ?? ''}\n${b.target?.name ?? ''}\n${b.executablePath}`)
-  const [natives, [firstFailure, ...moreFailures]] = [results.flatMap((item) => item.natives ?? []), results.flatMap((item) => (item.failure === undefined ? [] : [item.failure]))]
-  const narrowedList = results.flatMap((item) => (item.narrowed === undefined ? [] : [item.narrowed]))
-  const narrowed: Narrowed | undefined = narrowedList.length === 0 ? undefined : { only: uniqueBy(narrowedList.flatMap((entry) => entry.only), (l: SourceLocation) => `${l.file}:${l.line}:${l.column}`), kept: sum(narrowedList, (entry) => entry.kept), collected: sum(narrowedList, (entry) => entry.collected) }
+  const copies = verifiedCopies(ordered, skipped)
+  const browsers = [...new Map(results.flatMap((item) => item.browsers ?? (item.browser === null ? [] : [item.browser])).map((b) => [`${b.app ?? ''}\n${b.target?.name ?? ''}\n${b.executablePath}`, b])).values()]
   const evidenceStatus = results.some((item) => item.evidenceStatus !== undefined) ? runEvidence(files.flatMap((file) => file.tests), results.flatMap((item) => item.evidenceStatus?.gaps ?? []), results.some((item) => item.evidenceStatus?.required === true)) : undefined
-  const [baselinesWritten, neverMatchedChecks, repeatEach] = [sum(results, (item) => item.baselinesWritten ?? 0), sum(results, (item) => item.neverMatchedChecks ?? 0), results.find((item) => item.repeatEach !== undefined)?.repeatEach]
+  const stoppedBy = results.some((item) => item.exitCode === 143) ? 'SIGTERM' : results.some((item) => item.exitCode === 130) ? 'SIGINT' : undefined
+  const runFailures = results.flatMap((item) => (item.failure === undefined || item.files.some((file) => isDeepStrictEqual(file.failure, item.failure)) ? [] : [item.failure]))
+  const lacking = evidenceStatus === undefined ? undefined : evidenceFailure(evidenceStatus)
+  const outcome = runOutcome({ stoppedBy, runFailures, outputFailures: [], ...(lacking === undefined ? {} : { evidenceFailure: lacking }), files })
+  const exitCode = results.reduce<ExitCode>((max, item) => (severity[item.exitCode] > severity[max] ? item.exitCode : max), results.every((item) => item.complete) ? outcome.exitCode : severity[outcome.exitCode] > severity[2] ? outcome.exitCode : 2)
+  const startedAt = results.reduce((min, item) => (item.startedAt < min ? item.startedAt : min), first.startedAt)
+  const finishedAt = results.reduce((max, item) => (item.finishedAt > max ? item.finishedAt : max), first.finishedAt)
+  const baselinesWritten = results.reduce((total, item) => total + (item.baselinesWritten ?? 0), 0)
+  const neverMatchedChecks = results.reduce((total, item) => total + (item.neverMatchedChecks ?? 0), 0)
+  const narrowed = results.find((item) => item.narrowed !== undefined)?.narrowed
+  const repeatEach = results.find((item) => item.repeatEach !== undefined)?.repeatEach
   const result: RunResult = {
-    schemaVersion: 1, runId: randomUUID(), retestVersion: first.retestVersion, complete, status: runStatus(exitCode), exitCode, durationMs: sum(results, (item) => item.durationMs),
-    startedAt: results.reduce((min, item) => (item.startedAt < min ? item.startedAt : min), first.startedAt),
-    finishedAt: results.reduce((max, item) => (item.finishedAt > max ? item.finishedAt : max), first.finishedAt),
-    browser: browsers[0] ?? results.find((item) => item.browser !== null)?.browser ?? null, counts: countTests(files), files,
-    ...(results.some((item) => item.browsers !== undefined) ? { browsers } : {}), ...(natives.length === 0 ? {} : { natives }),
-    ...(firstFailure === undefined ? {} : { failure: withAlso(firstFailure, moreFailures) }), ...(narrowed === undefined ? {} : { narrowed }),
-    ...(evidenceStatus === undefined ? {} : { evidenceStatus }), ...(baselinesWritten === 0 ? {} : { baselinesWritten }),
-    ...(neverMatchedChecks === 0 ? {} : { neverMatchedChecks }), ...(repeatEach === undefined ? {} : { repeatEach }),
+    schemaVersion: 1, runId: randomUUID(), retestVersion: first.retestVersion, startedAt, finishedAt,
+    durationMs: Math.max(Date.parse(finishedAt) - Date.parse(startedAt) || 0, ...results.map((item) => item.durationMs)),
+    complete: outcome.complete && results.every((item) => item.complete) && exitCode <= 1, status: runStatus(exitCode), exitCode,
+    browser: browsers[0] ?? results.find((item) => item.browser !== null)?.browser ?? null, counts: outcome.counts, files,
+    ...(results.some((item) => item.browsers !== undefined) ? { browsers } : {}), ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
+    ...(narrowed === undefined ? {} : { narrowed }), ...(evidenceStatus === undefined ? {} : { evidenceStatus }),
+    ...(baselinesWritten === 0 ? {} : { baselinesWritten }), ...(neverMatchedChecks === 0 ? {} : { neverMatchedChecks }), ...(repeatEach === undefined ? {} : { repeatEach }),
   }
-  return { result, events: mergeEvents(ordered, result, skipped), warnings: ordered.flatMap((share) => share.folder.warnings.map((warning) => `${share.shown}: ${warning}`)), source: ordered.every((share) => share.folder.source === 'result.json') ? 'result.json' : 'events.jsonl' }
+  return { result, events: mergeEvents(ordered, result, skipped), warnings: ordered.flatMap((share) => share.folder.warnings.map((w) => `${share.shown}: ${w}`)), source: ordered.every((s) => s.folder.source === 'result.json') ? 'result.json' : 'events.jsonl', copies }
 }
 
 /** Copies verified share artifacts and writes the merged events and result into `store`. */
-export function writeMergedRun(store: RunStore, merged: MergedRun, shares: readonly ShareFolder[]): void {
-  const copied = new Set<string>()
-  for (const share of shares) for (const ref of [...eventArtifactReferences(share.folder.events), ...resultArtifactReferences(share.folder.result)]) {
-    if (copied.has(ref.path)) continue
-    const read = readArtifactFile(share.directory, ref.path, { maxBytes: maxCopyBytes })
-    if (read.ok) { store.writeArtifact(ref.path, read.bytes); copied.add(ref.path) }
+export function writeMergedRun(store: RunStore, merged: MergedRun): void {
+  for (const { share, path } of merged.copies) {
+    const read = readArtifactFile(share.directory, path, { maxBytes: Number.MAX_SAFE_INTEGER })
+    if (!read.ok) throw new RunFolderReadError(`${share.shown} names "${path}", which the merge cannot copy.`)
+    try { store.writeArtifact(path, read.bytes) } catch (error) { throw new RunFolderReadError(`Retest could not copy "${path}" from ${share.shown}.`, { cause: error }) }
   }
   for (const event of merged.events) store.appendEvent(event)
   store.writeResult(merged.result)
 }
 
-function orderShares(shares: readonly ShareFolder[]): ShareFolder[] {
-  const total = shares.find((share) => share.folder.result.shard !== undefined)?.folder.result.shard?.total
-  if (total === undefined) return [...shares]
+function verifiedCopies(shares: readonly ShareFolder[], skipped: ReadonlySet<string>): { share: ShareFolder; path: string }[] {
+  const copies = new Map<string, ShareFolder>()
+  for (const share of shares) for (const ref of [...eventArtifactReferences(share.folder.events), ...resultArtifactReferences(share.folder.result)]) {
+    if (ref.attemptId !== undefined && skipped.has(ref.attemptId)) continue
+    const allowed = ref.path.startsWith(`${artifactsFolder}/`) || ref.path.startsWith(`${diagnosticsFolder}/`)
+    const checked = allowed && referenceProblem(ref.path) === undefined ? checkArtifact(share.directory, ref.path, { maxBytes: Number.MAX_SAFE_INTEGER }) : undefined
+    if (checked === undefined || (!checked.ok && checked.reason !== 'missing')) throw new RunFolderReadError(`${share.shown} names "${ref.path}", which the merge cannot copy.`)
+    if (checked.ok && !copies.has(ref.path)) copies.set(ref.path, share)
+  }
+  return [...copies.entries()].map(([path, share]) => ({ share, path }))
+}
+
+function orderShares(shares: readonly ShareFolder[]): [ShareFolder, ...ShareFolder[]] {
+  const first = shares[0]
+  if (first === undefined) throw new RunFolderReadError('Name at least one run folder to merge.')
   const byIndex = new Map<number, ShareFolder>()
+  const total = first.folder.result.shard?.total ?? 0
+  let anchor: ShareFolder | undefined
   for (const share of shares) {
-    const { shard } = share.folder.result
-    if (shard === undefined) throw new RunFolderReadError(`${share.shown} is not a sharded run, so it cannot merge with shares of ${total}.`)
-    if (shard.total !== total) throw new RunFolderReadError(`${share.shown} is share ${shard.current}/${shard.total}, not a share of ${total}.`)
-    if (byIndex.has(shard.current)) throw new RunFolderReadError(`Share ${shard.current}/${total} was given more than once.`)
+    const { shard, complete } = share.folder.result
+    if (shard === undefined) throw new RunFolderReadError(`${share.shown} is not a sharded run. report merge takes sharded run folders only.`)
+    if (shard.total !== total) throw new RunFolderReadError(`${first.shown} is a share of ${total}, and ${share.shown} is share ${shard.current}/${shard.total}.`)
+    if (byIndex.has(shard.current)) throw new RunFolderReadError(`Share ${shard.current}/${total} was given twice: ${byIndex.get(shard.current)?.shown} and ${share.shown}.`)
+    if (shard.fingerprint === undefined && (complete || share.folder.result.exitCode <= 1)) throw new RunFolderReadError(`${share.shown} has no selection fingerprint, so Retest cannot verify it belongs to this run.`)
+    if (shard.fingerprint !== undefined && anchor !== undefined && shard.fingerprint !== anchor.folder.result.shard?.fingerprint) throw new RunFolderReadError(`${anchor.shown} and ${share.shown} come from different test selections, so they cannot be merged.`)
+    if (shard.fingerprint !== undefined) anchor ??= share
     byIndex.set(shard.current, share)
   }
   const indices = Array.from({ length: total }, (_, index) => index + 1)
   const missing = indices.filter((index) => !byIndex.has(index)).map((index) => `${index}/${total}`)
-  if (missing.length > 0) throw new RunFolderReadError(`${missing.length === 1 ? 'Missing share' : 'Missing shares'} ${listWords(missing, 'and')}. Every share must report before merging.`)
-  return indices.flatMap((index) => { const found = byIndex.get(index); return found === undefined ? [] : [found] })
+  if (missing.length > 0) throw new RunFolderReadError(missing.length === 1 ? `Share ${missing[0]} is missing. Run it, or name its folder.` : `Shares ${listWords(missing, 'and')} are missing. Run them, or name their folders.`)
+  const [head, ...tail] = indices.flatMap((index) => byIndex.get(index) ?? [])
+  return [head ?? first, ...tail]
 }
 
 function mergeFiles(shares: readonly ShareFolder[]): { files: FileResult[]; skipped: Set<string> } {
-  const [byFile, passedSetups, skipped] = [new Map<string, FileResult>(), new Set<string>(), new Set<string>()]
-  for (const file of shares.flatMap((share) => share.folder.result.files)) {
-    const tests = file.tests.filter((test) => {
-      if (test.setup !== true || test.status !== 'passed') return true
-      const key = `${test.testId}\n${test.variantKey ?? ''}`
-      return passedSetups.has(key) ? (skipped.add(test.attemptId), false) : (passedSetups.add(key), true)
-    })
-    const existing = byFile.get(file.file)
-    if (existing === undefined) { byFile.set(file.file, { ...file, tests }); continue }
-    const [firstFailure, ...restFailures] = [existing.failure, file.failure].filter((problem): problem is Failure => problem !== undefined)
-    byFile.set(file.file, { file: file.file, collection: existing.collection === 'failed' || file.collection === 'failed' ? 'failed' : 'ok', ...(firstFailure === undefined ? {} : { failure: withAlso(firstFailure, restFailures) }), tests: [...existing.tests, ...tests] })
+  const byFile = new Map<string, FileResult>()
+  const setups = new Map<string, { file: FileResult; index: number; test: TestResult }>()
+  const seen = new Map<string, string>()
+  const skipped = new Set<string>()
+  for (const share of shares) for (const file of share.folder.result.files) {
+    const target = byFile.get(file.file) ?? { file: file.file, collection: 'ok', tests: [] }
+    byFile.set(file.file, target)
+    if (file.collection === 'failed') target.collection = 'failed'
+    if (file.failure !== undefined) target.failure = target.failure === undefined ? file.failure : withAlso(target.failure, [file.failure])
+    for (const test of file.tests) {
+      const key = `${test.testId}\n${test.variantKey ?? ''}\n${test.repeat ?? ''}`
+      if (test.setup !== true) {
+        if (seen.has(key)) throw new RunFolderReadError(`"${test.testId}" appears in both ${seen.get(key)} and ${share.shown}, so they cannot be merged.`)
+        seen.set(key, share.shown)
+        target.tests.push(test)
+        continue
+      }
+      const prior = setups.get(key)
+      if (prior === undefined) setups.set(key, { file: target, index: target.tests.push(test) - 1, test })
+      else if (setupRank[test.status] > setupRank[prior.test.status]) {
+        if (prior.test.attemptId !== '') skipped.add(prior.test.attemptId)
+        prior.file.tests[prior.index] = prior.test = test
+      } else if (test.attemptId !== '') skipped.add(test.attemptId)
+    }
   }
   return { files: [...byFile.values()].sort((left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0)), skipped }
 }
 
 function mergeEvents(shares: readonly ShareFolder[], result: RunResult, skipped: ReadonlySet<string>): RetestEvent[] {
-  const firstStarted = shares.flatMap((share) => share.folder.events).find((event) => event.type === 'run.started')
-  const { shard: _shard, ...baseOptions } = firstStarted?.options ?? { timeouts: defaultTimeouts, reporter: 'merge' }
-  const stamp = { schemaVersion: 1 as const, runId: result.runId, sequence: 0, origin: 'parent' as const }, files = result.files.map((file) => file.file)
-  const started: RetestEvent = firstStarted === undefined
-    ? { ...stamp, time: result.startedAt, elapsedMs: 0, type: 'run.started', retestVersion: result.retestVersion, node: process.version, platform: `${process.platform}-${process.arch}`, rootDir: '', files, options: baseOptions }
-    : { ...firstStarted, ...stamp, time: result.startedAt, elapsedMs: 0, files, options: baseOptions }
+  const all = shares.flatMap((share) => share.folder.events)
+  const firstStarted = all.find((event) => event.type === 'run.started')
+  if (firstStarted === undefined) throw new RunFolderReadError('None of the share folders has a run.started event, so they cannot be merged.')
+  const { shard: _shard, ...baseOptions } = firstStarted.options
+  const stamp = { schemaVersion: 1 as const, runId: result.runId, sequence: 0, origin: 'parent' as const }
+  const started: RetestEvent = { ...firstStarted, ...stamp, time: result.startedAt, elapsedMs: 0, files: result.files.map((file) => file.file), options: baseOptions }
+  const collections = new Map<string, Extract<RetestEvent, { type: 'collection.completed' }>>()
+  for (const event of all) if (event.type === 'collection.completed') {
+    const prior = collections.get(event.file)
+    if (prior === undefined || (prior.tests.some((t) => t.setupFor !== undefined) && event.tests.every((t) => t.setupFor === undefined)) || event.tests.length > prior.tests.length) collections.set(event.file, event)
+  }
   const seen = new Set<string>()
-  const middle = shares.flatMap((share) => share.folder.events).filter((event) => {
-    if (runEvents.has(event.type) || ('attemptId' in event && typeof event.attemptId === 'string' && skipped.has(event.attemptId))) return false
-    if (event.type !== 'browser.started' && event.type !== 'collection.completed') return true
+  const middle = all.flatMap((event): RetestEvent[] => {
+    if (runEvents.has(event.type) || ('attemptId' in event && typeof event.attemptId === 'string' && skipped.has(event.attemptId))) return []
+    if (event.type !== 'browser.started' && event.type !== 'collection.completed') return [event]
     const key = event.type === 'browser.started' ? `b:${event.app ?? ''}\n${event.target?.name ?? ''}\n${event.instance ?? ''}` : `c:${event.file}`
-    return seen.has(key) ? false : (seen.add(key), true)
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [event.type === 'collection.completed' ? (collections.get(event.file) ?? event) : event]
   })
   const narrowed: RetestEvent[] = result.narrowed === undefined ? [] : [{ ...stamp, time: result.startedAt, elapsedMs: 0, type: 'run.narrowed', ...result.narrowed }]
-  const finished: RetestEvent = { ...stamp, time: result.finishedAt, elapsedMs: result.durationMs, type: 'run.finished', resultFacts: { startedAt: result.startedAt, finishedAt: result.finishedAt, ...(result.browsers === undefined ? {} : { namedApps: true as const }) }, status: result.status, exitCode: result.exitCode, complete: result.complete, counts: result.counts, durationMs: result.durationMs, ...(result.failure === undefined ? {} : { failure: result.failure }), ...(result.evidenceStatus === undefined ? {} : { evidenceStatus: result.evidenceStatus }) }
-  return [started, ...middle, ...narrowed, finished].map((event, sequence) => ({ ...event, runId: result.runId, sequence }))
+  const end = { ...stamp, time: result.finishedAt, elapsedMs: result.durationMs, status: result.status, exitCode: result.exitCode, complete: result.complete, ...(result.failure === undefined ? {} : { failure: result.failure }) }
+  const resultFacts = { startedAt: result.startedAt, finishedAt: result.finishedAt, ...(result.browsers === undefined ? {} : { namedApps: true as const }) }
+  const finished: RetestEvent = { ...end, type: 'run.finished', resultFacts, counts: result.counts, durationMs: result.durationMs, ...(result.evidenceStatus === undefined ? {} : { evidenceStatus: result.evidenceStatus }) }
+  return [started, ...middle, ...narrowed, finished, { ...end, type: 'run.outcome' as const }].map((event, sequence) => ({ ...event, runId: result.runId, sequence }))
 }
-
-const sum = <T>(items: readonly T[], valueOf: (item: T) => number): number => items.reduce((total, item) => total + valueOf(item), 0)
-const uniqueBy = <T>(items: readonly T[], keyOf: (item: T) => string): T[] => [...new Map(items.map((item) => [keyOf(item), item])).values()]

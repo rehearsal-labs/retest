@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -29,7 +29,7 @@ test('checks a different title', async ({ page }) => {
 })
 `
 
-  test('three shares run every test once, their merge equals a whole run, and a missing share fails naming it', async (t) => {
+  test('three shares equal a whole run, refuse missing or differently filtered shares, and catch a forged exit 0', async (t) => {
     const app = await openApp(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
@@ -72,31 +72,94 @@ test('checks a different title', async ({ page }) => {
     assert.ok(!html.includes('cannot be shown'), 'failure screenshot was copied into merged folder')
 
     // Missing share 2/3 must exit non-zero and name share 2/3.
-    const [firstShare, , thirdShare] = shares
-    assert.ok(firstShare !== undefined && thirdShare !== undefined)
+    const [firstShare, secondShare, thirdShare] = shares
+    assert.ok(firstShare !== undefined && secondShare !== undefined && thirdShare !== undefined)
     const missingShare = await runCli(t, ['report', 'merge', firstShare.output, thirdShare.output, '--output', join(root, 'missing-out')], { cwd: root })
     assert.equal(missingShare.exit.code, 2)
-    assert.match(missingShare.stderr, /2\/3/)
+    assert.match(missingShare.stderr, /Share 2\/3 is missing/)
 
     // A missing folder path also exits non-zero and names it.
     const missingFolder = await runCli(t, ['report', 'merge', firstShare.output, 'no-such-share', thirdShare.output], { cwd: root })
     assert.equal(missingFolder.exit.code, 2)
     assert.match(missingFolder.stderr, /no-such-share/)
+
+    // Shares made with different filters are refused, naming both folders.
+    const filteredShare = await runProject(t, root, { args: ['--shard=2/3', '--grep', 'gamma'], timeouts: budgets() })
+    assert.equal(filteredShare.exit.code, 0, filteredShare.stderr)
+    const mismatch = await runCli(t, ['report', 'merge', firstShare.output, filteredShare.output, thirdShare.output, '--output', join(root, 'mismatch-out')], { cwd: root })
+    assert.equal(mismatch.exit.code, 2)
+    assert.match(mismatch.stderr, /different test selections/)
+    assert.ok(mismatch.stderr.includes(firstShare.output) && mismatch.stderr.includes(filteredShare.output))
+
+    // A share whose result.json is edited to exit 0 while holding a failed test still merges to exit 1.
+    const forgedDir = join(root, 'forged-share-1')
+    cpSync(firstShare.output, forgedDir, { recursive: true })
+    const raw = JSON.parse(readFileSync(join(forgedDir, 'result.json'), 'utf8')) as Record<string, unknown>
+    raw['exitCode'] = 0
+    raw['status'] = 'passed'
+    delete raw['failure']
+    writeFileSync(join(forgedDir, 'result.json'), JSON.stringify(raw, null, 2))
+    const forgedOut = join(root, 'forged-merged')
+    const forged = await runCli(t, ['report', 'merge', forgedDir, secondShare.output, thirdShare.output, '--output', forgedOut], { cwd: root })
+    assert.equal(forged.exit.code, 1, forged.stderr)
+    assert.equal(readRunFolder(forgedOut).result.status, 'failed')
+    assert.equal(readRunFolder(forgedOut).result.counts.failed, 1)
   })
 
-  test('an empty share exits 0 and says so', async (t) => {
+  test('an empty share exits 0 when other shares have tests, while an unmatched --grep exits 2 in every share', async (t) => {
     const app = await openApp(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
-      'tests/only.retest.ts': passTest('only test'),
+      'tests/alpha.retest.ts': passTest('alpha test'),
+      'tests/beta.retest.ts': passTest('beta test'),
     })
-    const empty = await runProject(t, root, { args: ['--shard=2/2'], reporter: 'human', timeouts: budgets() })
+
+    const empty = await runProject(t, root, { args: ['--shard=3/3'], reporter: 'human', timeouts: budgets() })
     assert.equal(empty.exit.code, 0, empty.stderr)
-    assert.match(empty.stdout, /Share 2\/2 has no tests to run\./)
+    assert.match(empty.stdout, /Share 3\/3 has no tests to run\./)
     assert.equal(empty.result?.counts.passed, 0)
+
+    const wholeUnmatched = await runProject(t, root, { args: ['--grep', 'f0x typo'], timeouts: budgets() })
+    assert.equal(wholeUnmatched.exit.code, 2)
+    const expectedMessage = wholeUnmatched.result?.failure?.message
+    assert.ok(expectedMessage !== undefined && expectedMessage.includes('f0x typo'))
+
+    for (const index of [1, 2, 3]) {
+      const share = await runProject(t, root, { args: [`--shard=${index}/3`, '--grep', 'f0x typo'], reporter: 'human', timeouts: budgets() })
+      assert.equal(share.exit.code, 2, `share ${index}/3 should exit 2`)
+      assert.equal(share.result?.failure?.message, expectedMessage)
+      assert.doesNotMatch(share.stdout, /has no tests to run/)
+    }
   })
 
-  test('--repeat-each 3 runs each test three times and fails the run if one repeat fails', async (t) => {
+  test('test.only with three shares runs only what the whole run runs', async (t) => {
+    const app = await openApp(t)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
+      'tests/alpha.retest.ts': passTest('focused test').replace('test(', 'test.only('),
+      'tests/beta.retest.ts': passTest('beta test'),
+      'tests/gamma.retest.ts': passTest('gamma test'),
+    })
+
+    const whole = await runProject(t, root, { args: ['--allow-only'], timeouts: budgets() })
+    assert.equal(whole.exit.code, 0, whole.stderr)
+    assert.deepEqual(whole.result?.counts, { passed: 1, failed: 0, error: 0, notRun: 0, inconclusive: 0 })
+
+    const shares = []
+    for (const index of [1, 2, 3]) {
+      const share = await runProject(t, root, { args: [`--shard=${index}/3`, '--allow-only'], timeouts: budgets() })
+      assert.equal(share.exit.code, 0, `share ${index}/3 failed: ${share.stderr}`)
+      shares.push(share)
+    }
+    const mergedDir = join(root, 'only-merged')
+    const merged = await runCli(t, ['report', 'merge', ...shares.map((share) => share.output), '--output', mergedDir], { cwd: root })
+    assert.equal(merged.exit.code, 0, merged.stderr)
+    const mergedResult = readRunFolder(mergedDir).result
+    assert.deepEqual(mergedResult.counts, whole.result?.counts)
+    assert.deepEqual(mergedResult.narrowed, whole.result?.narrowed)
+  })
+
+  test('--repeat-each 3 fails on repeat 2, names the repeat, and inspect opens repeat 2 from the agent hint', async (t) => {
     let visits = 0
     const server = createServer((request, response) => {
       if (request.url !== '/') {
@@ -125,12 +188,19 @@ test('stays ready', async ({ page }) => {
 })
 `,
     })
-    const run = await runProject(t, root, { args: ['--repeat-each', '3'], reporter: 'human', timeouts: budgets() })
+    const run = await runProject(t, root, { args: ['--repeat-each', '3'], reporter: 'agent', timeouts: budgets() })
     assert.equal(run.exit.code, 1, run.stderr)
     const results = run.result?.files[0]?.tests ?? []
     assert.equal(results.length, 3)
     assert.deepEqual(results.map((item) => [item.repeat, item.status]), [[1, 'passed'], [2, 'failed'], [3, 'passed']])
     assert.deepEqual(run.result?.counts, { passed: 2, failed: 1, error: 0, notRun: 0, inconclusive: 0 })
     assert.match(run.stdout, /stays ready \(repeat 2\)/)
+
+    const nextLine = run.stdout.split('\n').find((line) => line.startsWith('next: '))
+    assert.ok(nextLine !== undefined && nextLine.includes('--repeat 2'))
+    const inspect = await runCli(t, ['inspect', run.output, '--test', 'tests/repeat.retest.ts > stays ready', '--repeat', '2', '--json'], { cwd: root })
+    assert.equal(inspect.exit.code, 0, inspect.stderr)
+    const report = JSON.parse(inspect.stdout) as { test: { repeat?: number; status: string } }
+    assert.deepEqual([report.test.repeat, report.test.status], [2, 'failed'])
   })
 })

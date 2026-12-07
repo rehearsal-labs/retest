@@ -49,8 +49,7 @@ export type FileRecord = {
  * @example resultKey('a.retest.ts > saves', 'web=beta') // 'a.retest.ts > saves [web=beta]'
  */
 function resultKey(testId: string, variant?: string, repeat?: number): string {
-  const base = variant === undefined ? testId : `${testId} [${variant}]`
-  return repeat === undefined ? base : `${base} #${repeat}`
+  return `${variant === undefined ? testId : `${testId} [${variant}]`}${repeat === undefined ? '' : ` #${repeat}`}`
 }
 
 // The statuses a failure card is made for once the run ends, from every event of the test.
@@ -154,7 +153,8 @@ export class RunRecord {
         return
       }
       default: {
-        const test = this.#forTest(event.testId, event.variantKey, event.repeat)
+        const base = event.repeat === undefined ? undefined : this.test(event.testId, event.variantKey)
+        const test = this.test(event.testId, event.variantKey, event.repeat) ?? (base === undefined ? undefined : this.#test({ ...base, repeat: event.repeat }))
         if (test === undefined) {
           this.strays.push(event)
           return
@@ -165,7 +165,7 @@ export class RunRecord {
     }
   }
 
-  /** The record of one test, or of one of its variants and repeats. */
+  /** The record of one test, or of one of its variants. */
   test(testId: string, variant?: string, repeat?: number): TestRecord | undefined {
     return this.tests.get(resultKey(testId, variant, repeat))
   }
@@ -215,13 +215,6 @@ export class RunRecord {
     const file: FileRecord = { file: name, tests: [] }
     this.files.set(name, file)
     return file
-  }
-
-  #forTest(testId: string, variant: string | undefined, repeat: number | undefined): TestRecord | undefined {
-    const existing = this.test(testId, variant, repeat)
-    if (existing !== undefined || repeat === undefined) return existing
-    const base = this.test(testId, variant)
-    return base === undefined ? undefined : this.#test({ ...base, repeat })
   }
 
   #test(described: TestDescription): TestRecord {

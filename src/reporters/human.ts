@@ -203,9 +203,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       write(notEnforcedBlock(result, style))
       write(warningBlock(result, targets, style))
       write(rawPassBlock(result, targets, style))
-      if (result.shard !== undefined && totalTests(result.counts) === 0 && result.exitCode === 0) {
-        write(`\n  Share ${result.shard.current}/${result.shard.total} has no tests to run.\n`)
-      }
+      if (result.shard !== undefined && totalTests(result.counts) === 0 && result.exitCode === 0) write(`\n  Share ${result.shard.current}/${result.shard.total} has no tests to run.\n`)
       write(summaryLines(result, { checks, targets, runFolder, style }))
     },
   }
