@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { openApp } from './browser-harness.ts'
-import { budgets, configSource, finishRun, RetestProcess, scratchFolder, writeProject } from './cli-harness.ts'
+import { openApp, servePages } from './browser-harness.ts'
+import { budgets, configSource, finishRun, linkPackage, repositoryRoot, RetestProcess, scratchFolder, waitFor, writeFiles, writeProject } from './cli-harness.ts'
 
 const secretValue = 'orchid-harbor-7731'
 
@@ -78,8 +78,8 @@ test('writes a valid JUnit report, GitHub Actions annotations and a step summary
 
   const summary = readFileSync(summaryFile, 'utf8')
   assert.ok(summary.startsWith('Existing step output\n\n### Retest\n'), summary)
-  assert.match(summary, /\| Passed \| Failed \| Errors \| Skipped \| Not run \| Time \|/)
-  assert.match(summary, /\| 1 \| 2 \| 0 \| 1 \| 0 \|/)
+  assert.match(summary, /\| Tests \| Time \| Exit \|/)
+  assert.match(summary, /\| 2 failed · 1 passed · 1 skipped \| [^\n]+ \| 1 \|/)
   assert.match(summary, /\| `tests\/ci\.retest\.ts:14` shows the title it was given \| [^\n]+\|/)
   assert.match(summary, /\| `tests\/ci\.retest\.ts:25` keeps a secret out of failure reports \| [^\n]+\{\{note\}\}[^\n]+\|/)
 
@@ -117,6 +117,88 @@ test('a strict run turns a rule warning into a JUnit failure, a GitHub annotatio
 
   assert.match(run.stdout, /::error file=tests\/warn\.retest\.ts,line=3::checks nothing on the page: Warning: R2 must-check/)
   const summary = readFileSync(summaryFile, 'utf8')
-  assert.match(summary, /\| 0 \| 1 \| 0 \| 0 \| 0 \|/)
+  assert.match(summary, /\| 1 passed with a warning \| [^\n]+ \| 2 \|/)
   assert.match(summary, /\| `tests\/warn\.retest\.ts:3` checks nothing on the page \| Warning: R2 must-check/)
+})
+
+test('prefixes GitHub annotation paths when the config sits in a subfolder under GITHUB_WORKSPACE', async (t) => {
+  const app = await openApp(t)
+  const repo = await scratchFolder(t, 'retest-mono-')
+  const webDir = join(repo, 'web')
+  await writeFiles(webDir, {
+    'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
+    'tests/cart.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+
+test('shows cart total', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('saved-task')).toHaveText('Total: 10')
+})
+`,
+  })
+  await linkPackage(webDir, '@rehearsal-labs/retest', repositoryRoot)
+  const folder = await scratchFolder(t)
+  const output = join(folder, 'mono-run')
+
+  const retest = await RetestProcess.start(t, {
+    args: ['run', '--output', output, '--timeouts', budgets({ assertion: 1000 })],
+    cwd: webDir,
+    tmp: join(folder, 'tmp'),
+    env: { GITHUB_ACTIONS: 'true', GITHUB_WORKSPACE: repo },
+  })
+  const run = await finishRun({ retest, output })
+  assert.equal(run.exit.code, 1, `${run.stdout}\n${run.stderr}`)
+  assert.match(run.stdout, /::error file=web\/tests\/cart\.retest\.ts,line=5::shows cart total: /)
+})
+
+test('a run stopped by SIGTERM never reads as passed in junit.xml, annotations or the step summary', { timeout: 60_000 }, async (t) => {
+  const app = await servePages(t, {
+    '/': '<div data-testid="ready">Ready</div>',
+    '/wait': '<div data-testid="wait">Waiting</div>',
+  })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
+    'tests/stop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+
+test('passes first', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('ready')).toBeVisible()
+})
+
+test('waits until stopped', async ({ page }) => {
+  await page.goto('/wait')
+  await expect(page.getByTestId('never-appears')).toBeVisible()
+})
+`,
+  })
+  const folder = await scratchFolder(t)
+  const output = join(folder, 'stopped-run')
+  const summaryFile = join(folder, 'stopped-summary.md')
+  const eventsPath = join(output, 'events.jsonl')
+
+  const retest = await RetestProcess.start(t, {
+    args: ['run', '--reporter', 'junit', '--output', output, '--timeouts', budgets({ assertion: 30_000, test: 40_000 })],
+    cwd: root,
+    tmp: join(folder, 'tmp'),
+    env: { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summaryFile },
+  })
+  await waitFor(
+    'second test opened /wait',
+    () => existsSync(eventsPath) && readFileSync(eventsPath, 'utf8').includes('/wait'),
+    30_000,
+  )
+  retest.signal('SIGTERM')
+  const run = await finishRun({ retest, output })
+  assert.equal(run.exit.code, 143, `${run.stdout}\n${run.stderr}`)
+
+  const junitPath = join(output, 'junit.xml')
+  const xml = readFileSync(junitPath, 'utf8')
+  execFileSync('xmllint', ['--noout', junitPath])
+  assert.match(xml, /<testsuites tests="\d+" failures="0" errors="[1-9]\d*" skipped="0"/)
+  assert.match(xml, /<testsuite name="retest"/)
+  assert.match(xml, /The run was stopped by SIGTERM\./)
+
+  assert.match(run.stdout, /::error::The run was stopped by SIGTERM\./)
+  const summary = readFileSync(summaryFile, 'utf8')
+  assert.match(summary, /143 · interrupted, incomplete/)
+  assert.match(summary, /\| Run \| The run was stopped by SIGTERM\. \|/)
 })

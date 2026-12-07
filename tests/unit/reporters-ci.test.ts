@@ -7,8 +7,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { gitHubStepSummary, isGitHubActions } from '../../src/cli/continuous-integration.ts'
+import { gitHubStepSummary, gitHubWorkspace, isGitHubActions } from '../../src/cli/continuous-integration.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
+import { rawAccessStamp } from '../../src/protocol/raw-access.ts'
 import { testId } from '../../src/protocol/run-folder.ts'
 import { mustCheckWarning } from '../../src/protocol/warnings.ts'
 import { createGitHubReporter, formatGitHubAnnotations, formatGitHubSummary } from '../../src/reporters/github.ts'
@@ -105,12 +106,13 @@ describe('JUnit XML report', () => {
     validateXml(xml)
   })
 
-  test('marks a rule warning as a failure only when the run is strict', () => {
+  test('marks a rule warning as a failure only when the run is strict, and notes non-strict warnings and raw access', () => {
     const root = projectFolder()
     const nonStrict = warnedRun(root, false)
     const plainXml = renderJunitXml(nonStrict.result, { record: recordEvents(nonStrict.events), runFolder: 'run', strict: false })
     assert.match(plainXml, /<testsuites tests="2" failures="0" errors="0" skipped="0"/)
     assert.doesNotMatch(plainXml, /<failure/)
+    assert.match(plainXml, /<system-out>Warning: R2 must-check\nThere are no checks in this test\./)
     validateXml(plainXml)
 
     const strictRun = warnedRun(root, true)
@@ -119,9 +121,10 @@ describe('JUnit XML report', () => {
     assert.match(strictXml, /<failure message="Warning: R2 must-check There are no checks in this test\./)
     assert.match(strictXml, /type="R2">Warning: R2 must-check\nThere are no checks in this test\./)
     assert.match(strictXml, /Report: run<\/failure>/)
+    assert.doesNotMatch(strictXml, /<testsuite name="retest"/)
     validateXml(strictXml)
 
-    // An advisory AI check's warning never turns into a failure, even in a strict run.
+    // An advisory AI check's warning never turns into a failure, even in a strict run, and is noted in system-out.
     const advisoryResult = structuredClone(resultOf(passingRun(root)))
     const first = advisoryResult.files[0]?.tests[0]
     assert.ok(first !== undefined)
@@ -129,7 +132,17 @@ describe('JUnit XML report', () => {
     const advisoryXml = renderJunitXml(advisoryResult, { record: recordEvents(passingRun(root)), runFolder: 'run', strict: true })
     assert.match(advisoryXml, /<testsuites tests="2" failures="0" errors="0" skipped="0"/)
     assert.doesNotMatch(advisoryXml, /<failure/)
+    assert.match(advisoryXml, /<system-out>The advisory AI check eval-1 failed\.<\/system-out>/)
     validateXml(advisoryXml)
+
+    // A raw-access pass carries its note in system-out too.
+    const rawResult = structuredClone(resultOf(passingRun(root)))
+    const rawTest = rawResult.files[0]?.tests[0]
+    assert.ok(rawTest !== undefined)
+    rawTest.rawAccess = rawAccessStamp()
+    const rawXml = renderJunitXml(rawResult, { record: recordEvents(passingRun(root)), runFolder: 'run' })
+    assert.match(rawXml, /<system-out>raw Playwright access used: /)
+    validateXml(rawXml)
   })
 
   test('records errors, not_run tests, cleanup failures, collection failures and XML-escaped text validly', () => {
@@ -141,10 +154,15 @@ describe('JUnit XML report', () => {
     }
 
     const odd = failingRun(root, { expected: 'A & B <tag>', actual: 'bad\u001b[31m\uffff\'quote"' })
-    const oddXml = renderJunitXml(resultOf(odd), { record: recordEvents(odd), runFolder: 'run/<id>&"1"' })
+    const oddResult = structuredClone(resultOf(odd))
+    const oddTest = oddResult.files[0]?.tests[0]
+    assert.ok(oddTest !== undefined)
+    oddTest.location = { file: 'tests/a\u0002b.retest.ts', line: 7, column: 3 }
+    const oddXml = renderJunitXml(oddResult, { record: recordEvents(odd), runFolder: 'run/a\u0001b/<id>&"1"' })
     assert.match(oddXml, /&amp;/)
     assert.match(oddXml, /&lt;tag&gt;/)
     assert.match(oddXml, /\\u001b/)
+    assert.ok(!oddXml.includes('\u0001') && !oddXml.includes('\u0002'), oddXml)
     validateXml(oddXml)
   })
 
@@ -168,7 +186,7 @@ describe('JUnit XML report', () => {
 })
 
 describe('GitHub Actions annotations and summary', () => {
-  test('detects GITHUB_ACTIONS and GITHUB_STEP_SUMMARY from environment', () => {
+  test('detects GITHUB_ACTIONS, GITHUB_STEP_SUMMARY and GITHUB_WORKSPACE from environment', () => {
     assert.equal(isGitHubActions({ GITHUB_ACTIONS: 'true' }), true)
     assert.equal(isGitHubActions({ GITHUB_ACTIONS: '1' }), true)
     for (const off of [{}, { GITHUB_ACTIONS: '' }, { GITHUB_ACTIONS: '0' }, { GITHUB_ACTIONS: 'false' }]) {
@@ -177,6 +195,9 @@ describe('GitHub Actions annotations and summary', () => {
     assert.equal(gitHubStepSummary({ GITHUB_STEP_SUMMARY: '/tmp/summary.md' }), '/tmp/summary.md')
     assert.equal(gitHubStepSummary({ GITHUB_STEP_SUMMARY: '  ' }), undefined)
     assert.equal(gitHubStepSummary({}), undefined)
+    assert.equal(gitHubWorkspace({ GITHUB_WORKSPACE: '/repo' }), '/repo')
+    assert.equal(gitHubWorkspace({ GITHUB_WORKSPACE: '  ' }), undefined)
+    assert.equal(gitHubWorkspace({}), undefined)
   })
 
   test('emits one workflow error per failed check, including multiple soft assertions', () => {
@@ -221,9 +242,9 @@ describe('GitHub Actions annotations and summary', () => {
       [
         '### Retest',
         '',
-        '| Passed | Failed | Errors | Skipped | Not run | Time |',
-        '| --- | --- | --- | --- | --- | --- |',
-        '| 1 | 1 | 0 | 0 | 0 | 6.1s |',
+        '| Tests | Time | Exit |',
+        '| --- | --- | --- |',
+        '| 1 failed · 1 passed | 6.1s | 1 |',
         '',
         '| Test | Message |',
         '| --- | --- |',
@@ -260,8 +281,84 @@ describe('GitHub Actions annotations and summary', () => {
     const strict = warnedRun(root, true)
     assert.match(formatGitHubAnnotations(strict.result, { record: recordEvents(strict.events), runFolder: 'run', strict: true }), /::error file=examples\/task\.retest\.ts,line=3::saves a task: Warning: R2 must-check/)
     const strictSummary = formatGitHubSummary(strict.result, { record: recordEvents(strict.events), runFolder: 'run', strict: true })
-    assert.match(strictSummary, /\| 1 \| 1 \| 0 \| 0 \| 0 \|/)
+    assert.match(strictSummary, /\| 1 passed · 1 passed with a warning \| [^\n]+ \| 2 \|/)
     assert.match(strictSummary, /`examples\/task\.retest\.ts:3` saves a task/)
+
+    // Non-strict warned, raw-access and collection-failure runs match the terminal's counts.
+    const nonStrict = warnedRun(root, false)
+    const nonStrictSummary = formatGitHubSummary(nonStrict.result, { record: recordEvents(nonStrict.events), runFolder: 'run' })
+    assert.match(nonStrictSummary, /\| 1 passed · 1 passed with a warning \| [^\n]+ \| 0 \|/)
+
+    const rawResult = structuredClone(resultOf(passing))
+    const rawFirst = rawResult.files[0]?.tests[0]
+    assert.ok(rawFirst !== undefined)
+    rawFirst.rawAccess = rawAccessStamp()
+    assert.match(formatGitHubSummary(rawResult, { record: recordEvents(passing), runFolder: 'run' }), /\| 1 passed · 1 passed with raw access \| [^\n]+ \| 0 \|/)
+
+    const broken = collectionFailureRun(root)
+    const brokenSummary = formatGitHubSummary(resultOf(broken), { record: recordEvents(broken), runFolder: 'run' })
+    assert.match(brokenSummary, /\| Tests \| Files \| Time \| Exit \|/)
+    assert.match(brokenSummary, /\| none \| 1 file could not be collected \| [^\n]+ \| 2 · incomplete \|/)
+  })
+
+  test('reports a run failure alongside test failures and marks signal-stopped runs in all three outputs', () => {
+    const root = projectFolder()
+    const failedEvents = failingRun(root)
+    const withRunFailure: RunResult = { ...resultOf(failedEvents), failure: { class: 'reporting_failed', message: 'Retest could not write events.jsonl.' } }
+    const record = recordEvents(failedEvents)
+
+    const annotations = formatGitHubAnnotations(withRunFailure, { record, runFolder: 'run' })
+    assert.match(annotations, /::error file=examples\/task\.retest\.ts,line=7::saves a task: /)
+    assert.match(annotations, /\n::error::Retest could not write events\.jsonl\.\n$/)
+    const summary = formatGitHubSummary(withRunFailure, { record, runFolder: 'run' })
+    assert.match(summary, /\| Run \| Retest could not write events\.jsonl\. \|/)
+    const xml = renderJunitXml(withRunFailure, { record, runFolder: 'run' })
+    assert.match(xml, /<testsuites tests="3" failures="1" errors="1" skipped="0"/)
+    assert.match(xml, /<testsuite name="retest"/)
+    validateXml(xml)
+
+    // A run stopped by SIGTERM or SIGINT after its last test passed must never read as passed.
+    const passedEvents = passingRun(root)
+    const passedRecord = recordEvents(passedEvents)
+    for (const [exitCode, expectedMessage] of [[143, 'The run was stopped by SIGTERM.'], [130, 'The run was interrupted.']] as const) {
+      const stopped: RunResult = { ...resultOf(passedEvents), status: 'interrupted', exitCode, complete: false }
+      assert.equal(formatGitHubAnnotations(stopped, { record: passedRecord, runFolder: 'run' }), `::error::${expectedMessage}\n`)
+      const stoppedSummary = formatGitHubSummary(stopped, { record: passedRecord, runFolder: 'run' })
+      assert.match(stoppedSummary, new RegExp(`\\| 2 passed \\| [^\\n]+ \\| ${exitCode} · interrupted, incomplete \\|`))
+      assert.match(stoppedSummary, new RegExp(`\\| Run \\| ${expectedMessage.replaceAll('.', '\\.')} \\|`))
+      const stoppedXml = renderJunitXml(stopped, { record: passedRecord, runFolder: 'run' })
+      assert.match(stoppedXml, /<testsuites tests="3" failures="0" errors="1" skipped="0"/)
+      assert.match(stoppedXml, new RegExp(`<error message="${expectedMessage.replaceAll('.', '\\.')}" type="interrupted">`))
+      validateXml(stoppedXml)
+    }
+  })
+
+  test('resolves annotation paths against GITHUB_WORKSPACE and escapes markdown in the step summary', () => {
+    const failed = failingRun('/repo/web')
+    const failedResult = resultOf(failed)
+    const failedRecord = recordEvents(failed)
+    assert.match(
+      formatGitHubAnnotations(failedResult, { record: failedRecord, runFolder: 'run', workspace: '/repo' }),
+      /^::error file=web\/examples\/task\.retest\.ts,line=7::saves a task: /,
+    )
+    assert.match(
+      formatGitHubAnnotations(failedResult, { record: failedRecord, runFolder: 'run', workspace: '/other' }),
+      /^::error file=examples\/task\.retest\.ts,line=7::saves a task: /,
+    )
+
+    // Markdown syntax in test names and failure text is escaped; code spans keep literal entities.
+    const mdResult = structuredClone(failedResult)
+    const mdTest = mdResult.files[0]?.tests[0]
+    assert.ok(mdTest !== undefined && mdTest.failure !== undefined)
+    mdTest.name = 'shows [help](https://example.com) and *totals* _now_ ~old~ `x`'
+    mdTest.failure = { class: 'check_failed', message: 'Received ![x](https://example.com/p.png) and *bold* | tail', location: { file: 'tests/a&b<c>.retest.ts', line: 7, column: 3 } }
+    const mdSummary = formatGitHubSummary(mdResult, { record: recordEvents([]), runFolder: 'run' })
+    assert.ok(mdSummary.includes('| `tests/a&b<c>.retest.ts:7` shows \\[help\\](https://example.com) and \\*totals\\* \\_now\\_ \\~old\\~ \\`x\\` | Received \\!\\[x\\](https://example.com/p.png) and \\*bold\\* \\| tail |'), mdSummary)
+
+    // Paths containing backticks or pipes still stay inside a valid code span.
+    mdTest.failure = { class: 'check_failed', message: 'Broken', location: { file: 'tests/a`b|c.retest.ts', line: 7, column: 3 } }
+    const backtickSummary = formatGitHubSummary(mdResult, { record: recordEvents([]), runFolder: 'run' })
+    assert.ok(backtickSummary.includes('| ``tests/a`b\\|c.retest.ts:7`` '), backtickSummary)
   })
 })
 
@@ -297,5 +394,9 @@ describe('CLI wiring for JUnit and GitHub Actions', () => {
     for (const line of jsonlRun.stdout.text.trim().split('\n')) assert.doesNotThrow(() => JSON.parse(line), line)
     assert.ok(!jsonlRun.stdout.text.includes('::error'), jsonlRun.stdout.text)
     assert.match(readFileSync(jsonlSummary, 'utf8'), /### Retest/)
+
+    const help = fakeCli({ cwd: root })
+    assert.equal(await help.cli(['help', 'run']), 0)
+    assert.ok(help.stdout.text.includes('When GITHUB_ACTIONS is set, Retest prints a GitHub error annotation for each failed check. When GITHUB_STEP_SUMMARY is set, Retest adds a summary table to that file.'), help.stdout.text)
   })
 })

@@ -24,7 +24,7 @@ import { readTargetPairs } from '../app-pairs.ts'
 import { flag, list, parseArguments, value, type ParsedArguments } from '../arguments.ts'
 import { configBaseUrls, singleBaseUrl } from '../base-urls.ts'
 import { defaultConfigFile, findConfig, missingConfig } from '../config-file.ts'
-import { gitHubStepSummary, isContinuousIntegration, isGitHubActions, onlyInContinuousIntegration } from '../continuous-integration.ts'
+import { gitHubStepSummary, gitHubWorkspace, isContinuousIntegration, isGitHubActions, onlyInContinuousIntegration } from '../continuous-integration.ts'
 import { CliError, UsageError } from '../errors.ts'
 import { statIfPresent } from '../file-system.ts'
 import { readTestScope, selectionArguments, selectionOptions } from '../selection.ts'
@@ -88,7 +88,7 @@ export const runCommand: Command = {
     'The run folder keeps events.jsonl, result.json, logs and screenshots.',
     'When a coding agent is detected, the short agent report is printed unless you pick --reporter or --no-agent.',
     'test.only keeps only the tests it marks, and the report warns. When CI is set, a run with test.only fails before any test runs, unless --allow-only is given.',
-    'When GITHUB_ACTIONS is set, each failed check prints a workflow error. When GITHUB_STEP_SUMMARY is set, the run appends a markdown summary table.',
+    'When GITHUB_ACTIONS is set, Retest prints a GitHub error annotation for each failed check. When GITHUB_STEP_SUMMARY is set, Retest adds a summary table to that file.',
     'With --keep it runs one test in the session holder. When the test fails, it prints the short trace and keeps the screen open for retest session.',
   ].join('\n'),
   options,
@@ -259,21 +259,18 @@ function checkRunFolder(runFolder: string, outputDir: string): void {
 
 type ChosenReporters = { reporters: [Reporter, ...Reporter[]]; onOutput?: (output: ChildOutput) => void }
 
-function isStrictRun(plan: RunPlan): boolean {
-  return plan.options.strict ?? (plan.options.apps.kind === 'config' && plan.options.apps.config.strict === true)
-}
-
 // Only the reporters the run uses are loaded. This run keeps no screen, so the agent report can say how to keep one.
 async function createReporters(plan: RunPlan, dependencies: CliDependencies): Promise<ChosenReporters> {
   const { reporter: name, runFolder } = plan
   const { stdout, stderr, env } = dependencies
-  const strict = isStrictRun(plan)
-  const extra = await createGitHubReporters(plan, dependencies, strict)
+  const strict = plan.options.strict ?? (plan.options.apps.kind === 'config' && plan.options.apps.config.strict === true)
+  const annotate = isGitHubActions(env) && name !== 'jsonl'
+  const summaryFile = gitHubStepSummary(env)
+  const extra = annotate || summaryFile !== undefined
+    ? [(await import('../../reporters/github.ts')).createGitHubReporter({ stdout, annotate, summaryFile, workspace: gitHubWorkspace(env), runFolder, strict })]
+    : []
   if (name === 'jsonl') return { reporters: [(await import('../../reporters/jsonl.ts')).createJsonlReporter({ stdout }), ...extra] }
-  if (name === 'agent') {
-    const plain = { strict: plan.options.strict === true }
-    return { reporters: [(await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain }), ...extra] }
-  }
+  if (name === 'agent') return { reporters: [(await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain: { strict: plan.options.strict === true } }), ...extra] }
   const { createHumanReporter } = await import('../../reporters/human.ts')
   const human = createHumanReporter({ stdout, stderr, color: shouldUseColor(stdout, env), marks: terminalMarks(stdout, env), runFolder })
   const directory = resolve(dependencies.cwd, runFolder)
@@ -283,14 +280,6 @@ async function createReporters(plan: RunPlan, dependencies: CliDependencies): Pr
       ? (await import('../../reporters/junit.ts')).createJunitReporter({ terminal: human, stdout, runFolder, directory, strict })
       : human
   return { reporters: [primary, ...extra], onOutput: (output) => human.onOutput(output) }
-}
-
-async function createGitHubReporters(plan: RunPlan, dependencies: CliDependencies, strict: boolean): Promise<Reporter[]> {
-  const annotate = isGitHubActions(dependencies.env) && plan.reporter !== 'jsonl'
-  const summaryFile = gitHubStepSummary(dependencies.env)
-  if (!annotate && summaryFile === undefined) return []
-  const { createGitHubReporter } = await import('../../reporters/github.ts')
-  return [createGitHubReporter({ stdout: dependencies.stdout, annotate, ...(summaryFile === undefined ? {} : { summaryFile }), runFolder: plan.runFolder, strict })]
 }
 
 // `retest run <file>[:line] --keep`: one call to the session holder, which runs the test with every rule a run has and

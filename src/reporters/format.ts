@@ -351,6 +351,11 @@ export function testTitle(file: string, name: string, describePath?: readonly st
   return `${file} › ${titleWithin(name, describePath)}`
 }
 
+/** A test's name inside its `test.describe` blocks, with its variant in brackets when present. */
+export function testLabel(test: { readonly name: string; readonly describePath?: readonly string[] | undefined }, variant?: string): string {
+  return `${titleWithin(test.name, test.describePath)}${variant === undefined ? '' : ` [${variant}]`}`
+}
+
 type AppEvent = Extract<RetestEvent, { type: 'app.started' | 'app.reused' | 'app.failed' }>
 type StateEvent = Extract<RetestEvent, { type: 'state.saved' | 'state.restored' }>
 

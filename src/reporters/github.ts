@@ -1,17 +1,21 @@
 import type { SourceLocation } from '../protocol/failures.ts'
-import type { RunResult, TestResult } from '../protocol/result.ts'
+import type { RunResult } from '../protocol/result.ts'
 import type { Reporter } from './reporter.ts'
 import type { Writer } from './style.ts'
-import type { RunTargets } from './targets.ts'
-import { appendFileSync, existsSync, statSync } from 'node:fs'
+import { appendFileSync, realpathSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
 import { formatLine } from '../protocol/location.ts'
-import { fileProblemOf, runFailureToShow, testCard, type CardOptions } from './failure-card.ts'
-import { formatDuration, printable, singleLine, statusLabel, titleWithin } from './format.ts'
+import { countRawPassed } from '../protocol/raw-access.ts'
+import { countWarned } from '../protocol/warnings.ts'
+import { relativePosixPath } from '../shared/posix-path.ts'
+import { failureCards, fileProblemCounts, runProblem, type CardTest, type CiReportOptions, type FailureCard } from './failure-card.ts'
+import { countParts, formatDuration, printable, runNotes, singleLine, statusLabel, testLabel } from './format.ts'
 import { RunRecord, type EventOfType } from './run-record.ts'
 import { runTargets, variantLabel } from './targets.ts'
 
-export type GitHubReporterOptions = { stdout: Writer; annotate: boolean; summaryFile?: string; runFolder: string; strict?: boolean }
-export type GitHubFormatOptions = { record: RunRecord; runFolder: string; strict?: boolean; redactText?: (text: string) => string }
+export type GitHubReporterOptions = { stdout: Writer; annotate: boolean; summaryFile?: string | undefined; workspace?: string | undefined; runFolder: string; strict?: boolean | undefined }
+type TestCard = FailureCard & { test: CardTest }
+type ProblemItem = { summary: string; location: SourceLocation | undefined; message: string; label?: string; card?: TestCard }
 
 /** Emits GitHub Actions error annotations and appends a markdown step summary when the run ends. */
 export function createGitHubReporter(options: GitHubReporterOptions): Reporter {
@@ -24,104 +28,95 @@ export function createGitHubReporter(options: GitHubReporterOptions): Reporter {
     },
     onRunEnd(result, context) {
       if (context?.redactEvent !== undefined) record.redactKept(context.redactEvent)
-      const formatOptions: GitHubFormatOptions = { record, runFolder: options.runFolder, ...(options.strict === undefined ? {} : { strict: options.strict }), ...(context === undefined ? {} : { redactText: context.redactText }) }
+      const format: CiReportOptions = { record, runFolder: options.runFolder, strict: options.strict, redactText: context?.redactText }
       if (options.annotate) {
-        const annotations = formatGitHubAnnotations(result, formatOptions)
+        const annotations = formatGitHubAnnotations(result, { ...format, workspace: options.workspace })
         if (annotations !== '') options.stdout.write(annotations)
       }
-      if (options.summaryFile !== undefined) {
-        const prefix = existsSync(options.summaryFile) && statSync(options.summaryFile).size > 0 ? '\n' : ''
-        appendFileSync(options.summaryFile, `${prefix}${formatGitHubSummary(result, formatOptions)}`, 'utf8')
-      }
+      if (options.summaryFile !== undefined) appendFileSync(options.summaryFile, `\n${formatGitHubSummary(result, format)}`, 'utf8')
     },
   }
 }
 
 /** Formats one GitHub Actions `::error` workflow command for each failed check, with its file and line. */
-export function formatGitHubAnnotations(result: RunResult, options: GitHubFormatOptions): string {
-  const targets = runTargets(options.record, result)
+export function formatGitHubAnnotations(result: RunResult, options: CiReportOptions & { workspace?: string | undefined }): string {
   const redact = options.redactText ?? ((text: string) => text)
-  const cardOptions: CardOptions = { record: options.record, runFolder: options.runFolder, targets }
-  const strict = options.strict === true
-  const lines: string[] = []
-  for (const file of result.files) {
-    const problem = fileProblemOf(file)
-    const fileError = (kind: 'collection' | 'process'): void => {
-      if (problem === kind && file.failure !== undefined) lines.push(workflowError(file.failure.location ?? { file: file.file, line: 1, column: 1 }, redact(file.failure.message)))
-    }
-    fileError('collection')
-    for (const test of file.tests) {
-      if (test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive') lines.push(...testAnnotations(test, cardOptions, targets, redact))
-      else if (strict && test.status === 'passed' && test.warning !== undefined) lines.push(workflowError(test.warning.location ?? test.location, `${testLabel(test, targets)}: ${redact(test.warning.message)}`))
-    }
-    fileError('process')
-  }
-  const runFailure = runFailureToShow(result)
-  if (lines.length === 0 && runFailure !== undefined) lines.push(workflowError(runFailure.location, redact(runFailure.message)))
+  const rootDir = canonical(options.record.started?.rootDir)
+  const workspace = canonical(options.workspace)
+  const emit = (location: SourceLocation | undefined, message: string): string =>
+    `::error${location === undefined ? '' : ` file=${escapeProperty(annotationFile(location.file, rootDir, workspace))},line=${location.line}`}::${escapeData(message)}`
+  const lines = problemItems(result, options).flatMap((item) => {
+    if (item.card !== undefined) return testAnnotations(item.card, item.label ?? '', item.message, options.record, redact, emit)
+    return [emit(item.location, item.label === undefined ? item.message : `${item.label}: ${item.message}`)]
+  })
   return lines.length === 0 ? '' : `${lines.join('\n')}\n`
 }
 
 /** Formats a short markdown summary table of counts, followed by one row per failed test. */
-export function formatGitHubSummary(result: RunResult, options: GitHubFormatOptions): string {
-  const targets = runTargets(options.record, result)
-  const redact = options.redactText ?? ((text: string) => text)
-  const cardOptions: CardOptions = { record: options.record, runFolder: options.runFolder, targets }
-  const strict = options.strict === true
-  const strictWarned = strict ? result.files.flatMap((file) => file.tests).filter((test) => test.status === 'passed' && test.warning !== undefined).length : 0
-  const inconclusive = result.counts.inconclusive > 0
-  const headers = ['Passed', 'Failed', 'Errors', ...(inconclusive ? ['Inconclusive'] : []), 'Skipped', 'Not run', 'Time']
-  const counts = [String(result.counts.passed - strictWarned), String(result.counts.failed + strictWarned), String(result.counts.error), ...(inconclusive ? [String(result.counts.inconclusive)] : []), String(result.counts.skipped ?? 0), String(result.counts.notRun), formatDuration(result.durationMs)]
-  const sections = ['### Retest', markdownTable(headers, [counts])]
-  const failures = failedRows(result, cardOptions, targets, strict, strictWarned, redact)
-  if (failures.length > 0) sections.push(markdownTable(['Test', 'Message'], failures))
-  return `${sections.join('\n\n')}\n`
+export function formatGitHubSummary(result: RunResult, options: CiReportOptions): string {
+  const tests = result.files.flatMap((file) => file.tests)
+  const counts = countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || 'none'
+  const files = fileProblemCounts(result)
+  const notes = runNotes(result)
+  const exit = `${result.exitCode}${notes.length === 0 ? '' : ` · ${notes.join(', ')}`}`
+  const headers = ['Tests', ...(files.length === 0 ? [] : ['Files']), 'Time', 'Exit']
+  const values = [counts, ...(files.length === 0 ? [] : [files.join(' · ')]), formatDuration(result.durationMs), exit]
+  const rows = problemItems(result, options).map((item): [string, string] => [item.summary, markdownCell(item.message)])
+  const tables = [markdownTable(headers, [values]), ...(rows.length === 0 ? [] : [markdownTable(['Test', 'Message'], rows)])]
+  return `### Retest\n\n${tables.join('\n\n')}\n`
 }
 
-function testAnnotations(test: TestResult, cardOptions: CardOptions, targets: RunTargets, redact: (text: string) => string): string[] {
-  const label = testLabel(test, targets)
-  const card = testCard(test, cardOptions)
-  const events = cardOptions.record.test(test.testId, test.variantKey)?.events ?? []
-  const failedChecks = events.filter((event): event is EventOfType<'assertion.failed'> => event.type === 'assertion.failed' && event.attemptId === test.attemptId)
-  const lines = failedChecks.map((event) => workflowError(event.location ?? event.failure.location ?? test.location, `${label}: ${redact(event.failure.message)}`))
-  const covered = card.failure !== undefined && failedChecks.some((event) => event.failure.class === card.failure?.class && event.failure.message === card.failure?.message)
-  if (lines.length === 0 || (card.failure !== undefined && !covered)) lines.push(workflowError(card.location ?? test.location, `${label}: ${redact(card.failure?.message ?? statusLabel(test.status))}`))
+function problemItems(result: RunResult, options: CiReportOptions): ProblemItem[] {
+  const targets = runTargets(options.record, result)
+  const redact = options.redactText ?? ((text: string) => text)
+  const strict = options.strict === true
+  const items: ProblemItem[] = failureCards(result, { record: options.record, runFolder: options.runFolder, targets }).flatMap((card): ProblemItem[] => {
+    if (card.test !== undefined) {
+      const label = testLabel(card.test, card.variant)
+      const where = markdownCode(card.location === undefined ? card.file : formatLine(card.location))
+      return [{ summary: `${where} ${markdownCell(label)}`, location: card.location, message: redact(card.failure?.message ?? statusLabel(card.test.status)), label, card }]
+    }
+    return card.failure === undefined ? [] : [{ summary: markdownCode(card.file), location: card.location ?? { file: card.file, line: 1, column: 1 }, message: redact(card.failure.message) }]
+  })
+  for (const test of strict ? result.files.flatMap((file) => file.tests) : []) {
+    if (test.status !== 'passed' || test.warning === undefined) continue
+    const label = testLabel(test, variantLabel(test.variant, targets))
+    const location = test.warning.location ?? test.location
+    items.push({ summary: `${markdownCode(formatLine(location))} ${markdownCell(label)}`, location, message: redact(test.warning.message), label })
+  }
+  const problem = runProblem(result, strict)
+  if (problem !== undefined) items.push({ summary: 'Run', location: problem.location, message: redact(problem.message) })
+  return items
+}
+
+function testAnnotations(card: TestCard, label: string, fallback: string, record: RunRecord, redact: (text: string) => string, emit: (location: SourceLocation | undefined, message: string) => string): string[] {
+  const testRecord = record.test(card.test.testId, card.test.variantKey)
+  const checks = (testRecord?.events ?? []).filter((event): event is EventOfType<'assertion.failed'> => event.type === 'assertion.failed' && event.attemptId === card.test.attemptId)
+  const lines = checks.map((event) => emit(event.location ?? event.failure.location ?? testRecord?.location ?? card.location, `${label}: ${redact(event.failure.message)}`))
+  const covered = card.failure !== undefined && checks.some((event) => event.failure.class === card.failure?.class && event.failure.message === card.failure?.message)
+  if (lines.length === 0 || (card.failure !== undefined && !covered)) lines.push(emit(card.location, `${label}: ${fallback}`))
   return lines
 }
 
-function failedRows(result: RunResult, cardOptions: CardOptions, targets: RunTargets, strict: boolean, strictWarned: number, redact: (text: string) => string): [string, string][] {
-  const rows: [string, string][] = []
-  for (const file of result.files) {
-    const problem = fileProblemOf(file)
-    const fileRow = (kind: 'collection' | 'process'): void => {
-      if (problem === kind && file.failure !== undefined) rows.push([`\`${markdownCell(file.file)}\``, markdownCell(redact(file.failure.message))])
-    }
-    fileRow('collection')
-    for (const test of file.tests) {
-      if (test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive') {
-        const card = testCard(test, cardOptions)
-        rows.push([`\`${markdownCell(formatLine(card.location ?? test.location))}\` ${markdownCell(testLabel(test, targets))}`, markdownCell(redact(card.failure?.message ?? statusLabel(test.status)))])
-      } else if (strict && test.status === 'passed' && test.warning !== undefined) {
-        rows.push([`\`${markdownCell(formatLine(test.warning.location ?? test.location))}\` ${markdownCell(testLabel(test, targets))}`, markdownCell(redact(test.warning.message))])
-      }
-    }
-    fileRow('process')
-  }
-  const runFailure = runFailureToShow(result)
-  if (runFailure !== undefined && !(strictWarned > 0 && runFailure.class === 'no_assertions')) rows.push(['Run', markdownCell(redact(runFailure.message))])
-  return rows
+function annotationFile(file: string, rootDir: string | undefined, workspace: string | undefined): string {
+  if (rootDir === undefined || workspace === undefined) return file
+  const joined = relativePosixPath(workspace, resolve(rootDir, file))
+  return joined === '' || joined === '..' || joined.startsWith('../') || isAbsolute(joined) ? file : joined
 }
 
-function testLabel(test: TestResult, targets: RunTargets): string {
-  const label = variantLabel(test.variant, targets)
-  return `${titleWithin(test.name, test.describePath)}${label === undefined ? '' : ` [${label}]`}`
+function canonical(path: string | undefined): string | undefined {
+  if (path === undefined) return undefined
+  try { return realpathSync(path) } catch { return resolve(path) }
 }
 
-function workflowError(location: SourceLocation | undefined, message: string): string {
-  const properties = location === undefined ? '' : ` file=${escapeProperty(location.file)},line=${location.line}`
-  return `::error${properties}::${escapeData(message)}`
+function markdownCode(text: string): string {
+  const escaped = singleLine(text).replaceAll('|', '\\|')
+  const ticks = '`'.repeat(Math.max(0, ...[...escaped.matchAll(/`+/g)].map(([run]) => run.length)) + 1)
+  const pad = /^[` ]|[` ]$/.test(escaped) ? ' ' : ''
+  return `${ticks}${pad}${escaped}${pad}${ticks}`
 }
 
 const escapeProperty = (text: string): string => printable(text).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll(':', '%3A').replaceAll(',', '%2C')
 const escapeData = (text: string): string => singleLine(text).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
 const markdownTable = (headers: readonly string[], rows: readonly (readonly string[])[]): string => [headers, headers.map(() => '---'), ...rows].map((row) => `| ${row.join(' | ')} |`).join('\n')
-const markdownCell = (text: string): string => singleLine(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '\\|')
+const markdownCell = (text: string): string => singleLine(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/[\\`*_~[\]!|]/g, '\\$&')

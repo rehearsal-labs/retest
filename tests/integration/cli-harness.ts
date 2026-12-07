@@ -427,7 +427,7 @@ async function groupsLeft(groups: ReadonlyMap<number, string>, timeoutMs: number
 function environment(tmp: string, extra: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
   // Node's tmpdir() reads TMPDIR on macOS and Linux and TEMP and TMP on Windows; the command gets its folder as each.
   const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), ...supervisorNamed() }
-  for (const name of [...agentVariables, 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY']) delete env[name]
+  for (const name of [...agentVariables, 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'GITHUB_WORKSPACE']) delete env[name]
   return { ...env, ...extra }
 }
 
