@@ -109,7 +109,7 @@ export type PageCommand =
   | { kind: 'blur'; locator: LocatorRecipe }
   | { kind: 'scrollIntoView'; locator: LocatorRecipe }
   /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
-  | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts }
+  | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts; near?: true }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
   /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
   | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[]; after?: ObserveAfter; check?: true }
@@ -327,7 +327,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('focus'), locator: locatorRecipeSchema }),
   s.object({ kind: s.literal('blur'), locator: locatorRecipeSchema }),
   s.object({ kind: s.literal('scrollIntoView'), locator: locatorRecipeSchema }),
-  s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema) }),
+  s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema), near: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
   s.object({
     kind: s.literal('observeLayout'),

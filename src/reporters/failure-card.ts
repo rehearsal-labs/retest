@@ -16,7 +16,7 @@ import { holdsOneLabelNote } from '../protocol/locator-checks.ts'
 import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
 import { actionNotes, describeWrittenAction } from './actions.ts'
 import { canRerun, formatRerunCommand } from './commands.ts'
-import { plural, testTitle } from './format.ts'
+import { describeLooksCount, testTitle } from './format.ts'
 import { failedHostChecks, notRunHostChecks } from './host-checks.ts'
 import { namingTargets, variantLabel } from './targets.ts'
 
@@ -175,15 +175,11 @@ function shownByHostChecks(
 }
 
 function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, FailureDetail> {
-  if (call === undefined) return new Map()
   const shown = new Map<string, FailureDetail>()
-  if (call.failure.class === 'not_found') {
-    for (const key of ['near', 'longerText']) if (call.failure.details?.[key] !== undefined) shown.set(key, call.failure.details[key])
-  }
-  if (call.type !== 'assertion.failed') return shown
-  shown.set('attempts', call.attempts)
+  if (call?.failure.class === 'not_found') for (const key of ['near', 'longerText']) if (call.failure.details?.[key] !== undefined) shown.set(key, call.failure.details[key])
+  if (call?.type !== 'assertion.failed') return shown
+  shown.set('attempts', call.attempts).set('received', call.actual)
   if (call.expected !== null) shown.set('expected', call.expected)
-  shown.set('received', call.actual)
   if (call.comparison !== undefined) shown.set('comparison', call.comparison)
   if (call.timeoutMs !== undefined) shown.set('timeoutMs', call.timeoutMs)
   return shown
@@ -305,18 +301,13 @@ function messageRepeatsValues(card: FailureCard): boolean {
   return card.failure?.class === 'check_failed' && recordedValues(card.call) !== undefined
 }
 
-/** The message and optional R9 hint a card prints beside a failing call. */
+/** The message and optional whole-text fact a card prints beside a failing call. */
 export function cardText(card: FailureCard): { readonly message?: string; readonly hint?: string } {
   const { failure, call } = card
-  if (failure === undefined) return {}
-  if (failure.class === 'not_found') {
-    const near = describeNotFoundNear(call?.locator, failure.details)
-    if (near !== undefined) return near
-  }
+  const near = failure?.class === 'not_found' ? describeNotFoundNear(call?.locator, failure.details) : undefined
+  if (failure === undefined || near !== undefined) return near === undefined ? {} : { message: near }
   const values = recordedValues(call)
-  const hint = failure.class === 'check_failed' && call?.type === 'assertion.failed' && call.matcher === 'toHaveText' && values !== undefined
-    ? wholeTextHint(values.expected.text, values.actual.text, call.comparison)
-    : undefined
+  const hint = failure.class === 'check_failed' && call?.type === 'assertion.failed' && call.matcher === 'toHaveText' && values !== undefined ? wholeTextHint(values.expected.text, values.actual.text, call.comparison) : undefined
   return { ...(messageRepeatsValues(card) ? {} : { message: failure.message }), ...(hint === undefined ? {} : { hint }) }
 }
 
@@ -360,5 +351,5 @@ function callLimit(call: Extract<FailingCall, { type: 'action.failed' }>, durati
 export function describeWait(call: FailingCall, duration: (milliseconds: number) => string): string {
   if (call.type === 'action.failed') return `${duration(call.durationMs)} for ${call.command}${callLimit(call, duration)}`
   const limit = call.timeoutMs === undefined ? '' : `, limit ${duration(call.timeoutMs)}`
-  return `${duration(call.durationMs)} for ${call.matcher}, looked ${plural(call.attempts, 'time')}${limit}`
+  return `${duration(call.durationMs)} for ${call.matcher}, ${describeLooksCount(call.attempts, call.unanswered)}${limit}`
 }

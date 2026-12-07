@@ -8,7 +8,6 @@ import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../protocol/option-choices.ts'
 import { unreachedFailure, unreachedReasons } from '../protocol/real-input.ts'
 import { shorten } from '../protocol/text.ts'
-import { notFoundNearDetails } from '../shared/near-match.ts'
 import { wordedAnswer } from './rule-facts.ts'
 import { tapOf } from './touch-pointer.ts'
 
@@ -369,12 +368,11 @@ export function judgeLook({ command, phrase, held, observations, waitedMs }: Jud
 }
 
 function notFound({ phrase, element, observation, drag, waitedMs }: { readonly phrase: ActionPhrase; readonly element: HeldElement | undefined; readonly observation: Observation | undefined; readonly drag: boolean; readonly waitedMs: number }): Failure {
-  const near = element === undefined ? {} : notFoundNearDetails(element.recipe, observation)
   if (drag && element !== undefined) {
-    return { class: 'not_found', message: `Could not ${phrase.described}: no element matched ${describeLocator(element.recipe)} within ${waitedMs} ms.`, details: { element: element.role ?? 'source', waitedMs, ...(element.role === 'target' ? {} : near) } }
+    return { class: 'not_found', message: `Could not ${phrase.described}: no element matched ${describeLocator(element.recipe)} within ${waitedMs} ms.`, details: { element: element.role ?? 'source', waitedMs } }
   }
   const empty = element === undefined || observation?.emptyStep === undefined ? undefined : describeEmptyStep(element.recipe, observation.emptyStep)
-  return { class: 'not_found', message: `Could not ${phrase.described}: no element matched within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs, ...near } }
+  return { class: 'not_found', message: `Could not ${phrase.described}: no element matched within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs } }
 }
 
 // R7: a key goes only to an element a person could reach, in the words and form every web driver shares (lane C4).

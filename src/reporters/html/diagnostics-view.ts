@@ -17,7 +17,7 @@ import type { TestEvent } from '../run-record.ts'
 import type { ArtifactFiles } from './artifact-files.ts'
 import type { DiagnosticsFile } from './artifact-files.ts'
 import type { Markup } from './markup.ts'
-import { describeConsole, describeNetwork } from '../../diagnostics/report.ts'
+import { describeConsole, describeNetwork, scopeNote } from '../../diagnostics/report.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { formatDuration } from '../format.ts'
 import { missingFileView } from './artifact-files.ts'
@@ -79,7 +79,8 @@ function sessionView(summary: DiagnosticsSummary, clock: TimelineClock, files: A
   const name = summary.app ?? summary.sessionId
   const consoleName = summary.scope?.source === 'owned_app' ? 'app log' : 'console'
   const heading = html`<h4>${name}: ${describeConsole(summary.console, consoleName)} · ${describeNetwork(summary.network)}</h4>`
-  const scope = summary.scope === undefined ? undefined : html`<p class="muted small words">${consoleName} covers ${describeScope(summary.scope.console)}; network covers ${describeScope(summary.scope.network)}</p>`
+  const note = scopeNote(summary.scope)
+  const scope = summary.scope === undefined ? undefined : html`<p class="muted small words">${consoleName} covers ${describeScope(summary.scope.console)}; network covers ${describeScope(summary.scope.network)}${note === undefined ? '' : `. ${note}`}</p>`
   const file = summary.path === undefined ? undefined : files.diagnostics(summary.path)
   const artifact = artifactLine(summary, file)
   const lines = file?.ok === true ? file.lines : []

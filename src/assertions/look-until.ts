@@ -29,8 +29,8 @@ export type LookOptions<Observed> = {
   delays?: readonly number[]
 }
 
-/** How the looks went: the last, how many, when they began, and the failure that stopped them, if one did. */
-export type Looked<Observed> = { last: Look<Observed> | undefined; attempts: number; startedAt: number; stopped: Failure | undefined }
+/** How the looks went: the last, how many were sent, how many gave no answer, when they began, and the failure that stopped them, if one did. */
+export type Looked<Observed> = { last: Look<Observed> | undefined; attempts: number; unanswered: number; startedAt: number; stopped: Failure | undefined }
 
 // Without a change, looks come quickly at first, then settle at twice a second.
 const pollDelays = [0, 50, 100, 250, 500]
@@ -66,13 +66,13 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
   const startedAt = now()
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0
-  let tries = 0
+  let unanswered = 0
   let last: Look<Observed> | undefined
   let lastLookAt = startedAt
   for (;;) {
     // Rounded up, so a wait cut to the deadline ends at it; a timer that fires early leaves time, and the loop waits again.
     const waitToEndMs = deadline.waitToEndMs
-    const delay = smallestBudget(options.delays === undefined ? pollDelay(tries) : (options.delays[Math.min(tries, options.delays.length - 1)] ?? 0), waitToEndMs)
+    const delay = smallestBudget(options.delays === undefined ? pollDelay(attempts) : (options.delays[Math.min(attempts, options.delays.length - 1)] ?? 0), waitToEndMs)
     let after: ObserveAfter | undefined
     const changes = last?.changes
     if (changes === undefined) {
@@ -81,7 +81,7 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
         while (!deadline.reached) await sleep(deadline.waitToEndMs)
       }
     } else {
-      const floorMs = tries === 1 ? secondLookFloorMs : lookFloorMs
+      const floorMs = attempts === 1 ? secondLookFloorMs : lookFloorMs
       const pause = Math.min(Math.max(0, floorMs - elapsedMs(lastLookAt, now)), delay)
       if (pause > 0) await sleep(pause)
       if (pause > 0 && pause === waitToEndMs) {
@@ -91,21 +91,19 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
     }
     const result = await options.look(deadline.commandTimeoutMs, after)
     lastLookAt = now()
-    tries++
+    attempts++
     const seen = result.ok ? options.read(result) : undefined
+    if (seen === undefined) unanswered++
     if (seen !== undefined) {
-      attempts++
       last = seen
       if (options.passes(seen.observation)) break
     } else if (!result.ok) {
-      const stopped = lookStopped(result.failure, { expired: deadline.expired, looked: last !== undefined, attempts: attempts + 1, timeoutMs, location })
-      if (stopped !== undefined) return { last, attempts: attempts + 1, startedAt, stopped }
-    } else {
-      attempts++
+      const stopped = lookStopped(result.failure, { expired: deadline.expired, looked: last !== undefined, attempts, timeoutMs, location })
+      if (stopped !== undefined) return { last, attempts, unanswered, startedAt, stopped }
     }
     if (deadline.reached) break
   }
-  return { last, attempts, startedAt, stopped: undefined }
+  return { last, attempts, unanswered, startedAt, stopped: undefined }
 }
 
 /** Where the looks stood when one failed: whether the time is up, whether an earlier look read the page, and the check's own. */

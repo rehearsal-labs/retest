@@ -154,36 +154,24 @@ export const lookEngineSource: string = String.raw`(() => {
     const code = text.charCodeAt(titleLimit - 1)
     return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
   }
-  const roleTags = { button: 'button,input[type=button],input[type=submit],input[type=reset]', link: 'a[href]', heading: 'h1,h2,h3,h4,h5,h6', listitem: 'li', checkbox: 'input[type=checkbox]', radio: 'input[type=radio]', combobox: 'select', textbox: 'input,textarea' }
   const cleanNear = (value) => value.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
   const nearOf = (near) => {
-    const roots = [document]
-    for (let index = 0; index < roots.length; index += 1) for (const element of roots[index].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
-    const seen = new Set()
-    const safe = (text, element) => !text || (element && typedFieldOf(element) !== undefined && holdsTypedValue(text, element)) ? '' : text
+    const roots = [document], safe = (text, el) => !text || (el && typedFieldOf(el) !== undefined && holdsTypedValue(text, el)) ? '' : text
+    for (let i = 0; i < roots.length; i += 1) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot)
     if (near.attr) {
-      for (const root of roots) for (const element of root.querySelectorAll('[' + near.attr + ']')) {
-        const text = safe(cleanNear(element.getAttribute(near.attr) || ''), element)
-        if (text && text.length <= 200 && seen.size < 100) seen.add(text)
-      }
+      const seen = new Set()
+      for (const root of roots) for (const el of root.querySelectorAll('[' + near.attr + ']')) { const text = isVisible(el) ? safe(cleanNear(el.getAttribute(near.attr) || ''), el) : ''; if (text && text.length <= 200 && seen.size < 100) seen.add(text) }
       return [...seen]
     }
-    const sought = near.text ? cleanNear(near.text) : '', lower = sought.toLowerCase()
-    let bestVisible, bestHidden
-    const selector = near.by === 'label' ? 'label,[aria-label]' : near.by === 'role' ? '[role="' + near.role + '"]' + (roleTags[near.role] ? ',' + roleTags[near.role] : '') : '*'
-    for (const root of roots) for (const element of root.querySelectorAll(selector)) {
-      if (skipped.includes(element.localName) || (near.by === 'text' && (element.localName === 'html' || element.localName === 'body') && element.children.length > 0)) continue
-      const raw = (near.by === 'text' ? '' : (element.getAttribute('aria-label') || '')) || (near.by === 'role' && element instanceof HTMLInputElement && (element.type === 'button' || element.type === 'submit' || element.type === 'reset') ? element.value : writtenTextOf(element))
-      const text = safe(cleanNear(raw), element)
-      if (!text || text.length > 500) continue
-      if (sought && text.length > sought.length && (text.includes(sought) || text.toLowerCase().includes(lower))) {
-        if (isVisible(element)) { if (bestVisible === undefined || text.length < bestVisible.length) bestVisible = text }
-        else if (bestHidden === undefined || text.length < bestHidden.length) bestHidden = text
-      }
-      if ((near.by !== 'text' || element.children.length === 0) && text.length <= 80 && seen.size < 100) seen.add(text)
+    const sought = cleanNear(near.text || ''), lower = sought.toLowerCase()
+    let bestExact, bestFold
+    if (sought) for (const root of roots) for (const el of root.querySelectorAll('*')) {
+      if (skipped.includes(el.localName) || ((el.localName === 'html' || el.localName === 'body') && el.children.length > 0)) continue
+      const text = safe(cleanNear(writtenTextOf(el)), el), exact = text.includes(sought)
+      if (!text || text.length <= sought.length || text.length > 500 || text.includes(withheldText) || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
+      if (exact) { if (bestExact === undefined || text.length < bestExact.length) bestExact = text } else if (bestFold === undefined || text.length < bestFold.length) bestFold = text
     }
-    const best = bestVisible ?? bestHidden
-    return best === undefined ? [...seen] : [best, ...[...seen].filter((item) => item !== best)]
+    return bestExact !== undefined ? [bestExact] : bestFold !== undefined ? [bestFold] : []
   }
   // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one.
   // The value and the enabled state are read as Playwright's checks read them (finders-states.ts), and the facts a check
@@ -210,10 +198,7 @@ export const lookEngineSource: string = String.raw`(() => {
     if (wanted.classes && classesWithheld === undefined) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
     if (wanted.texts) read.facts = textsOf(found)
     if (classesWithheld !== undefined) read.facts = { ...read.facts, withheld: classesWithheld, holdsFieldValue: true }
-    if (found.length === 0 && wanted.near) {
-      const candidates = nearOf(wanted.near)
-      if (candidates.length > 0) read.near = candidates
-    }
+    if (found.length === 0 && wanted.near) { const near = nearOf(wanted.near); if (near.length > 0) read.near = near }
     if (found.length !== 1) return read
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }

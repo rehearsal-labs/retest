@@ -359,7 +359,7 @@ describe('a route answer the report says was refused', () => {
     assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Retest withheld under R1, so the page saw a network error"), text)
   })
 
-  test('omits the long scope reason paragraph in HTML diagnostics', async () => {
+  test('omits the long scope reason paragraph in HTML diagnostics, and keeps the Electron main-process sentence', async () => {
     const reason = "Playwright names each request by the frame that made it, so a dedicated worker's request is recorded as its page's."
     const events = configRun(root).map((event) =>
       event.type === 'diagnostics.finished' && event.diagnostics.scope !== undefined
@@ -368,6 +368,15 @@ describe('a route answer the report says was refused', () => {
     )
     const html = await reportOf(writeFolder(root, 'no-scope-reason', { events, result: resultOf(events), files: configFiles() }))
     assert.equal(visible(html).includes(reason), false)
+
+    const electronEvents = configRun(root).map((event) =>
+      event.type === 'diagnostics.finished' && event.diagnostics.scope !== undefined
+        ? { ...event, diagnostics: { ...event.diagnostics, scope: { ...event.diagnostics.scope, console: { ...event.diagnostics.scope.console, notCovered: ['main_process' as const] }, reason: `An Electron app's main process runs outside its windows. ${reason}` } } }
+        : event,
+    )
+    const electronHtml = await reportOf(writeFolder(root, 'electron-scope-note', { events: electronEvents, result: resultOf(electronEvents), files: configFiles() }))
+    assert.equal(visible(electronHtml).includes("An Electron app's main process runs outside its windows"), true)
+    assert.equal(visible(electronHtml).includes(reason), false)
   })
 })
 

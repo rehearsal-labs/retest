@@ -262,7 +262,7 @@ function exactOf(exact: boolean | undefined, dialect: LocatorDialect | undefined
 export type Look = { readonly observation: Observation; readonly page: PageFacts; readonly changes?: number }
 
 /** One recipe a look reads, located. */
-type Read = { readonly located: Extract<Located, { ok: true }>; readonly recipe: LocatorRecipe; readonly facts?: LookFacts | undefined }
+type Read = { readonly located: Extract<Located, { ok: true }>; readonly recipe: LocatorRecipe; readonly facts?: LookFacts | undefined; readonly near?: true | undefined }
 
 /**
  * What one look at several recipes read: an observation and keys for each, the page, its change count, and for a look
@@ -282,9 +282,9 @@ type Looked = {
  * node refuses the command at once (`dispatchPinned`). A frame's element that matches several elements or holds no
  * frame, and a CSS selector the page cannot read, refuse the command at once, through the error it throws.
  */
-export async function readLook(session: PageSession, located: { readonly locator: Locator; readonly steps: readonly LocatedStep[] }, recipe: LocatorRecipe, call: Call, facts?: LookFacts): Promise<{ readonly ok: true; readonly look: Look } | { readonly ok: false; readonly failure: Failure }> {
+export async function readLook(session: PageSession, located: { readonly locator: Locator; readonly steps: readonly LocatedStep[] }, recipe: LocatorRecipe, call: Call, facts?: LookFacts, near?: true): Promise<{ readonly ok: true; readonly look: Look } | { readonly ok: false; readonly failure: Failure }> {
   const pinned = pinnedKey(recipe)
-  const looked = await lookAt(session, [{ located: { ok: true, ...located }, recipe, facts }], pinned !== undefined, `read ${describeLocator(recipe)}`, call)
+  const looked = await lookAt(session, [{ located: { ok: true, ...located }, recipe, facts, near }], pinned !== undefined, `read ${describeLocator(recipe)}`, call)
   if (!looked.ok) return looked
   const [read] = looked.value.reads
   if (read === undefined) throw new Error('A look answered no read for its locator')
@@ -381,7 +381,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
   }
   await notePasswordFieldsInFrames(session)
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
-  const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts, near: reads.length === 1 ? nearRequestFor(first.recipe) : undefined }, call)
+  const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts, near: reads.length === 1 && first.near === true ? nearRequestFor(first.recipe) : undefined }, call)
   const observed: { observation: Observation; keys: readonly string[] }[] = []
   for (const [index, read] of answer.reads.entries()) {
     const target = targets[index]
@@ -464,7 +464,7 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
   const located = locate(session.page, command.locator)
   if (!located.ok) return located
   const waitedMs = await waitAfter(session, command.after, call)
-  const read = await readLook(session, located, command.locator, call, command.facts)
+  const read = await readLook(session, located, command.locator, call, command.facts, command.near)
   if (!read.ok) return read
   const { page, changes } = read.look
   // Lane D6: an element's box is measured by Playwright itself, right after the look that found it (finders-reads.ts).

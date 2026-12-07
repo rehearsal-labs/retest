@@ -14,7 +14,6 @@ import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
 import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor, pageCheck } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { pictureWaits, screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
-import { notFoundNearDetails } from '../shared/near-match.ts'
 import { lookUntil } from './look-until.ts'
 
 /** A look a check sends: at a locator's elements, at the page, a layout measure, or a picture. */
@@ -127,7 +126,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
     passes: (observed) => plan.settled(observed) || plan.ambiguous(observed),
     ...(plan.delays === undefined ? {} : { delays: plan.delays }),
   })
-  const { stopped, attempts } = looked
+  const { stopped, attempts, unanswered } = looked
   const last = looked.last?.observation
   const passed = stopped === undefined && last !== undefined && plan.passes(last)
   const fields = {
@@ -137,6 +136,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
     session: request.app,
     ...plan.described(last),
     attempts,
+    ...(unanswered > 0 ? { unanswered } : {}),
     timeoutMs,
     durationMs: elapsedMs(looked.startedAt, time.now),
     ...(location === undefined ? {} : { location }),
@@ -181,7 +181,7 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Ob
       }
       if (last === undefined || (check.single && last.count === 0)) {
         const step = last?.emptyStep === undefined ? undefined : describeEmptyStep(recipe, last.emptyStep)
-        return { ...failure('not_found', `${named} matched no element.${step === undefined ? '' : ` ${step}`} ${looked}`), details: { ...details, ...notFoundNearDetails(recipe, last) } }
+        return { ...failure('not_found', `${named} matched no element.${step === undefined ? '' : ` ${step}`} ${looked}`), details }
       }
       // Several matches end the check on the look that found them, so how long it looked says nothing.
       if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.`), details }

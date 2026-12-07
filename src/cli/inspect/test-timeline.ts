@@ -18,7 +18,7 @@ import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
 import { describeRouteChange } from '../../reporters/routes.ts'
-import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describePage, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
+import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describeLooksCount, describePage, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
 import { describeLeaseParts } from '../../runner/resources.ts'
 import { describeHostCheck, hostCheckPage } from '../../reporters/host-checks.ts'
 import { visibleLength } from '../../reporters/style.ts'
@@ -284,17 +284,19 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
   const passed = event.type === 'assertion.passed'
   const mark = passed ? style.green(style.marks.passed) : style.red(style.marks.failed)
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
+  const unanswered = event.unanswered ?? 0
   const facts = [
     formatDuration(event.durationMs),
-    ...(looks.length === 0 ? [plural(event.attempts, 'look')] : []),
+    ...(looks.length === 0 && unanswered === 0 ? [plural(event.attempts, 'look')] : []),
     ...(event.soft === true ? ['soft'] : []),
     ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : []),
   ]
   const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : ''
   const line = `${mark} ${event.matcher}${target}  ${style.dim(facts.join(', '))}${failed}`
-  if (looks.length === 0) return [line]
+  if (looks.length === 0 && unanswered === 0) return [line]
+  const looked = describeLooksCount(unanswered > 0 ? event.attempts : looks.length, unanswered)
+  if (looks.length === 0) return [line, looked]
   const named = looks.find((look) => look.observationId === event.observationId)
-  const looked = `looked ${plural(looks.length, 'time')}`
   if (event.observationId === undefined) return [line, `${looked}, last ${describeLook(looks.at(-1))}`]
   const verdict = `${passed ? 'passed' : 'failed'} on ${named === undefined ? event.observationId : describeLook(named)}`
   return [line, `${looked}, ${verdict}`]

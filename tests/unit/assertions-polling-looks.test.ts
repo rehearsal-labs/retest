@@ -328,7 +328,8 @@ describe('assertion look scheduling and navigation deadlines', () => {
     assert.equal(verdict.failure?.class, 'check_failed', JSON.stringify(verdict.failure))
     assert.match(verdict.failure?.message ?? '', /Saving/)
     const failed = events().find((event) => event.type === 'assertion.failed')
-    assert.equal(failed?.attempts, 1, 'timed-out looks after an earlier observation are not counted as completed looks')
+    assert.equal(failed?.attempts, looks, 'counts every look sent, including those that gave no answer')
+    assert.equal(failed?.unanswered, looks - 1, 'records how many looks gave no answer')
     assert.ok(time.now() >= 120, `the check looked until its time was up, ${time.now()} ms of 120`)
   })
 

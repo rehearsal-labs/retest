@@ -348,6 +348,11 @@ describe('diagnostics policy and attempt reporting', () => {
       ])
       assert.equal(describeConsole({ ...consoleCounts, runtimeErrors: 0, handledLater: 1 }), 'console 4 entries, 1 error, 2 warnings, 1 handled later, 1 cut')
       assert.deepEqual(diagnosticsCardLines([{ sessionId: 's:page', console: { state: 'disabled' }, network: { state: 'disabled' } }], 'run'), [{ label: 'Diagnostics', value: 'capture disabled' }])
+      const electronScope = { ...pageScope, console: { ...pageScope.console, notCovered: ['main_process' as const, 'other_windows' as const] }, network: { ...pageScope.network, notCovered: ['main_process' as const, 'other_windows' as const] } }
+      const electronLines = diagnosticsCardLines([{ app: 'desktop', sessionId: 's:desktop', path: 'diagnostics/e.jsonl', scope: electronScope, console: consoleCounts, network: networkCounts }], 'run')
+      assert.equal(electronLines.length, 2)
+      assert.equal(electronLines[1]?.label, 'Scope')
+      assert.match(electronLines[1]?.value ?? '', /^desktop: An Electron app's main process runs outside its windows/)
     })
 
     test('add up across tests only what is worth a look', () => {

@@ -284,7 +284,7 @@ function failureDetails(failure: TraceFailure, stepLabel: string | undefined): s
   if (failure.call !== undefined && failure.call !== stepLabel) lines.push(cut(failure.call, room))
   if (failure.expected !== undefined) lines.push(cut(`expected: ${failure.expected}`, room))
   if (failure.saw !== undefined) lines.push(...wrap(`saw: ${failure.saw}`, room, room, Math.max(1, 4 - lines.length - (failure.hint === undefined ? 0 : 1))))
-  if (failure.problem !== undefined) lines.push(...wrap(failure.problem, room, room, Math.max(1, 4 - lines.length - (failure.hint === undefined ? 0 : 1))))
+  if (failure.problem !== undefined) lines.push(...wrap(failure.problem, room, room, Math.max(1, 4 - lines.length)))
   if (failure.hint !== undefined && lines.length < 4) lines.push(...wrap(`hint: ${failure.hint}`, room, room, Math.max(1, 4 - lines.length)))
   return lines.slice(0, 4).map((line) => `${under}${line}`)
 }
@@ -499,10 +499,9 @@ function failedStepOf(steps: readonly ListedStep[], tops: ReadonlyMap<string, st
 
 function failureOf(call: FailedCall | undefined, failure: Failure | undefined): TraceFailure {
   const shown = call?.failure ?? failure
-  const near = shown?.class === 'not_found' ? describeNotFoundNear(call?.locator, shown.details) : undefined
   // A refusal in a rule's form names its rule on its first line, which the trace's rule line says already: what
   // happened is its second.
-  const said = near?.message ?? (shown === undefined ? undefined : shown.message.split('\n')[ruleInMessage(shown.message) === undefined ? 0 : 1])
+  const said = (shown?.class === 'not_found' ? describeNotFoundNear(call?.locator, shown.details) : undefined) ?? (shown === undefined ? undefined : shown.message.split('\n')[ruleInMessage(shown.message) === undefined ? 0 : 1])
   const problem = shown === undefined ? undefined : `${shown.class}: ${printable(said ?? '')}`
   if (call === undefined) return problem === undefined ? {} : { problem }
   const label = callLabel(call)
@@ -510,7 +509,7 @@ function failureOf(call: FailedCall | undefined, failure: Failure | undefined): 
     const hint = shown?.class === 'check_failed' && call.matcher === 'toHaveText' ? wholeTextHint(call.expected.text, call.actual.text, call.comparison) : undefined
     return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual), ...(hint === undefined ? {} : { hint: printable(hint) }) }
   }
-  return { call: label, ...(problem === undefined ? {} : { problem }), ...(near?.hint === undefined ? {} : { hint: printable(near.hint) }) }
+  return problem === undefined ? { call: label } : { call: label, problem }
 }
 
 // What a check expected: a regular expression as the test wrote it, /^Order #\d+ is paid\.$/, since quoting it as text

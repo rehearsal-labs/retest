@@ -1,4 +1,4 @@
-import type { ConsoleCapture, DiagnosticsSummary, NetworkCapture } from '../protocol/diagnostics.ts'
+import type { ConsoleCapture, DiagnosticScope, DiagnosticsSummary, NetworkCapture } from '../protocol/diagnostics.ts'
 import type { TestResult } from '../protocol/result.ts'
 import { join } from 'node:path'
 import { capturedCounts } from '../protocol/diagnostics.ts'
@@ -13,18 +13,26 @@ export type DiagnosticsLine = { label: string; value: string }
 // A state's reason comes from Retest, and sometimes quotes the browser; a report shows this much of it.
 const reasonLength = 160
 
+/** The one scope fact kept on a card and in the HTML report: an Electron window does not capture its main process. */
+export const scopeNote = (scope: DiagnosticScope | undefined): string | undefined =>
+  scope !== undefined && (scope.console.notCovered.includes('main_process') || scope.network.notCovered.includes('main_process'))
+    ? "An Electron app's main process runs outside its windows, so neither its own console nor its requests are captured, and a window's capture covers that window alone."
+    : undefined
+
 /**
  * Card lines for each session of a test: each kind's counts or state, a partial or unavailable capture with its reason,
- * and the artifact.
+ * and the artifact; then, beside the artifact, what the capture covers.
  *
  * @example diagnosticsCardLines(test.diagnostics ?? [], '.retest/runs/latest')[0]?.value // 'console 3 entries, 1 error · network 4 requests, 1 HTTP error · .retest/runs/latest/diagnostics/…'
  */
 export function diagnosticsCardLines(summaries: readonly DiagnosticsSummary[], runFolder: string): DiagnosticsLine[] {
-  return summaries.map((summary) => {
+  return summaries.flatMap((summary) => {
     const where = summary.path === undefined ? [] : [join(runFolder, summary.path)]
     const app = summary.app === undefined ? '' : `${summary.app}: `
     const parts = bothDisabled(summary) ? ['capture disabled'] : [describeConsole(summary.console, summary.scope?.source === 'owned_app' ? 'app log' : 'console'), describeNetwork(summary.network)]
-    return { label: 'Diagnostics', value: `${app}${[...parts, ...where].join(' · ')}` }
+    const line = { label: 'Diagnostics', value: `${app}${[...parts, ...where].join(' · ')}` }
+    const note = bothDisabled(summary) ? undefined : scopeNote(summary.scope)
+    return note === undefined ? [line] : [line, { label: 'Scope', value: `${app}${note}` }]
   })
 }
 
