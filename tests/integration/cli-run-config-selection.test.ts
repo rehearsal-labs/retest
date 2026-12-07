@@ -651,6 +651,44 @@ test('--target keeps only the runs on that target, and starts only the browsers 
   assert.match(unknown.stderr, /chrome, testing|chrome and testing/)
 })
 
+// Answers no page until `count` pages have been asked for, so a test on one target passes only while the test on the
+// other target is running too.
+function meeting(count: number): () => Promise<void> {
+  const met = Promise.withResolvers<void>()
+  let arrived = 0
+  return () => {
+    arrived += 1
+    if (arrived >= count) met.resolve()
+    return met.promise
+  }
+}
+
+test("a file's tests on two targets run at the same time on two workers, and one after another on one", async (t) => {
+  const meetingPage = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Meeting</title><p data-testid="met">met</p>'
+  const executable = JSON.stringify(browserPath())
+  const project = (url: string): Record<string, string> => ({
+    'retest.config.ts': configSource(`{ apps: { web: app({ baseUrl: ${JSON.stringify(url)}, targets: { one: chromium({ executablePath: ${executable} }), two: chromium({ executablePath: ${executable} }) } }) } }`),
+    'tests/meet.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+
+test('meets the other target', async ({ page }) => {
+  await page.goto('/meet')
+  await expect(page.getByTestId('met')).toHaveText('met')
+})
+`,
+  })
+  const statuses = (run: FinishedRun) => resultOf(run).files.flatMap((file) => file.tests).map((each) => [each.variantKey, each.status])
+
+  const together = await servePages(t, { '/meet': meetingPage }, { hold: meeting(2) })
+  const run = await runProject(t, await writeProject(t, project(together.url)), { args: ['--workers', '2'], timeouts: budgets({ navigation: 5000 }) })
+  assert.equal(run.exit.code, 0, run.stderr)
+  assert.deepEqual(statuses(run), [['web=one', 'passed'], ['web=two', 'passed']])
+
+  const apart = await servePages(t, { '/meet': meetingPage }, { hold: meeting(2) })
+  const one = await runProject(t, await writeProject(t, project(apart.url)), { args: ['--workers', '1'], timeouts: budgets({ navigation: 1000 }) })
+  assert.equal(one.exit.code, 1, one.stderr)
+  assert.deepEqual(statuses(one), [['web=one', 'failed'], ['web=two', 'passed']], 'the first waited alone until its navigation ran out of time')
+})
+
 test('two apps with several targets and no runs entry naming both fail collection, and the other files still run', async (t) => {
   const [app, site] = [await openApp(t), await reportSite(t)]
   const root = await writeProject(t, { 'retest.config.ts': matrixConfig(app.url, "runs: [{ web: 'chrome' }],"), ...reportTests(site) })

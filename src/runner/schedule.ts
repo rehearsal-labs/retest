@@ -61,25 +61,45 @@ export function scheduleRun(plan: Plan, selection: Selection, variants: boolean,
   return { visits, selected: chosen.length, skipped: skipped.map(({ test, targets }) => ({ test, targets })) }
 }
 
-/** The visits in two phases: those that run setups, which come first one after another, and those that run tests. */
-export type Phases = { setups: Visit[]; tests: Visit[] }
+/**
+ * The visits in two phases. The setups come first, in one lane for each target, whose visits run one after another.
+ * Then the tests.
+ */
+export type Phases = { setups: Visit[][]; tests: Visit[] }
 
 /**
- * Splits the visits into the setup phase and the test phase. A visit that holds both, the last setup's file going
- * straight on to its own tests, becomes one visit in each, so a file's setups run in a visit of their own.
+ * Splits the visits into the setup phase and the test phase. A setup starts only from states saved on its own target,
+ * so each target's setups form a lane that needs no other. A test's runs differ by their targets, so a file's first run
+ * of each test is one visit, its second runs the next, and so on: the workers can run a file's targets side by side.
  *
  * @example phasesOf(scheduleRun(plan, {}, true).visits).tests.length
  */
 export function phasesOf(visits: readonly Visit[]): Phases {
-  const setups: Visit[] = []
+  const lanes = new Map<string, Visit[]>()
   const tests: Visit[] = []
   for (const { file, attempts } of visits) {
-    const own = attempts.filter((attempt) => attempt.test.registered.setup === true)
-    const rest = attempts.filter((attempt) => attempt.test.registered.setup !== true)
-    if (own.length > 0) setups.push({ file, attempts: own })
-    if (rest.length > 0) tests.push({ file, attempts: rest })
+    for (const own of attempts.filter((attempt) => attempt.test.registered.setup === true)) {
+      const key = variantKey(own.targets)
+      const lane = lanes.get(key) ?? []
+      const last = lane.at(-1)
+      if (last?.file === file) last.attempts.push(own)
+      else lanes.set(key, [...lane, { file, attempts: [own] }])
+    }
+    tests.push(...byRun(attempts.filter((attempt) => attempt.test.registered.setup !== true)).map((own) => ({ file, attempts: own })))
   }
-  return { setups, tests }
+  return { setups: [...lanes.values()], tests }
+}
+
+// The first run of each test, then the second run of each, and so on, each in the order the attempts came.
+function byRun(attempts: readonly Attempt[]): Attempt[][] {
+  const runs: Attempt[][] = []
+  const counted = new Map<string, number>()
+  for (const attempt of attempts) {
+    const run = counted.get(attempt.test.testId) ?? 0
+    counted.set(attempt.test.testId, run + 1)
+    runs[run] = [...(runs[run] ?? []), attempt]
+  }
+  return runs
 }
 
 /** An attempt's identity in a run: its test id and its variant's key. */

@@ -31,7 +31,7 @@ import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import type { CheckedPages } from './run-host-checks.ts'
 import type { BodyReport, InboxAccess, RunningTestOptions } from './running-test.ts'
-import type { Attempt, Visit } from './schedule.ts'
+import type { Attempt, Phases, Visit } from './schedule.ts'
 import type { RunJudges } from './fingerprint.ts'
 import type { HostPreparations, TestPreparation } from './preparation.ts'
 import type { AcquiredStage, HeldApp, ResourceLease, ResourceNeed } from './resources.ts'
@@ -239,8 +239,7 @@ type VisitRun = { loaded: boolean; tests: TestResult[]; exitRecorded: boolean }
 /**
  * One phase's visits, in the order workers take them, and how many have been taken. With `overlap`, the processes of
  * the next files load their files before a worker takes them, and a worker goes on to its next file while the last
- * one's process closes. Without it, one file's code runs at a time: the next file's process is started ahead, but is
- * sent its file only once the file before it has closed.
+ * one's process closes. Without it, the next visit's process is started ahead, but is sent its file only in its turn.
  */
 type Phase = { visits: readonly Visit[]; overlap: boolean; taken: number }
 /**
@@ -298,11 +297,12 @@ type ResultFacts = Omit<RunResult, keyof RunOutcome>
 /**
  * One run of selected files: the parent's whole lifecycle. Every file is collected first, each in a process of its
  * own and several at once, so the run knows every test before any starts. Then each visit runs its attempts in a new
- * process for its file: setups first, once per target and one after another, then the rest in file order on the
- * workers, up to `workers` files at once. On two workers or more the next files' processes load them while other files
- * run, and a worker goes on while its last file's process closes; on one, and for setups, one file's code runs at a
- * time. A browser launches the first time a test that holds its lease needs it; app servers start the first time a test
- * needs them, and every test gets a new page for each of its apps.
+ * process for its file: setups first, once per target, each target's one after another and the targets side by side,
+ * then the rest in file order on the workers, a file's first run of each test in one visit and each further run in
+ * the next, up to `workers` visits at once. On two workers or more the next files' processes load them while other
+ * files run, and a worker goes on while its last file's process closes; on one, one file's code runs at a time. A
+ * browser launches the first time a test that holds its lease needs it; app servers start the first time a test needs
+ * them, and every test gets a new page for each of its apps.
  */
 export class RunSession {
   readonly #options: RunOptions
@@ -360,6 +360,8 @@ export class RunSession {
    */
   readonly #locks = new SharedLocks()
   readonly #lockOrder = new Map<string, number>()
+  /** Each app target's workers, numbered in the order they first asked for its browser. */
+  readonly #browserTurns = new Map<string, Map<number, number>>()
   /** Every lease the run's attempts took, and those being given back, which the run waits for before it ends. */
   readonly #leases = new Set<ResourceLease>()
   readonly #letting = new Set<Promise<void>>()
@@ -634,16 +636,19 @@ export class RunSession {
     if (checks !== undefined) this.#failRun(checks)
     for (const attempt of schedule.skipped) this.#skip(attempt, planned)
     // An attempt that needs a target with no driver ends here, before any server starts or browser launches, and
-    // takes no share of the browsers. Setups run first, one after another, so every state is saved before a test
-    // starts from it. Then the test visits run on the workers, each file in a process of its own, each worker keeping
-    // to one of the browsers its targets are spread over.
+    // takes no share of the browsers. Setups run first, so every state is saved before a test starts from it: each
+    // target's setups one after another, and the targets side by side on the workers. Then the test visits run on the
+    // workers, a file's first run of each test in one process and each further run in the next, each worker keeping to
+    // one of the browsers its targets are spread over.
     const visits = this.#stopReason === undefined ? this.#refuseUndriven(schedule.visits, planned, selection) : schedule.visits
     const phases = phasesOf(visits)
     for (const [position, attempt] of phases.tests.flatMap((visit) => visit.attempts).entries()) this.#lockOrder.set(attemptKey(attempt), position)
-    this.#spreadBrowsers(planned.config, phases.tests)
+    this.#spreadBrowsers(planned.config, phases)
     try {
-      const setups: Phase = { visits: phases.setups, overlap: false, taken: 0 }
-      for (const visit of phases.setups) await this.#runVisit(visit, planned, 0, setups)
+      const setups: Phase = { visits: phases.setups.flat(), overlap: false, taken: 0 }
+      await runInWorkers(phases.setups, this.#workers, async (lane, worker) => {
+        for (const visit of lane) await this.#runVisit(visit, planned, worker, setups)
+      })
       const tests: Phase = { visits: phases.tests, overlap: this.#workers > 1, taken: 0 }
       await runInWorkers(phases.tests, this.#workers, (visit, worker) => this.#runVisit(visit, planned, worker, tests))
     } finally {
@@ -723,13 +728,17 @@ export class RunSession {
   // browser each, or what the run asked for; a target that carries a share of the run's tests gets that share of them,
   // at least one, and never more than the files that use it. So a run of one target gives each worker its own browser,
   // and the targets of a matrix divide the workers' browsers by their share of the tests. Then the browsers the workers'
-  // first visits ask for start launching, while the files' processes start. Only a run whose plan holds a test to run
-  // warms any, so a run with nothing to run launches none; a warmed browser no test asks for after all, as when the run
-  // stops first, is closed with the others and never told.
-  #spreadBrowsers(config: RunConfig, tests: readonly Visit[]): void {
+  // first visits ask for start launching, the setup lanes' first and the tests' first, while the files' processes
+  // start. Only a run whose plan holds a test to run warms any, so a run with nothing to run launches none; a warmed
+  // browser no test asks for after all, as when the run stops first, is closed with the others and never told.
+  #spreadBrowsers(config: RunConfig, { setups, tests }: Phases): void {
     const workers = Math.min(this.#workers, tests.length)
-    if (workers >= 2) this.#spreadOver(config, tests, workers)
-    if (this.#stopReason === undefined) this.#warmFirstVisits(config, tests.slice(0, workers))
+    // Browsers are counted by files, so splitting a file's runs into visits launches no more of them.
+    const files = Math.min(workers, new Set(tests.map((visit) => visit.file)).size)
+    if (files >= 2) this.#spreadOver(config, tests, files)
+    if (this.#stopReason !== undefined) return
+    this.#warmFirstVisits(config, setups.slice(0, this.#workers).flatMap((lane) => lane.slice(0, 1)))
+    this.#warmFirstVisits(config, tests.slice(0, workers))
   }
 
   // Each worker takes the next visit as it starts, so the first visits go to the workers in order, and each target of a
@@ -744,8 +753,20 @@ export class RunSession {
       const target = app?.targets.get(ask.target)
       if (warmed.has(id) || app === undefined || target === undefined) continue
       warmed.add(id)
-      this.#browsers.warm(app, target, ask.worker)
+      this.#browsers.warm(app, target, this.#browserTurn(ask.app, ask.target, ask.worker))
     }
+  }
+
+  // A worker's place among the workers that asked for an app target. The pool keeps each place to one of the target's
+  // browsers. A target can run on a few workers only, since each run of a file is a visit of its own. Counted this way,
+  // its first worker still has its first browser, the one the result lists.
+  #browserTurn(app: string, target: string, worker: number): number {
+    const id = JSON.stringify([app, target])
+    const turns = this.#browserTurns.get(id) ?? new Map<number, number>()
+    this.#browserTurns.set(id, turns)
+    const turn = turns.get(worker) ?? turns.size
+    turns.set(worker, turn)
+    return turn
   }
 
   #spreadOver(config: RunConfig, tests: readonly Visit[], workers: number): void {
@@ -1497,7 +1518,7 @@ export class RunSession {
       } else {
         // Both start inside this attempt's complete lease, preserving concurrent browser and server setup. A test with raw
         // access gets a browser launched for it alone (lane D9), which ends with it.
-        const browsing = test.registered.raw === true ? this.#browsers.ensureOwn(app, driver.target) : this.#browsers.ensure(app, driver.target, worker)
+        const browsing = test.registered.raw === true ? this.#browsers.ensureOwn(app, driver.target) : this.#browsers.ensure(app, driver.target, this.#browserTurn(name, driver.target.name, worker))
         const [unready, opened] = await Promise.all([this.#servers.ensure(app), browsing])
         browser = opened
         if (opened.ok) launched.set(name, opened.value)
