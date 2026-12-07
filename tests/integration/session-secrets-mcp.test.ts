@@ -17,7 +17,7 @@ import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { listAnswerSchema } from '../../src/session/wire.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { configSource, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
 type Command = { code: number | null; stdout: string; stderr: string }
@@ -139,7 +139,7 @@ async function runSecretSession(t: TestContext, engine: WebEngine): Promise<void
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
+  const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
   const browsers: number[] = []
   const holders: number[] = []
   const printed: string[] = []
@@ -258,7 +258,7 @@ test("an app server the session holder started logs no secret it knew, its logs 
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), RETEST_DOOR_TOKEN: token, RETEST_DOOR_CARD: cardNumber } }
+  const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), RETEST_DOOR_TOKEN: token, RETEST_DOOR_CARD: cardNumber } }
   const place = holderPlace(realpathSync.native(folder), { ...thisSystem(), tmpdir: tmp })
   const holders: number[] = []
   const printed: string[] = []
@@ -322,7 +322,7 @@ async function mcpProject(t: TestContext): Promise<Project> {
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  return { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
+  return { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
 }
 
 // An MCP client of the smallest kind: it writes one message per line and reads the server's lines as they come.

@@ -20,7 +20,7 @@ import { ScreenWatch } from '../../src/session/screen-watch.ts'
 import { listAnswerSchema, lookAnswerSchema } from '../../src/session/wire.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 import { assertOk, browserPath, closeMs, goto, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { configSource, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { configSource, environmentOutsideJob, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
 type Command = { code: number | null; stdout: string; stderr: string }
@@ -225,7 +225,7 @@ async function runLookTrySession(t: TestContext, engine: WebEngine): Promise<voi
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), DOOR_EMAIL: lookEmail } }
+  const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), DOOR_EMAIL: lookEmail } }
   const browsers: number[] = []
   const holders: number[] = []
   const printed: string[] = []
@@ -296,7 +296,7 @@ test('an opened session gives back no check that passed on a locator nothing in 
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
+  const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
   const holders: number[] = []
   const browsers: number[] = []
   t.after(() => {
@@ -477,7 +477,7 @@ async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdi
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), TRY_CODE: token }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), TRY_CODE: token }
   const printed: string[] = []
   const command = async (what: string, args: readonly string[]): Promise<Command> => {
     const done = await retest(folder, env, args)

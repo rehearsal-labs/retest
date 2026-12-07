@@ -14,7 +14,7 @@ import { isPlainObject, parse } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { closeAnswerSchema, listAnswerSchema } from '../../src/session/wire.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
-import { answersAt, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { answersAt, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
@@ -107,7 +107,7 @@ async function shopProject(t: TestContext, files: Readonly<Record<string, string
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const port = await freePort()
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), SHOP_PORT: String(port), SHOP_CARDHOLDER: cardholder }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), SHOP_PORT: String(port), SHOP_CARDHOLDER: cardholder }
   for (const name of agentVariables) delete env[name]
   const place = holderPlace(realpathSync.native(folder), { ...thisSystem(), tmpdir: tmp })
   return { folder, env, port, place }

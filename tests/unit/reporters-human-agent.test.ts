@@ -1624,9 +1624,11 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
       },
     }
     const { human, agent } = renderBoth(cardEvents(assertion, diagnostics))
-    assert.match(human, /Diagnostics {6}web: console empty · network 4 requests · \.retest\/runs\/card-cases\/diagnostics\/web\.jsonl/)
+    // The diagnostics file is named joined to the run folder the report was given, as this platform writes it.
+    const diagnosticsFile = join(runFolder, 'diagnostics/web.jsonl')
+    assert.ok(human.includes(`\n    Diagnostics      web: console empty · network 4 requests · ${diagnosticsFile}\n`), human)
     assert.doesNotMatch(human, /Scope|Playwright names each request/)
-    assert.match(agent, /\n {2}diagnostics web: console empty · network 4 requests · \.retest\/runs\/card-cases\/diagnostics\/web\.jsonl\n/)
+    assert.ok(agent.includes(`\n  diagnostics web: console empty · network 4 requests · ${diagnosticsFile}\n`), agent)
     assert.doesNotMatch(agent, /\n {2}scope |Playwright names each request/)
   })
 

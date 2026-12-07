@@ -17,7 +17,7 @@ import { consoleHost, Supervisor } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, holdLaunch, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
 import { windowsOnly } from '../support/platform-skip.ts'
 import { holdLockInChild } from '../unit/builds-fixtures.ts'
-import { budgets, configSource, finishRun, freePort, readFinishedRun, sourceCommand, startRun, writeProject } from './cli-harness.ts'
+import { budgets, configSource, environmentOutsideJob, finishRun, freePort, readFinishedRun, sourceCommand, startRun, writeProject } from './cli-harness.ts'
 
 // Retest's promise on Windows, kept by jobs: nothing a run starts outlives it, however it ends. The cases run the real
 // CLI, `retest run`, on a project whose app has a server that starts a helper of its own, whose browser is a real
@@ -255,7 +255,7 @@ $null = $cli.Handle
 $cli.WaitForExit()
 Set-Content -LiteralPath '${exitFile.replaceAll("'", "''")}' -Value $cli.ExitCode`
     prepareOwnedLaunch()
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launcher], { stdio: 'ignore' })
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', launcher], { env: environmentOutsideJob(), stdio: 'ignore' })
     await once(child, 'spawn')
     const launch = holdLaunch(child)
     assert.deepEqual(launch.capture(), [])

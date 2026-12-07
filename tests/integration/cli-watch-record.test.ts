@@ -14,6 +14,7 @@ import {
   budgets,
   completeLines,
   configSource,
+  environmentOutsideJob,
   eventsOf,
   parseLine,
   RetestProcess,
@@ -59,7 +60,7 @@ async function spawnPipedWatch(
   const [executable = process.execPath, ...leading] = sourceCommand
   const child = spawn(executable, [...leading, ...args], {
     cwd,
-    env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) },
+    env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   let stdout = ''

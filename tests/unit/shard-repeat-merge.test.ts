@@ -444,7 +444,7 @@ describe('CLI validation and report merge', () => {
     assert.ok(failedSetup !== undefined)
     const setupRecord = recordEvents(setupMerged.events)
     const card = testCard(failedSetup, { record: setupRecord, runFolder: 'merged', targets: runTargets(setupRecord, setupMerged.result) })
-    assert.deepEqual(card.screenshots, ['merged/artifacts/from-share-2.png'])
+    assert.deepEqual(card.screenshots, [join('merged', 'artifacts/from-share-2.png')])
     const dropped = setupMerged.events.flatMap((event) => ('attemptId' in event && typeof event.attemptId === 'string' && event.attemptId.startsWith('setup-pass') ? [event.attemptId] : []))
     assert.deepEqual(dropped, [], 'no try of the dropped copy stays, its retry included')
 
@@ -485,7 +485,7 @@ describe('CLI validation and report merge', () => {
     assert.match(cli.stdout.text, /tests\/a\.retest\.ts/)
     assert.match(cli.stdout.text, /tests\/b\.retest\.ts/)
     assert.match(cli.stdout.text, /Exit\s+1/)
-    assert.match(cli.stdout.text, /Report\s+merged\/report\.html/)
+    assert.ok(cli.stdout.text.includes(`  Report  ${join('merged', 'report.html')}\n`), cli.stdout.text)
     assert.equal(existsSync(join(mergedDir, 'report.html')), true)
     assert.equal(existsSync(join(mergedDir, 'result.json')), true)
     const parsedResult = parse(runResultSchema, JSON.parse(readFileSync(join(mergedDir, 'result.json'), 'utf8')))
