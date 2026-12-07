@@ -52,7 +52,7 @@ export type {
   HostEvaluationRecord,
 } from './evaluation.ts'
 export type { Emulation } from './emulation.ts'
-export { retestEventSchema, targetInfoSchema } from './events.ts'
+export { retestEventSchema, shardSchema, targetInfoSchema } from './events.ts'
 export type {
   CollectedTest,
   Counts,
@@ -62,6 +62,7 @@ export type {
   ExitCode,
   RetestEvent,
   RunStatus,
+  Shard,
   TargetInfo,
   TestStatus,
 } from './events.ts'

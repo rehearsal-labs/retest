@@ -1,5 +1,5 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
-import type { ExitCode } from '../../protocol/events.ts'
+import type { ExitCode, Shard } from '../../protocol/events.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { Reporter } from '../../reporters/reporter.ts'
 import type { ChildOutput, RunApps, RunOptions, SingleBrowserName } from '../../runner/contract.ts'
@@ -66,6 +66,8 @@ const options = {
     placeholder: '<n>',
     description: `How many browsers each target's tests are spread over, each worker keeping to one.\nDefault: one for each worker, ${defaultBrowsers(defaultWorkers())} here`,
   }),
+  shard: value({ placeholder: '<i/n>', description: 'Run one share of the test files, such as 1/3.\nA share with no tests exits 0' }),
+  'repeat-each': value({ placeholder: '<n>', description: 'Run each chosen test n times.\nEvery repeat is its own result' }),
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
@@ -151,6 +153,8 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   })
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
+  const shard = parseShard(parsed.value('shard'))
+  const repeatEach = readCount('--repeat-each', parsed.value('repeat-each'))
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
   const runFolder = parsed.value('output') ?? defaultRunFolder(new Date())
   const outputDir = resolve(cwd, runFolder)
@@ -167,6 +171,8 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(scope.selection === undefined ? {} : { selection: scope.selection }),
     ...(workers === undefined ? {} : { workers }),
     ...(browsers === undefined ? {} : { browsers }),
+    ...(shard === undefined ? {} : { shard }),
+    ...(repeatEach === undefined ? {} : { repeatEach }),
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
@@ -180,6 +186,15 @@ function readCount(flagName: string, value: string | undefined): number | undefi
   if (value === undefined) return undefined
   if (!/^[1-9]\d*$/.test(value)) throw new UsageError(`${flagName} takes a whole number from 1, not ${value}.`)
   return Number(value)
+}
+
+function parseShard(text: string | undefined): Shard | undefined {
+  if (text === undefined) return undefined
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(text)
+  if (match === null) throw new UsageError(`--shard takes <index>/<total> from 1, such as 1/3, not ${text}.`)
+  const [current, total] = [Number(match[1]), Number(match[2])]
+  if (current > total) throw new UsageError(`--shard index ${current} is greater than total ${total}.`)
+  return { current, total }
 }
 
 type Mode = { kind: 'browser'; browser: string } | { kind: 'config'; config: LoadedConfig }

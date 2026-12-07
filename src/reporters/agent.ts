@@ -137,7 +137,9 @@ function firstLine(result: RunResult, targets: RunTargets): string {
   const total = totalTests(result.counts)
   const across = acrossTargets(targetSummaries(result, targets).length)
   const tests = result.files.flatMap((file) => file.tests)
-  const counted = total === 0 ? 'no tests ran' : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
+  const counted = total === 0
+    ? (result.shard === undefined ? 'no tests ran' : `share ${result.shard.current}/${result.shard.total} has no tests to run`)
+    : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
   const notes = runNotes(result).map((note) => `, ${note}`)
   return `retest: ${counted} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
 }

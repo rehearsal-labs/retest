@@ -189,7 +189,7 @@ function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, Failure
  * @example testCard(test, { record, runFolder })
  */
 export function testCard(test: TestResult, options: CardOptions): FailureCard {
-  const record = options.record.test(test.testId, test.variantKey)
+  const record = options.record.test(test.testId, test.variantKey, test.repeat)
   const events = record?.events ?? []
   const call = findFailingCall(events, test.failure)
   const failedChecks = failedHostChecks(events, test)

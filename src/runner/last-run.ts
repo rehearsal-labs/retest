@@ -4,18 +4,21 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { lastRunFile } from '../protocol/last-run.ts'
 
+const severity: Record<LastRunTest['status'], number> = { failed: 3, error: 2, not_run: 1 }
+
 /**
  * What `--last-failed` reads after this run: each test that failed, ended in an error or was kept from running,
- * with its variant's key when it has one.
+ * with its variant's key when it has one. Repeated tests appear once, with their worst status.
  */
 export function lastRunOf(result: Pick<RunResult, 'runId' | 'finishedAt' | 'files'>): LastRun {
-  const tests = result.files.flatMap((file) =>
-    file.tests.flatMap(({ testId, variantKey, status }): LastRunTest[] => {
-      if (status !== 'failed' && status !== 'error' && status !== 'not_run') return []
-      return [variantKey === undefined ? { testId, status } : { testId, variantKey, status }]
-    }),
-  )
-  return { schemaVersion: 1, runId: result.runId, finishedAt: result.finishedAt, tests }
+  const seen = new Map<string, LastRunTest>()
+  for (const { testId, variantKey, status } of result.files.flatMap((file) => file.tests)) {
+    if (status !== 'failed' && status !== 'error' && status !== 'not_run') continue
+    const key = `${testId}\n${variantKey ?? ''}`
+    const prior = seen.get(key)
+    if (prior === undefined || severity[status] > severity[prior.status]) seen.set(key, variantKey === undefined ? { testId, status } : { testId, variantKey, status })
+  }
+  return { schemaVersion: 1, runId: result.runId, finishedAt: result.finishedAt, tests: [...seen.values()] }
 }
 
 /**

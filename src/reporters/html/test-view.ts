@@ -85,10 +85,11 @@ export function otherTestView(entry: TestEntry, context: ReportContext): Markup 
 // What a reader and a test both read the outcome from: the status, the failure's class and the evidence state.
 function attributes({ test, id, evidence }: TestEntry): Markup {
   const variant = test.variantKey === undefined ? '' : html` data-variant-key="${test.variantKey}"`
+  const repeat = test.repeat === undefined ? '' : html` data-repeat="${test.repeat}"`
   const failure = test.failure === undefined ? '' : html` data-failure-class="${test.failure.class}"`
   const warned = isWarned(test) ? html` data-warned="true"` : ''
   const raw = test.rawAccess === undefined ? '' : html` data-raw-access="true"`
-  return html` id="${id}" data-test-id="${test.testId}"${variant} data-status="${test.status}"${failure}${warned}${raw} data-evidence="${evidence.status.state}"`
+  return html` id="${id}" data-test-id="${test.testId}"${variant}${repeat} data-status="${test.status}"${failure}${warned}${raw} data-evidence="${evidence.status.state}"`
 }
 
 function head({ test, evidence }: TestEntry, context: ReportContext): Markup {
@@ -98,6 +99,7 @@ function head({ test, evidence }: TestEntry, context: ReportContext): Markup {
     ...(test.failure === undefined ? [] : [html`<span>${failureLabel(test.failure.class)}</span>`]),
     ...(warning === undefined ? [] : [html`<span>${messageLines(warning.message)[0]}</span>`]),
     ...(label === undefined ? [] : [html`<span class="words">${label}</span>`]),
+    ...(test.repeat === undefined ? [] : [html`<span>repeat ${test.repeat}</span>`]),
     ...(test.setup === true ? [html`<span>setup</span>`] : []),
     ...(test.rawAccess === undefined ? [] : [html`<span class="raw-access">${rawAccessTitle}</span>`]),
     ...(test.status === 'not_run' || test.status === 'skipped' ? [] : [html`<span>${formatDuration(test.durationMs)}</span>`]),

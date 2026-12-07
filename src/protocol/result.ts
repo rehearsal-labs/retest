@@ -6,11 +6,13 @@ import {
   countsSchema,
   exitCodeSchema,
   runStatusSchema,
+  shardSchema,
   targetInfoSchema,
   testStatusSchema,
   type Counts,
   type ExitCode,
   type RunStatus,
+  type Shard,
   type TargetInfo,
   type TestStatus,
 } from './events.ts'
@@ -70,6 +72,7 @@ export type TestResult = {
   describePath?: string[]
   variant?: Variant
   variantKey?: string
+  repeat?: number
   setup?: true
   attemptId: string
   status: TestStatus
@@ -175,6 +178,8 @@ export type RunResult = {
    * their attempt, each an `assertion.passed` with `neverMatched`. Absent in a run that had none.
    */
   neverMatchedChecks?: number
+  shard?: Shard
+  repeatEach?: number
   files: FileResult[]
 }
 
@@ -189,6 +194,7 @@ const testResultSchema = s.object({
   describePath: s.optional(s.array(s.string())),
   variant: s.optional(variantSchema),
   variantKey: s.optional(s.string()),
+  repeat: s.optional(s.number({ integer: true, min: 1 })),
   setup: s.optional(s.literal(true)),
   attemptId: s.string(),
   status: testStatusSchema,
@@ -255,6 +261,8 @@ export const runResultSchema: Schema<RunResult> = s.object({
   evidenceStatus: s.optional(runEvidenceStatusSchema),
   baselinesWritten: s.optional(s.number({ integer: true, min: 1 })),
   neverMatchedChecks: s.optional(s.number({ integer: true, min: 1 })),
+  shard: s.optional(shardSchema),
+  repeatEach: s.optional(s.number({ integer: true, min: 2 })),
   files: s.array(
     s.object({
       file: s.string(),

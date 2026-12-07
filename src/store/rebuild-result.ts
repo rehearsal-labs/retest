@@ -67,6 +67,8 @@ export function rebuildResult(events: readonly RetestEvent[]): RunResult {
     ...narrowed,
     ...baselinesWritten(events),
     ...neverMatchedChecks(events),
+    ...(started.options.shard === undefined ? {} : { shard: started.options.shard }),
+    ...(started.options.repeatEach === undefined ? {} : { repeatEach: started.options.repeatEach }),
     ...(finished?.evidenceStatus !== undefined ? { evidenceStatus: finished.evidenceStatus } : files.some(file => file.tests.some(test => test.recordings !== undefined)) ? { evidenceStatus: runEvidence(files.flatMap(file => file.tests), [], false) } : {}),
     files,
   }
@@ -133,7 +135,10 @@ function fileResult(file: FileRecord, { endMs, finished, removed }: { endMs: num
     }
   }
   const failed = file.failed === undefined ? {} : { failure: file.failed.failure }
-  const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : file.tests
+  const repeated = new Set(file.tests.flatMap((test) => (test.repeat === undefined ? [] : [`${test.testId}\n${test.variantKey ?? ''}`])))
+  const chosen = finished
+    ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined)
+    : file.tests.filter((test) => test.repeat !== undefined || test.started !== undefined || test.finished !== undefined || !repeated.has(`${test.testId}\n${test.variantKey ?? ''}`))
   return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => testResult(test, endMs, removed)) }
 }
 
@@ -143,7 +148,7 @@ function browserInfo(event: EventOfType<'browser.started'>): BrowserInfo {
 }
 
 function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string>): TestResult {
-  const { testId, name, file, location, describePath, variant, variantKey, setup } = test
+  const { testId, name, file, location, describePath, variant, variantKey, repeat, setup } = test
   const described = {
     testId,
     name,
@@ -152,6 +157,7 @@ function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string
     ...(describePath === undefined ? {} : { describePath }),
     ...(variant === undefined ? {} : { variant }),
     ...(variantKey === undefined ? {} : { variantKey }),
+    ...(repeat === undefined ? {} : { repeat }),
     ...(setup === undefined ? {} : { setup }),
   }
   // A test with a variant ran with a config, where each screenshot's session names its app. A screenshot names the

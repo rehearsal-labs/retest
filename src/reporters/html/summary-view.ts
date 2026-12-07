@@ -84,6 +84,7 @@ function factsView(entries: readonly TestEntry[], context: ReportContext): Marku
     ['Finished', result.finishedAt],
     ['Retest', result.retestVersion],
   ]
+  if (result.shard !== undefined) rows.push(['Share', `${result.shard.current}/${result.shard.total}`])
   if (started !== undefined) rows.push(['Node', `${started.node} on ${started.platform}`])
   for (const browser of context.record.browsers.filter((each) => each.instance === undefined)) {
     const target = browser.app === undefined || browser.target === undefined ? '' : `${browser.app}=${browser.target.name}: `
@@ -138,7 +139,10 @@ function noticesView(context: ReportContext): Markup {
  * @example overviewView(entries, context)
  */
 export function overviewView(entries: readonly TestEntry[], context: ReportContext): Markup {
-  if (entries.length === 0) return html`<p class="muted">The run has no tests.</p>`
+  if (entries.length === 0) {
+    const { shard } = context.input.result
+    return html`<p class="muted">${shard === undefined ? 'The run has no tests.' : `Share ${shard.current}/${shard.total} has no tests to run.`}</p>`
+  }
   const rows = entries.map(({ test, id, evidence }) => {
     const label = variantLabel(test.variant, context.targets) ?? ''
     const took = test.status === 'not_run' || test.status === 'skipped' ? '' : formatDuration(test.durationMs)

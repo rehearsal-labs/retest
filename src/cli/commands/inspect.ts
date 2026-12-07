@@ -93,7 +93,7 @@ async function writeTest(request: TestRequest, dependencies: CliDependencies): P
   const { folder, shown, testId } = request
   const test = findTest(folder, testId, request.targets)
   const record = recordEvents(folder.events)
-  const events = record.test(testId, test.variantKey)?.events ?? []
+  const events = record.test(testId, test.variantKey, test.repeat)?.events ?? []
   const diagnostics = readTestDiagnostics(request.path, test)
   const { stdout } = dependencies
   if (request.json) {

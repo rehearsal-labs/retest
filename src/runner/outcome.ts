@@ -1,4 +1,4 @@
-import type { Counts, ExitCode, RunStatus, TestStatus } from '../protocol/events.ts'
+import type { Counts, ExitCode, RunStatus, Shard, TestStatus } from '../protocol/events.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { FileResult } from '../protocol/result.ts'
 import type { StopReason, StopSignal } from './contract.ts'
@@ -65,6 +65,8 @@ export type RunFacts = {
    * Absent: a run with warnings and no failure passes.
    */
   strict?: true
+  /** Present when `--shard` split the suite: a share with no tests exits 0. */
+  shard?: Shard
   files: readonly FileResult[]
 }
 
@@ -149,10 +151,16 @@ export function interruptedExitCode(signal: AbortSignal): 130 | 143 {
 
 function decideExitCode(facts: RunFacts, counts: Counts): ExitCode {
   if (facts.stoppedBy !== undefined) return stoppedExitCode(facts.stoppedBy)
-  if (testsRan(counts) === 0 || facts.outputFailures.length > 0 || facts.runFailures.length > 0 || (facts.hostFailures?.length ?? 0) > 0) return 2
+  if (facts.outputFailures.length > 0 || facts.runFailures.length > 0 || (facts.hostFailures?.length ?? 0) > 0) return 2
+  if (testsRan(counts) === 0) return isEmptyShard(facts, counts) ? 0 : 2
   if (counts.failed > 0) return 1
   if (counts.error > 0 || counts.notRun > 0 || counts.inconclusive > 0 || hasUnfinishedWork(facts.files) || facts.evidenceFailure !== undefined) return 2
   return warningsFailure(facts) === undefined ? 0 : 2
+}
+
+// A share with no tests to run passes as long as nothing failed to load, run or write output.
+function isEmptyShard(facts: RunFacts, counts: Counts): boolean {
+  return facts.shard !== undefined && counts.notRun === 0 && !hasUnfinishedWork(facts.files) && facts.evidenceFailure === undefined
 }
 
 // The run's own failure when a test passed with a rule's warning and the run is strict. It keeps the class a test with
@@ -177,7 +185,7 @@ function runFailure(facts: RunFacts, counts: Counts): Failure | undefined {
   const warnings = warningsFailure(facts)
   const [first, ...rest] = [...stopped, ...facts.runFailures, ...(facts.hostFailures ?? []), ...facts.outputFailures, ...processFailures(facts.files), ...evidence, ...(warnings === undefined ? [] : [warnings])]
   if (first !== undefined) return withAlso(first, rest)
-  if (facts.stoppedBy !== undefined || testsRan(counts) > 0) return undefined
+  if (facts.stoppedBy !== undefined || testsRan(counts) > 0 || isEmptyShard(facts, counts)) return undefined
   return whyNothingRan(facts.files)
 }
 
@@ -204,7 +212,7 @@ function hasUnfinishedWork(files: readonly FileResult[]): boolean {
   return files.some((file) => file.failure !== undefined || file.tests.some((test) => (test.cleanupFailures?.length ?? 0) > 0))
 }
 
-function runStatus(exitCode: ExitCode): RunStatus {
+export function runStatus(exitCode: ExitCode): RunStatus {
   switch (exitCode) {
     case 0:
       return 'passed'
