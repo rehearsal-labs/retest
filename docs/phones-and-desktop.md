@@ -88,11 +88,10 @@ androidApp: { platform: 'android', appPath: './app-debug.apk', package: 'com.exa
 
 ## Electron apps
 
-Install the pinned Electron 44.5.1 build (macOS arm64 and Windows x64) and pass the printed executable path:
+Retest does not install Electron. Point `executablePath` at your app's own Electron binary and `appPath` at the app folder or entry file. Both paths resolve from `retest.config.ts`.
 
-```sh
-npx retest install electron
-```
+- On macOS, pass the binary inside `Electron.app`, such as `./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron`.
+- On Windows, pass `electron.exe`, such as `./node_modules/electron/dist/electron.exe`.
 
 ```ts
 import { defineConfig, electron } from '@rehearsal-labs/retest'
@@ -100,7 +99,7 @@ import { defineConfig, electron } from '@rehearsal-labs/retest'
 export default defineConfig({
   apps: {
     desktop: electron({
-      executablePath: '/path/from/retest-install-electron',
+      executablePath: './node_modules/electron/dist/Electron.app/Contents/MacOS/Electron',
       appPath: './desktop',
       // userDataDir: './.electron-data', // optional: persist data across tests
     }),
