@@ -21,7 +21,6 @@ import { filesTaken } from '../../src/driver/playwright/page-events-files.ts'
 import { blockedWindow, blockedWindowNote, sendsGesture, WindowAllowance, windowAddress, windowAllowanceMs } from '../../src/driver/playwright/page-events-windows.ts'
 import { digestSource, stateOf, textDigests } from '../../src/driver/playwright/pictures-fields.ts'
 import { paintMasks } from '../../src/driver/playwright/pictures-mask.ts'
-import { mediaGreetingProblem, playwrightRecorderProfile } from '../../src/media/build-identity.ts'
 import { microsecondsSince } from '../../src/media/capture.ts'
 import { imageSize, looksLike, recordingArguments } from '../../src/media/playwright-ffmpeg.ts'
 import { matroskaCluster, matroskaHeader } from '../../src/media/playwright-matroska.ts'
@@ -168,18 +167,6 @@ describe('in-process media recording and frame routing', () => {
       assert.equal(frameRoute('webkit', 'linux'), 'screencast')
       assert.equal(frameRoute('webkit', 'win32'), 'screencast')
       assert.equal(frameRoute('webkit', 'darwin'), 'screenshot-loop')
-    })
-  })
-
-  describe("the run's check of its media process's greeting", () => {
-    test("passes the recorder in Retest's own process, which has no retest-media build to check", () => {
-      const hello = { type: 'hello' as const, protocol: 2, version: 'ffmpeg-1013', build: { target: `${process.platform}-${process.arch}`, profile: playwrightRecorderProfile }, ffmpeg: '/ffmpeg', encoder: { state: 'probing' as const } }
-      assert.equal(mediaGreetingProblem('/ffmpeg', hello, 'x86_64-unknown-linux-gnu'), undefined)
-    })
-
-    test('still refuses a retest-media of another build', () => {
-      const hello = { type: 'hello' as const, protocol: 2, version: '0.0.0', build: { target: 'x86_64-unknown-linux-gnu', profile: 'debug' }, ffmpeg: '/ffmpeg', encoder: { state: 'probing' as const } }
-      assert.match(mediaGreetingProblem('/media', hello, 'x86_64-unknown-linux-gnu') ?? '', /expected/)
     })
   })
 })

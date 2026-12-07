@@ -12,7 +12,6 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { listLicencePins, readCheckedNotice, readLicenceNotices } from '../../src/cli/commands/licences.ts'
 import { describeBrowserInstall, installerOf } from '../../src/cli/install/browser-install.ts'
 import { buildFolder, buildPlatform, cacheFolders, cacheVariable, findPin, pinnedBuilds } from '../../src/cli/install/builds.ts'
-import { renderMediaListing } from '../../src/cli/install/media-report.ts'
 import { installLicenceText, renderInspections } from '../../src/cli/install/report.ts'
 import { app, chrome, chromium, env } from '../../src/config/define.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
@@ -394,7 +393,7 @@ describe('retest install', () => {
     const help = fake.stdout.text
     assert.match(help, /^Usage\n {2}retest install \[engine\.\.\.\] \| --list \[options\]\n/)
     assert.match(help, /Installs each browser named, chromium, firefox, webkit, chrome or msedge, with the installer of Playwright 1\.65\.1,\nthe release Retest drives, where that installer puts it\. With no engine named, installs chromium\./)
-    assert.match(help, /Engines: chromium, firefox, webkit, chrome, msedge, webdriveragent, mac2, media, supervisor\./)
+    assert.match(help, /Engines: chromium, firefox, webkit, chrome, msedge, webdriveragent, mac2, supervisor\./)
     assert.match(help, /--with-deps +With a browser, install the system libraries it needs too/)
     assert.match(help, /run, doctor and --list never download/)
     const general = fakeCli({ cwd })
@@ -407,7 +406,8 @@ describe('retest install', () => {
     assert.equal(typo.code, 2)
     assert.match(typo.stderr, /Unknown engine firefx\. Did you mean firefox\?/)
     const unknown = await install(['safari'])
-    assert.match(unknown.stderr, /Unknown engine safari\. The engines are chromium, firefox, webkit, chrome, msedge, webdriveragent, mac2, media and supervisor\./)
+    assert.match(unknown.stderr, /Unknown engine safari\. The engines are chromium, firefox, webkit, chrome, msedge, webdriveragent, mac2 and supervisor\./)
+    assert.match((await install(['media'])).stderr, /Retest records every app with Playwright's ffmpeg, so there is no media to install\. Run npx retest install chromium, which installs ffmpeg beside the browser\./)
     assert.match((await install(['mac2', '--json'])).stderr, /--verify and --json go with --list\./)
     assert.match((await install(['--list', 'mac2'])).stderr, /--list takes no engines, received mac2\./)
     assert.match((await install(['mac2', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)
@@ -455,7 +455,7 @@ describe('retest install', () => {
     const document = JSON.parse(listed.stdout) as { schemaVersion: number; platform: string; builds: { engine: string; state: string; pinnedSha256: string | null; licences?: BuildPin['licences']; install: { command?: string; refused?: string; missingNotices?: string[] } }[] }
     assert.equal(document.schemaVersion, 1)
     assert.equal(document.platform, 'mac-arm64')
-    assert.deepEqual(document.builds.map((build) => [build.engine, build.state]), [['webdriveragent', 'missing'], ['mac2', 'missing'], ['media', 'missing']])
+    assert.deepEqual(document.builds.map((build) => [build.engine, build.state]), [['webdriveragent', 'missing'], ['mac2', 'missing']])
     const byEngine = new Map(document.builds.map((build) => [build.engine, build]))
     assert.deepEqual(byEngine.get('webdriveragent')?.install, { command: 'npx retest install webdriveragent' })
     assert.equal(byEngine.get('webdriveragent')?.pinnedSha256, null)
@@ -557,26 +557,6 @@ describe('licences and notice wording', () => {
     assert.match(text, /^ {2}Pinned builds for Windows x64, in /m)
     assert.ok(!text.includes('\n\n\n'), 'one blank line between the heading and the closing line')
     assert.deepEqual(text.split('\n').filter((line) => line.includes('notices kept')), [])
-  })
-
-  test('the JSON list retains every notice fact when media is appended', () => {
-    const folders = { browsers: '/cache/browsers', executors: '/cache/executors' }
-    const pins = pinnedBuilds.filter((pin) => pin.platform === 'mac-arm64')
-    const inspections: BuildInspection[] = pins.map((pin) => ({ pin, folder: buildFolder(folders, pin), state: 'missing', problems: [] }))
-    const text = renderInspections({ platform: 'mac-arm64', folders, inspections, json: true, style })
-    const media = { engine: 'media', version: '0.1.0', protocol: 2, target: 'aarch64-apple-darwin', state: 'missing', folder: '/cache/media', executablePath: '/cache/media/retest-media', problems: [] } as const
-    const merged = renderMediaListing(text, media, true)
-    const document = JSON.parse(merged) as { builds: { engine: string; licences?: BuildPin['licences'] }[] }
-    assert.equal(document.builds.length, pins.length + 1)
-    for (const pin of pins) {
-      const build = document.builds.find((entry) => entry.engine === pin.engine)
-      assert.deepEqual(build?.licences, pin.licences)
-    }
-    const malformed = JSON.parse(text) as { builds: { licences: { files: { sha256: string }[] } }[] }
-    const first = malformed.builds[0]?.licences.files[0]
-    assert.ok(first !== undefined)
-    Object.assign(first, { sha256: 42 })
-    assert.throws(() => renderMediaListing(JSON.stringify(malformed), media, true), /versioned document/)
   })
 
   test('licences alone lists notice-bearing pins and explains the read command, without reading a cache', async () => {

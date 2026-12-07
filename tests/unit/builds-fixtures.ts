@@ -1,4 +1,3 @@
-import type { Server } from 'node:http'
 import type { BuildPin, CacheFolders } from '../../src/cli/install/builds.ts'
 import type { InstallLock } from '../../src/cli/install/lock.ts'
 import type { ExecutorBuild } from '../../src/native/executors.ts'
@@ -151,11 +150,4 @@ export function lockState(path: string): { readonly generation: number; readonly
   const value: unknown = JSON.parse(readFileSync(join(path, `${generation}.json`), 'utf8'))
   const token = typeof value === 'object' && value !== null && 'token' in value && typeof value.token === 'string' ? value.token : ''
   return { generation, released: names.includes(`${generation}.${token}.released`) }
-}
-
-/** The port a server the test started listens on. */
-export function listeningPort(server: Server): number {
-  const address = server.address()
-  assert.ok(address !== null && typeof address === 'object', 'the server listens on a port')
-  return address.port
 }

@@ -20,14 +20,12 @@ mkdirSync(evidenceRoot, { recursive: true })
 export const proofRoot: string = process.env['RETEST_EVIDENCE_OUT'] ?? mkdtempSync(join(evidenceRoot, 'artifacts-'))
 export const ffmpeg: string = process.env['RETEST_TEST_FFMPEG'] ?? '/opt/homebrew/bin/ffmpeg'
 export const ffprobe: string = process.env['RETEST_TEST_FFPROBE'] ?? '/opt/homebrew/bin/ffprobe'
-export const binary: string = process.env['RETEST_TEST_MEDIA_BINARY'] ?? join(repositoryRoot, 'media/target/release/retest-media')
 
 // Observation only: original calls receive their original arguments and their results are returned unchanged.
 export function observationLoader(folder: string): string {
   mkdirSync(folder, { recursive: true })
   const path = join(folder, 'observe.mjs')
-  // Retest's own recorder's client, and on the Playwright driver the recorder on Playwright's ffmpeg (lane B5): both hand
-  // a started recording back from record(), whose frames are observed the same way.
+  // The recorder on Playwright's ffmpeg hands a started recording back from record(), whose frames are observed here.
   const observed = (recorder: string): string => `
 import { appendFileSync as evidenceAppend, mkdirSync as evidenceMkdir, writeFileSync as evidenceWrite } from 'node:fs'
 import { join as evidenceJoin } from 'node:path'
@@ -57,7 +55,6 @@ ${recorder}.prototype.record = async function(...args) {
   writeFileSync(path, `import { registerHooks } from 'node:module'
 registerHooks({ load(url, context, nextLoad) {
  const loaded = nextLoad(url, context)
- if (url.endsWith('/src/media/client.ts')) return { ...loaded, source: String(loaded.source) + ${JSON.stringify(observed('MediaProcess'))} }
  if (url.endsWith('/src/media/playwright-media.ts')) return { ...loaded, source: String(loaded.source) + ${JSON.stringify(observed('PlaywrightMedia'))} }
  return loaded
 } })\n`)

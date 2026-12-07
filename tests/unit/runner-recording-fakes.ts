@@ -1,8 +1,8 @@
 import type { NewPageOptions, SessionIdentity } from '../../src/driver/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
-import type { FrameOutcome } from '../../src/media/client.ts'
+import type { Frame, FrameOutcome } from '../../src/media/client.ts'
 import type { SecretFieldWatch } from '../../src/media/policy.ts'
-import type { CaptureGap, Ended, EncoderProbe, FrameHeader, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, StartRecording, Started } from '../../src/media/protocol.ts'
+import type { CaptureGap, Ended, EncoderProbe, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, StartRecording, Started } from '../../src/media/protocol.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { RunResult } from '../../src/protocol/result.ts'
@@ -15,7 +15,6 @@ import type { RunRecord } from '../support/run-harness.ts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { mediaTarget } from '../../src/cli/install/media-pins.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { RunSession } from '../../src/runner/run-session.ts'
@@ -25,7 +24,7 @@ import { FakeBrowser, fakeBrowserCapabilities, FakePage } from '../support/fake-
 import { newRunFolder, quickTimeouts, readEvents, readResult } from '../support/run-harness.ts'
 
 /** A frame as the stand-in media process received it. */
-export type ReceivedFrame = Omit<FrameHeader, 'recordingId'> & { bytes: number }
+export type ReceivedFrame = Omit<Frame, 'bytes'> & { bytes: number }
 
 /** How the stand-in media process behaves. */
 export type FakeMediaOptions = {
@@ -115,13 +114,13 @@ export class FakeRecording {
 }
 
 /**
- * A stand-in for `retest-media`: it greets, says its encoder is ready, keeps every recording it starts, and can be made
+ * A stand-in for the recorder: it greets, says its encoder is ready, keeps every recording it starts, and can be made
  * to crash, wedge, or answer `leftovers`. No process runs.
  */
 export class FakeMedia implements RunMediaProcess {
   static #nextPid = 900_001
-  // The runner accepts only a greeting for this machine's pinned target; a machine with none records nothing at all.
-  readonly hello: Hello = { type: 'hello', protocol: 2, version: '0.1.0', build: { target: mediaTarget() ?? 'aarch64-apple-darwin', profile: 'release' }, ffmpeg: '/fake/ffmpeg', encoder: { state: 'probing' } }
+  // The greeting of Retest's own recorder, which records on every machine.
+  readonly hello: Hello = { type: 'hello', protocol: 2, version: 'ffmpeg-1013', build: { target: `${process.platform}-${process.arch}`, profile: 'playwright' }, ffmpeg: '/fake/ffmpeg', encoder: { state: 'probing' } }
   readonly pid: number = FakeMedia.#nextPid++
   readonly options: FakeMediaOptions
   readonly recordings: FakeRecording[] = []
@@ -345,7 +344,7 @@ export async function recordProject(root: string, options: RecordedRunOptions): 
       lastRunFile: false,
       ...(options.recording === undefined ? {} : { recording: options.recording }),
       // A stand-in media process needs no binary, so a run given one names a place for it unless the test names its own.
-      ...(options.media !== undefined ? { media: options.media } : options.startMedia === undefined ? {} : { media: { executable: '/fake/retest-media' } }),
+      ...(options.media !== undefined ? { media: options.media } : options.startMedia === undefined ? {} : { media: { executable: '/fake/ffmpeg' } }),
     }
     result = await new RunSession({ options: runOptions, reporters: options.onEvent === undefined ? [] : [{ name: 'recording-test', onEvent: options.onEvent, onRunEnd: () => undefined }], launch, store, ...(options.startMedia === undefined ? {} : { startMedia: options.startMedia }), ...(options.discoverMedia === undefined ? {} : { discoverMedia: options.discoverMedia }) }).run()
   } finally {

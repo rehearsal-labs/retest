@@ -8,7 +8,7 @@ import { startTaskService } from '../../fixtures/cross-platform/service/task-ser
 import { budgets, configSource, eventsOf, runProject, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, processesWith, taskDeskApp } from './native-harness.ts'
 import { verifyNativeSourcePrivacy } from './evidence-native-privacy.ts'
-import { binary, ffmpeg, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
+import { observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
 
 const unavailable = await nativeSkipReason('macos')
 
@@ -40,7 +40,7 @@ test('real desk secure focus loss keeps pixels with whole-source privacy', { ski
   })
   const run = await runProject(t, root, {
     timeouts: budgets({ setup: 180000, action: 30000, assertion: 10000, test: 120000, cleanup: 60000 }),
-    env: { RETEST_NATIVE_PIXEL_SECRET: secretValue, RETEST_MEDIA_BINARY: binary, RETEST_FFMPEG: ffmpeg, NODE_OPTIONS: `--import=${loader}` },
+    env: { RETEST_NATIVE_PIXEL_SECRET: secretValue, NODE_OPTIONS: `--import=${loader}` },
     args: ['--workers', '1'],
   })
   const kept = await preserveReport(run, 'native-resume-recorded')

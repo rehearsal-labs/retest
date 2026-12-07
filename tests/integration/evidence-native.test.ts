@@ -9,7 +9,7 @@ import { listSimulators } from '../../src/native/ios-simulator.ts'
 import { systemTools } from '../../src/native/processes.ts'
 import { budgets, configSource, eventsOf, filesHolding, runProject, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp } from './native-harness.ts'
-import { binary, decoder, ffmpeg, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
+import { decoder, ffmpeg, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
 import { assertNativeObservationTimeoutDeadline } from './native-observation-deadline-fixture.ts'
 
 const target = process.env['RETEST_EVIDENCE_NATIVE'] ?? 'ios-simulator'
@@ -59,7 +59,7 @@ test(`recorded evidence on real ${target}, explicit native withholding and match
     'evidence.retest.ts': source,
   })
   const timeouts = budgets({setup:300000,action:30000,assertion:20000,test:180000,cleanup:60000})
-  const run = await runProject(t, await make(true), { timeouts, env:{RETEST_EVIDENCE_SECRET:secret,RETEST_MEDIA_BINARY:binary,RETEST_FFMPEG:ffmpeg,NODE_OPTIONS:`--import=${loader}`} })
+  const run = await runProject(t, await make(true), { timeouts, env:{RETEST_EVIDENCE_SECRET:secret,NODE_OPTIONS:`--import=${loader}`} })
   assert.equal(run.stderr.includes(secret) || run.stdout.includes(secret), false)
   writeFileSync(join(observed,'cli-output.json'),JSON.stringify({exit:run.exit,stderr:run.stderr,stdout:run.stdout},null,2))
   const kept = await preserveReport(run, `${target}-on`)
@@ -125,7 +125,7 @@ test(`recorded evidence on real ${target}, explicit native withholding and match
   })
   if(coverage) return // The host refusal is retained as failing evidence; do not keep exercising the covered app.
   await t.test('recording off launches no media and keeps verdicts',async()=>{
-    const off=await runProject(t,await make(false),{timeouts,env:{RETEST_EVIDENCE_SECRET:secret,RETEST_MEDIA_BINARY:'/missing-media',RETEST_FFMPEG:'/missing-ffmpeg'}})
+    const off=await runProject(t,await make(false),{timeouts,env:{RETEST_EVIDENCE_SECRET:secret}})
     await preserveReport(off,`${target}-off`)
     secretAbsent(off,secret)
     assert.equal(off.exit.code,run.exit.code)

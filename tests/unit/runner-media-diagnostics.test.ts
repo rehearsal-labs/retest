@@ -2,7 +2,7 @@ import type { TestContext } from 'node:test'
 import type { DiagnosticCollection } from '../../src/diagnostics/observations.ts'
 import type { NewPageOptions, SessionIdentity } from '../../src/driver/contract.ts'
 import type { SourceRecording } from '../../src/media/capture.ts'
-import type { Ended, Hello, Started } from '../../src/media/protocol.ts'
+import type { Ended, Started } from '../../src/media/protocol.ts'
 import type { EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RecordingRecord } from '../../src/protocol/recording.ts'
@@ -13,14 +13,13 @@ import type { PagesContext } from '../../src/runner/test-pages.ts'
 import type { FakePage } from '../support/fake-browser.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mediaTarget, mediaVersion } from '../../src/cli/install/media-pins.ts'
-import { mediaFolder } from '../../src/cli/install/media-record.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
+import { discoverPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { captureSourceNameSchema } from '../../src/protocol/identity.ts'
 import { recordingRecordSchema } from '../../src/protocol/recording.ts'
@@ -30,7 +29,7 @@ import { EventLog } from '../../src/runner/event-log.ts'
 import { attemptEvidence, endedRecording, evidenceFailure, runEvidence, unstartedRecording } from '../../src/runner/evidence-status.ts'
 import { outputPath } from '../../src/runner/media-leftovers.ts'
 import { runOutcome } from '../../src/runner/outcome.ts'
-import { discoverMediaLocation, RunMedia } from '../../src/runner/run-media.ts'
+import { RunMedia } from '../../src/runner/run-media.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
@@ -40,76 +39,14 @@ import { FakeBrowser } from '../support/fake-browser.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
-import { unpinnedMedia } from '../support/unpinned-host.ts'
 import { endedPid } from './native-fake-tools.ts'
 import { FakeFrameSource, fakeMediaStarter, FramedPage, recordProject } from './runner-recording-fakes.ts'
 
 // ---------------------------------------------------------------------------
-// Media identity, leftovers symlink safety, and RunMedia lifecycle
+// Leftovers symlink safety, and RunMedia lifecycle
 // ---------------------------------------------------------------------------
 
-describe('media identity and leftovers', () => {
-  for (const [name, fields, message] of [
-    ['version', { version: '99.99.99' }, /99\.99\.99.*expected 0\.1\.0/],
-    ['target', { build: { target: 'another-host', profile: 'release' } }, /another-host.*expected/],
-    ['profile', { build: { target: mediaTarget() ?? 'aarch64-apple-darwin', profile: 'debug' } }, /debug.*expected.*release/],
-  ] as const) {
-    test(`the live runner refuses the wrong media ${name} by name before encoder readiness`, { skip: name === 'version' ? false : unpinnedMedia }, async () => {
-      const fake = fakeMediaStarter()
-      const events: EventBody[] = []
-      let readyCalls = 0
-      const media = new RunMedia({
-        location: { executable: '/fake/retest-media' },
-        start: async (location, budget) => {
-          const process = await fake.start(location, budget)
-          const hello: Hello = { ...process.hello, ...fields }
-          Object.defineProperty(process, 'hello', { value: hello })
-          const ready = process.ready.bind(process)
-          process.ready = (timeout) => { readyCalls++; return ready(timeout) }
-          return process
-        },
-        emit: (event) => void events.push(event),
-        timeouts: { start: 100, close: 100, leftovers: 100 },
-        runFolder: newRunFolder(),
-      })
-      try {
-        const acquired = await media.acquire()
-        assert.ok(!acquired.ok)
-        assert.equal(acquired.code, 'media_unavailable')
-        assert.match(acquired.message, message)
-        assert.ok(acquired.message.includes('/fake/retest-media'))
-        assert.equal(readyCalls, 0)
-        assert.equal(events.some((event) => event.type === 'media.started'), false)
-        assert.equal(fake.started[0]?.closes, 1)
-        assert.ok(!(await media.acquire()).ok)
-        assert.equal(fake.started.length, 1)
-      } finally {
-        assert.equal(await media.close(), undefined)
-      }
-    })
-  }
-
-  test('the live runner accepts the pinned host release greeting with one start', { skip: unpinnedMedia }, async () => {
-    const fake = fakeMediaStarter()
-    const media = new RunMedia({
-      location: { executable: '/fake/retest-media' },
-      start: async (location, budget) => {
-        const process = await fake.start(location, budget)
-        Object.defineProperty(process, 'hello', { value: { ...process.hello, version: mediaVersion, build: { target: mediaTarget(), profile: 'release' } } })
-        return process
-      },
-      emit: () => undefined,
-      timeouts: { start: 5000, close: 100, leftovers: 100 },
-      runFolder: newRunFolder(),
-    })
-    try {
-      for (const acquired of [await media.acquire(), await media.acquire()]) assert.ok(acquired.ok, acquired.ok ? '' : `${acquired.code}: ${acquired.message}`)
-      assert.equal(fake.started.length, 1)
-    } finally {
-      assert.equal(await media.close(), undefined)
-    }
-  })
-
+describe('media leftovers', () => {
   test('a killed run output cannot follow a symbolic link into another folder', () => {
     const run = tempFolder('old-run-')
     const other = tempFolder('other-run-')
@@ -137,7 +74,7 @@ describe('media worker lifecycle', () => {
     return { media, fake, events }
   }
 
-  test('an encoder refusal remains a refusal for every later recording', { skip: unpinnedMedia }, async () => {
+  test('an encoder refusal remains a refusal for every later recording', async () => {
     const { media, fake } = runner({ encoder: { state: 'failed', message: 'encoder unavailable', probeMs: 0 } })
     assert.equal((await media.acquire()).ok, false)
     assert.equal((await media.acquire()).ok, false)
@@ -145,13 +82,13 @@ describe('media worker lifecycle', () => {
     assert.equal(await media.close(), undefined)
   })
 
-  test('a failed close after an encoder refusal survives into run cleanup', { skip: unpinnedMedia }, async () => {
+  test('a failed close after an encoder refusal survives into run cleanup', async () => {
     const { media } = runner({ encoder: { state: 'failed', message: 'encoder unavailable', probeMs: 0 } }, true)
     await media.acquire()
     assert.equal((await media.close())?.class, 'cleanup_failed')
   })
 
-  test('a finished recording whose file is missing remains unavailable', { skip: unpinnedMedia }, async () => {
+  test('a finished recording whose file is missing remains unavailable', async () => {
     const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const fake = fakeMediaStarter()
     const run = await recordProject(root, {
@@ -176,7 +113,7 @@ describe('media worker lifecycle', () => {
     assert.equal(result?.recordings?.[0]?.gaps[0]?.code, 'output_failed')
   })
 
-  test('an encoder probe that never answers cannot hold startup or shutdown', { skip: unpinnedMedia }, async () => {
+  test('an encoder probe that never answers cannot hold startup or shutdown', async () => {
     const fake = fakeMediaStarter()
     const media = new RunMedia({ location: { executable: '/fake/media' }, start: async (location, timeoutMs) => { const process = await fake.start(location, timeoutMs); process.ready = () => new Promise(() => undefined); return process }, emit: () => undefined, timeouts: { start: 20, close: 20, leftovers: 20 }, runFolder: newRunFolder() })
     const timer = Promise.withResolvers<'hung'>()
@@ -190,7 +127,7 @@ describe('media worker lifecycle', () => {
     } finally { clearTimeout(handle) }
   })
 
-  test('a source factory failure leaves the test verdict intact and names missing capture', { skip: unpinnedMedia }, async (t) => {
+  test('a source factory failure leaves the test verdict intact and names missing capture', async (t) => {
     t.mock.method(FramedPage.prototype, 'frameSource', () => { throw new Error('target capture refused') })
     const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const media = fakeMediaStarter()
@@ -200,7 +137,7 @@ describe('media worker lifecycle', () => {
     assert.equal(media.started[0]?.closes, 1)
   })
 
-  test('a media worker is restarted once and a second loss refuses later recordings', { skip: unpinnedMedia }, async () => {
+  test('a media worker is restarted once and a second loss refuses later recordings', async () => {
     const { media, fake, events } = runner()
     const first = await media.acquire()
     assert.ok(first.ok)
@@ -220,7 +157,7 @@ describe('media worker lifecycle', () => {
     assert.deepEqual(fake.started.map((process) => process.closes), [1, 1])
   })
 
-  test('a synchronous encoder probe failure refuses recording and still closes its worker', { skip: unpinnedMedia }, async () => {
+  test('a synchronous encoder probe failure refuses recording and still closes its worker', async () => {
     const fake = fakeMediaStarter()
     const media = new RunMedia({ location: { executable: '/fake/media' }, start: async (location, timeoutMs) => { const process = await fake.start(location, timeoutMs); process.ready = () => { throw new Error('probe failed synchronously') }; return process }, emit: () => undefined, timeouts: { start: 20, close: 20, leftovers: 20 }, runFolder: newRunFolder() })
     const acquired = await media.acquire()
@@ -230,7 +167,7 @@ describe('media worker lifecycle', () => {
     assert.equal(fake.started[0]?.closes, 1)
   })
 
-  test('a synchronous close failure remains a recorded cleanup failure', { skip: unpinnedMedia }, async () => {
+  test('a synchronous close failure remains a recorded cleanup failure', async () => {
     const { media, fake, events } = runner()
     const acquired = await media.acquire()
     assert.ok(acquired.ok, JSON.stringify(acquired))
@@ -241,7 +178,7 @@ describe('media worker lifecycle', () => {
     assert.ok(events.some((event) => event.type === 'media.closed' && event.forced && event.problems?.length === 1))
   })
 
-  test('a leftover request that never answers cannot hold media shutdown', { skip: unpinnedMedia }, async () => {
+  test('a leftover request that never answers cannot hold media shutdown', async () => {
     const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const previous = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fakeMediaStarter().start })
     const current = newRunFolder()
@@ -273,7 +210,7 @@ describe('media worker lifecycle', () => {
     assert.equal(fake.started[0]?.closes, 1)
   })
 
-  test('recording start retains the actual capture mode when availability changes after start', { skip: unpinnedMedia }, async (t) => {
+  test('recording start retains the actual capture mode when availability changes after start', async (t) => {
     t.mock.method(FramedPage.prototype, 'frameSource', (identity: Parameters<typeof FramedPage.prototype.frameSource>[0]) => {
       const source = new FakeFrameSource(identity, 20)
       let reads = 0
@@ -292,7 +229,7 @@ describe('media worker lifecycle', () => {
     assert.equal(run.result.files[0]?.tests[0]?.recordings?.[0]?.mode, 'screenshot-loop')
   })
 
-  test('cancellation while media readiness is pending starts no recording or UI capture afterwards', { skip: unpinnedMedia }, async () => {
+  test('cancellation while media readiness is pending starts no recording or UI capture afterwards', async () => {
     const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import {test} from '@rehearsal-labs/retest'; test('one',async({page})=>{await page.goto('/')})` })
     const fake = fakeMediaStarter()
     const controller = new AbortController()
@@ -313,23 +250,19 @@ describe('media worker lifecycle', () => {
     assert.equal(run.result.files[0]?.tests[0]?.evidenceStatus?.state, 'unavailable')
   })
 
-  test('a discovery refusal is a named setup failure, starts no media and preserves the test outcome', { skip: unpinnedMedia }, async (t) => {
+  test('a discovery refusal is a named setup failure, starts no media and preserves the test outcome', async (t) => {
     const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
-    const home = await mkdtemp(join(tmpdir(), 'retest-run-damaged-cache-'))
-    t.after(() => rm(home, { recursive: true, force: true }))
-    const env = { HOME: home, LOCALAPPDATA: home, PATH: '' }
-    const folder = mediaFolder(env, mediaTarget() ?? assert.fail('host target')) ?? assert.fail('cache folder')
-    await mkdir(folder, { recursive: true })
-    await writeFile(join(folder, 'build.json'), '{')
+    const folder = await mkdtemp(join(tmpdir(), 'retest-run-no-ffmpeg-'))
+    t.after(() => rm(folder, { recursive: true, force: true }))
     const fake = fakeMediaStarter()
     let discoveries = 0
-    const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fake.start, discoverMedia: async (_given, _env, timeoutMs) => { discoveries++; return discoverMediaLocation(undefined, env, timeoutMs) } })
+    const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fake.start, discoverMedia: async (_given, _env, timeoutMs) => { discoveries++; return discoverPlaywrightMedia(undefined, { PLAYWRIGHT_BROWSERS_PATH: folder }, timeoutMs) } })
     assert.equal(discoveries, 1)
     assert.equal(fake.started.length, 0)
     assert.equal(run.result.files[0]?.tests[0]?.status, 'passed')
     assert.equal(run.result.files[0]?.tests[0]?.recordings?.[0]?.status, 'unavailable')
     assert.equal(run.result.files[0]?.tests[0]?.recordings?.[0]?.gaps[0]?.code, 'media_unavailable')
-    assert.match(run.result.files[0]?.tests[0]?.recordings?.[0]?.gaps[0]?.message ?? '', /not JSON/)
+    assert.match(run.result.files[0]?.tests[0]?.recordings?.[0]?.gaps[0]?.message ?? '', /Playwright's own ffmpeg, and it is not there/)
     assert.ok((run.result.files[0]?.tests[0]?.recordings?.[0]?.gaps[0]?.message ?? '').includes(folder))
     assert.ok(run.events.some((event) => event.type === 'media.failed' && event.code === 'media_unavailable'))
   })
@@ -399,7 +332,7 @@ describe('media worker lifecycle', () => {
     assert.equal(fake.started[0]?.closes, 1)
   })
 
-  test('a stuck media close reports uncertainty within the cleanup budget', { skip: unpinnedMedia }, async () => {
+  test('a stuck media close reports uncertainty within the cleanup budget', async () => {
     const fake = fakeMediaStarter({ closeHangs: true })
     const media = new RunMedia({ location: { executable: '/fake/media' }, start: fake.start, emit: () => undefined, timeouts: { start: 1000, close: 10, leftovers: 10 }, runFolder: newRunFolder() })
     assert.equal((await media.acquire()).ok, true)
@@ -412,7 +345,7 @@ describe('media worker lifecycle', () => {
     } finally { clearTimeout(handle) }
   })
 
-  test('run cancellation also interrupts a media close already waiting', { skip: unpinnedMedia }, async () => {
+  test('run cancellation also interrupts a media close already waiting', async () => {
     const fake = fakeMediaStarter()
     const signal = new AbortController()
     const closing = Promise.withResolvers<void>()
@@ -559,7 +492,7 @@ describe('evidence status and recording records', () => {
   describe("an attempt's evidence and the run's", () => {
     const complete = endedRecording(place, report(), facts)
     const partial = endedRecording(place, report({ stoppedBy: 'source' }), facts)
-    const missing = unstartedRecording(place, 'media_unavailable', 'No media binary is named.')
+    const missing = unstartedRecording(place, 'media_unavailable', "Playwright's ffmpeg is not there.")
 
     test('an attempt is complete, partial, unavailable or not requested from its recordings', () => {
       assert.deepEqual(attemptEvidence([complete], []), { state: 'complete' })

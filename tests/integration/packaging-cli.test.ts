@@ -443,7 +443,7 @@ test('checks a locator like a value', async ({ page }) => {
   }
 
   describe('package smoke', () => {
-    test('the tarball holds built JavaScript, declarations, the media crate and notices, and no TypeScript source', () => {
+    test('the tarball holds built JavaScript, declarations, the supervisor crate and notices, and no TypeScript source', () => {
       assert.ok(!consumer.startsWith(repositoryRoot), 'the consumer lives outside the repository')
       const outside = published.filter((path) => !path.startsWith('dist/'))
       assert.deepEqual(outside.sort(), [
@@ -467,25 +467,6 @@ test('checks a locator like a value', async ({ page }) => {
         'docs/run.md',
         'docs/start.md',
         'docs/write.md',
-        'media/Cargo.lock',
-        'media/Cargo.toml',
-        'media/build.rs',
-        'media/src/allocations.rs',
-        'media/src/encoder.rs',
-        'media/src/frame.rs',
-        'media/src/jobs.rs',
-        'media/src/ledger.rs',
-        'media/src/live.rs',
-        'media/src/main.rs',
-        'media/src/place.rs',
-        'media/src/process_ownership.rs',
-        'media/src/protocol.rs',
-        'media/src/queue.rs',
-        'media/src/recording.rs',
-        'media/src/replies.rs',
-        'media/src/server.rs',
-        'media/src/store.rs',
-        'media/src/timeline.rs',
         'package.json',
         'skill/SKILL.md',
         'skill/references/fix.md',
@@ -494,7 +475,6 @@ test('checks a locator like a value', async ({ page }) => {
         'skill/references/rules.md',
         'skill/references/shape.md',
         'skill/references/write.md',
-        'src/cli/install/media-notices.txt',
         'supervisor/Cargo.lock',
         'supervisor/Cargo.toml',
         'supervisor/NOTICES',
@@ -513,7 +493,6 @@ test('checks a locator like a value', async ({ page }) => {
         assert.ok(published.includes(path), `${path} is published`)
       }
       assert.deepEqual(published.filter((path) => /^dist\/browser\/|\/(cdp|firefox|webkit)\//.test(path)), [], "no code of Retest's own browser drivers is published")
-      assert.deepEqual(published.filter((path) => /windows/i.test(path) && path.startsWith('media/')), [], 'the media crate ships no Windows part')
       assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES)$/.test(path)), [], 'no binary is published')
       for (const path of published.filter((file) => file.endsWith('.js'))) {
         const source = join(repositoryRoot, 'src', path.slice('dist/'.length).replace(/\.js$/, '.ts'))
