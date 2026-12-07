@@ -5,56 +5,7 @@ Playwright's Electron support. It answers the contract, `WebRuntime` and `WebSes
 runner and the agent host start it through `launchPlaywright` in `index.ts`; Retest's own tests may hand the runner a
 stand-in in its place.
 
-## Who owns which file
-
-Eight lanes fill the driver at once. Each lane changes its own file and nothing else of this folder.
-
-| File | Lane | What it answers |
-| --- | --- | --- |
-| `finders.ts`, `finders-*.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`, `enterFrames`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`, the look engine (`finders-engine.ts`), the change count a look waits on (`waitAfter`), and element identity (`readElements`, `dispatchPinned`). |
-| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the check at the hand-over that the runner's element is still the one (`stillOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
-| `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
-| `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpReader`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context), `network-documents.ts` (which documents of a context a route served, and which can read a field), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
-| `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
-| `pictures-frames.ts`, `chrome-capture.ts` | G5 pictures | Where an element inside frames is, in the top page's coordinates, from Playwright's own reads (`placedElement`, C-037); and the session to Chrome every Chromium page holds from the start, through which a page opening another document is pictured (`holdChromeSession`, C-062). |
-| `pictures-fields.ts`, `pictures-mask.ts` | D7 pictures | The read of the field a secret goes into, just before the first key and again every 40 ms from the last (`foundField`, `readFields`), for the pixel policy (C-063, C-064); and the masks of a compared picture, read in Playwright's utility world and painted in Retest's own process (`maskBoxes`, `paintMasks`, C-061). How a compared picture is taken (`comparedAs`, C-060) and the scroll of an element into view (C-059) are in `capture.ts`. |
-| `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
-| `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
-| `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. `runtime-folders.ts`: the folder each launch's profile and artifacts go in, and the sweep of a killed run's. |
-| `browsers-context.ts`, `browsers-state.ts` | D5 browsers and targets | A page's browser context settings by Playwright's names (`browsersContextOptions`) and a context the browser would not open for one of them (`browsersOpenFailure`), Playwright's devices by name (`playwrightDevice`, `nearDevices`), a new viewport size on an open page (`setViewportSize`), and IndexedDB in a saved state (`storedDatabases`, `playwrightDatabases`). The channel of a Chrome or Edge target is passed to the launch in `runtime.ts`. |
-| `finders-states.ts` | D2 checks | What a check reads of the one match, written into the look engine as Playwright 1.65.1's own rules: the value through a label (C-046), enabled and disabled by Playwright's role table (C-047), and the facts a check asks for (`LookFacts`): editable, empty, focused, the part in the viewport, an attribute, a CSS property and the id (C-049). |
-| `actions-focus.ts`, `finders-reads.ts`, `finders-reads-source.ts`, `runtime-load-states.ts` | D6 navigation and page reads | `focus`, `blur` and `scrollIntoView` (`focusCommand`), which the page runs through `executeAdded`; the facts a read of the test's asks of a look (`readFactsSource`, run by the look engine), the note of a field a secret was typed into (`markSecretField`) and an element's box (`withBox`); and the wait for a load state (`waitForLoadState`). |
-| `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
-| `tree.ts` | D3 the door's look | The page as a short tree of roles and names, with no password field's value (`readTree`), which the session holder's look reads. |
-
-The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
-orchestrator.
-
-| File | What it holds |
-| --- | --- |
-| `page.ts` | The thin page class. It routes every command and every member of the contract to the lane that owns it, and keeps what every command shares. |
-| `index.ts` | What the runner, the agent host and the tests import: `launchPlaywright`, `playwrightExecutable`, `PlaywrightBrowser`, `launchElectron`. |
-| `library.ts` | The one door to the `playwright` library: its types, and `loadPlaywright`. |
-| `dom-names.ts` | Four empty DOM types Playwright's declarations name, since Retest compiles without the DOM library. |
-| `session.ts` | `PageSession`, what every lane is handed for one page, and `NavigationState`, how the main frame stands. |
-| `call.ts` | `Call`: one command's deadline, signal, token and how far its input got. |
-| `errors.ts` | How a Playwright error becomes a Retest failure. |
-| `locators.ts` | The entry point from a locator recipe to Playwright locators (`locate`). |
-| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4): probe A2's rule, read from Playwright's call log. Lane B2 owns it since probe A2 reported. |
-| `capabilities.ts` | What the driver declares, per engine and for Electron (lane C1). The runner reads it before it calls. |
-
-## What the foundation built
-
-Working, end to end: launch and close; a page in a browser context of its own with a base address; `goto`, `reload`,
-`goBack` and `goForward`; every navigation of the main frame told with its cause, its document and its title; `observe`
-for any locator outside a frame; `observePage`; `click`; `fill` of plain text; the screenshot; the page's text for host
-checks; the loss of a page or a browser.
-
-The lanes have since built every member; `notBuilt` is gone. A member the contract lets a driver leave out, and whose
-absence the runner reports by name, is left off the page class: `capture`. Element identity, `readElements` and
-`dispatchTo`, is built (lane B1).
-
-## What the driver declares (lane C1)
+## What the driver declares
 
 The driver exports what it can do, as `src/driver/capabilities.ts` names capabilities, in `capabilities.ts`: one
 declaration per engine and system, and one for Electron. Every page and browser of the driver gives its declaration as
@@ -255,7 +206,7 @@ The actions lane's own rules, beside the conventions above:
   the drag fails by name: the guard heard the drag begin, and no drag event reached the target (decision D111). Retest
   0.5.2 carried such a drag to its drop.
 
-### Network and records (lane B4)
+### Network and records
 
 Routes are Playwright's `page.route` and `context.route`, each with one matcher that asks Retest's own table
 (`RouteTable`), so the latest route answers first and the records can name it. Which route matches is decided by
@@ -298,14 +249,14 @@ argument, never `jsonValue()` or `getProperties()`; an object Chromium or WebKit
 Firefox writes an object as `JSHandle@object`. No header is read but the content type, no body, and no HAR. The scope
 each capture names is `playwrightScope` in `network-records.ts`.
 
-## Waits set up before their action (lane D4)
+## Waits set up before their action
 
 The page declares `waitsForEvents`, so the runner takes a wait for a dialog, a popup, a file picker or a download that
 `page.waitForEvent()` set up before its action (C-032). Nothing of the arming changes: lane B3's `armDialog`, `armPopup`
 and the file pickers and downloads arm the page synchronously as the request arrives, before the test's next command,
 and a popup wait takes only a window that input sent after it began let through.
 
-## Browsers and targets (lane D5)
+## Browsers and targets
 
 A page's context takes the settings a target gives by Playwright's names: `locale`, `timezoneId`, `geolocation`,
 `permissions`, `colorScheme`, `reducedMotion`, `forcedColors`, `screen`, `offline`, `serviceWorkers` and
@@ -327,7 +278,7 @@ Never asked for: `extraHTTPHeaders`, which Playwright sends to every site a page
 Playwright serves through a proxy of its own that makes the browser accept every site's certificate; `recordHar`,
 `recordVideo` and a trace. The config refuses each by name.
 
-## Navigation and page reads (lane D6)
+## Navigation and page reads
 
 `goto`, `reload`, `goBack` and `goForward` take Playwright's `waitUntil`, and `goto` its `referer` (C-065). A move through
 history with no entry that way stays where it is and passes, as Playwright's does, and its answer says `stayed`. Each new
@@ -355,7 +306,7 @@ read checks it again, moves the focus in the same task and reads that the elemen
 `scrollIntoViewIfNeeded()` are Playwright's own. None of these goes through the guard on input, since none clicks or
 types. `clear()` reaches the driver as the `fill('')` it is.
 
-## Electron (lane B8)
+## Electron
 
 An Electron app runs on Playwright's Electron support, `_electron.launch` with the app's own binary (`launchElectron` in
 `electron.ts`). The browser pool starts every Electron target with it.
@@ -455,7 +406,7 @@ session; and it lets the app go from its hold. Nothing it runs there acts on the
   test it became; `browser.started` records the Electron and Chromium releases and the user agent the main process
   gives, and the main process's id (on Windows not the shell's).
 
-## Raw Playwright access (lane D9)
+## Raw Playwright access
 
 A test declared with `{ raw: true }` takes Playwright's own page with `page.raw()`, by the route probe A5 measured on all
 three engines and systems (D31). `raw.ts` holds the driver's part, and its head lists the probe's eight conditions and
