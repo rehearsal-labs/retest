@@ -8,7 +8,7 @@ import { NativePageAdapter } from './native-pool.ts'
 import type { AddedCommand, BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../driver/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
 import type { ActionKind, CommandResult, FillValue, PageCommand } from '../protocol/commands.ts'
-import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
+import type { ChildEvent, EventBody, EventOrigin, StepHook } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
@@ -369,7 +369,9 @@ export class RunningTest {
   readonly #matched: MatchedLocators
   readonly #passedChecks: PassedPageCheck[] = []
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
-  #checks = { page: 0, value: 0 }
+  #checks = { page: 0, value: 0, hooks: 0 }
+  /** The steps hooks and fixtures ran, and the steps inside them, by hook: their passed checks do not count for the test (R2). */
+  readonly #hookSteps = new Map<string, StepHook>()
   #graceExpired = false
   #timedOut = false
   #stopNavigation: (() => void)[] = []
@@ -1052,6 +1054,9 @@ export class RunningTest {
   // An assertion is written only as the parent judged it; one the parent cannot accept ends the test.
   #childEvent(event: ChildEvent): void {
     if (!this.#isOwn(event)) return this.#violation(`sent ${event.type} for an inactive test attempt`)
+    // R2: a step a hook or a fixture ran, and every step inside it, holds checks that are not the test's own.
+    const hook = event.type === 'step.started' ? (event.hook ?? this.#hookSteps.get(event.parentStepId ?? '')) : undefined
+    if (hook !== undefined && event.type === 'step.started') this.#hookSteps.set(event.stepId, hook)
     if (event.type !== 'assertion.passed' && event.type !== 'assertion.failed') return this.#options.emit(event, 'child')
     this.#writeAssertion(event, 'child')
   }
@@ -1236,11 +1241,14 @@ export class RunningTest {
     const { event: recorded, seen } = verdict
     const own = sentBy === 'parent'
     const origin = own ? 'parent' : verdict.origin
+    const hook = this.#hookSteps.get(recorded.stepId ?? '')
     // A class the parent did not see, and that would make the test ours rather than the app's, stays the process's claim.
-    if (recorded.type === 'assertion.failed' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
+    // A failed check of an afterAll hook is the file's, as the process reports it, not the failure of the test after it.
+    if (recorded.type === 'assertion.failed' && hook !== 'afterAll' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
     this.#assertionsSeen++
-    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy === 'parent' ? 'page' : 'value']++
-    if (recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
+    const owned = hook === undefined
+    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy !== 'parent' ? 'value' : owned ? 'page' : 'hooks']++
+    if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
     }

@@ -277,7 +277,7 @@ describe('RunningTest', () => {
       timeouts: quickTimeouts,
       emit: (body) => emitted.push(body),
     })
-    assert.deepEqual(await running.run(), { assertionCount: 0, checks: { page: 0, value: 0 }, endedBeforeStart: exit, timedOut: false })
+    assert.deepEqual(await running.run(), { assertionCount: 0, checks: { page: 0, value: 0, hooks: 0 }, endedBeforeStart: exit, timedOut: false })
     await running.settle(0)
     running.close()
     assert.deepEqual(emitted, [])
