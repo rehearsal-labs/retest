@@ -5,6 +5,6 @@ test('leaves a loop behind', () => {
     for (;;) {
       // Never yields, so the process cannot take the request to close.
     }
-  }, 10)
+  }, 60)
   expect(1).toBe(1)
 })

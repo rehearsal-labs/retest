@@ -8,7 +8,7 @@ import { startTaskService } from '../../fixtures/cross-platform/service/task-ser
 import { budgets, configSource, eventsOf, runProject, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, processesWith, taskDeskApp } from './native-harness.ts'
 import { verifyNativeSourcePrivacy } from './evidence-native-privacy.ts'
-import { binary, ffmpeg, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.test.ts'
+import { binary, ffmpeg, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
 
 const unavailable = await nativeSkipReason('macos')
 

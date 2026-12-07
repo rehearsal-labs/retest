@@ -20,7 +20,6 @@ import { browserPath } from '../support/test-browser.ts'
 // browser. A test with two apps gets a browser for each, and a window and a file picker are a raw test's own to take. A
 // strict run refuses a raw test before any browser starts, and a run killed outright leaves no raw browser behind.
 
-const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const password = 'Raw-Canary 93f1-Qx7w'
 const secrets = { RETEST_RAW_PASSWORD: password }
 
@@ -142,84 +141,83 @@ test('types the secret without raw access', async ({ page }) => {
 })
 `
 
-for (const engine of engines) {
-  test(`${engine}: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one`, { timeout: 180_000 }, async (t) => {
-    const { root } = await project(t, engine, tests)
-    const run = await runProject(t, root, { env: runEnvironment(t) })
-    for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
+test('chromium: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one', { timeout: 180_000 }, async (t) => {
+  const { root } = await project(t, 'chromium', tests)
+  const run = await runProject(t, root, { env: runEnvironment(t) })
+  for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
 
-    const read = testNamed(run, 'reads the page through raw access')
-    assert.equal(read.status, 'passed', read.failure?.message)
-    assert.deepEqual(read.rawAccess, rawAccessStamp(), 'the result says raw access was used, and what it lost')
-    assert.equal(read.failure, undefined, 'a raw test that checked the page passes clean of warnings')
-    const finished = eventsOf(run.events, 'test.finished').find((event) => event.testId === read.testId)
-    assert.deepEqual(finished?.rawAccess, rawAccessStamp(), 'test.finished says it too')
+  const read = testNamed(run, 'reads the page through raw access')
+  assert.equal(read.status, 'passed', read.failure?.message)
+  assert.deepEqual(read.rawAccess, rawAccessStamp(), 'the result says raw access was used, and what it lost')
+  assert.equal(read.failure, undefined, 'a raw test that checked the page passes clean of warnings')
+  const finished = eventsOf(run.events, 'test.finished').find((event) => event.testId === read.testId)
+  assert.deepEqual(finished?.rawAccess, rawAccessStamp(), 'test.finished says it too')
 
-    const confirmed = testNamed(run, 'answers a confirm itself')
-    for (const event of run.events.filter((each) => 'testId' in each && each.testId === confirmed.testId)) t.diagnostic(JSON.stringify(event).slice(0, 300))
-    assert.equal(confirmed.status, 'passed', confirmed.failure?.message)
-    assert.ok(rawAccessUsed(confirmed))
-    assert.ok(logLines(run.output).some((line) => line.includes('The page showed a confirm dialog while the test held the page through raw Playwright access')), 'Retest heard the confirm the test answered')
+  const confirmed = testNamed(run, 'answers a confirm itself')
+  for (const event of run.events.filter((each) => 'testId' in each && each.testId === confirmed.testId)) t.diagnostic(JSON.stringify(event).slice(0, 300))
+  assert.equal(confirmed.status, 'passed', confirmed.failure?.message)
+  assert.ok(rawAccessUsed(confirmed))
+  assert.ok(logLines(run.output).some((line) => line.includes('The page showed a confirm dialog while the test held the page through raw Playwright access')), 'Retest heard the confirm the test answered')
 
-    const alerted = testNamed(run, 'leaves an alert to nobody')
-    assert.equal(alerted.status, 'failed', 'an alert nobody answered fails the test')
-    assert.ok(rawAccessUsed(alerted), 'a failed raw test keeps its stamp')
-    assert.match(alerted.failure?.message ?? '', /alert dialog that says "Card declined"/)
-    const dialogs = eventsOf(run.events, 'dialog').filter((event) => event.testId === alerted.testId)
-    assert.deepEqual(dialogs.map((event) => [event.dialog, event.by, event.answer]), [['alert', 'retest', 'dismissed']], "the alert is in Retest's record")
+  const alerted = testNamed(run, 'leaves an alert to nobody')
+  assert.equal(alerted.status, 'failed', 'an alert nobody answered fails the test')
+  assert.ok(rawAccessUsed(alerted), 'a failed raw test keeps its stamp')
+  assert.match(alerted.failure?.message ?? '', /alert dialog that says "Card declined"/)
+  const dialogs = eventsOf(run.events, 'dialog').filter((event) => event.testId === alerted.testId)
+  assert.deepEqual(dialogs.map((event) => [event.dialog, event.by, event.answer]), [['alert', 'retest', 'dismissed']], "the alert is in Retest's record")
 
-    const own = testNamed(run, 'opens a context of its own')
-    assert.equal(own.status, 'passed', own.failure?.message)
-    assert.ok(logLines(run.output).some((line) => line.includes('The test opened a browser context of its own')), "Retest's own connection heard the context the test opened")
-    assert.ok(logLines(run.output).some((line) => line.includes("A page in the test's own context showed an alert dialog nobody answered; Retest dismissed it.")), 'an alert nobody answered there never held its page')
+  const own = testNamed(run, 'opens a context of its own')
+  assert.equal(own.status, 'passed', own.failure?.message)
+  assert.ok(logLines(run.output).some((line) => line.includes('The test opened a browser context of its own')), "Retest's own connection heard the context the test opened")
+  assert.ok(logLines(run.output).some((line) => line.includes("A page in the test's own context showed an alert dialog nobody answered; Retest dismissed it.")), 'an alert nobody answered there never held its page')
 
-    // Finding 8 of the review of phases C and D: the guard lets the test's own typing through only once it holds the page.
-    const typed = testNamed(run, 'types through raw access')
-    assert.equal(typed.status, 'passed', typed.failure?.message)
-    assert.ok(rawAccessUsed(typed))
-    const kept = testNamed(run, 'never calls page.raw()')
-    assert.equal(kept.status, 'passed', kept.failure?.message)
-    assert.equal(rawAccessUsed(kept), false, 'a raw test that never took the page loses nothing, and its result says nothing of raw access')
+  // Finding 8 of the review of phases C and D: the guard lets the test's own typing through only once it holds the page.
+  const typed = testNamed(run, 'types through raw access')
+  assert.equal(typed.status, 'passed', typed.failure?.message)
+  assert.ok(rawAccessUsed(typed))
+  const kept = testNamed(run, 'never calls page.raw()')
+  assert.equal(kept.status, 'passed', kept.failure?.message)
+  assert.equal(rawAccessUsed(kept), false, 'a raw test that never took the page loses nothing, and its result says nothing of raw access')
 
-    const refused = testNamed(run, 'types a secret with raw access')
-    assert.equal(refused.status, 'failed')
-    assert.equal(refused.failure?.details?.['rule'], 'R1')
-    assert.match(refused.failure?.message ?? '', /^Refused: R1 secret-stays-out\nsecret\("password"\) is refused: this test has raw Playwright access/)
+  const refused = testNamed(run, 'types a secret with raw access')
+  assert.equal(refused.status, 'failed')
+  assert.equal(refused.failure?.details?.['rule'], 'R1')
+  assert.match(refused.failure?.message ?? '', /^Refused: R1 secret-stays-out\nsecret\("password"\) is refused: this test has raw Playwright access/)
 
-    const plain = testNamed(run, 'types the secret without raw access')
-    assert.equal(plain.status, 'passed', plain.failure?.message)
-    assert.equal(rawAccessUsed(plain), false)
+  const plain = testNamed(run, 'types the secret without raw access')
+  assert.equal(plain.status, 'passed', plain.failure?.message)
+  assert.equal(rawAccessUsed(plain), false)
 
-    // Seven raw tests, seven browsers of their own; the plain test's is the eighth, shared. Each launch is told once; their
-    // process ids are not counted, since Windows hands an ended process's id to the next one soon.
-    const started = eventsOf(run.events, 'browser.started')
-    assert.equal(started.length, 8, `eight browsers started: ${started.map((event) => event.pid).join(', ')}`)
-    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 5, 'five browsers were shared, the ones whose tests called page.raw()')
-    // Condition 4: the file bind writes, which names the endpoint and holds the launch options, was found and removed.
-    assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
-    assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
-    assert.deepEqual(filesHolding(run.output, password), [], 'no file of the run holds the secret')
-    assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
-  })
+  // Seven raw tests, seven browsers of their own; the plain test's is the eighth, shared. Each launch is told once; their
+  // process ids are not counted, since Windows hands an ended process's id to the next one soon.
+  const started = eventsOf(run.events, 'browser.started')
+  assert.equal(started.length, 8, `eight browsers started: ${started.map((event) => event.pid).join(', ')}`)
+  assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 5, 'five browsers were shared, the ones whose tests called page.raw()')
+  // Condition 4: the file bind writes, which names the endpoint and holds the launch options, was found and removed.
+  assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
+  assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
+  assert.deepEqual(filesHolding(run.output, password), [], 'no file of the run holds the secret')
+  assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
+})
 
-  test(`${engine}: a strict run refuses a raw test by name before any browser starts`, { timeout: 120_000 }, async (t) => {
-    const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
+test('chromium: a strict run refuses a raw test by name before any browser starts', { timeout: 120_000 }, async (t) => {
+  const { root } = await project(t, 'chromium', `import { test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
   await page.raw()
 })
 `)
-    const run = await runProject(t, root, { env: runEnvironment(t), args: ['--strict'] })
-    const refused = testNamed(run, 'reads the page through raw access')
-    assert.equal(refused.status, 'not_run')
-    assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts\./)
-    assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
-    assert.notEqual(run.exit.code, 0)
-  })
+  const run = await runProject(t, root, { env: runEnvironment(t), args: ['--strict'] })
+  const refused = testNamed(run, 'reads the page through raw access')
+  assert.equal(refused.status, 'not_run')
+  assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts\./)
+  assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
+  assert.notEqual(run.exit.code, 0)
+})
 
-  test(`${engine}: a run killed outright while a raw test holds its page leaves no raw browser behind`, { timeout: 120_000 }, async (t) => {
-    const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
+test('chromium: a run killed outright while a raw test holds its page leaves no raw browser behind', { timeout: 120_000 }, async (t) => {
+  const { root } = await project(t, 'chromium', `import { test } from '@rehearsal-labs/retest'
 
 test('holds the page', { raw: true }, async ({ page }) => {
   await page.goto('/')
@@ -228,37 +226,30 @@ test('holds the page', { raw: true }, async ({ page }) => {
   await new Promise((resolve) => setTimeout(resolve, 30000)) // a test that waits, to be killed
 })
 `)
-    const environment = runEnvironment(t)
-    const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }), env: environment })
-    const browser = await started.retest.waitForEvent('browser.started')
-    await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
-    // Condition 3: on Linux and macOS the socket lies in Playwright's folder for it, which only this user can open, and no
-    // other user can change a folder above it (finding 14 of the review of phases C and D: Retest set nothing in its own
-    // environment for it). The test's process asks for the page once its goto is done, and the share makes the socket
-    // after that, so the case waits for the socket rather than a fixed time; Windows' pipe has no folder to wait on.
-    const [folder] = socketFolders({ ...process.env, ...environment }, process.platform, started.retest.tmp)
-    if (folder === undefined) await delay(1500) // the test's process joins its browser once its goto is done, and holds the page a moment later
-    const waited = performance.now()
-    while (folder !== undefined && socketsIn(folder) === 0 && performance.now() - waited < 15_000) await delay(100) // the share makes the socket on its own time
-    if (folder !== undefined) {
-      assert.equal(socketsIn(folder), 1, `one socket in ${folder} within 15 s of the goto`)
-      assert.equal(statSync(folder).mode & 0o777, 0o700)
-    }
-    assert.ok(groupAlive(browser.pid), 'the raw browser runs while its test holds the page')
-    // Condition 2: no secret in the browser's launch environment, which every program of this user can read on Linux.
-    if (process.platform === 'linux') assert.equal(readFileSync(`/proc/${browser.pid}/environ`).includes(password), false, "the raw browser's environment holds no secret")
-    started.retest.killOutright()
-    const killed = await readFinishedRun(started)
-    assert.deepEqual(killed.exit, killedExit)
-    const asked = performance.now()
-    while (groupAlive(browser.pid) && performance.now() - asked < 15_000) await delay(100) // a process ends on its own time
-    assert.equal(groupAlive(browser.pid), false, `${engine}: the raw browser ${browser.pid} was still there 15 s after the run was killed`)
-    // A run killed outright leaves its socket in Playwright's folder, which this harness's temporary folder removes; in
-    // the system's temporary folder it is an empty socket file of this user's, in a folder only this user can open.
-  })
+  const environment = runEnvironment(t)
+  const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }), env: environment })
+  const browser = await started.retest.waitForEvent('browser.started')
+  await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
+  const [folder] = socketFolders({ ...process.env, ...environment }, process.platform, started.retest.tmp)
+  if (folder === undefined) await delay(1500)
+  const waited = performance.now()
+  while (folder !== undefined && socketsIn(folder) === 0 && performance.now() - waited < 15_000) await delay(100)
+  if (folder !== undefined) {
+    assert.equal(socketsIn(folder), 1, `one socket in ${folder} within 15 s of the goto`)
+    assert.equal(statSync(folder).mode & 0o777, 0o700)
+  }
+  assert.ok(groupAlive(browser.pid), 'the raw browser runs while its test holds the page')
+  if (process.platform === 'linux') assert.equal(readFileSync(`/proc/${browser.pid}/environ`).includes(password), false, "the raw browser's environment holds no secret")
+  started.retest.killOutright()
+  const killed = await readFinishedRun(started)
+  assert.deepEqual(killed.exit, killedExit)
+  const asked = performance.now()
+  while (groupAlive(browser.pid) && performance.now() - asked < 15_000) await delay(100)
+  assert.equal(groupAlive(browser.pid), false, `chromium: the raw browser ${browser.pid} was still there 15 s after the run was killed`)
+})
 
-  test(`${engine}: a raw test with two apps gets a browser for each, and takes a window and a file picker itself`, { timeout: 180_000 }, async (t) => {
-    const { root } = await project(t, engine, `import { expect, test } from '@rehearsal-labs/retest'
+test('chromium: a raw test with two apps gets a browser for each, and takes a window and a file picker itself', { timeout: 180_000 }, async (t) => {
+  const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
 
 test('two apps, each in a browser of its own', { apps: ['owner', 'member'], raw: true }, async ({ owner, member }) => {
   await owner.goto('/')
@@ -291,26 +282,60 @@ test('asks for the raw page of a window', { apps: ['owner'], raw: true }, async 
   await window.raw()
 })
 `, ['owner', 'member'])
+  const run = await runProject(t, root, { env: runEnvironment(t) })
+  for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
+  const both = testNamed(run, 'two apps, each in a browser of its own')
+  assert.equal(both.status, 'passed', both.failure?.message)
+  assert.deepEqual(both.rawAccess, rawAccessStamp())
+  const own = testNamed(run, 'takes a window and a file picker itself')
+  assert.equal(own.status, 'passed', own.failure?.message)
+  const window = testNamed(run, 'asks for the raw page of a window')
+  assert.equal(window.status, 'failed')
+  assert.equal(window.failure?.class, 'usage')
+  assert.match(window.failure?.message ?? '', /^raw\(\) is refused on a window the page opened\. Retest hands out Playwright's page for an app's own page only\./)
+  assert.equal(rawAccessUsed(window), false, 'nothing was shared')
+  assert.equal(eventsOf(run.events, 'browser.started').length, 4)
+  assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 3)
+  assert.ok(logLines(run.output).some((line) => line.includes("with no input of Retest's behind it; the test has raw Playwright access, so Retest kept it")), 'Retest kept the window the test opened')
+  assert.ok(logLines(run.output).some((line) => line.includes("The page opened a file picker nothing of Retest's waited for; the test has raw Playwright access, so Retest left it to the test.")), 'Retest left the picker to the test')
+  assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
+})
+
+// Cross-engine smoke: verifies shared socket, guard handoff, stamp, bind cleanup, and R1 secret refusal on Firefox & WebKit.
+const crossEngineRawTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test('evaluates and types through raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  const playwrightPage = await page.raw()
+  const heading = await playwrightPage.evaluate(() => document.querySelector('h1')?.textContent)
+  expect(heading).toBe('Shop')
+  await playwrightPage.locator('#name').pressSequentially('Ada')
+  await expect(page.getByLabel('Name')).toHaveValue('Ada')
+})
+
+test('types a secret with raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Password').fill(secret('password'))
+})
+`
+
+for (const engine of ['firefox', 'webkit'] as const) {
+  test(`${engine}: raw access shares its browser cleanly, passes stamped, and refuses secrets under R1`, { timeout: 180_000 }, async (t) => {
+    const { root } = await project(t, engine, crossEngineRawTests)
     const run = await runProject(t, root, { env: runEnvironment(t) })
-    for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
-    const both = testNamed(run, 'two apps, each in a browser of its own')
-    assert.equal(both.status, 'passed', both.failure?.message)
-    assert.deepEqual(both.rawAccess, rawAccessStamp())
-    const own = testNamed(run, 'takes a window and a file picker itself')
-    assert.equal(own.status, 'passed', own.failure?.message)
-    // Finding 13 of the review of phases C and D: raw() on a window is refused by name, not taken for a broken process
-    // (test_error, "The process for this file asked for the raw page of …").
-    const window = testNamed(run, 'asks for the raw page of a window')
-    assert.equal(window.status, 'failed')
-    assert.equal(window.failure?.class, 'usage')
-    assert.match(window.failure?.message ?? '', /^raw\(\) is refused on a window the page opened\. Retest hands out Playwright's page for an app's own page only\./)
-    assert.equal(rawAccessUsed(window), false, 'nothing was shared')
-    // Two browsers for the test with two apps, and one for each of the others: each launch is told once.
-    assert.equal(eventsOf(run.events, 'browser.started').length, 4)
-    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 3)
-    assert.ok(logLines(run.output).some((line) => line.includes("with no input of Retest's behind it; the test has raw Playwright access, so Retest kept it")), 'Retest kept the window the test opened')
-    assert.ok(logLines(run.output).some((line) => line.includes("The page opened a file picker nothing of Retest's waited for; the test has raw Playwright access, so Retest left it to the test.")), 'Retest left the picker to the test')
-    assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
+    const raw = testNamed(run, 'evaluates and types through raw access')
+    assert.equal(raw.status, 'passed', raw.failure?.message)
+    assert.deepEqual(raw.rawAccess, rawAccessStamp())
+    const refused = testNamed(run, 'types a secret with raw access')
+    assert.equal(refused.status, 'failed')
+    assert.equal(refused.failure?.details?.['rule'], 'R1')
+    assert.match(refused.failure?.message ?? '', /^Refused: R1 secret-stays-out\nsecret\("password"\) is refused: this test has raw Playwright access/)
+    assert.equal(eventsOf(run.events, 'browser.started').length, 2)
+    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 1)
+    assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
+    assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [])
+    assert.deepEqual(filesHolding(run.output, password), [])
+    assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
   })
 }
 

@@ -183,12 +183,12 @@ test('Playwright is the release the rule was measured on', () => {
 })
 
 test('a covered click times out as a TimeoutError, keeps its first line and its call log, names the cover, and reads not sent', async (t) => {
-  const covered = await attempt('click', { cover: ['target'] }, (page) => page.locator('#target').click({ timeout: 1500 })) // the budget probe A2 measured this sign with
+  const covered = await attempt('click', { cover: ['target'] }, (page) => page.locator('#target').click({ timeout: 3000 }))
   await t.test('a TimeoutError', async () => {
     const { errors } = await import('playwright')
     assert.ok(covered.error instanceof errors.TimeoutError, covered.shown)
   })
-  await t.test('its first line', () => assert.equal(firstLine(covered), 'locator.click: Timeout 1500ms exceeded.', covered.shown))
+  await t.test('its first line', () => assert.equal(firstLine(covered), 'locator.click: Timeout 3000ms exceeded.', covered.shown))
   await t.test('its call log as log', () => assert.ok(covered.error instanceof Error && Array.isArray(Reflect.get(covered.error, 'log')) && covered.lines.length > 0, covered.shown))
   await t.test('not sent, and the page heard no press', () => assert.ok(covered.state === 'not_sent' && !heardAny(covered, ['pointerdown', 'mousedown', 'click']), covered.shown))
   await t.test('the cover named', () => assert.ok(covered.lines.some((line) => / intercepts pointer events$/.test(line)), covered.shown))

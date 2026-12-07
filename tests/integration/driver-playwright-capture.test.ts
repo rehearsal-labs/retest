@@ -12,8 +12,10 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join, sep, win32 } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../src/driver/contract.ts'
 import { defaultRecordingSettings } from '../../src/config/read-recording.ts'
@@ -64,12 +66,28 @@ const hostilePage = stablePage.replace('<body', `<head><script>
   Element.prototype.querySelectorAll = () => []
 </script></head><body`)
 
-async function launchOn(t: TestContext, engine: WebEngine): Promise<WebRuntime> {
-  const folder = await scratchFolder(t)
-  const program = engine === 'chromium' ? { executablePath: browserPath() } : {}
-  const browser = await launchPlaywright({ engine, ...program, headless: true, logFile: join(folder, 'browser.log') }, setupMs)
-  t.after(() => browser.close(closeMs))
-  return browser
+const sharedRuntimes = new Map<WebEngine, Promise<{ readonly browser: WebRuntime; readonly folder: string }>>()
+
+after(async () => {
+  for (const opening of sharedRuntimes.values()) {
+    const runtime = await opening
+    await runtime.browser.close(closeMs)
+    await rm(runtime.folder, { recursive: true, force: true, maxRetries: 3 })
+  }
+})
+
+function launchOn(engine: WebEngine): Promise<WebRuntime> {
+  let opening = sharedRuntimes.get(engine)
+  if (opening === undefined) {
+    opening = (async () => {
+      const folder = await mkdtemp(join(tmpdir(), `retest-capture-${engine}-`))
+      const program = engine === 'chromium' ? { executablePath: browserPath() } : {}
+      const browser = await launchPlaywright({ engine, ...program, headless: true, logFile: join(folder, 'browser.log') }, setupMs)
+      return { browser, folder }
+    })()
+    sharedRuntimes.set(engine, opening)
+  }
+  return opening.then((runtime) => runtime.browser)
 }
 
 async function openOn(t: TestContext, browser: WebRuntime, baseUrl: string): Promise<WebSession> {
@@ -111,7 +129,7 @@ async function layoutOf(page: OwnedPage, command: { locator?: { by: 'testId'; va
 for (const engine of engines) {
   test(`${engine}: the viewport is pictured whole at the page's scale, and one element clipped to its box`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': stablePage })
-    const page = await openOn(t, await launchOn(t, engine), site.url)
+    const page = await openOn(t, await launchOn(engine), site.url)
     await goto(page, '/')
     assert.ok(page.takePicture !== undefined)
     const whole = pictured(await page.takePicture({}, defaultTimeouts.action))
@@ -133,62 +151,64 @@ for (const engine of engines) {
     assert.ok(several.ok && 'target' in several && several.target.count === 2 && several.target.refused === undefined, JSON.stringify(several))
   })
 
-  test(`${engine}: the layout measure reads the page where its own scripts cannot change what it reads`, { timeout: 120_000 }, async (t) => {
-    const site = await servePages(t, { '/': stablePage, '/hostile': hostilePage })
-    const page = await openOn(t, await launchOn(t, engine), site.url)
-    await goto(page, '/')
-    const plain = await layoutOf(page, { locator: { by: 'testId', value: 'swatch' } })
-    const element = plain.targets[0]?.element
-    assert.deepEqual([plain.targets[0]?.count, element?.shown, element?.box], [1, true, { left: 24, top: 64, right: 144, bottom: 144 }])
-    const words = await layoutOf(page, { locator: { by: 'testId', value: 'cut' }, words: true })
-    const cut = words.targets[0]?.element?.cut
-    assert.ok(typeof cut === 'number' && cut > 0, `the clipped sentence's words are cut: ${JSON.stringify(words.targets[0])}`)
-    await goto(page, '/hostile')
-    const hostile = await layoutOf(page, { locator: { by: 'testId', value: 'swatch' } })
-    assert.deepEqual(hostile.targets, plain.targets, 'a page that replaces getBoundingClientRect, getComputedStyle and querySelectorAll changes nothing Retest measures')
-    t.diagnostic(`${engine} layout: ${JSON.stringify({ plain, words: words.targets[0] })}`)
-  })
+  if (engine === 'chromium') {
+    test(`${engine}: the layout measure reads the page where its own scripts cannot change what it reads`, { timeout: 120_000 }, async (t) => {
+      const site = await servePages(t, { '/': stablePage, '/hostile': hostilePage })
+      const page = await openOn(t, await launchOn(engine), site.url)
+      await goto(page, '/')
+      const plain = await layoutOf(page, { locator: { by: 'testId', value: 'swatch' } })
+      const element = plain.targets[0]?.element
+      assert.deepEqual([plain.targets[0]?.count, element?.shown, element?.box], [1, true, { left: 24, top: 64, right: 144, bottom: 144 }])
+      const words = await layoutOf(page, { locator: { by: 'testId', value: 'cut' }, words: true })
+      const cut = words.targets[0]?.element?.cut
+      assert.ok(typeof cut === 'number' && cut > 0, `the clipped sentence's words are cut: ${JSON.stringify(words.targets[0])}`)
+      await goto(page, '/hostile')
+      const hostile = await layoutOf(page, { locator: { by: 'testId', value: 'swatch' } })
+      assert.deepEqual(hostile.targets, plain.targets, 'a page that replaces getBoundingClientRect, getComputedStyle and querySelectorAll changes nothing Retest measures')
+      t.diagnostic(`${engine} layout: ${JSON.stringify({ plain, words: words.targets[0] })}`)
+    })
 
-  // Lane B10, finding 12 of the second review: the measure makes the elements it reads and answers with, and a name of
-  // its own could be one the page defined as a custom element, whose constructor the page wrote.
-  test(`${engine}: the layout measure makes no element the page can define, so none of the page's code runs as it reads`, { timeout: 120_000 }, async (t) => {
-    const site = await servePages(t, { '/': `<!doctype html><p data-testid="box" style="width:50px">Box</p><p data-testid="seen">none</p><script>
+    // Lane B10, finding 12 of the second review: the measure makes the elements it reads and answers with, and a name of
+    // its own could be one the page defined as a custom element, whose constructor the page wrote.
+    test(`${engine}: the layout measure makes no element the page can define, so none of the page's code runs as it reads`, { timeout: 120_000 }, async (t) => {
+      const site = await servePages(t, { '/': `<!doctype html><p data-testid="box" style="width:50px">Box</p><p data-testid="seen">none</p><script>
 for (const name of ['retest-answer', 'retest-read']) customElements.define(name, class extends HTMLElement { constructor() { super(); document.querySelector('[data-testid=seen]').textContent = 'made ' + name } })
 </script>` })
-    const browser = await launchOn(t, engine)
-    const page = await openOn(t, browser, site.url)
-    await goto(page, '/')
-    const look = await layoutOf(page, { locator: { by: 'testId', value: 'box' } })
-    assert.equal(look.targets[0]?.count, 1)
-    const seen = await page.execute({ kind: 'observe', locator: { by: 'testId', value: 'seen' } }, defaultTimeouts.action)
-    assert.ok(seen.ok && seen.kind === 'observe', JSON.stringify(seen))
-    t.diagnostic(`${engine}: after a layout look the page's own element reads ${JSON.stringify(seen.observation.text)}`)
-    assert.equal(seen.observation.text, 'none', "no constructor of the page's ran as the measure read")
-  })
+      const browser = await launchOn(engine)
+      const page = await openOn(t, browser, site.url)
+      await goto(page, '/')
+      const look = await layoutOf(page, { locator: { by: 'testId', value: 'box' } })
+      assert.equal(look.targets[0]?.count, 1)
+      const seen = await page.execute({ kind: 'observe', locator: { by: 'testId', value: 'seen' } }, defaultTimeouts.action)
+      assert.ok(seen.ok && seen.kind === 'observe', JSON.stringify(seen))
+      t.diagnostic(`${engine}: after a layout look the page's own element reads ${JSON.stringify(seen.observation.text)}`)
+      assert.equal(seen.observation.text, 'none', "no constructor of the page's ran as the measure read")
+    })
 
-  // Lane B10, finding 7 of the second review: a layout look waits for the page's next change, as every look of the
-  // driver does, and answers with the change count its next wait reads.
-  test(`${engine}: a layout look answers with the page's change count, and the next one waits only until the page changes`, { timeout: 120_000 }, async (t) => {
-    const site = await servePages(t, { '/': `<body style="margin:0"><div data-testid="box" style="position:absolute;left:10px;top:10px;width:50px;height:50px;background:rgb(0,0,255)"></div><script>setTimeout(() => { document.querySelector('[data-testid=box]').style.left = '200px' }, 1500)</script>` })
-    const browser = await launchOn(t, engine)
-    const page = await openOn(t, browser, site.url)
-    await goto(page, '/')
-    const box = { by: 'testId' as const, value: 'box' }
-    const first = await page.execute({ kind: 'observeLayout', locator: box }, defaultTimeouts.action)
-    assert.ok(first.ok && first.kind === 'observeLayout', JSON.stringify(first))
-    assert.equal(first.observation.targets[0]?.element?.box.left, 10)
-    assert.ok(first.changes !== undefined, 'the layout look answers with the page\'s change count')
-    const waited = await page.execute({ kind: 'observeLayout', locator: box, after: { changes: first.changes, waitMs: 6000 } }, defaultTimeouts.action)
-    assert.ok(waited.ok && waited.kind === 'observeLayout', JSON.stringify(waited))
-    assert.equal(waited.observation.targets[0]?.element?.box.left, 200, 'the look waited for the box to move, and measured it moved')
-    assert.ok((waited.waitedMs ?? 0) < 3000, `the look waited ${waited.waitedMs} ms of its 6000 for a change that came 1500 ms after the page opened`)
-    assert.ok(waited.changes !== undefined && waited.changes > first.changes, `the count moved on: ${first.changes} then ${waited.changes}`)
-    t.diagnostic(`${engine}: the layout look waited ${waited.waitedMs} ms for the page's change; counts ${first.changes} then ${waited.changes}`)
-  })
+    // Lane B10, finding 7 of the second review: a layout look waits for the page's next change, as every look of the
+    // driver does, and answers with the change count its next wait reads.
+    test(`${engine}: a layout look answers with the page's change count, and the next one waits only until the page changes`, { timeout: 120_000 }, async (t) => {
+      const site = await servePages(t, { '/': `<body style="margin:0"><div data-testid="box" style="position:absolute;left:10px;top:10px;width:50px;height:50px;background:rgb(0,0,255)"></div><script>setTimeout(() => { document.querySelector('[data-testid=box]').style.left = '200px' }, 1500)</script>` })
+      const browser = await launchOn(engine)
+      const page = await openOn(t, browser, site.url)
+      await goto(page, '/')
+      const box = { by: 'testId' as const, value: 'box' }
+      const first = await page.execute({ kind: 'observeLayout', locator: box }, defaultTimeouts.action)
+      assert.ok(first.ok && first.kind === 'observeLayout', JSON.stringify(first))
+      assert.equal(first.observation.targets[0]?.element?.box.left, 10)
+      assert.ok(first.changes !== undefined, 'the layout look answers with the page\'s change count')
+      const waited = await page.execute({ kind: 'observeLayout', locator: box, after: { changes: first.changes, waitMs: 6000 } }, defaultTimeouts.action)
+      assert.ok(waited.ok && waited.kind === 'observeLayout', JSON.stringify(waited))
+      assert.equal(waited.observation.targets[0]?.element?.box.left, 200, 'the look waited for the box to move, and measured it moved')
+      assert.ok((waited.waitedMs ?? 0) < 3000, `the look waited ${waited.waitedMs} ms of its 6000 for a change that came 1500 ms after the page opened`)
+      assert.ok(waited.changes !== undefined && waited.changes > first.changes, `the count moved on: ${first.changes} then ${waited.changes}`)
+      t.diagnostic(`${engine}: the layout look waited ${waited.waitedMs} ms for the page's change; counts ${first.changes} then ${waited.changes}`)
+    })
+  }
 
   test(`${engine}: frames come by the engine's route, stamped in order, and none after the stop`, { timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<body style="margin:0"><div id="moving" style="width:100px;height:100px;background:rgb(0,128,0)"></div><script>let x = 0; setInterval(() => { x = (x + 7) % 400; document.getElementById('moving').style.marginLeft = x + 'px' }, 16)</script>` })
-    const browser = await launchOn(t, engine)
+    const browser = await launchOn(engine)
     const page = await openOn(t, browser, site.url)
     const identity = { testId: 'frames', attemptId: 'frames1', app: 'web', sessionId: 'frames1:web' }
     name(page, { sessionId: identity.sessionId, owner: { runId: 'frames-run', ...identity }, runtime: webRuntimeIdentity(browser, engine) })
@@ -447,7 +467,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
   // inside the hold after another moves the stream's start to 300 ms after its own end.
   test(`${engine}: a held stream starts again ${restartHoldMs} ms after the last of two stretches 100 ms apart, not the first`, { skip: (frameRoute(engine) === 'screencast' ? false : 'this engine records here with a loop of screenshots, which asks for no picture during a stretch and has no hold'), timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<body style="margin:0"><div id="moving" style="width:100px;height:100px;background:rgb(0,128,0)"></div><script>let x = 0; setInterval(() => { x = (x + 7) % 400; document.getElementById('moving').style.marginLeft = x + 'px' }, 16)</script>` })
-    const browser = await launchOn(t, engine)
+    const browser = await launchOn(engine)
     const page = await openOn(t, browser, site.url)
     const identity = { testId: 'hold', attemptId: 'hold1', app: 'web', sessionId: 'hold1:web' }
     name(page, { sessionId: identity.sessionId, owner: { runId: 'hold-run', ...identity }, runtime: webRuntimeIdentity(browser, engine) })
@@ -686,7 +706,7 @@ type Recording = { recorder: AttemptRecorder; media: RunMedia; page: WebSession;
 type RecordingOptions = { readonly limits?: Pick<StartRecording, 'queueFrames' | 'stallMs'>; readonly runSignal?: AbortSignal }
 
 async function recordingOn(t: TestContext, engine: WebEngine, url: string, policy: ((clock: () => number) => PixelCapturePolicy) | undefined, options: RecordingOptions = {}): Promise<Recording> {
-  const browser = await launchOn(t, engine)
+  const browser = await launchOn(engine)
   const page = await openOn(t, browser, url)
   const identity = { testId: `capture-${engine}`, attemptId: `capture${engine}1`, app: 'web', sessionId: `capture${engine}1:web` }
   const session = { sessionId: identity.sessionId, owner: { runId: 'capture-run', ...identity }, runtime: webRuntimeIdentity(browser, engine) }

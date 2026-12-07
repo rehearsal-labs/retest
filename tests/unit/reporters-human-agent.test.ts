@@ -1,0 +1,1476 @@
+import type { RetestEvent } from '../../src/protocol/events.ts'
+import type { NotEnforced } from '../../src/protocol/execution.ts'
+import type { Failure } from '../../src/protocol/failures.ts'
+import type { HostCheckRecord } from '../../src/protocol/host-check.ts'
+import type { NativeInfo, RunResult, TestResult } from '../../src/protocol/result.ts'
+import type { Reporter } from '../../src/reporters/reporter.ts'
+import type { EventOfType } from '../../src/reporters/run-record.ts'
+import type { ShortTrace, TraceRequest, TraceScreen, TraceStep } from '../../src/reporters/trace.ts'
+import type { RunOptions } from '../../src/runner/contract.ts'
+import assert from 'node:assert/strict'
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { configFileName, loadConfig } from '../../src/config/load.ts'
+import { hostCheckRecord } from '../../src/protocol/host-check.ts'
+import { rawAccessStamp } from '../../src/protocol/raw-access.ts'
+import { parse } from '../../src/protocol/schema.ts'
+import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { formatKeepCommand, shellQuote } from '../../src/reporters/commands.ts'
+import { formatDuration } from '../../src/reporters/format.ts'
+import {
+  countHostChecks,
+  describeHostCheck,
+  describeHostCheckWait,
+  failedHostChecks,
+  hostCheckExpectation,
+  hostCheckHeading,
+  hostCheckPage,
+  notRunHostChecks,
+} from '../../src/reporters/host-checks.ts'
+import { createHumanReporter } from '../../src/reporters/human.ts'
+import { keepOffer, keepWords } from '../../src/reporters/keep-offer.ts'
+import { recordEvents } from '../../src/reporters/run-record.ts'
+import { describeNotEnforced, runTargets, unenforcedTargets } from '../../src/reporters/targets.ts'
+import { shortLocator, shortTrace, shortTraceSchema, traceHeight, traceLines, traceWidth } from '../../src/reporters/trace.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
+import { resolveSecrets } from '../../src/runner/secrets.ts'
+import { readRunFolder } from '../../src/store/read-run-folder.ts'
+import { rebuildResult } from '../../src/store/rebuild-result.ts'
+import { fakeLauncher } from '../support/fake-browser.ts'
+import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
+import {
+  actionFailureRun,
+  capture,
+  cleanupFailureRun,
+  collectionFailureRun,
+  comparison,
+  failingRun,
+  file,
+  lateErrorRun,
+  launchFailureRun,
+  lostBrowserRun,
+  passingRun,
+  plain,
+  projectFolder,
+  resultOf,
+  runStarted,
+  stamp,
+  temporaryFolder,
+  timedOutRun,
+} from './reporters-fixtures.ts'
+import {
+  bodyFailureRun,
+  cartUrl,
+  checkoutProject,
+  hostCheckFailureRun,
+  hostCheckResult,
+  hostChecksPassRun,
+  noError,
+  offThanks,
+  onThanks,
+  orderPlaced,
+  placesOrder,
+} from './reporters-host-check-fixtures.ts'
+import { execution, recordedRun, recordingRecord, reportOf, writeFolder } from './reporters-html-fixtures.ts'
+import {
+  runStarted as variantRunStarted,
+  serverFailureRun,
+  variantProject,
+  variantResult,
+  variantRun,
+} from './reporters-variant-fixtures.ts'
+import { keptRunAnswer, lineOf, runConfig, runFile, runProject } from './session-run-fixtures.ts'
+
+const runFolder = '.retest/runs/2026-09-30T09-15-00.000Z'
+
+describe('human reporter', () => {
+  const root = projectFolder()
+
+  function render(events: RetestEvent[], options: { color?: boolean; result?: RunResult } = {}) {
+    const stdout = capture()
+    const stderr = capture()
+    const reporter = createHumanReporter({ stdout, stderr, color: options.color ?? false, runFolder })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(options.result ?? resultOf(events))
+    return { stdout: stdout.text, stderr: stderr.text }
+  }
+
+  test('a JSONL reconstruction names every interrupted recording gap exactly', () => {
+    const complete = recordedRun(root)
+    const stopped = complete.slice(0, complete.findIndex((event) => event.type === 'recording.finished'))
+    const result = rebuildResult(stopped)
+    const recording = result.files.flatMap((entry) => entry.tests).flatMap((entry) => entry.recordings ?? [])[0]
+    assert.ok(recording)
+    assert.equal(recording.gaps[0]?.code, 'run_stopped')
+    const { stdout } = render(stopped, { result })
+    for (const gap of recording.gaps) {
+      assert.ok(stdout.includes(gap.code), 'terminal identifies the exact gap code')
+      assert.ok(stdout.includes(gap.message), 'terminal preserves the exact gap reason')
+    }
+    assert.ok(stdout.includes('unavailable'))
+    assert.equal(result.complete, false)
+    assert.equal(stdout.includes('undefined'), false)
+  })
+
+  test('finished evidence and rebuilt results show each reason once, including run gaps', () => {
+    const gaps = [
+      { code: 'capture_gaps', message: 'Capture missed the first state.', app: 'web', sessionId: 'attempt:web' },
+      { code: 'frames_dropped', message: 'Two frames were dropped.', app: 'web', sessionId: 'attempt:web' },
+    ] as const
+    const events = recordedRun(root, recordingRecord({ status: 'partial', gaps: [...gaps] }))
+      .map((event): RetestEvent => (event.type === 'test.finished' ? { ...event, evidenceStatus: { state: 'partial', gaps: [...gaps] } } : event))
+    const result = resultOf(events)
+    result.evidenceStatus = { state: 'partial', attempts: { complete: 0, partial: 1, unavailable: 0, notRequested: 0 }, gaps: [{ code: 'media_unavailable', message: 'The run could not finish its media worker.' }] }
+    const { stdout } = render(events, { result })
+    for (const gap of [...gaps, ...(result.evidenceStatus.gaps ?? [])]) {
+      assert.equal(stdout.split(gap.message).length - 1, 1)
+      assert.ok(stdout.includes(`${gap.code}: ${gap.message}`))
+    }
+  })
+
+  test('a passing run lists each test and a summary, with no card', () => {
+    const { stdout, stderr } = render(passingRun(root))
+    assert.equal(stderr, '')
+    assert.equal(
+      stdout,
+      [
+        '',
+        '  retest 0.0.0  Chrome 140.0.7339.80',
+        '',
+        '  examples/task.retest.ts  2 tests',
+        '    ✓ saves a task  812 ms',
+        '    ✓ shows the count  904 ms',
+        '',
+        '  Tests   2 passed',
+        '  Checks  2 passed',
+        '  Time    1.9s',
+        `  Output  ${runFolder}`,
+        '  Exit    0',
+        '',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test("the header counts a target's browsers whichever of them starts first", () => {
+    const spread = (numberedFirst: boolean): RetestEvent[] =>
+      passingRun(root).flatMap((event): RetestEvent[] => {
+        if (event.type !== 'browser.started') return [event]
+        const counted = { ...event, instances: 2 }
+        const numbered = { ...event, instance: 2, pid: event.pid + 1 }
+        return numberedFirst ? [numbered, counted] : [counted, numbered]
+      })
+    for (const numberedFirst of [false, true]) {
+      const lines = render(spread(numberedFirst)).stdout.split('\n').filter((line) => line.includes('Chrome'))
+      assert.deepEqual(lines, ['  retest 0.0.0  Chrome 140.0.7339.80 · 2 browsers'], numberedFirst ? 'the second browser started first' : 'the first browser started first')
+    }
+  })
+
+  test('prints each test as its event arrives', () => {
+    const stdout = capture()
+    const reporter = createHumanReporter({ stdout, stderr: capture(), color: false, runFolder })
+    const events = passingRun(root)
+    const firstFinished = events.findIndex((event) => event.type === 'test.finished')
+    for (const event of events.slice(0, firstFinished + 1)) reporter.onEvent(event)
+    assert.match(stdout.text, /✓ saves a task {2}812 ms\n$/)
+    assert.doesNotMatch(stdout.text, /shows the count/)
+  })
+
+  // The failure's details repeat the values, the comparison, the looks and the limit, so none of them is printed again.
+  test('a failed check prints one card with everything needed to act on it, each fact once', () => {
+    const { stdout } = render(failingRun(root))
+    const card = stdout.slice(stdout.indexOf('  ✗ examples/task.retest.ts › saves a task'), stdout.indexOf('  Tests'))
+    assert.equal(
+      card,
+      [
+        '  ✗ examples/task.retest.ts › saves a task  5.6s',
+        '',
+        '    Check failed     toHaveText',
+        "    Locator          getByTestId('saved-task')",
+        '    Page             http://127.0.0.1:4173/',
+        '    - Expected       "Release checklist"',
+        '    + Received       "Saving…"',
+        '    Compared         whole text, ends trimmed, each run of spaces or line breaks read as one space',
+        '    Waited           5s for toHaveText, looked 14 times, limit 5s',
+        '',
+        '    examples/task.retest.ts:7:3',
+        "      5 │   await page.getByTestId('task-title').fill('Release checklist')",
+        "      6 │   await page.getByTestId('save-task').click()",
+        "    › 7 │   await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')",
+        '      8 │ })',
+        '',
+        `    Screenshot       ${join(runFolder, 'artifacts/saves-a-task-failure.png')}`,
+        '    Rerun            npx retest run examples/task.retest.ts:3 --browser "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --base-url http://127.0.0.1:4173',
+        `    Inspect          npx retest inspect ${runFolder} --test "examples/task.retest.ts > saves a task"`,
+        '',
+        '',
+      ].join('\n'),
+    )
+    assert.match(stdout, /\n {2}Tests {3}1 failed · 1 passed\n {2}Checks {2}1 failed · 1 passed\n {2}Time {4}6\.1s\n/)
+    assert.match(stdout, /\n {2}Exit {4}1\n\n$/)
+  })
+
+  test('says so when the source file is gone', () => {
+    const elsewhere = temporaryFolder()
+    const { stdout } = render(failingRun(elsewhere))
+    assert.match(stdout, /\n {4}examples\/task\.retest\.ts:7:3 {2}\(the file is gone\)\n/)
+    assert.match(stdout, /Rerun {12}npx retest run examples\/task\.retest\.ts/)
+  })
+
+  test('says so when the source file no longer reaches the failing line', () => {
+    const shortened = projectFolder()
+    writeFileSync(join(shortened, file), "test('saves a task', async () => {})\n")
+    const { stdout } = render(failingRun(shortened))
+    assert.match(
+      stdout,
+      /examples\/task\.retest\.ts:7:3 {2}\(line 7 is past the end of the file, which may have changed since the run\)/,
+    )
+  })
+
+  test('an action failure names the call, its checks and the missing screenshot', () => {
+    const { stdout } = render(actionFailureRun(root))
+    assert.match(stdout, /\n {4}Not actionable {3}click\n/)
+    assert.match(stdout, /\n {4}getByTestId\('save-task'\) is covered by another element at its centre\.\n/)
+    assert.match(stdout, /\n {4}Waited {11}10s for click\n/)
+    assert.match(stdout, /\n {4}check {12}"hit test"\n {4}coveredBy {8}"div\.overlay"\n/)
+    assert.match(stdout, /\n {4}› 6 │ {3}await page\.getByTestId\('save-task'\)\.click\(\)\n/)
+    assert.match(stdout, /\n {4}Screenshot {7}not saved: The page closed first\.\n/)
+    assert.doesNotMatch(stdout, /Expected|Received|Compared/)
+  })
+
+  test('lists tests that did not run, with the reason, and marks the run incomplete', () => {
+    const { stdout } = render(lostBrowserRun(root))
+    assert.match(stdout, /\n {4}! saves a task {2}90 ms\n {4}- shows the count {2}not run\n/)
+    assert.match(stdout, /\n {4}Outcome unknown {2}click\n {4}The browser closed after the click was sent\.\n/)
+    assert.match(
+      stdout,
+      /\n {2}Not run\n {4}examples\/task\.retest\.ts › shows the count {2}The browser was lost before this test started\.\n/,
+    )
+    assert.match(stdout, /\n {2}Tests {3}1 error · 1 not run\n/)
+    assert.match(stdout, /\n {2}Exit {4}2 · incomplete\n/)
+    assert.doesNotMatch(stdout, /✗ examples\/task\.retest\.ts › shows the count/)
+  })
+
+  test('keeps the original failure beside a cleanup failure', () => {
+    const { stdout } = render(cleanupFailureRun(root))
+    const first = stdout.slice(
+      stdout.indexOf('✗ examples/task.retest.ts › saves a task'),
+      stdout.indexOf('✗ examples/task.retest.ts › shows the count'),
+    )
+    assert.match(first, /Check failed {5}toHaveText/)
+    assert.match(first, /- Expected {7}"Release checklist"/)
+    assert.match(first, /Cleanup failed {3}The browser context did not close within 10000 ms\./)
+    const second = stdout.slice(stdout.indexOf('✗ examples/task.retest.ts › shows the count'))
+    assert.match(
+      second,
+      /^✗ examples\/task\.retest\.ts › shows the count {2}904 ms\n\n {4}Cleanup failed\n {4}The browser context did not close within 10000 ms\.\n/,
+    )
+    assert.match(stdout, /\n {2}Exit {4}1 · incomplete\n/)
+  })
+
+  test('a timeout keeps its message beside the values, and a detail with a value the card does not show', () => {
+    const { stdout } = render(timedOutRun(root))
+    assert.match(stdout, /\n {4}Timed out {8}toHaveText\n {4}The test ran longer than its 3000 ms budget\.\n/)
+    assert.match(stdout, /\n {4}Waited {11}3s for toHaveText, looked 9 times, limit 3s\n {4}timeoutMs {8}3000\n/)
+    assert.doesNotMatch(stdout, /attempts|comparison {3}/)
+  })
+
+  test('a run failure is printed once, and not beside each test it kept from running', () => {
+    const { stdout } = render(launchFailureRun(root))
+    assert.match(
+      stdout,
+      /\n {2}Not run\n {4}examples\/task\.retest\.ts › saves a task\n {4}examples\/task\.retest\.ts › shows the count\n\n {2}Run failed\n {4}Setup failed\n {4}No browser at \/opt\/chromium\. Pass the path to a Chromium or Chrome executable\.\n\n {2}Tests {3}2 not run\n/,
+    )
+    assert.equal(stdout.split('No browser at').length, 2)
+  })
+
+  test('a run failure that a collection card already shows is not printed again', () => {
+    const { stdout } = render(collectionFailureRun(root))
+    assert.equal(stdout.split("Cannot find module './missing.ts'").length, 2)
+    assert.doesNotMatch(stdout, /Run failed/)
+  })
+
+  test('shows long values cut, with the recorded length', () => {
+    const long = 'x'.repeat(10_000)
+    const { stdout } = render(failingRun(root, { expected: 'Release checklist', actual: long }))
+    const received = stdout.split('\n').find((line) => line.includes('+ Received')) ?? ''
+    assert.ok(received.includes(`"${'x'.repeat(300)}"… (300 of 10000 characters)`), received.slice(0, 80))
+    assert.ok(received.length < 400)
+  })
+
+  test('diffs values line by line when either has several lines', () => {
+    const { stdout } = render(
+      failingRun(root, { expected: 'Tasks\nRelease checklist\nDone', actual: 'Tasks\nSaving…\nDone' }),
+    )
+    assert.match(
+      stdout,
+      /\n {4}- Expected\n {4}\+ Received\n\n {6}Tasks\n {4}- Release checklist\n {4}\+ Saving…\n {6}Done\n/,
+    )
+  })
+
+  test('a file that could not be collected gets a card with its reason', () => {
+    const { stdout } = render(collectionFailureRun(root))
+    assert.match(
+      stdout,
+      /\n {2}✗ examples\/task\.retest\.ts {2}could not be collected\n\n {4}Collection failed\n {4}Cannot find module/,
+    )
+    assert.match(stdout, /\n {4}› 1 │ import \{ test, expect \}/)
+    assert.match(stdout, new RegExp(`\\n {4}Inspect {10}npx retest inspect ${runFolder.replaceAll('.', '\\.')}\\n`))
+    assert.match(stdout, /\n {2}Tests {3}none\n {2}Files {3}1 file could not be collected\n/)
+    assert.match(stdout, /\n {2}Exit {4}2 · incomplete\n/)
+  })
+
+  test('a file whose process failed outside its tests is marked after its tests, gets a card of its own, and the run failure is not repeated', () => {
+    const { stdout } = render(lateErrorRun(root))
+    assert.match(stdout, /\n {4}✓ shows the count {2}904 ms\n {2}✗ examples\/task\.retest\.ts {2}failed outside its tests\n\n/)
+    assert.match(
+      stdout,
+      /\n {2}✗ examples\/task\.retest\.ts {2}failed outside its tests\n\n {4}Test error\n {4}examples\/task\.retest\.ts threw an error while no test was running: Error: late\n/,
+    )
+    assert.match(stdout, /\n {4}› 4 │ {3}await page\.goto\('\/'\)\n/)
+    assert.doesNotMatch(stdout, /Run failed/)
+    assert.match(stdout, /\n {2}Files {3}1 file failed outside its tests\n/)
+    assert.match(stdout, /\n {2}Exit {4}2 · incomplete\n/)
+  })
+
+  test('an interrupted run says so', () => {
+    const events = passingRun(root)
+    const result: RunResult = { ...resultOf(events), status: 'interrupted', exitCode: 130, complete: false }
+    assert.match(render(events, { result }).stdout, /\n {2}Exit {4}130 · interrupted, incomplete\n/)
+  })
+
+  test('the rerun command repeats changed timeouts', () => {
+    const events = failingRun(root)
+    events[0] =
+      stamp([runStarted(root, { timeouts: { ...defaultTimeouts, action: 500, test: 3000 } })])[0] ?? assert.fail()
+    // On Windows the comma is quoted, which PowerShell would otherwise read as an array.
+    const stdout = render(events).stdout
+    assert.ok(stdout.includes(`--base-url http://127.0.0.1:4173 --timeouts ${shellQuote('action=500,test=3000')}\n`), stdout)
+  })
+
+  test('colours only when asked, with the same words', () => {
+    const coloured = render(failingRun(root), { color: true }).stdout
+    const uncoloured = render(failingRun(root)).stdout
+    assert.ok(coloured.includes('\u001b[31m'))
+    assert.ok(!uncoloured.includes('\u001b['))
+    assert.equal(plain(coloured), uncoloured)
+  })
+
+  test('echoes test output line by line, and what never ended at the run end', () => {
+    const stdout = capture()
+    const stderr = capture()
+    const reporter = createHumanReporter({ stdout, stderr, color: false, runFolder })
+    reporter.onOutput({ file, stream: 'stdout', text: 'one\r\ntw' })
+    reporter.onOutput({ file, stream: 'stderr', text: 'warn\n' })
+    assert.equal(stdout.text, '  examples/task.retest.ts | one\n')
+    reporter.onOutput({ file, stream: 'stdout', text: 'o\nthree' })
+    assert.equal(stdout.text, '  examples/task.retest.ts | one\n  examples/task.retest.ts | two\n')
+    assert.equal(stderr.text, '  examples/task.retest.ts | warn\n')
+    const events = passingRun(root)
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(resultOf(events))
+    assert.match(stdout.text, /✓ shows the count {2}904 ms\n {2}examples\/task\.retest\.ts \| three\n\n {2}Tests/)
+  })
+})
+
+describe('agent reporter', () => {
+  const root = projectFolder()
+
+  function render(events: RetestEvent[], result: RunResult = resultOf(events)): string {
+    const stdout = capture(true)
+    const reporter = createAgentReporter({ stdout, runFolder })
+    for (const event of events) reporter.onEvent(event)
+    assert.equal(stdout.text, '', 'the agent report waits for the end of the run')
+    reporter.onRunEnd(result)
+    return stdout.text
+  }
+
+  test('a failed check: counts first, one block with each fact once, then the next command', () => {
+    assert.equal(
+      render(failingRun(root)),
+      [
+        'retest: 1 failed, 1 passed (2) in 6.1s, exit 1',
+        'fail examples/task.retest.ts:7 saves a task',
+        "  check_failed toHaveText getByTestId('saved-task')",
+        '  expected "Release checklist" received "Saving…" waited 5003ms for toHaveText, looked 14 times, limit 5000ms',
+        `  compared ${comparison}`,
+        `  screenshot ${join(runFolder, 'artifacts/saves-a-task-failure.png')}`,
+        `next: npx retest inspect ${runFolder} --test "examples/task.retest.ts > saves a task" --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('an action that went unguarded is said under its test, though the test passed (review finding 11)', () => {
+    const events = passingRun(root).map((event) => (event.type === 'action.completed' && event.command === 'click' ? { ...event, unguarded: true as const } : event))
+    const lines = render(events).split('\n')
+    assert.equal(lines[0], 'retest: 2 passed (2) in 1.9s, exit 0')
+    assert.match(lines[1] ?? '', /^unguarded examples\/task\.retest\.ts:\d+ saves a task$/)
+    assert.match(lines[2] ?? '', /^ {2}click getByTestId\('save-task'\) went unguarded: Retest's guard on input was not in place in the page {2}examples\/task\.retest\.ts:\d+$/)
+    assert.match(lines[3] ?? '', /^next: /)
+  })
+
+  test('a passing run is two lines', () => {
+    assert.equal(
+      render(passingRun(root)),
+      `retest: 2 passed (2) in 1.9s, exit 0\nnext: npx retest inspect ${runFolder} --json\n`,
+    )
+  })
+
+  test('an action failure keeps its message, details and the missing screenshot', () => {
+    const lines = render(actionFailureRun(root)).split('\n')
+    assert.deepEqual(lines.slice(1, 8), [
+      'fail examples/task.retest.ts:6 saves a task',
+      "  not_actionable click getByTestId('save-task')",
+      "  getByTestId('save-task') is covered by another element at its centre.",
+      '  waited 10002ms for click',
+      '  check "hit test"',
+      '  coveredBy "div.overlay"',
+      '  screenshot not saved: The page closed first.',
+    ])
+  })
+
+  test('errors and tests that did not run are listed, and the run is marked incomplete', () => {
+    assert.equal(
+      render(lostBrowserRun(root)),
+      [
+        'retest: 1 error, 1 not run (2) in 400 ms, exit 2, incomplete',
+        'error examples/task.retest.ts:6 saves a task',
+        "  outcome_unknown click getByTestId('save-task')",
+        '  The browser closed after the click was sent.',
+        '  waited 40ms for click',
+        'not run examples/task.retest.ts:10 shows the count',
+        '  session_lost The browser was lost before this test started.',
+        `next: npx retest inspect ${runFolder} --test "examples/task.retest.ts > saves a task" --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('cleanup failures follow the original failure', () => {
+    const report = render(cleanupFailureRun(root))
+    assert.match(
+      report,
+      /fail examples\/task\.retest\.ts:7 saves a task\n {2}check_failed toHaveText .*\n {2}expected .*\n {2}compared .*\n {2}screenshot .*\n {2}cleanup_failed The browser context did not close within 10000 ms\.\n/,
+    )
+    assert.match(
+      report,
+      /error examples\/task\.retest\.ts:10 shows the count\n {2}cleanup_failed The browser context did not close within 10000 ms\.\nnext: /,
+    )
+  })
+
+  test('a collection failure points to the whole run, and is not repeated as the run failure', () => {
+    assert.equal(
+      render(collectionFailureRun(root)),
+      [
+        'retest: no tests ran in 150 ms, exit 2, incomplete',
+        'error examples/task.retest.ts:1 could not be collected',
+        "  collection_failed Cannot find module './missing.ts' imported from examples/task.retest.ts",
+        `next: npx retest inspect ${runFolder} --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('a file whose process failed outside its tests follows its tests, and is not repeated as the run failure', () => {
+    assert.equal(
+      render(lateErrorRun(root)),
+      [
+        'retest: 2 passed (2) in 1.9s, exit 2, incomplete',
+        'error examples/task.retest.ts:4 failed outside its tests',
+        '  test_error examples/task.retest.ts threw an error while no test was running: Error: late',
+        `next: npx retest inspect ${runFolder} --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('a run failure comes right after the counts, once, and not beside each test it kept from running', () => {
+    assert.equal(
+      render(launchFailureRun(root)),
+      [
+        'retest: 2 not run (2) in 30 ms, exit 2, incomplete',
+        'run failed: setup_failed No browser at /opt/chromium. Pass the path to a Chromium or Chrome executable.',
+        'not run examples/task.retest.ts:3 saves a task',
+        'not run examples/task.retest.ts:10 shows the count',
+        `next: npx retest inspect ${runFolder} --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('a timeout keeps its message beside the values, and a detail with a value the call does not show', () => {
+    const report = render(timedOutRun(root))
+    assert.match(report, /\n {2}timeout toHaveText getByTestId\('saved-task'\)\n {2}The test ran longer than its 3000 ms budget\.\n/)
+    assert.match(
+      report,
+      /\n {2}expected "Release checklist" received "Saving…" waited 2990ms for toHaveText, looked 9 times, limit 2990ms\n {2}compared .*\n {2}timeoutMs 3000\n/,
+    )
+    assert.doesNotMatch(report, /attempts|comparison/)
+  })
+
+  test('status words are lowercase', () => {
+    for (const events of [failingRun(root), lostBrowserRun(root), collectionFailureRun(root), launchFailureRun(root)]) {
+      assert.doesNotMatch(render(events), /\b(FAIL|ERROR|NOT_RUN)\b/)
+    }
+  })
+
+  test('keeps multi-line values on one line and cuts long ones with their length', () => {
+    const report = render(failingRun(root, { expected: 'a\nb', actual: 'y'.repeat(5000) }))
+    assert.match(report, /\n {2}expected "a\\nb" received "y{300}"… \(300 of 5000 characters\) waited /)
+  })
+
+  test('never prints colour codes, even to a terminal', () => {
+    assert.ok(!render(failingRun(root)).includes('\u001b['))
+  })
+
+  test('the agent report names missing evidence separately from a passing test', () => {
+    const events = passingRun(root)
+    const result = resultOf(events)
+    const first = result.files[0]?.tests[0]
+    assert.ok(first)
+    const gap = { code: 'media_process_lost' as const, message: 'The media process ended.' }
+    first.evidenceStatus = { state: 'unavailable', gaps: [gap] }
+    result.evidenceStatus = { state: 'unavailable', attempts: { complete: 0, partial: 0, unavailable: 1, notRequested: 1 }, gaps: [gap] }
+    const output = render(events, result)
+    assert.match(output, /evidence: unavailable/)
+    assert.match(output, /evidence unavailable .*saves a task/)
+    assert.match(output, /media_process_lost: The media process ended\./)
+    assert.match(output, /2 passed/)
+    assert.equal(result.exitCode, 0)
+  })
+})
+
+describe('variants and targets in human and agent reports', () => {
+  const root = variantProject()
+
+  function human(events: RetestEvent[], color = false): string {
+    const stdout = capture()
+    const reporter = createHumanReporter({ stdout, stderr: capture(), color, runFolder })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(variantResult(events))
+    return stdout.text
+  }
+
+  function agent(events: RetestEvent[]): string {
+    const stdout = capture()
+    const reporter = createAgentReporter({ stdout, runFolder })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(variantResult(events))
+    return stdout.text
+  }
+
+  // The same run with the app narrowed to one of its targets.
+  function onlyTarget(events: RetestEvent[], target: 'chromium' | 'pixel'): RetestEvent[] {
+    const other = target === 'pixel' ? 'chromium' : 'pixel'
+    return events.flatMap((event): RetestEvent[] => {
+      if ('variantKey' in event && event.variantKey === `web=${other}`) return []
+      if (event.type === 'browser.started' && event.target?.name === other) return []
+      if (event.type !== 'collection.completed') return [event]
+      return [{ ...event, tests: event.tests.map((collected) => ({ ...collected, variants: [{ web: target }] })) }]
+    })
+  }
+
+  test("with a target spread over several browsers, the target's first line says how many, and its further browsers print nothing", () => {
+    const events = variantRun(root).flatMap((event): RetestEvent[] => {
+      if (event.type !== 'browser.started' || event.target?.name !== 'chromium') return [event]
+      return [{ ...event, instances: 2 }, { ...event, instance: 2, pid: event.pid + 1 }]
+    })
+    const lines = human(events).split('\n').filter((line) => line.includes('started web=chromium'))
+    assert.deepEqual(lines, ['  started web=chromium  Chrome 154.0.7195.41 · 2 browsers'])
+  })
+
+  test('human reporter labels each test with its variant, marks the emulated one, and shows servers, browsers and states quietly', () => {
+    const stdout = human(variantRun(root))
+    assert.equal(
+      stdout.slice(0, stdout.indexOf('\n  ✗ tests/tasks.retest.ts')),
+      [
+        '',
+        '  retest 0.0.0',
+        '  web  started, http://127.0.0.1:4173 answered after 2.1s',
+        '',
+        '  tests/tasks.retest.ts  2 tests',
+        '  started web=chromium  Chrome 154.0.7195.41',
+        '    ✓ signs in (setup)  web=chromium  300 ms',
+        '      saved state signed-in for web',
+        '    ✓ tasks › saves a task  web=chromium  800 ms',
+        '      restored state signed-in for web',
+        '  started web=pixel  Chrome 154.0.7195.41 as Pixel 9 · emulated',
+        '    ✓ signs in (setup)  web=pixel (emulated)  300 ms',
+        '      saved state signed-in for web',
+        '    ✗ tasks › saves a task  web=pixel (emulated)  5.6s',
+        '      restored state signed-in for web',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('the failure card names the variant, and its rerun and inspect lines pick it out', () => {
+    const stdout = human(variantRun(root))
+    assert.match(stdout, /\n {2}✗ tests\/tasks\.retest\.ts › tasks › saves a task {2}web=pixel \(emulated\) {2}5\.6s\n/)
+    assert.match(stdout, /\n {4}Rerun {12}npx retest run tests\/tasks\.retest\.ts:8 --target web=pixel\n/)
+    assert.match(
+      stdout,
+      /\n {4}Inspect {10}npx retest inspect \S+ --test "tests\/tasks\.retest\.ts > tasks > saves a task" --target web=pixel\n/,
+    )
+  })
+
+  test('prints a line for each target when there are several, and counts across them', () => {
+    const stdout = human(variantRun(root))
+    assert.equal(
+      stdout.slice(stdout.indexOf('\n  web=chromium  Chrome 154.0.7195.41  ')),
+      [
+        '',
+        '  web=chromium  Chrome 154.0.7195.41                        ✓ 2 passed             1.1s',
+        '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed · 1 passed  5.9s',
+        '',
+        '  Tests   1 failed · 3 passed across 2 targets',
+        '  Checks  1 failed · 1 passed',
+        '  Time    7.2s',
+        `  Output  ${runFolder}`,
+        '  Exit    1',
+        '',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('one target prints no target lines and no --target to rerun, but still marks emulation', () => {
+    const stdout = human(onlyTarget(variantRun(root), 'pixel'))
+    assert.doesNotMatch(stdout, /across|--target/)
+    assert.match(stdout, /Rerun {12}npx retest run tests\/tasks\.retest\.ts:8\n/)
+    assert.match(stdout, /\n {4}✗ tasks › saves a task {2}web=pixel \(emulated\) {2}5\.6s\n/)
+  })
+
+  test('one target that is not emulated needs no label on its tests', () => {
+    const stdout = human(onlyTarget(variantRun(root), 'chromium'))
+    assert.match(stdout, /\n {2}started web=chromium {2}Chrome 154\.0\.7195\.41\n {4}✓ signs in \(setup\) {2}300 ms\n/)
+    assert.match(stdout, /\n {4}✓ tasks › saves a task {2}800 ms\n/)
+    assert.doesNotMatch(agent(onlyTarget(variantRun(root), 'chromium')), /\[|across/)
+  })
+
+  test('a server that never answers is one line, and the run failure says why no test ran', () => {
+    const stdout = human(serverFailureRun(root))
+    assert.match(
+      stdout,
+      /\n {2}✗ web {2}The server for web did not answer at http:\/\/127\.0\.0\.1:4173 within 60000 ms\. Its output is in logs\/app-web\.log\.\n/,
+    )
+    assert.match(stdout, /\n {2}Not run\n {4}tests\/tasks\.retest\.ts › signs in {2}web=chromium\n/)
+    assert.match(stdout, /\n {2}Run failed\n {4}Setup failed\n {4}The server for web did not answer/)
+    assert.equal(stdout.split('did not answer').length, 3, 'once as it happened and once as the run failure')
+    assert.match(stdout, /\n {2}web=chromium {2}! 2 not run {2}0 ms\n/)
+  })
+
+  test('colours the variant, with the same words', () => {
+    const coloured = human(variantRun(root), true)
+    assert.ok(coloured.includes('\u001b[36mweb=pixel (emulated)\u001b[39m'))
+    assert.equal(plain(coloured), human(variantRun(root)))
+  })
+
+  test('agent reporter carries the variant on each block, counts across targets, and picks the variant in next', () => {
+    assert.equal(
+      agent(variantRun(root)),
+      [
+        'retest: 1 failed, 3 passed (4) across 2 targets in 7.2s, exit 1',
+        'fail tests/tasks.retest.ts:10 tasks › saves a task [web=pixel (emulated)]',
+        "  check_failed toHaveText getByTestId('saved-task')",
+        '  expected "Release checklist" received "Saving…" waited 5003ms for toHaveText, looked 14 times, limit 5000ms',
+        `  screenshot ${join(runFolder, 'artifacts/tasks-saves-a-task-web-failure.png')}`,
+        `next: npx retest inspect ${runFolder} --test "tests/tasks.retest.ts > tasks > saves a task" --target web=pixel --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('agent reporter lists tests kept from running with their variant, and prints the run failure once', () => {
+    assert.equal(
+      agent(serverFailureRun(root)),
+      [
+        'retest: 4 not run (4) across 2 targets in 1m 0s, exit 2, incomplete',
+        'run failed: setup_failed The server for web did not answer at http://127.0.0.1:4173 within 60000 ms. Its output is in logs/app-web.log.',
+        'not run tests/tasks.retest.ts:3 signs in [web=chromium]',
+        'not run tests/tasks.retest.ts:3 signs in [web=pixel]',
+        'not run tests/tasks.retest.ts:8 tasks › saves a task [web=chromium]',
+        'not run tests/tasks.retest.ts:8 tasks › saves a task [web=pixel]',
+        `next: npx retest inspect ${runFolder} --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+
+  test('rerun lines repeat a config at another path and the base URLs the command line gave', () => {
+    const events = variantRun(variantProject('e2e/retest.config.ts'), { config: 'e2e/retest.config.ts', baseUrls: { web: 'https://preview.example.com' } })
+    assert.match(
+      human(events),
+      /Rerun {12}npx retest run tests\/tasks\.retest\.ts:8 --config e2e\/retest\.config\.ts --base-url web=https:\/\/preview\.example\.com --target web=pixel\n/,
+    )
+  })
+
+  // A program may build its config in memory and name it with a path that has no file. No command runs that again.
+  test('a config with no file behind it gets no rerun command, and the card and the next line point to inspect', () => {
+    const events = variantRun(root, { config: 'in-memory.config.ts' })
+    const report = human(events)
+    assert.doesNotMatch(report, /Rerun|retest run/)
+    assert.match(report, /\n {4}Inspect {10}npx retest inspect \S+ --test "tests\/tasks\.retest\.ts > tasks > saves a task" --target web=pixel\n/)
+    assert.doesNotMatch(agent(events), /retest run/)
+    assert.match(agent(events), /\nnext: npx retest inspect \S+ --test "tests\/tasks\.retest\.ts > tasks > saves a task" --target web=pixel --json\n$/)
+  })
+
+  test('a selection that keeps nothing reads as the run failure, in both reports', () => {
+    const failure = { class: 'usage', message: 'No test matches --tag "smoke" and --target web=pixel.' } as const
+    const events = stamp([
+      { ...variantRunStarted(root), files: [] },
+      { type: 'run.finished', status: 'error', exitCode: 2, complete: false, counts: { passed: 0, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, durationMs: 40, failure },
+    ])
+    assert.equal(
+      human(events),
+      [
+        '',
+        '  retest 0.0.0',
+        '',
+        '  Run failed',
+        '    Usage error',
+        '    No test matches --tag "smoke" and --target web=pixel.',
+        '',
+        '  Tests   none',
+        '  Time    40 ms',
+        `  Output  ${runFolder}`,
+        '  Exit    2 · incomplete',
+        '',
+        '',
+      ].join('\n'),
+    )
+    assert.equal(
+      agent(events),
+      [
+        'retest: no tests ran in 40 ms, exit 2, incomplete',
+        'run failed: usage No test matches --tag "smoke" and --target web=pixel.',
+        `next: npx retest inspect ${runFolder} --json`,
+        '',
+      ].join('\n'),
+    )
+  })
+})
+
+describe('keep offer', () => {
+  type Ran = { readonly result: RunResult; readonly events: RetestEvent[]; readonly lines: string[]; readonly root: string }
+
+  type RunShape = {
+    readonly files?: Readonly<Record<string, string>>
+    readonly config?: string
+    readonly testFiles?: readonly string[]
+    readonly grep?: string
+    readonly strict?: boolean
+    readonly plain?: boolean
+  }
+
+  const twoTargets = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
+export default defineConfig({
+  apps: { web: app({ baseUrl: 'http://127.0.0.1:4173', targets: { stable: chromium({ executablePath: '/fake/stable' }), beta: chromium({ executablePath: '/fake/beta' }) } }) },
+  timeouts: { action: 500, navigation: 1000, assertion: 300, test: 8000, cleanup: 1000 },
+})
+`
+
+  const rowsFile = 'tests/rows.retest.ts'
+
+  const rowsTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page }, row) => {
+  await page.goto('/')
+  await page.getByTestId('task-title').fill(row.title)
+  await page.getByTestId('save-task').click()
+  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
+})
+`
+
+  const failedLine = lineOf("test('saves a draft'")
+
+  // A run of the project on the fake browser, printed by the agent report as `retest run` prints it.
+  async function ran(shape: RunShape = {}): Promise<Ran> {
+    const project = runProject(shape.files)
+    const loaded = await loadConfig(join(project.root, shape.config ?? configFileName))
+    assert.ok(loaded.ok, loaded.ok ? '' : loaded.failure.message)
+    const secrets = resolveSecrets(loaded.config, {})
+    assert.ok(secrets.ok)
+    const folder = newRunFolder()
+    const { launch } = fakeLauncher()
+    const events: RetestEvent[] = []
+    const collector: Reporter = { name: 'collector', onEvent: (event) => void events.push(event), onRunEnd: () => undefined }
+    const stdout = capture()
+    const plainOption = shape.plain === false ? {} : { plain: { strict: shape.strict === true } }
+    const agent = createAgentReporter({ stdout, runFolder: folder, ...plainOption })
+    const options: RunOptions = {
+      files: [...(shape.testFiles ?? [runFile])],
+      rootDir: project.root,
+      apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets },
+      timeouts: { ...quickTimeouts, test: 8000 },
+      outputDir: folder,
+      headless: true,
+      workers: 1,
+      lastRunFile: false,
+      signal: new AbortController().signal,
+      ...(shape.grep === undefined ? {} : { selection: { grep: shape.grep } }),
+      ...(shape.strict === true ? { strict: true } : {}),
+    }
+    const result = await runFilesWith(options, [agent, collector], launch)
+    return { result, events, lines: stdout.text.trimEnd().split('\n'), root: project.root }
+  }
+
+  function offerOf(result: RunResult, events: readonly RetestEvent[]): ReturnType<typeof keepOffer> {
+    const record = recordEvents(events)
+    return keepOffer(result, record, runTargets(record, result))
+  }
+
+  function withTests(result: RunResult, change: (entry: TestResult) => TestResult): RunResult {
+    return { ...result, files: result.files.map((entry) => ({ ...entry, tests: entry.tests.map(change) })) }
+  }
+
+  function withStarted(events: readonly RetestEvent[], change: (options: EventOfType<'run.started'>['options']) => EventOfType<'run.started'>['options']): RetestEvent[] {
+    return events.map((event) => (event.type === 'run.started' ? { ...event, options: change(event.options) } : event))
+  }
+
+  function withApps(events: readonly RetestEvent[], apps: string[]): RetestEvent[] {
+    return events.map((event) => (event.type === 'collection.completed' ? { ...event, tests: event.tests.map((each) => ({ ...each, apps })) } : event))
+  }
+
+  // The failure moved to a page the record does not name, as a popup the test's page opened.
+  function failedOnPopup(events: readonly RetestEvent[]): RetestEvent[] {
+    return events.map((event) => (event.type === 'assertion.failed' ? { ...event, session: 'web-popup' } : event))
+  }
+
+  test('a failed run without --keep ends with the command that keeps its screen, after the inspect line', async () => {
+    const { lines } = await ran({ grep: 'saves a draft' })
+    assert.match(lines.at(-3) ?? '', /^next: npx retest inspect /, lines.join('\n'))
+    assert.deepEqual(lines.slice(-2), [`next: npx retest run ${runFile}:${failedLine} --keep`, '      keeps the failing screen open, to look at and try a line on'])
+  })
+
+  test('with several failed tests it names the first and says how many failed', async () => {
+    const { lines } = await ran()
+    assert.deepEqual(lines.slice(-2), [`next: npx retest run ${runFile}:${failedLine} --keep`, '      keeps the first of 2 failing screens open, to look at and try a line on'])
+  })
+
+  test('the command repeats --strict and a config other than the default one', async () => {
+    const { lines } = await ran({ grep: 'saves a draft', strict: true, files: { 'shop.config.ts': runConfig }, config: 'shop.config.ts' })
+    assert.equal(lines.at(-2), `next: npx retest run ${runFile}:${failedLine} --keep --config shop.config.ts --strict`)
+  })
+
+  test('a test.for row on one of two targets is named by its row and its target', async () => {
+    const { lines, result } = await ran({ files: { [configFileName]: twoTargets, [rowsFile]: rowsTests }, testFiles: [rowsFile] })
+    const first = result.files.flatMap((entry) => entry.tests).find((each) => each.status === 'failed')
+    assert.deepEqual(first?.variant, { web: 'stable' }, 'the first failed test ran on stable')
+    assert.deepEqual(lines.slice(-2), [`next: npx retest run "${rowsFile}:3#1" --keep --target web=stable`, '      keeps the first of 4 failing screens open, to look at and try a line on'])
+  })
+
+  test('a run that passed, and a report not told the run kept no screen, print what they printed before', async () => {
+    const passed = await ran({ grep: 'shows the save button' })
+    assert.match(passed.lines.at(-1) ?? '', /^next: npx retest inspect /, passed.lines.join('\n'))
+    assert.equal(passed.lines.some((line) => line.includes('--keep')), false)
+    const kept = await ran({ grep: 'saves a draft', plain: false })
+    assert.match(kept.lines.at(-1) ?? '', /^next: npx retest inspect /, kept.lines.join('\n'))
+    assert.equal(kept.lines.some((line) => line.includes('--keep')), false)
+  })
+
+  test('the first test that did not pass, by its file and line, with how many did not pass', async () => {
+    const { result, events } = await ran()
+    assert.deepEqual(offerOf(result, events), { file: runFile, line: failedLine, failed: 2 })
+  })
+
+  test('no screen of a phone, of an Electron app, or of an app no browser ran', async () => {
+    const { result, events } = await ran({ grep: 'saves a draft' })
+    const record = recordEvents(events)
+    const targets = runTargets(record, result)
+    const [entry] = [...targets.browsers]
+    assert.ok(entry !== undefined)
+    const [key, browser] = entry
+    assert.ok(keepOffer(result, record, targets) !== undefined, 'a browser of its own keeps its screen')
+    const phone: NativeInfo = {
+      app: 'web',
+      target: browser.target?.name ?? 'default',
+      product: 'TaskPhone',
+      sessionId: 'web-session',
+      identity: {
+        platform: 'ios-simulator',
+        app: { bundleId: 'dev.retest.fixtures.taskphone', version: '1.0', build: '1', path: '/work/build/TaskPhone.app', sha256: 'a'.repeat(64) },
+        os: { name: 'iOS', version: '26.5', build: '23F77' },
+        device: { name: 'Retest iPhone 17', type: 'iPhone 17', udid: '6F1C2D3E-0000-4000-8000-000000000001' },
+        executor: { name: 'WebDriverAgent', version: '16.13.6', commit: 'c'.repeat(40), commitVerified: false, productsSha256: 'd'.repeat(64), origin: 'adopted' },
+        xcode: { version: '26.5', build: '17F42' },
+      },
+    }
+    assert.equal(keepOffer(result, record, { ...targets, natives: new Map([[key, phone]]) }), undefined, 'a phone')
+    const electron = { ...browser, target: { name: phone.target, electron: { version: '39.2.0', chromium: '142.0.7444.59' } } }
+    assert.equal(keepOffer(result, record, { ...targets, browsers: new Map([[key, electron]]) }), undefined, 'an Electron app')
+    assert.equal(keepOffer(result, record, { ...targets, browsers: new Map() }), undefined, 'an app no browser ran')
+  })
+
+  test('no screen of a test that asked for raw Playwright access, or whose body never reached its page', async () => {
+    const { result, events } = await ran({ grep: 'saves a draft' })
+    assert.equal(offerOf(withTests(result, (each) => ({ ...each, rawAccess: rawAccessStamp() })), events), undefined, 'raw access')
+    const noCalls = events.filter((event) => !event.type.startsWith('action.') && !event.type.startsWith('assertion.'))
+    assert.equal(offerOf(result, noCalls), undefined, 'no call reached a page')
+  })
+
+  test('the screen of the app the test failed on; a failure on a popup needs every app to be a browser', async () => {
+    const { result, events } = await ran({ grep: 'saves a draft' })
+    const twoApps = withApps(events, ['web', 'admin'])
+    assert.ok(offerOf(result, twoApps) !== undefined, 'it failed on web, a browser')
+    assert.ok(offerOf(result, failedOnPopup(events)) !== undefined, "a popup of web, the test's one app")
+    assert.equal(offerOf(result, failedOnPopup(twoApps)), undefined, 'a popup of web or admin, and admin ran in no browser')
+  })
+
+  test('only a run the command line can repeat with --keep: from a config file, with no base URL, budget or Playwright file it gave', async () => {
+    const { result, events, root } = await ran({ grep: 'saves a draft' })
+    assert.ok(offerOf(result, events) !== undefined)
+    assert.equal(offerOf(result, withStarted(events, (options) => ({ ...options, baseUrls: { web: 'http://127.0.0.1:4174' } }))), undefined, 'a base URL')
+    assert.equal(offerOf(result, withStarted(events, (options) => ({ ...options, commandLineTimeouts: { action: 900 } }))), undefined, 'a budget')
+    assert.equal(offerOf(result, withStarted(events, (options) => ({ ...options, playwright: true }))), undefined, 'Playwright test files')
+    const withoutConfig = withStarted(events, (options) => {
+      const { config, ...others } = options
+      assert.equal(config, configFileName)
+      return others
+    })
+    assert.equal(offerOf(result, withoutConfig), undefined, 'a run with --browser and no config')
+    rmSync(join(root, configFileName))
+    assert.equal(offerOf(result, events), undefined, 'a config file that is gone')
+  })
+
+  test('the targets named are those of an app with more than one, or every app when the collection is not known', async () => {
+    const { result, events } = await ran({ grep: 'saves a draft' })
+    const [entry] = result.files.flatMap((selected) => selected.tests)
+    assert.ok(entry?.variant !== undefined)
+    assert.equal(offerOf(result, events)?.targets, undefined, 'web has one target')
+    const unknown = events.filter((event) => event.type !== 'collection.completed')
+    assert.deepEqual(offerOf(result, unknown)?.targets, entry.variant)
+  })
+
+  test('formatKeepCommand names the test with its row, the config when it is not the default, the targets and --strict', () => {
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, row: 2, strict: false }, 'linux'), 'npx retest run "tests/checkout.retest.ts:3#2" --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, config: 'retest.config.ts', strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+    assert.equal(
+      formatKeepCommand({ file: 'tests/my shop/checkout.retest.ts', line: 3, config: 'configs/shop.config.ts', targets: { web: 'beta', admin: 'stable' }, strict: true }, 'linux'),
+      'npx retest run "tests/my shop/checkout.retest.ts:3" --keep --config configs/shop.config.ts --target admin=stable --target web=beta --strict',
+    )
+  })
+
+  test('formatKeepCommand keeps forward slashes on Windows and keepWords counts screens', () => {
+    assert.equal(formatKeepCommand({ file: 'tests\\checkout.retest.ts', line: 3, config: 'configs\\shop.config.ts', strict: false }, 'win32'), 'npx retest run tests/checkout.retest.ts:3 --keep --config configs/shop.config.ts')
+    assert.equal(keepWords(1), 'keeps the failing screen open, to look at and try a line on')
+    assert.equal(keepWords(3), 'keeps the first of 3 failing screens open, to look at and try a line on')
+  })
+})
+
+describe('the short trace', () => {
+  const kept: TraceScreen = { kind: 'kept', session: 's1' }
+
+  function lamp(): ShortTrace {
+    const { trace } = keptRunAnswer
+    assert.ok(trace !== null)
+    return trace
+  }
+
+  function fitsOneScreen(lines: readonly string[]): void {
+    assert.ok(lines.length <= traceHeight, `${lines.length} lines, more than ${traceHeight}:\n${lines.join('\n')}`)
+    for (const line of lines) assert.ok([...line].length <= traceWidth, `a line of ${[...line].length} characters:\n${line}`)
+  }
+
+  // A run of one test of the project on the fake browser, read back from its run folder as `retest inspect` reads it.
+  async function ranFolder(name: string): Promise<{ trace: ShortTrace | undefined; folder: string }> {
+    const project = runProject()
+    const loaded = await loadConfig(join(project.root, configFileName))
+    assert.ok(loaded.ok, loaded.ok ? '' : loaded.failure.message)
+    const secrets = resolveSecrets(loaded.config, {})
+    assert.ok(secrets.ok)
+    const folder = newRunFolder()
+    const { launch } = fakeLauncher()
+    const options: RunOptions = {
+      files: [runFile],
+      rootDir: project.root,
+      apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets },
+      timeouts: { ...quickTimeouts, test: 8000 },
+      outputDir: folder,
+      headless: true,
+      workers: 1,
+      lastRunFile: false,
+      signal: new AbortController().signal,
+      selection: { grep: name },
+    }
+    await runFilesWith(options, [], launch)
+    const read = readRunFolder(folder)
+    return { trace: shortTrace({ result: read.result, events: read.events, runFolder: folder }), folder }
+  }
+
+  test('reads as SURFACE part 6: the failing line, the steps, what the check saw, the console, the network, the rule and the screen', () => {
+    assert.deepEqual(traceLines(lamp(), kept), [
+      'FAIL pays for a cart                     tests/checkout.retest.ts:42   0:07',
+      '  step 1   open the shop                 passed',
+      '  step 2   pay                           passed',
+      '  step 3   see the paid order            failed after 5.0s',
+      '           expect testId "notice" toHaveText',
+      '           expected: "/^Order #\\\\d+ is paid\\\\.$/"',
+      '           saw: "Card declined"',
+      '  console  1 error   Payment failed: POST /orders answered 500: Something went',
+      '                     wrong. (checkout.js:57)',
+      '  network  POST /orders 500',
+      '  rule     none',
+      '  screen   kept open as session s1       next: look s1',
+    ])
+  })
+
+  test('names the rule a refusal carries in its details, and says why a screen was not kept', () => {
+    const refused: ShortTrace = { ...lamp(), rule: 'R7 real-input', failure: { call: 'click button "Pay now"', problem: 'not_actionable: "Pay now" is covered by "Cookie banner".' } }
+    const lines = traceLines(refused, { kind: 'not-kept', reason: 'The browser of shop was gone when the test ended, so no page was kept.' })
+    assert.ok(lines.includes('  rule     R7 real-input'), lines.join('\n'))
+    assert.ok(lines.includes('           not_actionable: "Pay now" is covered by "Cookie banner".'), lines.join('\n'))
+    assert.deepEqual(lines.slice(-2), ['  screen   not kept: The browser of shop was gone when the test ended, so no', '           page was kept.'])
+  })
+
+  test('says what was not captured, rather than that nothing went wrong', () => {
+    const blind: ShortTrace = { ...lamp(), console: { state: 'not-captured', reason: 'Firefox gives no console to Retest' }, network: { state: 'captured', failed: [], count: 0 } }
+    const lines = traceLines(blind, kept)
+    assert.ok(lines.includes('  console  not captured: Firefox gives no console to Retest'), lines.join('\n'))
+    assert.ok(lines.includes('  network  no failed requests'), lines.join('\n'))
+  })
+
+  test('fits on one screen whatever the test did: forty long steps, long values, many errors and requests, warnings and other tests', () => {
+    const long = 'a step whose name runs on and on, past any column a terminal has, and further still'
+    const crowded: ShortTrace = {
+      status: 'error',
+      title: `a test with a title far longer than a terminal line ${'and longer '.repeat(8)}`,
+      file: `tests/${'very/deep/'.repeat(8)}checkout.retest.ts`,
+      line: 4242,
+      durationMs: 3_725_000,
+      steps: Array.from({ length: 40 }, (_, index): TraceStep => ({ label: `${long} ${index + 1}`, outcome: index === 39 ? 'failed' : 'passed', durationMs: 1234 })),
+      failedStep: 39,
+      failure: { call: `expect text ${'"Order"'.repeat(20)} toHaveText`, expected: `"${'x'.repeat(300)}"`, saw: `"${'y '.repeat(300)}"`, problem: 'timeout: the test ran longer than its budget '.repeat(10) },
+      console: { state: 'captured', errors: 312, first: { text: 'TypeError: '.repeat(40), place: `${'bundle-'.repeat(12)}.js:88` }, partial: 'a long reason the capture lost some messages '.repeat(5) },
+      network: { state: 'captured', failed: Array.from({ length: 10 }, (_, index): TraceRequest => ({ method: 'POST', path: `/${'segment/'.repeat(20)}${index}`, status: 500 })), count: 37 },
+      rule: 'R8 nothing-unasked',
+      warnings: ['An advisory AI check did not pass: the page should look like a receipt and it does not, by a long way.', 'A second warning', 'A third'],
+      otherTests: 12,
+    }
+    fitsOneScreen(traceLines(crowded, { kind: 'not-kept', reason: 'A reason that goes on far past the end of the line, and on, and on, and on, and on, and on, and on, again and again.' }))
+    const lines = traceLines(crowded, kept)
+    fitsOneScreen(lines)
+    assert.ok(lines.includes('  36 earlier steps left out'), lines.join('\n'))
+    assert.ok(lines.some((line) => line.startsWith('  step 40  ') && line.endsWith('failed after 1.2s')), lines.join('\n'))
+    assert.ok(lines.some((line) => line.startsWith('           and 35 more')), lines.join('\n'))
+    assert.ok(lines.includes('  rule     R8 nothing-unasked'), lines.join('\n'))
+    assert.ok(lines.some((line) => line.startsWith('  console  312 errors   ') || line.includes('(bundle-')), lines.join('\n'))
+  })
+
+  test('travels as data the wire reads with its schema', () => {
+    assert.deepEqual(parse(shortTraceSchema, JSON.parse(JSON.stringify(lamp()))), { ok: true, value: lamp() })
+  })
+
+  test('writes a locator short: its role and name, its test id, label, text, placeholder or selector', () => {
+    assert.equal(shortLocator({ by: 'role', role: 'button', name: 'Pay now' }), 'button "Pay now"')
+    assert.equal(shortLocator({ by: 'testId', value: 'notice', within: [{ by: 'css', selector: 'main' }] }), 'testId "notice"')
+    assert.equal(shortLocator({ by: 'text', text: { pattern: '^Order #', flags: 'i' }, pick: 'first' }), 'text /^Order #/i.first()')
+    assert.equal(shortLocator({ by: 'label', text: 'Card number' }), 'label "Card number"')
+    assert.equal(shortLocator({ by: 'altText', text: 'Company logo' }), 'altText "Company logo"')
+    assert.equal(shortLocator({ by: 'xpath', selector: '//main' }), 'xpath "//main"')
+  })
+
+  test('writes a locator whose last step narrows the one before whole, since that step says nothing alone', () => {
+    assert.equal(shortLocator({ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }), "getByRole('listitem').filter({ hasText: 'Milk' })")
+  })
+
+  test("of a run names the failing check's line, each step by its name, and what the check expected and saw", async () => {
+    const { trace } = await ranFolder('saves a draft')
+    assert.ok(trace !== undefined, 'the test failed, so it has a trace')
+    assert.deepEqual([trace.status, trace.title, trace.file, trace.line], ['failed', 'saves a draft', runFile, lineOf("getByTestId('saved-task')).toHaveText('Release checklist')")])
+    assert.deepEqual(trace.steps.map((step) => [step.label, step.outcome]), [['open the tasks', 'passed'], ['write a title', 'passed'], ['save it', 'passed'], ['see it saved', 'failed']])
+    assert.equal(trace.failedStep, 3)
+    assert.deepEqual(trace.failure, { call: 'expect testId "saved-task" toHaveText', expected: '"Release checklist"', saw: '"Draft"' })
+    assert.equal(trace.rule, null)
+    fitsOneScreen(traceLines(trace, kept))
+  })
+
+  test('of a test that fails after forty steps fits on one screen, and names the fortieth', async () => {
+    const { trace } = await ranFolder('looks forty times')
+    assert.ok(trace !== undefined, 'the test failed, so it has a trace')
+    assert.equal(trace.steps.length, 41, 'the goto outside a step, then forty steps')
+    assert.equal(trace.failedStep, 40)
+    const lines = traceLines(trace, kept)
+    fitsOneScreen(lines)
+    assert.match(lines[0] ?? '', new RegExp(`^FAIL looks forty times +${runFile.replaceAll('.', '\\.')}:${lineOf("'Never saved")} +0:0\\d$`))
+    assert.ok(lines.includes('  37 earlier steps left out'), lines.join('\n'))
+    assert.ok(lines.some((line) => line.startsWith('  step 41  see a task that was never saved')), lines.join('\n'))
+  })
+
+  test('is undefined for a run whose tests all passed cleanly', async () => {
+    const { trace } = await ranFolder('shows the save button')
+    assert.equal(trace, undefined)
+  })
+
+  test('names a test that passed with a warning as WARNING, with the rule and what to do, never as a clean pass', async () => {
+    const { trace } = await ranFolder('opens the page and checks nothing')
+    assert.ok(trace !== undefined, 'a test that proved nothing has a trace')
+    assert.deepEqual([trace.status, trace.rule, trace.failedStep, trace.failure], ['warned', 'R2', null, {}])
+    const lines = traceLines(trace, { kind: 'not-kept', reason: 'Every test passed, so no page was kept.' })
+    fitsOneScreen(lines)
+    assert.match(lines[0] ?? '', new RegExp(`^WARNING opens the page and checks nothing +${runFile.replaceAll('.', '\\.')}:${lineOf("test('opens the page and checks nothing'")} +0:0\\d$`))
+    assert.ok(lines.includes('  rule     R2 must-check'), lines.join('\n'))
+    const warning = lines.slice(lines.findIndex((line) => line.startsWith('  warning')))
+    assert.match(warning.join(' ').replace(/\s+/g, ' '), /warning R2 must-check: There are no checks in this test\. Add an expect\(\) on the page for what the person should see at the end\./)
+  })
+})
+
+describe('a target whose driver does not enforce every part of R7 and R8', () => {
+  const root = variantProject()
+  const windowPart: NotEnforced = { rule: 'R8', part: 'window', capability: 'popupBlocker' }
+  const keyPart: NotEnforced = { rule: 'R7', part: 'key', capability: 'keyGuard' }
+
+  // The run of the variant fixtures, each attempt with its execution record: the sessions on web=pixel name the parts
+  // given, on each of its two tests, and those on web=chromium name none.
+  function runWith(onPixel: readonly NotEnforced[]): { events: RetestEvent[]; result: RunResult } {
+    const events = variantRun(root)
+    const result = variantResult(events)
+    const withExecution = (entry: TestResult): TestResult => {
+      const parts = entry.variant?.['web'] === 'pixel' && onPixel.length > 0 ? { notEnforced: [...onPixel] } : {}
+      const session = { app: 'web', sessionId: `${entry.attemptId}:web`, engine: 'chromium', product: 'Chrome', version: '154.0.7195.41', ...parts }
+      return { ...entry, execution: { ...execution, sessions: [session] } }
+    }
+    return { events, result: { ...result, files: result.files.map((entry) => ({ ...entry, tests: entry.tests.map(withExecution) })) } }
+  }
+
+  function human(run: { events: RetestEvent[]; result: RunResult }): string {
+    const stdout = capture()
+    const reporter = createHumanReporter({ stdout, stderr: capture(), color: false, runFolder })
+    for (const event of run.events) reporter.onEvent(event)
+    reporter.onRunEnd(run.result)
+    return stdout.text
+  }
+
+  function agent(run: { events: RetestEvent[]; result: RunResult }): string {
+    const stdout = capture()
+    const reporter = createAgentReporter({ stdout, runFolder })
+    for (const event of run.events) reporter.onEvent(event)
+    reporter.onRunEnd(run.result)
+    return stdout.text
+  }
+
+  test('each part is said in plain words, the rule first', () => {
+    assert.equal(describeNotEnforced({ rule: 'R8', part: 'dialog', capability: 'alerts' }), 'R8 nothing-unasked: Retest does not fail an action on an alert nobody waited for.')
+    assert.equal(describeNotEnforced({ rule: 'R8', part: 'dialog', capability: 'dialogs' }), 'R8 nothing-unasked: Retest does not fail an action on a dialog nobody waited for.')
+    assert.equal(describeNotEnforced({ rule: 'R8', part: 'file-picker', capability: 'filePicker' }), 'R8 nothing-unasked: Retest does not fail an action on a file picker nobody waited for.')
+    assert.equal(describeNotEnforced(windowPart), 'R8 nothing-unasked: Retest does not block a window the page opens with no click.')
+    assert.equal(describeNotEnforced(keyPart), 'R7 real-input: Retest does not stop a key that would land on another element.')
+  })
+
+  test('is named once, with each part once, however many of its tests ran', () => {
+    assert.deepEqual(unenforcedTargets(runWith([windowPart, keyPart]).result), [{ target: 'web=pixel', parts: [windowPart, keyPart] }])
+    assert.deepEqual(unenforcedTargets(runWith([]).result), [])
+  })
+
+  test('the human report names it once, above the warnings and the summary', () => {
+    const shown = human(runWith([windowPart, keyPart]))
+    const block = [
+      '  ! Not enforced on web=pixel',
+      '        R8 nothing-unasked: Retest does not block a window the page opens with no click.',
+      '        R7 real-input: Retest does not stop a key that would land on another element.',
+    ].join('\n')
+    assert.equal(shown.split('Not enforced').length, 2, shown)
+    assert.ok(shown.includes(`\n${block}\n`), shown)
+    assert.ok(shown.indexOf(block) < shown.indexOf('\n  Tests '), shown)
+  })
+
+  test('the agent report names each part on a line of its own, near the top', () => {
+    const lines = agent(runWith([windowPart, keyPart])).split('\n')
+    const named = lines.filter((line) => line.startsWith('not enforced '))
+    assert.deepEqual(named, [
+      'not enforced web=pixel R8 nothing-unasked: Retest does not block a window the page opens with no click.',
+      'not enforced web=pixel R7 real-input: Retest does not stop a key that would land on another element.',
+    ])
+    assert.ok(lines.indexOf(named[0] ?? '') < lines.findIndex((line) => line.startsWith('next: ')))
+  })
+
+  test('the HTML report names it once, at the top', async () => {
+    const run = runWith([windowPart, keyPart])
+    const html = await reportOf(writeFolder(temporaryFolder(), 'not-enforced', run))
+    assert.equal(html.split('Not enforced on web=pixel').length, 2)
+    assert.ok(html.includes('<div class="notice notice-error words"><p>Not enforced on web=pixel</p><p class="small">R8 nothing-unasked: Retest does not block a window the page opens with no click.</p><p class="small">R7 real-input: Retest does not stop a key that would land on another element.</p></div>'), html)
+    assert.ok(html.indexOf('Not enforced on web=pixel') < html.indexOf('<table'))
+  })
+
+  test('a run whose drivers enforce every part shows nothing new', async () => {
+    const run = runWith([])
+    const plainRun = { events: run.events, result: variantResult(run.events) }
+    assert.equal(human(run), human(plainRun))
+    assert.equal(agent(run), agent(plainRun))
+    const html = await reportOf(writeFolder(temporaryFolder(), 'enforced', run))
+    assert.equal(html.includes('Not enforced'), false)
+  })
+})
+
+describe('host checks in human and agent reports', () => {
+  const root = checkoutProject()
+  const inspect = `npx retest inspect ${runFolder} --test "tests/checkout.retest.ts > places an order"`
+  // The screenshot is named joined to the run folder the report was given, as this platform writes it.
+  const screenshot = join(runFolder, 'artifacts/checkout-places-an-order-web-failure.png')
+
+  function human(events: RetestEvent[], options: { color?: boolean; result?: RunResult } = {}): string {
+    const stdout = capture()
+    const reporter = createHumanReporter({ stdout, stderr: capture(), color: options.color ?? false, runFolder })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(options.result ?? hostCheckResult(events))
+    return stdout.text
+  }
+
+  function agent(events: RetestEvent[], result: RunResult = hostCheckResult(events)): string {
+    const stdout = capture()
+    const reporter = createAgentReporter({ stdout, runFolder })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(result)
+    return stdout.text
+  }
+
+  function card(report: string): string {
+    return report.slice(report.indexOf('  ✗ tests/checkout.retest.ts › places an order'), report.indexOf('  Tests'))
+  }
+
+  // The checks the runner writes, with the test's failure replaced, as a folder read without its events has them.
+  function withFailure(events: RetestEvent[], change: (event: Extract<RetestEvent, { type: 'test.finished' }>) => RetestEvent): RetestEvent[] {
+    return events.map((event) => (event.type === 'test.finished' ? change(event) : event))
+  }
+
+  test('passing checks are quiet: one summary row, aligned with the others', () => {
+    const report = human(hostChecksPassRun(root))
+    assert.match(report, /\n {4}✓ places an order {2}900 ms\n\n/)
+    assert.doesNotMatch(report, /host check|Host check failed|Not run/)
+    assert.match(
+      report,
+      new RegExp(`\\n {2}Tests {8}1 passed\\n {2}Checks {7}1 passed\\n {2}Host checks {2}3 passed\\n {2}Time {9}1\\.2s\\n {2}Output {7}${runFolder}\\n {2}Exit {9}0\\n\\n$`),
+    )
+  })
+
+  test('each failed check is a block of its own: which check, on which app, what it expected and what the page showed', () => {
+    assert.equal(
+      card(human(hostCheckFailureRun(root))),
+      [
+        '  ✗ tests/checkout.retest.ts › places an order  11s',
+        '',
+        '    Host check failed  address on web',
+        '    Expected         http://127.0.0.1:4173/thanks',
+        '    Page             http://127.0.0.1:4173/cart',
+        '    Waited           5s, looked 14 times, limit 5s',
+        '',
+        '    Host check failed  text named "order confirmed" on web',
+        '    Expected         "Order placed"',
+        '    Page             http://127.0.0.1:4173/cart, text not found',
+        '    Waited           5s, looked 14 times, limit 5s',
+        '',
+        '    tests/checkout.retest.ts:3:1',
+        "      1 │ import { expect, test } from '@rehearsal-labs/retest'",
+        '      2 │',
+        "    › 3 │ test('places an order', async ({ page }) => {",
+        "      4 │   await page.goto('/cart')",
+        '',
+        `    Screenshot       ${screenshot}`,
+        `    Inspect          ${inspect}`,
+        '',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  // The command line gives no host checks, so no command it could print runs a host's test again as it ran.
+  test('a run with host checks prints no rerun command, and its card points to inspect', () => {
+    const report = human(hostCheckFailureRun(root))
+    assert.doesNotMatch(report, /Rerun|retest run/)
+    assert.ok(report.includes(`\n    Inspect          ${inspect}\n`), report)
+  })
+
+  test('the summary counts the checks, worst first', () => {
+    assert.match(human(hostCheckFailureRun(root)), /\n {2}Tests {8}1 failed\n {2}Checks {7}1 passed\n {2}Host checks {2}2 failed · 1 passed\n/)
+  })
+
+  test('a body that failed lists every check as not run, after its own failure', () => {
+    const shown = card(human(bodyFailureRun(root)))
+    assert.match(
+      shown,
+      /\n {4}Waited {11}5s for toHaveText, looked 3 times, limit 5s\n\n {4}Not run {10}host check address on web: http:\/\/127\.0\.0\.1:4173\/thanks\n {4}Not run {10}host check text named "order confirmed" on web: "Order placed"\n {4}Not run {10}host check text on web: no "Error", any case\n\n {4}tests\/checkout\.retest\.ts:7:3\n/,
+    )
+    assert.doesNotMatch(shown, /Host check failed/)
+    assert.match(human(bodyFailureRun(root)), /\n {2}Host checks {2}3 not run\n/)
+  })
+
+  test('a result read without its events still shows the failed checks, with their messages', () => {
+    const events = hostCheckFailureRun(root)
+    const shown = card(human(events.filter((event) => !('testId' in event)), { result: hostCheckResult(events) }))
+    assert.match(
+      shown,
+      /^ {2}✗ [^\n]+\n\n {4}Host check failed {2}address on web\n {4}The page was at http:\/\/127\.0\.0\.1:4173\/cart, not http:\/\/127\.0\.0\.1:4173\/thanks\.\n {4}Expected {9}http:\/\/127\.0\.0\.1:4173\/thanks\n\n {4}Host check failed {2}text named "order confirmed" on web\n {4}The page did not show "Order placed"\.\n {4}Expected {9}"Order placed"\n\n/,
+    )
+    assert.doesNotMatch(shown, /Page {13}|Waited/)
+  })
+
+  test('also is left out when the blocks show it, and kept when it says more', () => {
+    const events = hostCheckFailureRun(root)
+    assert.doesNotMatch(human(events), /\n {4}also /)
+    const cleanup = 'cleanup_failed: The browser context did not close within 10000 ms.'
+    const more = withFailure(events, (event) => {
+      const also = `${String(event.failure?.details?.['also'])}\n${cleanup}`
+      return { ...event, failure: { ...offThanks, details: { also } } }
+    })
+    assert.match(human(more), /\n {4}Waited {11}5s, looked 14 times, limit 5s\n {4}also {13}"host_check_failed: The page did not show \\"Order placed\\"\.\\ncleanup_failed: The browser context did not close within 10000 ms\."\n\n {4}Host check failed {2}text/)
+  })
+
+  test('the details the runner writes for a failed check are not printed again under its block', () => {
+    const events = withFailure(hostCheckFailureRun(root), (event) => {
+      const details = { ...event.failure?.details, expected: 'http://127.0.0.1:4173/thanks', received: cartUrl, attempts: 14, timeoutMs: 5000 }
+      return { ...event, failure: { ...offThanks, details } }
+    })
+    const shown = card(human(events))
+    assert.doesNotMatch(shown, /\n {4}(expected|received|attempts|timeoutMs) /)
+    assert.match(shown, /\n {4}Page {13}http:\/\/127\.0\.0\.1:4173\/cart\n/)
+  })
+
+  test('a check that could not read the page keeps its message, since the page it saw says nothing of why', () => {
+    const lost: Failure = { class: 'session_lost', message: 'The browser closed while the check read the page.' }
+    const events = hostCheckFailureRun(root).map((event): RetestEvent => {
+      if (event.type === 'host_check.failed' && event.check.kind === 'address') return { ...event, failure: lost }
+      return event.type === 'test.finished' ? { ...event, status: 'error', failure: lost } : event
+    })
+    assert.match(
+      card(human(events)),
+      /\n {4}Browser lost {5}address on web\n {4}The browser closed while the check read the page\.\n {4}Expected {9}http:\/\/127\.0\.0\.1:4173\/thanks\n {4}Page {13}http:\/\/127\.0\.0\.1:4173\/cart\n/,
+    )
+  })
+
+  test('colours only when asked, with the same words', () => {
+    const coloured = human(hostCheckFailureRun(root), { color: true })
+    assert.ok(coloured.includes('\u001b[31m\u001b[1mHost check failed\u001b[22m\u001b[39m  address on web\n'), coloured)
+    assert.equal(plain(coloured), human(hostCheckFailureRun(root)))
+  })
+
+  test('agent report prints one line per failed check, with what it expected and what the page showed; passing checks add nothing', () => {
+    assert.equal(
+      agent(hostCheckFailureRun(root)),
+      [
+        'retest: 1 failed (1) in 11.3s, exit 1',
+        'fail tests/checkout.retest.ts:3 places an order',
+        `  host_check_failed address on web expected http://127.0.0.1:4173/thanks, page ${cartUrl}`,
+        '  waited 5003ms, looked 14 times, limit 5000ms',
+        `  host_check_failed text named "order confirmed" on web expected "Order placed", page ${cartUrl}, text not found`,
+        '  waited 5003ms, looked 14 times, limit 5000ms',
+        `  screenshot ${screenshot}`,
+        `next: npx retest inspect ${runFolder} --test "${placesOrder}" --json`,
+        '',
+      ].join('\n'),
+    )
+    assert.equal(agent(hostChecksPassRun(root)), `retest: 1 passed (1) in 1.2s, exit 0\nnext: npx retest inspect ${runFolder} --json\n`)
+  })
+
+  test('agent report lists each check a failed body kept from running', () => {
+    const lines = agent(bodyFailureRun(root)).split('\n')
+    assert.deepEqual(lines.slice(5, 9), [
+      '  not run host check address on web: http://127.0.0.1:4173/thanks',
+      '  not run host check text named "order confirmed" on web: "Order placed"',
+      '  not run host check text on web: no "Error", any case',
+      `  screenshot ${screenshot}`,
+    ])
+  })
+
+  test('the proxy line names the server and bypass rules, and never shows credentials', () => {
+    assert.match(
+      human(hostChecksPassRun(root)),
+      /\n {2}started web=chrome {2}Chrome 154\.0\.7195\.41 · proxy http:\/\/127\.0\.0\.1:8080 · bypass <-loopback>, \*\.internal\n/,
+    )
+    const events = hostChecksPassRun(root).map((event) =>
+      event.type === 'browser.started' && event.target !== undefined
+        ? { ...event, target: { ...event.target, proxy: { server: 'http://ada:hunter22@127.0.0.1:8080' } } }
+        : event,
+    )
+    const report = human(events)
+    assert.match(report, /· proxy http:\/\/127\.0\.0\.1:8080\/\n/)
+    assert.doesNotMatch(report, /ada|hunter22/)
+  })
+})
+
+describe('host check formatting and counting', () => {
+  const origin = 'https://app.example'
+  const events = hostCheckFailureRun(checkoutProject())
+  const result = hostCheckResult(events)
+  const placed = result.files[0]?.tests[0] ?? assert.fail('the run has its test')
+  const recorded = recordEvents(events).test(placesOrder, placed.variantKey)?.events ?? []
+
+  test('its heading is its kind, the name the caller gave it, and its app when there is one to name', () => {
+    assert.equal(hostCheckHeading(onThanks), 'address')
+    assert.equal(hostCheckHeading(orderPlaced, 'web'), 'text named "order confirmed" on web')
+    assert.equal(hostCheckHeading({ kind: 'text', name: 'a\u001b[31m\u009b', text: 'x' }), 'text named "a\\u001b[31m\\u009b"')
+  })
+
+  test('what it asks of the page', () => {
+    const address = (path?: string | RegExp): string => hostCheckExpectation(hostCheckRecord({ kind: 'address', origin, ...(path === undefined ? {} : { path }) }))
+    assert.equal(address('/done'), 'https://app.example/done')
+    assert.equal(address(), 'https://app.example, any path')
+    assert.equal(address(/^\/orders\/\d+$/i), 'https://app.example, path matching /^\\/orders\\/\\d+$/i')
+    assert.equal(hostCheckExpectation({ kind: 'text', text: 'Order placed' }), '"Order placed"')
+    assert.equal(hostCheckExpectation({ kind: 'text', text: 'order placed', ignoreCase: true }), '"order placed", any case')
+    assert.equal(hostCheckExpectation(noError), 'no "Error", any case')
+    assert.equal(hostCheckExpectation({ kind: 'text', text: 'Error', absent: true }), 'no "Error"')
+  })
+
+  test('on one line, with its app when there is one to name', () => {
+    assert.equal(describeHostCheck(onThanks, 'web'), 'address on web: http://127.0.0.1:4173/thanks')
+    assert.equal(describeHostCheck(orderPlaced), 'text named "order confirmed": "Order placed"')
+  })
+
+  test('what the page showed it', () => {
+    assert.equal(hostCheckPage(onThanks, { url: 'http://127.0.0.1:4173/cart' }), 'http://127.0.0.1:4173/cart')
+    assert.equal(hostCheckPage(onThanks, {}), '(no web address)')
+    assert.equal(hostCheckPage(orderPlaced, { url: 'http://127.0.0.1:4173/cart', found: false }), 'http://127.0.0.1:4173/cart, text not found')
+    assert.equal(hostCheckPage(noError, { url: 'http://127.0.0.1:4173/cart', found: true }), 'http://127.0.0.1:4173/cart, text found')
+    assert.equal(hostCheckPage(orderPlaced, { url: 'http://127.0.0.1:4173/feed', body: false }), 'http://127.0.0.1:4173/feed, no body to read')
+    assert.equal(hostCheckPage(orderPlaced, { url: 'http://127.0.0.1:4173/\u009b' }), 'http://127.0.0.1:4173/\\u009b')
+  })
+
+  test('how long it looked', () => {
+    assert.equal(describeHostCheckWait({ actual: {}, attempts: 1, timeoutMs: 5000, durationMs: 12 }, formatDuration), '12 ms, looked 1 time, limit 5s')
+  })
+
+  test('the failed ones come from their events, with what they saw', () => {
+    const [first, second, ...rest] = failedHostChecks(recorded, placed)
+    assert.deepEqual(first, { check: onThanks, app: 'web', failure: offThanks, looked: { actual: { url: 'http://127.0.0.1:4173/cart' }, attempts: 14, timeoutMs: 5000, durationMs: 5003 } })
+    assert.equal(second?.check, orderPlaced)
+    assert.deepEqual(rest, [])
+  })
+
+  test('without events they come from the result, and say nothing of what they saw', () => {
+    assert.deepEqual(
+      failedHostChecks([], placed).map((check) => [check.check.kind, check.app, check.looked]),
+      [
+        ['address', 'web', undefined],
+        ['text', 'web', undefined],
+      ],
+    )
+  })
+
+  test("milestone 1's mode names no app", () => {
+    const { variant, variantKey, ...plainPlaced } = placed
+    assert.ok(variant !== undefined && variantKey !== undefined)
+    const unnamed: TestResult = { ...plainPlaced, hostChecks: [{ check: orderPlaced, app: 'page', status: 'not_run' }] }
+    assert.deepEqual(notRunHostChecks(unnamed), [{ check: orderPlaced }])
+    assert.equal(failedHostChecks(recorded, unnamed)[0]?.app, undefined)
+  })
+
+  test('only the ones that did not run are listed as not run', () => {
+    const checks: HostCheckRecord[] = [onThanks, orderPlaced]
+    const listed: TestResult = { ...placed, hostChecks: [{ check: onThanks, app: 'web', status: 'passed' }, ...checks.map((check) => ({ check, app: 'admin', status: 'not_run' as const }))] }
+    assert.deepEqual(notRunHostChecks(listed), [
+      { check: onThanks, app: 'admin' },
+      { check: orderPlaced, app: 'admin' },
+    ])
+  })
+
+  test('counted across tests, worst first, and nothing when no test had any', () => {
+    assert.deepEqual(countHostChecks([placed, { ...placed, hostChecks: [{ check: onThanks, app: 'web', status: 'not_run' }] }]), ['2 failed', '1 passed', '1 not run'])
+    const { hostChecks, ...without } = placed
+    assert.ok(hostChecks !== undefined)
+    assert.deepEqual(countHostChecks([without]), [])
+  })
+})

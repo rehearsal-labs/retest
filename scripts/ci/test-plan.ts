@@ -26,7 +26,7 @@ export type PlanOptions = {
   targets?: Partial<ShardTargets>
 }
 
-export const defaultShardTargets: ShardTargets = { unit: 150, linuxWeb: 300, macosWeb: 360, macosNative: 360, windowsWeb: 300 }
+export const defaultShardTargets: ShardTargets = { unit: 300, linuxWeb: 540, macosWeb: 540, macosNative: 360, windowsWeb: 540 }
 
 /** The fast suite runs only the integration files whose recorded duration is under this many seconds, on macOS. */
 export const fastFileLimitSeconds = 60

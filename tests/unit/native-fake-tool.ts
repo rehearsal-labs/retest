@@ -1,25 +1,24 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { createServer } from 'node:net'
-import { randomUUID } from 'node:crypto'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { isPlainObject, parse, s } from '../../src/protocol/schema.ts'
-import { alive, readApps, readJsonFile, solidPng, startFakeExecutor, writeJson } from './native-fake-executor.ts'
 
 // One program that plays every macOS tool the native driver runs, chosen by its first argument, with its state in the
 // folder FAKE_NATIVE_ROOT names: `tools.json` says how a tool should misbehave, `calls.jsonl` records every call,
 // `devices.json` holds the simulators, `processes.json` the runner apps, `apps.json`, shared with the fake executor,
 // each app's process, and `signals.txt` every signal a runner app was sent.
+// Heavy modules (`native-fake-executor.ts`, `node:net`, `node:crypto`) are loaded lazily only by tools that need them,
+// keeping short fake tool invocations fast.
 
 const root = process.env['FAKE_NATIVE_ROOT'] ?? ''
 const [tool = '', ...args] = process.argv.slice(2)
 
 type Step = { delayMs?: number; fail?: string; hang?: boolean }
+type CoveringWindow = { layer: number; x: number; y: number; width: number; height: number; pid?: number }
+type WindowReading = { number?: number; pid?: number; absent?: boolean; twice?: boolean }
 type ToolsConfig = {
   xcodeBuild?: string
   simctl?: Record<string, Step>
   executorStart?: 'fail' | 'hang' | 'automation' | 'runner-not-ready'
-  // Creation succeeds but its answer never reaches the caller.
   createNeverAnswers?: boolean
   runtimes?: { version: string; build: string }[]
   automation?: string
@@ -28,75 +27,168 @@ type ToolsConfig = {
   untrackedSource?: boolean
   psFails?: boolean
   lsappinfoFails?: boolean
-  // A window in front of every other, owned by `pid` (1 by default).
-  coveringWindow?: { layer: number; x: number; y: number; width: number; height: number; pid?: number }
+  coveringWindow?: CoveringWindow
   streamIgnoresHold?: boolean
   windowsChange?: boolean
   extraRunnerApp?: boolean
-  // The runner app stays up when xcodebuild ends, so only Retest's own kill of the recorded runner app ends it.
   runnerSurvivesXcodebuild?: boolean
-  // The runner app answers a shutdown and keeps running.
   runnerIgnoresShutdown?: boolean
-  // A simulator's shutdown leaves its runner app running.
   shutdownLeavesProcesses?: boolean
-  // xcodebuild replaces the desktop record with another holder's as it starts, so writing the record fails.
   xcodebuildReplacesRecord?: boolean
-  // The window list is read this many times, and every later reading fails.
   windowListReadings?: number
-  // How the app's own window shows in each reading of the window list, in order; a reading past the end lists it as
-  // usual. `number` and `pid` replace its window number and owner, `absent` leaves it out, as for a minimised window,
-  // and `twice` lists a second window of the app at the same frame.
-  appWindowReadings?: { number?: number; pid?: number; absent?: boolean; twice?: boolean }[]
-  // screencapture ends with exit code 1 and this on standard error, as it does without Screen Recording permission.
+  appWindowReadings?: WindowReading[]
   screencaptureFails?: string
-  // screencapture writes an image of this many pixels in place of the window's at the screen's scale.
   screencaptureSize?: { width: number; height: number }
-  // screencapture never answers and ignores SIGTERM, so only the kill after its grace ends it.
   screencaptureHangs?: boolean
-  // screencapture writes the window's image, then never answers and ignores SIGTERM.
   screencaptureHangsAfterImage?: boolean
-  // What the Screen Recording preflight answers: on, off, or a failed osascript. On by default.
   screenRecording?: 'on' | 'off' | 'unreadable'
-  // ps shows these pids by the kernel's short name in parentheses, as it does while a process exits.
   psUnreadable?: number[]
-  // ps shows these starts for these pids in place of their real ones, as for a pid another process took.
   psStarts?: Record<string, string>
 }
-const stepSchema = s.object({ delayMs: s.optional(s.number()), fail: s.optional(s.string()), hang: s.optional(s.boolean()) })
-const configSchema = s.object({
-  xcodeBuild: s.optional(s.string()),
-  simctl: s.optional(s.record(stepSchema)),
-  executorStart: s.optional(s.enum(['fail', 'hang', 'automation', 'runner-not-ready'])),
-  createNeverAnswers: s.optional(s.boolean()),
-  runtimes: s.optional(s.array(s.object({ version: s.string(), build: s.string() }))),
-  automation: s.optional(s.string()),
-  lsappinfoRunning: s.optional(s.array(s.string())),
-  dirtySource: s.optional(s.boolean()),
-  untrackedSource: s.optional(s.boolean()),
-  psFails: s.optional(s.boolean()),
-  lsappinfoFails: s.optional(s.boolean()),
-  coveringWindow: s.optional(s.object({ layer: s.number(), x: s.number(), y: s.number(), width: s.number(), height: s.number(), pid: s.optional(s.number()) })),
-  streamIgnoresHold: s.optional(s.boolean()),
-  windowsChange: s.optional(s.boolean()),
-  extraRunnerApp: s.optional(s.boolean()),
-  runnerSurvivesXcodebuild: s.optional(s.boolean()),
-  runnerIgnoresShutdown: s.optional(s.boolean()),
-  shutdownLeavesProcesses: s.optional(s.boolean()),
-  xcodebuildReplacesRecord: s.optional(s.boolean()),
-  windowListReadings: s.optional(s.number()),
-  appWindowReadings: s.optional(s.array(s.object({ number: s.optional(s.number()), pid: s.optional(s.number()), absent: s.optional(s.boolean()), twice: s.optional(s.boolean()) }))),
-  screencaptureFails: s.optional(s.string()),
-  screencaptureSize: s.optional(s.object({ width: s.number(), height: s.number() })),
-  screencaptureHangs: s.optional(s.boolean()),
-  screencaptureHangsAfterImage: s.optional(s.boolean()),
-  screenRecording: s.optional(s.enum(['on', 'off', 'unreadable'])),
-  psUnreadable: s.optional(s.array(s.number())),
-  psStarts: s.optional(s.record(s.string())),
-})
 type Device = { udid: string; name: string; state: string; runtime: string }
-const devicesSchema = s.array(s.object({ udid: s.string(), name: s.string(), state: s.string(), runtime: s.string() }))
 type RunnerApp = { pid: number; command: string; udid?: string; port?: number }
-const processesSchema = s.array(s.object({ pid: s.number(), command: s.string(), udid: s.optional(s.string()), port: s.optional(s.number()) }))
+type FakeApp = { pid?: number; command?: string; installed?: boolean }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readJsonFile(path: string): unknown {
+  try {
+    const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    return value
+  } catch {
+    return undefined
+  }
+}
+
+function writeJson(path: string, value: unknown): void {
+  const temporary = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
+  writeFileSync(temporary, JSON.stringify(value))
+  renameSync(temporary, path)
+}
+
+function alive(pid: number | undefined): boolean {
+  if (pid === undefined) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function readApps(folder: string): Record<string, FakeApp> {
+  const raw = readJsonFile(join(folder, 'apps.json'))
+  if (!isPlainObject(raw)) return {}
+  const out: Record<string, FakeApp> = {}
+  for (const [key, entry] of Object.entries(raw)) {
+    if (!isPlainObject(entry)) continue
+    const app: FakeApp = {}
+    if (typeof entry['pid'] === 'number') app.pid = entry['pid']
+    if (typeof entry['command'] === 'string') app.command = entry['command']
+    if (typeof entry['installed'] === 'boolean') app.installed = entry['installed']
+    out[key] = app
+  }
+  return out
+}
+
+function parseConfig(raw: unknown): ToolsConfig {
+  if (!isPlainObject(raw)) return {}
+  const out: ToolsConfig = {}
+  if (typeof raw['xcodeBuild'] === 'string') out.xcodeBuild = raw['xcodeBuild']
+  if (isPlainObject(raw['simctl'])) {
+    const steps: Record<string, Step> = {}
+    for (const [key, entry] of Object.entries(raw['simctl'])) {
+      if (!isPlainObject(entry)) continue
+      const step: Step = {}
+      if (typeof entry['delayMs'] === 'number') step.delayMs = entry['delayMs']
+      if (typeof entry['fail'] === 'string') step.fail = entry['fail']
+      if (typeof entry['hang'] === 'boolean') step.hang = entry['hang']
+      steps[key] = step
+    }
+    out.simctl = steps
+  }
+  const start = raw['executorStart']
+  if (start === 'fail' || start === 'hang' || start === 'automation' || start === 'runner-not-ready') out.executorStart = start
+  if (typeof raw['createNeverAnswers'] === 'boolean') out.createNeverAnswers = raw['createNeverAnswers']
+  if (Array.isArray(raw['runtimes'])) {
+    const runtimes: { version: string; build: string }[] = []
+    for (const item of raw['runtimes']) {
+      if (isPlainObject(item) && typeof item['version'] === 'string' && typeof item['build'] === 'string') {
+        runtimes.push({ version: item['version'], build: item['build'] })
+      }
+    }
+    out.runtimes = runtimes
+  }
+  if (typeof raw['automation'] === 'string') out.automation = raw['automation']
+  if (Array.isArray(raw['lsappinfoRunning']) && raw['lsappinfoRunning'].every((entry): entry is string => typeof entry === 'string')) {
+    out.lsappinfoRunning = raw['lsappinfoRunning']
+  }
+  if (typeof raw['dirtySource'] === 'boolean') out.dirtySource = raw['dirtySource']
+  if (typeof raw['untrackedSource'] === 'boolean') out.untrackedSource = raw['untrackedSource']
+  if (typeof raw['psFails'] === 'boolean') out.psFails = raw['psFails']
+  if (typeof raw['lsappinfoFails'] === 'boolean') out.lsappinfoFails = raw['lsappinfoFails']
+  const cw = raw['coveringWindow']
+  if (
+    isPlainObject(cw)
+    && typeof cw['layer'] === 'number'
+    && typeof cw['x'] === 'number'
+    && typeof cw['y'] === 'number'
+    && typeof cw['width'] === 'number'
+    && typeof cw['height'] === 'number'
+  ) {
+    out.coveringWindow = {
+      layer: cw['layer'],
+      x: cw['x'],
+      y: cw['y'],
+      width: cw['width'],
+      height: cw['height'],
+      ...(typeof cw['pid'] === 'number' ? { pid: cw['pid'] } : {}),
+    }
+  }
+  if (typeof raw['streamIgnoresHold'] === 'boolean') out.streamIgnoresHold = raw['streamIgnoresHold']
+  if (typeof raw['windowsChange'] === 'boolean') out.windowsChange = raw['windowsChange']
+  if (typeof raw['extraRunnerApp'] === 'boolean') out.extraRunnerApp = raw['extraRunnerApp']
+  if (typeof raw['runnerSurvivesXcodebuild'] === 'boolean') out.runnerSurvivesXcodebuild = raw['runnerSurvivesXcodebuild']
+  if (typeof raw['runnerIgnoresShutdown'] === 'boolean') out.runnerIgnoresShutdown = raw['runnerIgnoresShutdown']
+  if (typeof raw['shutdownLeavesProcesses'] === 'boolean') out.shutdownLeavesProcesses = raw['shutdownLeavesProcesses']
+  if (typeof raw['xcodebuildReplacesRecord'] === 'boolean') out.xcodebuildReplacesRecord = raw['xcodebuildReplacesRecord']
+  if (typeof raw['windowListReadings'] === 'number') out.windowListReadings = raw['windowListReadings']
+  if (Array.isArray(raw['appWindowReadings'])) {
+    const readings: WindowReading[] = []
+    for (const item of raw['appWindowReadings']) {
+      if (!isPlainObject(item)) continue
+      const reading: WindowReading = {}
+      if (typeof item['number'] === 'number') reading.number = item['number']
+      if (typeof item['pid'] === 'number') reading.pid = item['pid']
+      if (typeof item['absent'] === 'boolean') reading.absent = item['absent']
+      if (typeof item['twice'] === 'boolean') reading.twice = item['twice']
+      readings.push(reading)
+    }
+    out.appWindowReadings = readings
+  }
+  if (typeof raw['screencaptureFails'] === 'string') out.screencaptureFails = raw['screencaptureFails']
+  const sz = raw['screencaptureSize']
+  if (isPlainObject(sz) && typeof sz['width'] === 'number' && typeof sz['height'] === 'number') {
+    out.screencaptureSize = { width: sz['width'], height: sz['height'] }
+  }
+  if (typeof raw['screencaptureHangs'] === 'boolean') out.screencaptureHangs = raw['screencaptureHangs']
+  if (typeof raw['screencaptureHangsAfterImage'] === 'boolean') out.screencaptureHangsAfterImage = raw['screencaptureHangsAfterImage']
+  const sr = raw['screenRecording']
+  if (sr === 'on' || sr === 'off' || sr === 'unreadable') out.screenRecording = sr
+  if (Array.isArray(raw['psUnreadable']) && raw['psUnreadable'].every((entry): entry is number => typeof entry === 'number')) {
+    out.psUnreadable = raw['psUnreadable']
+  }
+  if (isPlainObject(raw['psStarts'])) {
+    const starts: Record<string, string> = {}
+    for (const [key, value] of Object.entries(raw['psStarts'])) {
+      if (typeof value === 'string') starts[key] = value
+    }
+    out.psStarts = starts
+  }
+  return out
+}
 
 // WebDriverAgent starts its screen stream on every interface and logs a refusal when the port is taken; so does this.
 async function bindScreenStream(): Promise<void> {
@@ -104,6 +196,7 @@ async function bindScreenStream(): Promise<void> {
   if (port === 0) return
   // A stream that comes up on a port of its own whatever was asked, and logs nothing about the held one.
   if (config().streamIgnoresHold === true) return
+  const { createServer } = await import('node:net')
   const server = createServer((socket) => socket.end())
   await new Promise<void>((resolve) => {
     server.once('error', () => {
@@ -115,16 +208,40 @@ async function bindScreenStream(): Promise<void> {
 }
 
 function config(): ToolsConfig {
-  const parsed = parse(configSchema, readJsonFile(join(root, 'tools.json')) ?? {})
-  return parsed.ok ? parsed.value : {}
+  return parseConfig(readJsonFile(join(root, 'tools.json')))
 }
 function devices(): Device[] {
-  const parsed = parse(devicesSchema, readJsonFile(join(root, 'devices.json')) ?? [])
-  return parsed.ok ? parsed.value : []
+  const raw = readJsonFile(join(root, 'devices.json'))
+  if (!Array.isArray(raw)) return []
+  const out: Device[] = []
+  for (const item of raw) {
+    if (
+      isPlainObject(item)
+      && typeof item['udid'] === 'string'
+      && typeof item['name'] === 'string'
+      && typeof item['state'] === 'string'
+      && typeof item['runtime'] === 'string'
+    ) {
+      out.push({ udid: item['udid'], name: item['name'], state: item['state'], runtime: item['runtime'] })
+    }
+  }
+  return out
 }
 function processes(): RunnerApp[] {
-  const parsed = parse(processesSchema, readJsonFile(join(root, 'processes.json')) ?? [])
-  return parsed.ok ? parsed.value : []
+  const raw = readJsonFile(join(root, 'processes.json'))
+  if (!Array.isArray(raw)) return []
+  const out: RunnerApp[] = []
+  for (const item of raw) {
+    if (isPlainObject(item) && typeof item['pid'] === 'number' && typeof item['command'] === 'string') {
+      out.push({
+        pid: item['pid'],
+        command: item['command'],
+        ...(typeof item['udid'] === 'string' ? { udid: item['udid'] } : {}),
+        ...(typeof item['port'] === 'number' ? { port: item['port'] } : {}),
+      })
+    }
+  }
+  return out
 }
 function option(name: string): string | undefined {
   const index = args.indexOf(name)
@@ -132,7 +249,7 @@ function option(name: string): string | undefined {
 }
 // The windows on screen, front to back, as the real list gives them: owner pid, layer, frame and window number. Each
 // running app has one window at the frame the fake executor's tree gives, numbered by its pid.
-function windowList(reading: { number?: number; pid?: number; absent?: boolean; twice?: boolean }): number[][] {
+function windowList(reading: WindowReading): number[][] {
   const executorConfig = readJsonFile(join(root, 'config.json'))
   const window = isPlainObject(executorConfig) && isPlainObject(executorConfig['window']) ? executorConfig['window'] : { x: 4, y: 3, width: 20, height: 10 }
   const frame = [window['x'], window['y'], window['width'], window['height']].map(Number)
@@ -180,6 +297,7 @@ async function simctl(command: string, rest: string[]): Promise<never> {
       finish(0, JSON.stringify({ devices: Object.fromEntries([...new Set(list.map((device) => device.runtime))].map((runtime) => [runtime, list.filter((device) => device.runtime === runtime).map(({ udid, name, state }) => ({ udid, name, state }))])) }))
       break
     case 'create': {
+      const { randomUUID } = await import('node:crypto')
       const udid = randomUUID().toUpperCase()
       save([...list, { udid, name: first, state: 'Shutdown', runtime: rest[2] ?? '' }])
       if (config().createNeverAnswers === true) return hangForever()
@@ -221,10 +339,12 @@ async function simctl(command: string, rest: string[]): Promise<never> {
       finish(0)
       break
     }
-    case 'io':
+    case 'io': {
+      const { solidPng } = await import('./native-fake-executor.ts')
       writeFileSync(rest.at(-1) ?? '', solidPng(12, 26))
       finish(0)
       break
+    }
     case 'shutdown':
       if (config().shutdownLeavesProcesses !== true) for (const runner of processes()) if (runner.udid === first && alive(runner.pid)) process.kill(runner.pid, 'SIGKILL')
       save(list.map((device) => (device.udid === first ? { ...device, state: 'Shutdown' } : device)))
@@ -299,14 +419,16 @@ async function main(): Promise<never> {
       return simctl(args[1] ?? '', args.slice(2).filter((arg) => arg !== '-j'))
     case 'xcodebuild':
       return xcodebuild()
-    case 'runner-app':
+    case 'runner-app': {
       noteSignals()
       await bindScreenStream()
+      const { startFakeExecutor } = await import('./native-fake-executor.ts')
       await startFakeExecutor({ folder: root, port: Number(args[0]), onShutdown: () => {
           if (config().runnerIgnoresShutdown !== true) process.exit(0)
         },
       })
       return new Promise(() => undefined)
+    }
     case 'runner-app-silent':
       noteSignals()
       // Stays up and serves nothing, as a runner app that never comes ready.
@@ -354,7 +476,7 @@ async function main(): Promise<never> {
       }
       // A window that differs at each reading, as a notification banner coming in would.
       if (config().windowsChange === true) appendFileSync(join(root, 'osascript-calls.txt'), 'x')
-      let reading: { number?: number; pid?: number; absent?: boolean; twice?: boolean } = {}
+      let reading: WindowReading = {}
       const scripted = config().appWindowReadings
       if (scripted !== undefined) {
         appendFileSync(join(root, 'app-window-readings.txt'), 'x')
@@ -382,6 +504,7 @@ async function main(): Promise<never> {
       const screen = isPlainObject(executorConfig) && isPlainObject(executorConfig['screen']) ? executorConfig['screen'] : {}
       const scale = typeof screen['scale'] === 'number' ? screen['scale'] : 2
       const size = config().screencaptureSize ?? { width: (window[4] ?? 0) * scale, height: (window[5] ?? 0) * scale }
+      const { solidPng } = await import('./native-fake-executor.ts')
       writeFileSync(file, solidPng(size.width, size.height))
       if (config().screencaptureHangsAfterImage === true) {
         process.on('SIGTERM', () => undefined)

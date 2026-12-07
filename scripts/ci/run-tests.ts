@@ -8,7 +8,8 @@ import { discoverTests } from './test-plan.ts'
 
 type FileResult = { file: string; durationMs: number; exitCode: number | null; signal: NodeJS.Signals | null }
 type Carried = { file: string; passedInAttempt: number | null }
-const input: unknown = JSON.parse(process.argv[2] ?? 'null')
+const rawInput = process.argv[2] ?? process.env['RETEST_CI_FILES_JSON']
+const input: unknown = JSON.parse(rawInput ?? 'null')
 if (!Array.isArray(input) || input.length === 0) throw new Error('Give a nonempty JSON array of checked test files.')
 const files: string[] = []
 const values: readonly unknown[] = input
@@ -19,8 +20,9 @@ for (const file of values) {
 const inventory = discoverTests(process.cwd())
 const known = new Set([...inventory.unit, ...inventory.integration])
 if (new Set(files).size !== files.length || files.some((file) => !known.has(file))) throw new Error('Selected test files must exist in the checked commit and appear once.')
-const output = process.argv[3]
-if (process.argv.length !== 4 || output === undefined) throw new Error('Usage: node scripts/ci/run-tests.ts <JSON files> <result directory>')
+const output = process.argv[3] ?? process.env['RETEST_CI_OUTPUT_DIR']
+const fromEnv = process.argv.length === 2 && process.env['RETEST_CI_FILES_JSON'] !== undefined && process.env['RETEST_CI_OUTPUT_DIR'] !== undefined
+if ((!fromEnv && process.argv.length !== 4) || output === undefined) throw new Error('Usage: node scripts/ci/run-tests.ts <JSON files> <result directory>')
 const attempt = Number(process.env['GITHUB_RUN_ATTEMPT'] ?? '1')
 if (!Number.isInteger(attempt) || attempt < 1) throw new Error('GITHUB_RUN_ATTEMPT must be a whole number from 1.')
 
@@ -69,46 +71,90 @@ const resultFile = join(output, 'results.json')
 const environment = { ...process.env }
 // This wrapper may itself be exercised by node:test. Each selected file must start a real, independent test runner.
 delete environment['NODE_TEST_CONTEXT']
+delete environment['RETEST_CI_FILES_JSON']
+delete environment['RETEST_CI_OUTPUT_DIR']
 
 const ctrlCOn = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class RetestKeys { [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add); }'; [RetestKeys]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) | Out-Null`
 
-let current: ChildProcess | undefined
+// A CI step's processes inherit Ctrl+C turned off on Windows. Turn it on once for this wrapper process instead of
+// spawning PowerShell + C# compilation for every test file; every child Node process below it inherits Ctrl+C enabled.
+// Pass the JSON file list and output path through env so PowerShell never strips double quotes from native argv.
+if (process.platform === 'win32' && environment['RETEST_CI_CTRL_C_ENABLED'] !== '1' && toRun.length > 0) {
+  const reexec = [process.execPath, ...process.execArgv, process.argv[1] ?? 'scripts/ci/run-tests.ts']
+  const quoted = reexec.map((word) => `'${word.replaceAll("'", "''")}'`).join(' ')
+  const outcome = await new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${ctrlCOn}; & ${quoted}; exit $LASTEXITCODE`], {
+      stdio: 'inherit',
+      env: { ...environment, RETEST_CI_CTRL_C_ENABLED: '1', RETEST_CI_FILES_JSON: JSON.stringify(files), RETEST_CI_OUTPUT_DIR: output },
+    })
+    child.once('error', reject)
+    child.once('close', (exitCode, signal) => resolve({ exitCode, signal }))
+  })
+  process.exit(outcome.exitCode ?? (outcome.signal === 'SIGINT' ? 130 : outcome.signal === 'SIGTERM' ? 143 : 1))
+}
+
+const active = new Set<ChildProcess>()
 let stoppedBy: NodeJS.Signals | undefined
 let executionFailed = false
 const results: FileResult[] = []
-const interrupt = (): void => { stoppedBy ??= 'SIGINT'; current?.kill('SIGINT') }
-const terminate = (): void => { stoppedBy ??= 'SIGTERM'; current?.kill('SIGTERM') }
+const interrupt = (): void => { stoppedBy ??= 'SIGINT'; for (const child of active) child.kill('SIGINT') }
+const terminate = (): void => { stoppedBy ??= 'SIGTERM'; for (const child of active) child.kill('SIGTERM') }
 process.on('SIGINT', interrupt)
 process.on('SIGTERM', terminate)
 
-async function save(): Promise<void> {
-  const exitCode = stoppedBy === 'SIGINT' ? 130 : stoppedBy === 'SIGTERM' ? 143 : executionFailed || results.some((result) => result.exitCode !== 0) ? 1 : 0
-  await writeFile(resultFile, `${JSON.stringify({ schemaVersion: 1, attempt, completed: !executionFailed && stoppedBy === undefined && results.length === toRun.length, exitCode, plannedFiles: files, carried, files: results }, null, 2)}\n`)
-  process.exitCode = exitCode
+let saveChain: Promise<void> = Promise.resolve()
+function save(): Promise<void> {
+  saveChain = saveChain.then(async () => {
+    const exitCode = stoppedBy === 'SIGINT' ? 130 : stoppedBy === 'SIGTERM' ? 143 : executionFailed || results.some((result) => result.exitCode !== 0) ? 1 : 0
+    await writeFile(resultFile, `${JSON.stringify({ schemaVersion: 1, attempt, completed: !executionFailed && stoppedBy === undefined && results.length === toRun.length, exitCode, plannedFiles: files, carried, files: results }, null, 2)}\n`)
+    process.exitCode = exitCode
+  })
+  return saveChain
+}
+
+const requestedConcurrency = Number(process.env['RETEST_CI_CONCURRENCY'] ?? '')
+const concurrency = Number.isInteger(requestedConcurrency) && requestedConcurrency >= 1 ? Math.min(requestedConcurrency, toRun.length) : 1
+
+async function runOne(file: string, buffered: boolean): Promise<void> {
+  if (stoppedBy !== undefined) return
+  if (!buffered) process.stdout.write(`::group::${file}\n`)
+  const started = performance.now()
+  const chunks: Buffer[] = []
+  const outcome = await new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    const args = ['--conditions=retest-source', '--test', '--test-concurrency=1', '--test-reporter=tap', file]
+    const child = spawn(process.execPath, args, { stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit', env: environment })
+    active.add(child)
+    if (buffered) {
+      child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
+      child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk))
+    }
+    child.once('error', (error) => { active.delete(child); reject(error) })
+    child.once('close', (exitCode, signal) => { active.delete(child); resolve({ exitCode, signal }) })
+  })
+  const result: FileResult = { file, durationMs: Math.round(performance.now() - started), ...outcome }
+  results.push(result)
+  await save()
+  if (buffered) {
+    process.stdout.write(`::group::${file}\n`)
+    if (chunks.length > 0) process.stdout.write(Buffer.concat(chunks))
+  }
+  process.stdout.write('::endgroup::\n')
+  if (result.exitCode !== 0) process.stdout.write(`::error file=${file}::Test file failed, exit ${result.exitCode ?? result.signal}.\n`)
 }
 
 try {
-  for (const file of toRun) {
-    if (stoppedBy !== undefined) break
-    process.stdout.write(`::group::${file}\n`)
-    const started = performance.now()
-    const outcome = await new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-      const node = [process.execPath, '--conditions=retest-source', '--test', '--test-concurrency=1', '--test-reporter=tap', file]
-      // A CI step's processes inherit Ctrl+C turned off, so on Windows each file runs under a PowerShell that turns it
-      // on first; every process below it then gets Ctrl+C as it would from an interactive console.
-      current = process.platform === 'win32'
-        ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${ctrlCOn}; & ${node.map((word) => `'${word.replaceAll("'", "''")}'`).join(' ')}; exit $LASTEXITCODE`], { stdio: 'inherit', env: environment })
-        : spawn(process.execPath, node.slice(1), { stdio: 'inherit', env: environment })
-      current.once('error', reject)
-      current.once('close', (exitCode, signal) => resolve({ exitCode, signal }))
-    })
-    current = undefined
-    const result: FileResult = { file, durationMs: Math.round(performance.now() - started), ...outcome }
-    results.push(result)
-    await save()
-    process.stdout.write('::endgroup::\n')
-    if (result.exitCode !== 0) process.stdout.write(`::error file=${file}::Test file failed, exit ${result.exitCode ?? result.signal}.\n`)
-  }
+  let cursor = 0
+  const buffered = concurrency > 1
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (stoppedBy === undefined) {
+      const index = cursor
+      cursor += 1
+      const file = toRun[index]
+      if (file === undefined) break
+      await runOne(file, buffered)
+    }
+  })
+  await Promise.all(workers)
 } catch (error) {
   executionFailed = true
   await save()

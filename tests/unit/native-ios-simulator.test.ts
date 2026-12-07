@@ -44,13 +44,26 @@ function start(setup: { readonly fake: FakeTools; readonly appPath: string; read
   return IosSimulatorRuntime.start({ target: { appPath: setup.appPath, device: 'iPhone 17', runtime: '26.5' }, build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: extra.timeoutMs ?? 30_000, signal: extra.signal })
 }
 
-// Keep the normal setup allowance so real host metadata reads finish before /status.
-async function startAwaitingStatus(t: TestContext, setup: Parameters<typeof start>[0]): ReturnType<typeof start> {
+// Keep the normal setup allowance so real host metadata reads finish before /status, then advance the deadline clock
+// once a real /status request has run after `readyToExpire` holds, avoiding 30 s of idle polling.
+async function startAwaitingStatus(
+  t: TestContext,
+  setup: Parameters<typeof start>[0],
+  readyToExpire: () => Promise<boolean> | boolean,
+): ReturnType<typeof start> {
+  const realNow = performance.now.bind(performance)
+  let fastForward = 0
+  const nowMock = t.mock.method(performance, 'now', () => realNow() + fastForward)
   const realStatus = ExecutorClient.prototype.status
   let statusReadings = 0
+  let readySeenBeforeStatus = false
   const reading = t.mock.method(ExecutorClient.prototype, 'status', async function (this: ExecutorClient, bounds: RequestBounds) {
+    const wasReady = readySeenBeforeStatus
+    if (await readyToExpire()) readySeenBeforeStatus = true
     const answer = await realStatus.call(this, bounds)
     statusReadings++
+    if (fastForward > 0) nowMock.mock.restore()
+    else if (wasReady) fastForward = 60_000
     return answer
   })
   let started: Awaited<ReturnType<typeof start>>
@@ -58,6 +71,7 @@ async function startAwaitingStatus(t: TestContext, setup: Parameters<typeof star
     started = await start(setup)
   } finally {
     reading.mock.restore()
+    nowMock.mock.restore()
   }
   const description = started.ok ? 'the executor answered' : started.failure.message
   assert.equal((await setup.fake.calls()).filter((call) => call.tool === 'xcodebuild' && call.args[0] === 'test-without-building').length, 1, description)
@@ -196,7 +210,7 @@ test('WebDriverAgent that fails to start fails setup naming its log, and the sim
 
 test('a start that runs out of time fails setup and leaves nothing', darwinOnly, async (t) => {
   const setup = await setUp(t, { executorStart: 'hang' })
-  const started = await startAwaitingStatus(t, setup)
+  const started = await startAwaitingStatus(t, setup, async () => (await hungProcesses(setup.fake.root)).length > 0)
   assert.equal(started.ok, false)
   assert.match(!started.ok ? started.failure.message : '', /did not answer \/status within/)
   assert.equal(!started.ok && started.failure.class, 'setup_failed')
@@ -224,44 +238,79 @@ test('a lost WebDriverAgent tells the runtime once and loses its session', darwi
   assert.equal(launched.input, 'not_sent')
 })
 
-test('an app that crashes after its launch is seen as ended, and is not launched again by activate', darwinOnly, async (t) => {
+test('a running simulator runtime serves sessions, crash detection, queuing, stream refusal and installs', darwinOnly, async (t) => {
   const setup = await setUp(t)
   const started = await start(setup)
-  assert.ok(started.ok)
+  assert.ok(started.ok, started.ok ? '' : started.failure.message)
   if (!started.ok) return
-  t.after(() => started.runtime.close(30_000).catch(() => undefined))
-  const opened = await started.runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
-  assert.ok(opened.ok)
-  if (!opened.ok) return
-  assert.deepEqual(await opened.session.launch(10_000), { result: { ok: true }, input: 'sent' })
-  const pid = opened.session.processIds[0]
-  assert.ok(pid !== undefined, 'the parent recorded the launched app before its simulated crash')
-  assert.equal(readApps(setup.fake.root)[bundleId]?.pid, pid, 'the crashed process is this fixture app')
-  process.kill(pid, 'SIGKILL')
-  for (let tries = 0; tries < 100 && alive(pid); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50))
-  assert.equal(alive(pid), false, 'the fake app ended after the parent acknowledged launch')
-  const reading = await simulatorAppProcesses(setup.fake.tools, started.runtime.udid, bundleId, { timeoutMs: 5000 })
-  assert.deepEqual(reading, { ok: true, running: false, pids: [], processes: [] })
-  assert.deepEqual(await opened.session.appState(5000), { ok: true, state: 'not_running' })
-  assert.equal(opened.session.appStatus.endedUnexpectedly, true)
-  const activated = await opened.session.activate(5000)
-  assert.equal(!activated.result.ok && activated.result.failure.class, 'session_lost')
-  assert.equal(Object.values(readApps(setup.fake.root)).filter((app) => alive(app.pid)).length, 0, 'nothing relaunched it')
-})
+  const runtime = started.runtime
+  t.after(() => runtime.close(30_000).catch(() => undefined))
 
-test('a second session waits for the first to be disposed', darwinOnly, async (t) => {
-  const setup = await setUp(t)
-  const started = await start(setup)
-  assert.ok(started.ok)
-  if (!started.ok) return
-  t.after(() => started.runtime.close(30_000).catch(() => undefined))
-  const first = await started.runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
-  assert.ok(first.ok)
-  const waited = await started.runtime.openSession({ owner: { ...owner, attemptId: 'second' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 300)
-  assert.match(!waited.ok ? waited.failure.message : '', /stayed open for 300 ms/)
-  const second = started.runtime.openSession({ owner: { ...owner, attemptId: 'second' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
-  if (first.ok) await first.session.dispose(5000)
-  assert.equal((await second).ok, true)
+  await t.test("WebDriverAgent's screen stream finds its port held while it starts, and nothing listens on it afterwards", async () => {
+    const xcodebuild = (await setup.fake.calls()).find((call) => call.tool === 'xcodebuild' && call.args[0] === 'test-without-building')
+    assert.ok(xcodebuild !== undefined)
+    const log = await readFile(join(setup.fake.root, 'logs', `${runtime.execution.device?.name ?? ''}-webdriveragent.log`), 'utf8')
+    const port = Number(/Cannot init screenshots broadcaster service on port (\d+)/.exec(log)?.[1])
+    assert.ok(Number.isInteger(port) && port > 0, 'the stream could not take its port')
+    assert.equal(await isListening('127.0.0.1', port), false, 'nothing serves the stream port once the runtime runs')
+  })
+
+  await t.test('a second session waits for the first to be disposed', async () => {
+    const first = await runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
+    assert.ok(first.ok)
+    const waited = await runtime.openSession({ owner: { ...owner, attemptId: 'second' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 200)
+    assert.match(!waited.ok ? waited.failure.message : '', /stayed open for 200 ms/)
+    const second = runtime.openSession({ owner: { ...owner, attemptId: 'second' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
+    if (first.ok) await first.session.dispose(5000)
+    const opened = await second
+    assert.equal(opened.ok, true)
+    if (opened.ok) await opened.session.dispose(5000)
+  })
+
+  await t.test('an app that crashes after its launch is seen as ended, and is not launched again by activate', async () => {
+    const opened = await runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
+    assert.ok(opened.ok)
+    if (!opened.ok) return
+    assert.deepEqual(await opened.session.launch(10_000), { result: { ok: true }, input: 'sent' })
+    const pid = opened.session.processIds[0]
+    assert.ok(pid !== undefined, 'the parent recorded the launched app before its simulated crash')
+    assert.equal(readApps(setup.fake.root)[bundleId]?.pid, pid, 'the crashed process is this fixture app')
+    process.kill(pid, 'SIGKILL')
+    for (let tries = 0; tries < 100 && alive(pid); tries += 1) await new Promise((resolve) => setTimeout(resolve, 25))
+    assert.equal(alive(pid), false, 'the fake app ended after the parent acknowledged launch')
+    const reading = await simulatorAppProcesses(setup.fake.tools, runtime.udid, bundleId, { timeoutMs: 5000 })
+    assert.deepEqual(reading, { ok: true, running: false, pids: [], processes: [] })
+    assert.deepEqual(await opened.session.appState(5000), { ok: true, state: 'not_running' })
+    assert.equal(opened.session.appStatus.endedUnexpectedly, true)
+    const activated = await opened.session.activate(5000)
+    assert.equal(!activated.result.ok && activated.result.failure.class, 'session_lost')
+    assert.equal(Object.values(readApps(setup.fake.root)).filter((app) => alive(app.pid)).length, 0, 'nothing relaunched it')
+    await opened.session.dispose(5000)
+  })
+
+  await t.test('an install from another path names the build that was installed, and later sessions name it too', async () => {
+    const first = await runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
+    if (!first.ok) throw new Error(first.failure.message)
+    const newer = join(setup.fake.root, 'newer')
+    await mkdir(newer)
+    const other = await fakeAppBundle(newer, { platform: 'ios-simulator', name: 'TaskPhone', bundleId })
+    await writeFile(join(other, 'Info.plist'), JSON.stringify({ CFBundleIdentifier: bundleId, CFBundleExecutable: 'TaskPhone', CFBundleShortVersionString: '3.0', CFBundleVersion: '77', CFBundleSupportedPlatforms: ['iPhoneSimulator'] }))
+    assert.deepEqual(await first.session.install({ appPath: other }, 10_000), { result: { ok: true }, input: 'sent' })
+    // Named from the copy in the simulator's app container, read after the install.
+    const installed = first.session.execution.app
+    assert.match(installed.path, /\/containers\/[0-9A-F-]+\/dev\.retest\.fixtures\.taskphone\.app$/)
+    assert.deepEqual([installed.version, installed.build], ['3.0', '77'])
+    const { runtime: runtimeId } = first.session.identity
+    assert.equal('appPath' in runtimeId ? runtimeId.appPath : undefined, installed.path)
+    await first.session.dispose(5000)
+    const second = await runtime.openSession({ owner: { ...owner, attemptId: 'second' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
+    if (!second.ok) throw new Error(second.failure.message)
+    assert.deepEqual(second.session.execution.app, installed, 'the second session names the copy installed on the simulator')
+    assert.deepEqual([runtime.execution.app.version, runtime.execution.app.build], ['3.0', '77'])
+    assert.deepEqual(await second.session.launch(10_000), { result: { ok: true }, input: 'sent' })
+    assert.deepEqual(second.session.processIds, [readApps(setup.fake.root)[bundleId]?.pid])
+    await second.session.dispose(5000)
+  })
 })
 
 test('the sweep reports an orphan name without claiming or deleting its device', macDriver, async (t) => {
@@ -282,41 +331,6 @@ test('the sweep reports an orphan name without claiming or deleting its device',
   assert.match(swept.problems[0] ?? '', /remove it with `xcrun simctl delete AAAAAAAA-0000-0000-0000-000000000001`/)
   assert.deepEqual(devices(setup.fake.root), records)
   assert.equal((await simctlCalls(setup.fake)).some((call) => call === 'shutdown' || call === 'delete'), false)
-})
-
-test('WebDriverAgent\'s screen stream finds its port held while it starts, and nothing listens on it afterwards', darwinOnly, async (t) => {
-  const setup = await setUp(t)
-  const started = await start(setup)
-  assert.ok(started.ok, started.ok ? '' : started.failure.message)
-  if (!started.ok) return
-  t.after(() => started.runtime.close(30_000).catch(() => undefined))
-  const xcodebuild = (await setup.fake.calls()).find((call) => call.tool === 'xcodebuild' && call.args[0] === 'test-without-building')
-  assert.ok(xcodebuild !== undefined)
-  const log = await readFile(join(setup.fake.root, 'logs', `${started.runtime.execution.device?.name ?? ''}-webdriveragent.log`), 'utf8')
-  const port = Number(/Cannot init screenshots broadcaster service on port (\d+)/.exec(log)?.[1])
-  assert.ok(Number.isInteger(port) && port > 0, 'the stream could not take its port')
-  assert.equal(await isListening('127.0.0.1', port), false, 'nothing serves the stream port once the runtime runs')
-})
-
-test('an install from another path names the build that was installed', darwinOnly, async (t) => {
-  const setup = await setUp(t)
-  const started = await start(setup)
-  if (!started.ok) throw new Error(started.failure.message)
-  t.after(() => started.runtime.close(30_000).catch(() => undefined))
-  const opened = await started.runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
-  if (!opened.ok) throw new Error(opened.failure.message)
-  const newer = join(setup.fake.root, 'newer')
-  await mkdir(newer)
-  const other = await fakeAppBundle(newer, { platform: 'ios-simulator', name: 'TaskPhone', bundleId })
-  await writeFile(join(other, 'Info.plist'), JSON.stringify({ CFBundleIdentifier: bundleId, CFBundleExecutable: 'TaskPhone', CFBundleShortVersionString: '3.0', CFBundleVersion: '77', CFBundleSupportedPlatforms: ['iPhoneSimulator'] }))
-  assert.deepEqual(await opened.session.install({ appPath: other }, 10_000), { result: { ok: true }, input: 'sent' })
-  // Named from the copy in the simulator's app container, read after the install.
-  const installed = opened.session.execution.app
-  assert.match(installed.path, /\/containers\/[0-9A-F-]+\/dev\.retest\.fixtures\.taskphone\.app$/)
-  assert.deepEqual([installed.version, installed.build], ['3.0', '77'])
-  const { runtime } = opened.session.identity
-  assert.equal('appPath' in runtime ? runtime.appPath : undefined, installed.path)
-  await opened.session.dispose(5000)
 })
 
 test('a start whose screen stream comes up anyway fails, for want of the line that says it did not', darwinOnly, async (t) => {
@@ -368,7 +382,7 @@ test('a start whose runner app never answers ends that runner app itself, when x
   })
   let started: Awaited<ReturnType<typeof start>>
   try {
-    started = await startAwaitingStatus(t, setup)
+    started = await startAwaitingStatus(t, setup, () => runnerApps(setup.fake.root).length > 0)
   } finally {
     signalling.mock.restore()
   }
@@ -382,29 +396,6 @@ test('a start whose runner app never answers ends that runner app itself, when x
   await nothingLeft(setup.fake)
 })
 
-test('the build a session installed is what later sessions of the runtime name', darwinOnly, async (t) => {
-  const setup = await setUp(t)
-  const started = await start(setup)
-  if (!started.ok) throw new Error(started.failure.message)
-  t.after(() => started.runtime.close(30_000).catch(() => undefined))
-  const first = await started.runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
-  if (!first.ok) throw new Error(first.failure.message)
-  const newer = join(setup.fake.root, 'newer')
-  await mkdir(newer)
-  const other = await fakeAppBundle(newer, { platform: 'ios-simulator', name: 'TaskPhone', bundleId })
-  await writeFile(join(other, 'Info.plist'), JSON.stringify({ CFBundleIdentifier: bundleId, CFBundleExecutable: 'TaskPhone', CFBundleShortVersionString: '3.0', CFBundleVersion: '77', CFBundleSupportedPlatforms: ['iPhoneSimulator'] }))
-  assert.deepEqual(await first.session.install({ appPath: other }, 10_000), { result: { ok: true }, input: 'sent' })
-  const installed = first.session.execution.app
-  await first.session.dispose(5000)
-  const second = await started.runtime.openSession({ owner: { ...owner, attemptId: 'second' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
-  if (!second.ok) throw new Error(second.failure.message)
-  assert.deepEqual(second.session.execution.app, installed, 'the second session names the copy installed on the simulator')
-  assert.deepEqual([started.runtime.execution.app.version, started.runtime.execution.app.build], ['3.0', '77'])
-  assert.deepEqual(await second.session.launch(10_000), { result: { ok: true }, input: 'sent' })
-  assert.deepEqual(second.session.processIds, [readApps(setup.fake.root)[bundleId]?.pid])
-  await second.session.dispose(5000)
-})
-
 test('a runtime never runs WebDriverAgent on its default port', darwinOnly, async (t) => {
   const setup = await setUp(t)
   const started = await IosSimulatorRuntime.start({ target: { appPath: setup.appPath, device: 'iPhone 17', runtime: '26.5' }, build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 30_000, port: 8100 })
@@ -413,17 +404,12 @@ test('a runtime never runs WebDriverAgent on its default port', darwinOnly, asyn
   await nothingLeft(setup.fake)
 })
 
-
 test('a simulator leftover discovered from its command path is reported and never signalled', darwinOnly, async (t) => {
   const setup = await setUp(t)
   const started = await start(setup)
   if (!started.ok) throw new Error(started.failure.message)
   const pid = await fakeWindowProcess(setup.fake, `/usr/bin/tail -f /Devices/${started.runtime.udid}/user-owned.log`)
-  // The close first stops the runner and runs simctl shutdown, delete and list, each a fresh Node process of the fake
-  // tools, and only then looks for leftovers, which it waits for until under 2 s of its time is left. A 1 s close spent
-  // all of it on a hosted macOS runner before the leftover check could read anything. This much pays for those steps on
-  // a slow machine and leaves the check the time to read the processes and report what it found.
-  await assert.rejects(started.runtime.close(5000), /not recorded as this runtime's launch; Retest did not end it/)
+  await assert.rejects(started.runtime.close(3000), /not recorded as this runtime's launch; Retest did not end it/)
   assert.equal(alive(pid), true, 'the toy process is owned by this unit test, never by the runtime under test')
 })
 
@@ -445,7 +431,6 @@ test('an orphan simulator without retained ownership stops startup before creati
   const called = await simctlCalls(setup.fake)
   assert.equal(called.some((call) => ['create', 'shutdown', 'delete'].includes(call)), false)
 })
-
 
 test('an unanswered create reports its unclaimed device and never adopts a name for deletion', darwinOnly, async (t) => {
   const setup = await setUp(t, { createNeverAnswers: true })
@@ -487,10 +472,10 @@ test('an iOS start that created its simulator never says it left nothing behind'
   await nothingLeft(setup.fake)
 })
 
-
 test('iOS close accepts a confirmed ownership reading within the cleanup budget and leaves no runtime to hold a lease', darwinOnly, async (t) => {
   const launch = OwnedProcess.start.bind(OwnedProcess)
   let cleaning = false
+  let delayed = false
   t.mock.method(OwnedProcess, 'start', (options: Parameters<typeof OwnedProcess.start>[0]) => launch({
     ...options,
     ownershipSystem: {
@@ -498,7 +483,10 @@ test('iOS close accepts a confirmed ownership reading within the cleanup budget 
       readAsync: async (deadline) => {
         // A loaded host can answer after the short output-deletion wait, while still inside native close's budget.
         // The reply is a real complete table. An expired cleanup budget must still refuse it.
-        if (cleaning) await sleep(3500)
+        if (cleaning && !delayed) {
+          delayed = true
+          await sleep(3100)
+        }
         return readProcessTableAsync(deadline)
       },
       signal: (pid, signal) => { process.kill(pid, signal) },

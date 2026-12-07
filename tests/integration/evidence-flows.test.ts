@@ -28,7 +28,7 @@ import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp, within } fr
 import { nativeCapturesInside, nativeObservationLoader } from './evidence-native-privacy.ts'
 import { assertFreshNativeScreenshotPolicy } from './native-pixel-policy-fixture.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { binary, ffmpeg, observations, preserveReport, proofRoot, secretAbsent, verifyVideo } from './evidence-support.test.ts'
+import { binary, ffmpeg, observations, preserveReport, proofRoot, secretAbsent, verifyVideo } from './evidence-support.ts'
 
 // The reference flow of the cross-platform fixture once per web engine: TaskPhone on an iOS 26.5 simulator, the web
 // front end in Chrome, then Firefox, then WebKit, and TaskDesk on this Mac, one test on all three against one fixture
@@ -235,7 +235,7 @@ async function awaitFilledNativeFrame(app: 'phone' | 'desk'): Promise<void> {
   secretAbsent(run, password)
   t.diagnostic(`recorded flow ${saved}; approved frames ${observed}`)
   await t.test('native default keeps sign-in pixels; secure fields prove masked read-back and plain fields may show characters', async () => {
-    const { decoder } = await import('./evidence-support.test.ts')
+    const { decoder } = await import('./evidence-support.ts')
     const intervals = eventsOf(run.events, 'capture.withheld').filter(event => event.session === 'phone' || event.session === 'desk')
     const entries = eventsOf(run.events, 'capture.native_entry').filter(event => event.session === 'phone' || event.session === 'desk')
     assert.equal(entries.length, 2, 'one declared secret is filled in each native app')

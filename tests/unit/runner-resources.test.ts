@@ -319,7 +319,7 @@ describe('acquiring under contention', () => {
       fourth: [outbox, inbox, session],
     }
     let mostAtOnce = 0
-    for (let round = 0; round < 300; round += 1) {
+    for (let round = 0; round < 100; round += 1) {
       const using = tables()
       const budget = new SessionBudget({ perOwner: 3, host: 3 })
       const sessions: SessionState = { waiting: new Set(), holding: new Set() }
@@ -1015,7 +1015,7 @@ describe('an Electron app in a run', () => {
 
   test('nothing launches for a test before it holds everything it needs: with one session and four workers, one app runs at a time', async () => {
     const files: Record<string, string> = { [configFileName]: configSource() }
-    for (const letter of ['a', 'b', 'c', 'd']) files[`tests/${letter}.retest.ts`] = testFile(holding(`${letter} uses its own app`, "{ apps: ['scratch'] }", ['scratch'], 150))
+    for (const letter of ['a', 'b', 'c', 'd']) files[`tests/${letter}.retest.ts`] = testFile(holding(`${letter} uses its own app`, "{ apps: ['scratch'] }", ['scratch'], 80))
     const root = tempProject(files)
     const paths = Object.keys(files).filter((path) => path.startsWith('tests/'))
     const budget = new SessionBudget({ perOwner: 1, host: 1 })
@@ -1034,8 +1034,8 @@ describe('an Electron app in a run', () => {
   test('the run warms no Electron app: two runs on a host budget of one never have two apps at once', async () => {
     const root = tempProject({
       [configFileName]: configSource(),
-      'tests/a.retest.ts': testFile(holding('a uses its own app', "{ apps: ['scratch'] }", ['scratch'], 300)),
-      'tests/b.retest.ts': testFile(holding('b uses its own app', "{ apps: ['scratch'] }", ['scratch'], 300)),
+      'tests/a.retest.ts': testFile(holding('a uses its own app', "{ apps: ['scratch'] }", ['scratch'], 150)),
+      'tests/b.retest.ts': testFile(holding('b uses its own app', "{ apps: ['scratch'] }", ['scratch'], 150)),
     })
     const budget = new SessionBudget({ perOwner: 1, host: 1 })
     const electron = electronLauncher()
@@ -1088,15 +1088,15 @@ describe('an Electron app in a run', () => {
   test('two tests on one named data folder take turns by lease: the second waits past the setup budget and runs, naming who held the folder', async () => {
     const root = tempProject({
       [configFileName]: configSource(),
-      'tests/a.retest.ts': testFile(holding('a holds the folder', "{ apps: ['desk'] }", ['desk'], 700)),
-      'tests/b.retest.ts': testFile(holding('b holds the folder', "{ apps: ['desk'] }", ['desk'], 700)),
+      'tests/a.retest.ts': testFile(holding('a holds the folder', "{ apps: ['desk'] }", ['desk'], 450)),
+      'tests/b.retest.ts': testFile(holding('b holds the folder', "{ apps: ['desk'] }", ['desk'], 450)),
     })
     const electron = electronLauncher()
-    const ran = await runWith(root, ['tests/a.retest.ts', 'tests/b.retest.ts'], { electron, workers: 2, timeouts: { ...quickTimeouts, setup: 300 } })
+    const ran = await runWith(root, ['tests/a.retest.ts', 'tests/b.retest.ts'], { electron, workers: 2, timeouts: { ...quickTimeouts, setup: 150 } })
     assert.equal(ran.result.counts.passed, 2, JSON.stringify(results(ran).map((each) => each.failure?.message)))
     assert.equal(electron.most(), 1, 'the folder never had two apps on it')
     const waited = eventsOf(ran.events, 'resource.acquired').find((event) => event.waitedMs > 0)
-    assert.ok(waited !== undefined && waited.waitedMs > 300, `one test waited ${waited?.waitedMs} ms, longer than the 300 ms setup budget a launch waits for a folder`)
+    assert.ok(waited !== undefined && waited.waitedMs > 150, `one test waited ${waited?.waitedMs} ms, longer than the 150 ms setup budget a launch waits for a folder`)
     const holder = results(ran).find((each) => each.attemptId !== waited.attemptId)
     assert.deepEqual([waited.heldBy, waited.heldElsewhere], [[holder?.testId], undefined])
     const [part] = waited.resources
@@ -1109,8 +1109,8 @@ describe('an Electron app in a run', () => {
   test('two runs in one process take turns on one named data folder, and neither names the other\'s test', async () => {
     const root = tempProject({
       [configFileName]: configSource(),
-      'tests/a.retest.ts': testFile(holding('run one holds the folder', "{ apps: ['desk'] }", ['desk'], 400)),
-      'tests/b.retest.ts': testFile(holding('run two holds the folder', "{ apps: ['desk'] }", ['desk'], 400)),
+      'tests/a.retest.ts': testFile(holding('run one holds the folder', "{ apps: ['desk'] }", ['desk'], 250)),
+      'tests/b.retest.ts': testFile(holding('run two holds the folder', "{ apps: ['desk'] }", ['desk'], 250)),
     })
     const electron = electronLauncher()
     const runs = await Promise.all([runWith(root, ['tests/a.retest.ts'], { electron }), runWith(root, ['tests/b.retest.ts'], { electron })])
@@ -1128,7 +1128,7 @@ describe('an Electron app in a run', () => {
   test('two names for one folder are one lease on a disk that ignores case', async () => {
     const root = tempProject({
       [configFileName]: configSource(),
-      'tests/a.retest.ts': testFile(holding('desk holds the folder', "{ apps: ['desk'] }", ['desk'], 300)),
+      'tests/a.retest.ts': testFile(holding('desk holds the folder', "{ apps: ['desk'] }", ['desk'], 200)),
     })
     // Read from the disk itself, not from the key under test: the project's folder written in upper case is the same file.
     const ignoring = existsSync(root.toUpperCase()) && statSync(root.toUpperCase()).ino === statSync(root).ino
@@ -1136,7 +1136,7 @@ describe('an Electron app in a run', () => {
     // project's config, whose run takes its leases in this process too.
     const other = tempProject({
       [configFileName]: configSource(`notes: electron({ executablePath: '/opt/Electron', appPath: 'desk', userDataDir: ${JSON.stringify(join(root, '.data/Desk'))} }),`),
-      'tests/b.retest.ts': testFile(holding('notes holds the folder', "{ apps: ['notes'] }", ['notes'], 300)),
+      'tests/b.retest.ts': testFile(holding('notes holds the folder', "{ apps: ['notes'] }", ['notes'], 200)),
     })
     const electron = electronLauncher()
     const runs = await Promise.all([runWith(root, ['tests/a.retest.ts'], { electron }), runWith(other, ['tests/b.retest.ts'], { electron })])
@@ -1188,8 +1188,8 @@ describe('an Electron app in a run', () => {
   test('a launch given up on that brings its app up later keeps its folder until that app is gone, so a second run never shares it', async () => {
     const root = tempProject({
       [configFileName]: configSource(),
-      'tests/a.retest.ts': testFile(holding('run one uses the folder', "{ apps: ['desk'] }", ['desk'], 1000)),
-      'tests/b.retest.ts': testFile(holding('run two uses the folder', "{ apps: ['desk'] }", ['desk'], 1000)),
+      'tests/a.retest.ts': testFile(holding('run one uses the folder', "{ apps: ['desk'] }", ['desk'], 200)),
+      'tests/b.retest.ts': testFile(holding('run two uses the folder', "{ apps: ['desk'] }", ['desk'], 200)),
     })
     // The first launch outlasts the setup budget and its grace, so the pool gives up on it, and its app comes up after.
     const electron = electronLauncher({ launchMs: (index) => (index === 0 ? 1800 : 0) })

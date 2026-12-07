@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import type { FinishedRun } from './cli-harness.ts'
 import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
-import { decoder, observationLoader, observations, proofRoot } from './evidence-support.test.ts'
+import { decoder, observationLoader, observations, proofRoot } from './evidence-support.ts'
 
 /** Original source calls and delivery stay intact. Retain only native read spans and image hashes before policy. */
 export function nativeObservationLoader(folder: string, awaitFilledState: boolean = false): string {
