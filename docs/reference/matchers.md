@@ -1,0 +1,102 @@
+# Matchers reference
+
+After this page you can look up every locator, page, layout, screenshot, value and AI check in Retest, along with options, negation rules and refused matchers.
+
+## Locator and page matchers
+
+All locator and page matchers run in Retest's own process, retry until they pass or `{ timeout }` expires, wait out in-flight navigations, and support `.not` and `expect.soft()`. Single-element matchers fail immediately as `ambiguous` when multiple elements match.
+
+| Matcher | Passes when |
+| --- | --- |
+| `toBeVisible({ visible?, timeout? })` | 1 visible match (`visible: false` checks hidden) |
+| `toBeHidden({ timeout? })` | 0 matches, or 1 hidden match (2+ fails `ambiguous`) |
+| `toBeAttached({ attached?, timeout? })` | 1 attached match (`attached: false` checks 0 matches) |
+| `toBeEnabled({ enabled?, timeout? })` | 1 enabled match (`enabled: false` checks disabled) |
+| `toBeDisabled({ timeout? })` | 1 disabled match (native disabled or `aria-disabled="true"` on supporting roles) |
+| `toBeEditable({ editable?, timeout? })` | 1 editable form control or `contenteditable` element (web only) |
+| `toBeChecked({ checked?, timeout? })` | 1 checked checkbox, radio, switch, option or `aria-checked="true"` control (`mixed` is not checked) |
+| `toBeEmpty({ timeout? })` | Empty input/textarea, or element with whitespace-only text including open shadow roots (web only) |
+| `toBeFocused({ timeout? })` | 1 match that is the active element in a focused document (web only) |
+| `toBeInViewport({ ratio?, timeout? })` | Element visible box intersects viewport by at least `ratio` (0 to 1), clipped by ancestor frames (web only) |
+| `toBeLoaded({ timeout? })` | Visible `<img>` (or `<picture>`'s `<img>`) finished loading with non-zero natural size; lazy images far offscreen fail both ways until scrolled (web only) |
+| `toHaveText(text \| RegExp \| list, { ignoreCase?, timeout? })` | Whole text equals string (zero-width spaces/soft hyphens stripped, whitespace collapsed) or matches `RegExp` raw; array checks all matches in order |
+| `toContainText(text \| RegExp \| list, { ignoreCase?, timeout? })` | Text contains non-empty string or non-universal `RegExp` (empty strings and `/.*/` are refused as `usage`) |
+| `toHaveValue(text \| RegExp, { timeout? })` | Exact field value (follows `<label>` to its control; judges secret/password fields inside Retest) |
+| `toHaveCount(n, { timeout? })` | Exactly `n` matches (visible or hidden) |
+| `toHaveAttribute(name, value?, { ignoreCase?, timeout? })` | Attribute exists and optionally matches value (web only; `value` on password fields refused under R1) |
+| `toHaveClass(text \| RegExp \| list, { timeout? })` | Whole `class` attribute matches (web only) |
+| `toHaveCSS(name, value \| RegExp, { timeout? })` | Computed CSS property matches (web only) |
+| `toHaveId(id \| RegExp, { timeout? })` | Element `id` matches (web only) |
+| `expect(page).toHaveURL(url \| RegExp \| URLPattern, { ignoreCase?, timeout? })` | Whole redacted page URL matches (predicate functions refused under R6) |
+| `expect(page).toHaveTitle(title \| RegExp, { timeout? })` | Page title matches |
+
+### Negation and never-matched checks
+
+- `.not.toBeVisible()`, `.not.toBeAttached()`, `.not.toBeInViewport()`, `.not.toHaveCount(n)` and `.not.toHaveText([...])` pass when zero elements match. Every other `.not` matcher requires 1 match (0 fails `not_found`).
+- If every page check in a test passes on a locator that matched nothing during the test, the test triggers `Warning: R2 must-check` (`never_matched`). Check that an element appeared before checking that it disappeared.
+
+Refused by name (`unsupported`): options `useInnerText`, `indeterminate`, `pseudo`, and matchers `toContainClass`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toHaveValues`, `toMatchAriaSnapshot`.
+
+## Layout matchers
+
+Each layout matcher names a layout defect and passes while the defect is present; use `.not` to assert clean layout. Every measured element must be visible (at least 2 px each way); missing, hidden or ambiguous elements fail both ways. Checked on Chromium; Firefox and WebKit are not yet checked.
+
+| Matcher | Measures |
+| --- | --- |
+| `toOverlap(other)` | Visible boxes of two separate elements share more than 4 px across and down |
+| `toOverflowViewport()` | Visible box ends more than 1 px past the viewport's right edge |
+| `toHaveClippedText()` | An `overflow: hidden \| clip` container cuts off more than 4 px of words (ignores scrollable containers, `text-overflow: ellipsis` and line clamps) |
+| `expect(page).toScrollHorizontally()` | Document is more than 1 px wider than the viewport and does not hide horizontal overflow |
+| `toBeMisaligned(edge, { with? })` | `edge` (`'left' \| 'right' \| 'top' \| 'bottom' \| 'center' \| 'middle'`) spreads more than 4 px across at least 2 matches (max 50 per locator) |
+
+## Screenshot comparison (`toHaveScreenshot`)
+
+```ts
+await expect(page).toHaveScreenshot('dashboard')
+await expect(page.getByTestId('chart')).toHaveScreenshot('chart', {
+  mask: [page.getByTestId('clock')],
+  maskColor: '#ff00ff',
+  maxDiffPixels: 50,
+  maxDiffPixelRatio: 0.001,
+  threshold: 0.2,
+  animations: 'disabled', // or 'allow'
+  caret: 'hide',          // or 'initial'
+  scale: 'css',           // or 'device'
+})
+```
+
+- Baselines live at `__screenshots__/<test-file>/<name>-<engine>-<platform>.png`. Update baselines with `retest run --update-screenshots` (waits 1 second of stability before writing).
+- Compares after pixels stay identical for 100 ms. Retest paints masks in its own process on isolated-world boxes and scrolls elements into view first.
+- Missing baselines fail rather than silently passing. Failed comparisons save `<name>-<look>-expected.png`, `-actual.png` and `-diff.png` under `artifacts/<attempt>/<app>/`.
+- Checked on Chromium, Firefox and WebKit (elements inside frames checked on Chromium; Firefox and WebKit frame screenshots not yet checked). Refused on Electron and native apps, during R1 secret pixel-withholding stretches, and when `pixels.<app>.screenshots: 'never'`. `.not`, `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are refused.
+
+## Value matchers and `expect.poll`
+
+Value matchers run immediately in the test process and do not count as page checks (R2). Passing a locator, page or promise fails (`.resolves` and `.rejects` are refused).
+
+- `toBe`, `toEqual`, `toStrictEqual`, `toContain`, `toContainEqual`, `toMatch`, `toMatchObject`, `toHaveLength`, `toHaveProperty`, `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toBeUndefined`, `toBeDefined`, `toBeNaN`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toBeCloseTo`, `toBeInstanceOf`, `toThrow` / `toThrowError` (sync functions only), all with `.not`.
+- `toEqual` and `toStrictEqual` match Playwright Test semantics and refuse values Playwright compares unsafely (`ArrayBuffer`, `SharedArrayBuffer`, `DataView`, `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`, `File`, opaque built-ins like `Intl`/`URLPattern`/`Request`/`Response`/`Temporal`, proxies around built-ins, errors differing only in extra fields, and asymmetric sets/maps).
+- Asymmetric matchers (`expect.any`, `expect.objectContaining`, etc.) are refused by name.
+- `expect.poll(fn, { timeout?, intervals? })` polls a read-only function with `toBe`, `toEqual`, `toContain` or `toMatch` (no `.not`, no page actions inside `fn` under R5).
+
+## AI checks (`test.evaluate`)
+
+```ts
+await test.evaluate({
+  judge: 'visual', // optional when defaultJudge is set
+  requirement: {
+    saved: 'The banner confirms the task was saved.',
+    named: 'The banner names the saved task.',
+  },
+  evidence: [{ capture: 'screenshot' }, { diagnostics: 'console' }],
+  context: 'Save errors are never acceptable.',
+  mode: 'required', // or 'advisory'
+  timeoutMs: 15_000,
+})
+```
+
+- **Evidence types:** `{ capture: 'screenshot', app? }`, `{ text, label? }`, `{ recording: { step } | { lastMs }, app? }` (requires `accepts: ['frames']` and recording enabled), `{ diagnostics: 'console' | 'network' | ['console', 'network'], app? }` (requires `accepts: ['text']`).
+- **Frame criteria kinds:** `{ kind: 'state' | 'seen' | 'never', requirement }`. Partial frame capture never allows a pass (becomes `inconclusive`); `seen` without a witnessed frame is always `inconclusive`.
+- **Verdicts:** required `fail` exits 1 (`evaluation_failed`); required `inconclusive` or `error` exits 2; advisory non-pass adds a warning and never stops a run. A passed AI check never satisfies R2/R3 on its own.
+- **Built-in adapter:** `@rehearsal-labs/retest/evaluation/ai-sdk` (optional peers `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`). Options: `provider` (`'anthropic' | 'openai' | 'azure'`), `model`, `baseURL?` (or `resourceName` for Azure), `temperature?`, `topP?`. Credentials: `{ apiKey: env('...') }`. Custom adapters export a default `EvaluatorFactory`.
+- Checked against local provider stand-ins for Anthropic, OpenAI and Azure, and one live Azure AI Foundry deployment; live Anthropic and OpenAI calls are not yet checked.

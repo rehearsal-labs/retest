@@ -364,7 +364,7 @@ async function withoutStart(entry: RecordedProcess, tools: NativeTools): Promise
 
 // How this process was started: its program and its entry script, never the arguments after them, which can carry a
 // value that must not reach a file.
-function holderCommand(): string {
+export function holderCommand(): string {
   return [process.execPath, process.argv[1]].filter((part) => part !== undefined && part.length > 0).join(' ')
 }
 

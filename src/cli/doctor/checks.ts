@@ -25,7 +25,7 @@ import { Redactor } from '../../runner/redactor.ts'
 import { resolveSecrets } from '../../runner/secrets.ts'
 import { targetDriver } from '../../runner/target-drivers.ts'
 import { checkMedia } from '../install/media-doctor.ts'
-import { checkBuilds, checkNativeTarget, checkScreenRecording } from '../install/doctor-rows.ts'
+import { checkNativeTarget, checkScreenRecording } from '../install/doctor-rows.ts'
 
 /** One thing `doctor` checked: what, how it went, and for a problem, how to fix it. */
 export type Check = { group: string; subject: string; ok: boolean; text: string; detail?: string; fix?: string; noticeText?: string }
@@ -80,7 +80,6 @@ export async function runChecks(config: LoadedConfig, context: CheckContext): Pr
     const server = await checkServer(app, { ...context, ...hidden, redactor })
     if (server !== undefined) checks.push(server)
   }
-  checks.push(...(await checkBuilds(config, context.dependencies.env)))
   checks.push(...(await checkScreenRecording(config, { tools: { ...(context.tools ?? systemTools), ...hidden }, signal: context.dependencies.signal })))
   checks.push(...await checkMedia(config, context.dependencies.env, context.dependencies.signal))
   checks.push(...checkSecrets(secrets))

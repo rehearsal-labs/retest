@@ -1,6 +1,6 @@
-import { crc32, deflateSync, inflateSync } from 'node:zlib'
+import { inflateSync } from 'node:zlib'
 
-// The PNGs native captures hand out: their size, and their 8-bit pixels decoded and encoded again. A macOS capture
+// The PNGs native captures hand out: their size, and their 8-bit pixels decoded. A macOS capture
 // is the app's own window as the window server draws it, never a cut of the display, so it holds no other window.
 
 /** A PNG's pixels, unfiltered: `channels` bytes per pixel, row by row. */
@@ -10,7 +10,6 @@ const maxDecodedBytes = 256 * 1024 * 1024
 const signature = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 // Bytes per pixel at bit depth 8, by colour type: grey, RGB, grey with alpha, RGBA.
 const channelsByType: Readonly<Record<number, number>> = { 0: 1, 2: 3, 4: 2, 6: 4 }
-const typeByChannels: Readonly<Record<number, number>> = { 1: 0, 3: 2, 2: 4, 4: 6 }
 
 /**
  * The size a PNG's header states, without decoding its pixels; undefined for bytes that are not a PNG.
@@ -54,46 +53,6 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   catch { throw new Error(`The PNG could not be inflated within ${expectedBytes} bytes.`) }
   if (data.length !== size.height * (stride + 1)) throw new Error(`The PNG holds ${data.length} bytes of pixels; ${size.width}x${size.height} needs ${size.height * (stride + 1)}.`)
   return { ...size, channels, pixels: unfilter(data, size.height, stride, channels) }
-}
-
-/**
- * Encodes pixels as a PNG, each row unfiltered.
- *
- * @example encodePng(decodePng(capture))
- */
-export function encodePng(image: DecodedPng): Uint8Array {
-  const colourType = typeByChannels[image.channels]
-  if (colourType === undefined) throw new RangeError(`A PNG pixel has 1 to 4 channels, not ${image.channels}.`)
-  const stride = image.width * image.channels
-  const raw = new Uint8Array(image.height * (stride + 1))
-  for (let row = 0; row < image.height; row += 1) raw.set(image.pixels.subarray(row * stride, (row + 1) * stride), row * (stride + 1) + 1)
-  const header = new Uint8Array(13)
-  const headerView = new DataView(header.buffer)
-  headerView.setUint32(0, image.width)
-  headerView.setUint32(4, image.height)
-  header.set([8, colourType, 0, 0, 0], 8)
-  return Buffer.concat([signature, chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', new Uint8Array(0))])
-}
-
-/**
- * How many distinct pixel values an image holds, counted up to `limit`, so a blank capture cannot pass for a picture.
- *
- * @example distinctColours(decodePng(capture)) // 4096
- */
-export function distinctColours(image: DecodedPng, limit = 4096): number {
-  const seen = new Set<string>()
-  for (let index = 0; index < image.pixels.length && seen.size < limit; index += image.channels) seen.add(image.pixels.subarray(index, index + image.channels).join(','))
-  return seen.size
-}
-
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const head = new Uint8Array(8)
-  const view = new DataView(head.buffer)
-  view.setUint32(0, data.length)
-  head.set(Buffer.from(type, 'ascii'), 4)
-  const tail = new Uint8Array(4)
-  new DataView(tail.buffer).setUint32(0, crc32(Buffer.concat([head.subarray(4), data])))
-  return Buffer.concat([head, data, tail])
 }
 
 function unfilter(data: Uint8Array, height: number, stride: number, channels: number): Uint8Array {

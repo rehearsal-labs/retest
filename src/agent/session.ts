@@ -52,6 +52,7 @@ import { hasElementIdentity } from './identity.ts'
 import { frameOptionsProblem, refuseLeftOutSessionMembers } from './left-out.ts'
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
 import { durableRecipeProblem, keyedRecipeProblem } from './recipes.ts'
+import { hasFrameSource } from '../runner/run-media.ts'
 
 // One agent session: an isolated browser context and its page, held for one owner on one named target and engine, with
 // a lease through the same resources table and session budget a test attempt draws on. It takes the commands a test's
@@ -1149,10 +1150,6 @@ function thrownFailure(error: unknown, what: string): Failure {
 // A driver that says how far each command's input got; Retest's Chromium, Firefox and WebKit pages all do.
 function hasDispatch(page: OwnedPage): page is WebSession {
   return 'dispatch' in page && typeof page.dispatch === 'function'
-}
-
-function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
-  return 'frameSource' in page && typeof page.frameSource === 'function'
 }
 
 // How far a command's input got on a page that does not say: what its answer shows, and unknown where it shows nothing.

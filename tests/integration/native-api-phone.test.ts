@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
 import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
-import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { budgets, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, taskPhoneApp } from './native-harness.ts'
 

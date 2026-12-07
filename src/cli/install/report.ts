@@ -1,38 +1,36 @@
-import type { BuildEngine, BuildInspection, BuildPin, BuildPlatform, CacheFolders, PinnedLicences, PinRefusal } from './builds.ts'
+import type { BuildEngine, BuildInspection, BuildPin, BuildPlatform, CacheFolders, PinRefusal } from './builds.ts'
 import type { Style } from '../../reporters/style.ts'
-import type { InstallResult } from './install-archive.ts'
+import type { InstallResult } from './install-executor.ts'
 import { dirname } from 'node:path'
 import { describePin, describePlatform, pinRefusal } from './builds.ts'
 import { retestCommand } from '../../reporters/commands.ts'
 import { addressProblem } from './download.ts'
 
-/** The variable that names a mirror to fetch pinned archives from instead of their publishers. */
-export const mirrorVariable = 'RETEST_DOWNLOAD_MIRROR'
+// The option that names a mirror, as a refusal names it.
+const mirrorOption = '--media-mirror'
 
 const engineColumn = 17
 
 /** Detailed notice events retained for verification and machine reports. The CLI prints its own short wording. */
 export function licenceLines(pin: BuildPin): string[] {
-  if (!pin.licences.inspected) return []
   return pin.licences.files.map((file) => `Licence ${file.path}, ${file.licence}${file.sha256 === undefined ? '' : `, SHA-256 ${file.sha256}`}`)
 }
 
 const licenceNames: Readonly<Record<BuildEngine, string>> = {
-  electron: 'MIT and BSD',
   webdriveragent: 'BSD and Apache 2.0',
   mac2: 'Apache 2.0 and BSD',
 }
 
 /** The project's licence names; component terms remain in the full notices and JSON pin. */
 export function licenceSummary(pin: BuildPin): string | undefined {
-  if (!pin.licences.inspected || pin.licences.files.length === 0) return undefined
+  if (pin.licences.files.length === 0) return undefined
   return `${licenceNames[pin.engine]}, notices kept with the build`
 }
 
 /** The one notice message printed for each engine named in an install. */
 export function installLicenceText(pin: BuildPin): string | undefined {
   if (licenceSummary(pin) === undefined) return undefined
-  const name = pin.engine === 'webdriveragent' ? 'WebDriverAgent' : pin.engine === 'mac2' ? 'The macOS executor' : pin.title
+  const name = pin.engine === 'webdriveragent' ? 'WebDriverAgent' : 'The macOS executor'
   return `${name} is open source; its licence notices are kept with the build, and \`retest licences ${pin.engine}\` prints them.`
 }
 
@@ -42,39 +40,35 @@ export function installLicenceText(pin: BuildPin): string | undefined {
  * mirror's, so a query or fragment would both hide a token in what is not shown and swallow the path. The refusal
  * never repeats the address.
  *
- * @example mirrorProblem('ftp://mirror.example.com') // 'RETEST_DOWNLOAD_MIRROR: Retest downloads only over https, …'
+ * @example mirrorProblem('ftp://mirror.example.com') // '--media-mirror: Retest downloads only over https, …'
  */
 export function mirrorProblem(mirror: string): string | undefined {
   let url: URL
   try {
     url = new URL(mirror)
   } catch {
-    return `${mirrorVariable} is not an address.`
+    return `${mirrorOption} is not an address. Give the mirror's https address, such as https://mirror.example.com.`
   }
   const problem = addressProblem(url)
-  if (problem !== undefined) return `${mirrorVariable}: ${problem}`
-  if (url.search !== '' || mirror.includes('?')) return `${mirrorVariable} carries a query, which Retest neither sends to a mirror nor records. Give the mirror's address without it.`
-  if (url.hash !== '' || mirror.includes('#')) return `${mirrorVariable} carries a fragment, which Retest neither sends to a mirror nor records. Give the mirror's address without it.`
+  if (problem !== undefined) return `${mirrorOption}: ${problem}`
+  if (url.search !== '' || mirror.includes('?')) return `${mirrorOption} carries a query, which Retest neither sends to a mirror nor records. Give the mirror's address without the query.`
+  if (url.hash !== '' || mirror.includes('#')) return `${mirrorOption} carries a fragment, which Retest neither sends to a mirror nor records. Give the mirror's address without the fragment.`
   return undefined
 }
 
 /**
  * One engine's install as the terminal shows it: a mark, the engine, what happened, and for an installed build its
- * path and checksum, or the reason it is not installed.
+ * folder and checksum, or the reason it is not installed.
  *
- * @example describeResult('electron', result, createStyle(false))
+ * @example describeResult('mac2', result, createStyle(false))
  */
 export function describeResult(engine: BuildEngine, result: InstallResult, style: Style): string {
   const indent = ' '.repeat(4 + engineColumn)
-  if (!result.ok && result.notices !== undefined) return [`  ${style.red(style.marks.failed)} ${engine.padEnd(engineColumn)}${result.notices.lead}`, ...result.notices.files.map((file) => `${indent}${file.path}, ${file.title}`), ''].join('\n')
   if (!result.ok) return `  ${style.red(style.marks.failed)} ${engine.padEnd(engineColumn)}${result.message}\n`
   const { inspection } = result
   const lines = [`  ${style.green(style.marks.passed)} ${engine.padEnd(engineColumn)}${describePin(inspection.pin)} ${result.action === 'installed' ? 'installed' : 'was already installed'}`]
-  if (inspection.executablePath !== undefined) lines.push(`${indent}${inspection.executablePath}`)
-  else lines.push(`${indent}${inspection.folder}`)
-  if (inspection.sha256 !== undefined) lines.push(`${indent}${style.dim(`${inspection.pin.kind === 'archive' ? 'archive' : 'products'} SHA-256 ${inspection.sha256}`)}`)
-  const hint = usageHint(engine, inspection)
-  if (hint !== undefined) lines.push(`${indent}${style.dim(hint)}`)
+  lines.push(`${indent}${inspection.folder}`)
+  if (inspection.sha256 !== undefined) lines.push(`${indent}${style.dim(`products SHA-256 ${inspection.sha256}`)}`)
   return `${lines.join('\n')}\n`
 }
 
@@ -96,7 +90,7 @@ export type InspectionReport = {
 export function renderInspections(report: InspectionReport): string {
   if (report.json) return `${JSON.stringify(inspectionsDocument(report), null, 2)}\n`
   const { style } = report
-  const titleWidth = Math.max(...report.inspections.map((inspection) => describePin(inspection.pin).length)) + 3
+  const titleWidth = Math.max(0, ...report.inspections.map((inspection) => describePin(inspection.pin).length)) + 3
   const indent = ' '.repeat(4 + engineColumn + titleWidth)
   const lines = ['', `  Pinned builds for ${describePlatform(report.platform)}, in ${dirname(report.folders.browsers)}`, '']
   for (const inspection of report.inspections) {
@@ -104,8 +98,8 @@ export function renderInspections(report: InspectionReport): string {
     const head = `  ${pin.engine.padEnd(engineColumn)}${describePin(pin).padEnd(titleWidth)}`
     const refusal = pinRefusal(pin)
     if (inspection.state === 'installed') {
-      lines.push(`${head}${style.green(style.marks.passed)} installed${inspection.sha256 === undefined ? '' : style.dim(` · ${pin.kind === 'archive' ? 'archive' : 'products'} SHA-256 ${inspection.sha256}`)}`)
-      lines.push(`${indent}${inspection.executablePath ?? inspection.folder}`)
+      lines.push(`${head}${style.green(style.marks.passed)} installed${inspection.sha256 === undefined ? '' : style.dim(` · products SHA-256 ${inspection.sha256}`)}`)
+      lines.push(`${indent}${inspection.folder}`)
     } else if (inspection.state === 'damaged') {
       // Only a pin `retest install` installs is ever damaged, so running it again is a fix it accepts.
       lines.push(`${head}${style.red(style.marks.failed)} not as recorded in ${inspection.folder}`)
@@ -129,7 +123,8 @@ export function renderInspections(report: InspectionReport): string {
     ...(damaged === 0 ? [] : [style.red(`  ${damaged === 1 ? 'One build does' : `${damaged} builds do`} not match ${damaged === 1 ? 'its record' : 'their records'}.`)]),
     ...(unverifiable === 0 ? [] : [style.red(`  ${unverifiable === 1 ? 'One folder holds a build' : `${unverifiable} folders hold builds`} that Retest does not install and did not check.`)]),
   ]
-  lines.push('', ...(closing.length === 0 ? ['  Nothing was downloaded.'] : closing), '')
+  // The heading's blank line already closes a list with no build in it.
+  lines.push(...(report.inspections.length === 0 ? [] : ['']), ...(closing.length === 0 ? ['  Nothing was downloaded.'] : closing), '')
   return lines.join('\n')
 }
 
@@ -147,17 +142,15 @@ export type ListedBuild = {
   readonly engine: string
   readonly title: string
   readonly version: string
-  readonly build?: string
   readonly platform: BuildPlatform
   readonly source: string
   readonly pinnedSha256: string | null
   readonly state: BuildInspection['state']
   readonly folder: string
-  readonly executablePath?: string
   readonly sha256?: string
   readonly installedAt?: string
   readonly problems: readonly string[]
-  readonly licences: PinnedLicences
+  readonly licences: BuildPin['licences']
   readonly install: { readonly command: string } | { readonly refused: string; readonly missingNotices?: readonly string[] }
 }
 
@@ -173,13 +166,11 @@ function inspectionsDocument(report: InspectionReport): { readonly schemaVersion
         engine: pin.engine,
         title: pin.title,
         version: pin.version,
-        ...(pin.kind === 'archive' && pin.build !== undefined ? { build: pin.build } : {}),
         platform: pin.platform,
-        source: pin.kind === 'archive' ? pin.archive.url : `${pin.repository}@${pin.commit}`,
-        pinnedSha256: pin.kind === 'archive' ? (pin.archive.sha256 ?? null) : null,
+        source: `${pin.repository}@${pin.commit}`,
+        pinnedSha256: null,
         state: inspection.state,
         folder: inspection.folder,
-        ...(inspection.executablePath === undefined ? {} : { executablePath: inspection.executablePath }),
         ...(inspection.sha256 === undefined ? {} : { sha256: inspection.sha256 }),
         ...(inspection.installedAt === undefined ? {} : { installedAt: inspection.installedAt }),
         problems: inspection.problems,
@@ -190,8 +181,3 @@ function inspectionsDocument(report: InspectionReport): { readonly schemaVersion
   }
 }
 
-// How a target comes to run what was installed: an Electron target runs it once its executablePath names it.
-function usageHint(engine: BuildEngine, inspection: BuildInspection): string | undefined {
-  if (inspection.executablePath === undefined) return undefined
-  return engine === 'electron' ? 'An electron() target runs it once its executablePath names this path.' : undefined
-}

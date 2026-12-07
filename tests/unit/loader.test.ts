@@ -2,7 +2,7 @@ import type { ResolveFnOutput, ResolveHookContext } from 'node:module'
 import type { NodeFacts } from '../../src/cli/doctor/checks.ts'
 import type { ProjectPaths, TsconfigRead } from '../../src/loader/tsconfig.ts'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -11,7 +11,7 @@ import { chromium } from '../../src/config/define.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer, testProcessFlags } from '../../src/loader/node.ts'
 import { matchAlias, projectResolver } from '../../src/loader/resolve.ts'
-import { findTsconfig, parseJsonWithComments, readTsconfig } from '../../src/loader/tsconfig.ts'
+import { parseJsonWithComments, readTsconfig } from '../../src/loader/tsconfig.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -325,6 +325,14 @@ describe('loader tsconfig', () => {
     return root
   }
 
+  function findTsconfig(folder: string): string | undefined {
+    for (let current = resolve(folder); ; current = dirname(current)) {
+      const candidate = join(current, 'tsconfig.json')
+      if (statSync(candidate, { throwIfNoEntry: false })?.isFile() === true) return candidate
+      if (dirname(current) === current) return undefined
+    }
+  }
+
   function aliasesOf(folder: string) {
     const found = findTsconfig(folder)
     assert.ok(found !== undefined, `a tsconfig.json is at or above ${folder}`)
@@ -351,17 +359,6 @@ describe('loader tsconfig', () => {
 
     test('keeps positions, so an error names the place in the file', () => {
       assert.throws(() => parseJsonWithComments('{\n  // note\n  "a": 1\n  "b": 2\n}'), /line 4 column 3/)
-    })
-  })
-
-  describe('findTsconfig', () => {
-    test('finds the tsconfig.json in the folder or the nearest one above it, and none where there is none', () => {
-      const root = project({ 'tsconfig.json': '{}', 'tests/deep/a.ts': '' })
-      assert.equal(findTsconfig(join(root, 'tests/deep')), join(root, 'tsconfig.json'))
-      const nested = project({ 'tsconfig.json': '{}', 'tests/tsconfig.json': '{}' })
-      assert.equal(findTsconfig(join(nested, 'tests')), join(nested, 'tests/tsconfig.json'))
-      const folder = project({ 'tsconfig.json/readme': 'a folder with the name, not a file' })
-      assert.notEqual(findTsconfig(folder), join(folder, 'tsconfig.json'))
     })
   })
 

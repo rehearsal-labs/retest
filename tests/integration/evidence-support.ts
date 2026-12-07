@@ -11,7 +11,7 @@ import { buildReport } from '../../src/reporters/html/build-report.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
 import { countParts } from '../../src/reporters/format.ts'
 import { readHeldProcess } from '../../src/shared/process-system.ts'
-import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { filesHolding, repositoryRoot } from './cli-harness.ts'
 
 const evidenceRoot = join(repositoryRoot, '.retest/evidence-targets')

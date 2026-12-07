@@ -6,6 +6,7 @@ import { readCallOptions } from './call-options.ts'
 import { formatValue } from './format-value.ts'
 import { misuse } from './misuse.ts'
 import { isThenable } from './operation.ts'
+import { article } from '../protocol/dialogs.ts'
 
 /** A dialog the parent handed to the test, which the test answers through the page that showed it. */
 export class AppDialog implements Dialog {
@@ -85,8 +86,4 @@ export function readOpening(kind: 'dialog' | 'popup', run: TestRun, action: unkn
     return returned
   }
   return { action: returning, timeoutMs: read.timeoutMs }
-}
-
-function article(word: string): string {
-  return /^[aeiou]/.test(word) ? 'an' : 'a'
 }

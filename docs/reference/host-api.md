@@ -1,0 +1,104 @@
+# Host API reference
+
+After this page you can run Retest programmatically from Node.js, enforce parent-side host checks and AI checks, limit concurrent sessions, keep failing pages open, and drive standalone agent sessions.
+
+## Package entry points
+
+- `@rehearsal-labs/retest`: test authoring API (`test`, `expect`, `secret`, `inbox`, `defineConfig`, browser helpers, `EvaluatorFactory`, `OptionChoice`, `ScrollDelta`, `SecretContext`, `InboxContext`, `InboxMessage`).
+- `@rehearsal-labs/retest/runner`: `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
+- `@rehearsal-labs/retest/protocol`: event/result/command/failure types and schemas, `parse`, `testId`, `testTitle`, `eventSchemaUrl`, `resultSchemaUrl`, `eventsFile`, `resultFile`, `logsFolder`, `formatSessionId`, `testWarning`, `isWarned`, `mustCheckRule`, `rawAccessUsed`, `passedWithRawAccess`.
+- `@rehearsal-labs/retest/agent`: `AgentHost` and `AgentSession` for browser automation without test files.
+- `@rehearsal-labs/retest/playwright`: Playwright compatibility entry used by `--playwright`.
+- `@rehearsal-labs/retest/evaluation/ai-sdk`: Vercel AI SDK judge adapter (`createAiSdkEvaluatorWith`).
+
+## Run tests from code (`runFiles`)
+
+Build a config in memory with `defineConfig` and `validateConfig(value, label)`, resolve secrets with `resolveSecrets(config, env)`, and call `runFiles(options, reporters)`. See [examples/host/host.ts](../../examples/host/host.ts) for a complete runnable host.
+
+```ts
+import { chromium, defineConfig } from '@rehearsal-labs/retest'
+import { defaultTimeouts, resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
+
+const loaded = validateConfig(
+  defineConfig({
+    apps: { web: chromium({ baseUrl }) },
+    secrets: { password: () => vault.read('password') },
+  }),
+  '/work/host.config.ts',
+)
+if (!loaded.ok) throw new Error(loaded.failure.message)
+const secrets = resolveSecrets(loaded.config, {})
+if (!secrets.ok) throw new Error(secrets.failure.message)
+
+const result = await runFiles(
+  {
+    files: [file],
+    rootDir: root,
+    apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets },
+    timeouts: defaultTimeouts,
+    outputDir,
+    headless: true,
+    signal: new AbortController().signal,
+    lastRunFile: false,
+  },
+  [reporter],
+)
+```
+
+Key `RunOptions` fields:
+
+- `signal`: `AbortSignal` to stop a run cleanly (`'SIGTERM'` exits 143; `'SIGINT'` or a `Failure` object exits 130).
+- `testEnvironment`: explicit environment passed to test processes (`env()` secret variables are always removed).
+- `forbidOnly`: message string that refuses `test.only` before any test starts.
+- `strict`: `true` exits 2 on rule warnings and refuses `{ raw: true }` tests.
+- `diagnostics` and `recording`: override config blocks for one run; `media: { executable, ffmpeg? }` overrides native media binaries.
+- `lastRunFile`: custom path or `false` to skip writing `.retest/last-run.json`.
+- Multiple `runFiles` calls can run concurrently in one process with separate roots and output folders.
+
+## Host checks and host AI checks
+
+- **`RunOptions.hostChecks`:** keyed by POSIX relative file path or `testId(file, title)`. Runs in Retest's own process after a passing test body and `afterEach` hooks, before screenshots and teardown. Two kinds:
+  - `{ kind: 'address', origin, path?, app?, name?, id?, timeoutMs? }`
+  - `{ kind: 'text', text, ignoreCase?, absent?, app?, name?, id?, timeoutMs? }` (reads `document.body.innerText` of top-level document; pair `absent: true` with an `address` check).
+- **`RunOptions.hostEvaluations`:** required parent-side AI checks keyed by file or test id (`{ id, criteria, evidence, judge?, context?, timeoutMs? }`). Runs after `hostChecks` pass.
+- A host check or host AI check keyed to a `test.skip` test ends the run with `host_check_failed` (exit 2) so test code cannot waive required checks.
+
+## Requirements and provenance
+
+- **`RunOptions.requirement`:** `{ version, checks?: Record<id, sha256> }`. Requires every host check to carry an `id` and binds each id to its content fingerprint. Passing `checks` back freezes the requirement: any changed, missing or extra check fails before any test starts.
+- **`RunOptions.appBuilds`:** records app build metadata in `execution.appBuilds`.
+- Every attempt records `execution` (loaded module hashes, config fingerprint, runtime, sessions, `startingState`) and `ending` (`passed`, `assertion_failed`, `required_check_failed`, `check_error`, `action_failed`, `setup_failed`, `timed_out`, `crashed`, `cancelled`, `outcome_unknown`, `inconclusive`, `evaluation_error`, `test_error`, `cleanup_failed`, `not_run`, `skipped`).
+
+## Preparation, cleanup and session budgets
+
+- **`RunOptions.prepare`:** keyed by file or test id with `{ prepare({ attemptId, signal }), cleanup?({ prepared, failed }), backendData?: 'reused' | 'external', apps?, timeoutMs?, cleanupTimeoutMs? }`. Runs after locks/leases/sessions are acquired and before pages open; `cleanup` runs whenever `prepare` ran.
+- **`SessionBudget` and `RunOptions.sessions`:** `new SessionBudget({ perOwner, host })` shared across `runFiles` and `AgentHost` in one process. Pass `sessions: { owner, budget, waitMs? }`. Attempts acquire all app sessions at once in FIFO order and release them when contexts close.
+
+## Keep a failing page (`keep` and `runLine`)
+
+Pass `keep: 'on-failure' | 'always'` on a single-test, single-target `runFiles` call to receive `{ result, held, notHeld }`:
+
+```ts
+const { result, held } = await runFiles({ ...options, selection: { locations: [{ file, line }] }, keep: 'on-failure' }, [reporter])
+if (held !== undefined) {
+  const answer = await runLine(held, "await expect(page.getByText('Order #')).toBeVisible()")
+  await held.release()
+}
+```
+
+`runLine` executes one test line in a fresh test-file process under Retest's rules (except a line with no check is allowed) and returns `{ status, failure, steps, looks, events }`. Call `held.release()` to close the browser, context, routes, sessions and managed app server.
+
+## Standalone agent sessions (`AgentHost`)
+
+`AgentHost` (`@rehearsal-labs/retest/agent`) drives browsers directly without test files, sharing the same drivers, R1/R7/R8 guards and `SessionBudget`:
+
+- `host.open({ owner, app, purpose, target, engine, baseUrl, state?, secrets?, locks?, holdMs?, waitMs? })` opens a leased session (`AgentSession`).
+- `session.act(command)` runs navigation, click, hover, fill, press, select, check, uncheck or scroll by `locator` or pinned `ref`.
+- `session.observe(locator)` returns up to 100 elements with pinned `ref`s (valid only for the same session, document and unchanged match); `session.recipe(ref, locator)` verifies a durable locator resolves to that exact node.
+- `session.observePage()`, `session.saveState()`, `session.frame()`, `session.frameSource()`, `session.check(hostCheck, requirement)`, `session.renew()`, `session.end()`, `host.stop(reason)`, `host.close()`.
+- Agent sessions write no run folder or events.
+
+## Reading run folders and trust boundary
+
+- `readRunFolder(folder)` validates a run folder against schema v1 and returns `{ source, result, events, warnings }` (rebuilding incomplete runs from `events.jsonl`).
+- For untrusted test code: take verdicts from `runFiles`'s return value and in-memory reporter events (passing retained events through `context.redactEvent` in `onRunEnd` when function secrets were used), and run Retest inside your own OS/container isolation because the test process runs as the same user.

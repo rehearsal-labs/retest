@@ -1,6 +1,6 @@
 # WebKit
 
-Retest drives WebKit through the Playwright driver, on the WebKit build that Playwright 1.65.1 installs (`retest install webkit`), on macOS, Linux and Windows. The [guide](../guide.md#webkit) says how to configure a WebKit target. This page lists where WebKit ends a shared case otherwise than Chrome, and why.
+Retest drives WebKit through the Playwright driver, on the WebKit build that Playwright 1.65.1 installs (`retest install webkit`), on macOS, Linux and Windows. [Run tests](../run.md#browsers-and-targets) says how to configure a WebKit target. This page lists where WebKit ends a shared case otherwise than Chrome, and why.
 
 ## Engine differences
 

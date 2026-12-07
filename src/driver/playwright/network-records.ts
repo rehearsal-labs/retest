@@ -5,7 +5,7 @@ import type { BrowserContext, ConsoleMessage, JSHandle, Page, Request, Response 
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { isGuardReport } from './guard.ts'
-import { frameOf } from './network-documents.ts'
+import { frameOf, withoutFragment } from './network-documents.ts'
 
 // Lane B4, the console and network records on the Playwright driver, from the page's own events: `console`,
 // `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`, and on Chromium the context's events of a
@@ -444,11 +444,6 @@ function frameNamed(page: Page, url: string): FrameRole | undefined {
   if (matching.length === 0) return undefined
   if (matching.every((frame) => frame === main)) return 'main'
   return matching.every((frame) => frame !== main) ? 'child' : undefined
-}
-
-function withoutFragment(url: string): string {
-  const hash = url.indexOf('#')
-  return hash === -1 ? url : url.slice(0, hash)
 }
 
 /**

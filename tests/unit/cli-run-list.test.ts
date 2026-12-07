@@ -188,7 +188,7 @@ describe('run without a config', () => {
     test('rejects an unknown reporter with a suggestion', async () => {
       assert.match(
         await rejected([file, ...browser, '--reporter', 'json']),
-        /--reporter must be human, jsonl, agent or html, received "json"\. Did you mean jsonl\?/,
+        /--reporter must be human, jsonl, agent, html or junit, received "json"\. Did you mean jsonl\?/,
       )
     })
 

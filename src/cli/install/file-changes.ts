@@ -7,7 +7,7 @@ import { Deadline } from '../../protocol/deadline.ts'
 import { errorCode } from '../../shared/error-code.ts'
 
 // The renames and removals an install makes in the cache. Windows refuses to rename or remove a file another program
-// holds open, which a virus scanner does for a moment with each file an unpack has just written, so there such a
+// holds open, which a virus scanner does for a moment with each file an install has just written, so there such a
 // refusal is tried again for a while. Each change settles as done or as one clause saying why not, and is never
 // thrown: a removal that fails after the build was placed must not undo the install, and one that fails while the
 // install is already refusing must not hide the refusal.
@@ -18,7 +18,7 @@ export type ChangeOptions = { readonly platform: NodeJS.Platform; readonly signa
 /** How a change ended: done, or why not, as a clause with no full stop, and whether it ended because of a stop. */
 export type Settled = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly stopped: boolean }
 
-/** How long Windows is given to let go of a file, as a virus scanner holds each file an unpack has just written. */
+/** How long Windows is given to let go of a file, as a virus scanner holds each file an install has just written. */
 const defaultWaitMs = 10_000
 
 /**
@@ -30,7 +30,7 @@ export type FileChange = { readonly run: () => Promise<void>; readonly folder: s
 /**
  * Removes a file or a folder and everything in it, if it is there.
  *
- * @example await removePath('/…/browsers/downloads/electron.zip', { platform: process.platform, signal })
+ * @example await removePath('/…/retest/media/media-….staging-…', { platform: process.platform, signal })
  */
 export function removePath(path: string, options: ChangeOptions): Promise<Settled> {
   return settleChange({ run: () => rm(path, { recursive: true, force: true }), folder: dirname(path) }, options)

@@ -147,7 +147,7 @@ async function openSettled(path: string, hooks: ReadHooks): Promise<{ readonly o
  * The SHA-256 of a regular file's bytes, or why there is none, opened as `openRegularFile` opens it, and read again
  * when it was swapped for another meanwhile. A problem is a sentence that names the path.
  *
- * @example await readFileSha256('/…/Electron.app/Contents/MacOS/Electron') // { kind: 'file', sha256: 'ca7e…' }
+ * @example await readFileSha256('/…/retest/media/media-…/retest-media') // { kind: 'file', sha256: 'ca7e…' }
  */
 export async function readFileSha256(path: string, options: HashReadOptions = {}): Promise<FileReading> {
   const stopped = readingStopped(options)

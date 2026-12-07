@@ -1,4 +1,6 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
+import type { RecordingSettings } from '../../config/read-recording.ts'
+import type { RecordingConfig } from '../../config/types.ts'
 import type { ExitCode } from '../../protocol/events.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { Reporter } from '../../reporters/reporter.ts'
@@ -24,15 +26,17 @@ import { readTargetPairs } from '../app-pairs.ts'
 import { flag, list, parseArguments, value, type ParsedArguments } from '../arguments.ts'
 import { configBaseUrls, singleBaseUrl } from '../base-urls.ts'
 import { defaultConfigFile, findConfig, missingConfig } from '../config-file.ts'
-import { isContinuousIntegration, onlyInContinuousIntegration } from '../continuous-integration.ts'
+import { gitHubStepSummary, gitHubWorkspace, isContinuousIntegration, isGitHubActions, onlyInContinuousIntegration } from '../continuous-integration.ts'
 import { CliError, UsageError } from '../errors.ts'
 import { statIfPresent } from '../file-system.ts'
 import { readTestScope, selectionArguments, selectionOptions } from '../selection.ts'
 import { shouldUseColor, terminalMarks } from '../terminal.ts'
 import { readFileArguments } from '../test-files.ts'
+import { watchRun } from '../watch.ts'
 import { configFile } from './session.ts'
 
-const reporterNames = ['human', 'jsonl', 'agent', 'html'] as const
+const reporterNames = ['human', 'jsonl', 'agent', 'html', 'junit'] as const
+const recordModes = ['off', 'on', 'on-failure'] as const
 type ReporterName = (typeof reporterNames)[number]
 
 const timeoutList = formatTimeouts(defaultTimeouts)
@@ -50,13 +54,13 @@ const options = {
   ...selectionOptions,
   reporter: value({
     placeholder: '<name>',
-    description: `Terminal output: ${listWords(reporterNames)}. jsonl prints only event lines.\nhtml prints the human report and writes report.html in the run folder`,
+    description: `Terminal output: ${listWords(reporterNames)}. jsonl prints only event lines.\nhtml prints the human report and writes report.html in the run folder.\njunit prints the human report and writes junit.xml in the run folder`,
     choices: reporterNames,
   }),
   output: value({ placeholder: '<dir>', description: 'New folder for the run. Default: .retest/runs/<time>' }),
   timeouts: value({
     placeholder: '<list>',
-    description: `Budgets in milliseconds, such as action=500,test=3000.\nDefaults: ${timeoutList}`,
+    description: `Timeouts in milliseconds, such as action=500,test=3000.\nDefaults: ${timeoutList}`,
   }),
   workers: value({
     placeholder: '<n>',
@@ -74,6 +78,12 @@ const options = {
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
   keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --strict only'),
+  record: value({
+    placeholder: '<when>',
+    description: `Record each test's app as video: ${listWords(recordModes)}.\nReplaces the config's record and keep. Refuses off when required is true`,
+    choices: recordModes,
+  }),
+  watch: flag('Run the chosen tests, then watch for changes and run again.\nPress q or Ctrl+C to stop'),
 }
 
 export const runCommand: Command = {
@@ -88,6 +98,7 @@ export const runCommand: Command = {
     'The run folder keeps events.jsonl, result.json, logs and screenshots.',
     'When a coding agent is detected, the short agent report is printed unless you pick --reporter or --no-agent.',
     'test.only keeps only the tests it marks, and the report warns. When CI is set, a run with test.only fails before any test runs, unless --allow-only is given.',
+    'When GITHUB_ACTIONS is set, Retest prints a GitHub error annotation for each failed check. When GITHUB_STEP_SUMMARY is set, Retest adds a summary table to that file.',
     'With --keep it runs one test in the session holder. When the test fails, it prints the short trace and keeps the screen open for retest session.',
   ].join('\n'),
   options,
@@ -100,16 +111,20 @@ export const runCommand: Command = {
     if (parsed.flag('keep')) return runKept(args, dependencies, connectClient)
     const plan = await planRun(parsed, dependencies)
     if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
-    const { reporter, onOutput } = await createReporter(plan, dependencies)
-    const watched = watchRunEnd(reporter)
-    const runOptions = { ...plan.options, ...(onOutput === undefined ? {} : { onOutput }) }
-    const result = await dependencies.runFiles(runOptions, [watched.reporter])
-    const unseen = result.failure
-    if (unseen !== undefined && !isDeepStrictEqual(unseen, watched.shown()?.failure)) {
-      const label = createStyle(shouldUseColor(dependencies.stderr, dependencies.env)).red('error')
-      dependencies.stderr.write(`${label}: ${unseen.message}\n`)
+    const execute = async (current: RunPlan): Promise<ExitCode> => {
+      const { reporters, onOutput } = await createReporters(current, dependencies)
+      const [primary, ...extra] = reporters
+      const watched = watchRunEnd(primary)
+      const runOptions = { ...current.options, ...(onOutput === undefined ? {} : { onOutput }) }
+      const result = await dependencies.runFiles(runOptions, [watched.reporter, ...extra])
+      const unseen = result.failure
+      if (unseen !== undefined && !isDeepStrictEqual(unseen, watched.shown()?.failure)) {
+        const label = createStyle(shouldUseColor(dependencies.stderr, dependencies.env)).red('error')
+        dependencies.stderr.write(`${label}: ${unseen.message}\n`)
+      }
+      return dependencies.signal.aborted ? interruptedExitCode(dependencies.signal) : result.exitCode
     }
-    return dependencies.signal.aborted ? interruptedExitCode(dependencies.signal) : result.exitCode
+    return parsed.flag('watch') ? watchRun({ plan, dependencies, execute }) : execute(plan)
   },
 }
 
@@ -152,6 +167,9 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
+  if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
+  if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
+  const recording = recordingOverride(parsed.value('record'), config?.recording)
   const runFolder = parsed.value('output') ?? defaultRunFolder(new Date())
   const outputDir = resolve(cwd, runFolder)
   checkRunFolder(runFolder, outputDir)
@@ -171,6 +189,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
     ...(parsed.flag('strict') ? { strict: true } : {}),
+    ...(recording === undefined ? {} : { recording }),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
@@ -180,6 +199,17 @@ function readCount(flagName: string, value: string | undefined): number | undefi
   if (value === undefined) return undefined
   if (!/^[1-9]\d*$/.test(value)) throw new UsageError(`${flagName} takes a whole number from 1, not ${value}.`)
   return Number(value)
+}
+
+function recordingOverride(mode: string | undefined, configured: RecordingSettings | undefined): RecordingConfig | undefined {
+  if (mode === undefined) return undefined
+  if (mode === 'off') {
+    if (configured?.required === true) throw new UsageError('--record off cannot go with recording.required: true in the config. Remove --record off, or set recording.required to false.')
+    return configured === undefined ? { record: false } : { nativeWithholding: configured.nativeWithholding, record: false }
+  }
+  const apps = configured === undefined || configured.apps.size === 0 ? {} : { apps: Object.fromEntries(configured.apps) }
+  const kept = configured === undefined ? {} : { nativeWithholding: configured.nativeWithholding, fps: configured.fps, size: configured.size, required: configured.required, ...apps }
+  return { ...kept, record: true, keep: mode === 'on-failure' ? 'failures' : 'all' }
 }
 
 type Mode = { kind: 'browser'; browser: string } | { kind: 'config'; config: LoadedConfig }
@@ -255,21 +285,29 @@ function checkRunFolder(runFolder: string, outputDir: string): void {
   }
 }
 
-type ChosenReporter = { reporter: Reporter; onOutput?: (output: ChildOutput) => void }
+type ChosenReporters = { reporters: [Reporter, ...Reporter[]]; onOutput?: (output: ChildOutput) => void }
 
-// Only the reporter the run prints with is loaded. This run keeps no screen, so the agent report can say how to keep one.
-async function createReporter(plan: RunPlan, dependencies: CliDependencies): Promise<ChosenReporter> {
+// Only the reporters the run uses are loaded. This run keeps no screen, so the agent report can say how to keep one.
+async function createReporters(plan: RunPlan, dependencies: CliDependencies): Promise<ChosenReporters> {
   const { reporter: name, runFolder } = plan
-  const { stdout, stderr } = dependencies
-  if (name === 'jsonl') return { reporter: (await import('../../reporters/jsonl.ts')).createJsonlReporter({ stdout }) }
-  if (name === 'agent') {
-    const plain = { strict: plan.options.strict === true }
-    return { reporter: (await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain }) }
-  }
+  const { stdout, stderr, env } = dependencies
+  const strict = plan.options.strict ?? (plan.options.apps.kind === 'config' && plan.options.apps.config.strict === true)
+  const annotate = isGitHubActions(env) && name !== 'jsonl'
+  const summaryFile = gitHubStepSummary(env)
+  const extra = annotate || summaryFile !== undefined
+    ? [(await import('../../reporters/github.ts')).createGitHubReporter({ stdout, annotate, summaryFile, workspace: gitHubWorkspace(env), runFolder, strict })]
+    : []
+  if (name === 'jsonl') return { reporters: [(await import('../../reporters/jsonl.ts')).createJsonlReporter({ stdout }), ...extra] }
+  if (name === 'agent') return { reporters: [(await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain: { strict: plan.options.strict === true } }), ...extra] }
   const { createHumanReporter } = await import('../../reporters/human.ts')
-  const human = createHumanReporter({ stdout, stderr, color: shouldUseColor(stdout, dependencies.env), marks: terminalMarks(stdout, dependencies.env), runFolder })
-  const reporter = name === 'html' ? (await import('../../reporters/html/reporter.ts')).createHtmlReporter({ terminal: human, stdout, runFolder, directory: resolve(dependencies.cwd, runFolder) }) : human
-  return { reporter, onOutput: (output) => human.onOutput(output) }
+  const human = createHumanReporter({ stdout, stderr, color: shouldUseColor(stdout, env), marks: terminalMarks(stdout, env), runFolder })
+  const directory = resolve(dependencies.cwd, runFolder)
+  const primary = name === 'html'
+    ? (await import('../../reporters/html/reporter.ts')).createHtmlReporter({ terminal: human, stdout, runFolder, directory })
+    : name === 'junit'
+      ? (await import('../../reporters/junit.ts')).createJunitReporter({ terminal: human, stdout, runFolder, directory, strict })
+      : human
+  return { reporters: [primary, ...extra], onOutput: (output) => human.onOutput(output) }
 }
 
 // `retest run <file>[:line] --keep`: one call to the session holder, which runs the test with every rule a run has and

@@ -8,7 +8,7 @@ The founder publishes the first version, 0.1.0, by hand. Every later version goe
 
 1. Choose a commit on `main`. Write down its full 40-character SHA.
 2. Choose a version above every version on npm, written `X.Y.Z`. Retest publishes no prereleases.
-3. When the commit changes the door for coding agents, run its hand test, `examples/door-sample/HAND-TEST.md`, in Claude Code and in Codex.
+3. When the commit changes the coding-agent flow (`--keep`, `session`, `mcp`, `guide` or the skill), run the hand test in Claude Code and Codex before promoting: pack the build (`npm run build && npm pack`), install the tarball into two fresh copies of `examples/door-sample`, run `npx retest init --yes` and remove `tests/example.retest.ts`, configure `retest mcp` (`.mcp.json` for Claude Code; `~/.codex/config.toml` with `tool_timeout_sec = 600` for Codex), and prompt each agent with `"The checkout test fails. Fix it."`. When finished, `npx retest run tests/checkout.retest.ts` must pass, `git diff --stat` must touch only app code (nothing under `tests/`), and `npx retest session list` must report no open sessions.
 4. Open Actions, choose Promote, run it from `main`, and enter the commit and the version.
 
 From a terminal:
@@ -105,9 +105,9 @@ Every third-party action is pinned by its full commit SHA, with the version in a
 
 ## How long a full run takes
 
-Each lane on each platform gets as many shards as its recorded time there needs: the lane's total divided by its target, rounded up. The targets are 360 seconds of tests for a macOS browser or native shard, 300 for a Linux shard and 150 for a unit shard. Files go largest first into the emptiest shard, so no shard ends more than its largest file past its target. With the current durations the full matrix has these shards:
+Each suite on each platform gets as many shards as its recorded time there needs: the suite's total divided by its target, rounded up. The targets are 360 seconds of tests for a macOS browser or native shard, 300 for a Linux shard and 150 for a unit shard. Files go largest first into the emptiest shard, so no shard ends more than its largest file past its target. With the current durations the full matrix has these shards:
 
-| Lane | macOS arm64 | Linux x64 | Linux arm64 | Windows x64 |
+| Suite | macOS arm64 | Linux x64 | Linux arm64 | Windows x64 |
 | --- | --- | --- | --- | --- |
 | Build and types | 1 | 1 | 1 | 1 |
 | Unit | 9 | 6 | 6 | 8 |
@@ -161,7 +161,7 @@ npm lets a package name a trusted publisher only once the package exists, so 0.1
   npm pkg delete private
   ```
 
-  In the same commit, change the line in `docs/guide.md` that says the package is not published and is marked private. Leave the version at 0.0.0. Push the commit to `main`.
+  Leave the version at 0.0.0. Push the commit to `main`.
 
 - [ ] **3. Choose the commit and run the gates on it.** Take that commit or any later one on `main`, and write down its full SHA. Run CI on it and wait for every job to pass:
 

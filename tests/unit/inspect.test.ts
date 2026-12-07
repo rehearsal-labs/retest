@@ -422,6 +422,13 @@ describe('inspect looks and timeline rendering', () => {
     test('without looks, the assertion counts its own attempts', () => {
       assert.deepEqual(render([passed('page', 'o1')]), ["✓ toBeVisible getByTestId('saved')  40 ms, 2 looks"])
     })
+
+    test('names looks that gave no answer, with or without earlier looks', () => {
+      const failedWithLook: EventBody = { type: 'assertion.failed', ...scope, session: 'page', matcher: 'toHaveText', locator: saved, expected: truncateText('$53'), actual: truncateText('$12'), attempts: 14, unanswered: 1, durationMs: 5000, observationId: 'o1', failure: { class: 'check_failed', message: 'mismatch' } }
+      assert.deepEqual(render([look('o1', 'page'), failedWithLook]), ["✗ toHaveText getByTestId('saved')  5s  check_failed", '  looked 14 times, 1 gave no answer, failed on o1: 1 match, text "Saved"'])
+      const failedNoLook: EventBody = { type: 'assertion.failed', ...scope, session: 'page', matcher: 'toBeVisible', locator: saved, expected: truncateText('visible'), actual: null, attempts: 1, unanswered: 1, durationMs: 100, failure: { class: 'session_lost', message: 'lost' } }
+      assert.deepEqual(render([failedNoLook]), ["✗ toBeVisible getByTestId('saved')  100 ms  session_lost", '  looked 1 time, 1 gave no answer'])
+    })
   })
 
   describe('what a look saw', () => {

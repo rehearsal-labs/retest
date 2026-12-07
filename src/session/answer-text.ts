@@ -8,7 +8,7 @@ import { ruleInMessage } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { failureLabel } from '../reporters/format.ts'
 import { keepWords } from '../reporters/keep-offer.ts'
-import { traceLines, traceWidth } from '../reporters/trace.ts'
+import { seconds, traceLines, traceWidth } from '../reporters/trace.ts'
 import { listWords } from '../shared/list-words.ts'
 import { endingWords, holderEndWords } from './endings.ts'
 import { closeAnswerSchema, endAnswerSchema, helloAnswerSchema, listAnswerSchema, lookAnswerSchema, openAnswerSchema, refusedAs, runAnswerSchema, traceAnswerSchema, tryAnswerSchema } from './wire.ts'
@@ -209,12 +209,18 @@ function lookLines(look: LookAnswer): string[] {
   ]
 }
 
-function treeOfLook(look: LookAnswer): string[] {
+/**
+ * A look's tree under the label `tree`: why it was not read, that it holds nothing, or each node under its parent, then
+ * how many more there are and `hint`, how a look sees them. A report, where no look follows, passes no hint.
+ *
+ * @example treeOfLook({ tree }, '') // ['  tree     button "Save"']
+ */
+export function treeOfLook(look: Pick<LookAnswer, 'tree' | 'within'>, hint = ` Look inside one part with in, such as ${look.within === undefined ? "in 'navigation'" : 'a smaller part'}.`): string[] {
   const { tree } = look
   if (tree.state === 'not-read') return wrapLabelled('tree', `not read. ${tree.reason}`, 3)
   if (tree.lines.length === 0) return [labelled('tree', look.within === undefined ? 'nothing a person can act on, and nothing that announces itself' : 'nothing a person can act on in this part')]
   const lines = tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line)}`, traceWidth))
-  if (tree.left > 0) lines.push(`${under}and ${tree.left} more. Look inside one part with in, such as ${look.within === undefined ? 'in \'navigation\'' : 'a smaller part'}.`)
+  if (tree.left > 0) lines.push(`${under}and ${tree.left} more.${hint}`)
   return lines
 }
 
@@ -299,10 +305,6 @@ function wrapped(text: string, width: number): string[] {
 function cut(text: string, width: number): string {
   const characters = [...text]
   return characters.length <= width ? text : `${characters.slice(0, Math.max(0, width - 1)).join('')}…`
-}
-
-function seconds(milliseconds: number): string {
-  return `${(milliseconds / 1000).toFixed(1)}s`
 }
 
 function sessionLine(session: SessionFacts, now: number): string {

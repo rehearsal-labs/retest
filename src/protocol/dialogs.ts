@@ -149,10 +149,10 @@ function says(text: string | undefined): string {
   return text === undefined || text === '' ? '' : ` that says ${quoteText(text)}`
 }
 
-function capitalize(text: string): string {
+export function capitalize(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 }
 
-function article(word: string): string {
+export function article(word: string): string {
   return /^[aeiou]/.test(word) ? 'an' : 'a'
 }

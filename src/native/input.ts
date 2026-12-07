@@ -472,7 +472,7 @@ function bounds(deadline: Deadline, signal: AbortSignal): RequestBounds {
   return { timeoutMs: deadline.commandTimeoutMs, signal }
 }
 
-function notSent(failure: Failure): DispatchedRequest {
+export function notSent(failure: Failure): DispatchedRequest {
   return { result: { ok: false, failure: { ...failure, details: { ...failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }
 }
 
@@ -481,7 +481,7 @@ function sentFailure(failure: Failure): DispatchedRequest {
 }
 
 // The furthest of two dispatch states: unknown over sent over not sent.
-function worst(first: InputDispatch, second: InputDispatch): InputDispatch {
+export function worst(first: InputDispatch, second: InputDispatch): InputDispatch {
   if (first === 'unknown' || second === 'unknown') return 'unknown'
   return first === 'sent' || second === 'sent' ? 'sent' : 'not_sent'
 }

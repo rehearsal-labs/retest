@@ -17,7 +17,7 @@ import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { freePort, holdPort, isListening, screenStreamRefused, startExecutor, watchExecutor } from './executor-process.ts'
 import { checkXcode, nativePins } from './executors.ts'
-import { appNames, nativeExecutionIdentity, readAppBundle, runtimeIdentity } from './identity.ts'
+import { appNames, nativeExecutionIdentity, readAppBundle, refused, runtimeIdentity } from './identity.ts'
 import { childEnvironment, commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, recordedIdentity, runCommand } from './processes.ts'
 import { iosSimulatorResetPolicy } from './reset-policy.ts'
 import { NativeAppSession, NativeError, SerialLane } from './session.ts'
@@ -159,17 +159,6 @@ export async function installOnSimulator(tools: NativeTools, udid: string, appPa
   return simctl(tools, ['install', udid, appPath], bounds)
 }
 
-/** Launches an installed app with simctl, outside XCTest, with its arguments and its environment through simctl's prefix. */
-export async function launchOnSimulator(tools: NativeTools, udid: string, bundleId: string, launch: LaunchSpec, bounds: RequestBounds): Promise<CommandResult> {
-  const environment = Object.fromEntries(Object.entries(launch.environment).map(([name, value]) => [`SIMCTL_CHILD_${name}`, value]))
-  return runCommand(tools.xcrun, ['simctl', 'launch', udid, bundleId, ...launch.arguments], { ...bounds, environment, hiddenVariables: tools.hiddenVariables })
-}
-
-/** Terminates an app on a simulator with simctl. */
-export async function terminateOnSimulator(tools: NativeTools, udid: string, bundleId: string, bounds: RequestBounds): Promise<CommandResult> {
-  return simctl(tools, ['terminate', udid, bundleId], bounds)
-}
-
 /**
  * Whether an app's process runs on a simulator, from the simulator's own launchd: a running app is listed as
  * `UIKitApplication:<bundle id>[…]` with its pid. A simulator's processes are the Mac's own, so each comes with its
@@ -189,11 +178,6 @@ export async function simulatorAppProcesses(tools: NativeTools, udid: string, bu
     if (presence.state === 'present') processes.push({ pid: Number(pid), command: presence.command, startedAt: presence.startedAt })
   }
   return { ok: true, running: processes.length > 0, pids: processes.map((entry) => entry.pid), processes }
-}
-
-/** Erases a shut-down simulator's contents and settings. */
-export async function eraseSimulator(tools: NativeTools, udid: string, bounds: RequestBounds): Promise<CommandResult> {
-  return simctl(tools, ['erase', udid], bounds)
 }
 
 /** Shuts a simulator down; one already shut down counts as done. */
@@ -718,10 +702,6 @@ async function simctlJson(tools: NativeTools, args: readonly string[], bounds: R
 
 function simctlFailure(name: string, result: CommandResult): Failure {
   return { class: result.cleanupProblems.length > 0 ? 'cleanup_failed' : result.timedOut ? 'timeout' : 'setup_failed', message: describeCommand(name, result) }
-}
-
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
-  return { ok: false, failure: { class: 'setup_failed', message } }
 }
 
 // Marks a refusal that came before any simulator could exist and left nothing running.

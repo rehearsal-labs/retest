@@ -344,10 +344,6 @@ const lockFile = 'build.lock'
 
 type RecordContext = { readonly pin: ExecutorPin; readonly pins: NativePinSet; readonly key: string; readonly architecture: string; readonly folder: string; readonly options: EnsureBuildOptions }
 
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
-  return { ok: false, failure: { class: 'setup_failed', message } }
-}
-
 /**
  * Why the installed Xcode is not the pinned one, or undefined when it is.
  *
@@ -605,4 +601,8 @@ async function takeBuildLock(folder: string, tools: NativeTools): Promise<{ read
   if (held.ok) return { ok: true, release: () => endHolder(held.holder) }
   if (held.reason === 'held') return refused(`Another process holds the build lock ${path}: it is building this executor into ${folder}.`)
   return refused(held.reason)
+}
+
+export function refused(message: string): { readonly ok: false; readonly failure: Failure } {
+  return { ok: false, failure: { class: 'setup_failed', message } }
 }

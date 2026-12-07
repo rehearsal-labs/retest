@@ -1,5 +1,4 @@
 import type { FailureDetail } from '../../protocol/failures.ts'
-import type { NavigationCause } from '../../protocol/page-facts.ts'
 import type { TestResult } from '../../protocol/result.ts'
 import type { EventOfType } from '../../reporters/run-record.ts'
 import type { Style } from '../../reporters/style.ts'
@@ -18,12 +17,13 @@ import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
 import { describeRouteChange } from '../../reporters/routes.ts'
-import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describePage, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
+import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describeLooksCount, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
 import { describeLeaseParts } from '../../runner/resources.ts'
 import { describeHostCheck, hostCheckPage } from '../../reporters/host-checks.ts'
 import { visibleLength } from '../../reporters/style.ts'
 import { describeVariant } from '../../reporters/targets.ts'
-import { describeObserved, timelineEntries } from './looks.ts'
+import { timelineEntries } from './looks.ts'
+import { describeLook, describeLooks, describeNavigation } from '../../reporters/html/timeline-view.ts'
 
 export type TimelineOptions = { style: Style; runFolder: string; targets: RunTargets }
 
@@ -268,14 +268,6 @@ function describeAction(event: ActionEvent): string {
   return `${describeWrittenAction(event) ?? `${event.command}${target}`}${typed(event)}${notes.join('')}${page}`
 }
 
-const causes: Record<NavigationCause, string> = { goto: 'by goto', action: 'by an action', page: 'by the page' }
-
-// A run from before titles and causes has neither, and the line claims neither.
-function describeNavigation(event: EventOfType<'navigation'>): string {
-  const cause = event.cause === undefined ? '' : `, ${causes[event.cause]}`
-  return `navigated to ${describePage(event.url, event.title)}${cause}`
-}
-
 type AssertionEvent = EventOfType<'assertion.passed'> | EventOfType<'assertion.failed'>
 
 // A locator assertion's looks go on the line under it, ending with the one its verdict rested on. A pass the test
@@ -284,30 +276,22 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
   const passed = event.type === 'assertion.passed'
   const mark = passed ? style.green(style.marks.passed) : style.red(style.marks.failed)
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
+  const unanswered = event.unanswered ?? 0
   const facts = [
     formatDuration(event.durationMs),
-    ...(looks.length === 0 ? [plural(event.attempts, 'look')] : []),
+    ...(looks.length === 0 && unanswered === 0 ? [plural(event.attempts, 'look')] : []),
     ...(event.soft === true ? ['soft'] : []),
     ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : []),
   ]
   const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : ''
   const line = `${mark} ${event.matcher}${target}  ${style.dim(facts.join(', '))}${failed}`
-  if (looks.length === 0) return [line]
+  if (looks.length === 0 && unanswered === 0) return [line]
+  const looked = describeLooksCount(unanswered > 0 ? event.attempts : looks.length, unanswered)
+  if (looks.length === 0) return [line, looked]
   const named = looks.find((look) => look.observationId === event.observationId)
-  const looked = `looked ${plural(looks.length, 'time')}`
   if (event.observationId === undefined) return [line, `${looked}, last ${describeLook(looks.at(-1))}`]
   const verdict = `${passed ? 'passed' : 'failed'} on ${named === undefined ? event.observationId : describeLook(named)}`
   return [line, `${looked}, ${verdict}`]
-}
-
-function describeLook(look: Look | undefined): string {
-  return look === undefined ? '' : `${look.observationId}: ${describeObserved(look.observed)}`
-}
-
-// Looks no assertion claimed, such as those of a check the run stopped while it looked.
-function describeLooks(looks: readonly Look[], last: Look): string {
-  const looked = `looked at ${describeLocator(last.locator)}`
-  return looks.length === 1 ? `${looked}, ${describeLook(last)}` : `${looked} ${plural(looks.length, 'time')}, last ${describeLook(last)}`
 }
 
 function hostCheckFacts(event: EventOfType<'host_check.passed'> | EventOfType<'host_check.failed'>): string {

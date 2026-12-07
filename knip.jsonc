@@ -28,6 +28,7 @@
     "proofs/**",
     "media/**",
     "supervisor/**",
-    "tests/types/fixtures/**"
+    "tests/types/fixtures/**",
+    "site/**"
   ]
 }

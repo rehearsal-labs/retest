@@ -662,7 +662,7 @@ function frameSourceOf(page: OwnedPage): ((identity: RecordIdentity) => FrameSou
   return (identity) => page.frameSource(identity)
 }
 
-function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
+export function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
   return 'frameSource' in page && typeof page.frameSource === 'function'
 }
 

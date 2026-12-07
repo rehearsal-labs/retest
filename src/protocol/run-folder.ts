@@ -65,9 +65,18 @@ const appSlugLength = 24
  * @example failureScreenshotFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb') // 'artifacts/examples-task-retest-ts-sa-<hash>-k3v9q0x2mb-failure.png'
  */
 export function failureScreenshotFile(testId: string, attemptId: string, app?: string): string {
-  const attempt = safeAttemptId.test(attemptId) ? attemptId : slug(attemptId)
   const named = app === undefined ? '' : `-${slug(app, appSlugLength)}`
-  return `artifacts/${slug(testId, screenshotSlugLength)}-${attempt}${named}-failure.png`
+  return `artifacts/${attemptName(testId, attemptId)}${named}-failure.png`
+}
+
+/**
+ * Where a file of a failed attempt's steps goes, in a folder named as its failure screenshot is: `steps.json`, and each
+ * step's picture by its number.
+ *
+ * @example stepFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb', '1.png') // 'artifacts/examples-task-retest-ts-sa-<hash>-k3v9q0x2mb-steps/1.png'
+ */
+export function stepFile(testId: string, attemptId: string, name: string): string {
+  return `artifacts/${attemptName(testId, attemptId)}-steps/${name}`
 }
 
 /** Where diagnostics artifacts go: one JSON lines file for each session of each attempt. */
@@ -80,9 +89,13 @@ export const diagnosticsFolder = 'diagnostics'
  * @example diagnosticsFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb') // 'diagnostics/examples-task-retest-ts-sa-<hash>-k3v9q0x2mb.jsonl'
  */
 export function diagnosticsFile(testId: string, attemptId: string, app?: string): string {
-  const attempt = safeAttemptId.test(attemptId) ? attemptId : slug(attemptId)
   const named = app === undefined ? '' : `-${slug(app, appSlugLength)}`
-  return `${diagnosticsFolder}/${slug(testId, screenshotSlugLength)}-${attempt}${named}.jsonl`
+  return `${diagnosticsFolder}/${attemptName(testId, attemptId)}${named}.jsonl`
+}
+
+// The start of each file name of an attempt: its test's slug, then its attempt id, kept as it is when Retest made it.
+function attemptName(testId: string, attemptId: string): string {
+  return `${slug(testId, screenshotSlugLength)}-${safeAttemptId.test(attemptId) ? attemptId : slug(attemptId)}`
 }
 
 /**

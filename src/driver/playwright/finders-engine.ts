@@ -1,5 +1,6 @@
 import type { LookFacts, ObservedFacts, WithheldFact } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
+import type { NearRequest } from '../../shared/near-match.ts'
 import type { FrameView, InView } from './finders-viewport.ts'
 import { randomBytes } from 'node:crypto'
 import { observedItemLimit } from '../../protocol/commands.ts'
@@ -153,6 +154,25 @@ export const lookEngineSource: string = String.raw`(() => {
     const code = text.charCodeAt(titleLimit - 1)
     return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
   }
+  const cleanNear = (value) => value.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
+  const nearOf = (near) => {
+    const roots = [document], safe = (text, el) => !text || (el && typedFieldOf(el) !== undefined && holdsTypedValue(text, el)) ? '' : text
+    for (let i = 0; i < roots.length; i += 1) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot)
+    if (near.attr) {
+      const seen = new Set()
+      for (const root of roots) for (const el of root.querySelectorAll('[' + near.attr + ']')) { const text = isVisible(el) ? safe(cleanNear(el.getAttribute(near.attr) || ''), el) : ''; if (text && text.length <= 200 && seen.size < 100) seen.add(text) }
+      return [...seen]
+    }
+    const sought = cleanNear(near.text || ''), lower = sought.toLowerCase()
+    let bestExact, bestFold
+    if (sought) for (const root of roots) for (const el of root.querySelectorAll('*')) {
+      if (skipped.includes(el.localName) || ((el.localName === 'html' || el.localName === 'body') && el.children.length > 0)) continue
+      const text = safe(cleanNear(writtenTextOf(el)), el), exact = text.includes(sought)
+      if (!text || text.length <= sought.length || text.length > 500 || text.includes(withheldText) || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
+      if (exact) { if (bestExact === undefined || text.length < bestExact.length) bestExact = text } else if (bestFold === undefined || text.length < bestFold.length) bestFold = text
+    }
+    return bestExact !== undefined ? [bestExact] : bestFold !== undefined ? [bestFold] : []
+  }
   // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one.
   // The value and the enabled state are read as Playwright's checks read them (finders-states.ts), and the facts a check
   // or a read asked for in 'wanted' besides (finders-states.ts, finders-reads-source.ts).
@@ -178,6 +198,7 @@ export const lookEngineSource: string = String.raw`(() => {
     if (wanted.classes && classesWithheld === undefined) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
     if (wanted.texts) read.facts = textsOf(found, wanted.texts === 'inner')
     if (classesWithheld !== undefined) read.facts = { ...read.facts, withheld: classesWithheld, holdsFieldValue: true }
+    if (found.length === 0 && wanted.near) { const near = nearOf(wanted.near); if (near.length > 0) read.near = near }
     if (found.length !== 1) return read
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }
@@ -305,6 +326,7 @@ export type EngineRead = {
   frame?: FrameFacts
   classes?: string[]
   facts?: ObservedFacts
+  near?: string[]
 }
 
 /** The document an answer ran in, as it stood: its address and title, each cut at Retest's limit, their whole lengths, and its change count. */
@@ -336,6 +358,7 @@ const readSchema: Schema<EngineRead> = s.object({
   frame: s.optional(frameFactsSchema),
   classes: s.optional(s.array(s.string())),
   facts: s.optional(observedFactsSchema),
+  near: s.optional(s.array(s.string())),
 })
 
 const answerSchema: Schema<EngineAnswer> = s.object({
@@ -361,6 +384,7 @@ export type AnswerFlags = {
   readonly frameCheck?: boolean
   readonly frameView?: boolean
   readonly facts?: LookFacts | undefined
+  readonly near?: NearRequest | undefined
 }
 
 let requests = 0
@@ -388,7 +412,8 @@ export function collectPart(request: string, group: number): string {
 export function answerPart(request: string, groups: number, flags: AnswerFlags = {}): string {
   const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}${flags.frameView === true ? 'v' : ''}`
   // The facts a check or a read asked for cross as base64url, which holds no character a selector reads.
-  const facts = flags.facts === undefined ? '' : `:${Buffer.from(JSON.stringify(flags.facts)).toString('base64url')}`
+  const payload = flags.facts === undefined && flags.near === undefined ? undefined : { ...flags.facts, ...(flags.near === undefined ? {} : { near: flags.near }) }
+  const facts = payload === undefined ? '' : `:${Buffer.from(JSON.stringify(payload)).toString('base64url')}`
   return ownPart(lookEngineName, `a:${request}:${groups}:${letters}${facts}`)
 }
 

@@ -318,7 +318,7 @@ describe('assertion look scheduling and navigation deadlines', () => {
     let spent = 0
     let looks = 0
     const time = { now: () => clock.now() + spent, sleep: clock.sleep }
-    const { runPage } = inProcessRun(file, () => {
+    const { runPage, events } = inProcessRun(file, () => {
       looks++
       if (looks === 1) return { ok: true, kind: 'observe', observation: observationOf([{ text: 'Saving', visible: true }]) }
       spent = Math.max(spent, 116 - clock.now())
@@ -327,6 +327,9 @@ describe('assertion look scheduling and navigation deadlines', () => {
     const verdict = await clock.runUntil(runPage(({ page }) => expect(page.getByTestId('saved-task')).toHaveText('Saved')))
     assert.equal(verdict.failure?.class, 'check_failed', JSON.stringify(verdict.failure))
     assert.match(verdict.failure?.message ?? '', /Saving/)
+    const failed = events().find((event) => event.type === 'assertion.failed')
+    assert.equal(failed?.attempts, looks, 'counts every look sent, including those that gave no answer')
+    assert.equal(failed?.unanswered, looks - 1, 'records how many looks gave no answer')
     assert.ok(time.now() >= 120, `the check looked until its time was up, ${time.now()} ms of 120`)
   })
 
