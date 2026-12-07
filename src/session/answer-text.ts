@@ -209,21 +209,23 @@ function lookLines(look: LookAnswer): string[] {
   ]
 }
 
-function treeOfLook(look: LookAnswer): string[] {
+/**
+ * A look's tree under the label `tree`: why it was not read, that it holds nothing, or each node under its parent, then
+ * how many more there are and `hint`, how a look sees them. A report, where no look follows, passes no hint.
+ *
+ * @example treeOfLook({ tree }, '') // ['  tree     button "Save"']
+ */
+export function treeOfLook(look: Pick<LookAnswer, 'tree' | 'within'>, hint = ` Look inside one part with in, such as ${look.within === undefined ? "in 'navigation'" : 'a smaller part'}.`): string[] {
   const { tree } = look
   if (tree.state === 'not-read') return wrapLabelled('tree', `not read. ${tree.reason}`, 3)
   if (tree.lines.length === 0) return [labelled('tree', look.within === undefined ? 'nothing a person can act on, and nothing that announces itself' : 'nothing a person can act on in this part')]
   const lines = tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line)}`, traceWidth))
-  if (tree.left > 0) lines.push(`${under}and ${tree.left} more. Look inside one part with in, such as ${look.within === undefined ? 'in \'navigation\'' : 'a smaller part'}.`)
+  if (tree.left > 0) lines.push(`${under}and ${tree.left} more.${hint}`)
   return lines
 }
 
-/**
- * One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
- *
- * @example treeLine({ role: 'button', name: 'Save', depth: 0, states: [] }) // 'button "Save"'
- */
-export function treeLine(line: TreeLine): string {
+// One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
+function treeLine(line: TreeLine): string {
   const name = line.name === '' ? '' : ` ${JSON.stringify(line.name)}`
   // A password field, and a field Retest typed a secret into, say so among their states, and nothing of their value.
   const states = line.valueWithheld === undefined ? line.states : [...line.states, line.valueWithheld]

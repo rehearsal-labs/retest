@@ -1324,7 +1324,7 @@ export class RunSession {
     const { context, pages, diagnostics, recorder } = opened
     const evaluations = this.#evaluations.attempt({ context, pages, hostChecks: described.hostEvaluations, runSignal: this.#options.signal, diagnostics: Object.freeze({ snapshot: (app: string) => diagnostics.snapshot(app) }), ...(recorder === undefined ? {} : { recordings: recorder }) })
     // A run that records keeps a picture and the tree of each step of the pages it records, for a test that fails.
-    const steps = recorder === undefined ? undefined : new AttemptSteps(context, pages.filter((page) => recordsApp(this.#recording, page.app, this.#pixels)))
+    const steps = recorder === undefined ? undefined : new AttemptSteps(context, pages, new Set(pages.flatMap(({ app }) => (recordsApp(this.#recording, app, this.#pixels) ? [app] : []))))
     const { report, running, popups } = await this.#runBody(child, pages, described, planned.config, evaluations, steps)
     let checked: CheckedPages | undefined
     try {
@@ -1358,7 +1358,6 @@ export class RunSession {
     const verdict = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()])
-    if (verdict !== undefined) this.#writeSteps(steps)
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
     if (pageLost(verdict)) await this.#hearLoss(pages)
     const browserLost = pages.some((page) => !this.#connected(page.browser))
@@ -1377,6 +1376,7 @@ export class RunSession {
     const { cleanupFailures, leftOpen } = await this.#closePages(context, [...popups.open(), ...pages].filter((page) => page !== kept))
     for (const { session } of popups.all()) this.#policy?.pageLeft(recordIdentity(described, session.owner.app, session.sessionId), 'session_ended')
     const problem = verdict ?? unsaved
+    if (problem !== undefined || cleanupFailures.length > 0) this.#writeSteps(steps)
     const hostChecks = checked === undefined ? {} : { checked: checked.results }
     const crashed = report.crashed === true ? { crashed: true } : {}
     const seen = [...observed, ...(diagnosed.failure === undefined ? [] : [diagnosed.failure]), ...(unsaved === undefined ? [] : [unsaved])]
@@ -1658,7 +1658,10 @@ export class RunSession {
       attemptId,
       ...(variant === undefined ? {} : { variant }),
       timeouts,
-      emit: (body, origin) => this.#emitFor(described, body, origin),
+      emit: (body, origin, named) => {
+        const sequence = this.#emitFor(described, body, origin)
+        named?.(sequence)
+      },
       ...(config.variants ? { fillSecret } : {}),
       redactor: this.#redactor,
       touch: new Set(pages.filter((page) => page.touch).map(({ app }) => app)),
@@ -1672,7 +1675,7 @@ export class RunSession {
       // Lane D9: only a test that asked for raw access has a browser of its own to share, and is typed no secret.
       ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
       ...this.#testIdAttribute(),
-      ...(steps === undefined ? {} : { stepPictures: (app: string) => steps.take(app) }),
+      ...(steps === undefined ? {} : { stepPictures: (app: string, skipped: string | undefined) => steps.take(app, skipped) }),
     })
     // The test is known as running only while its body runs, as before: a browser lost while it settles is the
     // next test's problem, not this one's.
@@ -1846,14 +1849,14 @@ export class RunSession {
     return planned.config.variants ? { ...described, variant: targets } : described
   }
 
-  // Every event of an attempt carries its variant, which the child never sends.
-  #emitFor({ variant }: Pick<Described, 'variant'>, body: EventBody, origin?: EventOrigin): void {
+  // Every event of an attempt carries its variant, which the child never sends. Answers the sequence it was written with.
+  #emitFor({ variant }: Pick<Described, 'variant'>, body: EventBody, origin?: EventOrigin): number {
     if (body.type === 'native.ended') this.#nativeEnded.add(body.sessionId)
     this.#keeper?.note(body)
     if (body.type === 'assertion.passed' && body.neverMatched === true) this.#neverMatchedChecks += 1
-    if (variant === undefined || !('attemptId' in body)) this.#events.emit(body, origin)
-    else this.#events.emit({ ...body, variant, variantKey: variantKey(variant) }, origin)
+    const { sequence } = variant === undefined || !('attemptId' in body) ? this.#events.emit(body, origin) : this.#events.emit({ ...body, variant, variantKey: variantKey(variant) }, origin)
     this.#observe(body)
+    return sequence
   }
 
   // What a run that records, or has a capture policy, reads of its attempts' events once they are written: steps for AI

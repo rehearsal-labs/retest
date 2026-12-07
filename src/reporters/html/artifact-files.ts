@@ -70,6 +70,7 @@ export class ArtifactFiles {
   readonly #pictures = new Map<string, PictureFile>()
   readonly #diagnostics = new Map<string, DiagnosticsFile>()
   readonly #videos = new Map<string, VideoFile>()
+  readonly #steps = new Map<string, StepsFile>()
 
   constructor(directory: string) {
     this.#directory = directory
@@ -116,6 +117,14 @@ export class ArtifactFiles {
 
   /** A failed attempt's `steps.json` by its reference. */
   steps(reference: string): StepsFile {
+    const known = this.#steps.get(reference)
+    if (known !== undefined) return known
+    const read = this.#readSteps(reference)
+    this.#steps.set(reference, read)
+    return read
+  }
+
+  #readSteps(reference: string): StepsFile {
     const read = readArtifactFile(this.#directory, reference, { maxBytes: maxDiagnosticsBytes })
     if (!read.ok) return { ok: false, reference, reason: read.reason, message: read.message }
     const unreadable: FileProblem = { ok: false, reference, reason: 'not_readable', message: 'The file is not the steps record Retest writes.' }

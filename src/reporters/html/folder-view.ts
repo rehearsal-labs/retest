@@ -32,14 +32,16 @@ export function folderView(context: ReportContext): Markup | undefined {
   return section(html`${missing.length === 0 ? undefined : html`<h4>Named by the records, not readable here</h4><div class="table-wrap"><table><thead><tr><th scope="col">File</th><th scope="col">Refused as</th><th scope="col">Why</th><th scope="col">Named by</th></tr></thead><tbody>${missingRows}</tbody></table></div>`}${unreferenced.length === 0 ? undefined : html`<h4>In the folder, named by no record</h4><div class="table-wrap"><table><thead><tr><th scope="col">File</th><th scope="col">Size</th><th scope="col">Note</th></tr></thead><tbody>${extraRows}</tbody></table></div>${more(unreferenced.length)}`}${refused.length === 0 ? undefined : html`<h4>Not followed</h4><div class="table-wrap"><table><thead><tr><th scope="col">Entry</th><th scope="col">Refused as</th><th scope="col">Why</th></tr></thead><tbody>${refusedRows}</tbody></table></div>${more(refused.length)}`}${truncated ? html`<p class="muted small">The folder holds more entries than the listing reads, so these lists may be short.</p>` : undefined}`)
 }
 
-// Each attempt's steps file, and the pictures it names, when the attempt kept its steps.
+// The steps file of each attempt that failed, and the pictures it names, when the attempt kept its steps.
 function stepReferences({ input, files }: ReportContext): ArtifactReference[] {
-  const attempts = new Map(input.events.flatMap((event) => 'testId' in event && 'attemptId' in event && event.testId !== undefined && event.attemptId !== undefined ? [[`${event.testId} ${event.attemptId}`, { testId: event.testId, attemptId: event.attemptId }] as const] : []))
-  return [...attempts.values()].flatMap(({ testId, attemptId }) => {
+  return input.events.flatMap((event) => {
+    if (event.type !== 'test.finished' || (event.status !== 'failed' && event.status !== 'error')) return []
+    const { testId, attemptId } = event
     const path = stepFile(testId, attemptId, 'steps.json')
     const read = files.steps(path)
-    const pictures = read.ok ? read.record.steps.flatMap((step) => (step.picture === undefined ? [] : [step.picture])) : []
-    return (read.ok ? [path, ...pictures] : []).map((each): ArtifactReference => ({ path: each, kind: 'screenshot', namedBy: 'steps.json', testId, attemptId }))
+    if (!read.ok) return []
+    const pictures = read.record.steps.flatMap((step): ArtifactReference[] => ('picture' in step ? [{ path: step.picture, kind: 'screenshot', namedBy: 'steps.json', testId, attemptId }] : []))
+    return [{ path, kind: 'steps', namedBy: 'steps.json', testId, attemptId }, ...pictures]
   })
 }
 

@@ -46,31 +46,31 @@ export function diagnosticsView(summaries: readonly DiagnosticsSummary[], events
 }
 
 /**
- * The console and network rows of a test between two times on its timeline, after `fromMs` and up to `toMs`, as one
- * step shows them. The artifacts are read once, when this is made.
+ * The console and network rows of one app between two times on its test's timeline, after `fromMs` and up to `toMs`,
+ * as one step shows them, at most as many of each as a session shows.
  *
- * @example diagnosticsBetween(test, events, files)(1200, 1450)
+ * @example diagnosticsBetween(test, events, files)('web', 1200, 1450)
  */
-export function diagnosticsBetween(test: TestResult, events: readonly TestEvent[], files: ArtifactFiles): (fromMs: number, toMs: number) => Markup {
+export function diagnosticsBetween(test: TestResult, events: readonly TestEvent[], files: ArtifactFiles): (app: string, fromMs: number, toMs: number) => Markup {
   const clock = timelineClock(events)
-  const summaries = test.diagnostics ?? []
-  const lines = summaries.flatMap((summary) => {
-    const file = summary.path === undefined ? undefined : files.diagnostics(summary.path)
-    return file?.ok === true ? file.lines : []
-  })
-  const entries = lines.filter((line): line is ConsoleRecord | RuntimeErrorRecord => line.type === 'console' || line.type === 'runtime_error')
-  const requests = requestRows(lines)
-  const browser = browserOf(test.execution?.sessions ?? [], summaries[0]?.sessionId ?? '')
-  const captured = (kind: 'console' | 'network'): boolean => summaries.some((summary) => summary[kind].state === 'complete' || summary[kind].state === 'partial')
-  return (fromMs, toMs) => {
+  return (app, fromMs, toMs) => {
+    const own = (test.diagnostics ?? []).filter((summary) => (summary.app ?? app) === app)
+    const read = own.map((summary) => (summary.path === undefined ? undefined : files.diagnostics(summary.path)))
+    const lines = read.flatMap((file) => (file?.ok === true ? file.lines : []))
     const within = (time: string): boolean => {
       const at = clock.at(time)
       return at !== undefined && at > fromMs && at <= toMs
     }
-    const consoleRows = entries.filter((entry) => within(entry.time)).map((entry) => consoleRow(entry, clock))
-    const requestLines = requests.filter((row) => within(row.request.time)).map((row) => requestRow(row, clock, browser))
-    const none = (kind: 'console' | 'network', what: string): Markup => html`<p class="muted small">${captured(kind) ? `No ${what} in this step.` : `This test kept no ${kind} records.`}</p>`
-    return html`${consoleRows.length === 0 ? none('console', 'console lines') : consoleTable('console', consoleRows)}${requestLines.length === 0 ? none('network', 'requests') : networkTable(requestLines)}`
+    const entries = lines.filter((line): line is ConsoleRecord | RuntimeErrorRecord => (line.type === 'console' || line.type === 'runtime_error') && within(line.time))
+    const requests = requestRows(lines).filter((row) => within(row.request.time))
+    const browser = browserOf(test.execution?.sessions ?? [], own[0]?.sessionId ?? '')
+    const none = (kind: 'console' | 'network', what: string): Markup => {
+      if (!own.some((summary) => summary[kind].state === 'complete' || summary[kind].state === 'partial')) return html`<p class="muted small">This test kept no ${kind} records of ${app}.</p>`
+      return html`<p class="muted small">${read.every((file) => file?.ok === true) ? `No ${what} in this step.` : `The ${kind} records of ${app} are not readable here. Console and network below says why.`}</p>`
+    }
+    const consoleRows = html`${consoleTable('console', entries.slice(0, shownEntries).map((entry) => consoleRow(entry, clock)))}${more(entries.length, shownEntries)}`
+    const requestLines = html`${networkTable(requests.slice(0, shownRequests).map((row) => requestRow(row, clock, browser)))}${more(requests.length, shownRequests)}`
+    return html`${entries.length === 0 ? none('console', 'console lines') : consoleRows}${requests.length === 0 ? none('network', 'requests') : requestLines}`
   }
 }
 

@@ -126,7 +126,8 @@ function lineOf(node: TreeNode): TreeLine {
   }
 }
 
-function redactTree(tree: LookTree, redact: (text: string) => string): LookTree {
+/** A tree with every name, value and reason passed through `redact`. */
+export function redactTree(tree: LookTree, redact: (text: string) => string): LookTree {
   if (tree.state === 'not-read') return { state: 'not-read', reason: redact(tree.reason) }
   return { ...tree, lines: tree.lines.map((line) => ({ ...line, name: redact(line.name), ...(line.value === undefined ? {} : { value: redact(line.value) }) })) }
 }

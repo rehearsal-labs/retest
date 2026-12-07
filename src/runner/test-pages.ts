@@ -144,8 +144,9 @@ export function screenshotSource(runtime: RuntimeIdentity): CaptureSourceName | 
  * @example await stepPicture(context, page, 1000) // { picture: <png bytes> }
  */
 export async function stepPicture(context: PagesContext, { app, page, browser, session }: AppPage, timeoutMs: number): Promise<{ picture: Uint8Array } | { noPicture: string }> {
-  if (page instanceof NativePageAdapter) return { noPicture: 'Retest keeps a picture of each step of a web page only.' }
-  if (context.interruption() !== undefined || !context.connected(browser)) return { noPicture: 'The run stopped or the browser was gone.' }
+  if (page instanceof NativePageAdapter) return { noPicture: 'Retest keeps step pictures for web pages only.' }
+  if (context.interruption() !== undefined) return { noPicture: 'The run was stopped before the picture.' }
+  if (!context.connected(browser)) return { noPicture: 'The browser was gone, so Retest took no picture.' }
   const identity = { testId: context.testId, attemptId: context.attemptId, app, sessionId: session.sessionId }
   const source = screenshotSource(session.runtime)
   const before = withheldBy(context, identity, source, undefined, 'step')
@@ -157,7 +158,7 @@ export async function stepPicture(context: PagesContext, { app, page, browser, s
     const after = span === undefined ? undefined : await settledBy(context, identity, source, span, timeoutMs, 'step')
     return after === undefined ? { picture } : { noPicture: after.message }
   } catch (error) {
-    return { noPicture: `Retest could not take the picture: ${errorMessage(error)}` }
+    return { noPicture: `Retest could not take the picture: ${errorMessage(error)}. Run the test again to take it.` }
   }
 }
 
