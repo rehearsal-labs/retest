@@ -331,7 +331,7 @@ const treeLineSchema: Schema<TreeLine> = s.object({
   unread: s.optional(s.literal(true)),
 })
 
-const lookTreeSchema: Schema<LookTree> = s.discriminatedUnion('state', [
+export const lookTreeSchema: Schema<LookTree> = s.discriminatedUnion('state', [
   s.object({ state: s.literal('read'), lines: s.array(treeLineSchema), left: s.number({ integer: true, min: 0 }) }),
   s.object({ state: s.literal('not-read'), reason: s.string() }),
 ])

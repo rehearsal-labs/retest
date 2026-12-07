@@ -70,6 +70,17 @@ export function failureScreenshotFile(testId: string, attemptId: string, app?: s
   return `artifacts/${slug(testId, screenshotSlugLength)}-${attempt}${named}-failure.png`
 }
 
+/**
+ * Where a file of a failed attempt's steps goes, in a folder named as its failure screenshot is: `steps.json`, and each
+ * step's picture by its number.
+ *
+ * @example stepFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb', '1.png') // 'artifacts/examples-task-retest-ts-sa-<hash>-k3v9q0x2mb-steps/1.png'
+ */
+export function stepFile(testId: string, attemptId: string, name: string): string {
+  const attempt = safeAttemptId.test(attemptId) ? attemptId : slug(attemptId)
+  return `artifacts/${slug(testId, screenshotSlugLength)}-${attempt}-steps/${name}`
+}
+
 /** Where diagnostics artifacts go: one JSON lines file for each session of each attempt. */
 export const diagnosticsFolder = 'diagnostics'
 

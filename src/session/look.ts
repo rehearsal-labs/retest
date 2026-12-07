@@ -99,6 +99,17 @@ async function treeOf(screen: LookScreen, recipe: LocatorRecipe | undefined, sig
   return { ok: true, tree: { state: 'not-read', reason: read.failure.message } }
 }
 
+/**
+ * The whole page's tree, as a look reads it, with every text redacted, or why it was not read. Never throws.
+ *
+ * @example await pageTree(page, (text) => redactor.redact(text), 1000) // { state: 'read', lines: [...], left: 0 }
+ */
+export async function pageTree(page: OwnedPage, redact: (text: string) => string, timeoutMs: number): Promise<LookTree> {
+  if (!hasTree(page)) return { state: 'not-read', reason: noTreeReason }
+  const read = await page.readTree({ limit: treeLimit }, timeoutMs)
+  return redactTree(read.ok ? treeLines(read.tree) : { state: 'not-read', reason: read.failure.message }, redact)
+}
+
 function treeLines(tree: PageTree): LookTree {
   return { state: 'read', lines: tree.nodes.map(lineOf), left: tree.left }
 }

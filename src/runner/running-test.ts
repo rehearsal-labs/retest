@@ -143,6 +143,11 @@ export type RunningTestOptions = {
    * check is judged against the whole test. Without it, the attempt starts with nothing found.
    */
   matched?: MatchedLocators
+  /**
+   * Takes the picture and the tree of an app's page as each action and check ends, before the test hears how it ended,
+   * so the next step cannot change the page first. Present in a run that records.
+   */
+  stepPictures?: (app: string) => Promise<void>
 }
 
 /**
@@ -249,6 +254,8 @@ type InFlight = {
   guard: InputGuardFacts | undefined
   /** The page the command went to emulates a touch screen, as the page said when the runner asked (R7). */
   touch: boolean
+  /** When the page's answer was ready, before the step's picture, which the action's time leaves out. */
+  answeredAt?: number
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -673,7 +680,15 @@ export class RunningTest {
     if (!result.ok && result.failure.class === 'timeout') this.#navigations.writeWaiting(app)
     const earlier = result.ok && !isNavigationKind(result.kind) ? entry.navigations : this.#navigations.waiting(app)
     if (earlier !== undefined) await earlier
+    if (!isLook(command)) await this.#stepPicture(app, entry)
     this.#complete(entry)
+  }
+
+  // The step's picture, while the test still has time and no stop came.
+  async #stepPicture(app: string, entry?: InFlight): Promise<void> {
+    if (this.#options.stepPictures === undefined || this.#revocation !== undefined || this.#deadline?.reached === true) return
+    if (entry !== undefined) entry.answeredAt = monotonicClock()
+    await this.#options.stepPictures(app)
   }
 
   // A command the page answered is recorded, then answered, once.
@@ -864,7 +879,7 @@ export class RunningTest {
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, { guard: entry.guard, touch: entry.touch })
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt, () => entry.answeredAt ?? monotonicClock()), ...timing }, { guard: entry.guard, touch: entry.touch })
   }
 
   #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, asked: { readonly guard?: InputGuardFacts | undefined; readonly touch?: boolean } = {}): void {
@@ -1046,7 +1061,10 @@ export class RunningTest {
     const { testId, attemptId } = this.#options
     const request = { testId, attemptId, stepId: message.stepId, app, check, locator, timeoutMs, location, soft: message.soft === true }
     void runCheck(request, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
-      (outcome) => this.#settleCheck(message, outcome),
+      async (outcome) => {
+        await this.#stepPicture(app)
+        this.#settleCheck(message, outcome)
+      },
       (error: unknown) => {
         this.#checking.delete(id)
         const broken = failure('test_error', `Retest could not make the check ${label}: ${errorMessage(error)}`, location)

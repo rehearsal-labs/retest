@@ -13,6 +13,7 @@ import type {
   RuntimeErrorRecord,
 } from '../../protocol/diagnostics.ts'
 import type { SessionRecord } from '../../protocol/execution.ts'
+import type { TestResult } from '../../protocol/result.ts'
 import type { TestEvent } from '../run-record.ts'
 import type { ArtifactFiles } from './artifact-files.ts'
 import type { DiagnosticsFile } from './artifact-files.ts'
@@ -42,6 +43,35 @@ export function diagnosticsView(summaries: readonly DiagnosticsSummary[], events
   if (summaries.length === 0) return undefined
   const clock = timelineClock(events)
   return html`${summaries.map((summary) => sessionView(summary, clock, files, browserOf(sessions, summary.sessionId)))}`
+}
+
+/**
+ * The console and network rows of a test between two times on its timeline, after `fromMs` and up to `toMs`, as one
+ * step shows them. The artifacts are read once, when this is made.
+ *
+ * @example diagnosticsBetween(test, events, files)(1200, 1450)
+ */
+export function diagnosticsBetween(test: TestResult, events: readonly TestEvent[], files: ArtifactFiles): (fromMs: number, toMs: number) => Markup {
+  const clock = timelineClock(events)
+  const summaries = test.diagnostics ?? []
+  const lines = summaries.flatMap((summary) => {
+    const file = summary.path === undefined ? undefined : files.diagnostics(summary.path)
+    return file?.ok === true ? file.lines : []
+  })
+  const entries = lines.filter((line): line is ConsoleRecord | RuntimeErrorRecord => line.type === 'console' || line.type === 'runtime_error')
+  const requests = requestRows(lines)
+  const browser = browserOf(test.execution?.sessions ?? [], summaries[0]?.sessionId ?? '')
+  const captured = (kind: 'console' | 'network'): boolean => summaries.some((summary) => summary[kind].state === 'complete' || summary[kind].state === 'partial')
+  return (fromMs, toMs) => {
+    const within = (time: string): boolean => {
+      const at = clock.at(time)
+      return at !== undefined && at > fromMs && at <= toMs
+    }
+    const consoleRows = entries.filter((entry) => within(entry.time)).map((entry) => consoleRow(entry, clock))
+    const requestLines = requests.filter((row) => within(row.request.time)).map((row) => requestRow(row, clock, browser))
+    const none = (kind: 'console' | 'network', what: string): Markup => html`<p class="muted small">${captured(kind) ? `No ${what} in this step.` : `This test kept no ${kind} records.`}</p>`
+    return html`${consoleRows.length === 0 ? none('console', 'console lines') : consoleTable('console', consoleRows)}${requestLines.length === 0 ? none('network', 'requests') : networkTable(requestLines)}`
+  }
 }
 
 // The engines by the names failures give them, as the runner's own failure for a refused answer names them.
@@ -103,7 +133,11 @@ function consoleView(capture: ConsoleCapture, name: string, lines: readonly Diag
   if (!readable) return lost
   if (entries.length === 0) return html`${lost}<p class="muted small">The page wrote nothing to the ${name} and threw no uncaught error.</p>`
   const rows = entries.slice(0, shownEntries).map((entry) => consoleRow(entry, clock))
-  return html`${lost}<div class="table-wrap"><table><caption class="muted small">${name}</caption><thead><tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Kind</th><th scope="col">Text</th><th scope="col">Where</th></tr></thead><tbody>${rows}</tbody></table></div>${more(entries.length, shownEntries)}`
+  return html`${lost}${consoleTable(name, rows)}${more(entries.length, shownEntries)}`
+}
+
+function consoleTable(name: string, rows: readonly Markup[]): Markup {
+  return html`<div class="table-wrap"><table><caption class="muted small">${name}</caption><thead><tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Kind</th><th scope="col">Text</th><th scope="col">Where</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
 function consoleRow(entry: ConsoleRecord | RuntimeErrorRecord, clock: TimelineClock): Markup {
@@ -137,7 +171,11 @@ function networkView(capture: NetworkCapture, lines: readonly DiagnosticLine[], 
   const requests = requestRows(lines)
   if (requests.length === 0) return html`${lost}<p class="muted small">The page made no requests in the capture's scope.</p>`
   const rows = requests.slice(0, shownRequests).map((request) => requestRow(request, clock, browser))
-  return html`${lost}<div class="table-wrap"><table><caption class="muted small">network</caption><thead><tr><th scope="col">Time</th><th scope="col">Id</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col">Address</th></tr></thead><tbody>${rows}</tbody></table></div>${more(requests.length, shownRequests)}`
+  return html`${lost}${networkTable(rows)}${more(requests.length, shownRequests)}`
+}
+
+function networkTable(rows: readonly Markup[]): Markup {
+  return html`<div class="table-wrap"><table><caption class="muted small">network</caption><thead><tr><th scope="col">Time</th><th scope="col">Id</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col">Address</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
 function requestRows(lines: readonly DiagnosticLine[]): RequestRow[] {

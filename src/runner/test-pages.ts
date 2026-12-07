@@ -1,7 +1,7 @@
 import { NativePageAdapter } from './native-pool.ts'
 import { NativeError } from '../native/session.ts'
 import type { NewPageOptions, OwnedBrowser, OwnedPage, RuntimeIdentity, SessionIdentity } from '../driver/contract.ts'
-import type { CaptureSpan, PixelDecision, PixelRequest } from '../media/policy.ts'
+import type { CaptureSpan, PixelDecision, PixelRequest, ScreenshotUse } from '../media/policy.ts'
 import type { EventBody } from '../protocol/events.ts'
 import type { EvidenceReference } from '../protocol/evidence.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
@@ -136,6 +136,31 @@ export function screenshotSource(runtime: RuntimeIdentity): CaptureSourceName | 
   return runtime.kind === 'macos' ? 'window-crop' : 'executor-screen'
 }
 
+/**
+ * A picture of a web page as a step ends, kept in memory, or why there is none. The pixel capture policy is asked before
+ * and after, as for a failure screenshot, but the picture never waits for a typed secret to leave the screen: a step
+ * that ends while one may show has no picture (R1).
+ *
+ * @example await stepPicture(context, page, 1000) // { picture: <png bytes> }
+ */
+export async function stepPicture(context: PagesContext, { app, page, browser, session }: AppPage, timeoutMs: number): Promise<{ picture: Uint8Array } | { noPicture: string }> {
+  if (page instanceof NativePageAdapter) return { noPicture: 'Retest keeps a picture of each step of a web page only.' }
+  if (context.interruption() !== undefined || !context.connected(browser)) return { noPicture: 'The run stopped or the browser was gone.' }
+  const identity = { testId: context.testId, attemptId: context.attemptId, app, sessionId: session.sessionId }
+  const source = screenshotSource(session.runtime)
+  const before = withheldBy(context, identity, source, undefined, 'step')
+  if (before !== undefined && before.pending !== true) return { noPicture: before.message }
+  const askedUs = context.pixels?.clock()
+  try {
+    const picture = await page.screenshot(timeoutMs)
+    const span = askedUs === undefined ? undefined : { earliestUs: askedUs, arrivedUs: context.pixels?.clock() ?? askedUs }
+    const after = span === undefined ? undefined : await settledBy(context, identity, source, span, timeoutMs, 'step')
+    return after === undefined ? { picture } : { noPicture: after.message }
+  } catch (error) {
+    return { noPicture: `Retest could not take the picture: ${errorMessage(error)}` }
+  }
+}
+
 /** Disposes each page's browser context. A browser that is gone, or about to be closed, takes its contexts with it. */
 export async function disposePages(context: PagesContext, pages: readonly AppPage[]): Promise<Failure[]> {
   if (context.interruption() !== undefined) return []
@@ -202,13 +227,13 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   return [resultEvidence(reference, named || popup === true)]
 }
 
-// The policy's refusal of a failure screenshot, or undefined when it may be taken; none when the run has no policy. A
-// capture whose source is unknown cannot be decided on, so it is withheld.
-function withheldBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, span?: CaptureSpan): Extract<PixelDecision, { capture: false }> | undefined {
+// The policy's refusal of a screenshot, a failure's unless `use` says, or undefined when it may be taken; none when the
+// run has no policy. A capture whose source is unknown cannot be decided on, so it is withheld.
+function withheldBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, span?: CaptureSpan, use: ScreenshotUse = 'failure'): Extract<PixelDecision, { capture: false }> | undefined {
   const { pixels } = context
   if (pixels === undefined) return undefined
   if (source === undefined) return { capture: false, withheld: 'app_rules', message: `Retest does not know what takes a screenshot of ${identity.app}, so its capture policy withheld it.` }
-  const decision = pixels.decide({ identity, use: 'failure', source, ...(span === undefined ? {} : { span }) })
+  const decision = pixels.decide({ identity, use, source, ...(span === undefined ? {} : { span }) })
   return decision.capture ? undefined : decision
 }
 
@@ -222,13 +247,12 @@ async function clearedBy(context: PagesContext, identity: { testId: string; atte
   return decision.capture ? undefined : decision
 }
 
-// The policy's decision on a failure screenshot that came back, once a field a secret is in has been read since it was
-
-// taken (C-063), within `timeoutMs`; undefined when it is kept.
-async function settledBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, span: CaptureSpan, timeoutMs: number): Promise<Extract<PixelDecision, { capture: false }> | undefined> {
+// The policy's decision on a screenshot that came back, a failure's unless `use` says, once a field a secret is in has
+// been read since it was taken (C-063), within `timeoutMs`; undefined when it is kept.
+async function settledBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, span: CaptureSpan, timeoutMs: number, use: ScreenshotUse = 'failure'): Promise<Extract<PixelDecision, { capture: false }> | undefined> {
   const { pixels } = context
-  if (pixels?.settle === undefined || source === undefined) return withheldBy(context, identity, source, span)
-  const decision = await pixels.settle({ identity, use: 'failure', source, span }, Math.min(timeoutMs, settleWaitMs))
+  if (pixels?.settle === undefined || source === undefined) return withheldBy(context, identity, source, span, use)
+  const decision = await pixels.settle({ identity, use, source, span }, Math.min(timeoutMs, settleWaitMs))
   return decision.capture ? undefined : decision
 }
 

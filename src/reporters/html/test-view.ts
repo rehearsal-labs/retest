@@ -22,6 +22,7 @@ import { html, join } from './markup.ts'
 import { recordingsView } from './recordings-view.ts'
 import { replayView } from './replay-view.ts'
 import { screenshotsView } from './screenshots-view.ts'
+import { stepPanels } from './step-view.ts'
 import { targetsView } from './targets-view.ts'
 import { timelineView } from './timeline-view.ts'
 
@@ -65,7 +66,8 @@ export function warnedTestView(entry: TestEntry, context: ReportContext): Markup
 
 /**
  * A test that did not pass, open: what failed and its values first, then its screenshots, the code, its recordings, its
- * AI checks, and under them its steps, console and network, targets and replay facts, each to open.
+ * AI checks, and under them its steps, console and network, targets and replay facts, each to open. Its steps are open
+ * when the run kept a picture of each.
  *
  * @example failingTestView(entry, context)
  */
@@ -123,7 +125,8 @@ function body(entry: TestEntry, context: ReportContext): Markup {
   const openChecks = (test.evaluations ?? []).some((record) => record.verdict !== 'pass' && record.verdict !== 'not_run')
   const diagnostics = diagnosticsView(test.diagnostics ?? [], events, context.files, test.execution?.sessions ?? [])
   const replay = replayView(test)
-  return html`${failing}${ruleWarning}${raw}${notRun}${warnings}${reasons}${pictures}${code}${part('Recordings', recordings, card !== undefined)}${part('Downloads', downloads, card !== undefined)}${part('AI checks', evaluations, openChecks)}${part('Steps', timelineView(test, events), false)}${part('Console and network', diagnostics, false)}${part('Targets', targetsView(test, context), false)}${part('Replay facts', replay, false)}${commands(entry, context)}`
+  const steps = card === undefined ? undefined : stepPanels(test, events, context.files)
+  return html`${failing}${ruleWarning}${raw}${notRun}${warnings}${reasons}${pictures}${code}${part('Recordings', recordings, card !== undefined)}${part('Downloads', downloads, card !== undefined)}${part('AI checks', evaluations, openChecks)}${part('Steps', html`${steps?.note}${timelineView(test, events, steps?.panels)}`, (steps?.panels.size ?? 0) > 0)}${part('Console and network', diagnostics, false)}${part('Targets', targetsView(test, context), false)}${part('Replay facts', replay, false)}${commands(entry, context)}`
 }
 
 // A rule's warning on a test that passed: the rule, then why and what to do.

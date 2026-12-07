@@ -105,6 +105,7 @@ import { abortGraceMs, RunningTest } from './running-test.ts'
 import { attemptKey, phasesOf, scheduleRun } from './schedule.ts'
 import { AttemptScreenshots, pictureApp, ScreenshotBaselines } from './screenshot-baselines.ts'
 import { SecretFiller, secretValuesProblem, secretVariables } from './secrets.ts'
+import { AttemptSteps } from './step-pictures.ts'
 import { emptySelectionFailure, selectionProblem, testSelected, variantSelected } from './selection.ts'
 import { acquireResources, hostResources, leasePart, partFree, recordedPart, resourceNeeds, sessionResource } from './resources.ts'
 import { sessionOptionsProblem } from './sessions.ts'
@@ -1322,7 +1323,9 @@ export class RunSession {
   async #runRecorded(child: TestFileProcess, described: Described, planned: Planned, finished: Finished, opened: { context: PagesContext; pages: readonly AppPage[]; diagnostics: AttemptDiagnostics; recorder: AttemptRecorder | undefined }): Promise<Ran> {
     const { context, pages, diagnostics, recorder } = opened
     const evaluations = this.#evaluations.attempt({ context, pages, hostChecks: described.hostEvaluations, runSignal: this.#options.signal, diagnostics: Object.freeze({ snapshot: (app: string) => diagnostics.snapshot(app) }), ...(recorder === undefined ? {} : { recordings: recorder }) })
-    const { report, running, popups } = await this.#runBody(child, pages, described, planned.config, evaluations)
+    // A run that records keeps a picture and the tree of each step of the pages it records, for a test that fails.
+    const steps = recorder === undefined ? undefined : new AttemptSteps(context, pages.filter((page) => recordsApp(this.#recording, page.app, this.#pixels)))
+    const { report, running, popups } = await this.#runBody(child, pages, described, planned.config, evaluations, steps)
     let checked: CheckedPages | undefined
     try {
       if (report.endedBeforeStart !== undefined) return await this.#bodyNotRun(context, pages, report.endedBeforeStart, diagnostics, recorder)
@@ -1355,6 +1358,7 @@ export class RunSession {
     const verdict = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()])
+    if (verdict !== undefined) this.#writeSteps(steps)
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
     if (pageLost(verdict)) await this.#hearLoss(pages)
     const browserLost = pages.some((page) => !this.#connected(page.browser))
@@ -1390,6 +1394,16 @@ export class RunSession {
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
       leftOpen,
+    }
+  }
+
+  // A failed attempt's steps are written once it has ended. Steps that could not be written leave the report with none,
+  // which it says, and never change how the test ended.
+  #writeSteps(steps: AttemptSteps | undefined): void {
+    try {
+      steps?.write()
+    } catch {
+      // The report reads no steps file, and says the test kept no steps.
     }
   }
 
@@ -1608,7 +1622,7 @@ export class RunSession {
 
   // The body, settled: every command answered or reported as unknown. The test keeps hearing its pages' navigations
   // until the caller closes it, after the host checks.
-  async #runBody(child: TestFileProcess, pages: readonly AppPage[], described: Described, config: RunConfig, evaluations: AttemptEvaluations): Promise<{ report: BodyReport; running: RunningTest; popups: AttemptPopups }> {
+  async #runBody(child: TestFileProcess, pages: readonly AppPage[], described: Described, config: RunConfig, evaluations: AttemptEvaluations, steps: AttemptSteps | undefined): Promise<{ report: BodyReport; running: RunningTest; popups: AttemptPopups }> {
     const { test, testId: id, attemptId, variant } = described
     const timeouts = { ...this.#options.timeouts, ...(test.registered.timeout === undefined ? {} : { test: test.registered.timeout }) }
     const appOrigins = test.apps.flatMap((app) => originOf(config.apps.get(app)?.baseUrl) ?? [])
@@ -1658,6 +1672,7 @@ export class RunSession {
       // Lane D9: only a test that asked for raw access has a browser of its own to share, and is typed no secret.
       ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
       ...this.#testIdAttribute(),
+      ...(steps === undefined ? {} : { stepPictures: (app: string) => steps.take(app) }),
     })
     // The test is known as running only while its body runs, as before: a browser lost while it settles is the
     // next test's problem, not this one's.

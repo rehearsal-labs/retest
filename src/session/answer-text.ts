@@ -218,8 +218,12 @@ function treeOfLook(look: LookAnswer): string[] {
   return lines
 }
 
-// One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
-function treeLine(line: TreeLine): string {
+/**
+ * One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
+ *
+ * @example treeLine({ role: 'button', name: 'Save', depth: 0, states: [] }) // 'button "Save"'
+ */
+export function treeLine(line: TreeLine): string {
   const name = line.name === '' ? '' : ` ${JSON.stringify(line.name)}`
   // A password field, and a field Retest typed a secret into, say so among their states, and nothing of their value.
   const states = line.valueWithheld === undefined ? line.states : [...line.states, line.valueWithheld]

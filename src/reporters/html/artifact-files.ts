@@ -1,9 +1,12 @@
 import type { DiagnosticLine } from '../../protocol/diagnostics.ts'
+import type { StepsRecord } from '../../runner/step-pictures.ts'
 import type { ArtifactRefusal } from '../../store/artifacts.ts'
 import type { Markup } from './markup.ts'
 import { readSync } from 'node:fs'
 import { parseArtifact } from '../../diagnostics/artifact.ts'
 import { errorMessage } from '../../protocol/failures.ts'
+import { parse } from '../../protocol/schema.ts'
+import { stepsRecordSchema } from '../../runner/step-pictures.ts'
 import { checkArtifact, readArtifactFile } from '../../store/artifacts.ts'
 import { artifactLink, html } from './markup.ts'
 
@@ -23,6 +26,9 @@ export type VideoFile = { ok: true; link: Markup; container: 'mp4' | 'webm' } | 
 
 /** The exact saved JSON supplied as evaluation diagnostics, with its safe artifact link. */
 export type EvaluationDiagnosticsFile = { ok: true; text: string; link: Markup } | FileProblem
+
+/** A failed attempt's steps, as its `steps.json` records them and its shape allows. */
+export type StepsFile = { ok: true; record: StepsRecord } | FileProblem
 
 /** A session diagnostics artifact's lines, each checked against its schema, with its safe artifact link. */
 export type DiagnosticsFile = { ok: true; lines: DiagnosticLine[]; link: Markup } | FileProblem
@@ -106,6 +112,19 @@ export class ArtifactFiles {
     const link = artifactLink(reference)
     if (link === undefined) return { ok: false, reference, reason: 'invalid_reference', message: 'The reference is not inside the run folder.' }
     return { ok: true, text, link }
+  }
+
+  /** A failed attempt's `steps.json` by its reference. */
+  steps(reference: string): StepsFile {
+    const read = readArtifactFile(this.#directory, reference, { maxBytes: maxDiagnosticsBytes })
+    if (!read.ok) return { ok: false, reference, reason: read.reason, message: read.message }
+    const unreadable: FileProblem = { ok: false, reference, reason: 'not_readable', message: 'The file is not the steps record Retest writes.' }
+    try {
+      const parsed = parse(stepsRecordSchema, JSON.parse(read.bytes.toString('utf8')))
+      return parsed.ok ? { ok: true, record: parsed.value } : unreadable
+    } catch {
+      return unreadable
+    }
   }
 
   #picture(reference: string): PictureFile {
