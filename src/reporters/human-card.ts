@@ -68,7 +68,7 @@ export function renderCard(card: FailureCard, options: HumanCardOptions): string
 function heading(card: FailureCard, style: Style): string {
   const after = card.test === undefined ? describeFileProblem(card.fileProblem) : formatDuration(card.test.durationMs)
   const variant = card.variant === undefined ? '' : `  ${style.cyan(card.variant)}`
-  return `  ${style.red(style.marks.failed)} ${style.bold(card.title)}${variant}  ${style.dim(after)}`
+  return `  ${style.red(style.marks.failed)} ${style.bold(card.title)}${card.test?.repeat === undefined ? '' : ` ${style.dim(`(repeat ${card.test.repeat})`)}`}${variant}  ${style.dim(after)}`
 }
 
 // The failure first, then each other host check that failed, then the host checks that never ran.
@@ -178,7 +178,7 @@ function closing(card: FailureCard, options: HumanCardOptions): string[] {
     lines.push(field(options.style.red(failureLabel(failure.class)), messageLines(failure.message).join('\n')))
   }
   if (card.rerun !== undefined) lines.push(field('Rerun', card.rerun))
-  const inspect = formatInspectCommand({ runFolder: options.runFolder, testId: card.test?.testId, targets: card.test?.targets })
+  const inspect = formatInspectCommand({ runFolder: options.runFolder, testId: card.test?.testId, targets: card.test?.targets, repeat: card.test?.repeat })
   lines.push(field('Inspect', inspect))
   return lines
 }

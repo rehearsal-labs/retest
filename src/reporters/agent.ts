@@ -103,7 +103,7 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   for (const test of result.files.flatMap((file) => file.tests)) lines.push(...unguardedLines(test, unguarded))
   for (const test of testsNotRun(result)) lines.push(...notRunLines(test, notRunReason(result, test), targets))
   const first = cards.find((card) => card.test !== undefined)?.test
-  lines.push(`next: ${formatInspectCommand({ runFolder, testId: first?.testId, targets: first?.targets, json: true })}`)
+  lines.push(`next: ${formatInspectCommand({ runFolder, testId: first?.testId, targets: first?.targets, repeat: first?.repeat, json: true })}`)
   if (plain !== undefined) lines.push(...keepLines(result, record, targets, plain))
   return `${lines.join('\n')}\n`
 }
@@ -137,7 +137,8 @@ function firstLine(result: RunResult, targets: RunTargets): string {
   const total = totalTests(result.counts)
   const across = acrossTargets(targetSummaries(result, targets).length)
   const tests = result.files.flatMap((file) => file.tests)
-  const counted = total === 0 ? 'no tests ran' : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
+  const empty = result.shard !== undefined && result.exitCode === 0 ? `share ${result.shard.current}/${result.shard.total} has no tests to run` : 'no tests ran'
+  const counted = total === 0 ? empty : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
   const notes = runNotes(result).map((note) => `, ${note}`)
   return `retest: ${counted} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
 }
@@ -161,7 +162,7 @@ function cardLines(card: FailureCard): string[] {
   const where = card.location === undefined ? card.file : formatLine(card.location)
   const subject = card.test === undefined ? describeFileProblem(card.fileProblem) : titleWithin(card.test.name, card.test.describePath)
   return [
-    `${status} ${where} ${subject}${bracketed(card.variant)}`,
+    `${status} ${where} ${subject}${card.test?.repeat === undefined ? '' : ` (repeat ${card.test.repeat})`}${bracketed(card.variant)}`,
     ...(card.hostCheck === undefined ? failureLines(card) : hostCheckLines(card.hostCheck)),
     ...unshownDetails(card).map(([key, value]) => `  ${key} ${formatDetail(value)}`),
     ...card.alsoFailedChecks.flatMap(hostCheckLines),

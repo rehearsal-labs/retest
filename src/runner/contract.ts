@@ -1,7 +1,7 @@
 import type { LoadedConfig } from '../config/loaded.ts'
 import type { DiagnosticsConfig, RecordingConfig, SecretContext } from '../config/types.ts'
 import type { HostEvaluation } from '../protocol/evaluation.ts'
-import type { CollectedTest } from '../protocol/events.ts'
+import type { CollectedTest, Shard } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheck } from '../protocol/host-check.ts'
 import type { LastRunTest } from '../protocol/last-run.ts'
@@ -118,6 +118,8 @@ export type RunOptions = {
    * or the files that use it. Absent: one browser for each worker that has a file to run.
    */
   browsers?: number
+  shard?: Shard
+  repeatEach?: number
   /**
    * Refuses a run whose files mark any test or block with `only`, as a usage failure before any test runs. The text
    * says why, and ends the failure's message: the command line refuses `only` when CI is set, unless `--allow-only`

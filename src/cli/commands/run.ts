@@ -17,6 +17,7 @@ import { defaultTimeouts, formatTimeouts, mergeTimeouts, parseTimeouts, type Tim
 import { retestCommand } from '../../reporters/commands.ts'
 import { createStyle } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
+import { checkShard, parseCount } from '../../runner/schedule.ts'
 import { resolveSecrets } from '../../runner/secrets.ts'
 import { answerText } from '../../session/answer-text.ts'
 import { listWords } from '../../shared/list-words.ts'
@@ -70,6 +71,8 @@ const options = {
     placeholder: '<n>',
     description: `How many browsers each target's tests are spread over, each worker keeping to one.\nDefault: one for each worker, ${defaultBrowsers(defaultWorkers())} here`,
   }),
+  shard: value({ placeholder: '<i/n>', description: 'Run one share of the test files, such as 1/3.\nAn empty share exits 0 when other shares have tests' }),
+  'repeat-each': value({ placeholder: '<n>', description: 'Run each chosen test n times.\nEvery repeat is its own result' }),
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
@@ -166,6 +169,9 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   })
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
+  const shardValue = parsed.value('shard') === undefined ? undefined : checkShard(parsed.value('shard') ?? '', '--shard')
+  if (typeof shardValue === 'string') throw new UsageError(shardValue)
+  const repeatEach = readCount('--repeat-each', parsed.value('repeat-each'))
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
   if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
   if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
@@ -185,6 +191,8 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(scope.selection === undefined ? {} : { selection: scope.selection }),
     ...(workers === undefined ? {} : { workers }),
     ...(browsers === undefined ? {} : { browsers }),
+    ...(shardValue === undefined ? {} : { shard: shardValue }),
+    ...(repeatEach === undefined ? {} : { repeatEach }),
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
@@ -197,8 +205,9 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
 
 function readCount(flagName: string, value: string | undefined): number | undefined {
   if (value === undefined) return undefined
-  if (!/^[1-9]\d*$/.test(value)) throw new UsageError(`${flagName} takes a whole number from 1, not ${value}.`)
-  return Number(value)
+  const parsed = parseCount(value, flagName)
+  if (typeof parsed === 'string') throw new UsageError(parsed)
+  return parsed
 }
 
 function recordingOverride(mode: string | undefined, configured: RecordingSettings | undefined): RecordingConfig | undefined {

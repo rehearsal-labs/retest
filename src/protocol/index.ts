@@ -62,6 +62,7 @@ export type {
   ExitCode,
   RetestEvent,
   RunStatus,
+  Shard,
   TargetInfo,
   TestStatus,
 } from './events.ts'
