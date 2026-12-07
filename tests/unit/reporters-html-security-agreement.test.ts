@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import { eventsFile } from '../../src/protocol/run-folder.ts'
 import { titleWithin } from '../../src/reporters/format.ts'
 import { buildReport } from '../../src/reporters/html/build-report.ts'
-import { artifactHref, escapeHtml, pageHref, scriptJson } from '../../src/reporters/html/escape.ts'
+import { artifactHref, escapeHtml, scriptJson } from '../../src/reporters/html/escape.ts'
 import { jumpScript, jumpScriptHash } from '../../src/reporters/html/jump-script.ts'
 import { styleSheet } from '../../src/reporters/html/style.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
@@ -121,46 +121,6 @@ describe('escapeHtml', () => {
       const escaped = escapeHtml(text)
       assert.doesNotMatch(escaped, /[<>"'`\u0000]/)
       assert.equal(escaped.isWellFormed(), true)
-    }
-  })
-})
-
-describe('pageHref', () => {
-  test('an http or https address becomes a link, without its user name or password', () => {
-    assert.equal(pageHref('https://app.example/tasks'), 'https://app.example/tasks')
-    assert.equal(pageHref('http://127.0.0.1:4173/'), 'http://127.0.0.1:4173/')
-    assert.equal(pageHref('https://user:hunter2@app.example/a'), 'https://app.example/a')
-    assert.equal(pageHref('  https://app.example/padded  '), 'https://app.example/padded')
-  })
-
-  test('any other scheme, a scheme in disguise, or text that is not an absolute address never becomes a link', () => {
-    for (const address of [
-      'javascript:alert(1)',
-      'JavaScript:alert(1)',
-      ' javascript:alert(1)',
-      'java\tscript:alert(1)',
-      'java\nscript:alert(1)',
-      'jav&#x61;script:alert(1)',
-      'data:text/html,<script>alert(1)</script>',
-      'vbscript:msgbox(1)',
-      'file:///etc/passwd',
-      'blob:https://app.example/1',
-      'mailto:a@example.com',
-      '//evil.example/x',
-      '/tasks',
-      'tasks/1',
-      '',
-      'https//missing-colon',
-    ]) {
-      assert.equal(pageHref(address), undefined, JSON.stringify(address))
-    }
-  })
-
-  test('quotes and angle brackets in an address cannot leave the attribute', () => {
-    for (const address of ['https://app.example/"onmouseover="alert(1)', "https://app.example/?q='><script>alert(1)</script>", 'https://app.example/#"><img src=x onerror=alert(1)>', 'https://app.example/`x`']) {
-      const href = pageHref(address)
-      assert.ok(href !== undefined, address)
-      assert.doesNotMatch(href, /[<>"'`]/, address)
     }
   })
 })

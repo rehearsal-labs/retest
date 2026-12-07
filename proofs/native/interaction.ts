@@ -29,9 +29,10 @@ import { ensureExecutorBuild } from '../../src/native/executors.ts'
 import { NativeInteractionSession } from '../../src/native/interaction-session.ts'
 import { IosSimulatorRuntime, simulatorAppProcesses } from '../../src/native/ios-simulator.ts'
 import { MacosDesktop, windowsOnScreen } from '../../src/native/macos-app.ts'
-import { decodePng, distinctColours } from '../../src/native/png.ts'
+import { decodePng } from '../../src/native/png.ts'
 import { listProcesses, systemTools } from '../../src/native/processes.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
+import { distinctColours } from '../../tests/support/png.ts'
 import { CACHE_ROOT, ProofRecord, StepStopped } from './shared/evidence.ts'
 
 const { values } = parseArgs({ options: { only: { type: 'string' } } })

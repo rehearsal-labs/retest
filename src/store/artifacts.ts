@@ -759,8 +759,6 @@ function fileEntry(walked: Walked, reference: string, path: string): InventoryFi
  */
 export type RetentionRules = { readonly recordings: 'all' | 'failures' }
 
-export const defaultRetentionRules: RetentionRules = Object.freeze({ recordings: 'all' })
-
 /**
  * When retention may run. `attempt_finished`: once an attempt's `test.finished` is written and every recording of it
  * has ended or been lost; `status` is that attempt's. `run_finished`: once the media process has closed and every

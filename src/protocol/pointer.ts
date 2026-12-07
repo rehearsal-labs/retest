@@ -48,8 +48,6 @@ const pointerOptionsShape = {
   delay: s.optional(delaySchema),
 }
 
-export const pointerOptionsSchema: Schema<PointerOptions> = s.object(pointerOptionsShape)
-
 /**
  * What is wrong with pointer options beyond their types: a click count above three, a delay above ten seconds, a point
  * that is not a finite number, a modifier written twice; undefined when nothing is.

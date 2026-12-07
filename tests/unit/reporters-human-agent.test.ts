@@ -33,7 +33,7 @@ import { createHumanReporter } from '../../src/reporters/human.ts'
 import { keepOffer, keepWords } from '../../src/reporters/keep-offer.ts'
 import { recordEvents } from '../../src/reporters/run-record.ts'
 import { describeNotEnforced, runTargets, unenforcedTargets } from '../../src/reporters/targets.ts'
-import { shortLocator, shortTrace, shortTraceSchema, traceHeight, traceLines, traceWidth } from '../../src/reporters/trace.ts'
+import { shortLocator, shortTrace, shortTraceSchema, traceLines, traceWidth } from '../../src/reporters/trace.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
@@ -972,7 +972,7 @@ describe('the short trace', () => {
   }
 
   function fitsOneScreen(lines: readonly string[]): void {
-    assert.ok(lines.length <= traceHeight, `${lines.length} lines, more than ${traceHeight}:\n${lines.join('\n')}`)
+    assert.ok(lines.length <= 22, `${lines.length} lines, more than 22:\n${lines.join('\n')}`)
     for (const line of lines) assert.ok([...line].length <= traceWidth, `a line of ${[...line].length} characters:\n${line}`)
   }
 

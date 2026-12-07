@@ -180,8 +180,6 @@ function readRecord(facts: ObservedFacts): ReadRecord | undefined {
   return Object.keys(record).length === 0 ? undefined : record
 }
 
-const observationIdPattern = /^o[1-9]\d*$/
-
 /**
  * The id of an attempt's observation, counted from 1 within the attempt.
  *
@@ -192,13 +190,4 @@ export function formatObservationId(sequence: number): string {
     throw new RangeError(`An observation is counted from 1, received ${sequence}.`)
   }
   return `o${sequence}`
-}
-
-/**
- * Whether text has the shape of an observation id. Only the parent knows which ids it served.
- *
- * @example isObservationId('o12') // true
- */
-export function isObservationId(text: string): boolean {
-  return observationIdPattern.test(text)
 }

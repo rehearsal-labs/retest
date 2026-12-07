@@ -36,7 +36,6 @@ import {
   checkArtifact,
   CheckedArtifact,
   createArtifactFolder,
-  defaultRetentionRules,
   eventArtifactReferences,
   inventoryArtifacts,
   planRetention,
@@ -736,7 +735,7 @@ describe('artifact retention', () => {
       for (const status of ['failed', 'error', 'inconclusive', 'not_run', 'skipped'] as const) {
         assert.deepEqual(planRetention({ moment: { kind: 'attempt_finished', attemptId: failed, status }, rules: { recordings: 'failures' }, references, inventory }).removals, [], status)
       }
-      assert.deepEqual(planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: defaultRetentionRules, references, inventory }).removals, [])
+      assert.deepEqual(planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: { recordings: 'all' }, references, inventory }).removals, [])
     })
 
     test('a recording another attempt or another kind of record names is kept, and so is one that is not there', () => {
@@ -772,8 +771,8 @@ describe('artifact retention', () => {
       const inventory = inventoryArtifacts(run, references)
       const named = new Set(references.map((reference) => reference.path))
       const plans: RetentionPlan[] = [
-        planRetention({ moment: { kind: 'run_finished' }, rules: defaultRetentionRules, references, inventory }),
-        planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: defaultRetentionRules, references, inventory }),
+        planRetention({ moment: { kind: 'run_finished' }, rules: { recordings: 'all' }, references, inventory }),
+        planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: { recordings: 'all' }, references, inventory }),
         planRetention({ moment: { kind: 'attempt_finished', attemptId: failed, status: 'failed' }, rules: { recordings: 'failures' }, references, inventory }),
       ]
       for (const plan of plans) for (const removal of plan.removals) assert.equal(named.has(removal.reference), false, removal.reference)
@@ -819,7 +818,7 @@ describe('artifact retention', () => {
 
     test('at the end of the run the unnamed partial goes and the named one stays', () => {
       const { run, references } = runFolder()
-      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: defaultRetentionRules, references, inventory: inventoryArtifacts(run, references) })
+      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: { recordings: 'all' }, references, inventory: inventoryArtifacts(run, references) })
       const log = recorder()
       const outcome = applyRetention(run, plan, log)
       assert.deepEqual(outcome.removed.map((record) => [record.path, record.kind, record.reason, record.moment]), [[recordingOf(passed, 'recording-3.mp4.partial'), 'partial', 'lost_recording_partial', 'run_finished']])
@@ -905,7 +904,7 @@ describe('artifact retention', () => {
 
     test('a removal whose record cannot be written keeps its file', () => {
       const { run, references } = runFolder()
-      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: defaultRetentionRules, references, inventory: inventoryArtifacts(run, references) })
+      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: { recordings: 'all' }, references, inventory: inventoryArtifacts(run, references) })
       const outcome = applyRetention(run, plan, {
         removing: () => {
           throw new Error('the event log is closed')

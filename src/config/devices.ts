@@ -63,8 +63,3 @@ export function emulationFor(emulate: DeviceName | Emulation, browserVersion: st
   const major = /^\d+/.exec(browserVersion)?.[0] ?? browserVersion
   return { ...profile, viewport: { ...viewport }, userAgent: userAgent(major) }
 }
-
-/** Whether a string names a device in the table. */
-export function isDeviceName(name: string): name is DeviceName {
-  return deviceNames.some((known) => known === name)
-}

@@ -129,26 +129,6 @@ export function matchesAddress(url: string | undefined, check: { readonly origin
 }
 
 /**
- * Text as a text check compares it: whitespace normalised as locators normalise it, and lowercased when the
- * check ignores case. The page reads its visible text by the same rule.
- *
- * @example normalizePageText('  Order\n  PLACED ', true) // 'order placed'
- */
-export function normalizePageText(text: string, ignoreCase: boolean): string {
-  const normalized = normalizeText(text)
-  return ignoreCase ? normalized.toLowerCase() : normalized
-}
-
-/**
- * Whether a page's visible text holds the query's text, both read by `normalizePageText`.
- *
- * @example pageTextHolds('Thank you.\nYour order is placed.', { text: 'order is placed', ignoreCase: false }) // true
- */
-export function pageTextHolds(pageText: string, query: TextQuery): boolean {
-  return normalizePageText(pageText, query.ignoreCase).includes(normalizePageText(query.text, query.ignoreCase))
-}
-
-/**
  * A test's host checks, in the order they run: those keyed by its file, then those keyed by its id.
  *
  * @example hostChecksFor(hostChecks, { testId: 'a.retest.ts > saves', file: 'a.retest.ts' })

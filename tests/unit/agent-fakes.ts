@@ -11,11 +11,11 @@ import type { AgentLauncher } from '../../src/agent/targets.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
-import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator, locatorSteps } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
+import { pageTextHolds } from '../support/page-text.ts'
 
 // A small programmable browser for the agent session unit tests: a page whose elements a test sets, finds by test id,
 // role and name, or text, keeps by place, counts its changes, opens documents, holds a command or loses its browser on
