@@ -43,7 +43,7 @@ declare module '@rehearsal-labs/retest' {
 - `edge({ channel?, headless?, viewport?, emulate?, proxy?, ...context })`: Microsoft Edge (`stable`, `beta`, `dev`, `canary`).
 - `firefox({ headless?, viewport?, emulate?, proxy?, ...context })` or `{ browser: 'firefox', ... }`: Playwright's Firefox. Refuses `isMobile: true`.
 - `webkit({ headless?, viewport?, emulate?, proxy?, ...context })` or `{ browser: 'webkit', ... }`: Playwright's WebKit. Refuses `proxy` on macOS and refuses wheel `scroll()` with `isMobile: true`.
-- `electron({ executablePath, appPath, args?, userDataDir? })`: Electron desktop app (macOS arm64 and Windows x64).
+- `electron({ executablePath, appPath, args?, userDataDir? })`: Electron desktop app (macOS arm64 and Windows x64). Point `executablePath` at your app's own Electron binary; Retest does not install Electron.
 
 ### Emulation and viewport
 
@@ -115,5 +115,5 @@ Wait times do not consume the test timeout. Resources are released in reverse or
 ## Diagnostics, recording and evaluation config
 
 - **`diagnostics`:** `{ capture?: boolean, strict?: { runtimeErrors?, consoleErrors?, transportFailures?, httpErrors?, allow?: string[] }, requireComplete?: boolean, limits?: { consoleEntries?, consoleBytes?, requests?, networkBytes?, textLength?, stackFrames? } }`. Default limits: 1000 console entries (1 MiB), 1000 request hops (2 MiB), 4096 chars per message, 20 stack frames.
-- **`recording`:** `{ record?: boolean, apps?: Record<string, boolean>, required?: boolean, keep?: 'all' | 'failures', fps?: number, size?: { width, height }, nativeWithholding?: boolean }`. Defaults: `record: false`, `keep: 'all'`, `fps: 10` (1 to 30), `size: 1280x720` (even integers 16 to 4096), `required: false`.
+- **`recording`:** `{ record?: boolean, apps?: Record<string, boolean>, required?: boolean, keep?: 'all' | 'failures', fps?: number, size?: { width, height }, nativeWithholding?: boolean }`. Defaults: `record: false`, `keep: 'all'`, `fps: 10` (1 to 30), `size: 1280x720` (even integers 16 to 4096), `required: false`. Override `record` and `keep` for one run with `--record <off|on|on-failure>`. When recording is on, failed attempts also save per-step pictures and page trees for `report.html`.
 - **`evaluation`:** `{ judges: Record<string, { adapter, credentials?, options?, accepts: ('text' | 'images' | 'frames')[] }>, defaultJudge?, timeoutMs?, limits?: { callsPerTest?, callsPerRun?, concurrentCalls?, maxOutputTokens?, maxInputBytes?, maxImages?, maxImageWidth?, maxImageHeight?, maxFrames?, maxDiagnosticRecords? } }`. Defaults: `timeoutMs: 30000`, `callsPerTest: 5`, `callsPerRun: 100`, `concurrentCalls: 2`, `maxOutputTokens: 1000`, `maxInputBytes: 8000000`, `maxImages: 4`, `maxImageWidth/Height: 4096`, `maxFrames: 16`, `maxDiagnosticRecords: 200`.

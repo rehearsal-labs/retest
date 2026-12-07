@@ -269,7 +269,7 @@ const meetingFiles = ['tests/one.retest.ts', 'tests/two.retest.ts']
 
 describe('collection on workers', () => {
   test('a run on two workers loads two files at once to collect them, and keeps them in the order given', async () => {
-    const record = await runProject(meetingProject(), { files: meetingFiles, workers: 2 })
+    const record = await runProject(meetingProject(), { files: meetingFiles, workers: 2, strict: false })
     assert.deepEqual(record.result.files.map((file) => [file.file, file.collection]), [
       ['tests/one.retest.ts', 'ok'],
       ['tests/two.retest.ts', 'ok'],
@@ -279,7 +279,7 @@ describe('collection on workers', () => {
   })
 
   test('a run on one worker still loads files at once to collect them, one for each core', { skip: availableParallelism() < 2 ? 'one core' : false }, async () => {
-    const record = await runProject(meetingProject(), { files: meetingFiles, workers: 1 })
+    const record = await runProject(meetingProject(), { files: meetingFiles, workers: 1, strict: false })
     assert.deepEqual(record.result.files.map((file) => [file.file, file.collection]), [
       ['tests/one.retest.ts', 'ok'],
       ['tests/two.retest.ts', 'ok'],
@@ -504,7 +504,7 @@ describe('loading test files ahead of their turn', () => {
   describe('files on two workers', () => {
     test('the next file loads while every worker runs a file, before a worker takes it', async (t) => {
       const signalled = await signals(t)
-      const record = await runSupportFiles(['waits-for-ahead.retest.ts', 'waits-for-ahead-too.retest.ts', 'ahead-signals.retest.ts'], { workers: 2, testEnvironment: signalled.environment })
+      const record = await runSupportFiles(['waits-for-ahead.retest.ts', 'waits-for-ahead-too.retest.ts', 'ahead-signals.retest.ts'], { workers: 2, testEnvironment: signalled.environment, strict: false })
       assert.deepEqual(record.result.counts, { passed: 5, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, JSON.stringify(record.result.files.map((file) => file.tests.map((each) => each.failure?.message))))
       assert.equal(signalled.loads.length, 2, 'collected once and loaded once to run')
       const waited = record.events.findIndex((event) => event.type === 'test.finished' && event.testId.endsWith('waits for the next file to load'))
@@ -548,6 +548,7 @@ describe('loading test files ahead of their turn', () => {
     test('a worker goes on to its next file while its last file closes, and that file is judged once it has closed', async (t) => {
       const signalled = await signals(t)
       const record = await runSupportFiles(['closes-after-mark.retest.ts', 'waits-for-mark.retest.ts', 'marks.retest.ts'], {
+        strict: false,
         workers: 2,
         testEnvironment: signalled.environment,
         fake: { disposeDelayMs: 200 },
@@ -572,7 +573,7 @@ describe('loading test files ahead of their turn', () => {
         onRunEnd: () => undefined,
       }
       const names = ['waits-for-ahead.retest.ts', 'waits-for-ahead-too.retest.ts', 'ahead-signals.retest.ts', 'passing-too.retest.ts']
-      const record = await runSupportFiles(names, { workers: 2, testEnvironment: signalled.environment, reporters: [broken] })
+      const record = await runSupportFiles(names, { workers: 2, testEnvironment: signalled.environment, reporters: [broken], strict: false })
       assert.equal(signalled.loads.length, 2, 'the third file had loaded ahead when the run stopped')
       const lost = { class: 'reporting_failed', message: 'The terminal reporter failed on test.finished: The terminal went away.' }
       assert.deepEqual(record.result.failure, lost)

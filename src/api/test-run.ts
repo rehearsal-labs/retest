@@ -139,7 +139,7 @@ export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertio
 
 /** A page command a test's action sends: every command but a look. */
 export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeLoadState' }>
-type Progress = { readonly observed: boolean; readonly settled: boolean }
+type Progress = { readonly observed: boolean; readonly settled: boolean; readonly reason: unknown }
 type Tracked = Work & { kind: 'action' | 'assertion' | 'read' | 'step'; operation: Progress }
 type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
 /** The blocks whose `beforeAll` hooks ran in this process and whose `afterAll` hooks have not, with the failure their tests get. */
@@ -176,6 +176,9 @@ export class TestRun {
   readonly #startedAt: number
   readonly #deadline: Deadline
   readonly #failures: Failure[] = []
+  // The failures thrown into the test's code, and those of them that came back to Retest as nobody caught them.
+  readonly #thrown = new Set<Failure>()
+  readonly #escaped = new Set<Failure>()
   readonly #answers = new Map<number, (result: CommandResult) => void>()
   readonly #evaluations = new Map<number, (answer: EvaluationAnswer) => void>()
   readonly #checks = new Map<number, (answer: CheckAnswer) => void>()
@@ -289,6 +292,7 @@ export class TestRun {
   /** Records a failure against the test and returns the error to throw into test code. */
   fail(problem: Failure): RetestError {
     this.record(problem)
+    this.#thrown.add(problem)
     return new RetestError(problem)
   }
 
@@ -306,6 +310,12 @@ export class TestRun {
     if (this.#isRecorded(error)) return
     const problem = failureFrom(error, this.#options.rootDir)
     this.record(origin === undefined || origin === this ? problem : fromEarlierTest(problem, origin.name))
+  }
+
+  /** Records what the test's code threw and nobody caught. A failure Retest threw into that code then was not caught there. */
+  recordEscaped(error: unknown, origin?: TestRun): void {
+    if (error instanceof RetestError) this.#escaped.add(error.failure)
+    this.recordThrown(error, origin)
   }
 
   /**
@@ -1039,7 +1049,7 @@ export class TestRun {
     if (ending.kind === 'aborted') return ending
     // Rejections nobody handled are reported after the current microtasks; let them arrive first.
     await yieldToEventLoop()
-    if (ending.kind === 'threw') this.recordThrown(ending.error)
+    if (ending.kind === 'threw') this.recordEscaped(ending.error)
     for (const problem of this.#dialogsLeftOpen(what)) this.record(problem)
     for (const problem of this.#unfinishedWork(what)) this.record(problem)
     return ending
@@ -1155,7 +1165,9 @@ export class TestRun {
     const durationMs = elapsedMs(this.#startedAt, this.time.now)
     const assertionCount = this.#assertionCount
     this.#state = 'finished'
-    const [first, ...rest] = this.#failures
+    // A failure thrown into the test's code that never came back was caught there, and still fails the test (R5).
+    const caught = (each: Failure): boolean => !aborted && this.#thrown.has(each) && !this.#escaped.has(each) && each.details?.['rule'] === undefined
+    const [first, ...rest] = this.#failures.map((each) => (caught(each) ? { ...each, details: { ...each.details, rule: 'R5' } } : each))
     if (first !== undefined) return { status: 'failed', failure: withAlso(first, rest), assertionCount, durationMs }
     return { status: aborted ? 'failed' : 'passed', assertionCount, durationMs }
   }
@@ -1182,6 +1194,8 @@ export class TestRun {
       const where = this.describeLine(work.location)
       // R2: a forgotten await fails, in the rule's form (lane C4).
       if (work.kind !== 'step' && !work.operation.observed) {
+        // The test's code never took this work's failure, so the test did not catch it (R5).
+        if (work.operation.reason instanceof RetestError) this.#escaped.add(work.operation.reason.failure)
         const words =
           work.kind === 'assertion'
             ? { happened: `${work.label} on ${where} never ran because nothing awaited it.`, todo: 'Add await before expect().' }

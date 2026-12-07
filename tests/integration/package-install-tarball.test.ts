@@ -4,7 +4,7 @@ import type { TaskApp, TaskAppOptions } from '../../fixtures/task-app/server.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { HostRun, Packed, StartedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -382,6 +382,14 @@ describe('packed package: init, registered consumers, and host-style runs', () =
       assert.deepEqual(entries, { 'retest-source': `./src/${module}.ts`, types: `./dist/${module}.d.ts`, default: `./dist/${module}.js` }, subpath)
       for (const extension of ['.js', '.d.ts']) assert.ok(existsSync(join(consumer, 'node_modules', packageName, 'dist', module + extension)), `${subpath} ships ${extension}`)
     }
+  })
+
+  test('no file the build writes in dist is larger than 1 MB', () => {
+    assert.ok(packed !== undefined, 'the package was built')
+    const dist = join(repositoryRoot, 'dist')
+    const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+    const large = files.map((entry) => join(entry.parentPath, entry.name)).filter((path) => statSync(path).size > 1024 * 1024)
+    assert.deepEqual(large.map((path) => `${relativePosixPath(dist, path)} ${statSync(path).size} bytes`), [])
   })
 
   test('init --yes --no-install in an empty folder writes the config, an example, a tsconfig, package.json and .gitignore', async () => {

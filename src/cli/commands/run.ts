@@ -17,6 +17,7 @@ import { defaultTimeouts, formatTimeouts, mergeTimeouts, parseTimeouts, type Tim
 import { retestCommand } from '../../reporters/commands.ts'
 import { createStyle } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
+import { checkShard, parseCount } from '../../runner/schedule.ts'
 import { resolveSecrets } from '../../runner/secrets.ts'
 import { answerText } from '../../session/answer-text.ts'
 import { listWords } from '../../shared/list-words.ts'
@@ -70,14 +71,17 @@ const options = {
     placeholder: '<n>',
     description: `How many browsers each target's tests are spread over, each worker keeping to one.\nDefault: one for each worker, ${defaultBrowsers(defaultWorkers())} here`,
   }),
+  shard: value({ placeholder: '<i/n>', description: 'Run one share of the test files, such as 1/3.\nAn empty share exits 0 when other shares have tests' }),
+  'repeat-each': value({ placeholder: '<n>', description: 'Run each chosen test n times.\nEvery repeat is its own result' }),
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
-  strict: flag('Count only clean proof: exit 2 when a test passed with a rule\'s warning,\nand refuse a test that asks for raw Playwright access'),
+  strict: flag('Fail the run on a rule\'s warning, even when the config says strict: false.\nA run is strict by default'),
+  'no-strict': flag('Let a test with a rule\'s warning pass the run with exit 0.\nRun a test that asks for raw Playwright access'),
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
-  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --strict only'),
+  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target,\n--strict and --no-strict only'),
   record: value({
     placeholder: '<when>',
     description: `Record each test's app as video: ${listWords(recordModes)}.\nReplaces the config's record and keep. Refuses off when required is true`,
@@ -104,7 +108,7 @@ export const runCommand: Command = {
   options,
   notes: [
     'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
-    'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning, and does not accept a test with a rule\'s warning as proof. --strict, or strict: true in the config, makes such a run exit 2 and refuses a test that asks for raw Playwright access. An advisory AI check\'s warning never stops a run.',
+    'A test that passed with a rule\'s warning fails the run with exit 2. A test that checked nothing on the page gets such a warning. A test that asks for raw Playwright access does not run. --no-strict, or strict: false in the config, lets such a run exit 0. The warnings are still printed. An advisory AI check\'s warning never stops a run.',
   ].join('\n'),
   async run(args, dependencies) {
     const parsed = parseArguments(options, args)
@@ -166,6 +170,9 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   })
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
+  const shardValue = parsed.value('shard') === undefined ? undefined : checkShard(parsed.value('shard') ?? '', '--shard')
+  if (typeof shardValue === 'string') throw new UsageError(shardValue)
+  const repeatEach = readCount('--repeat-each', parsed.value('repeat-each'))
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
   if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
   if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
@@ -185,20 +192,29 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(scope.selection === undefined ? {} : { selection: scope.selection }),
     ...(workers === undefined ? {} : { workers }),
     ...(browsers === undefined ? {} : { browsers }),
+    ...(shardValue === undefined ? {} : { shard: shardValue }),
+    ...(repeatEach === undefined ? {} : { repeatEach }),
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
-    ...(parsed.flag('strict') ? { strict: true } : {}),
+    ...strictOption(parsed),
     ...(recording === undefined ? {} : { recording }),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
 }
 
+// --strict changes nothing unless the config says strict: false; --no-strict lets a warned test pass the run.
+function strictOption(parsed: Parsed): { strict?: boolean } {
+  if (parsed.flag('strict') && parsed.flag('no-strict')) throw new UsageError('Use --strict or --no-strict, not both.')
+  return parsed.flag('strict') ? { strict: true } : parsed.flag('no-strict') ? { strict: false } : {}
+}
+
 function readCount(flagName: string, value: string | undefined): number | undefined {
   if (value === undefined) return undefined
-  if (!/^[1-9]\d*$/.test(value)) throw new UsageError(`${flagName} takes a whole number from 1, not ${value}.`)
-  return Number(value)
+  const parsed = parseCount(value, flagName)
+  if (typeof parsed === 'string') throw new UsageError(parsed)
+  return parsed
 }
 
 function recordingOverride(mode: string | undefined, configured: RecordingSettings | undefined): RecordingConfig | undefined {
@@ -291,14 +307,14 @@ type ChosenReporters = { reporters: [Reporter, ...Reporter[]]; onOutput?: (outpu
 async function createReporters(plan: RunPlan, dependencies: CliDependencies): Promise<ChosenReporters> {
   const { reporter: name, runFolder } = plan
   const { stdout, stderr, env } = dependencies
-  const strict = plan.options.strict ?? (plan.options.apps.kind === 'config' && plan.options.apps.config.strict === true)
+  const strict = plan.options.strict ?? !(plan.options.apps.kind === 'config' && plan.options.apps.config.strict === false)
   const annotate = isGitHubActions(env) && name !== 'jsonl'
   const summaryFile = gitHubStepSummary(env)
   const extra = annotate || summaryFile !== undefined
     ? [(await import('../../reporters/github.ts')).createGitHubReporter({ stdout, annotate, summaryFile, workspace: gitHubWorkspace(env), runFolder, strict })]
     : []
   if (name === 'jsonl') return { reporters: [(await import('../../reporters/jsonl.ts')).createJsonlReporter({ stdout }), ...extra] }
-  if (name === 'agent') return { reporters: [(await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain: { strict: plan.options.strict === true } }), ...extra] }
+  if (name === 'agent') return { reporters: [(await import('../../reporters/agent.ts')).createAgentReporter({ stdout, runFolder, plain: { strict: plan.options.strict } }), ...extra] }
   const { createHumanReporter } = await import('../../reporters/human.ts')
   const human = createHumanReporter({ stdout, stderr, color: shouldUseColor(stdout, env), marks: terminalMarks(stdout, env), runFolder })
   const directory = resolve(dependencies.cwd, runFolder)
@@ -328,7 +344,7 @@ const connectClient: ConnectSession = async (clientOptions) => new (await import
 // What a run that keeps its screen goes with: it runs one test, in the session holder, as the holder prints it. Every
 // other option of `run` is refused by name, so an option added to `run` later is never dropped in silence.
 // Typed by `run`'s own options, so an option renamed there is named here too.
-const withKeep: readonly (keyof typeof options)[] = ['keep', 'config', 'target', 'strict']
+const withKeep: readonly (keyof typeof options)[] = ['keep', 'config', 'target', 'strict', 'no-strict']
 
 /**
  * Runs `retest run <file>[:line] --keep` through `connect`: the run call for its arguments, its answer printed, and the
@@ -354,7 +370,7 @@ export async function runKept(args: readonly string[], dependencies: CliDependen
 }
 
 // The run call `--keep` makes: the one file named, as a path from the config's folder, the line and row after it, the
-// targets `--target` names, and whether warnings fail the run. Nothing else goes with it.
+// targets `--target` names, and `--strict` or `--no-strict`. Nothing else goes with it.
 function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall {
   const given = parsed.given.filter((name) => !withKeep.some((allowed) => allowed === name))
   if (given.length > 0) {
@@ -376,7 +392,7 @@ function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall 
       file: relativePosixPath(project, resolve(cwd, file)),
       ...(place === undefined ? {} : { line: place.line, ...(place.row === undefined ? {} : { row: place.row }) }),
       ...(targets.length === 0 ? {} : { targets }),
-      ...(parsed.flag('strict') ? { strict: true } : {}),
+      ...strictOption(parsed),
       keep: 'on-failure',
     },
   }

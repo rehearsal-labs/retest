@@ -36,7 +36,7 @@ export function keepOffer(result: RunResult, record: RunRecord, targets: RunTarg
   if (test === undefined || test.rawAccess !== undefined) return undefined
   const calls = attemptCalls(record, test)
   if (calls.length === 0 || !keptOnBrowser(test, calls, record, targets)) return undefined
-  const row = record.test(test.testId, test.variantKey)?.row
+  const row = record.test(test.testId, test.variantKey, test.repeat)?.row
   const named = namedTargets(test, record)
   return { file: test.file, line: test.location.line, ...(row === undefined ? {} : { row }), ...(named === undefined ? {} : { targets: named }), failed: failed.length }
 }
@@ -63,7 +63,7 @@ type Call = EventOfType<'action.completed'> | EventOfType<'action.failed'> | Eve
 // The calls the test's last attempt made to its pages. A test that made none failed before its body reached a page, as
 // when a page did not open or a strict run refused it, and keeps nothing worth a look.
 function attemptCalls(record: RunRecord, test: TestResult): Call[] {
-  const events = record.test(test.testId, test.variantKey)?.events ?? []
+  const events = record.test(test.testId, test.variantKey, test.repeat)?.events ?? []
   return events.filter((event): event is Call => (event.type === 'action.completed' || event.type === 'action.failed' || event.type === 'assertion.passed' || event.type === 'assertion.failed') && event.attemptId === test.attemptId)
 }
 

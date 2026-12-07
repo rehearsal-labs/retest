@@ -10,7 +10,7 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 | --- | --- |
 | `retest init [options]` | Create config, example test, `tests/tsconfig.json`, scripts, `.gitignore`, skills and optional CI workflow |
 | `retest doctor [options]` | Verify Node, browsers, app servers, secrets, pinned builds and macOS permissions without running tests |
-| `retest install [engine...]` | Install Playwright browsers or Retest pinned builds (`electron`, `webdriveragent`, `mac2`, `media`, `supervisor`) |
+| `retest install [engine...]` | Install Playwright browsers or Retest pinned builds (`webdriveragent`, `mac2`, `media`, `supervisor`) |
 | `retest licences [engine]` | Print verified licence notices kept with installed pinned builds |
 | `retest list [files...]` | Collect and list tests with lines, tags, apps and targets without opening a browser |
 | `retest run [files...]` | Run `.retest.ts` files (or `.spec.*` with `--playwright`) |
@@ -37,13 +37,13 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 
 ## `retest install` options
 
-Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msedge`, `electron`, `webdriveragent`, `mac2`, `media`, `supervisor`.
+Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msedge`, `webdriveragent`, `mac2`, `media`, `supervisor`.
 
 - `--with-deps`: install Linux system libraries with browsers via Playwright's installer.
 - `--offline`: build `media` using `cargo --offline` from already cached crates.
-- `--media-binary <path>` / `--media-mirror <url>`: install a prebuilt media binary only if an exact pinned checksum exists (currently refused until a prebuilt binary is pinned).
+- `--media-binary <path>` / `--media-mirror <url>`: install a prebuilt media binary only if an exact pinned checksum exists (currently refused until a prebuilt binary is pinned). `--media-mirror` is the only mirror option.
 - `--list`: show pinned builds and local cache status without downloading.
-- `--verify`: with `--list`, verify every file hash of each installed pinned build.
+- `--verify`: with `--list`, read each installed build's products again and compare them with its record.
 - `--json`: with `--list`, print one JSON document.
 
 ## `retest list` options
@@ -64,7 +64,7 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 - `--tag <expression>`: filter by declared tag expression.
 - `--target <app=name>`: select target per app (repeatable).
 - `--last-failed`: rerun failures from `.retest/last-run.json`.
-- `--reporter <name>`: `human`, `jsonl`, `agent` or `html`.
+- `--reporter <name>`: `human`, `jsonl`, `agent`, `html` or `junit` (`junit` prints the human report and writes `<run>/junit.xml`).
 - `--output <dir>`: write run folder to `<dir>` (must be empty or nonexistent; default `.retest/runs/<time>`).
 - `--timeouts <list>`: comma-separated millisecond timeouts (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`).
 - `--workers <n>`: parallel test file processes (default half CPU cores, min 1).
@@ -73,9 +73,11 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 - `--allow-only`: permit `test.only` when `CI` is set.
 - `--update-screenshots`: update baselines for `toHaveScreenshot()`.
 - `--strict`: exit 2 on rule warnings and refuse `{ raw: true }` tests.
-- `--headed`: show browser windows (CLI end-to-end and Firefox/WebKit headed not yet checked; Chromium `headless: false` checked).
+- `--headed`: show browser windows. Chrome and Chromium work on Linux under `xvfb-run`. Without a display, the launch error does not name the missing display. Firefox and WebKit headed runs are not yet checked.
 - `--agent` / `--no-agent`: force agent or human terminal report.
 - `--keep`: run one test (`file:line`) in the session holder and keep its failing screen open; allowed only with `--config`, `--target` and `--strict`.
+- `--record <off|on|on-failure>`: set video recording for one run. Replaces config `record` and `keep`, keeps `apps`, `fps`, `size`, `required` and `nativeWithholding`. Cannot go with `--keep`; `--record off` exits 2 when `recording.required: true`.
+- `--watch`: run the chosen tests, then watch the project folder and rerun on file changes. Cannot go with `--output`, `--update-screenshots` or `--keep`.
 
 ## `retest inspect`, `report`, `guide`, `session`, `mcp` options
 
@@ -101,8 +103,10 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 | --- | --- |
 | `CI` | Refuses `test.only` unless `--allow-only` is passed (any value except empty, `0`, `false`) |
 | `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT` | Auto-select compact agent terminal output unless `--reporter` or `--no-agent` is set |
+| `GITHUB_ACTIONS` | Prints a `::error file=...,line=...::...` annotation for each failed check when the reporter is not `jsonl` |
+| `GITHUB_STEP_SUMMARY` | Appends a Markdown run summary table and failed test list to this file |
+| `GITHUB_WORKSPACE` | Makes GitHub Actions annotation file paths relative to this folder |
 | `PLAYWRIGHT_BROWSERS_PATH` | Custom folder for Playwright browser installs |
-| `RETEST_DOWNLOAD_MIRROR` | Mirror URL for pinned builds (`electron`); SHA-256 checks still apply |
 | `RETEST_MEDIA_BINARY`, `RETEST_FFMPEG` | Override `retest-media` binary or host `ffmpeg` path for native recordings |
 | `RETEST_NATIVE_WITHHOLDING` | Literal `true` or `false` overriding `recording.nativeWithholding` |
 | `RETEST_SESSION_IDLE_MS`, `RETEST_SESSION_HOLD_MS` | Override session idle timeout (default 30 min) and max hold (default 2 h) in ms |

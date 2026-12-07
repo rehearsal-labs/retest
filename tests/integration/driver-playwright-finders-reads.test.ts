@@ -324,7 +324,7 @@ test("C-083: browser.started names the product, version, build and user agent re
   const engine = engineUnderTest().name
   const app = await openApp(t)
   const root = await writeProject(t, { 'tests/open.retest.ts': "import { test } from '@rehearsal-labs/retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n})\n" })
-  const run = await runRetest(t, { files: ['tests/open.retest.ts'], cwd: root, baseUrl: app.url, timeouts: budgets() })
+  const run = await runRetest(t, { files: ['tests/open.retest.ts'], cwd: root, baseUrl: app.url, timeouts: budgets(), args: ['--no-strict'] })
   assert.equal(run.exit.code, 0, run.stderr)
   const started = eventsOf(run.events, 'browser.started')
   assert.equal(started.length, 1, JSON.stringify(started))

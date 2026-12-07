@@ -9,13 +9,15 @@ import { lastRunFile } from '../protocol/last-run.ts'
  * with its variant's key when it has one.
  */
 export function lastRunOf(result: Pick<RunResult, 'runId' | 'finishedAt' | 'files'>): LastRun {
-  const tests = result.files.flatMap((file) =>
-    file.tests.flatMap(({ testId, variantKey, status }): LastRunTest[] => {
-      if (status !== 'failed' && status !== 'error' && status !== 'not_run') return []
-      return [variantKey === undefined ? { testId, status } : { testId, variantKey, status }]
-    }),
-  )
-  return { schemaVersion: 1, runId: result.runId, finishedAt: result.finishedAt, tests }
+  const rank: Record<LastRunTest['status'], number> = { failed: 3, error: 2, not_run: 1 }
+  const seen = new Map<string, LastRunTest>()
+  for (const { testId, variantKey, status } of result.files.flatMap((file) => file.tests)) {
+    if (status !== 'failed' && status !== 'error' && status !== 'not_run') continue
+    const key = `${testId}\n${variantKey ?? ''}`
+    const prior = seen.get(key)
+    if (prior === undefined || rank[status] > rank[prior.status]) seen.set(key, variantKey === undefined ? { testId, status } : { testId, variantKey, status })
+  }
+  return { schemaVersion: 1, runId: result.runId, finishedAt: result.finishedAt, tests: [...seen.values()] }
 }
 
 /**

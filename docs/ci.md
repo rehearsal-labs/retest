@@ -73,6 +73,25 @@ docker run --rm --init --cap-drop ALL \
 
 Docker gives `/dev/shm` 64 MB by default; pass `--shm-size` for large pages on Google Chrome. Retest's own Linux CI runs through [`docker/linux/Dockerfile`](../docker/linux/Dockerfile) and [`docker/linux/run.sh`](../docker/linux/run.sh).
 
-## Reporters, sharding and artifacts
+## Reports and GitHub Actions
 
-Upload `.retest/runs` on `if: always()` so screenshots, diagnostics, `events.jsonl`, `result.json` and `report.html` are kept on failure.
+Pass `--reporter junit` to print the terminal report and write `<run>/junit.xml`. The default path is `.retest/runs/<time>/junit.xml`, or `<dir>/junit.xml` with `--output <dir>`:
+
+```yaml
+- name: Run Retest
+  run: npx retest run --reporter junit --output .retest/ci
+- name: Upload JUnit report
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: retest-junit
+    path: .retest/ci/junit.xml
+```
+
+Retest also reads GitHub Actions environment variables automatically:
+
+- When `GITHUB_ACTIONS` is set and the reporter is not `jsonl`, Retest prints a `::error file=...,line=...::...` annotation for each failed check. Paths are relative to `GITHUB_WORKSPACE` when it is set.
+- When `GITHUB_STEP_SUMMARY` is set, Retest appends a summary table to that file. The table lists `Tests`, `Files` (only when a file failed), `Time` and `Exit`, then one row per failed test.
+- How the annotations and summary table display on GitHub itself has not yet been checked.
+
+Upload `.retest/runs` (or your `--output` folder) on `if: always()` so screenshots, diagnostics, `events.jsonl`, `result.json`, `report.html` and `junit.xml` are kept on failure.

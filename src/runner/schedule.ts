@@ -1,12 +1,14 @@
+import type { Shard } from '../protocol/events.ts'
 import type { Variant } from '../protocol/variant.ts'
 import type { Selection } from './contract.ts'
 import type { Focus } from './focus.ts'
 import type { Plan, PlannedTest } from './plan.ts'
+import { createHash } from 'node:crypto'
 import { variantKey } from '../protocol/variant.ts'
 import { testSelected, variantSelected } from './selection.ts'
 
 /** One run of a test: the target each of its apps uses. */
-export type Attempt = { test: PlannedTest; targets: Variant }
+export type Attempt = { test: PlannedTest; targets: Variant; repeat?: number }
 
 /** Attempts that run one after another in one process for their file. */
 export type Visit = { file: string; attempts: Attempt[] }
@@ -29,14 +31,16 @@ type Placed = Attempt & { position: readonly number[] }
  *
  * @example scheduleRun(plan, { grep: 'saves' }, true).visits
  */
-export function scheduleRun(plan: Plan, selection: Selection, variants: boolean, focus?: Focus): Schedule {
+export function scheduleRun(plan: Plan, selection: Selection, variants: boolean, focus?: Focus, repeatEach = 1): Schedule {
+  const repeats = Number.isInteger(repeatEach) && repeatEach > 1 ? repeatEach : 1
   const chosen = plan.files.flatMap((file, fileIndex) => {
     if (!file.ok || file.borrowed === true) return []
     return file.tests.flatMap((test, testIndex) => {
       if (!testSelected(test, selection) || focus?.keeps(test) === false) return []
+      const count = test.registered.setup === true ? 1 : repeats
       return test.variants.flatMap((targets, variantIndex) => {
-        const kept = variantSelected(test.testId, variants ? targets : undefined, selection)
-        return kept ? [{ test, targets, position: [fileIndex, testIndex, variantIndex] }] : []
+        if (!variantSelected(test.testId, variants ? targets : undefined, selection)) return []
+        return Array.from({ length: count }, (_, index) => ({ test, targets, ...(count > 1 ? { repeat: index + 1 } : {}), position: [fileIndex, testIndex, variantIndex, index] }))
       })
     })
   })
@@ -58,7 +62,45 @@ export function scheduleRun(plan: Plan, selection: Selection, variants: boolean,
   }
   const rest = running.filter((attempt) => attempt.test.registered.setup !== true)
   const visits = intoVisits([...inDependencyOrder([...setups.values()], plan), ...rest])
-  return { visits, selected: chosen.length, skipped: skipped.map(({ test, targets }) => ({ test, targets })) }
+  return { visits, selected: chosen.length, skipped: skipped.map(({ test, targets, repeat }) => ({ test, targets, ...(repeat === undefined ? {} : { repeat }) })) }
+}
+
+export function shardFiles(files: readonly string[], shard: Shard): string[] {
+  const sorted = [...files].sort()
+  const base = Math.floor(sorted.length / shard.total)
+  const extra = sorted.length % shard.total
+  const start = (shard.current - 1) * base + Math.min(shard.current - 1, extra)
+  return sorted.slice(start, start + base + (shard.current <= extra ? 1 : 0))
+}
+
+export function shardPlan(plan: Plan, owned: ReadonlySet<string>, selection: Selection, variants: boolean, focus?: Focus, repeatEach = 1): { plan: Plan; schedule: Schedule } {
+  const candidate: Plan = { files: plan.files.map((file) => (file.ok && !owned.has(file.file) ? { ...file, borrowed: true as const } : file)), setups: plan.setups }
+  const schedule = scheduleRun(candidate, selection, variants, focus, repeatEach)
+  const used = new Set(schedule.visits.flatMap((visit) => visit.attempts).map((attempt) => attempt.test.testId))
+  const files = candidate.files.flatMap((file) => (owned.has(file.file) ? [file] : file.ok ? [{ ...file, tests: file.tests.filter((test) => test.registered.setup === true && used.has(test.testId)) }].filter((f) => f.tests.length > 0) : []))
+  return { plan: { files, setups: plan.setups }, schedule }
+}
+
+export function selectionFingerprint(plan: Plan, schedule: Schedule, options: { total: number; strict: boolean; repeatEach?: number | undefined }): string {
+  const attempts = [...schedule.visits.flatMap((visit) => visit.attempts), ...schedule.skipped].map(attemptKey).sort()
+  const files = plan.files.flatMap((file) => (file.ok && file.borrowed === true ? [] : [file.ok ? file.file : `!${file.file}`])).sort()
+  return createHash('sha256').update(JSON.stringify({ total: options.total, strict: options.strict, repeatEach: options.repeatEach ?? 1, files, attempts })).digest('hex')
+}
+
+export function parseCount(value: string | number, label: string): number | string {
+  const count = typeof value === 'string' ? (/^\d+$/.test(value) ? Number(value) : Number.NaN) : value
+  return Number.isInteger(count) && count >= 1 ? count : `${label} takes a whole number from 1, not ${value}.`
+}
+
+export function checkShard(value: string | Shard, label = 'shard'): Shard | string {
+  const match = typeof value === 'string' ? /^(\d+)\/(\d+)$/.exec(value) : null
+  const shard = typeof value === 'string' ? { current: Number(match?.[1]), total: Number(match?.[2]) } : value
+  if (!Number.isInteger(shard.current) || !Number.isInteger(shard.total) || shard.current < 1 || shard.total < 1) return `${label} takes <share>/<shares> from 1, such as 1/3, not ${typeof value === 'string' ? value : `${shard.current}/${shard.total}`}.`
+  return shard.current > shard.total ? `${label} share ${shard.current} is greater than ${shard.total} shares.` : shard
+}
+
+export function shardRepeatProblems(shard: Shard | undefined, repeatEach: number | undefined): string[] {
+  return [shard === undefined ? undefined : checkShard(shard, 'shard'), repeatEach === undefined ? undefined : parseCount(repeatEach, 'repeatEach')].filter((item): item is string => typeof item === 'string')
 }
 
 /** The visits in two phases: those that run setups, which come first one after another, and those that run tests. */
@@ -83,8 +125,8 @@ export function phasesOf(visits: readonly Visit[]): Phases {
 }
 
 /** An attempt's identity in a run: its test id and its variant's key. */
-export function attemptKey({ test, targets }: Attempt): string {
-  return `${test.testId}\n${variantKey(targets)}`
+export function attemptKey({ test, targets, repeat }: Attempt): string {
+  return `${test.testId}\n${variantKey(targets)}${repeat === undefined ? '' : `\n${repeat}`}`
 }
 
 // A setup is needed once for each target its dependents use; a setup that failed its file's checks is not.
@@ -131,10 +173,11 @@ function byPosition(first: Placed, second: Placed): number {
 
 function intoVisits(attempts: readonly Placed[]): Visit[] {
   const visits: Visit[] = []
-  for (const { test, targets } of attempts) {
+  for (const { test, targets, repeat } of attempts) {
+    const attempt: Attempt = { test, targets, ...(repeat === undefined ? {} : { repeat }) }
     const last = visits.at(-1)
-    if (last?.file === test.file) last.attempts.push({ test, targets })
-    else visits.push({ file: test.file, attempts: [{ test, targets }] })
+    if (last?.file === test.file) last.attempts.push(attempt)
+    else visits.push({ file: test.file, attempts: [attempt] })
   }
   return visits
 }

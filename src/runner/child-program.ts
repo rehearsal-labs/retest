@@ -164,7 +164,7 @@ function loadedPaths(): string[] {
 // The async context names the test whose code threw, which may be an earlier one.
 function report(error: unknown): void {
   const origin = currentScope()?.run
-  if (current !== undefined) return current.recordThrown(error, origin)
+  if (current !== undefined) return current.recordEscaped(error, origin)
   const problem = failureFrom(error, sourceRoot() ?? process.cwd())
   const whileLoading: Failure = { ...problem, class: 'collection_failed', message: `While the file loaded: ${problem.message}` }
   if (reportCollectionProblem(whileLoading)) return

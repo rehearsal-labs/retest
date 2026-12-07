@@ -1511,7 +1511,7 @@ test('fails on admin', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
     const passed = await keeping('shows the save button', 'on-failure')
     assert.equal(onlyTest(passed.result).status, 'passed')
     assert.equal(passed.held, undefined)
-    assert.equal(passed.notHeld, 'The test passed, so no page was kept.')
+    assert.equal(passed.notHeld, 'The test did not fail, so no page was kept.')
     assert.deepEqual(pagesOf(passed.browsers).map((page) => page.disposed), [true])
     assert.deepEqual(passed.browsers.map((browser) => browser.closed), [true])
 

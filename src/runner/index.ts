@@ -32,6 +32,7 @@ export { defaultTimeouts, mergeTimeouts } from '../protocol/timeouts.ts'
 export type { Timeouts } from '../protocol/timeouts.ts'
 export { validateConfig } from '../config/validate.ts'
 export type { ConfigResult } from '../config/validate.ts'
+export type { Shard } from '../protocol/events.ts'
 export type { Reporter } from '../reporters/reporter.ts'
 export type {
   ActiveSessions,
