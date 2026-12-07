@@ -1261,6 +1261,12 @@ describe('guide command', () => {
       for (const topic of topicNames()) {
         assert.match(stdout, new RegExp(`^- \\[${topic}\\]\\(references/${topic}\\.md\\): \\S.*$`, 'm'), topic)
       }
+      const lines = skillText('SKILL.md').trimEnd().split('\n')
+      assert.ok(lines.length < 60, `SKILL.md has ${lines.length} lines, expected under 60`)
+      assert.match(stdout, /^# Retest\n\n[\s\S]*?## Write, run and read one test\n/)
+      assert.doesNotMatch(stdout.slice(0, 300), /fix the app/i)
+      assert.match(stdout, /secrets:\s*\{\s*password:\s*env\('[^']+'\)\s*\}/)
+      assert.match(stdout, /fill\(secret\('password'\)\)/)
     })
 
     test('prints each topic exactly as its file holds it', async () => {

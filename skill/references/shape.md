@@ -30,7 +30,7 @@ test('pays for a cart', async ({ page }) => {
 - Actions: `click`, `fill`, `press`, `select`, `check`, `uncheck`, `hover`, `scroll`, `goBack`.
 - Checks on a locator: `toBeVisible`, `toBeHidden`, `toHaveText`, `toContainText`, `toHaveValue`,
   `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`.
-- `secret('password')` names a secret the config defines. The test never holds its value.
+- `secret('password')` names a secret declared in `retest.config.ts` with `secrets: { password: env('APP_PASSWORD') }` (`env` from `@rehearsal-labs/retest`). The test never holds its value.
 - A wait wraps the action that causes it: `page.dialog(() => …)`, `page.popup`, `page.fileChooser`, `page.download`.
 - `inbox(name)` reads an inbox the config declares, and hands on a code or link the test never holds:
 
