@@ -18,7 +18,7 @@ import { closePage, disposePopup, PagePopups } from './page-events-popups.ts'
 import { sendsGesture, WindowAllowance } from './page-events-windows.ts'
 import { answerWhenLeft, dialogKind } from './raw.ts'
 
-// Lane B3, what the page opens: JavaScript dialogs, file pickers, downloads, popups and new windows, and closing a page
+// What the page opens: JavaScript dialogs, file pickers, downloads, popups and new windows, and closing a page
 // (R8). Playwright's defaults are the opposite of R8's: it dismisses a dialog nobody listens for and lets the action
 // pass, it lets a file picker nobody listens for go, and it switches the popup blocker off. So this lane listens to the
 // page from the moment it exists, on Chromium, Firefox and WebKit alike:
@@ -33,7 +33,7 @@ import { answerWhenLeft, dialogKind } from './raw.ts'
 // - A window is kept only on the back of a click, a tap or a key press Retest sent to the page in the last five seconds,
 //   one window each, and any other is closed at once as blocked (page-events-windows.ts). A kept one is a page of its
 //   own (page-events-popups.ts). This part asks the kind of target: an Electron app's window keeps every window its
-//   document opens, since a person's Electron app blocks none (`UnaskedWindows`, lane B8).
+//   document opens, since a person's Electron app blocks none (`UnaskedWindows`).
 
 // How long one read that lets the browser's word of a picker arrive may take; past it, the action answers as it is.
 const heardOutReadMs = 250
@@ -82,9 +82,9 @@ export type PageEventsOptions = {
   readonly note: ((line: string) => void) | undefined
   readonly onBrowserLost: (listener: (reason: string) => void) => () => void
   readonly context: ContextEvents
-  /** Lane B8: what becomes of a window the page opens with no input of Retest's behind it (`UnaskedWindows`). */
+  /** What becomes of a window the page opens with no input of Retest's behind it (`UnaskedWindows`). */
   readonly unasked: UnaskedWindows
-  /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
+  /** How the page's browser stands with raw access, when it was launched for one raw test alone. */
   readonly raw?: RawState | undefined
 }
 
@@ -161,7 +161,7 @@ export class PageEvents {
       if (from !== null && options.context.seen.has(from)) return
       const raw = options.raw
       if (raw?.shared !== true) return this.#dialogs.forward(answerUnseen(opened))
-      // Lane D9: a page the raw test opened in this context is its own to answer; one nobody answers fails as any does.
+      // A page the raw test opened in this context is its own to answer; one nobody answers fails as any does.
       const type = dialogKind(opened)
       const message = opened.message()
       void answerWhenLeft(opened, raw.graceMs).then((answered) => {
@@ -254,8 +254,8 @@ export class PageEvents {
   /** The page's file pickers, and, on a page with a downloads folder, the downloads its context makes. */
   get files(): FilesCapability {
     const armFileChooser = (): ChooserArm => this.#choosers.armFileChooser()
-    // Lane C2: Playwright tells of a picker after a step of its own, so the count is taken once that word is heard. Review
-    // finding 4: the count is already in Retest's process, so the reads that let that word arrive take only the time the
+    // Playwright tells of a picker after a step of its own, so the count is taken once that word is heard. The
+    // count is already in Retest's process, so the reads that let that word arrive take only the time the
     // ask gives them, and the count is handed over whether or not they came back: a picker already heard is never lost.
     const unasked = async (timeoutMs: number): Promise<number> => {
       await this.#heardOut(new Call({ timeoutMs: Math.max(1, timeoutMs - unaskedMarginMs) }))
@@ -293,7 +293,7 @@ export class PageEvents {
   // Playwright tells of a file picker after a step of its own in the page, so a click that opened one can answer
   // first. Two reads of the page's title in Playwright's own world, one after the other, come back only after the
   // browser's word of such a picker has been told. A dialog open on the page would hold those reads, and none is read.
-  // After a command, within what is left of its time, never past it (review of phase B, finding 8); at a test's end, when
+  // After a command, within what is left of its time, never past it; at a test's end, when
   // no command runs, each read takes its own short time.
   async #heardOut(call?: Call): Promise<void> {
     for (let read = 0; read < 2; read += 1) {

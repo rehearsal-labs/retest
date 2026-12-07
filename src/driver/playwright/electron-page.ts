@@ -17,12 +17,12 @@ import { playwrightElectronCapabilities } from './capabilities.ts'
 import { PlaywrightPage } from './page.ts'
 import { pageTitle } from './page-title.ts'
 
-// Lane B8: a window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
+// A window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
 // action, dialog, file picker, download and record a page lane builds works in it as it does in a browser's page, and
 // `goto` opens an address as it does there (C-090); R1's origin rule, held in the runner, still says where a secret may
 // be typed. What a window adds: the app's first window is the test's page, given once, and disposing it quits the app; a
 // wait for a window takes one the window's document opens, as a browser's popup, or one the app's main process makes
-// once an action of the test reached the app after the wait began. Its sign-in state is lane B7's read of the page's
+// once an action of the test reached the app after the wait began. Its sign-in state is read from the page's
 // context, which for a window is the app's default session.
 
 /** What every window of one Electron app shares. */
@@ -97,7 +97,7 @@ export class ElectronWindowPage extends PlaywrightPage {
     return { ...answer, result: this.#firstClosed(answer.result) }
   }
 
-  /** The runner's keyed look before an action (lane C4), which says the app closed its first window as a command does. */
+  /** The runner's keyed look before an action, which says the app closed its first window as a command does. */
   override async lookToAct(recipe: LocatorRecipe, timeoutMs: number, signal?: AbortSignal): Promise<KeyedLook> {
     const looked = await super.lookToAct(recipe, timeoutMs, signal)
     return { ...looked, result: this.#firstClosed(looked.result) }

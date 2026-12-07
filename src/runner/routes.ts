@@ -100,8 +100,7 @@ export class TestRoutes {
   }
 
   // A request the route matched, whose answer the browser would not take: the page failed it instead, so the test's own
-  // answer never reached the page, and the test fails for it. The failure names the engine in use (lane D7, review
-  // finding 13).
+  // answer never reached the page, and the test fails for it. The failure names the engine in use.
   #refused(app: string, browser: string, { pattern, url, reason, scope, secret, serviceWorker }: RouteRefusal): void {
     const { testId, attemptId } = this.#host
     const parsed = URL.parse(url)
@@ -168,7 +167,7 @@ function redacted(problem: Failure, redact: (text: string) => string): Failure {
 }
 
 /**
- * R1's failure for a document a service worker answered after a secret was typed (review 3's finding 5): in a test with
+ * R1's failure for a document a service worker answered after a secret was typed: in a test with
  * a route, the worker's cache may hold a made-up page, so Retest cannot tell it from one, as at the fill.
  *
  * @example workerAfterSecret({ address: 'http://127.0.0.1:4173/help', secret: 'password' }).details?.['reader'] // 'service-worker'
@@ -184,7 +183,7 @@ export function workerAfterSecret(arrived: { readonly address: string; readonly 
 }
 
 /**
- * R1's refusal of a route's made-up answer after a secret was typed (lane D7, D150): the answer would have brought a
+ * R1's refusal of a route's made-up answer after a secret was typed (D150): the answer would have brought a
  * document that can read the fields of the page the secret went into, so Retest did not serve it.
  *
  * @example madeUpAfterSecret({ call: "page.route('http://127.0.0.1:4173/reader')", address: 'http://127.0.0.1:4173/reader', secret: 'password' }).details?.['rule'] // 'R1'

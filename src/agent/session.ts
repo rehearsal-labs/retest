@@ -25,6 +25,7 @@ import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
 import { withPickerAdvice } from '../driver/file-chooser.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
+import { isAdded } from '../driver/contract.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
 import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
@@ -787,11 +788,9 @@ export class AgentSession {
     if (command.kind === 'observeScreenshot') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     // An agent session's page keeps the screen it opened with.
     if (command.kind === 'setViewportSize') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
-    // Lane D6 and part 4 of 0.7: the commands a test's page gained are a test's; the door's session has its own actions.
-    const added = command.kind === 'clear' || command.kind === 'focus' || command.kind === 'blur' || command.kind === 'scrollIntoView' || command.kind === 'observeLoadState'
-    if (added || command.kind === 'mouse' || command.kind === 'clock' || command.kind === 'request') {
-      return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
-    }
+    // A clear and the commands only a capable driver takes belong to a test's page. An agent session has its own
+    // actions.
+    if (command.kind === 'clear' || isAdded(command)) return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     // An agent session holds no inbox, so it has no message whose code or link a command could name.
     if (command.kind === 'goto') return typeof command.url === 'string' ? { ok: true, command: { kind: 'goto', url: command.url } } : { ok: false, failure: failure('unsupported', 'An agent session holds no inbox, so Retest opened no link from one.') }
     if (command.kind !== 'fill') return { ok: true, command }
@@ -818,7 +817,7 @@ export class AgentSession {
     const token = this.#tokens
     this.#onPage = describeCommand(command)
     try {
-      // Lane C2: an action goes after the runner's look, as a test's does; a look or a read goes as it is.
+      // An action goes after the runner's look, as a test's does; a look or a read goes as it is.
       if (hasDispatch(page)) return await dispatchAction(page, command, timeoutMs, { signal, commandToken: token })
       const result = await page.execute(command, timeoutMs, signal, token)
       return { result, input: inputOf(command, result) }

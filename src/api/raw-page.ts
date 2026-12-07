@@ -7,7 +7,7 @@ import { playwrightErrorText } from '../driver/playwright/errors.ts'
 import { quietPlaywright } from '../driver/playwright/library.ts'
 import { errorMessage } from '../protocol/failures.ts'
 
-// Lane D9, the test's process side of raw Playwright access. The parent launched a browser for this test alone and shares
+// The test's process side of raw Playwright access. The parent launched a browser for this test alone and shares
 // it (`browser.bind()`, probe A5); this process joins it with Playwright's own `connect()` and takes the page Retest
 // drives. Nothing here holds a secret: the parent types none in a raw test, and the browser started with none.
 

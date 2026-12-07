@@ -16,7 +16,7 @@ import { monotonicClock } from '../../protocol/deadline.ts'
  * What becomes of a window a page opens with no click, tap or key press of Retest's behind it, by the kind of target the
  * page is. In a browser it is closed at once as blocked, as a person's browser blocks it (R8). An Electron app blocks no
  * window, and a window it opens by itself is ordinary desktop behaviour, so there it is kept and handed to `keep`: the
- * app records it and gives it to a wait by the rule its main process's windows follow (lane B8). Only the window part of
+ * app records it and gives it to a wait by the rule its main process's windows follow. Only the window part of
  * R8 asks the target; its dialogs and file pickers are held the same everywhere.
  */
 export type UnaskedWindows = { readonly target: 'browser' } | { readonly target: 'electron'; readonly keep: (popup: Page) => void }
@@ -93,7 +93,7 @@ export class WindowAllowance {
   /**
    * Judges a window the page opened now: kept when a gesture allows it, the oldest first, which it then uses; blocked
    * otherwise. While a wait that began at `waitingSince` is armed, a gesture that began after it is used first, so an
-   * earlier click that opened no window does not make the window look older than the wait (lane B8).
+   * earlier click that opened no window does not make the window look older than the wait.
    */
   opened(waitingSince?: number): WindowVerdict {
     const now = this.#clock()

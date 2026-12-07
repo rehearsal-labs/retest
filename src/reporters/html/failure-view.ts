@@ -48,8 +48,8 @@ function callBlock(card: FailureCard): Markup {
   const values = recordedValues(call)
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
-  const { message: cardMsg, hint } = cardText(card)
-  const message = cardMsg === undefined ? undefined : messageBlock(cardMsg)
+  const { message: text, hint } = cardText(card)
+  const message = text === undefined ? undefined : messageBlock(text)
   const rows: Line[] = []
   if (locator !== undefined) rows.push(['Locator', html`<code class="words">${describeLocator(locator)}</code>`])
   if (call?.pageUrl !== undefined) rows.push(['Page', html`<span class="words">${describePage(call.pageUrl, call.pageTitle)}</span>`])
@@ -73,7 +73,7 @@ function failureBlock(failure: Failure): Markup {
   return html`<div class="check"><p><span class="check-name">${failureLabel(failure.class)}</span></p>${messageBlock(failure.message)}</div>`
 }
 
-// A failure's message, with a rule's first line, "Refused: R7 real-input", in bold (lane C4).
+// A failure's message, with a rule's first line, "Refused: R7 real-input", in bold.
 function messageBlock(message: string): Markup {
   if (ruleInMessage(message) === undefined) return html`<pre class="words">${message}</pre>`
   const [first = '', ...rest] = message.split('\n')

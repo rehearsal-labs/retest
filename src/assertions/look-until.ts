@@ -118,7 +118,7 @@ type FailedLook = { expired: boolean; looked: boolean; attempts: number; timeout
 // millisecond left, so a look that ran out of time ran out of the check's: that is the deadline, and the loop looks once
 // more while time is left and ends on the last look it read. Its timeout can come back with whole milliseconds still
 // left: the process that took the look reads its timers against a clock a busy event loop leaves behind, so a timer of a
-// few milliseconds can fire early (lane D7, a picture's look handed the last 4 ms answered in less). A look the page
+// few milliseconds can fire early (a picture's look handed the last 4 ms answered in less). A look the page
 // could not take because it was still opening another document read nothing, so once the time is up it ends the check
 // as that, whatever an earlier look read of the document being left.
 function lookStopped(problem: Failure, { expired, looked, attempts, timeoutMs, location }: FailedLook): Failure | undefined {

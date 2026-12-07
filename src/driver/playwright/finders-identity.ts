@@ -10,7 +10,7 @@ import { lookEngineName, pinPart } from './finders-engine.ts'
 import { ownPartIn } from './joined-selector.ts'
 import { pinGoneText } from './pin-gone.ts'
 
-// Element identity, lane B1: a key from a keyed look names one node of one document, and an action pinned to that key
+// Element identity: a key from a keyed look names one node of one document, and an action pinned to that key
 // acts on that node or on nothing. The keys live in the look engine's own world in the page (finders-engine.ts), so no
 // page script can read one or move one to another node. A pinned command runs as any command does, inside `pinning`:
 // every look at its locator checks that the one match is the pinned node and refuses at once when it is another, and

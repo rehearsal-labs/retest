@@ -2,8 +2,8 @@ import type { Failure } from '../../protocol/failures.ts'
 import { playwrightParts } from '../../protocol/locator.ts'
 import { Refusal } from './errors.ts'
 
-// What Playwright will read of a selector Retest built, checked where it is built, before anything is sent (third
-// review, finding 2). Playwright's client joins each step to the selector before it with ` >> ` and keeps the result on
+// What Playwright will read of a selector Retest built, checked where it is built, before anything is sent.
+// Playwright's client joins each step to the selector before it with ` >> ` and keeps the result on
 // the locator (`_selector`, and a frame locator's `_frameSelector`, which a step inside joins after
 // `internal:control=enter-frame`). Retest splits that string the way Playwright's `parseSelectorString` does
 // (`playwrightParts`, a port of it) and holds it to what it built: the selector it built on, part for part, then

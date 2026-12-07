@@ -5,8 +5,8 @@ import type { ActionSubject, NativePort } from './actionability.ts'
 import type { NativeElement, NativeTree } from './locators.ts'
 import type { NativeReference } from './session.ts'
 import { waitBeforeRead } from '../assertions/wait-before-read.ts'
-import { quoteText } from '../protocol/text.ts'
-import { capitalise, waitUntilActionable } from './actionability.ts'
+import { capitalize, quoteText } from '../protocol/text.ts'
+import { waitUntilActionable } from './actionability.ts'
 import { pressSubject } from './input.ts'
 import { readTreeSteadily } from './keyboard.ts'
 import { isWithin, nameOf, textOf } from './locators.ts'
@@ -188,8 +188,8 @@ async function executorAlert(port: NativePort, deadline: Deadline, signal: Abort
 }
 
 function buttonCountFailure(count: number, button: string, alert: string): Failure {
-  if (count === 0) return { class: 'not_found', message: `${capitalise(alert)} has no button labelled ${quoteText(button)}, so Retest pressed nothing.` }
-  return { class: 'ambiguous', message: `${capitalise(alert)} has ${count} buttons labelled ${quoteText(button)}, and Retest presses only a button it can name alone. It pressed nothing.`, details: { count } }
+  if (count === 0) return { class: 'not_found', message: `${capitalize(alert)} has no button labelled ${quoteText(button)}, so Retest pressed nothing.` }
+  return { class: 'ambiguous', message: `${capitalize(alert)} has ${count} buttons labelled ${quoteText(button)}, and Retest presses only a button it can name alone. It pressed nothing.`, details: { count } }
 }
 
 function refused(failure: Failure): DispatchedRequest {

@@ -43,9 +43,9 @@ export function answerText(call: SessionCall, answer: ClientAnswer, now: number)
   return { ok: true, text: [...said, ...words.lines].join('\n') }
 }
 
-// A run's answer: the short trace when a test did not pass, with where its screen is, after the report's lines about the
-// run; otherwise the run's report, as `retest run` prints it. Its first line is the report's own. The sessions the holder before held, which
-// the run's own holder replaced, are named last.
+// A run's answer: the short trace when a test did not pass, with where its screen is, after the report's lines about
+// the run; otherwise the run's report, as `retest run` prints it. Its first line is the report's own. The sessions the
+// holder before held, which the run's own holder replaced, are named last.
 function runText(answer: unknown, last: LastHolder | undefined): AnswerText {
   const parsed = parse(runAnswerSchema, answer)
   if (!parsed.ok) return { ok: false, text: shapeProblem(parsed.issues) }

@@ -15,10 +15,11 @@ import { RunFolderReadError } from './rebuild-result.ts'
 export type ShareFolder = { readonly shown: string; readonly directory: string; readonly folder: RunFolder }
 export type MergedRun = RunFolder & { readonly copies: readonly { readonly share: ShareFolder; readonly path: string }[] }
 const severity: Record<ExitCode, number> = { 0: 0, 1: 1, 2: 2, 130: 3, 143: 4 }
+const worstExit = (left: ExitCode, right: ExitCode): ExitCode => (severity[left] > severity[right] ? left : right)
 const setupRank: Record<TestResult['status'], number> = { passed: 0, skipped: 1, unsteady: 2, not_run: 3, inconclusive: 4, error: 5, failed: 6 }
 const runEvents: ReadonlySet<RetestEvent['type']> = new Set(['run.started', 'run.finished', 'run.outcome', 'run.narrowed'])
 
-/** Merges sharded run folders into one run. Refuses missing, duplicate, mismatched or unsafe shares (R4). */
+/** Merges the run folders of every share into one run. Refuses missing, duplicate, mismatched or unsafe shares (R4). */
 export function mergeRuns(shares: readonly ShareFolder[]): MergedRun {
   const ordered = orderShares(shares)
   const results = ordered.map((share) => share.folder.result)
@@ -31,7 +32,8 @@ export function mergeRuns(shares: readonly ShareFolder[]): MergedRun {
   const runFailures = results.flatMap((item) => (item.failure === undefined || item.files.some((file) => isDeepStrictEqual(file.failure, item.failure)) ? [] : [item.failure]))
   const lacking = evidenceStatus === undefined ? undefined : evidenceFailure(evidenceStatus)
   const outcome = runOutcome({ stoppedBy, runFailures, outputFailures: [], ...(lacking === undefined ? {} : { evidenceFailure: lacking }), files })
-  const exitCode = results.reduce<ExitCode>((max, item) => (severity[item.exitCode] > severity[max] ? item.exitCode : max), results.every((item) => item.complete) ? outcome.exitCode : severity[outcome.exitCode] > severity[2] ? outcome.exitCode : 2)
+  const leastExit = results.every((item) => item.complete) ? outcome.exitCode : worstExit(outcome.exitCode, 2)
+  const exitCode = results.reduce((worst, item) => worstExit(worst, item.exitCode), leastExit)
   const startedAt = results.reduce((min, item) => (item.startedAt < min ? item.startedAt : min), first.startedAt)
   const finishedAt = results.reduce((max, item) => (item.finishedAt > max ? item.finishedAt : max), first.finishedAt)
   const baselinesWritten = results.reduce((total, item) => total + (item.baselinesWritten ?? 0), 0)

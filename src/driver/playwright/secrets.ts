@@ -22,7 +22,7 @@ import { locate } from './locators.ts'
 import { documentsOf } from './network-documents.ts'
 import { foundField, readFields } from './pictures-fields.ts'
 
-// Lane B6, secrets (R1): a fill that carries a secret, or that is bound to the origins it may be typed on. The runner
+// Secrets (R1): a fill that carries a secret, or that is bound to the origins it may be typed on. The runner
 // reads the secret's value and decides where it may go; the driver is handed the text and those origins, and checks the
 // place again at the moment of typing, since only it can see that moment.
 //
@@ -82,7 +82,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async (between) => {
       const frame = await fieldFrame(session, command.locator, located.locator, call)
-      // Lane D7, D150: from this moment no route serves a made-up document of the field's site to this page's group of
+      // D150: from this moment no route serves a made-up document of the field's site to this page's group of
       // windows, and the made-up check is asked again, at the moment of typing, as the origin check is.
       const withdraw = await documentsOf(session.context, session.onListenerError).secretTyped(session.page, frame, command.secret ?? codePlaceholderName)
       const late = await madeUpRefusal(session, command, located.locator, call)
@@ -103,7 +103,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
       }
     }).catch((error: unknown) => {
       if (error instanceof RefusedAtTyping) return { ok: false as const, failure: error.failure }
-      // Lane R3: a secret typed key by key that the field could take no more of, named by its placeholder alone.
+      // A secret typed key by key that the field could take no more of, named by its placeholder alone.
       if (error instanceof StoppedBetweenKeys) return { ok: false as const, failure: stoppedTyping(error, { into: describeLocator(recipe), text: { secret: shownOf(command.secret) } }) }
       throw error
     })
@@ -129,8 +129,8 @@ class RefusedAtTyping extends Error {
 }
 
 // The text goes in with insertText alone: at once for a fill, or one character at a time for pressSequentially, each
-// `delay` milliseconds after the last (lane D3, C-023), and never through Playwright's own typing. Key by key, the guard
-// is asked before each character after the first whether the field may still take it (lane R3).
+// `delay` milliseconds after the last (C-023), and never through Playwright's own typing. Key by key, the guard
+// is asked before each character after the first whether the field may still take it.
 async function insertSecret(session: PageSession, command: ResolvedFill, call: Call, between: Between): Promise<void> {
   if (command.sequentially !== true) return call.within(session.page.keyboard.insertText(command.value))
   const send = (character: string): Promise<void> => call.within(session.page.keyboard.insertText(character))
@@ -143,7 +143,7 @@ function armingOf(command: ResolvedFill, locator: Locator): Arming {
     recipe: command.locator,
     locator,
     action: command.sequentially === true ? 'type' : 'fill',
-    // Key by key, a document bound to origins is held until the field heard every character (lane R3).
+    // Key by key, a document bound to origins is held until the field heard every character.
     ...(command.sequentially === true ? { texts: [...command.value].length } : {}),
     focus: true,
     origins: command.allowedOrigins,
@@ -156,7 +156,7 @@ function armingOf(command: ResolvedFill, locator: Locator): Arming {
 /**
  * Refuses a secret where a document a made-up response served can read the field (R1, D84, D117; SURFACE.md C-040,
  * C-042, C-158): the field's own document, any document of its origin in the page's frames, and the same in each page
- * along the page's chain of openers, or a document Retest cannot tell from a made-up one. Lane B4 answers it through
+ * along the page's chain of openers, or a document Retest cannot tell from a made-up one. network.ts answers it through
  * `session.madeUpReader` (network-documents.ts). A real page that runs a script a made-up response served is not refused.
  */
 async function madeUpRefusal(session: PageSession, command: ResolvedFill, field: Locator, call: Call): Promise<Failure | undefined> {
@@ -165,7 +165,7 @@ async function madeUpRefusal(session: PageSession, command: ResolvedFill, field:
   const reader = await call.within(madeUpReader(await fieldFrame(session, command.locator, field, call)))
   if (reader === undefined) return undefined
   const shown = shownOf(command.secret)
-  // The facts the runner words the refusal from (lane C4): which document, and its address, redacted with the failure.
+  // The facts the runner words the refusal from: which document, and its address, redacted with the failure.
   return {
     class: 'not_actionable',
     message: `Retest did not type ${shown} into ${describeLocator(command.locator)}: a document a made-up response served can read the field.`,

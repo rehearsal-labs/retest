@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { Socket } from 'node:net'
 
-// Lane B7, a browser Retest can no longer end. A browser Playwright starts ends with the pipe it is driven over when the
+// A browser Retest can no longer end. A browser Playwright starts ends with the pipe it is driven over when the
 // process that started it is killed outright, on every engine and system but one measured: Chrome on macOS, with a page
 // open, keeps running with its helpers (tests/integration/driver-playwright-runtime-launch.test.ts). A process killed
 // outright runs no exit handler, so on macOS and Linux a small watcher of the browser's process group stands beside it:

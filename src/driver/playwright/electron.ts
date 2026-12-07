@@ -46,7 +46,7 @@ import { registerFilesFinder } from './page-events-files.ts'
 import { endGroup, groupAlive } from './runtime.ts'
 import { watchGroup } from './runtime-watch.ts'
 
-// Lane B8, Electron (V2): an Electron app on Playwright's Electron support, `_electron.launch` with the app's own
+// Electron (V2): an Electron app on Playwright's Electron support, `_electron.launch` with the app's own
 // binary. What Playwright leaves out when it is
 // given a binary, Retest adds (electron-launch.ts): its own environment, never the whole of this process's; a data
 // folder for each launch, or the one the config names; the sandbox on, on Linux too; Chromium's fake keychain on
@@ -175,7 +175,7 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
       child.once('exit', () => watcher.stop())
       if (child.exitCode !== null || child.signalCode !== null) watcher.stop()
     }
-    // Lane B6's guard on input is in every document of the app's windows, before the documents' own scripts.
+    // The guard on input is in every document of the app's windows, before the documents' own scripts.
     await within(installGuard(context), deadline.commandTimeoutMs, "Retest could not put its guard into the app's windows in time")
     const held = await within(application.evaluate(releaseApp), deadline.commandTimeoutMs, 'the app did not answer Retest')
     if (held !== true) {

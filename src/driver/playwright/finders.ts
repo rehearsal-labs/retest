@@ -31,7 +31,7 @@ import { ownPartIn } from './joined-selector.ts'
 import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
-// Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
+// Looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
 // matching (R9), element identity, and the looks themselves.
 //
 // Finding is Playwright's: each step is one of Playwright's own finders, which look through open shadow roots on every
@@ -193,7 +193,7 @@ function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: Locator
  * The Playwright selector a CSS or XPath step goes as: the test's own string, as the one CSS part or the one XPath part
  * the recipe's check read it as. This is the one place a test's string becomes a Playwright selector, so it is checked
  * again here: a string Playwright would read as anything more, such as another engine, Retest's own included, `>>` or
- * one of its own pseudo-classes, is refused by name and reaches no engine (phase review, finding 1).
+ * one of its own pseudo-classes, is refused by name and reaches no engine.
  *
  * @example selectorOf({ by: 'xpath', selector: '//li' }) // 'xpath=//li'
  */
@@ -294,7 +294,7 @@ export async function readLook(session: PageSession, located: { readonly locator
 }
 
 /**
- * `observe` as the runner's look before an action takes it (review finding 7): the same look, keyed as a keyed read is,
+ * `observe` as the runner's look before an action takes it: the same look, keyed as a keyed read is,
  * so it also gives the key of each element it lists, to which the runner then pins the action (`dispatchPinned`).
  */
 export async function observeKeyed(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<{ readonly ok: true; readonly result: CommandResult; readonly keys: readonly string[] } | { readonly ok: false; readonly failure: Failure }> {
@@ -363,7 +363,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
   let hidden = false
   let page: PageFacts | undefined
   let documents: string[] = []
-  // For toBeInViewport, the part of the innermost frame's viewport a person could see (lane D2).
+  // For toBeInViewport, the part of the innermost frame's viewport a person could see.
   let frameArea: Edges | undefined
   if (framed) {
     // Follows the page's frames from this look on, so a frame that sets off from now is known to the check below.
@@ -424,8 +424,8 @@ const frameNoteMs = 500
 /**
  * R1 (D143): before a look, every frame of the page notes its password fields in its own engine, so a field that a
  * button in another frame turns to text was noted while it was a password field. A page of one frame needs none, since
- * the look notes its own document. A frame that cannot answer is passed over. Each note's selector is held to lane D1's
- * check (joined-selector.ts) before anything is sent.
+ * the look notes its own document. A frame that cannot answer is passed over. Each note's selector is held to the
+ * check in joined-selector.ts before anything is sent.
  */
 async function notePasswordFieldsInFrames(session: PageSession): Promise<void> {
   const frames = session.page.frames()
@@ -467,7 +467,7 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
   const read = await readLook(session, located, command.locator, call, command.facts, command.near)
   if (!read.ok) return read
   const { page, changes } = read.look
-  // Lane D6: an element's box is measured by Playwright itself, right after the look that found it (finders-reads.ts).
+  // An element's box is measured by Playwright itself, right after the look that found it (finders-reads.ts).
   const observation = command.facts?.box === true ? await withBox(read.look.observation, located.locator, call) : read.look.observation
   return { ok: true, kind: 'observe', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
 }

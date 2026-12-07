@@ -48,9 +48,9 @@ export function reasonWords(problem: Pick<FileProblem, 'reason'>): string {
   return problem.reason.replaceAll('_', ' ')
 }
 
-// Larger than any screenshot, frame or diagnostics artifact a run writes, so a file over these is not one.
+// Larger than any screenshot, frame or JSON file a run writes, so a file over these is not one.
 const maxPictureBytes = 64 * 1024 * 1024
-const maxDiagnosticsBytes = 64 * 1024 * 1024
+const maxJsonBytes = 64 * 1024 * 1024
 // A recording is bounded by its run's length, not by a picture's size; this only refuses what no run could write.
 const maxVideoBytes = 16 * 1024 * 1024 * 1024
 
@@ -106,7 +106,7 @@ export class ArtifactFiles {
   /** The exact bounded JSON text sent to a judge, separate from a session's JSONL capture. */
   evaluationDiagnostics(reference: string): EvaluationDiagnosticsFile {
     if (!reference.startsWith('artifacts/') && !reference.startsWith('diagnostics/')) return { ok: false, reference, reason: 'invalid_reference', message: 'The reference is not an approved diagnostics artifact path.' }
-    const read = readArtifactFile(this.#directory, reference, { maxBytes: maxDiagnosticsBytes })
+    const read = readArtifactFile(this.#directory, reference, { maxBytes: maxJsonBytes })
     if (!read.ok) return { ok: false, reference, reason: read.reason, message: read.message }
     const text = read.bytes.toString('utf8')
     try { JSON.parse(text) } catch { return { ok: false, reference, reason: 'not_readable', message: 'The diagnostics evidence is not JSON.' } }
@@ -125,7 +125,7 @@ export class ArtifactFiles {
   }
 
   #readSteps(reference: string): StepsFile {
-    const read = readArtifactFile(this.#directory, reference, { maxBytes: maxDiagnosticsBytes })
+    const read = readArtifactFile(this.#directory, reference, { maxBytes: maxJsonBytes })
     if (!read.ok) return { ok: false, reference, reason: read.reason, message: read.message }
     const unreadable: FileProblem = { ok: false, reference, reason: 'not_readable', message: 'The file is not the steps record Retest writes.' }
     try {
@@ -176,7 +176,7 @@ export class ArtifactFiles {
 
   #readDiagnostics(reference: string): DiagnosticsFile {
     if (!reference.startsWith('diagnostics/')) return { ok: false, reference, reason: 'invalid_reference', message: 'The reference is not an approved diagnostics artifact path.' }
-    const read = readArtifactFile(this.#directory, reference, { maxBytes: maxDiagnosticsBytes })
+    const read = readArtifactFile(this.#directory, reference, { maxBytes: maxJsonBytes })
     if (!read.ok) return { ok: false, reference, reason: read.reason, message: read.message }
     const parsed = parseArtifact(read.bytes.toString('utf8'), reference)
     const link = artifactLink(reference)

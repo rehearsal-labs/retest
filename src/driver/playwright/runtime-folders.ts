@@ -54,7 +54,7 @@ export async function holdsProfile(folder: LaunchFolder): Promise<boolean> {
 /**
  * Who owns a folder Retest makes for a run: this process, on this host, and on Linux in this process-id namespace since
  * this boot. A process id says nothing of a process in another container that shares the temporary folder, or of one
- * before the machine started again (review finding 9), so the sweep asks for all of them (`ownedHere`).
+ * before the machine started again, so the sweep asks for all of them (`ownedHere`).
  */
 export type FolderOwner = { readonly version: 1; readonly pid: number; readonly host: string; readonly pidNamespace?: string; readonly boot?: string }
 
@@ -123,7 +123,7 @@ export function launchingInto<T>(folder: LaunchFolder, launch: () => Promise<T>)
 
 /**
  * Runs `work` while no launch points `tmpdir()` of Node's `os` module at its folder: after the launches before it, and
- * before those after it. Lane D9 binds a browser shared for raw access so, since Playwright reads that call for the
+ * before those after it. A browser shared for raw access is bound so, since Playwright reads that call for the
  * folder of the browser's socket as it binds.
  */
 export function outsideLaunches<T>(work: () => Promise<T>): Promise<T> {

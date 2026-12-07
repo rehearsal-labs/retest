@@ -1,8 +1,8 @@
 import { s, type Schema } from './schema.ts'
 
 // Facts a look reads of the elements it found only when something asks for them. Every look reads the count, each
-// match's text and visibility, and the one match's visibility, text, value, checked and enabled state. A check of lane
-// D2 (C-049), such as `toBeFocused()` or `toHaveAttribute('href', …)`, and a read of the test's own of lane D6 (C-069),
+// match's text and visibility, and the one match's visibility, text, value, checked and enabled state. A check
+// (C-049), such as `toBeFocused()` or `toHaveAttribute('href', …)`, and a read of the test's own (C-069),
 // such as `textContent()`, need one fact more, and the look asks for that fact alone. Only the Playwright driver reads
 // them, in Playwright's own world. A page that does not is refused such a check by name before any look
 // (`lookFactsRefusal`), and such a read through the capability `elementReads`. An `observation` event carries none of a

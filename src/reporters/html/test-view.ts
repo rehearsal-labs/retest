@@ -7,6 +7,7 @@ import type { Markup } from './markup.ts'
 import type { ReportContext } from './report-context.ts'
 import { evaluationWarnings } from '../../evaluation/report.ts'
 import { describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassMark, rawPassWords } from '../../protocol/raw-access.ts'
+import { capitalize } from '../../protocol/text.ts'
 import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { formatInspectCommand } from '../commands.ts'
 import { notRunReason } from '../failure-card.ts'
@@ -41,7 +42,7 @@ export function statusView(status: TestStatus): Markup {
  */
 export function testStatusView(test: TestResult): Markup {
   if (isWarned(test)) return html`<span class="status status-warned">! Passed with a warning</span>`
-  if (passedWithRawAccess(test)) return html`<span class="status status-raw">${rawPassMark} ${capitalised(rawPassWords)}</span>`
+  if (passedWithRawAccess(test)) return html`<span class="status status-raw">${rawPassMark} ${capitalize(rawPassWords)}</span>`
   return statusView(test.status)
 }
 
@@ -139,14 +140,10 @@ function ruleWarningView(test: TestResult): Markup | undefined {
   return html`<div class="notice notice-error"><p><span class="warning-name">${rule}</span></p><pre class="words">${rest.join('\n')}</pre></div>`
 }
 
-// Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
+// A test that used raw Playwright access, whatever its status, and what it lost.
 function rawAccessView(test: TestResult): Markup | undefined {
   if (test.rawAccess === undefined) return undefined
-  return html`<div class="notice notice-error"><p><span class="warning-name">${capitalised(rawAccessTitle)}</span></p><p class="words">${describeRawAccess(test.rawAccess)}</p></div>`
-}
-
-function capitalised(words: string): string {
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+  return html`<div class="notice notice-error"><p><span class="warning-name">${capitalize(rawAccessTitle)}</span></p><p class="words">${describeRawAccess(test.rawAccess)}</p></div>`
 }
 
 function part(title: string, content: Markup | undefined, open: boolean): Markup | undefined {

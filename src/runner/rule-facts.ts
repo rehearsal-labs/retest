@@ -7,7 +7,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { isMadeUpReaderKind, madeUpReaderCheck, secretPlaceholder } from '../protocol/secret.ts'
 
-// Lane C4: a refusal a driver answers as facts, worded here, once, in the rule's form (SURFACE part 1). The driver says
+// A refusal a driver answers as facts, worded here, once, in the rule's form (SURFACE part 1). The driver says
 // what it saw at the moment of typing, which only it sees; the runner says what that means and what to do. Today these
 // are R1's refusals of a secret fill on the Playwright driver: a made-up document that can read the field, and a guard on
 // typing that is not in place. Any other answer goes back as it is.
@@ -66,7 +66,7 @@ function madeUpWords(typed: string, reader: MadeUpReaderKind, address: string | 
     }
   }
   if (reader === 'untold') return { happened: `${typed}: Retest saw no answer for the document${at}, which can read the field, so it cannot tell whether a made-up response served it. Retest did not type it.`, todo: elsewhere }
-  // Lane D7, review findings 3 and 7: a document a service worker answered in a test with routes, and one a script made.
+  // A document a service worker answered in a test with routes, and one a script made.
   if (reader === 'service-worker') {
     return {
       happened: `${typed}: a service worker answered the document${at}, which can read the field, and a route of this test may have filled the worker's cache, so Retest cannot tell whether a made-up response served it. Retest did not type it.`,

@@ -12,7 +12,7 @@ import { parse, s } from '../../protocol/schema.ts'
 import { orIn, ownPart, ownPartIn } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 
-// Lane B5's way of reading the page where its own scripts cannot fake it, for the layout checks and the clip of an
+// The way Retest reads the page where its own scripts cannot fake it, for the layout checks and the clip of an
 // element's picture. A finder registered with `contentScript: true` runs in Playwright's utility world on all three
 // engines, apart from the page's own world (probe A1, route 1), so a page that replaces `getBoundingClientRect`,
 // `getComputedStyle` or `querySelectorAll` changes nothing it reads. One read is one Playwright query, run in one task
@@ -50,7 +50,7 @@ const engineSource = String.raw`(() => {
       queries.push({ steps: [{ by: 'elements', from: elements.length, count: found.length }] })
       elements.push(...found)
     }
-    // Lane D2: a look for toBeMisaligned measures each match on its own too, at most eachMost of each target, as one
+    // A look for toBeMisaligned measures each match on its own too, at most eachMost of each target, as one
     // more query each, in the same read.
     const each = []
     for (const { from, count } of request.each ? starts : []) {

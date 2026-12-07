@@ -5,7 +5,7 @@ import type { Failure } from '../protocol/failures.ts'
 import { inputDelayCapability, mouseButtonCapability, notSupported } from '../driver/capabilities.ts'
 import { describeCommand } from '../protocol/commands.ts'
 
-// Lane D3 (C-017, C-024, C-025): on a touch screen the runner sends a click as a tap (R7, lane C2). A tap is one touch,
+// C-017, C-024, C-025: on a touch screen the runner sends a click as a tap (R7). A tap is one touch,
 // with no mouse button and nothing held, so a click of two or three presses, with another button, or with a delay
 // cannot go as one, and is refused by name before anything is sent. A click's point and the keys it holds go with the tap.
 

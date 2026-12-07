@@ -164,7 +164,9 @@ function runFailureLines(result: RunResult): string[] {
 }
 
 function cardLines(card: FailureCard): string[] {
-  const status = card.test?.status === 'failed' ? 'fail' : card.test?.status === 'inconclusive' || card.test?.status === 'unsteady' ? card.test.status : 'error'
+  let status = 'error'
+  if (card.test?.status === 'failed') status = 'fail'
+  if (card.test?.status === 'inconclusive' || card.test?.status === 'unsteady') status = card.test.status
   const attempts = describeAttempts(card.test)
   const where = card.location === undefined ? card.file : formatLine(card.location)
   const subject = card.test === undefined ? describeFileProblem(card.fileProblem) : titleWithin(card.test.name, card.test.describePath)
@@ -222,7 +224,7 @@ function warnedLine(result: RunResult): string[] {
   return [`warning: ${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}${note === undefined ? '' : ` ${note}`}`]
 }
 
-// Lane D9 (D151): how many tests passed with raw access and no warning, said once near the top beside the warned ones.
+// D151: how many tests passed with raw access and no warning, said once near the top beside the warned ones.
 // It is no rule's warning, and says nothing of proof.
 function rawPassedLine(result: RunResult): string[] {
   const raw = countRawPassed(result.files.flatMap((file) => file.tests))
@@ -242,7 +244,7 @@ function notRunLines(test: TestResult, reason: Failure | undefined, targets: Run
   return reason === undefined ? [heading] : [heading, ...indent(failureText(reason))]
 }
 
-// Review finding 11: each action of the test's last attempt that went unguarded, whatever the test's status (D28), so an
+// Each action of the test's last attempt that went unguarded, whatever the test's status (D28), so an
 // agent never reads a pass whose input R7's guard on input did not hold as a plain one.
 function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): string[] {
   const actions = unguarded.filter((action) => action.testId === test.testId && action.attemptId === test.attemptId)
@@ -250,7 +252,7 @@ function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): st
   return [`unguarded ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...actions.map((action) => `  ${describeActionCall(action)} ${unguardedNote(action)}${action.location === undefined ? '' : `  ${formatLine(action.location)}`}`)]
 }
 
-// Lane D9: every test that used raw Playwright access, whatever its status, and what it lost. One that passed with no
+// Every test that used raw Playwright access, whatever its status, and what it lost. One that passed with no
 // warning says it passed with raw access.
 function rawAccessLines(test: TestResult): string[] {
   if (test.rawAccess === undefined) return []

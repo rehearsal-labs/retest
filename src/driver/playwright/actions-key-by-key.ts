@@ -3,7 +3,7 @@ import type { Call } from './call.ts'
 import type { ArmAnswer, Between } from './guard.ts'
 import { DeadlineReached } from './call.ts'
 
-// Lane R3 (review 3, findings 3 and 10): text typed key by key goes one character at a time in Retest's own loop, a
+// Text typed key by key goes one character at a time in Retest's own loop, a
 // secret's with `insertText`, any other text with Playwright's keyboard. Before each character after the first the guard
 // says whether the field may still take it. A page that set off for another document, moved the keyboard focus away from
 // the field or replaced its document stops the typing at that character, and nothing more is sent; so does the time

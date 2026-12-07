@@ -66,7 +66,8 @@ export type RunFacts = {
    * Absent: a run with warnings and no failure passes.
    */
   strict?: true
-  emptyShare?: true
+  /** The run is one share of a run whose selection has tests, so a share that drew none of them may pass. */
+  allowEmptyShare?: true
   files: readonly FileResult[]
 }
 
@@ -160,7 +161,7 @@ function decideExitCode(facts: RunFacts, counts: Counts): ExitCode {
   return warningsFailure(facts) === undefined ? 0 : 2
 }
 
-const isEmptyShare = (facts: RunFacts, counts: Counts): boolean => facts.emptyShare === true && counts.notRun === 0 && !hasUnfinishedWork(facts.files) && facts.evidenceFailure === undefined
+const isEmptyShare = (facts: RunFacts, counts: Counts): boolean => facts.allowEmptyShare === true && counts.notRun === 0 && !hasUnfinishedWork(facts.files) && facts.evidenceFailure === undefined
 
 // The run's own failure when a test passed with a rule's warning and the run is strict. It keeps the class a test with
 // no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass. Its message names each

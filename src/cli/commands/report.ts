@@ -61,9 +61,12 @@ async function readFolder(directory: string, shown: string): Promise<RunFolder> 
 
 async function mergeCommand(folders: readonly string[], outputOption: string | undefined, dependencies: CliDependencies): Promise<ExitCode> {
   if (folders.length === 0) throw new UsageError('Name the run folders to merge, such as retest report merge runs/share-1 runs/share-2.')
-  const shares = await Promise.all(folders.map(async (shown) => ({ shown, directory: resolve(dependencies.cwd, shown), folder: await readFolder(resolve(dependencies.cwd, shown), shown) })))
+  const shares = await Promise.all(folders.map(async (shown) => {
+    const directory = resolve(dependencies.cwd, shown)
+    return { shown, directory, folder: await readFolder(directory, shown) }
+  }))
   const [{ mergeRuns, writeMergedRun }, { RunFolderReadError }, { RunFolderError, RunStore }, { createHumanReporter }, { buildReport }] = await Promise.all([
-    import('../../store/merge-runs.ts'), import('../../store/rebuild-result.ts'), import('../../store/run-store.ts'), import('../../reporters/human.ts'), import('../../reporters/html/build-report.ts'),
+    import('../../store/merge-runs.ts'), import('../../store/read-run-folder.ts'), import('../../store/run-store.ts'), import('../../reporters/human.ts'), import('../../reporters/html/build-report.ts'),
   ])
   const shown = outputOption ?? defaultRunFolder(new Date())
   const directory = resolve(dependencies.cwd, shown)

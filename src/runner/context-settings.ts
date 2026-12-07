@@ -3,7 +3,7 @@ import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { Failure } from '../protocol/failures.ts'
 import { originOf } from '../protocol/url.ts'
 
-// Lane D5: a target's browser context settings as a page opens with them, each secret read in Retest's own process for
+// A target's browser context settings as a page opens with them, each secret read in Retest's own process for
 // the page being opened, and never written: the test's process never sees the value, and the page's context gets it
 // straight from the runner (R1). HTTP credentials go to one origin, which the secret's own rule must allow, as a fill's.
 

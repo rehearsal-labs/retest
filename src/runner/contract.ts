@@ -30,7 +30,7 @@ export type StopReason = StopSignal | Failure
 
 /**
  * Milestone 1's mode, from `--browser`: one app, named `page`, on one browser, with no config. The browser is the
- * Chromium or Chrome at `browserPath`, or, from lane D5's `--browser chromium`, `firefox` or `webkit`, the engine
+ * Chromium or Chrome at `browserPath`, or, from `--browser chromium`, `firefox` or `webkit`, the engine
  * `browserName` names, found as a config's target of that engine is.
  */
 export type SingleApp = { kind: 'browser'; baseUrl?: string } & ({ browserPath: string; browserName?: undefined } | { browserName: SingleBrowserName; browserPath?: undefined })
@@ -148,7 +148,7 @@ export type RunOptions = {
   /**
    * How many times a test that failed or ended in an error runs again, from 0 to 100. A test that passes on a retry is
    * unsteady, never passed, and keeps its first failure. Given, it decides whatever the config's `retries` says. Absent:
-   * the config's, and 0 without one. A run that keeps a screen runs no retry.
+   * the config's, and 0 without one. A run that keeps a page runs no retry.
    */
   retries?: number
   /** Aborted to stop the run. Its reason is a `StopReason`: 'SIGINT', 'SIGTERM' or a `Failure` that says why. */

@@ -14,12 +14,12 @@ import { loadPlaywright } from './library.ts'
 import { locate } from './locators.ts'
 import { clippedTo, placedElement } from './pictures-frames.ts'
 
-// Lane D7, C-061: `toHaveScreenshot`'s `mask`. Retest paints the masks itself, in its own process, on the picture's
+// C-061: `toHaveScreenshot`'s `mask`. Retest paints the masks itself, in its own process, on the picture's
 // pixels once Playwright has handed them over, at the boxes of the masked elements as Playwright's utility world reads
 // them. With animations stopped for the picture, they are stopped first, as Playwright's own `animations: 'disabled'`
 // stops them (finite ones finished, endless ones cancelled and played again after), in every frame of the page and in
-// every open shadow root of each, so the boxes are read on the page the picture shows (review finding 4; review 3's
-// finding 7). Playwright 1.65.1's pass is `inPagePrepareForScreenshots` in `playwright-core/lib/coreBundle.js`, lines
+// every open shadow root of each, so the boxes are read on the page the picture shows.
+// Playwright 1.65.1's pass is `inPagePrepareForScreenshots` in `playwright-core/lib/coreBundle.js`, lines
 // 23057 to 23150: it collects the open roots by `shadowRoot` (23067 to 23078) and holds `transitionrun` and
 // `animationstart` listeners on each until its cleanup (23107 to 23140). An animation inside a closed shadow root is
 // reached by neither pass, so it keeps moving and its picture never settles, as with Playwright's own. Playwright's own `mask` option draws an overlay
@@ -27,7 +27,7 @@ import { clippedTo, placedElement } from './pictures-frames.ts'
 // does after the read changes what is painted, and the page's scripts cannot change the read itself, since they cannot
 // reach that world (probe A1). Each masked locator may match any number of elements, each painted over, as Playwright
 // masks them; an element of no size paints nothing. A mask inside a frame is measured by Playwright's own reads in the
-// top page's coordinates, and cut to the frames it lies in (lane G5, C-037).
+// top page's coordinates, and cut to the frames it lies in (C-037).
 
 // The finder's name, made once per process, so no page can name it.
 const engineName = `retest-mask-${randomBytes(8).toString('hex')}`
@@ -157,7 +157,7 @@ export type MaskedPicture = { readonly ok: true; readonly png: Uint8Array; reado
  * Runs `work` with the page's animations stopped, when `still`: stopped first as Playwright's `animations: 'disabled'`
  * stops them, finite ones finished and endless ones cancelled, then `work`, then the endless ones played again, whatever
  * `work` did. What `work` measures and the picture it takes then show one page: an element's clip and its masks' boxes
- * read before Playwright's own pass, which finds nothing left to stop (review finding 4).
+ * read before Playwright's own pass, which finds nothing left to stop.
  */
 export async function stilled<T>(session: PageSession, still: boolean, call: Call, work: () => Promise<T>): Promise<T> {
   if (!still) return work()
@@ -209,7 +209,7 @@ export async function maskBoxes(session: PageSession, masks: readonly LocatorRec
   return own.ok ? { ok: true, boxes: [...own.boxes, ...framed.boxes] } : own
 }
 
-// Lane G5, C-037: the boxes of masks inside frames, each element's as Playwright's own reads give it in the top page's
+// C-037: the boxes of masks inside frames, each element's as Playwright's own reads give it in the top page's
 // coordinates (pictures-frames.ts), cut to the frames it lies in, so a mask paints over nothing of the page around them.
 async function framedMaskBoxes(session: PageSession, masks: readonly LocatorRecipe[], call: Call): Promise<MaskBoxes> {
   const boxes: LayoutBox[] = []

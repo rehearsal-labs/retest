@@ -12,7 +12,7 @@ import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeRead, readWaitsForOne } from '../protocol/reads.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 
-// Lane D6 (C-065 to C-069): the runner's side of a read or a wait the test asked for. The runner looks itself, through
+// C-065 to C-069: the runner's side of a read or a wait the test asked for. The runner looks itself, through
 // looks it serves and records (R6), each held while a document is on its way (C-054) and kept inside the read's time,
 // which is already cut to the test's. A read that waits for one element looks until exactly one matches: several fail
 // at once as `ambiguous`, none as `not_found` once the time is up, as before an action. What it gives the test is read
@@ -273,7 +273,7 @@ function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string):
 }
 
 // R1: a password field's value, and what a field a secret was typed into holds, never leave the page; refused in the
-// rule's form (lane C4).
+// rule's form.
 function withheld(request: Extract<ReadRequest, { kind: 'element' }>, why: 'password' | 'secret'): Failure {
   const field = why === 'password' ? 'a password field, which may hold a secret' : 'a field Retest typed a secret into'
   return ruleRefusal('R1', { class: 'usage', happened: `${describeRead(request)} does not read ${field}.`, todo: 'Check what the page shows instead, such as a message beside the field.', details: { withheld: why } })

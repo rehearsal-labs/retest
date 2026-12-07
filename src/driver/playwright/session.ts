@@ -55,9 +55,9 @@ export type PageSession = {
   readonly context: BrowserContext
   /** The address relative `goto` addresses resolve against, as the page was opened with it. */
   readonly baseUrl: string | undefined
-  /** Lane B4: the proxy the page's browser context goes through, as the page was opened with it, or undefined for none. */
+  /** The proxy the page's browser context goes through, as the page was opened with it, or undefined for none. */
   readonly proxy?: ProxyOptions | undefined
-  /** Lane D7: the channel the browser was started from, such as `msedge`, when one was named. */
+  /** The channel the browser was started from, such as `msedge`, when one was named. */
   readonly channel?: string | undefined
   readonly navigation: NavigationState
   /** Why the page is gone, once it is: it crashed, it closed, or its browser went. Undefined while it is there. */
@@ -67,7 +67,7 @@ export type PageSession = {
   /**
    * The first document that can read a field in the frame `field` and that a made-up response served, or that Retest
    * cannot tell from one: a secret is never typed where one can read it (R1, D117, secrets.ts). With no frame for the
-   * field, every document of the page and its openers counts. Lane B4 supplies it with its routes; absent, none is.
+   * field, every document of the page and its openers counts. network.ts supplies it with its routes; absent, none is.
    */
   readonly madeUpReader?: (field: Frame | undefined) => Promise<MadeUpReader | undefined>
 }

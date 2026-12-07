@@ -46,7 +46,7 @@ export type PagePopupsOptions = {
   readonly onListenerError: (error: unknown) => void
   /** What becomes of a window with no input of Retest's behind it: closed in a browser, kept in an Electron app. */
   readonly unasked: UnaskedWindows
-  /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
+  /** How the page's browser stands with raw access, when it was launched for one raw test alone. */
   readonly raw?: RawState | undefined
 }
 
@@ -120,7 +120,7 @@ export class PagePopups {
     const oldest = this.#waiters[0]
     const judged = this.#options.windows.opened(oldest?.armedAt)
     if (judged.verdict === 'blocked' && this.#options.unasked.target === 'electron') return this.#options.unasked.keep(popup)
-    // Lane D9: a raw test's own input reaches the page through Playwright, which Retest does not see, so a window with no
+    // A raw test's own input reaches the page through Playwright, which Retest does not see, so a window with no
     // input of Retest's behind it may be the test's: it is kept as a page of its own, and noted.
     if (judged.verdict === 'blocked' && this.#options.raw?.shared === true) {
       this.#options.raw.note(`the page opened ${windowAddress(popup.url())} with no input of Retest's behind it; the test has raw Playwright access, so Retest kept it`)

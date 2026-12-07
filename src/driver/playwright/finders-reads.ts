@@ -11,7 +11,7 @@ import { lookEngineName, markPart } from './finders-engine.ts'
 import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
-// Lane D6 (C-069): what a read of the test's asks of a look beyond what every look reads, read in the same task as the
+// C-069: what a read of the test's asks of a look beyond what every look reads, read in the same task as the
 // look, by the look engine, in Playwright's own world, where no script of the page can change the answer (probe A1). The
 // look engine (finders-engine.ts) runs this source in its own scope: `readFactsOf` answers the facts of the one match a
 // read asked for, `textsOf` every match's text, and `secretFields` holds the fields Retest typed a secret into in this
@@ -36,7 +36,7 @@ const boxWaitMs = 500
 /**
  * Notes the field a secret was just typed into, in the look engine of its document, so no later read gives the test
  * what it holds (R1). A field the page took away holds nothing a later read can reach, so a note that finds none is no
- * failure of the fill, which has already passed. The note's selector is held to lane D1's check (joined-selector.ts)
+ * failure of the fill, which has already passed. The note's selector is held to the check in joined-selector.ts
  * before it is sent; one Playwright would read otherwise is not sent, and the fill fails as Retest's own fault.
  */
 export async function markSecretField(session: PageSession, command: ResolvedFill): Promise<Failure | undefined> {

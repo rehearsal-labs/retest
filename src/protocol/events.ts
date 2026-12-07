@@ -243,17 +243,17 @@ type ActionFields = StepScope & {
   /**
    * The pointer options a click, a tap, a hover, a check or an uncheck went with, each only when the test gave it: the
    * button, the modifiers held, the point of the element, the presses in a row and the wait before each release, and
-   * `method: 'dblclick'` for a double click the test wrote as `dblclick()` (lane D3).
+   * `method: 'dblclick'` for a double click the test wrote as `dblclick()`.
    */
   pointer?: PointerRecord
-  /** A key `keyboard.down` held down, or `keyboard.up` let up, on the page's keyboard (lane D3). */
+  /** A key `keyboard.down` held down, or `keyboard.up` let up, on the page's keyboard. */
   stroke?: KeyStroke
-  /** Text the page's keyboard typed key by key (`keys`) or put in at once (`text`), recorded by `valueLength` alone (lane D3). */
+  /** Text the page's keyboard typed key by key (`keys`) or put in at once (`text`), recorded by `valueLength` alone. */
   typed?: TypedAs
-  /** A fill typed key by key at the caret, as `pressSequentially` types it (lane D3). */
+  /** A fill typed key by key at the caret, as `pressSequentially` types it. */
   sequentially?: true
   /**
-   * The method the test called when it is not the kind's own (lane D3): `selectOption`, whose forms `choices` names, or
+   * The method the test called when it is not the kind's own: `selectOption`, whose forms `choices` names, or
    * `setChecked`, for a `check` or an `uncheck`.
    */
   method?: 'selectOption' | 'setChecked'
@@ -829,7 +829,7 @@ export type EventBody =
             hostChecksNotRun?: { check: HostCheckRecord; app: string }[]
             /** The attempt's evidence, apart from its status. Absent in a run that records nothing, and in runs recorded before it. */
             evidenceStatus?: EvidenceStatus
-            /** Lane D9: the test used raw Playwright access, and this is what it lost. Absent otherwise, and in runs recorded before it. */
+            /** The test used raw Playwright access, and this is what it lost. Absent otherwise, and in runs recorded before it. */
             rawAccess?: RawAccessRecord
             /** How many steps of the attempt went with no guard on input answering, as the result's `unguardedSteps` says. */
             unguardedSteps?: number
@@ -956,7 +956,7 @@ const actionFields = {
   button: s.optional(s.string()),
   files: s.optional(s.array(fileRecordSchema)),
   drag: s.optional(dragRecordSchema),
-  // Lane D3 (D127): a pointer action's button, modifiers, position, click count and delay, and a double click.
+  // D127: a pointer action's button, modifiers, position, click count and delay, and a double click.
   pointer: s.optional(pointerRecordSchema),
   stroke: s.optional(s.enum(keyStrokes)),
   typed: s.optional(s.enum(typedAs)),

@@ -62,8 +62,7 @@ export class Call {
   }
 
   /**
-   * True once Retest focused the element for the command's input, which the page hears though no input was sent yet
-   * (review finding 7).
+   * True once Retest focused the element for the command's input, which the page hears though no input was sent yet.
    */
   get focusSent(): boolean {
     return this.#focusSent

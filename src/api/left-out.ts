@@ -6,7 +6,7 @@ import { collectionRoot } from './registry.ts'
 import { callerLocation } from './source-location.ts'
 
 // The members of Playwright's API that Retest leaves out on purpose, by the object a test would call them on, so a call
-// to one fails by name with what to use instead, never as "x is not a function" (second review, finding 6). The rows
+// to one fails by name with what to use instead, never as "x is not a function". The rows
 // come from three places: the gaps that stay in phase-d-scope.md (V13), the members behind raw Playwright access in
 // SURFACE part 8, and the members `src/playwright/not-yet.ts` names as left out on purpose, and the frame locator's
 // choices, left out of 0.6.0 by the orchestrator's decision. Every other member Playwright's page, locator and context

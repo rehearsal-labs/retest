@@ -48,7 +48,7 @@ import { pageTitle } from './page-title.ts'
 import { commandLines, explainStartFailure, launchedProgram, readStartAttempt } from './start-failure.ts'
 import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 
-// Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
+// Browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
 // browsers: the launch and the close, a page in a context of its own with a base address, the screen it emulates and the
 // state it starts from (runtime-context.ts), `goto`, reload and the moves through history, the reports of every
 // navigation of the main frame with their cause and title, the page's text for host checks, and the signal of a lost
@@ -64,13 +64,13 @@ import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 /** How a page of a browser is opened: what refuses it, what its context is given, and what serves it. page.ts builds it. */
 export type PageOpener = {
   /**
-   * Why a page cannot open with these options on the Playwright driver, or undefined when it can. Lane B4: `where` is the
+   * Why a page cannot open with these options on the Playwright driver, or undefined when it can. `where` is the
    * engine and the browser the page would open in, which a proxy on WebKit on Windows needs to know.
    */
   readonly refusal: (options: NewPageOptions, where: { readonly engine: WebEngine; readonly browser: Browser }) => Failure | undefined
   /** What the lanes add to the options of the page's new browser context. */
   readonly contextOptions: (options: NewPageOptions) => BrowserContextOptions
-  /** Lane D5: the failure a context the browser would not open says, when it names one of the page's settings. */
+  /** The failure a context the browser would not open says, when it names one of the page's settings. */
   readonly openFailure?: ((error: unknown, options: NewPageOptions, engine: WebEngine) => Failure | undefined) | undefined
   /** The page every lane serves, built once its context and its Playwright page are open. */
   readonly open: (opened: OpenedPage) => WebSession
@@ -86,19 +86,19 @@ export type OpenedPage = {
   readonly onBrowserLost: (listener: (reason: string) => void) => () => void
   /** Where an error thrown by a listener of the page's goes: a line of the browser's log. */
   readonly onListenerError: (error: unknown) => void
-  /** Lane B3: the folder the page's context saves downloads in, when the page was opened with one. */
+  /** The folder the page's context saves downloads in, when the page was opened with one. */
   readonly downloads?: string | undefined
-  /** Lane B3: adds a line to the browser's log, where a window Retest closed as blocked is recorded. */
+  /** Adds a line to the browser's log, where a window Retest closed as blocked is recorded. */
   readonly note?: ((line: string) => void) | undefined
-  /** Lane B8: what the windows of one Electron app share, the first window's included; a browser's page starts its own. */
+  /** What the windows of one Electron app share, the first window's included; a browser's page starts its own. */
   readonly contextEvents?: ContextEvents | undefined
-  /** Lane B8: what becomes of a window the page opens with no input of Retest's behind it; absent, a browser's rule. */
+  /** What becomes of a window the page opens with no input of Retest's behind it; absent, a browser's rule. */
   readonly unaskedWindows?: UnaskedWindows | undefined
-  /** Lane B4: the proxy the page's browser context goes through, when the page was opened with one. */
+  /** The proxy the page's browser context goes through, when the page was opened with one. */
   readonly proxy?: ProxyOptions | undefined
-  /** Lane D7: the channel the browser was started from, such as `msedge`, when one was named. */
+  /** The channel the browser was started from, such as `msedge`, when one was named. */
   readonly channel?: string | undefined
-  /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
+  /** How the page's browser stands with raw access, when it was launched for one raw test alone. */
   readonly raw?: RawState | undefined
 }
 
@@ -133,7 +133,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   }
   const library = await loadPlaywright()
   const type: BrowserType = library[options.engine]
-  // Lane B10 (D118): the folders of browsers a run killed outright left go before this one starts, and Playwright makes
+  // D118: the folders of browsers a run killed outright left go before this one starts, and Playwright makes
   // this browser's profile and artifacts folders in a folder of this launch's own, which the close removes.
   for (const problem of await sweepLaunchFolders()) note(problem)
   const folder = await makeLaunchFolder().catch((error: unknown) => {
@@ -153,7 +153,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     const launch = {
       headless: options.headless,
       ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
-      // Lane D5: Chrome's and Edge's channels as Playwright finds them where each installs (C-168).
+      // Chrome's and Edge's channels as Playwright finds them where each installs (C-168).
       ...(options.channel === undefined ? {} : { channel: options.channel }),
       env: browserEnvironment(options.hiddenVariables),
       chromiumSandbox: true,
@@ -236,11 +236,11 @@ type BrowserParts = BrowserReading & {
   readonly executablePath: string
   readonly note: (line: string) => void
   readonly opener: PageOpener
-  /** Lane B10: the folder Playwright made the browser's profile and artifacts folders in, which the close removes. */
+  /** The folder Playwright made the browser's profile and artifacts folders in, which the close removes. */
   readonly folder: LaunchFolder
-  /** Lane D9: the browser was launched for one raw test alone, and shares itself through this type's `connect`. */
+  /** The browser was launched for one raw test alone, and shares itself through this type's `connect`. */
   readonly shareWith?: BrowserType
-  /** Lane D7: the channel the browser was started from, when one was named. */
+  /** The channel the browser was started from, when one was named. */
   readonly channel?: string | undefined
 }
 
@@ -269,9 +269,9 @@ export class PlaywrightBrowser implements WebRuntime {
   #lostReason: string | undefined
   #closeRequested = false
   #closing: Promise<void> | undefined
-  // Lane D9: how this browser stands with raw access, and its share, when it was launched for one raw test alone.
+  // How this browser stands with raw access, and its share, when it was launched for one raw test alone.
   readonly #raw: { readonly state: RawState; readonly share: RawShare } | undefined
-  /** Lane D9: shares the browser with its raw test's process (raw.ts); present only on a browser launched to be shared. */
+  /** Shares the browser with its raw test's process (raw.ts); present only on a browser launched to be shared. */
   readonly shareRaw: ((timeoutMs: number) => Promise<SharedEndpoint>) | undefined
 
   constructor(parts: BrowserParts) {
@@ -378,7 +378,7 @@ export class PlaywrightBrowser implements WebRuntime {
     // What a close may take in all: its budget and the grace it waits beyond it for the group, which every caller allows.
     // The wait for a Windows job ends a little before, so the folder's removal and the close's notes fit inside it too.
     const whole = new Deadline(timeoutMs + closeGraceMs - folderRemovalMs)
-    // Lane D9: Retest's own connection to a shared browser ends first, and the folder its socket lay in goes.
+    // Retest's own connection to a shared browser ends first, and the folder its socket lay in goes.
     if (this.#raw !== undefined) await settledWithin(this.#raw.share.close(), budget.remainingMs)
     const graceful = this.#engine !== 'firefox'
     if (graceful) await settledWithin(this.#browser.close(), budget.remainingMs)
@@ -512,7 +512,7 @@ async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline
 // release 1.65.1: `<process did exit: exitCode=9, signal=null>`.
 const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)>/
 
-// Lane D5: a browser that is not installed says how to install it, with retest install, which runs the installer of
+// A browser that is not installed says how to install it, with retest install, which runs the installer of
 // the Playwright release the driver runs, since each release starts the builds of its own. A program named by its path
 // that ended before it answered as a browser is named.
 function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }, explained?: StartFailureExplanation): string {
@@ -678,7 +678,7 @@ export class NavigationTracker implements NavigationState {
       const pending = this.#requests.get(response.request())
       if (pending === undefined) return
       pending.answered = true
-      // Lane D6: the status of the answer the document comes from, which its navigation's event records (C-065).
+      // The status of the answer the document comes from, which its navigation's event records (C-065).
       pending.status = response.status()
     }
     const navigated = (frame: Frame): void => this.#committed(frame)
@@ -760,7 +760,7 @@ export class NavigationTracker implements NavigationState {
     return this.#navigations.add(listener)
   }
 
-  /** Lane D6: hears the main frame's whole address each time it changes, a new query or fragment alone included. */
+  /** Hears the main frame's whole address each time it changes, a new query or fragment alone included. */
   onAddress(listener: (address: string) => void): () => void {
     return this.#addresses.add(listener)
   }
@@ -818,7 +818,7 @@ export class NavigationTracker implements NavigationState {
     if (request !== undefined) request.committed = true
     this.#url = url
     this.#commits += 1
-    // Lane D6: the whole address, each time it changes, a new query or fragment alone included (C-066).
+    // The whole address, each time it changes, a new query or fragment alone included (C-066).
     if (previous?.href !== url.href) this.#addresses.emit(url.href)
     if (request !== undefined || previous === undefined || previous.origin !== url.origin) {
       this.#forgetUpTo(request)
@@ -951,7 +951,7 @@ export async function history(session: PageSession, command: { readonly kind: 'r
     return { ok: false, failure: await navigationFailure(session, error, verb, shown, call) }
   }
   const current = session.navigation.url ?? shown
-  // Lane D6: no entry that way is no failure, as in Playwright, whose goBack() and goForward() answer null (C-065).
+  // No entry that way is no failure, as in Playwright, whose goBack() and goForward() answer null (C-065).
   if (!moved) return { ok: true, kind, url: current, page: await loadedPage(session, current), stayed: true }
   return { ok: true, kind, url: current, page: await loadedPage(session, current) }
 }
@@ -978,7 +978,7 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
 // code. Such a navigation was not given up: the browser opens its error page for it, which Chromium may tell only after
 // the navigation's failure, so its words are quoted. Chromium's `net::ERR_ABORTED`
 // and Firefox's `NS_BINDING_ABORTED` are their words for an answer with no content; a download is Playwright's
-// "Download is starting" on every engine (Playwright 1.65.1, measured by lane B9 on Linux).
+// "Download is starting" on every engine (Playwright 1.65.1, measured on Linux).
 function namesItsReason(errorText: string): boolean {
   return /^net::ERR_(?!ABORTED\b)/.test(errorText) || /^NS_ERROR_/.test(errorText)
 }

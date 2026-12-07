@@ -124,7 +124,7 @@ export function undeclared(declaration: DriverDeclaration, needed: readonly Capa
 
 /**
  * The one error for a locator that uses a form a driver without `locatorForms` does not find, such as `filter()` or
- * XPath, naming the member that needs it (lane D1); undefined when the driver declared it, or no locator uses one.
+ * XPath, naming the member that needs it; undefined when the driver declared it, or no locator uses one.
  *
  * @example locatorFormUndeclared(mac2Capabilities, [{ by: 'altText', text: 'Logo' }])?.message // "Not supported: locatorForms\nRetest's macOS app driver cannot find with getByAltText().\n…"
  */
@@ -141,7 +141,7 @@ export function locatorFormUndeclared(declaration: DriverDeclaration, locators: 
  * The capabilities a page command needs from the driver, the commands every driver must take needing none: a look, and
  * a picture of the whole screen. A command whose locator is inside a frame also needs `frames`, and a fill of a secret or
  * an inbox's code `secretFill`. A navigation that waits for a load state other than `load` needs `loadStates`, one that
- * sends a `Referer` needs `referer`, and a look that reads facts for a read of the test's needs `elementReads` (lane D6).
+ * sends a `Referer` needs `referer`, and a look that reads facts for a read of the test's needs `elementReads`.
  *
  * @example commandCapabilities({ kind: 'dragTo', locator: card, target: column }) // ['dragTo']
  */
@@ -161,7 +161,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'goForward':
       return ['navigate', ...navigationOptions(command)]
     case 'fill': {
-      // Lane D3: typed key by key, as pressSequentially types it (C-023), with a wait before each release.
+      // Typed key by key, as pressSequentially types it (C-023), with a wait before each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
         [typeof command.value !== 'string', 'secretFill'],
         [command.sequentially === true, 'typeKeys'],
@@ -188,7 +188,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'hover':
       return [command.kind, ...pointerCapabilities(command)]
     case 'press': {
-      // Lane D3: every key Playwright names (C-022), a key held down or let up and text typed on the page's keyboard
+      // Every key Playwright names (C-022), a key held down or let up and text typed on the page's keyboard
       // (C-023), and a wait before each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
         [command.typed === undefined && needsEveryKey(command.key), everyKeyCapability],
@@ -204,11 +204,11 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'setInputFiles':
       return [command.kind]
     case 'select':
-      // Lane D3: Playwright's forms of selectOption and the values it chose (C-020).
+      // Playwright's forms of selectOption and the values it chose (C-020).
       return command.method === 'selectOption' ? ['selectOption', selectOptionFormsCapability] : ['selectOption']
     case 'check':
     case 'uncheck': {
-      // Lane D3: setChecked() is a member of its own, which only a driver that declares it takes (C-018).
+      // setChecked() is a member of its own, which only a driver that declares it takes (C-018).
       const setChecked: readonly Capability[] = command.method === 'setChecked' ? [setCheckedCapability] : []
       return ['check', ...pointerCapabilities(command), ...setChecked]
     }
@@ -240,7 +240,7 @@ function navigationOptions(command: Extract<PageCommand, { kind: 'goto' | 'reloa
   return command.kind === 'goto' && command.referer !== undefined ? [...waits, 'referer'] : waits
 }
 
-// What a picture for a comparison needs beyond the viewport (lane D7, C-061): one element, masks painted over it,
+// What a picture for a comparison needs beyond the viewport (C-061): one element, masks painted over it,
 // animations stopped or the caret hidden, and CSS scale. An option that asks what every driver's picture already is
 // (`animations: 'allow'`, `caret: 'initial'`, `scale: 'device'`) needs nothing.
 function pictureCapabilities(command: Extract<PageCommand, { kind: 'observeScreenshot' }>): NamedCapability[] {

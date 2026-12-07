@@ -4,7 +4,7 @@ import { Refusal } from './errors.ts'
 // it there as `/source/flags`. Playwright's splitter (`parseSelectorString`) reads a quote, a double quote or a backtick
 // as the start of a quoted run and `>>` as the end of a part, and Playwright's own escaping of a pattern
 // (`escapeRegexForSelector`) leaves a pattern with the `u` or `v` flag as it is. A quote in such a pattern opened a run
-// that took every later step of the selector inside this one's body (third review, finding 2). Retest does not lean on
+// that took every later step of the selector inside this one's body. Retest does not lean on
 // that escaping: before any pattern reaches Playwright, each of those characters is written as an escape that matches
 // the same text in every mode. A quote of any kind is never syntax in a JavaScript pattern, so it is always a literal,
 // and `\x27`, `\x22` and `\x60` match it, outside a character class and inside one, with or without `u` and `v`. Of `>>`,

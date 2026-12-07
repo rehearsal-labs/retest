@@ -201,10 +201,11 @@ export function failureFromPlaywright(error: unknown, context: ErrorContext): Fa
 }
 
 /**
- * The answer for an action its caller stopped, with how far its input got, `details.inputSent`, which every answer for a
- * cut action carries (lane C1's closed list), taken from the call when the failure's own words left it out. Any other
- * answer is as it is: a refusal before input or at a point says what it says. Conformance X1 on WebKit on macOS recorded
- * a click the run stopped after its press with none, so the field is made certain where every answer leaves the page.
+ * The answer for an action its caller stopped, with how far its input got, `details.inputSent`, which every answer for
+ * a cut action carries (the closed list in driver/answers.ts), taken from the call when the failure's own words left it
+ * out. Any other answer is as it is: a refusal before input or at a point says what it says. Conformance X1 on WebKit
+ * on macOS recorded a click the run stopped after its press with none, so the field is made certain where every answer
+ * leaves the page.
  *
  * @example withInputSaid('click', { ok: false, failure: { class: 'interrupted', message: '…' } }, { input: 'unknown', stopped: true }).failure.details // { inputSent: true }
  */

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { errorMessage } from '../../protocol/failures.ts'
-import { refused } from '../identity.ts'
+import { refused } from '../executors.ts'
 
 // agent-device, by Callstack, under the MIT licence: an optional peer of Retest, loaded here, from where Retest is
 // installed, only when a run starts a target that drives its app through it. Retest calls a few methods of its typed

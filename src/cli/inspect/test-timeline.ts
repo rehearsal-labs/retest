@@ -55,7 +55,7 @@ export function renderTimeline(test: TestResult, events: TimelineEvent[], option
   const rule = isWarned(test) ? testWarning(test) : undefined
   const ruleLines = rule === undefined ? [] : messageLines(rule.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
   const advisory = isWarned(test) ? (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [`  ${style.yellow('!')} ${printable(record.warning)}`])) : []
-  // Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
+  // A test that used raw Playwright access, whatever its status, and what it lost.
   const raw = test.rawAccess === undefined ? [] : [`  ${style.yellow(rawPassMark)} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(test.rawAccess))}`]
   const warned = [...ruleLines, ...advisory, ...raw]
   const start = events[0]?.elapsedMs ?? 0
@@ -299,7 +299,7 @@ function hostCheckFacts(event: EventOfType<'host_check.passed'> | EventOfType<'h
   return `${formatDuration(event.durationMs)}, ${plural(event.attempts, 'look')}`
 }
 
-// The rule a failed step's refusal names, after its class, as "  R7 real-input" (lane C4), or nothing.
+// The rule a failed step's refusal names, after its class, as "  R7 real-input", or nothing.
 function ruleNamed(failure: { readonly details?: Record<string, FailureDetail> | undefined }): string {
   const rule = ruleOf(failure)
   return rule === undefined ? '' : `  ${ruleTitle(rule)}`

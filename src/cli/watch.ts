@@ -114,11 +114,16 @@ export async function watchRun<Plan extends WatchablePlan>(request: WatchRunRequ
         const runFolder = runs === 0 ? plan.runFolder : defaultRunFolder(new Date())
         const outputDir = runs === 0 ? plan.options.outputDir : resolve(cwd, runFolder)
         const folder = relativePosixPath(cwd, outputDir)
-        if (folder !== '' && !folder.startsWith('..') && !folder.startsWith('.')) ownFolders.add(folder)
+        if (folder !== '' && !folder.startsWith('.')) ownFolders.add(folder)
         runs++
         runStart = Date.now()
         running = true
-        try { lastExitCode = await execute({ ...plan, options: { ...plan.options, files: existingFiles(), outputDir, signal: runSignal }, runFolder }) } finally { running = false; runEnd = Date.now() }
+        try {
+          lastExitCode = await execute({ ...plan, options: { ...plan.options, files: existingFiles(), outputDir, signal: runSignal }, runFolder })
+        } finally {
+          running = false
+          runEnd = Date.now()
+        }
         if (stopped()) break
       }
       if (queued === undefined) {

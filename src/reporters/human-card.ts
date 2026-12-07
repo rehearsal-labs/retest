@@ -119,7 +119,7 @@ function indented(message: string): string[] {
   return messageLines(message).map((line) => indent + line)
 }
 
-// A failure's message as the card prints it, with a rule's first line, "Refused: R7 real-input", in bold (lane C4).
+// A failure's message as the card prints it, with a rule's first line, "Refused: R7 real-input", in bold.
 function ruledLines(message: string, style: Style): string[] {
   const lines = indented(message)
   if (ruleInMessage(message) === undefined) return lines

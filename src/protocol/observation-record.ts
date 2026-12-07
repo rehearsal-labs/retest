@@ -26,7 +26,7 @@ export type ObservedRecord = {
   items: { text: TruncatedText; visible: boolean }[]
   itemsTruncated: boolean
   emptyStep?: EmptyStep
-  /** What a look read for a read of the test's, beyond what every look reads (lane D6, C-069). Absent for any other look. */
+  /** What a look read for a read of the test's, beyond what every look reads (C-069). Absent for any other look. */
   read?: ReadRecord
   /**
    * R1 (D143): the one match was a password field or a native secure text field, whatever it held, or a field Retest

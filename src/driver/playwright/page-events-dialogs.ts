@@ -39,7 +39,7 @@ export class PageDialogs {
   #opened = 0
   #running = 0
   #lostReason: string | undefined
-  // Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone.
+  // How the page's browser stands with raw access, when it was launched for one raw test alone.
   readonly #raw: RawState | undefined
 
   constructor(onListenerError: (error: unknown) => void, raw?: RawState) {
@@ -176,7 +176,7 @@ export class PageDialogs {
       waiter.settle({ ok: true, dialog: opened })
       return
     }
-    // Lane D9: while a raw test holds the page and no command of Retest's runs, the dialog may be the test's own to answer.
+    // While a raw test holds the page and no command of Retest's runs, the dialog may be the test's own to answer.
     if (this.#raw?.shared === true && this.#running === 0) return this.#leaveToTest(dialog, opened)
     const accept = kind === 'beforeunload'
     const open: Open = { ...opened, dialog, by: 'retest', answering: true }
@@ -194,7 +194,7 @@ export class PageDialogs {
     this.#unwaited.emit(unwaited)
   }
 
-  // Lane D9: a dialog that opened while a raw test held the page and no command of Retest's ran is left to the test's own
+  // A dialog that opened while a raw test held the page and no command of Retest's ran is left to the test's own
   // listener for a moment. One it answered is noted, never failed: R8 is not enforced for it, and the stamp says so. One
   // nobody answered is answered by Retest, as Playwright answers one no listener takes, and fails the test as any
   // dialog nothing waited for does.

@@ -26,7 +26,7 @@ export async function scroll(session: PageSession, command: Extract<BrowserComma
   if (problem !== undefined) return { ok: false, failure: problem }
   // Playwright's WebKit turns no wheel on a page laid out as a phone, and on macOS its mouse goes to the element's place
   // unzoomed on such a page zoomed out to fit, so the move before the wheel waited out its time there: the scroll is
-  // refused before any input (lane G1, browser-frames on macOS).
+  // refused before any input (browser-frames on macOS).
   const described = command.locator === undefined ? 'scroll the page' : `scroll ${describeLocator(command.locator)}`
   if (session.engine === 'webkit' && laidOutAsPhone(session.context)) return { ok: false, failure: noMobileWheel(described, playwrightCapabilities(session.engine), false) }
   if (command.locator === undefined) return scrollPage(session, command, call)

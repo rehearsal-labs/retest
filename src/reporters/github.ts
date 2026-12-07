@@ -54,7 +54,7 @@ export function formatGitHubAnnotations(result: RunResult, options: CiReportOpti
   return lines.length === 0 ? '' : `${lines.join('\n')}\n`
 }
 
-/** Formats a short markdown summary table of counts, followed by one row per failed test. */
+/** Formats a short markdown summary table of counts, followed by one row per test or file that did not pass. */
 export function formatGitHubSummary(result: RunResult, options: CiReportOptions): string {
   const tests = result.files.flatMap((file) => file.tests)
   const counted = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, '')

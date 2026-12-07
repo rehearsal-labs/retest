@@ -326,9 +326,9 @@ const fragmentSet = new Set([...' "<>`'])
 /**
  * Every way a value is written once a page puts it in a URL: the value itself, then as `encodeURIComponent`,
  * `encodeURI`, a form submission and the URL standard's path, query and fragment write it, each also with
- * lowercase hex. A form that equals the value is left out, so a value of unreserved characters has one form. A value a
- * test writes inside a regular expression, as a route's pattern, is written with its special characters escaped, and
- * its slashes too in a literal's source, so those forms are kept as well. So are its base64 and base64url forms.
+ * lowercase hex. A value a test writes inside a regular expression, as a route's pattern, is written with its special
+ * characters escaped, and its slashes too in a literal's source, so those forms are kept as well. So are its base64 and
+ * base64url forms. A form that equals an earlier one is left out.
  *
  * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b', 'YSBi']
  */

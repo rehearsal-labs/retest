@@ -7,7 +7,7 @@ import { makeLaunchFolder, removeAtExit as removeLaunchAtExit, removeLaunchFolde
 const ownershipFile = '.retest-profile-owner.json'
 // The profiles this process made and has not discarded. The process removes them as it exits, however it exits, as
 // when a second Ctrl+C lands while a launch opens its log.
-const unstarted = new Set<string>()
+const madeHere = new Set<string>()
 let removedAtExit = false
 
 /**
@@ -27,20 +27,20 @@ export async function createTemporaryProfile(folder: string, pid: number = proce
   }
 }
 
-/** Removes a temporary profile no process was started on. */
+/** Removes a temporary profile this process made. */
 export async function discardProfile(path: string): Promise<void> {
   await rm(path, { recursive: true, force: true, maxRetries: 3 })
-  unstarted.delete(path)
+  madeHere.delete(path)
 }
 
 function removeAtExit(path: string): void {
-  unstarted.add(path)
+  madeHere.add(path)
   if (removedAtExit) return
   removedAtExit = true
   process.on('exit', () => {
-    for (const unused of unstarted) {
+    for (const profile of madeHere) {
       try {
-        rmSync(unused, { recursive: true, force: true, maxRetries: 3 })
+        rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
       } catch {
         // Throwing here would replace the exit code Retest chose, and skip the profiles after this one.
       }

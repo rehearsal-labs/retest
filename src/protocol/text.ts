@@ -33,6 +33,11 @@ export function quoteText(text: string): string {
   return `${JSON.stringify(shown)}${truncated ? '…' : ''}`
 }
 
+/** @example capitalize('the dialog') // 'The dialog' */
+export function capitalize(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+}
+
 /** Formatted text for a message, cut short when long. */
 export function shorten(text: string): string {
   const { text: shown, truncated } = truncateText(text, messageLimit)

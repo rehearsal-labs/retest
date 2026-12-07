@@ -2,7 +2,7 @@ import type { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import { sanitizeText } from '../../diagnostics/sanitize.ts'
 
-// Lane B7, the browser's own output in its log. Playwright reads the browser's stdout and stderr itself and gives them
+// The browser's own output in its log. Playwright reads the browser's stdout and stderr itself and gives them
 // only to its own debug log, which Retest keeps shut, and to no option of `launch()`: its `logger` hears Playwright's
 // calls, and `launchServer()`'s hears every protocol message, typed text included, so neither is ever set. The server's
 // process is the one place the output can be read, beside Playwright: each line goes to the browser's log through the

@@ -9,7 +9,7 @@ import { readCallOptions } from './call-options.ts'
 import { misuse } from './misuse.ts'
 import { Secret } from './secret.ts'
 
-// Part 4 of 0.7: Playwright's `page.mouse`, `page.clock` and `page.request`. Each call is one action of the app's page,
+// Playwright's `page.mouse`, `page.clock` and `page.request`. Each call is one action of the app's page,
 // with the arguments the test gave, which the parent's driver hands to Playwright.
 
 /** The page's mouse, at points of the viewport in CSS pixels. */

@@ -44,20 +44,21 @@ export function renderJunitXml(result: RunResult, options: CiReportOptions): str
   const cardOptions: CardOptions = { record: options.record, runFolder: options.runFolder, targets }
   const reportFolder = redact(options.runFolder)
 
-  const failureXml = (tag: 'failure' | 'error' | 'flakyFailure', type: string, raw: string, location?: SourceLocation): string => {
-    const message = redact(raw)
-    const lines = [...messageLines(message), ...(location === undefined ? [] : [`Location: ${formatLine(location)}`]), `Report: ${reportFolder}`]
-    return `<${tag} message="${xmlAttr(singleLine(message))}" type="${xmlAttr(type)}">${xmlText(lines.join('\n'))}</${tag}>`
+  const failureXml = (tag: 'failure' | 'error' | 'flakyFailure', type: string, message: string, location?: SourceLocation): string => {
+    const shown = redact(message)
+    const lines = [...messageLines(shown), ...(location === undefined ? [] : [`Location: ${formatLine(location)}`]), `Report: ${reportFolder}`]
+    return `<${tag} message="${xmlAttr(singleLine(shown))}" type="${xmlAttr(type)}">${xmlText(lines.join('\n'))}</${tag}>`
   }
-  const failureCase = (kind: 'failure' | 'error', classname: string, name: string, durationMs: number, type: string, raw: string, location?: SourceLocation): CaseEntry => {
-    return { kind, durationMs, xml: testCaseXml(classname, name, durationMs, failureXml(kind, type, raw, location)) }
+  type FailedCase = { kind: 'failure' | 'error'; classname: string; name: string; durationMs: number; type: string; message: string; location: SourceLocation | undefined }
+  const failureCase = ({ kind, classname, name, durationMs, type, message, location }: FailedCase): CaseEntry => {
+    return { kind, durationMs, xml: testCaseXml(classname, name, durationMs, failureXml(kind, type, message, location)) }
   }
 
   const testCase = (test: TestResult): CaseEntry => {
     const name = testLabel(test, variantLabel(test.variant, targets))
     if (test.status === 'skipped') return { kind: 'skipped', durationMs: test.durationMs, xml: testCaseXml(test.file, name, test.durationMs, '<skipped/>') }
     if (test.status === 'passed') {
-      if (strict && test.warning !== undefined) return failureCase('failure', test.file, name, test.durationMs, test.warning.rule, test.warning.message, test.warning.location ?? test.location)
+      if (strict && test.warning !== undefined) return failureCase({ kind: 'failure', classname: test.file, name, durationMs: test.durationMs, type: test.warning.rule, message: test.warning.message, location: test.warning.location ?? test.location })
       const raw = test.rawAccess === undefined ? [] : [`${rawAccessTitle}: ${describeRawAccess(test.rawAccess)}`]
       const notes = [...warningLines(test), ...raw].flatMap((line) => messageLines(redact(line)))
       return { kind: 'passed', durationMs: test.durationMs, xml: testCaseXml(test.file, name, test.durationMs, notes.length === 0 ? undefined : `<system-out>${xmlText(notes.join('\n'))}</system-out>`) }
@@ -67,19 +68,19 @@ export function renderJunitXml(result: RunResult, options: CiReportOptions): str
     const type = card.failure?.class ?? test.status
     // An unsteady test is no failure of the run, and keeps its first attempt's failure beside it.
     if (test.status === 'unsteady') return { kind: 'passed', durationMs: test.durationMs, xml: testCaseXml(test.file, name, test.durationMs, failureXml('flakyFailure', type, message, card.location ?? test.location)) }
-    return failureCase(test.status === 'failed' ? 'failure' : 'error', test.file, name, test.durationMs, type, message, card.location ?? test.location)
+    return failureCase({ kind: test.status === 'failed' ? 'failure' : 'error', classname: test.file, name, durationMs: test.durationMs, type, message, location: card.location ?? test.location })
   }
 
   const fileCases = (file: FileResult): CaseEntry[] => {
     const problem = fileProblemOf(file)
     const edge = (kind: 'collection' | 'process'): CaseEntry[] =>
-      problem === kind && file.failure !== undefined ? [failureCase('error', file.file, describeFileProblem(kind), 0, file.failure.class, file.failure.message, file.failure.location)] : []
+      problem === kind && file.failure !== undefined ? [failureCase({ kind: 'error', classname: file.file, name: describeFileProblem(kind), durationMs: 0, type: file.failure.class, message: file.failure.message, location: file.failure.location })] : []
     return [...edge('collection'), ...file.tests.map(testCase), ...edge('process')]
   }
 
   const suites = result.files.map((file) => ({ name: file.file, cases: fileCases(file) }))
   const problem = runProblem(result, strict)
-  if (problem !== undefined) suites.push({ name: 'retest', cases: [failureCase('error', 'retest', 'run', result.durationMs, problem.class, problem.message, problem.location)] })
+  if (problem !== undefined) suites.push({ name: 'retest', cases: [failureCase({ kind: 'error', classname: 'retest', name: 'run', durationMs: result.durationMs, type: problem.class, message: problem.message, location: problem.location })] })
   const all = suites.flatMap((suite) => suite.cases)
   const body = suites.map(({ name, cases }) => {
     const durationMs = cases.reduce((sum, entry) => sum + entry.durationMs, 0)
