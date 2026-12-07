@@ -24,7 +24,6 @@ import { observationOf } from '../support/observation.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType, newRunFolder, quickTimeouts, runSupportFiles, testNamed } from '../support/run-harness.ts'
 import { scriptedApp, scriptedTest } from '../support/scripted-process.ts'
-import { unpinnedMedia } from '../support/unpinned-host.ts'
 import { endedPid } from './native-fake-tools.ts'
 import { fakeMediaStarter, readingFields, recordProject } from './runner-recording-fakes.ts'
 
@@ -153,7 +152,7 @@ export default defineConfig({
     })
   })
 
-  describe('a run that records', { skip: unpinnedMedia }, async () => {
+  describe('a run that records', async () => {
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true, size: { width: 800, height: 600 }, fps: 10 },'), 'tests/tasks.retest.ts': tests })
     const media = fakeMediaStarter()
     const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: media.start })
@@ -263,7 +262,7 @@ export default defineConfig({
     })
   })
 
-  describe('a secret typed, then a page that opens another document', { skip: unpinnedMedia }, async () => {
+  describe('a secret typed, then a page that opens another document', async () => {
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/sign-in.retest.ts': signIn })
     const media = fakeMediaStarter()
     const run = await recordProject(root, { files: ['tests/sign-in.retest.ts'], startMedia: media.start, fake: readingFields })
@@ -297,7 +296,7 @@ export default defineConfig({
     })
   })
 
-  describe('a secret typed on a page that cannot read its fields, then another document', { skip: unpinnedMedia }, async () => {
+  describe('a secret typed on a page that cannot read its fields, then another document', async () => {
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/sign-in.retest.ts': signIn })
     const media = fakeMediaStarter()
     const run = await recordProject(root, { files: ['tests/sign-in.retest.ts'], startMedia: media.start })
@@ -320,7 +319,7 @@ export default defineConfig({
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/tasks.retest.ts': tests })
     const missing = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: fakeMediaStarter({ refuse: 'spawn ENOENT' }).start })
     const required = tempProject({ 'retest.config.ts': config('recording: { record: true, required: true },'), 'tests/tasks.retest.ts': tests })
-    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], media: { executable: '/missing/retest-media' }, startMedia: fakeMediaStarter({ refuse: 'spawn /missing/retest-media ENOENT' }).start })
+    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], media: { executable: '/missing/ffmpeg' }, startMedia: fakeMediaStarter({ refuse: 'spawn /missing/ffmpeg ENOENT' }).start })
 
     test("keeps every test's outcome and names the missing evidence on each", () => {
       for (const run of [missing, strict]) {
@@ -371,7 +370,7 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  describe('a media process that crashes during a test', { skip: unpinnedMedia }, async () => {
+  describe('a media process that crashes during a test', async () => {
     const two = `import { expect, test } from '@rehearsal-labs/retest'
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -424,7 +423,7 @@ test('second', async ({ page }) => {
     })
   })
 
-  describe('a wedged media process', { skip: unpinnedMedia }, async () => {
+  describe('a wedged media process', async () => {
     const one = `import { expect, test } from '@rehearsal-labs/retest'
 
 test('saves a task', async ({ page }) => {
@@ -452,7 +451,7 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  describe('an interrupted run that records', { skip: unpinnedMedia }, async () => {
+  describe('an interrupted run that records', async () => {
     const slow = `import { test } from '@rehearsal-labs/retest'
 
 test('waits', async ({ page }) => {
@@ -486,7 +485,7 @@ test('waits', async ({ page }) => {
     })
   })
 
-  describe('leftovers of a killed run', { skip: unpinnedMedia }, async () => {
+  describe('leftovers of a killed run', async () => {
     const one = `import { expect, test } from '@rehearsal-labs/retest'
 
 test('saves a task', async ({ page }) => {
@@ -557,7 +556,7 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  test('two attempts of the same test in one run preserve both recordings', { skip: unpinnedMedia }, async () => {
+  test('two attempts of the same test in one run preserve both recordings', async () => {
     const root = tempProject({
       'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({ apps: { web: { baseUrl: 'http://127.0.0.1:4173', targets: { first: chromium({ executablePath: '/fake/chrome' }), second: chromium({ executablePath: '/fake/chrome' }) } } }, recording: { record: true } })`,
       'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('same test',async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})`,

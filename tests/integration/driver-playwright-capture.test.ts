@@ -687,7 +687,7 @@ test('chromium: a run killed outright mid-recording leaves no encoder, and the n
   assert.equal(rebuilt.files.flatMap((file) => file.tests)[0]?.recordings?.[0]?.gaps[0]?.code, 'run_stopped')
   const events: EventBody[] = []
   const next = new RunMedia({
-    location: (signal) => discoverPlaywrightMedia(undefined, process.env, setupMs, signal),
+    location: () => discoverPlaywrightMedia(process.env),
     start: startPlaywrightMedia,
     emit: (event) => void events.push(event),
     timeouts: { start: setupMs, close: closeMs, leftovers: closeMs },
@@ -720,7 +720,7 @@ async function recordingOn(t: TestContext, engine: WebEngine, url: string, polic
   // Each recording's encoder, Playwright's ffmpeg as a child of this process, by its process id.
   const encoders: number[] = []
   const media = new RunMedia({
-    location: (signal) => discoverPlaywrightMedia(undefined, process.env, setupMs, signal),
+    location: () => discoverPlaywrightMedia(process.env),
     start: async (location, timeoutMs, env, signal) => {
       const started = await startPlaywrightMedia(location, timeoutMs, env, signal)
       const record = started.record.bind(started)

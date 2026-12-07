@@ -13,18 +13,16 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { MediaProcess, mediaArguments } from '../../src/media/client.ts'
 import { discoverPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { unpaintedLimitMs } from '../../src/media/policy.ts'
 import { readPng } from '../../src/shared/png.ts'
-import { launchOwnership } from '../../src/shared/process-system.ts'
-import { servePages, setupMs } from './browser-harness.ts'
-import { budgets, configSource, eventsOf, filesHolding, runProject, scratchFolder, testNamed, waitFor, writeProject } from './cli-harness.ts'
+import { servePages } from './browser-harness.ts'
+import { budgets, configSource, eventsOf, filesHolding, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
-import { binary, decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
+import { decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
 import { recordingSkip } from './recording-harness.ts'
 
-// Part 1: pixel artifacts, refused secret image/frame requests and thumbnails.
+// Part 1: pixel artifacts and refused secret image/frame requests.
 
 const pixelArtifactsSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
 test('secret image requests are refused until a new document', async ({ page }) => {
@@ -44,7 +42,7 @@ test('secret image requests are refused until a new document', async ({ page }) 
  await test.evaluate({ judge: 'fake', requirement: { 'after-shot': 'The safe after state is shown.' }, evidence: { capture: 'screenshot' } })
 })`
 
-test('real secret fill refuses image requests, and approved frame sequences and thumbnails contain no exposed secret scene', { timeout: 180000, skip: recordingSkip }, async (t) => {
+test('real secret fill refuses image requests, and approved frame sequences contain no exposed secret scene', { timeout: 180000, skip: recordingSkip }, async (t) => {
   const engine = engineUnderTest()
   const site = await servePages(t, {
     '/': '<body style="margin:0;background:#0000ff"><p data-testid="state">Before</p><input data-testid="entry" oninput="document.body.style.background=\'#ff0000\';document.querySelector(\'[data-testid=state]\').textContent=\'Secret state\'">',
@@ -69,7 +67,7 @@ test('real secret fill refuses image requests, and approved frame sequences and 
   }`)
   writeFileSync(join(proofRoot, 'project-config.ts'), configuration)
   const root = await writeProject(t, { 'retest.config.ts': configuration, 'pixels.retest.ts': pixelArtifactsSource })
-  const run = await runProject(t, root, { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: value, RETEST_MEDIA_BINARY: binary, RETEST_FFMPEG: ffmpeg, NODE_OPTIONS: importOption(loader) } })
+  const run = await runProject(t, root, { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: value, NODE_OPTIONS: importOption(loader) } })
   const output = { exit: run.exit, stdout: run.stdout.replaceAll(value, '<declared-secret>'), stderr: run.stderr.replaceAll(value, '<declared-secret>') }
   writeFileSync(join(proofRoot, 'cli-output.json'), JSON.stringify(output, null, 2))
   assert.ok(run.result, output.stderr)
@@ -122,7 +120,7 @@ test('real secret fill refuses image requests, and approved frame sequences and 
     return entry.call ? [entry.call] : []
   })
   assert.deepEqual(calls.map((call) => call.criteria[0]?.id), ['before-shot', 'after-frames', 'after-shot'], 'neither withheld request reaches the judge')
-  await t.test('approved sequence, screenshot, video and thumbnail pixels independently decode without the exposed secret scene', async () => {
+  await t.test('approved sequence, screenshot and video pixels independently decode without the exposed secret scene', async () => {
     const sequence = afterFrames.evidence.find((item) => item.kind === 'frames')
     assert.ok(sequence && (sequence.frames?.length ?? 0) > 0, 'the resumed recording really supplies a frame sequence')
     assert.equal(afterFrames.verdict === 'pass', sequence.status === 'complete', 'a sampled frame pass only counts when its evidence is complete')
@@ -159,38 +157,8 @@ test('real secret fill refuses image requests, and approved frame sequences and 
     await verifyVideo(run, recording, observed)
     assert.ok(recording.path)
     await rejectSecretScene(join(run.output, recording.path))
-
-    const media = await MediaProcess.start({ executable: binary, args: mediaArguments({ ffmpeg }), env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin' }, startTimeoutMs: 10000 })
-    const owner = launchOwnership(media.pid)
-    t.after(async () => {
-      await media.close(10000)
-      await waitFor('thumbnail process gone', () => !owner.remains())
-      assert.deepEqual(owner.readProblems, [])
-    })
-    assert.deepEqual(owner.capture(), [])
-    const processIdentity = owner.verifiedIdentity(media.pid)
-    assert.ok(processIdentity)
-    writeFileSync(join(proofRoot, 'thumbnail-process.json'), JSON.stringify(processIdentity, null, 2))
-    const sent = traced.frames.filter((frame) => frame.outcome === 'sent')
-    const selected = [sent[0], sent[Math.floor(sent.length / 2)], sent.at(-1)]
-    const thumbnails: object[] = []
-    for (const [index, frame] of selected.entries()) {
-      assert.ok(frame)
-      assert.ok(frame.format === 'jpeg' || frame.format === 'png')
-      assert.ok(frame.timestampUs < from || frame.timestampUs > until)
-      const reply = await media.thumbnail({ output: join(proofRoot, `thumbnail-${index}`), maxWidth: 64, maxHeight: 48, format: 'png' }, { format: frame.format, bytes: readFileSync(join(traced.folder, frame.image)) }, 10000)
-      writeFileSync(join(proofRoot, `thumbnail-${index}.json`), JSON.stringify({ identity: traced.ended.identity, frameId: frame.frameId, captureUs: frame.timestampUs, reply }, null, 2))
-      assert.equal(reply.status, 'ok', reply.message)
-      assert.ok(reply.path && reply.width !== undefined && reply.height !== undefined)
-      assert.ok(reply.width <= 64 && reply.height <= 48)
-      await rejectSecretScene(reply.path)
-      thumbnails.push({ identity: traced.ended.identity, frameId: frame.frameId, captureUs: frame.timestampUs, reply })
-    }
-    await media.close(10000)
-    await waitFor('recorded thumbnail worker gone before the assertion', () => !owner.remains())
-    assert.deepEqual(owner.readProblems, [])
     assert.deepEqual(filesHolding(proofRoot, value), [])
-    writeFileSync(join(proofRoot, 'pixel-artifacts.json'), JSON.stringify({ identity: traced.ended.identity, fromUs: from, untilUs: until, blockedRequests: [blockedShot, blockedFrames], sequence, thumbnails, judgedCalls: calls.length }, null, 2))
+    writeFileSync(join(proofRoot, 'pixel-artifacts.json'), JSON.stringify({ identity: traced.ended.identity, fromUs: from, untilUs: until, blockedRequests: [blockedShot, blockedFrames], sequence, judgedCalls: calls.length }, null, 2))
   })
 })
 
@@ -474,7 +442,7 @@ function meanColour(png: Uint8Array): Colour {
   return sums.map((sum) => Math.round(sum / pixels))
 }
 
-const located = await discoverPlaywrightMedia(undefined, process.env, setupMs)
+const located = await discoverPlaywrightMedia(process.env)
 const playwrightFfmpeg = typeof located === 'string' ? undefined : (located.ffmpeg ?? located.executable)
 const machineFfmpeg = process.env['RETEST_TEST_FFMPEG'] ?? ['/usr/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find((candidate) => existsSync(candidate))
 

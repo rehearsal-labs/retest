@@ -28,7 +28,7 @@ import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp, within } fr
 import { nativeCapturesInside, nativeObservationLoader } from './evidence-native-privacy.ts'
 import { assertFreshNativeScreenshotPolicy } from './native-pixel-policy-fixture.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { binary, ffmpeg, observations, preserveReport, proofRoot, secretAbsent, verifyVideo } from './evidence-support.ts'
+import { ffmpeg, observations, preserveReport, proofRoot, secretAbsent, verifyVideo } from './evidence-support.ts'
 
 // The reference flow of the cross-platform fixture once per web engine: TaskPhone on an iOS 26.5 simulator, the web
 // front end in Chrome, then Firefox, then WebKit, and TaskDesk on this Mac, one test on all three against one fixture
@@ -230,7 +230,7 @@ async function awaitFilledNativeFrame(app: 'phone' | 'desk'): Promise<void> {
 }
 `
   const root = await writeProject(t, { 'retest.config.ts': configSource(service.url, engine), 'reference-flow.retest.ts': flowSource })
-  const run = await runProject(t, root, { env: { RETEST_REFERENCE_FLOW_PASSWORD: password, RETEST_MEDIA_BINARY: binary, RETEST_FFMPEG: ffmpeg, NODE_OPTIONS: `--import=${loader}`, ...engine.environment() }, timeouts, args: ['--workers', '1'] })
+  const run = await runProject(t, root, { env: { RETEST_REFERENCE_FLOW_PASSWORD: password, NODE_OPTIONS: `--import=${loader}`, ...engine.environment() }, timeouts, args: ['--workers', '1'] })
   const saved = await preserveReport(run, folder + '-recorded')
   secretAbsent(run, password)
   t.diagnostic(`recorded flow ${saved}; approved frames ${observed}`)

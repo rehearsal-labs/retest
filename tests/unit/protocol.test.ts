@@ -714,7 +714,7 @@ const parentEvents: EventBody[] = [
       owner: { pid: 4200, startedAt: 'Tue Oct  6 10:00:01 2026' },
     },
   },
-  { type: 'media.failed', start: 1, code: 'media_unavailable', message: 'No media binary is named: set RETEST_MEDIA_BINARY to the retest-media binary.' },
+  { type: 'media.failed', start: 1, code: 'media_unavailable', message: "Recording uses Playwright's own ffmpeg, and it is not there." },
   { type: 'media.lost', pid: 4242, start: 1, exit: { code: null, signal: 'SIGKILL' }, recordings: 1, restart: true },
   { type: 'media.closed', pid: 4243, start: 2, forced: false, exit: { code: 0, signal: null } },
   { type: 'media.leftovers', previousRunId: 'run-0', folder: '/work/.retest/runs/2026-10-06T10-00-00', reference: 'artifacts/attempt-0/web-1a2b/recording-1', status: 'ok', removed: [{ reference: 'artifacts/attempt-0/web-1a2b/recording-1.mp4.partial', kind: 'video_partial', byteLength: 4096 }], skipped: 0 },

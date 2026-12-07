@@ -24,7 +24,7 @@ import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
 import { assertOk, awaitPosts, browserPath, click, closeMs, failureOf, goto, observe, openApp, scratchFolder, servePages, setupMs, timed, within } from './browser-harness.ts'
 import { budgets, configSource, killedExit, readFinishedRun, startRun, writeFiles, writeProject } from './cli-harness.ts'
-import { builtMediaBinary, recordingSkip } from './recording-harness.ts'
+import { recordingSkip } from './recording-harness.ts'
 
 // Playwright driver runtime contracts across Chromium, Firefox, and WebKit:
 // 1. Non-destructive runtime suites (navigation 204/download, atomic readPage, screen emulation,
@@ -496,8 +496,7 @@ for (const engine of engines) {
     })
     const helpersBefore = new Set((await webKitHelpers(engine)).map((entry) => entry.pid))
     if (launchesHeldByJob) heldLaunches()?.prepare()
-    const media = { RETEST_MEDIA_BINARY: process.env['RETEST_TEST_MEDIA_BINARY'] ?? builtMediaBinary, RETEST_FFMPEG: process.env['RETEST_TEST_FFMPEG'] ?? '/opt/homebrew/bin/ffmpeg' }
-    const started = await startRun(t, { cwd: root, browser: false, files: [killedFile], timeouts: budgets({ test: 60_000 }), env: media })
+    const started = await startRun(t, { cwd: root, browser: false, files: [killedFile], timeouts: budgets({ test: 60_000 }) })
     const run = holdRunGroup(started.retest.pid)
     const browser = await started.retest.waitForEvent('browser.started')
     await started.retest.waitForEvent('recording.started')
@@ -537,7 +536,7 @@ for (const engine of engines) {
     assert.ok(inside.some((name) => name.startsWith(`playwright_${engine}dev_profile-`)), `the browser's profile is inside its folder: ${inside.join(', ')}`)
     t.diagnostic(`${engine}: what the killed run's browser profile held of the signed-in page: ${heldOfSignedIn(deadFolders.map((name) => join(tmp, name)))}`)
     if (launchesHeldByJob) heldLaunches()?.prepare()
-    const next = await readFinishedRun(await startRun(t, { cwd: root, browser: false, files: [nextFile], args: ['--no-strict'], timeouts: budgets({ test: 60_000 }), env: media, tmp }))
+    const next = await readFinishedRun(await startRun(t, { cwd: root, browser: false, files: [nextFile], args: ['--no-strict'], timeouts: budgets({ test: 60_000 }), tmp }))
     assert.equal(next.exit.code, 0, next.stderr)
     assert.deepEqual(readdirSync(tmp).filter((name) => name.startsWith('retest-browser-') || name.startsWith('playwright')), [], "the next launch removed the killed run's browser folder, and its own went at its close")
   })

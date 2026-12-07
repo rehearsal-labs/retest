@@ -1,14 +1,16 @@
-import type { RuntimeIdentity } from '../../src/driver/contract.ts'
 import type { UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { Dialog } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { CapturedFrame, SourceGap, StartCapture } from '../../src/media/capture.ts'
-import type { FrameCounts } from '../../src/media/protocol.ts'
+import type { EncoderProbe, FrameCounts, StartRecording } from '../../src/media/protocol.ts'
 import type { PageCommand } from '../../src/protocol/commands.ts'
 import type { RoutePattern } from '../../src/protocol/routes.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
@@ -22,15 +24,15 @@ import { filesTaken } from '../../src/driver/playwright/page-events-files.ts'
 import { blockedWindow, blockedWindowNote, sendsGesture, WindowAllowance, windowAddress, windowAllowanceMs } from '../../src/driver/playwright/page-events-windows.ts'
 import { digestSource, stateOf, textDigests } from '../../src/driver/playwright/pictures-fields.ts'
 import { paintMasks } from '../../src/driver/playwright/pictures-mask.ts'
-import { mediaGreetingProblem, playwrightRecorderProfile } from '../../src/media/build-identity.ts'
 import { microsecondsSince } from '../../src/media/capture.ts'
 import { imageSize, looksLike, recordingArguments } from '../../src/media/playwright-ffmpeg.ts'
 import { matroskaCluster, matroskaHeader } from '../../src/media/playwright-matroska.ts'
-import { sessionRecorder } from '../../src/media/playwright-media.ts'
+import { PlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { evidenceOf } from '../../src/media/playwright-recording.ts'
 import { Timeline } from '../../src/media/playwright-timeline.ts'
 import { readPng, writePng } from '../../src/shared/png.ts'
 import { fakeCapabilities } from '../support/fake-browser.ts'
+import { unixOnly } from '../support/platform-skip.ts'
 
 describe('in-process media recording and frame routing', () => {
   const noLimit = Number.MAX_SAFE_INTEGER
@@ -163,6 +165,37 @@ describe('in-process media recording and frame routing', () => {
     })
   })
 
+  describe("the recorder's close", () => {
+    // Stand-in encoders that read the stream and end when killed. The second leaves a child holding its output open,
+    // so its end is never seen.
+    test('says it killed a running encoder, and rejects when an encoder is not seen to end in time', { skip: unixOnly('stand-in encoders written as shell scripts') }, async (t) => {
+      const folder = mkdtempSync(join(tmpdir(), 'retest-recorder-close-'))
+      const held = join(folder, 'held.pid')
+      t.after(() => {
+        try {
+          if (existsSync(held)) process.kill(Number(readFileSync(held, 'utf8')), 'SIGKILL')
+        } catch {
+          // The child already ended.
+        }
+        rmSync(folder, { recursive: true, force: true })
+      })
+      const encoder = (name: string, before: string): string => {
+        const path = join(folder, name)
+        writeFileSync(path, `#!/bin/sh\n${before}exec cat > /dev/null\n`, { mode: 0o755 })
+        return path
+      }
+      const ready: EncoderProbe = { state: 'ready', version: 'stand-in', codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', encodedInput: ['jpeg'], probeMs: 0 }
+      const start = (name: string): StartRecording => ({ recordingId: name, identity: { runId: 'run', attemptId: 'k3v9q0x2mb', testId: 'test', app: 'web', sessionId: 'k3v9q0x2mb:web' }, width: 64, height: 48, fps: 10, output: join(folder, name), deadlineMs: 1000 })
+      const ends = new PlaywrightMedia(encoder('ends', ''), ready)
+      assert.equal((await ends.record(start('ends'), 1000)).kind, 'started')
+      assert.deepEqual(await ends.close(2000), { code: 0, signal: null, forced: true, bye: { type: 'bye', stopped: 1 } })
+      const holds = new PlaywrightMedia(encoder('holds', `sleep 30 &\necho $! > '${held}'\n`), ready)
+      assert.equal((await holds.record(start('holds'), 1000)).kind, 'started')
+      while (!existsSync(held)) await delay(10)
+      await assert.rejects(holds.close(200), /^Error: 1 of Playwright's ffmpeg encoders did not end within the recorder's 200 ms close\.$/)
+    })
+  })
+
   describe("where each engine's frames come from", () => {
     test('the stream on Chromium everywhere and on WebKit on Linux and Windows, a loop of screenshots on Firefox and on WebKit on macOS', () => {
       for (const platform of ['linux', 'win32', 'darwin'] as const) assert.equal(frameRoute('chromium', platform), 'screencast')
@@ -170,37 +203,6 @@ describe('in-process media recording and frame routing', () => {
       assert.equal(frameRoute('webkit', 'linux'), 'screencast')
       assert.equal(frameRoute('webkit', 'win32'), 'screencast')
       assert.equal(frameRoute('webkit', 'darwin'), 'screenshot-loop')
-    })
-  })
-
-  describe("the run's check of its media process's greeting", () => {
-    test("passes the recorder in Retest's own process, which has no retest-media build to check", () => {
-      const hello = { type: 'hello' as const, protocol: 2, version: 'ffmpeg-1013', build: { target: `${process.platform}-${process.arch}`, profile: playwrightRecorderProfile }, ffmpeg: '/ffmpeg', encoder: { state: 'probing' as const } }
-      assert.equal(mediaGreetingProblem('/ffmpeg', hello, 'x86_64-unknown-linux-gnu'), undefined)
-    })
-
-    test('still refuses a retest-media of another build', () => {
-      const hello = { type: 'hello' as const, protocol: 2, version: '0.0.0', build: { target: 'x86_64-unknown-linux-gnu', profile: 'debug' }, ffmpeg: '/ffmpeg', encoder: { state: 'probing' as const } }
-      assert.match(mediaGreetingProblem('/media', hello, 'x86_64-unknown-linux-gnu') ?? '', /expected/)
-    })
-  })
-
-  describe('which recorder a session records with', () => {
-    const chrome: RuntimeIdentity = { kind: 'web', engine: 'chromium', product: 'Chrome', version: '143.0.0.0', executablePath: '/chrome', processIds: [1] }
-    const electron: RuntimeIdentity = { kind: 'web', engine: 'chromium', product: 'Electron', version: '39.2.0', executablePath: '/electron', processIds: [2] }
-    const iphone: RuntimeIdentity = { kind: 'ios-simulator', bundleId: 'dev.retest.tasks', appPath: '/apps/Tasks.app', device: 'iPhone 16', runtime: 'iOS 18.0', processIds: [3] }
-    const mac: RuntimeIdentity = { kind: 'macos', bundleId: 'dev.retest.tasks', appPath: '/Applications/Tasks.app', processIds: [4] }
-    const android: RuntimeIdentity = { kind: 'android', bundleId: 'dev.retest.tasks', appPath: '/apps/tasks.apk', device: 'Pixel_9', processIds: [5] }
-
-    test("a web page and an Electron window record in Retest's own process, whatever else the run records", () => {
-      assert.equal(sessionRecorder(chrome), 'playwright')
-      assert.equal(sessionRecorder(electron), 'playwright')
-    })
-
-    test("a phone's or a Mac app's screen records in retest-media, whose frames come as PNG", () => {
-      assert.equal(sessionRecorder(iphone), 'retest-media')
-      assert.equal(sessionRecorder(mac), 'retest-media')
-      assert.equal(sessionRecorder(android), 'retest-media')
     })
   })
 })

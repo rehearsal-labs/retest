@@ -22,7 +22,7 @@ import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { readArtifactFile, resultArtifactReferences } from '../../src/store/artifacts.ts'
 import { assertOk, browserPath, byRole, byText, goto, launch, observe, openApp, openPage, setupMs } from './browser-harness.ts'
-import { budgets, configSource, finishRun, onlyEvent, repositoryRoot, RetestProcess, runCli, scratchFolder, waitFor, writeProject } from './cli-harness.ts'
+import { budgets, configSource, finishRun, onlyEvent, RetestProcess, runCli, scratchFolder, waitFor, writeProject } from './cli-harness.ts'
 import { recordingSkip } from './recording-harness.ts'
 
 // One real run on Chrome, two tests passing and one failing, with `--reporter html`; then `retest report` on the same
@@ -332,7 +332,7 @@ test('recorded task', async ({ page }) => {
   })
   const scratch = await scratchFolder(t)
   const output = join(scratch, 'run')
-  const retest = await RetestProcess.start(t, { args: ['run', '--reporter', 'html', '--output', output, '--timeouts', budgets({ cleanup: 15_000 })], cwd: root, tmp: join(scratch, 'tmp'), env: { RETEST_MEDIA_BINARY: process.env['RETEST_TEST_MEDIA_BINARY'] ?? join(repositoryRoot, 'media/target/release/retest-media'), RETEST_FFMPEG: process.env['RETEST_TEST_FFMPEG'] ?? '/opt/homebrew/bin/ffmpeg' } })
+  const retest = await RetestProcess.start(t, { args: ['run', '--reporter', 'html', '--output', output, '--timeouts', budgets({ cleanup: 15_000 })], cwd: root, tmp: join(scratch, 'tmp') })
   const run = await finishRun({ retest, output })
   assert.equal(run.exit.code, 1, `${run.stdout}\n${run.stderr}`)
   const result = run.result

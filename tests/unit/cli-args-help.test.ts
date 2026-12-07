@@ -7,7 +7,6 @@ import { agentVariables, isCodingAgent } from '../../src/cli/agent-detection.ts'
 import { flag, list, parseArguments, value } from '../../src/cli/arguments.ts'
 import { commands } from '../../src/cli/cli.ts'
 import { UsageError } from '../../src/cli/errors.ts'
-import { renderMediaInstall } from '../../src/cli/install/media-report.ts'
 import { describeResult } from '../../src/cli/install/report.ts'
 import { abortOnInterrupt } from '../../src/cli/interrupt.ts'
 import { terminalPrompt } from '../../src/cli/prompt.ts'
@@ -462,8 +461,6 @@ describe('terminal colour, marks and pipes', () => {
     const refused = { ok: false, message: 'Nothing is pinned here.', stopped: false } as const
     assert.equal(describeResult('mac2', refused, createStyle(false, consoleMarks)).startsWith('  × mac2'), true)
     assert.equal(describeResult('mac2', refused, createStyle(false)).startsWith('  ✗ mac2'), true)
-    assert.equal(renderMediaInstall(refused, consoleMarks), '  × media            Nothing is pinned here.\n')
-    assert.equal(renderMediaInstall(refused), '  ✗ media            Nothing is pinned here.\n')
   })
 
   test('exitCodeAfterOutput turns a pass into 2 when output failed and leaves every other code alone', () => {

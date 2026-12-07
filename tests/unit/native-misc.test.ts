@@ -3,6 +3,7 @@ import type { NativeNetworkFile, NativeNetworkMetadata } from '../../src/diagnos
 import type { NativeKind, SessionIdentity } from '../../src/driver/contract.ts'
 import type { EvaluationRequest, JudgedEvidence } from '../../src/evaluation/contract.ts'
 import type { CapturedFrame, StartCapture } from '../../src/media/capture.ts'
+import type { FrameFormat } from '../../src/media/protocol.ts'
 import type { NativeCaptureSession } from '../../src/native/capture.ts'
 import type { NativeTree } from '../../src/native/locators.ts'
 import type { NativeTools } from '../../src/native/processes.ts'
@@ -63,6 +64,7 @@ describe('native capture', () => {
   }
   const identity: RecordIdentity = { testId: 'tests/phone.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'phone', sessionId: 'k3v9q0x2mb:phone' }
   const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3)
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xdb, 1, 2, 3)
 
   class FakeSession implements NativeCaptureSession {
     readonly identity: SessionIdentity
@@ -70,11 +72,11 @@ describe('native capture', () => {
     ended = false
     cancelled = false
     appStatus = { generation: 1, expectedRunning: true }
-    readonly asked: { timeoutMs: number; source: CaptureSource | undefined }[] = []
+    readonly asked: { timeoutMs: number; source: CaptureSource | undefined; format?: FrameFormat }[] = []
     answer: () => { readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure } = () => ({ ok: true, capture: captureOf(png) })
 
-    capture(timeoutMs: number, options: { readonly source?: CaptureSource; readonly signal?: AbortSignal }): ReturnType<NativeCaptureSession['capture']> {
-      this.asked.push({ timeoutMs, source: options.source })
+    capture(timeoutMs: number, options: { readonly source?: CaptureSource; readonly signal?: AbortSignal; readonly format?: FrameFormat }): ReturnType<NativeCaptureSession['capture']> {
+      this.asked.push({ timeoutMs, source: options.source, ...(options.format === undefined ? {} : { format: options.format }) })
       return Promise.resolve(this.answer())
     }
   }
@@ -213,13 +215,13 @@ describe('native capture', () => {
   test('the native hook uses display capture outside the session queue and retains the driver failure', async () => {
     const session = new FakeSession()
     let direct = 0
-    const source = nativeFrameSource(session, identity, () => { direct += 1; return Promise.resolve({ status: 'answered', value: png, durationMs: 1 }) }, () => Promise.resolve(undefined))
+    const source = nativeFrameSource(session, identity, () => { direct += 1; return Promise.resolve({ status: 'answered', value: jpeg, durationMs: 1 }) }, () => Promise.resolve(undefined))
     const frames: CapturedFrame[] = []
     assert.equal((await source.start(capture(frames))).ok, true)
     await source.stop(1000)
     assert.equal(direct, 1)
     assert.equal(session.asked.length, 0)
-    assert.equal(frames[0]?.bytes, png)
+    assert.deepEqual([frames[0]?.bytes, frames[0]?.format], [jpeg, 'jpeg'], 'the simulator display is recorded as the JPEG it was read as')
     const failed = nativeFrameSource(session, identity, () => Promise.resolve({ status: 'failed', failure: { class: 'not_actionable', message: 'the display could not be read' }, input: 'not_sent' }), () => Promise.resolve(undefined))
     const start = await failed.start(capture([]))
     assert.equal(start.ok, false)
@@ -288,6 +290,7 @@ describe('native capture', () => {
     const session = new FakeSession({ ...sessionIdentity, runtime: { kind: 'macos', bundleId: 'dev.retest.fixtures.taskdesk', appPath: '/tmp/TaskDesk.app', processIds: [] } })
     let checks = 0
     let display = 0
+    session.answer = () => ({ ok: true, capture: captureOf(jpeg) })
     const source = nativeFrameSource(session, identity,
       () => { display += 1; return Promise.resolve({ status: 'answered', value: png, durationMs: 1 }) },
       () => { checks += 1; return Promise.resolve(undefined) })
@@ -297,8 +300,8 @@ describe('native capture', () => {
     await source.stop(1000)
     assert.equal(display, 0, 'the simulator display route is never asked on macOS')
     assert.equal(checks, 2)
-    assert.equal(session.asked[0]?.source, 'window-crop')
-    assert.equal(frames[0]?.bytes, png, 'the checked window PNG is forwarded unchanged')
+    assert.deepEqual([session.asked[0]?.source, session.asked[0]?.format], ['window-crop', 'jpeg'], 'the window is asked for as a JPEG, which the recorder encodes')
+    assert.deepEqual([frames[0]?.bytes, frames[0]?.format], [jpeg, 'jpeg'], 'the checked window JPEG is forwarded unchanged')
     session.answer = () => ({ ok: false, failure: { class: 'not_actionable', message: 'A window covers the app, so no pixels are captured.' } })
     const covered = nativeFrameSource(session, identity, () => Promise.reject(new Error('not the macOS route')), () => Promise.resolve(undefined))
     const refused = await covered.start(capture([]))

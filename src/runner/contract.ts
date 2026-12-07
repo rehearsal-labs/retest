@@ -212,15 +212,14 @@ export type RunOptions = {
    */
   recording?: RecordingConfig
   /**
-   * The media process a recording run starts. Absent: the binary `RETEST_MEDIA_BINARY` names and the ffmpeg
-   * `RETEST_FFMPEG` names, or the one on `PATH`. A recording run without a binary records nothing and says why in every
-   * recording's evidence; no test's outcome changes.
+   * Where a stand-in recorder is, for a test that passes its own start. A run records with Playwright's own ffmpeg,
+   * and one without it records nothing and says why in every recording's evidence; no test's outcome changes.
    */
   media?: MediaLocation
 }
 
 /**
- * Where the media process is: the `retest-media` binary, and the ffmpeg it runs, the one on `PATH` when absent. A run
+ * Where the recorder's ffmpeg is: `ffmpeg`, or `executable` when absent. A run
  * that records nothing never reads it.
  */
 export type MediaLocation = { readonly executable: string; readonly ffmpeg?: string }

@@ -1,5 +1,6 @@
 import type { AppBuild, AppLifecycleCapability, AppState, AppStateReading, DispatchedRequest, InputDispatch, ObservationScope, ResetPolicy, SessionIdentity, SessionOwner } from '../driver/contract.ts'
 import type { FrameSource } from '../media/capture.ts'
+import type { FrameFormat } from '../media/protocol.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { AppBundle, NativeExecutionIdentity } from './identity.ts'
@@ -17,7 +18,7 @@ import { runtimeIdentity } from './identity.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import { locate, parseNativeTree, redactNativeXml, valueOf } from './locators.ts'
 import { redactNativeFailure } from './output.ts'
-import { pngSize } from './png.ts'
+import { imageSize } from '../media/playwright-ffmpeg.ts'
 import { recordedIdentity } from './processes.ts'
 import { inputDispatch } from './webdriver-client.ts'
 import { transientSourceProblem } from './source-scope.ts'
@@ -69,7 +70,8 @@ export interface NativeAppDriver {
   terminate(bounds: RequestBounds): Promise<DriverAnswer<boolean>>
   state(bounds: RequestBounds): Promise<DriverAnswer<ExecutorAppState>>
   processState(bounds: RequestBounds): Promise<AppProcessReading>
-  capture(source: CaptureSource, bounds: RequestBounds): Promise<DriverAnswer<Uint8Array>>
+  /** A PNG of the source, or a JPEG when `format` asks for one, which the recorder takes; the executor's screen is PNG. */
+  capture(source: CaptureSource, bounds: RequestBounds, format?: FrameFormat): Promise<DriverAnswer<Uint8Array>>
   /** The tree cut to what the session owns; `redact` runs on menu text before it is hashed. */
   source(bounds: RequestBounds, redact?: (text: string) => string): Promise<DriverAnswer<ScopedSource>>
   /** Ends the app's processes by the operating system, for cleanup after the executor could not; resolves with what is left. */
@@ -86,7 +88,7 @@ export interface NativeAppDriver {
  */
 export type NativeReference = ObservationScope & { readonly instance: string; readonly observationId: string }
 
-/** A capture as a session hands it out: the PNG, its named source, its size, its reference and when it came back. */
+/** A capture as a session hands it out: the image (`png` unless JPEG was asked), its named source, size, reference and time. */
 export type NativeCapture = {
   readonly png: Uint8Array
   readonly source: CaptureSource
@@ -328,16 +330,16 @@ export class NativeAppSession implements AppLifecycleCapability {
   }
 
   /** The frame source for this session. Display captures use the driver's own tools and hidden environment rules. */
-  frameSource(identity: RecordIdentity): FrameSource { return nativeFrameSource(this, identity, (bounds) => this.#driver.capture('simulator-display', bounds), nativeCaptureTargetCheck(this.#driver, (entry) => this.#pids.includes(entry.pid) && this.#owns(entry))) }
+  frameSource(identity: RecordIdentity): FrameSource { return nativeFrameSource(this, identity, (bounds) => this.#driver.capture('simulator-display', bounds, 'jpeg'), nativeCaptureTargetCheck(this.#driver, (entry) => this.#pids.includes(entry.pid) && this.#owns(entry))) }
 
-  /** A capture from a named source, the session's first by default, with its reference and when it came back. Sends no input. */
-  async capture(timeoutMs: number, options: { readonly source?: CaptureSource; readonly signal?: AbortSignal } = {}): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }> {
+  /** A capture from a named source, the session's first by default, as PNG unless `format` asks for JPEG, with its reference and when it came back. Sends no input. */
+  async capture(timeoutMs: number, options: { readonly source?: CaptureSource; readonly signal?: AbortSignal; readonly format?: FrameFormat } = {}): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }> {
     const source = options.source ?? this.#driver.captureSources[0] ?? 'executor-screen'
     if (!this.#driver.captureSources.includes(source)) return { ok: false, failure: { class: 'unsupported', message: `A ${this.#driver.platform} session offers ${this.#driver.captureSources.join(' and ')} captures, not ${source}.` } }
-    const read = await this.#read('capture', timeoutMs, options.signal, (bounds) => this.#driver.capture(source, bounds))
+    const read = await this.#read('capture', timeoutMs, options.signal, (bounds) => this.#driver.capture(source, bounds, options.format))
     if (!read.ok) return read
-    const size = pngSize(read.value)
-    if (size === undefined) return { ok: false, failure: { class: 'not_actionable', message: `The ${source} capture is not a PNG.` } }
+    const size = imageSize(options.format ?? 'png', read.value)
+    if (size === undefined) return { ok: false, failure: { class: 'not_actionable', message: `The ${source} capture is not a ${options.format === 'jpeg' ? 'JPEG' : 'PNG'}.` } }
     return { ok: true, capture: { png: read.value, source, ...size, reference: this.#reference(), capturedAt: new Date().toISOString() } }
   }
 

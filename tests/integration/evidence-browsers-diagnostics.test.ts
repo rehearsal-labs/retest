@@ -10,8 +10,8 @@ import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, runProject, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
-import { binary, decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
-import { recordingSkip } from './recording-harness.ts'
+import { decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
+import { recordingSkip, withoutPlaywrightFfmpeg } from './recording-harness.ts'
 
 const browserSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -52,7 +52,7 @@ test(`recorded evidence on real ${engineUnderTest().label}, secret pixels withhe
     'evidence.retest.ts': browserSource,
   })
   mkdirSync(proofRoot, { recursive: true })
-  const run = await runProject(t, await make(true), { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: secret, RETEST_MEDIA_BINARY: binary, RETEST_FFMPEG: ffmpeg, NODE_OPTIONS: importOption(loader) } })
+  const run = await runProject(t, await make(true), { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: secret, NODE_OPTIONS: importOption(loader) } })
   assert.equal(run.stderr.includes(secret) || run.stdout.includes(secret), false)
   writeFileSync(join(observed, 'cli-output.json'), JSON.stringify({ exit: run.exit, stderr: run.stderr, stdout: run.stdout }, null, 2))
   // Save before verification, so a failed check retains its complete real-target run.
@@ -105,7 +105,7 @@ test(`recorded evidence on real ${engineUnderTest().label}, secret pixels withhe
     assert.ok(recording.gaps.some((gap) => gap.code === 'pixels_withheld'))
     writeFileSync(join(observed, 'secrecy.json'), JSON.stringify({ fromUs: from, untilUs: until, withheldFrames: 0, decodedFrames: rgb.length / 3, blue, green }, null, 2))
   })
-  const off = await runProject(t, await make(false), { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: secret, RETEST_MEDIA_BINARY: '/missing-media', RETEST_FFMPEG: '/missing-ffmpeg' } })
+  const off = await runProject(t, await make(false), { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: secret, ...withoutPlaywrightFfmpeg() } })
   await preserveReport(off, `${engine.name}-off`)
   secretAbsent(off, secret)
   assert.equal(off.exit.code, run.exit.code)
@@ -147,7 +147,7 @@ test('recording survives bounded and sanitized diagnostics, with the judge and H
     'retest.config.ts': configSource(`{apps:{web:${engine.target(`baseUrl:${JSON.stringify(site.url)}`)}},secrets:{value:env('RETEST_EVIDENCE_SECRET')},diagnostics:{limits:{consoleEntries:10,consoleBytes:20000,textLength:4096}},recording:{record:true,fps:10,size:{width:320,height:240}},evaluation:{judges:{fake:{adapter:${JSON.stringify(fake)},accepts:['images'],options:{log:${JSON.stringify(calls)},hashLog:${JSON.stringify(hashes)}}}}}}`),
     'flood.retest.ts': floodSource,
   })
-  const run = await runProject(t, root, { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: value, RETEST_MEDIA_BINARY: binary, RETEST_FFMPEG: ffmpeg, NODE_OPTIONS: importOption(loader) } })
+  const run = await runProject(t, root, { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: value, NODE_OPTIONS: importOption(loader) } })
   writeFileSync(join(run.output, 'cli-output.json'), JSON.stringify({ exit: run.exit, stdout: run.stdout, stderr: run.stderr }, null, 2))
   const kept = await preserveReport(run, 'flood')
   const html = readFileSync(join(kept, 'report.html'), 'utf8')

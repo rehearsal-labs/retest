@@ -4,12 +4,12 @@ import type { RequestBounds } from '../../src/native/webdriver-client.ts'
 import type { FakeTools } from './native-fake-tools.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { isListening } from '../../src/native/executor-process.ts'
-import { IosSimulatorRuntime, simulatorAppProcesses, sweepOrphanedSimulators } from '../../src/native/ios-simulator.ts'
+import { IosSimulatorRuntime, simulatorAppProcesses, simulatorScreenshot, sweepOrphanedSimulators } from '../../src/native/ios-simulator.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { OwnedProcess } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
@@ -500,4 +500,22 @@ test('iOS close accepts a confirmed ownership reading within the cleanup budget 
   assert.equal(started.runtime.connected, false)
   assert.equal(await isListening('127.0.0.1', started.runtime.port), false)
   await nothingLeft(setup.fake)
+})
+
+test('a display screenshot is the image simctl wrote in the format asked for, and none when simctl wrote another or nothing', macDriver, async (t) => {
+  const fake = await fakeTools(t)
+  const folder = join(fake.root, 'display')
+  await mkdir(folder)
+  const bounds = { timeoutMs: 5000 }
+  assert.equal((await simulatorScreenshot(fake.tools, 'UDID-1', folder, bounds)).ok, true)
+  // The fake simctl exits 0 having written a PNG, whatever format it was asked for.
+  const jpeg = await simulatorScreenshot(fake.tools, 'UDID-1', folder, bounds, 'jpeg')
+  assert.equal(jpeg.ok, false)
+  if (!jpeg.ok) assert.match(jpeg.result.stderr, /^It wrote no JPEG image at /)
+  const silent = join(fake.root, 'silent-xcrun')
+  await writeFile(silent, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const none = await simulatorScreenshot({ ...fake.tools, xcrun: silent }, 'UDID-1', folder, bounds)
+  assert.equal(none.ok, false)
+  if (!none.ok) assert.deepEqual([none.result.code, /^It wrote no PNG image at /.test(none.result.stderr)], [0, true])
+  assert.deepEqual(await readdir(folder), [], 'each file is removed once read')
 })

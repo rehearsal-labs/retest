@@ -4,10 +4,6 @@ import type { InstallResult } from './install-executor.ts'
 import { dirname } from 'node:path'
 import { describePin, describePlatform, pinRefusal } from './builds.ts'
 import { retestCommand } from '../../reporters/commands.ts'
-import { addressProblem } from './download.ts'
-
-// The option that names a mirror, as a refusal names it.
-const mirrorOption = '--media-mirror'
 
 const engineColumn = 17
 
@@ -32,28 +28,6 @@ export function installLicenceText(pin: BuildPin): string | undefined {
   if (licenceSummary(pin) === undefined) return undefined
   const name = pin.engine === 'webdriveragent' ? 'WebDriverAgent' : 'The macOS executor'
   return `${name} is open source; its licence notices are kept with the build, and \`retest licences ${pin.engine}\` prints them.`
-}
-
-/**
- * Why a mirror address cannot be used, or undefined when it can: the rules every download address follows, and no
- * query or fragment. Retest prints and records only an address's origin and path, and a pinned path is put after the
- * mirror's, so a query or fragment would both hide a token in what is not shown and swallow the path. The refusal
- * never repeats the address.
- *
- * @example mirrorProblem('ftp://mirror.example.com') // '--media-mirror: Retest downloads only over https, …'
- */
-export function mirrorProblem(mirror: string): string | undefined {
-  let url: URL
-  try {
-    url = new URL(mirror)
-  } catch {
-    return `${mirrorOption} is not an address. Give the mirror's https address, such as https://mirror.example.com.`
-  }
-  const problem = addressProblem(url)
-  if (problem !== undefined) return `${mirrorOption}: ${problem}`
-  if (url.search !== '' || mirror.includes('?')) return `${mirrorOption} carries a query, which Retest neither sends to a mirror nor records. Give the mirror's address without the query.`
-  if (url.hash !== '' || mirror.includes('#')) return `${mirrorOption} carries a fragment, which Retest neither sends to a mirror nor records. Give the mirror's address without the fragment.`
-  return undefined
 }
 
 /**

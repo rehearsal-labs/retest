@@ -33,15 +33,13 @@ import { readSkill, readTopic, skillFolder, topicNames } from '../../src/cli/ini
 import { compilerErrorLines } from '../../src/cli/install/compiler-errors.ts'
 import { takeInstallLock } from '../../src/cli/install/lock.ts'
 import { checkMedia } from '../../src/cli/install/media-doctor.ts'
-import { installMedia } from '../../src/cli/install/media-install.ts'
-import { mediaTarget } from '../../src/cli/install/media-pins.ts'
-import { inspectMedia } from '../../src/cli/install/media-record.ts'
+import { rustAtLeast } from '../../src/cli/install/media-tools.ts'
 import { readMachine } from '../../src/cli/install/process-start.ts'
 import { installSupervisor } from '../../src/cli/install/supervisor-install.ts'
+import { minimumSupervisorRust } from '../../src/cli/install/supervisor-pins.ts'
 import { inspectSupervisor } from '../../src/cli/install/supervisor-record.ts'
 import { chromium } from '../../src/config/define.ts'
 import { writeRedactedLog } from '../../src/driver/playwright/redacted-log.ts'
-import { programFileName } from '../../src/media/host.ts'
 import { takeDesktopLock } from '../../src/native/desktop-lock.ts'
 import { decodePng } from '../../src/native/png.ts'
 import { readProcessTable, systemTools } from '../../src/native/processes.ts'
@@ -75,7 +73,6 @@ import { unixOnly, windowsOnly } from '../support/platform-skip.ts'
 import { tempProject } from '../support/project.ts'
 import { newRunFolder } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
-import { unpinnedMedia } from '../support/unpinned-host.ts'
 import { fakeCli, loadedConfig } from './cli-fixtures.ts'
 import { temporaryFolder } from './reporters-fixtures.ts'
 import { fakeMediaStarter, recordProject } from './runner-recording-fakes.ts'
@@ -339,7 +336,7 @@ describe('regular file', () => {
     })
   })
 
-  test('a sparse media binary past its byte bound is refused before a descriptor read', async t => {
+  test('a sparse binary past its byte bound is refused before a descriptor read', async t => {
     const path = recordAt('')
     const maximumBytes = 64 * 1024 * 1024
     const handle = await fsPromises.open(path, 'w')
@@ -1094,7 +1091,7 @@ describe('desktop legacy record', () => {
     assert.ok(!existsSync(join(folder, '2.json')))
   })
 
-  test('a media sweep refuses a present legacy owner by its exact events file and safe removal condition', { skip: unpinnedMedia }, async () => {
+  test('a media sweep refuses a present legacy owner by its exact events file and safe removal condition', async () => {
     const root = tempProject({
       'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`,
       'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})`,
@@ -1193,15 +1190,13 @@ describe('cross-platform task store', () => {
 })
 
 describe('doctor media', () => {
-  // Doctor's recording rows follow what a run records with: Playwright's own ffmpeg for a web app, retest-media and the
-  // machine's ffmpeg for a phone's or a Mac app's screen. The environment finds neither tool, so nothing is started.
+  // Doctor's recording row follows what a run records with: Playwright's own ffmpeg, for a web app, a phone or a Mac
+  // app. The environment finds no ffmpeg, so nothing is started.
 
   const appPath = join(tempFolder('retest-doctor-media-app-'), 'Tasks.app')
   mkdirSync(join(appPath, 'Contents'), { recursive: true })
   // Playwright looks for its ffmpeg in this empty folder alone, and PATH holds no tool.
   const env = { PATH: '', PLAYWRIGHT_BROWSERS_PATH: tempFolder('retest-doctor-media-browsers-') }
-  const signal = new AbortController().signal
-
   function subjects(rows: readonly { readonly subject: string }[]): string[] {
     return rows.map((row) => row.subject)
   }
@@ -1209,12 +1204,12 @@ describe('doctor media', () => {
   describe('the recording rows doctor gives', () => {
     test('nothing when the config records no app', async () => {
       const config = loadedConfig(tempFolder('retest-doctor-media-'), { apps: { web: chromium() }, recording: { record: false } })
-      assert.deepEqual(await checkMedia(config, env, signal), [])
+      assert.deepEqual(await checkMedia(config, env), [])
     })
 
     test("a recorded web app needs Playwright's ffmpeg alone, and the fix is retest install", async () => {
       const config = loadedConfig(tempFolder('retest-doctor-media-'), { apps: { web: chromium() }, recording: { record: true } })
-      const rows = await checkMedia(config, env, signal)
+      const rows = await checkMedia(config, env)
       assert.deepEqual(subjects(rows), ['ffmpeg'])
       const [row] = rows
       assert.equal(row?.ok, false)
@@ -1222,18 +1217,18 @@ describe('doctor media', () => {
       assert.equal(row?.fix, 'Run npx retest install chromium, which installs ffmpeg beside the browser.')
     })
 
-    test("a recorded Mac app needs retest-media and the machine's ffmpeg, and a web app beside it adds its own row", async () => {
+    test("a recorded Mac app needs Playwright's ffmpeg too, and a web app beside it adds no second row", async () => {
       const mac = loadedConfig(tempFolder('retest-doctor-media-'), { apps: { desk: { platform: 'macos', appPath } }, recording: { record: true } })
-      const macRows = subjects(await checkMedia(mac, env, signal))
-      assert.equal(macRows[0], 'retest-media')
-      assert.equal(macRows.at(-1), 'ffmpeg')
+      const rows = await checkMedia(mac, env)
+      assert.deepEqual(subjects(rows), ['ffmpeg'])
+      assert.equal(rows[0]?.fix, 'Run npx retest install chromium, which installs ffmpeg beside the browser.')
       const both = loadedConfig(tempFolder('retest-doctor-media-'), { apps: { desk: { platform: 'macos', appPath }, web: chromium() }, recording: { record: true } })
-      assert.deepEqual(subjects(await checkMedia(both, env, signal)), ['ffmpeg', ...macRows])
+      assert.deepEqual(subjects(await checkMedia(both, env)), ['ffmpeg'])
     })
 
     test('an app the config does not record adds no row', async () => {
       const config = loadedConfig(tempFolder('retest-doctor-media-'), { apps: { desk: { platform: 'macos', appPath }, web: chromium() }, recording: { record: false, apps: { web: true } } })
-      assert.deepEqual(subjects(await checkMedia(config, env, signal)), ['ffmpeg'])
+      assert.deepEqual(subjects(await checkMedia(config, env)), ['ffmpeg'])
     })
   })
 })
@@ -1437,11 +1432,11 @@ describe('install compiler errors', () => {
 
   test("cargo's own error keeps the causes it gives, a build script's output included, and stops at cargo's progress", () => {
     const stderr = [
-      '   Compiling retest-media v0.1.0 (/home/ada/.cache/retest/media/source/media)',
-      'error: failed to run custom build command for `retest-media v0.1.0 (/home/ada/.cache/retest/media/source/media)`',
+      '   Compiling retest-supervisor v0.1.0 (/home/ada/.cache/retest/supervisor/source/supervisor)',
+      'error: failed to run custom build command for `retest-supervisor v0.1.0 (/home/ada/.cache/retest/supervisor/source/supervisor)`',
       '',
       'Caused by:',
-      "  process didn't exit successfully: `/home/ada/.cache/retest/media/target/release/build/retest-media-1/build-script-build` (exit status: 101)",
+      "  process didn't exit successfully: `/home/ada/.cache/retest/supervisor/target/release/build/retest-supervisor-1/build-script-build` (exit status: 101)",
       '  --- stdout',
       '  cargo:rerun-if-changed=build.rs',
       '',
@@ -1449,14 +1444,14 @@ describe('install compiler errors', () => {
       "  thread 'main' panicked at build.rs:12:5:",
       '  no revision',
       '',
-      '    Building [=======================> ] 61/62: retest-media(build)',
+      '    Building [=======================> ] 61/62: retest-supervisor(build)',
       '   Compiling image v0.25.6',
     ].join('\n')
     assert.deepEqual(compilerErrorLines(stderr), [
-      'error: failed to run custom build command for `retest-media v0.1.0 (/home/ada/.cache/retest/media/source/media)`',
+      'error: failed to run custom build command for `retest-supervisor v0.1.0 (/home/ada/.cache/retest/supervisor/source/supervisor)`',
       '',
       'Caused by:',
-      "  process didn't exit successfully: `/home/ada/.cache/retest/media/target/release/build/retest-media-1/build-script-build` (exit status: 101)",
+      "  process didn't exit successfully: `/home/ada/.cache/retest/supervisor/target/release/build/retest-supervisor-1/build-script-build` (exit status: 101)",
       '  --- stdout',
       '  cargo:rerun-if-changed=build.rs',
       '',
@@ -1474,25 +1469,6 @@ describe('install compiler errors', () => {
     assert.deepEqual(compilerErrorLines('error: \u001b[2Jcleared\n'), ['error: \\u001b[2Jcleared'])
     assert.deepEqual(compilerErrorLines(''), [])
     assert.deepEqual(compilerErrorLines('warning: unused import\n  --> src/main.rs:1:5\n'), [])
-  })
-
-  test("retest install media prints the compiler's errors above the line that says nothing was installed", { skip: unpinnedMedia }, async (t) => {
-    const target = mediaTarget() ?? assert.fail('a media target')
-    const home = await mkdtemp(join(tmpdir(), 'retest-media-errors-')); t.after(() => rm(home, { recursive: true, force: true }))
-    const tools = join(home, 'tools'); await mkdir(tools)
-    for (const name of ['cargo', 'rustc']) await writeFile(join(tools, programFileName(name)), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    const env = { HOME: home, LOCALAPPDATA: home, PATH: tools }
-    const reported: string[] = []
-    const result = await installMedia({ env, signal: new AbortController().signal, version: '2.0.0', report: (line) => reported.push(line), run: async (_command, args) => {
-      if (args[0] === '--version') return { ...succeeded, stdout: 'cargo 1.100.0 (abc 2026-11-09)' }
-      if (args[0] === '-vV') return { ...succeeded, stdout: `rustc 1.100.0 (0ef1bc386 2026-11-09)\nhost: ${target}\n` }
-      return failedBuild(typeError.replaceAll('retest-supervisor', 'retest-media'))
-    } })
-    assert.equal(result.ok, false)
-    if (!result.ok) assert.equal(result.message, 'cargo build --release --locked ended with exit code 101: error: could not compile `retest-media` (bin "retest-media") due to 1 previous error; 1 warning emitted. Nothing was installed.')
-    assert.match(reported[0] ?? '', /^Building retest-media .* with rustc 1\.100\.0/)
-    assert.deepEqual(reported.slice(1), typeErrorLines)
-    assert.equal((await inspectMedia(env))?.state, 'missing')
   })
 
   test("retest install supervisor prints the compiler's errors above the line that says nothing was installed", { skip: windowsOnly("retest-supervisor's cache folder is a Windows path") }, async (t) => {
@@ -1519,5 +1495,11 @@ describe('install compiler errors', () => {
     assert.equal(dirname(build), tmpdir())
     assert.ok(!build.startsWith(home))
     await assert.rejects(stat(build), { code: 'ENOENT' })
+  })
+
+  test("retest-supervisor's Rust minimum refuses older, unreadable and prerelease toolchains", () => {
+    for (const version of ['rustc 1.81.0', 'rustc 1.87.9', 'rustc 1.88.0-nightly', 'not rustc']) assert.equal(rustAtLeast(version, minimumSupervisorRust), false, version)
+    assert.equal(rustAtLeast('rustc 1.88.0 (abc 2025-06-26)', minimumSupervisorRust), true)
+    assert.equal(rustAtLeast('cargo 1.98.1 (abc 2026-09-30)', minimumSupervisorRust), true)
   })
 })

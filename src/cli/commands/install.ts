@@ -4,25 +4,22 @@ import { buildEngines, buildPlatform, cacheFolders, cacheVariable, findPin, insp
 import { createStyle } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { listWords } from '../../shared/list-words.ts'
-import { flag, value, parseArguments } from '../arguments.ts'
+import { flag, parseArguments } from '../arguments.ts'
 import { CliError, UsageError } from '../errors.ts'
 import { describeBrowserInstall, installedBrowsers, isInstalledBrowser, type InstalledBrowser } from '../install/browser-install.ts'
 import { describeResult, installLicenceText, licenceLines, renderInspections } from '../install/report.ts'
 import { suggest } from '../suggest.ts'
 import { shouldUseColor, terminalMarks } from '../terminal.ts'
 
-type InstallEngine = BuildEngine | InstalledBrowser | 'media' | 'supervisor'
+type InstallEngine = BuildEngine | InstalledBrowser | 'supervisor'
 
-const installEngines: readonly InstallEngine[] = [...installedBrowsers, ...buildEngines, 'media', 'supervisor']
+const installEngines: readonly InstallEngine[] = [...installedBrowsers, ...buildEngines, 'supervisor']
 
 // The column the engine's name fills in every install's line.
 const engineColumn = 17
 
 const options = {
   'with-deps': flag("With a browser, install the system libraries it needs too, as Playwright's installer does on Linux"),
-  'media-binary': value({ placeholder: '<path>', description: 'Install a prebuilt media binary only if its exact build has a pinned checksum' }),
-  'media-mirror': value({ placeholder: '<url>', description: 'Install a pinned prebuilt media binary from this mirror; checksums still apply' }),
-  offline: flag('Build media with cargo --offline, using already cached pinned crates'),
   list: flag('List the pinned builds for this machine and what the cache holds. Nothing is downloaded'),
   verify: flag("With --list, read each installed build's files again and compare them with the install record"),
   json: flag('With --list, print one JSON document'),
@@ -39,9 +36,7 @@ export const installCommand: Command = {
     'On Linux it is $XDG_CACHE_HOME/retest, or ~/.cache/retest when that is not set.',
     'On Windows it is %LOCALAPPDATA%\\retest. Nothing is downloaded unless install runs:',
     'run, doctor and --list never download. The native executors are built on this Mac from their pinned commits,',
-    'from the checkouts a native run builds from; nothing is cloned. install media builds the shipped Rust crate',
-    'with cargo --locked.',
-    'Media needs Rust 1.88 or later and the host ffmpeg. --media-binary and --media-mirror refuse without an exact pin.',
+    'from the checkouts a native run builds from; nothing is cloned.',
     'install supervisor builds the shipped Rust crate that ends what Retest starts on Windows, with Rust 1.88 or later.',
   ].join('\n'),
   options,
@@ -52,7 +47,6 @@ export const installCommand: Command = {
     if (!listing && (parsed.flag('verify') || parsed.flag('json'))) throw new UsageError('--verify and --json go with --list.')
     if (listing && parsed.positionals.length > 0) throw new UsageError(`--list takes no engines, received ${parsed.positionals.join(' ')}.`)
     const engines = listing ? [] : readEngines(parsed.positionals)
-    if ((parsed.value('media-binary') !== undefined || parsed.value('media-mirror') !== undefined || parsed.flag('offline')) && (listing || engines.length !== 1 || engines[0] !== 'media')) throw new UsageError('Media build options require install media alone.')
     if (parsed.flag('with-deps') && (listing || !engines.some(isInstalledBrowser))) throw new UsageError('--with-deps goes with a browser to install.')
     // A browser is Playwright's, for any machine Playwright installs on; a pinned build is for the machines Retest pins.
     const platform = buildPlatform()
@@ -66,12 +60,9 @@ export const installCommand: Command = {
     if (listing || !engines.every(isInstalledBrowser)) cache()
     const style = createStyle(shouldUseColor(dependencies.stdout, dependencies.env), terminalMarks(dependencies.stdout, dependencies.env))
     // The installers and their listings load only when install runs, not with every other command.
-    const [{ installBrowser }, { installExecutor }, { installMedia }, { inspectMedia }, { renderMediaInstall, renderMediaListing }, { installSupervisor }, { inspectSupervisor }, { renderSupervisorInstall, renderSupervisorListing }] = await Promise.all([
+    const [{ installBrowser }, { installExecutor }, { installSupervisor }, { inspectSupervisor }, { renderSupervisorInstall, renderSupervisorListing }] = await Promise.all([
       import('../install/browser-install.ts'),
       import('../install/install-executor.ts'),
-      import('../install/media-install.ts'),
-      import('../install/media-record.ts'),
-      import('../install/media-report.ts'),
       import('../install/supervisor-install.ts'),
       import('../install/supervisor-record.ts'),
       import('../install/supervisor-report.ts'),
@@ -80,10 +71,9 @@ export const installCommand: Command = {
       const known = pinnedPlatform(platform)
       const folders = cache()
       const inspections = await inspectBuilds(known, folders, { verify: parsed.flag('verify') })
-      const media = await inspectMedia(dependencies.env, { verify: parsed.flag('verify') })
       const supervisor = await inspectSupervisor(dependencies.env, { verify: parsed.flag('verify') })
-      dependencies.stdout.write(renderSupervisorListing(renderMediaListing(renderInspections({ platform: known, folders, inspections, json: parsed.flag('json'), style }), media, parsed.flag('json')), supervisor, parsed.flag('json')))
-      return supervisor?.state === 'damaged' || media?.state === 'damaged' || media?.state === 'unverifiable' || inspections.some((inspection) => inspection.state === 'damaged' || inspection.state === 'unverifiable') ? 2 : 0
+      dependencies.stdout.write(renderSupervisorListing(renderInspections({ platform: known, folders, inspections, json: parsed.flag('json'), style }), supervisor, parsed.flag('json')))
+      return supervisor?.state === 'damaged' || inspections.some((inspection) => inspection.state === 'damaged' || inspection.state === 'unverifiable') ? 2 : 0
     }
     const home = dependencies.env['HOME'] ?? ''
     let failed = false
@@ -98,12 +88,6 @@ export const installCommand: Command = {
       if (isInstalledBrowser(engine)) {
         const result = await installBrowser({ browser: engine, withDeps: parsed.flag('with-deps'), env: dependencies.env, signal: dependencies.signal })
         dependencies.stdout.write(describeBrowserInstall(engine, result, style, engineColumn))
-        if (!result.ok) failed = true
-        continue
-      }
-      if (engine === 'media') {
-        const result = await installMedia({ env: dependencies.env, signal: dependencies.signal, version: dependencies.version, report: (line) => void dependencies.stdout.write(`  ${style.dim(line)}\n`), binary: parsed.value('media-binary'), mirror: parsed.value('media-mirror'), offline: parsed.flag('offline') })
-        dependencies.stdout.write(renderMediaInstall(result, style.marks))
         if (!result.ok) failed = true
         continue
       }
@@ -133,6 +117,7 @@ export const installCommand: Command = {
 function readEngines(names: readonly string[]): InstallEngine[] {
   const engines: InstallEngine[] = []
   for (const name of names.length === 0 ? ['chromium'] : names) {
+    if (name === 'media') throw new UsageError("Retest records with Playwright's ffmpeg, so there is no media to install. Run npx retest install chromium, which installs ffmpeg beside the browser.")
     const engine = installEngines.find((candidate) => candidate === name)
     if (engine === undefined) {
       const guess = suggest(name, installEngines)

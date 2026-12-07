@@ -81,7 +81,7 @@ export async function runChecks(config: LoadedConfig, context: CheckContext): Pr
     if (server !== undefined) checks.push(server)
   }
   checks.push(...(await checkScreenRecording(config, { tools: { ...(context.tools ?? systemTools), ...hidden }, signal: context.dependencies.signal })))
-  checks.push(...await checkMedia(config, context.dependencies.env, context.dependencies.signal))
+  checks.push(...await checkMedia(config, context.dependencies.env))
   checks.push(...checkSecrets(secrets))
   return redactChecks(checks, redactor)
 }

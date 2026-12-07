@@ -1,4 +1,4 @@
-// Places timestamped frames on a constant-rate video, as media/src/timeline.rs does for the Rust recorder, for the
+// Places timestamped frames on a constant-rate video, for the
 // recorder that runs in Retest's own process over Playwright's ffmpeg (decision D37 of the round). Frames arrive
 // whenever the page could be read, never on a fixed beat, while a video shows one frame per tick. Each frame stays on
 // screen from its own moment until the next frame's, so the video keeps the timing of the capture. Time zero is the

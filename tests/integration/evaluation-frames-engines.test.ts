@@ -336,7 +336,7 @@ for (const engine of frameEngines) {
       }
     })
     const folder = await browserScratchFolder(t)
-    const location = await discoverPlaywrightMedia(undefined, process.env, defaultTimeouts.setup)
+    const location = await discoverPlaywrightMedia(process.env)
     assert.ok(typeof location !== 'string', typeof location === 'string' ? location : '')
     const media = await startPlaywrightMedia(location, defaultTimeouts.setup)
     held.media = media

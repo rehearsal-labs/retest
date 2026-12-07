@@ -86,7 +86,7 @@ export async function measureProgram(options: RecordingOptions, target: {
     ? ['run', '--no-agent', '--workers', '1', '--browsers', '1', '--output', output]
     : ['test', '--reporter=json', '--workers=1', '--output', join(output, 'artifacts')])]
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_COMPILE_CACHE: target.cache,
-    RETEST_MEDIA_BINARY: options.media, RETEST_FFMPEG: options.ffmpeg, RETEST_BENCH_RESOURCE_OUTPUT: resourceFile, RETEST_BENCH_ROOT_ENTRY: target.entry }
+    RETEST_BENCH_RESOURCE_OUTPUT: resourceFile, RETEST_BENCH_ROOT_ENTRY: target.entry }
   // No inherited instrumentation or compile-cache disabling may change this experiment.
   delete env['NODE_OPTIONS']
   delete env['NODE_DISABLE_COMPILE_CACHE']
@@ -139,12 +139,12 @@ export async function measureProgram(options: RecordingOptions, target: {
   const outcome = target.tool === 'retest' ? outcomeFromEvents(events, facts, 1, 'no events.jsonl') : outcomeFromReport(stdout, stderr, facts, 1)
   const evidenceProblems: string[] = []
   const videos: JsonRecord[] = []
-  // Fork children briefly inherit the worker's executable before exec. Only the CLI's direct worker is media.
-  const media = processes.filter(value => value.parentPid === pid && basename(value.path) === basename(options.media))
+  // The recorder runs in Retest's own process; what it starts is Playwright's ffmpeg, one encoder per recording.
+  const media = processes.filter(value => /^ffmpeg-(?:mac|linux|win64\.exe)$/.test(basename(value.path)))
   const runnerNative = processes.find(value => value.pid === pid) ?? null
   if (runnerNative === null) evidenceProblems.push('Native CLI resource reading unavailable.')
-  if (target.record && media.length !== 1) evidenceProblems.push(`Observed ${media.length} media workers; expected one.`)
-  if (!target.record && media.length !== 0) evidenceProblems.push('Recording off started media.')
+  if (target.record && media.length === 0) evidenceProblems.push('Observed no encoder; expected at least one.')
+  if (!target.record && media.length !== 0) evidenceProblems.push('Recording off started an encoder.')
   if (runner === null) evidenceProblems.push('CLI resource reading unavailable.')
   for (const line of events?.split('\n') ?? []) {
     if (line === '') continue
@@ -155,10 +155,6 @@ export async function measureProgram(options: RecordingOptions, target: {
       if (!isRecord(recording)) throw new Error('Missing recording record.')
       videos.push(recording)
       if (readString(recording, 'status') !== 'complete') evidenceProblems.push(`Recording ${readString(recording, 'status') ?? 'has no status'}`)
-    }
-    if (readString(event, 'type') === 'media.started') {
-      const detail = event['media']
-      if (!isRecord(detail) || !media.some(value => value.pid === readNumber(detail, 'pid'))) evidenceProblems.push('The media event pid was not sampled.')
     }
   }
   if (target.record && videos.length !== 1) evidenceProblems.push(`Finished ${videos.length} recordings; expected one.`)
@@ -189,7 +185,7 @@ export async function measureProgram(options: RecordingOptions, target: {
     await writeFile(join(target.folder, 'decode.stderr.txt'), decoded.stderr)
     if (decoded.code !== 0) evidenceProblems.push(`Independent whole decode failed, exit ${decoded.code ?? decoded.signal}.`)
   }
-  return { outcome, wallMs: exit.wallMs, runner, runnerNative, media, encoder: processes.filter(value => basename(value.path) === basename(options.ffmpeg)),
+  return { outcome, wallMs: exit.wallMs, runner, runnerNative, media, encoder: media,
     largestSampleGapMs: number(resources, 'largestGapMs'), artifactBytes: await bytes(join(output, 'artifacts')), runFolderBytes: await bytes(output),
     videos, evidenceProblems, resourcesFile: join(target.folder, 'resources.json'), command: [process.execPath, ...args], cwd: target.cwd,
     loadBefore, loadAfter: target.load() }

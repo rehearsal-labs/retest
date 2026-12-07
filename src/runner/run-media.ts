@@ -15,9 +15,6 @@ import type { FrameJudge } from './policed-source.ts'
 import type { AppPage } from './test-pages.ts'
 import { join } from 'node:path'
 import { CaptureSuspension, recordSource } from '../media/capture.ts'
-import { mediaGreetingProblem } from '../media/build-identity.ts'
-import { locateMedia } from '../media/locate.ts'
-import { MediaProcess, mediaArguments } from '../media/client.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { eventsFile } from '../protocol/run-folder.ts'
@@ -27,7 +24,7 @@ import { endedRecording, unstartedRecording } from './evidence-status.ts'
 import { outputPath, ownStartTime, processRuns, unfinishedRuns } from './media-leftovers.ts'
 import { PolicedSource } from './policed-source.ts'
 
-/** What a run needs of its media process. `MediaProcess` is one; tests pass a stand-in. */
+/** What a run needs of its recorder. `PlaywrightMedia` is one; tests pass a stand-in. */
 export type RunMediaProcess = MediaRecorder & {
   readonly hello: Hello
   readonly pid: number
@@ -42,17 +39,8 @@ export type RunMediaProcess = MediaRecorder & {
 /** Starts the media process from where it is, within `timeoutMs`; throws when it cannot. */
 export type StartMedia = (location: MediaLocation, timeoutMs: number, env?: Readonly<Record<string, string | undefined>>, signal?: AbortSignal) => Promise<RunMediaProcess>
 
-/** Retest's own start of `retest-media`, as `MediaProcess` does it. */
-export const startMediaProcess: StartMedia = (location, timeoutMs, env, signal) =>
-  MediaProcess.start({ executable: location.executable, args: mediaArguments(location.ffmpeg === undefined ? {} : { ffmpeg: location.ffmpeg }), startTimeoutMs: timeoutMs, installHint: 'npx retest install media', ...(env === undefined ? {} : { env }), ...(signal === undefined ? {} : { signal }) })
-
 /** Resolves recording tools without starting a second media process. */
 export type DiscoverMedia = (given: MediaLocation | undefined, env: Readonly<Record<string, string | undefined>>, timeoutMs: number, signal?: AbortSignal) => Promise<MediaLocation | string>
-
-export const discoverMediaLocation: DiscoverMedia = async (given, env, timeoutMs, signal) => {
-  const found = await locateMedia({ ...given, env, timeoutMs, mode: 'discover', ...(signal === undefined ? {} : { signal }) })
-  return found.ok ? { executable: found.executable, ffmpeg: found.ffmpeg } : found.message
-}
 
 /** The media process for a recording, which of the run's starts it is, or why the run has none. */
 export type AcquiredMedia = { ok: true; process: RunMediaProcess; start: number } | { ok: false; code: EvidenceGapCode; message: string }
@@ -69,23 +57,6 @@ export type RunMediaOptions = {
   readonly timeouts: RunMediaTimeouts
   /** The run's folder, whose siblings the first start looks through for what killed runs left. */
   readonly runFolder: string
-  /** The run's one look for what killed runs left, shared by its recorders. Without it, this recorder takes its own. */
-  readonly sweep?: LeftoverSweep
-}
-
-/**
- * The one look a run takes for what killed runs beside it left. A run that records web pages and a phone's or a Mac
- * app's screen has two recorders, and either can remove what the other's kind left, so the first to start looks, once.
- */
-export class LeftoverSweep {
-  #taken = false
-
-  /** True for the first recorder to ask, which then looks; false for every later one. */
-  take(): boolean {
-    if (this.#taken) return false
-    this.#taken = true
-    return true
-  }
 }
 
 type Live = { process: RunMediaProcess; start: number; lost: boolean; closing: boolean; closeProblem?: string | undefined; closingWork?: Promise<string | undefined>; recordings: Set<string> }
@@ -94,12 +65,12 @@ type Live = { process: RunMediaProcess; start: number; lost: boolean; closing: b
 const maxStarts = 2
 
 /**
- * One recorder of a run that records: Retest's own over Playwright's ffmpeg for web pages, or `retest-media` for a
- * phone's or a Mac app's screen. Its process is started the first time a recording needs it, never before. Its greeting
+ * The recorder of a run that records: Retest's own over Playwright's ffmpeg, for web pages, simulators and Mac apps.
+ * Its process is started the first time a recording needs it, never before. Its greeting
  * and encoder probe are waited for; an encoder that cannot record ends it, and every recording after says so. When it
  * ends while the run needs it, `media.lost` names how many recordings it took with it, and the next recording starts it
  * once more; after a second loss nothing more is started. Its first start also looks for what killed runs beside this
- * one left, and has it removed, unless the run's other recorder looked first. `close` ends every process the run started, confirmed gone through the ownership layer,
+ * one left, and has it removed. `close` ends every encoder the run started, each one's end seen by Retest,
  * within its budget, and says what could not be confirmed.
  */
 export class RunMedia {
@@ -201,12 +172,10 @@ export class RunMedia {
   async #startWithin(start: number, deadline: Deadline, signal: AbortSignal): Promise<AcquiredMedia> {
     const { location, timeouts, emit } = this.#options
     let started: RunMediaProcess
-    let executable: string
     try {
       const resolved = typeof location === 'function' ? await this.#locate(location, deadline, signal) : location
       if (typeof resolved === 'string') return this.#refuse(start, 'media_unavailable', resolved)
       if (this.#closed || signal.aborted || deadline.reached) return { ok: false, code: 'media_unavailable', message: 'The run stopped before media discovery finished.' }
-      executable = resolved.executable
       started = await this.#options.start(resolved, deadline.remainingMs, this.#options.env, signal)
     } catch (error) {
       return this.#refuse(start, 'media_unavailable', `The media process could not be started: ${errorMessage(error)}`)
@@ -218,14 +187,6 @@ export class RunMedia {
       live.closing = true
       live.closeProblem = await this.#closeOne(live)
       return { ok: false, code: 'media_unavailable', message: 'Media startup finished after setup stopped; its process was closed.' }
-    }
-    const identityProblem = mediaGreetingProblem(executable, started.hello)
-    if (identityProblem !== undefined) {
-      live.closing = true
-      const refused = this.#refuse(start, 'media_unavailable', identityProblem)
-      const closeProblem = await this.#closeOne(live)
-      if (closeProblem !== undefined) live.closeProblem = closeProblem
-      return refused
     }
     let probe: EncoderProbe
     try {
@@ -271,7 +232,7 @@ export class RunMedia {
       if (!restart) this.#refusal = { code: 'media_process_lost', message: `The media process ended ${maxStarts} times in this run, so Retest started it no more.` }
       emit({ type: 'media.lost', pid: started.pid, start, exit: { code: exit.code, signal: exit.signal }, recordings: live.recordings.size, restart })
     })
-    if (start === 1 && (this.#options.sweep?.take() ?? true)) this.#sweeping = this.#sweep(started)
+    if (start === 1) this.#sweeping = this.#sweep(started)
     return { ok: true, process: started, start }
   }
 

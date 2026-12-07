@@ -1,17 +1,15 @@
-import type { RuntimeIdentity } from '../driver/contract.ts'
 import type { MediaExit } from './client.ts'
 import type { EncoderProbe, Ended, FrameSequence, FrameSequenceRequest, Hello, LeftoverFile, Leftovers, Released, StartRecording } from './protocol.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import { lstatSync, unlinkSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
-import { playwrightRecorderProfile } from './build-identity.ts'
 import { MEDIA_PROTOCOL_VERSION } from './protocol.ts'
-import { findPlaywrightFfmpeg, probeFfmpeg } from './playwright-ffmpeg.ts'
+import { findPlaywrightFfmpeg, playwrightFfmpegFix, probeFfmpeg } from './playwright-ffmpeg.ts'
 import { PlaywrightRecording } from './playwright-recording.ts'
 
-// The recorder a run uses for its browsers and Electron apps, in Retest's own process over Playwright's own ffmpeg
-// (decision D37 of the round). It answers what the run asks of its media process, as `retest-media` does: its greeting
+// The recorder a run uses for every session it records, in Retest's own process over Playwright's own ffmpeg
+// (decision D37 of the round). It answers what the run asks of its recorder: its greeting
 // and encoder probe, recordings, the kept frames of an interval, their release, what killed runs left, and its close.
 // It starts no program of its own: each recording starts one ffmpeg, which ends with it.
 
@@ -21,29 +19,14 @@ export type PlaywrightMediaLocation = { readonly executable: string; readonly ff
 // How long one look at Playwright's ffmpeg may take while the recorder starts.
 const probeTimeoutMs = 10_000
 
-/** The recorder a session records with: the one in Retest's own process over Playwright's ffmpeg, or `retest-media`. */
-export type SessionRecorder = 'playwright' | 'retest-media'
-
 /**
- * Which recorder a session records with, from what it runs on: Retest's own process for a web page or an Electron
- * window, `retest-media` for a phone's or a Mac app's screen, whose PNG frames Playwright's ffmpeg cannot decode
- * (decision D67 of the round). A run that records both kinds has both recorders.
+ * Finds Playwright's ffmpeg for a run that records: its location, or why there is none and how to install it, for a report.
  *
- * @example sessionRecorder({ kind: 'macos', bundleId, appPath, processIds }) // 'retest-media'
+ * @example await discoverPlaywrightMedia(process.env) // { executable: '/home/node/.cache/ms-playwright/ffmpeg-1013/ffmpeg-linux', ffmpeg: … }
  */
-export function sessionRecorder(runtime: RuntimeIdentity): SessionRecorder {
-  return runtime.kind === 'web' ? 'playwright' : 'retest-media'
-}
-
-/**
- * Finds Playwright's ffmpeg for a run that records on the Playwright driver. A media binary or ffmpeg the run was given
- * is for `retest-media` and is not used. Answers with the location, or why there is none, in words a report shows.
- *
- * @example await discoverPlaywrightMedia(undefined, process.env, 5000) // { executable: '/home/node/.cache/ms-playwright/ffmpeg-1013/ffmpeg-linux', ffmpeg: … }
- */
-export function discoverPlaywrightMedia(_given: PlaywrightMediaLocation | undefined, env: Readonly<Record<string, string | undefined>>, _timeoutMs: number, _signal?: AbortSignal): Promise<PlaywrightMediaLocation | string> {
+export function discoverPlaywrightMedia(env: Readonly<Record<string, string | undefined>>): Promise<PlaywrightMediaLocation | string> {
   const found = findPlaywrightFfmpeg(env)
-  return Promise.resolve(found.ok ? { executable: found.path, ffmpeg: found.path } : `Recording on the Playwright driver uses Playwright's own ffmpeg, and it is not there: ${found.message}`)
+  return Promise.resolve(found.ok ? { executable: found.path, ffmpeg: found.path } : `Recording uses Playwright's own ffmpeg, and it is not there: ${found.message} ${playwrightFfmpegFix}`)
 }
 
 /**
@@ -89,7 +72,7 @@ export class PlaywrightMedia {
       type: 'hello',
       protocol: MEDIA_PROTOCOL_VERSION,
       version: revision === undefined ? 'ffmpeg' : `ffmpeg-${revision}`,
-      build: { target: `${process.platform}-${process.arch}`, profile: playwrightRecorderProfile },
+      build: { target: `${process.platform}-${process.arch}`, profile: 'playwright' },
       ffmpeg,
       encoder,
     }
@@ -146,6 +129,7 @@ export class PlaywrightMedia {
     if ([...this.#recordings.values()].some((recording) => recording.output === output && !recording.closed)) {
       return Promise.resolve({ type: 'leftovers', requestId, status: 'in_use', message: `A recording of this run writes to ${output}.`, output, files: [], removed: false, skipped: [] })
     }
+    // Retest makes no MP4 or thumbnail now, but a run folder written by 0.6 may still hold their partial files.
     const candidates: readonly [string, LeftoverFile['kind']][] = [
       [`${output}.webm.partial`, 'video_partial'],
       [`${output}.mp4.partial`, 'video_partial'],
@@ -181,6 +165,7 @@ export class PlaywrightMedia {
   /**
    * Closes the recorder: every recording still running ends `stopped`, every finishing one gets the time left to end,
    * every recording's kept frames are removed, and `exited` settles. A second call waits for the first.
+   * `forced` says an encoder was killed; it rejects when an encoder's end is not seen within `timeoutMs`.
    */
   close(timeoutMs: number): Promise<MediaExit> {
     this.#closing ??= this.#close(timeoutMs)
@@ -188,22 +173,26 @@ export class PlaywrightMedia {
   }
 
   async #close(timeoutMs: number): Promise<MediaExit> {
+    const until = performance.now() + timeoutMs
     const recordings = [...this.#recordings.values()]
     let stopped = 0
+    let forced = false
     for (const recording of recordings) {
       if (recording.closed) continue
       stopped += 1
-      recording.stop('The recorder closed before the recording was finished.')
+      forced = recording.stop('The recorder closed before the recording was finished.') || forced
     }
     await within(Promise.all(recordings.map((recording) => recording.ended)), timeoutMs)
     for (const recording of recordings) {
       // A recording still finishing when the time is up is stopped, so no encoder outlives the run.
-      recording.stop('The recorder closed before the recording was finished.')
+      forced = recording.stop('The recorder closed before the recording was finished.') || forced
       recording.release()
     }
+    const gone = await Promise.all(recordings.map((recording) => recording.encoderGone(until - performance.now())))
     const exit: ProcessExit = { code: 0, signal: null }
     this.#exit.resolve(exit)
-    return { ...exit, forced: false, bye: { type: 'bye', stopped } }
+    if (gone.includes(false)) throw new Error(`${gone.filter((ended) => !ended).length} of Playwright's ffmpeg encoders did not end within the recorder's ${timeoutMs} ms close.`)
+    return { ...exit, forced, bye: { type: 'bye', stopped } }
   }
 }
 
