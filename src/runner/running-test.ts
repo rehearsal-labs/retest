@@ -75,6 +75,7 @@ import { TestDialogs, withDialogText } from './dialogs.ts'
 import { TestPopups } from './popups.ts'
 import { TestRoutes } from './routes.ts'
 import { askUnasked, unaskedAskMs } from './unasked.ts'
+import { lineOrNull } from '../api/test-run.ts'
 
 /** How long a stopped test's process has to answer, and a page that lost its browser has to say so. */
 export const abortGraceMs = 1000
@@ -2026,8 +2027,4 @@ function asCleared(result: CommandResult, locator: LocatorRecipe): CommandResult
   const filled = `fill ${describeLocator(locator)}`
   const message = result.failure.message.replaceAll(filled, `clear ${describeLocator(locator)}`)
   return message === result.failure.message ? result : { ok: false, failure: { ...result.failure, message } }
-}
-
-function lineOrNull(location: SourceLocation | undefined): string | null {
-  return location === undefined ? null : formatLine(location)
 }

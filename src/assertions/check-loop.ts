@@ -299,6 +299,6 @@ function withPlace(problem: Failure, location: SourceLocation | undefined): Fail
   return location === undefined ? problem : { ...problem, location }
 }
 
-function nullableText(text: string | null): TruncatedText | null {
+export function nullableText(text: string | null): TruncatedText | null {
   return text === null ? null : truncateText(text)
 }

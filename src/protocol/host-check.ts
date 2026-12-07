@@ -3,7 +3,7 @@ import { failureSchema } from './failures.ts'
 import { isName } from './names.ts'
 import { describeChoices, describeValue, formatPath, isArray, isPlainObject, s, type Path, type Schema } from './schema.ts'
 import { normalizeText } from './text.ts'
-import { maxTimeout } from './timeouts.ts'
+import { isBudget, maxTimeout } from './timeouts.ts'
 import { isWebUrl, readOrigin } from './url.ts'
 
 /**
@@ -213,10 +213,6 @@ function textProblems(check: Record<string, unknown>, path: Path, add: AddProble
   if (text === undefined) add([...path, 'text'], 'missing required key')
   else if (typeof text !== 'string' || normalizeText(text) === '') add([...path, 'text'], `expected text to look for, received ${describeValue(text)}`)
   for (const key of ['ignoreCase', 'absent']) if (key in check && typeof check[key] !== 'boolean') add([...path, key], `expected boolean, received ${describeValue(check[key])}`)
-}
-
-function isBudget(value: unknown): boolean {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxTimeout
 }
 
 function listed<Check>(hostChecks: Readonly<Record<string, readonly Check[]>>, key: string): readonly Check[] {

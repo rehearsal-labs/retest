@@ -11,7 +11,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
-import { printable, quoteRecorded, titleWithin } from './format.ts'
+import { plural, printable, quoteRecorded, titleWithin } from './format.ts'
 import { recordEvents } from './run-record.ts'
 
 /*
@@ -407,12 +407,8 @@ function clock(milliseconds: number): string {
   return hours === 0 ? `${minutes}:${secondsLeft}` : `${hours}:${String(minutes).padStart(2, '0')}:${secondsLeft}`
 }
 
-function seconds(milliseconds: number): string {
+export function seconds(milliseconds: number): string {
   return `${(milliseconds / 1000).toFixed(1)}s`
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
 // Reading a run.

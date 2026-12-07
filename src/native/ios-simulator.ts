@@ -17,7 +17,7 @@ import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { freePort, holdPort, isListening, screenStreamRefused, startExecutor, watchExecutor } from './executor-process.ts'
 import { checkXcode, nativePins } from './executors.ts'
-import { appNames, nativeExecutionIdentity, readAppBundle, runtimeIdentity } from './identity.ts'
+import { appNames, nativeExecutionIdentity, readAppBundle, refused, runtimeIdentity } from './identity.ts'
 import { childEnvironment, commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, recordedIdentity, runCommand } from './processes.ts'
 import { iosSimulatorResetPolicy } from './reset-policy.ts'
 import { NativeAppSession, NativeError, SerialLane } from './session.ts'
@@ -702,10 +702,6 @@ async function simctlJson(tools: NativeTools, args: readonly string[], bounds: R
 
 function simctlFailure(name: string, result: CommandResult): Failure {
   return { class: result.cleanupProblems.length > 0 ? 'cleanup_failed' : result.timedOut ? 'timeout' : 'setup_failed', message: describeCommand(name, result) }
-}
-
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
-  return { ok: false, failure: { class: 'setup_failed', message } }
 }
 
 // Marks a refusal that came before any simulator could exist and left nothing running.

@@ -6,7 +6,7 @@ import type { Dialog } from './library.ts'
 import type { RawState } from './raw.ts'
 import { Listeners } from './listeners.ts'
 import { Deadline } from '../../protocol/deadline.ts'
-import { isDialogType } from '../../protocol/dialogs.ts'
+import { article, isDialogType } from '../../protocol/dialogs.ts'
 import { failureSchema } from '../../protocol/failures.ts'
 import { parse } from '../../protocol/schema.ts'
 import { closedReason, playwrightErrorText } from './errors.ts'
@@ -268,8 +268,4 @@ function lost(reason: string): Failure {
 function stopped(reason: unknown): Failure {
   const parsed = parse(failureSchema, reason)
   return parsed.ok ? parsed.value : { class: 'interrupted', message: 'Retest stopped waiting for a dialog.' }
-}
-
-function article(word: string): string {
-  return /^[aeiou]/.test(word) ? 'an' : 'a'
 }

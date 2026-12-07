@@ -120,7 +120,7 @@ function ruledLines(message: string, style: Style): string[] {
   return [`${indent}${style.bold(first.slice(indent.length))}`, ...rest]
 }
 
-function headline(card: FailureCard): string {
+export function headline(card: FailureCard): string {
   if (card.failure !== undefined) return failureLabel(card.failure.class)
   return card.test === undefined ? failureLabel('collection_failed') : statusLabel(card.test.status)
 }

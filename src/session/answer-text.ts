@@ -8,7 +8,7 @@ import { ruleInMessage } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { failureLabel } from '../reporters/format.ts'
 import { keepWords } from '../reporters/keep-offer.ts'
-import { traceLines, traceWidth } from '../reporters/trace.ts'
+import { seconds, traceLines, traceWidth } from '../reporters/trace.ts'
 import { listWords } from '../shared/list-words.ts'
 import { endingWords, holderEndWords } from './endings.ts'
 import { closeAnswerSchema, endAnswerSchema, helloAnswerSchema, listAnswerSchema, lookAnswerSchema, openAnswerSchema, refusedAs, runAnswerSchema, traceAnswerSchema, tryAnswerSchema } from './wire.ts'
@@ -299,10 +299,6 @@ function wrapped(text: string, width: number): string[] {
 function cut(text: string, width: number): string {
   const characters = [...text]
   return characters.length <= width ? text : `${characters.slice(0, Math.max(0, width - 1)).join('')}…`
-}
-
-function seconds(milliseconds: number): string {
-  return `${(milliseconds / 1000).toFixed(1)}s`
 }
 
 function sessionLine(session: SessionFacts, now: number): string {

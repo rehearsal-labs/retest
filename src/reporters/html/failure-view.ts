@@ -17,9 +17,10 @@ import {
   type FailureCard,
   type RecordedValues,
 } from '../failure-card.ts'
-import { describePage, failureLabel, formatDetail, formatDuration, statusLabel } from '../format.ts'
+import { describePage, failureLabel, formatDetail, formatDuration } from '../format.ts'
 import { describeHostCheck, describeHostCheckWait, hostCheckExpectation, hostCheckHeading, hostCheckMessageRepeats, hostCheckPage } from '../host-checks.ts'
 import { html, join } from './markup.ts'
+import { headline } from '../human-card.ts'
 
 /** One labelled line of a check: what it names, and what it says. */
 type Line = [label: string, value: Part]
@@ -54,11 +55,6 @@ function callBlock(card: FailureCard): Markup {
   if (call !== undefined) rows.push(['Waited', describeWait(call, formatDuration)])
   const diff = values === undefined ? undefined : diffView(values)
   return html`<div class="check"><p><span class="check-name">${headline(card)}</span> ${name === '' ? '' : html`<code class="words">${name}</code>`}</p>${message}${lines(rows)}${diff}</div>`
-}
-
-function headline(card: FailureCard): string {
-  if (card.failure !== undefined) return failureLabel(card.failure.class)
-  return card.test === undefined ? failureLabel('collection_failed') : statusLabel(card.test.status)
 }
 
 function hostCheckBlock(check: FailedHostCheck): Markup {

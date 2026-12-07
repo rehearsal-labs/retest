@@ -242,7 +242,7 @@ const resumedWords: Record<EventOfType<'capture.resumed'>['endedBy'], string> = 
 }
 
 // A run from before titles and causes has neither, and the row claims neither.
-function describeNavigation(event: EventOfType<'navigation'>): string {
+export function describeNavigation(event: EventOfType<'navigation'>): string {
   const cause = event.cause === undefined ? '' : `, ${causes[event.cause]}`
   return `navigated to ${describePage(event.url, event.title)}${cause}`
 }
@@ -273,12 +273,12 @@ function looksDetail(event: AssertionEvent, looks: readonly Look[]): string[] {
   return [`${looked}, ${event.type === 'assertion.passed' ? 'passed' : 'failed'} on ${named === undefined ? event.observationId : describeLook(named)}`]
 }
 
-function describeLook(look: Look | undefined): string {
+export function describeLook(look: Look | undefined): string {
   return look === undefined ? '' : `${look.observationId}: ${describeObserved(look.observed)}`
 }
 
 // Looks no check claimed, such as those of a check the run stopped while it looked.
-function describeLooks(looks: readonly Look[], last: Look): string {
+export function describeLooks(looks: readonly Look[], last: Look): string {
   const looked = `looked at ${describeLocator(last.locator)}`
   return looks.length === 1 ? `${looked}, ${describeLook(last)}` : `${looked} ${plural(looks.length, 'time')}, last ${describeLook(last)}`
 }

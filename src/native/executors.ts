@@ -13,6 +13,7 @@ import { readFileSha256, readRecordText } from '../shared/regular-file.ts'
 import { sha256Hex } from '../shared/sha256.ts'
 import { endHolder, holdKernelLock } from './desktop-lock.ts'
 import { describeCommand, runCommand } from './processes.ts'
+import { refused } from './identity.ts'
 
 // The two XCTest executors Retest drives native apps through, pinned with the Xcode build and simulator runtime they
 // were tested with as one set. Both depend on XCTest internals, so a new Xcode can break them: a build is keyed by the
@@ -343,10 +344,6 @@ const recordFile = 'build.json'
 const lockFile = 'build.lock'
 
 type RecordContext = { readonly pin: ExecutorPin; readonly pins: NativePinSet; readonly key: string; readonly architecture: string; readonly folder: string; readonly options: EnsureBuildOptions }
-
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
-  return { ok: false, failure: { class: 'setup_failed', message } }
-}
 
 /**
  * Why the installed Xcode is not the pinned one, or undefined when it is.

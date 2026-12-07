@@ -175,6 +175,6 @@ export function runtimeIdentity(identity: NativeExecutionIdentity, processIds: r
   return { kind: 'ios-simulator', bundleId: app.bundleId, ...version, appPath: app.path, device: identity.device?.type ?? 'unknown', runtime: `${identity.os.name} ${identity.os.version} (${identity.os.build})`, processIds: [...processIds] }
 }
 
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
+export function refused(message: string): { readonly ok: false; readonly failure: Failure } {
   return { ok: false, failure: { class: 'setup_failed', message } }
 }

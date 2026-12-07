@@ -3,7 +3,7 @@ import type { CriterionKind, DiagnosticsPart, EvaluationCall, EvaluationMode, Ev
 import { countsAsAssertion } from '../evaluation/policy.ts'
 import { isName } from '../protocol/names.ts'
 import { isArray, isPlainObject } from '../protocol/schema.ts'
-import { maxTimeout } from '../protocol/timeouts.ts'
+import { isBudget, maxTimeout } from '../protocol/timeouts.ts'
 import { requireScope } from './context.ts'
 import { formatValue } from './format-value.ts'
 import { misuse } from './misuse.ts'
@@ -220,8 +220,4 @@ function readParts(given: unknown): DiagnosticsPart[] | undefined {
 
 function onlyKeys(entry: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(entry).every((key) => keys.includes(key))
-}
-
-function isBudget(value: unknown): boolean {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxTimeout
 }
