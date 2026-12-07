@@ -783,7 +783,7 @@ describe('browser pool', () => {
       assert.ok(second.ok)
       assert.deepEqual(launched.browsers.map((browser) => browser.launchOptions.logFile), ['/logs/web-stable-0.log', '/logs/web-stable-1.log'], 'the warm launched both')
       assert.deepEqual(started.map(({ instance, instances }) => [instance, instances]), [[2, undefined]], 'only the browser a test asked for is told')
-      assert.equal(browsers.started.length, 0, 'the result lists the target once its first browser is asked for')
+      assert.equal(browsers.started.length, 1, 'the result lists the target by the browser a test asked for, whichever it is')
       const first = await browsers.ensure(web, stable, 0)
       assert.ok(first.ok)
       assert.equal(first.value.browser, launched.browsers[0])

@@ -31,7 +31,7 @@ import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import type { CheckedPages } from './run-host-checks.ts'
 import type { BodyReport, InboxAccess, RunningTestOptions } from './running-test.ts'
-import type { Attempt, Schedule, Visit } from './schedule.ts'
+import type { Attempt, Phases, Schedule, Visit } from './schedule.ts'
 import type { RunJudges } from './fingerprint.ts'
 import type { HostPreparations, TestPreparation } from './preparation.ts'
 import type { AcquiredStage, HeldApp, ResourceLease, ResourceNeed } from './resources.ts'
@@ -69,6 +69,7 @@ import { retriesProblem } from '../protocol/retries.ts'
 import { appLogFile, browserLogFile, childLogFile, stateFile, targetBrowserLogFile, testId, testTitle } from '../protocol/run-folder.ts'
 import { originOf, withoutCredentials } from '../protocol/url.ts'
 import { variantKey } from '../protocol/variant.ts'
+import { firstBrowsers } from '../reporters/targets.ts'
 import { relativePosixPath } from '../shared/posix-path.ts'
 import { runnerStrayProblems } from '../shared/process-system.ts'
 import { applyRetention, recordingArtifactReferences, ArtifactSequences, downloadsFolder, inventoryArtifacts, planRetention } from '../store/artifacts.ts'
@@ -254,10 +255,10 @@ type Output = { write: (stream: ChildOutput['stream'], text: string) => void; en
 /** What a visit's attempts came to in its file's process, and whether the file loaded. */
 type VisitRun = { loaded: boolean; tests: TestResult[]; exitRecorded: boolean }
 /**
- * One phase's visits, in the order workers take them, and how many have been taken. With `overlap`, the processes of
- * the next files load their files before a worker takes them, and a worker goes on to its next file while the last
- * one's process closes. Without it, one file's code runs at a time: the next file's process is started ahead, but is
- * sent its file only once the file before it has closed.
+ * Visits that workers take in order, a setup lane's or the tests', and how many have been taken. With `overlap`, the
+ * processes of the next files load their files before a worker takes them, and a worker goes on to its next file while
+ * the last one's process closes. Without it, the next visit's process is started ahead, but is sent its file only in its
+ * turn.
  */
 type Phase = { visits: readonly Visit[]; overlap: boolean; taken: number }
 /**
@@ -315,11 +316,12 @@ type ResultFacts = Omit<RunResult, keyof RunOutcome>
 /**
  * One run of selected files: the parent's whole lifecycle. Every file is collected first, each in a process of its
  * own and several at once, so the run knows every test before any starts. Then each visit runs its attempts in a new
- * process for its file: setups first, once per target and one after another, then the rest in file order on the
- * workers, up to `workers` files at once. On two workers or more the next files' processes load them while other files
- * run, and a worker goes on while its last file's process closes; on one, and for setups, one file's code runs at a
- * time. A browser launches the first time a test that holds its lease needs it; app servers start the first time a test
- * needs them, and every test gets a new page for each of its apps.
+ * process for its file: setups first, once per target, each target's one after another and the targets side by side,
+ * then the rest in file order on the workers, a file whose tests run on several targets in a visit for each, repeats
+ * together, up to `workers` visits at once. On two workers or more the next files' processes load them while other
+ * files run, and a worker goes on while its last file's process closes; on one, one file's code runs at a time. A
+ * browser launches the first time a test that holds its lease needs it; app servers start the first time a test needs
+ * them, and every test gets a new page for each of its apps.
  */
 export class RunSession {
   readonly #options: RunOptions
@@ -381,6 +383,10 @@ export class RunSession {
    */
   readonly #locks = new SharedLocks()
   readonly #lockOrder = new Map<string, number>()
+  /** Each app target's workers, numbered in the order they first warmed or asked for its browser. */
+  readonly #browserTurns = new Map<string, Map<number, number>>()
+  /** For each file's process whose last attempt left `afterAll` hooks due, what gives that attempt's locks back. */
+  readonly #lockHolds = new Map<TestFileProcess, () => void>()
   /** Every lease the run's attempts took, and those being given back, which the run waits for before it ends. */
   readonly #leases = new Set<ResourceLease>()
   readonly #letting = new Set<Promise<void>>()
@@ -663,16 +669,19 @@ export class RunSession {
     if (checks !== undefined) this.#failRun(checks)
     for (const attempt of schedule.skipped) this.#skip(attempt, planned)
     // An attempt that needs a target with no driver ends here, before any server starts or browser launches, and
-    // takes no share of the browsers. Setups run first, one after another, so every state is saved before a test
-    // starts from it. Then the test visits run on the workers, each file in a process of its own, each worker keeping
-    // to one of the browsers its targets are spread over.
+    // takes no share of the browsers. Setups run first, so every state is saved before a test starts from it: each
+    // target's setups one after another, and the targets side by side on the workers. Then the test visits run on the
+    // workers, a file whose tests run on several targets in a process for each, each worker keeping to one of the
+    // browsers its targets are spread over.
     const visits = this.#stopReason === undefined ? this.#refuseUndriven(schedule.visits, planned, selection) : schedule.visits
     const phases = phasesOf(visits)
     for (const [position, attempt] of phases.tests.flatMap((visit) => visit.attempts).entries()) this.#lockOrder.set(attemptKey(attempt), position)
-    this.#spreadBrowsers(planned.config, phases.tests)
+    this.#spreadBrowsers(planned.config, phases)
     try {
-      const setups: Phase = { visits: phases.setups, overlap: false, taken: 0 }
-      for (const visit of phases.setups) await this.#runVisit(visit, planned, 0, setups)
+      await runInWorkers(phases.setups, this.#workers, async (lane, worker) => {
+        const setups: Phase = { visits: lane, overlap: false, taken: 0 }
+        for (const visit of lane) await this.#runVisit(visit, planned, worker, setups)
+      })
       const tests: Phase = { visits: phases.tests, overlap: this.#workers > 1, taken: 0 }
       await runInWorkers(phases.tests, this.#workers, (visit, worker) => this.#runVisit(visit, planned, worker, tests))
     } finally {
@@ -752,13 +761,17 @@ export class RunSession {
   // browser each, or what the run asked for; a target that carries a share of the run's tests gets that share of them,
   // at least one, and never more than the files that use it. So a run of one target gives each worker its own browser,
   // and the targets of a matrix divide the workers' browsers by their share of the tests. Then the browsers the workers'
-  // first visits ask for start launching, while the files' processes start. Only a run whose plan holds a test to run
-  // warms any, so a run with nothing to run launches none; a warmed browser no test asks for after all, as when the run
-  // stops first, is closed with the others and never told.
-  #spreadBrowsers(config: RunConfig, tests: readonly Visit[]): void {
+  // first visits ask for start launching, the setup lanes' first and the tests' first, while the files' processes
+  // start. Only a run whose plan holds a test to run warms any, so a run with nothing to run launches none; a warmed
+  // browser no test asks for after all, as when the run stops first, is closed with the others and never told.
+  #spreadBrowsers(config: RunConfig, { setups, tests }: Phases): void {
     const workers = Math.min(this.#workers, tests.length)
-    if (workers >= 2) this.#spreadOver(config, tests, workers)
-    if (this.#stopReason === undefined) this.#warmFirstVisits(config, tests.slice(0, workers))
+    // Browsers are counted by files, so splitting a file into a visit for each target launches no more of them.
+    const files = Math.min(workers, new Set(tests.map((visit) => visit.file)).size)
+    if (files >= 2) this.#spreadOver(config, tests, files)
+    if (this.#stopReason !== undefined) return
+    this.#warmFirstVisits(config, setups.slice(0, this.#workers).flatMap((lane) => lane.slice(0, 1)))
+    this.#warmFirstVisits(config, tests.slice(0, workers))
   }
 
   // Each worker takes the next visit as it starts, so the first visits go to the workers in order, and each target of a
@@ -773,24 +786,34 @@ export class RunSession {
       const target = app?.targets.get(ask.target)
       if (warmed.has(id) || app === undefined || target === undefined) continue
       warmed.add(id)
-      this.#browsers.warm(app, target, ask.worker)
+      this.#browsers.warm(app, target, this.#browserTurn(ask.app, ask.target, ask.worker))
     }
+  }
+
+  // A worker's place among the workers that warmed or asked for an app target. The pool keeps each place to one of the
+  // target's browsers. A target can run on a few workers only, since each of a file's targets is a visit of its own.
+  // Counted so, a target's workers use its first browsers, whichever workers they are.
+  #browserTurn(app: string, target: string, worker: number): number {
+    const id = JSON.stringify([app, target])
+    const turns = this.#browserTurns.get(id) ?? new Map<number, number>()
+    this.#browserTurns.set(id, turns)
+    const turn = turns.get(worker) ?? turns.size
+    turns.set(worker, turn)
+    return turn
   }
 
   #spreadOver(config: RunConfig, tests: readonly Visit[], workers: number): void {
     const base = this.#options.browsers ?? defaultBrowsers(workers)
     const total = tests.reduce((count, visit) => count + visit.attempts.length, 0)
-    const uses = new Map<string, { app: string; target: string; attempts: number; visits: number }>()
+    const uses = new Map<string, { app: string; target: string; attempts: number; files: Set<string> }>()
     for (const visit of tests) {
-      const seen = new Set<string>()
       // Lane D9: a test with raw access uses no shared browser.
       for (const attempt of visit.attempts.filter((each) => each.test.registered.raw !== true)) {
         for (const [app, target] of Object.entries(attempt.targets)) {
           const id = JSON.stringify([app, target])
-          const use = uses.get(id) ?? { app, target, attempts: 0, visits: 0 }
+          const use = uses.get(id) ?? { app, target, attempts: 0, files: new Set<string>() }
           use.attempts += 1
-          if (!seen.has(id)) use.visits += 1
-          seen.add(id)
+          use.files.add(visit.file)
           uses.set(id, use)
         }
       }
@@ -800,7 +823,7 @@ export class RunSession {
       const target = app?.targets.get(use.target)
       if (app === undefined || target === undefined) continue
       const share = Math.ceil((base * use.attempts) / total)
-      this.#browsers.spread(app, target, Math.max(1, Math.min(share, workers, use.visits)))
+      this.#browsers.spread(app, target, Math.max(1, Math.min(share, workers, use.files.size)))
     }
   }
 
@@ -898,7 +921,7 @@ export class RunSession {
       output.end()
       throw error
     }
-    const closing = this.#closeVisit(child, file, ran, output)
+    const closing = this.#closeVisit(child, visit, ran, output)
     if (!phase.overlap) return closing
     // The worker goes on to its next file while this one's process closes; the file's results are complete once it has.
     this.#behind(closing.catch((error: unknown) => this.#events.reportFailure(failure('cleanup_failed', `Retest could not finish with the process for ${file}: ${errorMessage(error)}`))))
@@ -906,8 +929,9 @@ export class RunSession {
 
   // The process is closed before the visit's results are final, so an error it reports after its last test, or
   // an ending no test explains before it said it had finished, fails the file. The event keeps that failure for a run
-  // that stops before it finishes. A process with `afterAll` hooks due runs them as it closes, in a test's time.
-  async #closeVisit(child: TestFileProcess, file: string, ran: VisitRun, output: Output): Promise<void> {
+  // that stops before it finishes. A process with `afterAll` hooks due runs them as it closes, in a test's time, and
+  // its last attempt's locks go once it has closed. The failure of a file with a process for each target names it.
+  async #closeVisit(child: TestFileProcess, { file, target }: Visit, ran: VisitRun, output: Output): Promise<void> {
     const record = this.#record(file)
     try {
       const graceMs = child.afterAllDue.length > 0 ? this.#options.timeouts.test : abortGraceMs
@@ -918,8 +942,9 @@ export class RunSession {
       // An ending that fails nothing is still written down, beside whatever the process printed as it ended.
       const note = endedAfterFinishing(end)
       if (note !== undefined) output.write('stderr', `${note}\n`)
-      const problem = fileProcessFailure(end)
-      if (problem === undefined) return
+      const found = fileProcessFailure(end)
+      if (found === undefined) return
+      const problem = target === undefined ? found : { ...found, message: `On ${target}: ${found.message}` }
       this.#events.emit({ type: 'file.failed', file, failure: problem })
       record.failures.push(problem)
     } finally {
@@ -1038,6 +1063,7 @@ export class RunSession {
   // browsers are made ready, an Electron app launched for it alone among them, and it runs. An Electron app launched for
   // it is quit before its result is written, and what it holds is given back in reverse order once it is really free.
   async #runAttempt(child: TestFileProcess, described: Described, planned: Planned, place: { notRunReason: Failure | undefined; worker: number; modules: AttemptModules }): Promise<TestOutcome> {
+    this.#freeLocks(child)
     const skip = this.#stopReason ?? place.notRunReason ?? this.#missingState(described, planned.plan)
     if (skip !== undefined) return { result: this.#notRun(described, skip) }
     if (child.exit !== undefined) return { result: this.#notRun(described, endedBeforeTest(child.exit)) }
@@ -1055,7 +1081,7 @@ export class RunSession {
       leftOpen = outcome.leftOpen ?? []
       return outcome
     } finally {
-      this.#letGo(described, held.lease, launched, leftOpen)
+      this.#letGo(described, held.lease, launched, leftOpen, this.#holdLocks(child))
     }
   }
 
@@ -1186,7 +1212,7 @@ export class RunSession {
   // Gives the lease back, in reverse order, in the background: the next attempt need not wait for it, and the run waits
   // for every release before it ends. A release that fails is the run's own problem, said as one, never a rejection
   // nothing hears.
-  #letGo(described: Described, lease: ResourceLease, launched: ReadonlyMap<string, ReadyTarget>, leftOpen: readonly OwnedBrowser[]): void {
+  #letGo(described: Described, lease: ResourceLease, launched: ReadonlyMap<string, ReadyTarget>, leftOpen: readonly OwnedBrowser[], locksUntil: Promise<void> | undefined): void {
     if (lease.empty) return
     const apps = this.#heldApps(described, launched)
     const releasing = lease
@@ -1194,10 +1220,25 @@ export class RunSession {
         whenFree: (need) => partFree(need, apps),
         giveBackSessions: (sessions) => this.#releaseSessions(described, sessions, described.test.apps.length, leftOpen),
         ending: this.#interruption !== undefined,
+        locksUntil,
       })
       .catch((error: unknown) => this.#events.reportFailure(failure('cleanup_failed', `Retest could not give back what ${described.testId} held: ${errorMessage(error)}`)))
     this.#letting.add(releasing)
     void releasing.finally(() => this.#letting.delete(releasing))
+  }
+
+  // An attempt that leaves `afterAll` hooks due keeps its locks while they may run: until the next attempt in its
+  // process starts, or the process has closed. Its sessions and other parts go as usual, as those hooks take no page.
+  #holdLocks(child: TestFileProcess): Promise<void> | undefined {
+    if (child.afterAllDue.length === 0) return undefined
+    const held = Promise.withResolvers<void>()
+    this.#lockHolds.set(child, held.resolve)
+    return held.promise
+  }
+
+  #freeLocks(child: TestFileProcess): void {
+    this.#lockHolds.get(child)?.()
+    this.#lockHolds.delete(child)
   }
 
   // What each of the attempt's apps says about when it is free. An Electron app on a named data folder answers with the
@@ -1559,7 +1600,7 @@ export class RunSession {
       } else {
         // Both start inside this attempt's complete lease, preserving concurrent browser and server setup. A test with raw
         // access gets a browser launched for it alone (lane D9), which ends with it.
-        const browsing = test.registered.raw === true ? this.#browsers.ensureOwn(app, driver.target) : this.#browsers.ensure(app, driver.target, worker)
+        const browsing = test.registered.raw === true ? this.#browsers.ensureOwn(app, driver.target) : this.#browsers.ensure(app, driver.target, this.#browserTurn(name, driver.target.name, worker))
         const [unready, opened] = await Promise.all([this.#servers.ensure(app), browsing])
         browser = opened
         if (opened.ok) launched.set(name, opened.value)
@@ -2241,6 +2282,7 @@ export class RunSession {
   async #forget(child: TestFileProcess): Promise<void> {
     await child.kill()
     this.#processes.delete(child)
+    this.#freeLocks(child)
   }
 
   // Each stream is redacted as it arrives; a tail that may be part of a secret waits for the next chunk.
@@ -2361,7 +2403,7 @@ export class RunSession {
     await this.#events.flush()
     // On Windows, what Retest's own job still holds that no launch's job does, by pid and name; empty elsewhere.
     for (const problem of await runnerStrayProblems()) this.#events.reportFailure(failure('cleanup_failed', problem))
-    const browsers = this.#browsers.started.map((started) => started.info)
+    const browsers = firstBrowsers(this.#browsers.started.map((started) => started.info))
     const evidence = this.#recordsApps ? { evidenceStatus: runEvidence(files.flatMap((file) => file.tests), [], this.#recording.required) } : {}
     const facts: ResultFacts = {
       schemaVersion: 1,

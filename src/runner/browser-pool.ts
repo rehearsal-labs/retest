@@ -138,6 +138,7 @@ export class BrowserPool {
   // When each app target's turn at setup begins: once every target asked for before it is set up.
   readonly #turns = new Map<string, Promise<unknown>>()
   readonly #started: StartedTarget[] = []
+  readonly #listed = new Set<string>()
   readonly #releases: Promise<unknown>[] = []
   readonly #outputSettlements = new Set<Promise<void>>()
   // Each launched browser's output settlement and log, so a browser taken out of the pool takes both with it.
@@ -168,7 +169,7 @@ export class BrowserPool {
     this.#options = options
   }
 
-  /** Every app target's browser, in the order they were first used. */
+  /** Each app target's first browser told, in the order they were told. */
   get started(): readonly StartedTarget[] {
     return this.#started
   }
@@ -627,8 +628,8 @@ export class BrowserPool {
     this.#options.onLost(browser, reason)
   }
 
-  // The run's result lists each app target once, so only its first browser joins `started`; every browser is told, with
-  // the build its driver read about it, never one taken from a pin.
+  // The run's result lists each app target once, so only the first of its browsers told joins `started`, whichever that
+  // is; every browser is told, with the build its driver read about it, never one taken from a pin.
   #announce(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, instance: number): void {
     const { target, build: readBuild } = plan
     const { product, version, userAgent, pid, executablePath } = browser
@@ -641,7 +642,9 @@ export class BrowserPool {
     const numbered = instance > 0 ? { instance: instance + 1 } : size > 1 ? { instances: size } : {}
     const build = readBuild(browser)
     const started: StartedTarget = { info: { product, version, executablePath, ...named }, userAgent, pid, ...numbered, engine: engineOf(target), ...(build === undefined ? {} : { build }) }
-    if (instance === 0) this.#started.push(started)
+    const listed = JSON.stringify([app.name, target.name])
+    if (!this.#listed.has(listed)) this.#started.push(started)
+    this.#listed.add(listed)
     this.#options.onStarted(started)
   }
 

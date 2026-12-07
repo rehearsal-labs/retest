@@ -57,6 +57,21 @@ function targetBrowsers(record: RunRecord, result?: RunResult): ReadonlyMap<stri
 }
 
 /**
+ * A run's browsers as its records list them: the first told of each app target, by app name, then target name. The
+ * result, the result rebuilt from the events and the report all list them so.
+ *
+ * @example firstBrowsers(record.browsers).map((browser) => browser.app) // ['admin', 'web']
+ */
+export function firstBrowsers<Browser extends { app?: string | undefined; target?: { name: string } | undefined }>(browsers: readonly Browser[]): Browser[] {
+  const first = new Map<string, Browser>()
+  for (const browser of browsers) {
+    const key = `${browser.app ?? ''}\n${browser.target?.name ?? ''}`
+    if (!first.has(key)) first.set(key, browser)
+  }
+  return [...first].sort(([one], [other]) => (one < other ? -1 : 1)).map(([, browser]) => browser)
+}
+
+/**
  * A variant as a report line names it: the targets that tell this run of a test from its others, any target that
  * emulates a device, which is always marked, and any Electron app, which is always named. Undefined when there is
  * nothing to say.

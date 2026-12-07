@@ -122,7 +122,7 @@ describe('a test whose app has two targets', async () => {
       ],
     )
     assert.equal(record.browsers[1]?.launchOptions.logFile, join(record.folder, targetBrowserLogFile('web=beta')))
-    assert.deepEqual(record.result.browsers?.map((browser) => [browser.app, browser.target?.name]), [['web', 'stable'], ['web', 'beta']])
+    assert.deepEqual(record.result.browsers?.map((browser) => [browser.app, browser.target?.name]), [['web', 'beta'], ['web', 'stable']], 'by app, then target')
     assert.equal(record.browsers[0]?.pages[0]?.baseUrl, 'http://127.0.0.1:4173')
   })
 

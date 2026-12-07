@@ -3,7 +3,7 @@ import type { RegisteredTest } from '../../src/protocol/messages.ts'
 import type { FileResult, RunResult, TestResult } from '../../src/protocol/result.ts'
 import type { TagExpression } from '../../src/runner/contract.ts'
 import type { CollectedTests, Plan, PlannedFile, PlannedTest } from '../../src/runner/plan.ts'
-import type { Schedule } from '../../src/runner/schedule.ts'
+import type { Schedule, Visit } from '../../src/runner/schedule.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -16,7 +16,7 @@ import { lastRunOf, writeLastRun } from '../../src/runner/last-run.ts'
 import { countTests, interruptedExitCode, interruptionOf, runOutcome, stopReasonOf, stopSignalOf, stoppedExitCode, testStatus } from '../../src/runner/outcome.ts'
 import { collectedTest, planTests } from '../../src/runner/plan.ts'
 import { collectConfig, runConfig } from '../../src/runner/run-config.ts'
-import { attemptKey, scheduleRun } from '../../src/runner/schedule.ts'
+import { attemptKey, phasesOf, scheduleRun } from '../../src/runner/schedule.ts'
 import { describeTags, emptySelectionFailure, matchesTags, selectionProblem, testSelected, variantSelected } from '../../src/runner/selection.ts'
 import { searchSetups } from '../../src/runner/setup-search.ts'
 import { testVariants } from '../../src/runner/variants.ts'
@@ -24,7 +24,11 @@ import { appWith, at, configOf, planOf, registered, target } from '../support/pl
 import { tempFolder } from '../support/temp-folder.ts'
 
 function visits(schedule: Schedule): string[] {
-  return schedule.visits.map((visit) => `${visit.file}: ${visit.attempts.map((attempt) => `${attempt.test.registered.name} ${variantKey(attempt.targets)}`).join(', ')}`)
+  return named(schedule.visits)
+}
+
+function named(list: readonly Visit[]): string[] {
+  return list.map((visit) => `${visit.file}: ${visit.attempts.map((attempt) => `${attempt.test.registered.name} ${variantKey(attempt.targets)}`).join(', ')}`)
 }
 
 describe('planTests', () => {
@@ -495,6 +499,36 @@ describe('scheduleRun', () => {
       'tests/archive.retest.ts: archives web=stable, archives web=beta, lists web=stable, lists web=beta',
     ])
     assert.equal(schedule.selected, 6)
+  })
+
+  test("each target's setups run in a lane of their own, and a file's tests on each target in a visit of their own, repeats together", () => {
+    const phases = phasesOf(scheduleRun(plan, {}, true).visits)
+    assert.deepEqual(phases.setups.map(named), [['tests/sign-in.retest.ts: signed-in web=stable'], ['tests/sign-in.retest.ts: signed-in web=beta']])
+    assert.deepEqual(named(phases.tests), ['tests/archive.retest.ts: archives web=stable, lists web=stable', 'tests/archive.retest.ts: archives web=beta, lists web=beta'])
+    const mixed = planOf(configOf({ apps: { web: appWith('stable', 'beta'), admin: target('chromium') }, defaultApp: 'web' }), {
+      'tests/a.retest.ts': [registered('audits', 2, { apps: ['admin'] }), registered('archives', 4), registered('reviews', 6, { apps: ['admin'] })],
+    })
+    assert.deepEqual(named(phasesOf(scheduleRun(mixed, {}, true).visits).tests), [
+      'tests/a.retest.ts: audits admin=chromium, archives web=stable, reviews admin=chromium',
+      'tests/a.retest.ts: archives web=beta',
+    ])
+    const repeated = phasesOf(scheduleRun(plan, { grep: 'lists' }, true, undefined, 2).visits).tests
+    assert.deepEqual(repeated.map((visit) => visit.attempts.map((attempt) => `${variantKey(attempt.targets)} ${attempt.repeat}`)), [['web=stable 1', 'web=stable 2'], ['web=beta 1', 'web=beta 2']])
+  })
+
+  test("a file's visits split by target whichever targets its tests ran on last, and a test limited to one target joins its visit", () => {
+    const pair = configOf({ apps: { web: appWith('one', 'two'), admin: appWith('x', 'y') }, defaultApp: 'web', runs: [{ web: 'two', admin: 'x' }] })
+    const file = planOf(pair, { 'tests/a.retest.ts': [registered('first', 2), registered('second', 4), registered('syncs', 6, { apps: ['web', 'admin'] })] })
+    const lastFailed = [
+      { testId: 'tests/a.retest.ts > first', variantKey: 'web=two', status: 'failed' as const },
+      { testId: 'tests/a.retest.ts > second', variantKey: 'web=one', status: 'failed' as const },
+      { testId: 'tests/a.retest.ts > second', variantKey: 'web=two', status: 'failed' as const },
+    ]
+    const again = phasesOf(scheduleRun(file, { lastFailed }, true).visits).tests
+    assert.deepEqual(named(again), ['tests/a.retest.ts: second web=one', 'tests/a.retest.ts: first web=two, second web=two'])
+    assert.deepEqual(again.map((visit) => visit.target), ['web=one', 'web=two'])
+    const limited = phasesOf(scheduleRun(file, {}, true).visits).tests
+    assert.deepEqual(named(limited), ['tests/a.retest.ts: first web=one, second web=one', 'tests/a.retest.ts: first web=two, second web=two, syncs admin=x,web=two'])
   })
 
   test('a setup the selection leaves out still runs, for the targets its dependents use and no others', () => {

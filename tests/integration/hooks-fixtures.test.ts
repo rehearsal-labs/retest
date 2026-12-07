@@ -1,14 +1,17 @@
 import type { TestResult } from '../../src/protocol/result.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { openApp } from './browser-harness.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
+import { browserPath, openApp } from './browser-harness.ts'
 import { childLogIfAny, configSource, eventsOf, filesHolding, resultOf, runProject, testNamed, textHolds, writeProject } from './cli-harness.ts'
 
 // test.beforeAll, test.afterAll and test.extend() fixtures: the order they run in, a failing beforeAll, tear-down after
-// a failed test, afterAll when the process closes or ends first, repeats, and R1, R2 and R4 as they apply to hooks and
-// fixtures.
+// a failed test, afterAll when the process closes or ends first, repeats, two targets, and R1, R2 and R4 as they apply
+// to hooks and fixtures.
 
 const orderTests = `import { expect, test as base } from '@rehearsal-labs/retest'
 
@@ -182,6 +185,66 @@ test.describe('repeated', (test) => {
 })
 `
 
+// One block on two targets. Each hook writes a line with its process id to a file beside the tests.
+const twoTargetTests = `import { appendFileSync } from 'node:fs'
+import { expect, test } from '@rehearsal-labs/retest'
+
+const note = (text: string) => appendFileSync(new URL('../hooks.log', import.meta.url), text + ' ' + process.pid + '\\n')
+
+test.describe('on each target', (test) => {
+  test.beforeAll(() => note('beforeAll'))
+  test.afterAll(() => note('afterAll'))
+
+  test('opens the form', async ({ page }) => {
+    note('test')
+    await page.goto('/')
+    await expect(page.getByLabel('Title')).toBeVisible()
+  })
+})
+`
+
+// A block that holds the db lock, on two targets. Its afterAll takes a second, so a test that started while it ran
+// would write between its two lines.
+const lockedTests = `import { appendFileSync } from 'node:fs'
+import { expect, test } from '@rehearsal-labs/retest'
+
+const note = (text: string) => appendFileSync(new URL('../order.log', import.meta.url), text + ' ' + process.pid + '\\n')
+
+test.describe('db', { locks: ['db'] }, (test) => {
+  test.beforeAll(() => note('beforeAll'))
+  test.afterAll(async () => {
+    note('afterAll started')
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    note('afterAll ended')
+  })
+
+  test('uses db', async ({ page }) => {
+    note('test')
+    await page.goto('/')
+    await expect(page.getByLabel('Title')).toBeVisible()
+  })
+})
+`
+
+// A file whose afterAll fails in each target's process.
+const failingAfterAll = `import { expect, test } from '@rehearsal-labs/retest'
+
+test.afterAll(() => {
+  throw new Error('boom')
+})
+
+test('passes', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Title')).toBeVisible()
+})
+`
+
+// A config of one app with two targets on the test browser.
+function twoTargets(url: string, rest = ''): string {
+  const executable = JSON.stringify(browserPath())
+  return configSource(`{ apps: { web: app({ baseUrl: ${JSON.stringify(url)}, targets: { one: chromium({ executablePath: ${executable} }), two: chromium({ executablePath: ${executable} }) } }) }${rest} }`)
+}
+
 // What a test file's process printed with the word order, in the order it printed it.
 function printed(run: FinishedRun, file: string): string[] {
   return childLogIfAny(run, file).split('\n').filter((line) => line.startsWith('order ')).map((line) => line.slice('order '.length))
@@ -301,4 +364,44 @@ test("a block's repeated tests run under one beforeAll and one afterAll, and a t
   const results = resultOf(run).files.flatMap((file) => file.tests)
   assert.deepEqual(results.map((each) => [each.repeat, each.status, each.warning?.reason]), [[1, 'passed', 'hook_checks'], [2, 'passed', 'hook_checks']])
   assert.ok(run.stdout.includes('Only a hook or a fixture checked the page.'), run.stdout)
+})
+
+test("a block's beforeAll and afterAll run once on each target, in that target's own process", async (t) => {
+  const app = await openApp(t)
+  const root = await writeProject(t, { 'retest.config.ts': twoTargets(app.url), 'tests/targets.retest.ts': twoTargetTests })
+  const run = await runProject(t, root, { args: ['--workers', '2'] })
+  assert.equal(run.exit.code, 0, run.stderr)
+  const results = resultOf(run).files.flatMap((file) => file.tests)
+  assert.deepEqual(results.map((each) => [each.variantKey, each.status]), [['web=one', 'passed'], ['web=two', 'passed']])
+  // Each process ran one of the two tests, so each process id stands for one target.
+  const lines = readFileSync(join(root, 'hooks.log'), 'utf8').trim().split('\n').map((line) => line.split(' '))
+  const pids = [...new Set(lines.map(([, pid]) => pid))]
+  assert.equal(pids.length, 2, lines.join('\n'))
+  for (const pid of pids) assert.deepEqual(lines.filter(([, each]) => each === pid).map(([hook]) => hook), ['beforeAll', 'test', 'afterAll'])
+})
+
+test("a block's lock stays held until its afterAll has run as its process closes, on each target in turn", async (t) => {
+  const app = await openApp(t)
+  const root = await writeProject(t, { 'retest.config.ts': twoTargets(app.url, ", locks: ['db']"), 'tests/locked.retest.ts': lockedTests })
+  const run = await runProject(t, root, { args: ['--workers', '2'] })
+  assert.equal(run.exit.code, 0, run.stderr)
+  const lines = readFileSync(join(root, 'order.log'), 'utf8').trim().split('\n').map((line) => [line.slice(0, line.lastIndexOf(' ')), line.slice(line.lastIndexOf(' ') + 1)])
+  const [first, second] = [...new Set(lines.map(([, pid]) => pid))]
+  const steps = ['beforeAll', 'test', 'afterAll started', 'afterAll ended']
+  assert.deepEqual(lines, [...steps.map((step) => [step, first]), ...steps.map((step) => [step, second])], 'the second target waited for the first one\'s afterAll')
+})
+
+test("each target's failing afterAll fails the file, named by its target, in result.json and in the result rebuilt from the events", async (t) => {
+  const app = await openApp(t)
+  const root = await writeProject(t, { 'retest.config.ts': twoTargets(app.url), 'tests/boom.retest.ts': failingAfterAll })
+  const run = await runProject(t, root, { args: ['--workers', '2'] })
+  assert.equal(run.exit.code, 2, run.stderr)
+  const told = eventsOf(run.events, 'file.failed').map((event) => event.failure.message)
+  const said = (target: string) => `On ${target}: tests/boom.retest.ts threw an error while no test was running: test.afterAll() of the file failed: Error: boom`
+  assert.deepEqual(told.toSorted(), [said('web=one'), said('web=two')])
+  const [file] = resultOf(run).files
+  assert.equal(file?.failure?.message, told[0])
+  assert.equal(file?.failure?.details?.['also'], `test_error: ${told[1]}`)
+  assert.deepEqual(rebuildRecordedResult(run.events).files[0]?.failure, file?.failure, 'the rebuilt result keeps both')
+  assert.deepEqual(resultOf(run).browsers?.map((browser) => `${browser.app}=${browser.target?.name}`), ['web=one', 'web=two'])
 })
