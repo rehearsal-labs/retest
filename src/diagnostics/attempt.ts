@@ -47,6 +47,7 @@ type SessionEntry = {
   running?: { capture: SessionCapture; collection: DiagnosticCollection; scope: DiagnosticScope }
   /** Why nothing was captured; absent when capture started or was disabled. */
   unavailable?: string
+  notCaptured?: string
   native?: { logs: NativeLogSource; network: NativeNetworkSource; scope: DiagnosticScope; startedAt: number; finished?: FinishedCapture }
 }
 
@@ -158,7 +159,7 @@ export class AttemptDiagnostics {
   notCaptured(app: string, session: SessionIdentity, reason: string): void {
     if (this.#finished !== undefined || this.#sessions.some((entry) => entry.app === app)) return
     const identity: DiagnosticIdentity = { testId: this.#options.testId, attemptId: this.#options.attemptId, app, sessionId: session.sessionId }
-    this.#sessions.push({ app, identity, ...(this.#options.policy.capture ? { unavailable: reason } : {}) })
+    this.#sessions.push({ app, identity, ...(this.#options.policy.capture ? { notCaptured: reason } : {}) })
   }
 
   /** A read-only, identity-preserving view for an evaluation; collection continues after the view is taken. */
@@ -173,8 +174,9 @@ export class AttemptDiagnostics {
       return Object.freeze({ ...entry.identity, records: captured.records, console, network })
     }
     if (!this.#options.policy.capture) return Object.freeze({ ...entry.identity, records: Object.freeze([]), console: Object.freeze({ state: 'disabled' as const }), network: Object.freeze({ state: 'disabled' as const }) })
-    const reason = this.#options.redactor.redact(entry.unavailable ?? (entry.native === undefined ? 'capture has not started' : 'live native diagnostics do not provide an evaluation snapshot'))
-    return Object.freeze({ ...entry.identity, records: Object.freeze([]), console: Object.freeze({ state: 'unavailable' as const, reason }), network: Object.freeze({ state: 'unavailable' as const, reason }) })
+    const state = entry.notCaptured === undefined ? ('unavailable' as const) : ('not_captured' as const)
+    const reason = this.#options.redactor.redact(entry.notCaptured ?? entry.unavailable ?? (entry.native === undefined ? 'capture has not started' : 'live native diagnostics do not provide an evaluation snapshot'))
+    return Object.freeze({ ...entry.identity, records: Object.freeze([]), console: Object.freeze({ state, reason }), network: Object.freeze({ state, reason }) })
   }
 
   /**
@@ -214,6 +216,7 @@ export class AttemptDiagnostics {
   #finishSession(entry: SessionEntry, ending: CaptureEnding, time: number, kept: DiagnosticRecord[]): DiagnosticsSummary {
     const head = { ...(this.#options.named ? { app: entry.app } : {}), sessionId: entry.identity.sessionId }
     if (entry.running === undefined && entry.native === undefined) {
+      if (entry.notCaptured !== undefined) return { ...head, console: { state: 'not_captured', reason: entry.notCaptured }, network: { state: 'not_captured', reason: entry.notCaptured } }
       if (entry.unavailable === undefined) return { ...head, console: { state: 'disabled' }, network: { state: 'disabled' } }
       return { ...head, console: { state: 'unavailable', reason: entry.unavailable }, network: { state: 'unavailable', reason: entry.unavailable } }
     }

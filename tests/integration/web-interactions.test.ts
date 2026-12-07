@@ -859,7 +859,7 @@ async function signalAlerting() {
     assert.deepEqual(failedCheck.map((event) => [event.session, event.sessionId?.endsWith(':web/popup-1')]), [['web/popup-1', true]])
 
     const popupDiagnostics = linked.diagnostics?.find((summary) => summary.sessionId.endsWith(':web/popup-1'))
-    assert.deepEqual([popupDiagnostics?.console, popupDiagnostics?.network], [{ state: 'unavailable', reason: 'popups are not captured' }, { state: 'unavailable', reason: 'popups are not captured' }])
+    assert.deepEqual([popupDiagnostics?.console, popupDiagnostics?.network], [{ state: 'not_captured', reason: 'popups are not captured' }, { state: 'not_captured', reason: 'popups are not captured' }])
     assert.equal(linked.diagnostics?.find((summary) => summary.sessionId.endsWith(':web'))?.console.state, 'complete')
 
     const answered = testNamed(run, 'closes a popup whose beforeunload Retest answers')

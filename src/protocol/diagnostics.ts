@@ -14,7 +14,7 @@ import { s, type Schema } from './schema.ts'
  * `reason` says what. `unavailable`: nothing was captured, and `reason` says why. `disabled`: the run turned capture
  * off.
  */
-export type CaptureState = 'complete' | 'partial' | 'unavailable' | 'disabled'
+export type CaptureState = 'complete' | 'partial' | 'unavailable' | 'not_captured' | 'disabled'
 
 /** The two kinds of record a session's capture holds, each with a state of its own. */
 export type DiagnosticKind = 'console' | 'network'
@@ -287,6 +287,7 @@ export type CaptureOf<Counts> =
   | ({ state: 'complete' } & Counts)
   | ({ state: 'partial'; reason: string } & Counts)
   | { state: 'unavailable'; reason: string }
+  | { state: 'not_captured'; reason: string }
   | { state: 'disabled' }
 
 export type ConsoleCapture = CaptureOf<ConsoleCounts>
@@ -379,6 +380,7 @@ export const consoleCaptureSchema: Schema<ConsoleCapture> = s.discriminatedUnion
   s.object({ state: s.literal('complete'), ...consoleCounts }),
   s.object({ state: s.literal('partial'), reason: s.string(), ...consoleCounts }),
   s.object({ state: s.literal('unavailable'), reason: s.string() }),
+  s.object({ state: s.literal('not_captured'), reason: s.string() }),
   s.object({ state: s.literal('disabled') }),
 ])
 
@@ -386,6 +388,7 @@ export const networkCaptureSchema: Schema<NetworkCapture> = s.discriminatedUnion
   s.object({ state: s.literal('complete'), ...networkCounts }),
   s.object({ state: s.literal('partial'), reason: s.string(), ...networkCounts }),
   s.object({ state: s.literal('unavailable'), reason: s.string() }),
+  s.object({ state: s.literal('not_captured'), reason: s.string() }),
   s.object({ state: s.literal('disabled') }),
 ])
 

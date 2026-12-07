@@ -126,7 +126,7 @@ function withState(kind: string, body: string, capture: ConsoleCapture | Network
 }
 
 function stateOnly(kind: string, capture: ConsoleCapture | NetworkCapture): string {
-  if (capture.state === 'unavailable') return `${kind} unavailable: ${shortReason(capture.reason)}`
+  if (capture.state === 'unavailable' || capture.state === 'not_captured') return `${kind} ${capture.state.replaceAll('_', ' ')}: ${shortReason(capture.reason)}`
   return `${kind} ${capture.state}`
 }
 

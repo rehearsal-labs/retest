@@ -326,6 +326,40 @@ describe('diagnostics policy and attempt reporting', () => {
       assert.equal(failure?.class, 'host_check_failed')
     })
 
+    test('a page Retest does not capture is marked not_captured and does not fail a strict run, while a lost capture still fails', async () => {
+      const strict = { runtimeErrors: true, consoleErrors: false, transportFailures: false, httpErrors: false, allow: [] }
+      const { diagnostics } = attempt({ strict, requireComplete: true })
+      const scripted = scriptedPage()
+      await diagnostics.start([{ app: 'web', page: scripted.page, session: session('web') }], 10)
+      diagnostics.notCaptured('web/popup-1', session('web/popup-1'), 'popups are not captured')
+      const { summaries, failure } = diagnostics.finish('attempt_ended')
+      assert.equal(failure, undefined)
+      const popup = summaries.find((summary) => summary.app === 'web/popup-1')
+      assert.deepEqual(popup, {
+        app: 'web/popup-1',
+        sessionId: 'k3v9q0x2mb:web/popup-1',
+        console: { state: 'not_captured', reason: 'popups are not captured' },
+        network: { state: 'not_captured', reason: 'popups are not captured' },
+      })
+      assert.deepEqual(diagnosticsCardLines(popup === undefined ? [] : [popup], 'run'), [
+        { label: 'Diagnostics', value: 'web/popup-1: console not captured: popups are not captured · network not captured: popups are not captured' },
+      ])
+      const makeTest = (items: DiagnosticsSummary[]) => ({
+        testId: 't', name: 't', file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, attemptId: 'a', status: 'passed' as const, durationMs: 1, assertionCount: 1, evidence: [], diagnostics: items,
+      })
+      assert.equal(diagnosticsTotals([makeTest(summaries)]), undefined)
+
+      const lost = attempt({ strict })
+      const lostPage = scriptedPage()
+      await lost.diagnostics.start([{ app: 'web', page: lostPage.page, session: session('web') }], 10)
+      lost.diagnostics.notCaptured('web/popup-1', session('web/popup-1'), 'popups are not captured')
+      lostPage.sink().lost({ kind: 'page_crashed', reason: 'the page crashed', time: Date.parse(time) })
+      const ended = lost.diagnostics.finish('attempt_ended')
+      assert.equal(ended.failure?.class, 'reporting_failed')
+      assert.match(ended.failure?.message ?? '', /k3v9q0x2mb:web console was partial: the page crashed/)
+      assert.doesNotMatch(ended.failure?.message ?? '', /popup-1/)
+    })
+
     test('redacts an artifact again in place, record by record, and leaves a line it cannot read as it was', () => {
       const line = JSON.stringify({ type: 'console', ...identity, id: 'c1', consoleType: 'log', level: 'info', origin: 'page', text: { text: 'a "quoted" hunter2', truncated: false, length: 18 }, time })
       const redacted = redactArtifactText(`${line}\nnot json\n`, (text) => text.replace('hunter2', '{{password}}'))
