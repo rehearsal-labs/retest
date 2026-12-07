@@ -57,6 +57,9 @@ export const artifactsFolder = 'artifacts'
 /** The run's HTML report, at the top of the run folder, so its references to artifacts are the references themselves. */
 export const reportFile = 'report.html'
 
+/** The run's JUnit XML report, at the top of the run folder, beside `report.html`. */
+export const junitFile = 'junit.xml'
+
 /** What the media process adds to a recording's path while ffmpeg writes it; the finished video drops it. */
 export const partialSuffix = '.partial'
 
@@ -663,7 +666,7 @@ export type ArtifactInventory = {
   readonly truncated: boolean
 }
 
-const runOwnFiles: ReadonlySet<string> = new Set([eventsFile, eventsRewriteFile, resultFile, `${resultFile}${partialSuffix}`, reportFile])
+const runOwnFiles: ReadonlySet<string> = new Set([eventsFile, eventsRewriteFile, resultFile, `${resultFile}${partialSuffix}`, reportFile, junitFile])
 const runOwnFolders: ReadonlySet<string> = new Set([logsFolder, statesFolder])
 const defaultMaxEntries = 100_000
 const maxDepth = 16

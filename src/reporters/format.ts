@@ -325,6 +325,11 @@ export function messageLines(message: string): string[] {
   return message.split('\n').map(printable)
 }
 
+/** A message flattened onto one printable line. */
+export function singleLine(message: string): string {
+  return messageLines(message).map((line) => line.trim()).filter((line) => line !== '').join(' ')
+}
+
 /** A failure detail as text. Text is quoted, so page text cannot pass for Retest's own words. */
 export function formatDetail(value: FailureDetail): string {
   if (typeof value === 'string') return quoteRecorded(truncateText(value))

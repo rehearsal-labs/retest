@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="1" errors="0" skipped="1" time="6.504">
+  <testsuite name="examples/task.retest.ts" tests="3" failures="1" errors="0" skipped="1" time="6.504">
+    <testcase classname="examples/task.retest.ts" name="saves a task" time="5.600">
+      <failure message="Expected the text &quot;Release checklist&quot;, received &quot;Saving…&quot;." type="check_failed">Expected the text "Release checklist", received "Saving…".
+Location: examples/task.retest.ts:7
+Report: .retest/runs/2026-09-30T09-15-00.000Z</failure>
+    </testcase>
+    <testcase classname="examples/task.retest.ts" name="shows the count" time="0.904"/>
+    <testcase classname="examples/task.retest.ts" name="archives a task" time="0.000">
+      <skipped/>
+    </testcase>
+  </testsuite>
+</testsuites>
