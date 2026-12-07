@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "retest-docs",
+  "compatibility_date": "2025-12-15",
+  // `nuxt generate` writes plain files, so the Worker only serves static assets.
+  "assets": { "directory": ".output/public", "not_found_handling": "404-page" },
+
+  "env": {
+    "production": {
+      "name": "retest-docs-prod",
+      "routes": [
+        {
+          "pattern": "retest.rehearsal.dev",
+          "custom_domain": true
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "logs": {
+          "enabled": true,
+          "invocation_logs": true
+        }
+      }
+    }
+  }
+}
