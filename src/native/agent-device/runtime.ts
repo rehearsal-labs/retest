@@ -293,7 +293,7 @@ export class AgentDeviceRuntime {
     return async (bounds) => {
       if (this.#platform.kind === 'ios') {
         const taken = await simulatorScreenshot(this.#options.tools, this.#platform.udid, bounds)
-        return taken.ok ? { ok: true, png: taken.png, source: 'simulator-display' } : { ok: false, failure: { class: 'not_actionable', message: `simctl took no screenshot: ${describeCommand('xcrun simctl io screenshot', taken.result)}` } }
+        return taken.ok ? { ok: true, png: taken.image, source: 'simulator-display' } : { ok: false, failure: { class: 'not_actionable', message: `simctl took no screenshot: ${describeCommand('xcrun simctl io screenshot', taken.result)}` } }
       }
       const path = join(this.#platform.folder, `screen-${++this.#screens}.png`)
       const answer = await this.#host.port.call('capture.screenshot', { session: this.#session, platform: 'android', serial: this.#platform.serial, path }, bounds)

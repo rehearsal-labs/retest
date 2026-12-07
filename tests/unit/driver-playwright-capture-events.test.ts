@@ -1,4 +1,3 @@
-import type { RuntimeIdentity } from '../../src/driver/contract.ts'
 import type { UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { Dialog } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
@@ -26,7 +25,6 @@ import { mediaGreetingProblem, playwrightRecorderProfile } from '../../src/media
 import { microsecondsSince } from '../../src/media/capture.ts'
 import { imageSize, looksLike, recordingArguments } from '../../src/media/playwright-ffmpeg.ts'
 import { matroskaCluster, matroskaHeader } from '../../src/media/playwright-matroska.ts'
-import { sessionRecorder } from '../../src/media/playwright-media.ts'
 import { evidenceOf } from '../../src/media/playwright-recording.ts'
 import { Timeline } from '../../src/media/playwright-timeline.ts'
 import { readPng, writePng } from '../../src/shared/png.ts'
@@ -182,25 +180,6 @@ describe('in-process media recording and frame routing', () => {
     test('still refuses a retest-media of another build', () => {
       const hello = { type: 'hello' as const, protocol: 2, version: '0.0.0', build: { target: 'x86_64-unknown-linux-gnu', profile: 'debug' }, ffmpeg: '/ffmpeg', encoder: { state: 'probing' as const } }
       assert.match(mediaGreetingProblem('/media', hello, 'x86_64-unknown-linux-gnu') ?? '', /expected/)
-    })
-  })
-
-  describe('which recorder a session records with', () => {
-    const chrome: RuntimeIdentity = { kind: 'web', engine: 'chromium', product: 'Chrome', version: '143.0.0.0', executablePath: '/chrome', processIds: [1] }
-    const electron: RuntimeIdentity = { kind: 'web', engine: 'chromium', product: 'Electron', version: '39.2.0', executablePath: '/electron', processIds: [2] }
-    const iphone: RuntimeIdentity = { kind: 'ios-simulator', bundleId: 'dev.retest.tasks', appPath: '/apps/Tasks.app', device: 'iPhone 16', runtime: 'iOS 18.0', processIds: [3] }
-    const mac: RuntimeIdentity = { kind: 'macos', bundleId: 'dev.retest.tasks', appPath: '/Applications/Tasks.app', processIds: [4] }
-    const android: RuntimeIdentity = { kind: 'android', bundleId: 'dev.retest.tasks', appPath: '/apps/tasks.apk', device: 'Pixel_9', processIds: [5] }
-
-    test("a web page and an Electron window record in Retest's own process, whatever else the run records", () => {
-      assert.equal(sessionRecorder(chrome), 'playwright')
-      assert.equal(sessionRecorder(electron), 'playwright')
-    })
-
-    test("a phone's or a Mac app's screen records in retest-media, whose frames come as PNG", () => {
-      assert.equal(sessionRecorder(iphone), 'retest-media')
-      assert.equal(sessionRecorder(mac), 'retest-media')
-      assert.equal(sessionRecorder(android), 'retest-media')
     })
   })
 })

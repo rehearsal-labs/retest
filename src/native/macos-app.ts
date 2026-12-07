@@ -1,4 +1,5 @@
 import type { NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../driver/contract.ts'
+import type { FrameFormat } from '../media/protocol.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { DesktopLock } from './desktop-lock.ts'
 import type { ExecutorBuild, NativePinSet } from './executors.ts'
@@ -18,7 +19,7 @@ import { defaultDesktopLock, takeDesktopLock } from './desktop-lock.ts'
 import { freePort, isListening, startExecutor, watchExecutor } from './executor-process.ts'
 import { checkXcode, nativePins } from './executors.ts'
 import { appNames, nativeExecutionIdentity, readAppBundle, readMacosVersion, refused, runtimeIdentity } from './identity.ts'
-import { pngSize } from './png.ts'
+import { imageSize } from '../media/playwright-ffmpeg.ts'
 import type { ListedProcess } from './processes.ts'
 import { commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, runCommand } from './processes.ts'
 import { macosResetPolicy } from './reset-policy.ts'
@@ -478,7 +479,7 @@ class MacosAppDriver implements NativeAppDriver {
   // with the same number and owner both times. A minimised or hidden window is not on screen and is not captured. The
   // image needs Screen Recording for the app Retest runs under, which `screenRecordingAllowed` reads; the runner's
   // display capture never did, as XCTest takes it. The window's rounded corners come back transparent.
-  async capture(_source: CaptureSource, bounds: RequestBounds): Promise<DriverAnswer<Uint8Array>> {
+  async capture(_source: CaptureSource, bounds: RequestBounds, format: FrameFormat = 'png'): Promise<DriverAnswer<Uint8Array>> {
     const deadline = new Deadline(bounds.timeoutMs)
     const part = (): RequestBounds => ({ timeoutMs: deadline.commandTimeoutMs, signal: bounds.signal })
     const pids = this.#recordedPids()
@@ -491,10 +492,10 @@ class MacosAppDriver implements NativeAppDriver {
     if (late !== undefined) return late
     const before = appWindow(await windowsOnScreen(this.#tools, part()), pids, frame)
     if (!before.ok) return failedCapture(`${before.problem} Retest captured nothing.`, before.absent === true ? { transient: true } : {})
-    const file = join(this.#folder, `window-${++this.#captures}.png`)
+    const file = join(this.#folder, `window-${++this.#captures}.${format === 'png' ? 'png' : 'jpg'}`)
     let answer: DriverAnswer<Uint8Array>
     try {
-      answer = await this.#windowImage({ window: before.window, pids, frame, file, deadline, signal: bounds.signal })
+      answer = await this.#windowImage({ window: before.window, pids, frame, file, format, deadline, signal: bounds.signal })
     } catch (error) {
       answer = failedCapture(`The window's image could not be read: ${errorMessage(error)}`)
     }
@@ -507,14 +508,14 @@ class MacosAppDriver implements NativeAppDriver {
   }
 
   // Asks screencapture for the window's image into `file`, without its shadow or a sound, then reads the window list
-  // again and hands over the PNG as it was written, HiDPI pixels and all. No command starts once the deadline is
+  // again and hands over the image as it was written, HiDPI pixels and all. No command starts once the deadline is
   // reached, since each one may run its kill grace past the time it is given.
-  async #windowImage(asked: { readonly window: ScreenWindow; readonly pids: readonly number[]; readonly frame: Rect; readonly file: string; readonly deadline: Deadline; readonly signal: AbortSignal | undefined }): Promise<DriverAnswer<Uint8Array>> {
-    const { window, pids, frame, file, deadline, signal } = asked
+  async #windowImage(asked: { readonly window: ScreenWindow; readonly pids: readonly number[]; readonly frame: Rect; readonly file: string; readonly format: FrameFormat; readonly deadline: Deadline; readonly signal: AbortSignal | undefined }): Promise<DriverAnswer<Uint8Array>> {
+    const { window, pids, frame, file, format, deadline, signal } = asked
     const late = outOfTime(deadline, 'asking for the window\'s image')
     if (late !== undefined) return late
     const started = performance.now()
-    const shot = await runCommand(this.#tools.screencapture, ['-l', String(window.number), '-o', '-x', '-t', 'png', file], { timeoutMs: deadline.commandTimeoutMs, signal, hiddenVariables: this.#tools.hiddenVariables, graceMs: windowImageGraceMs })
+    const shot = await runCommand(this.#tools.screencapture, ['-l', String(window.number), '-o', '-x', '-t', format === 'png' ? 'png' : 'jpg', file], { timeoutMs: deadline.commandTimeoutMs, signal, hiddenVariables: this.#tools.hiddenVariables, graceMs: windowImageGraceMs })
     const durationMs = Math.round(performance.now() - started)
     if (shot.timedOut) return failedCapture(`macOS gave no image of the app's window in time (${describeCommand('screencapture', shot)}). Retest captured nothing.`, { class: 'timeout', imageCommandTimedOut: true })
     if (shot.stopped) return failedCapture('The capture was stopped while macOS drew the window\'s image. Retest captured nothing.')
@@ -525,8 +526,8 @@ class MacosAppDriver implements NativeAppDriver {
     if (!after.ok) return failedCapture(`After the image was taken: ${after.problem} Retest captured nothing.`)
     if (after.window.number !== window.number || after.window.pid !== window.pid) return failedCapture(`The app's window changed while its image was taken (window ${window.number} of pid ${window.pid}, then window ${after.window.number} of pid ${after.window.pid}). Retest captured nothing.`)
     const bytes = new Uint8Array(await readFile(file))
-    const size = pngSize(bytes)
-    if (size === undefined) return failedCapture('screencapture wrote a file that is not a PNG. Retest captured nothing.')
+    const size = imageSize(format, bytes)
+    if (size === undefined) return failedCapture(`screencapture wrote a file that is not a ${format === 'png' ? 'PNG' : 'JPEG'}. Retest captured nothing.`)
     const scale = size.width / window.width
     if (!Number.isInteger(scale) || scale < 1 || Math.round(window.height * scale) !== size.height) return failedCapture(`The window's image is ${size.width}x${size.height}, not the ${window.width}x${window.height}-point window at a whole scale. Retest captured nothing.`)
     return { status: 'answered', value: bytes, durationMs }

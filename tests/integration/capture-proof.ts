@@ -8,12 +8,13 @@ import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { delimiter, join, resolve } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
+import { findPlaywrightFfmpeg } from '../../src/media/playwright-ffmpeg.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { errorMessage } from '../../src/protocol/failures.ts'
 
-// What every capture proof shares: the media binary and ffmpeg it needs, a page whose pixels say what time it is, an
+// What every capture proof shares: Playwright's ffmpeg, which records, and the ffmpeg that decodes, a page whose pixels say what time it is, an
 // independent decode of the video and of the frames that went in, and the check that each video frame shows the frame
 // its capture time maps to. Nothing here is Retest's own decoding: ffmpeg decodes every image and video.
 
@@ -30,10 +31,9 @@ function run(command: string, args: string[], options: { encoding: 'utf8' | 'buf
   }
   return launched
 }
-const repositoryRoot = resolve(import.meta.dirname, '../..')
 
-/** The media binary, ffmpeg and ffprobe a proof needs. */
-export type MediaPrerequisites = { readonly binary: string; readonly ffmpeg: string; readonly ffprobe: string }
+/** Playwright's ffmpeg, which records, and the ffmpeg and ffprobe a proof decodes with. */
+export type MediaPrerequisites = { readonly recorder: string; readonly ffmpeg: string; readonly ffprobe: string }
 
 function findOnPath(program: string): string | undefined {
   for (const folder of (process.env['PATH'] ?? '').split(delimiter)) {
@@ -44,19 +44,19 @@ function findOnPath(program: string): string | undefined {
 }
 
 /**
- * The media binary and ffmpeg a proof needs. On macOS, where the media process is built and verified, a missing one
+ * Playwright's ffmpeg and the ffmpeg a proof needs. On macOS, where the native recordings are verified, a missing one
  * fails the test with what to do; elsewhere the test is skipped by name.
  */
 export function mediaPrerequisites(t: TestContext): MediaPrerequisites | undefined {
-  const binary = process.env['RETEST_MEDIA_BINARY'] || join(repositoryRoot, 'media', 'target', 'release', 'retest-media')
+  const recorder = findPlaywrightFfmpeg(process.env)
   const ffmpeg = process.env['RETEST_FFMPEG'] || findOnPath('ffmpeg')
   const ffprobe = ffmpeg === undefined ? undefined : [join(ffmpeg, '..', 'ffprobe'), findOnPath('ffprobe')].find((path) => path !== undefined && existsSync(path))
   const missing = [
-    ...(existsSync(binary) ? [] : [`the media binary at ${binary}; build it with: cargo build --release --manifest-path media/Cargo.toml`]),
+    ...(recorder.ok ? [] : [recorder.message]),
     ...(ffmpeg === undefined || !existsSync(ffmpeg) ? ['ffmpeg; install it or set RETEST_FFMPEG'] : []),
     ...(ffprobe === undefined ? ['ffprobe, which comes with ffmpeg'] : []),
   ]
-  if (missing.length === 0 && ffmpeg !== undefined && ffprobe !== undefined) return { binary, ffmpeg, ffprobe }
+  if (recorder.ok && missing.length === 0 && ffmpeg !== undefined && ffprobe !== undefined) return { recorder: recorder.path, ffmpeg, ffprobe }
   if (process.platform === 'darwin') assert.fail(`This test needs ${missing.join(', and ')}.`)
   t.skip(`needs ${missing.join(', and ')}`)
   return undefined

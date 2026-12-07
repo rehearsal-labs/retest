@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
 import { microsecondsSince, recordSource } from '../../src/media/capture.ts'
-import { mediaArguments, MediaProcess } from '../../src/media/client.ts'
+import { startPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { NativeInteractionSession } from '../../src/native/interaction-session.ts'
 import { MacosDesktop, windowsOnScreen } from '../../src/native/macos-app.ts'
 import { decodePng } from '../../src/native/png.ts'
@@ -23,7 +23,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { decodeFrames, decodeVideo, imageSize, matchVideo, mediaPrerequisites, pausesMs, shownFrameIds, spread, watched } from './capture-proof.ts'
 import { executorBuild, mainScreen, nativeSkipReason, processesWith, taskDeskApp } from './native-harness.ts'
 
-// Frames of a real macOS app into the real media process, with the macOS runner and TaskDesk: the app's own window
+// Frames of a real macOS app into the real recorder, with the macOS runner and TaskDesk: the app's own window
 // image, first with a window of this test's own over it, then as a screenshot loop through the session's lane, measured
 // while TaskDesk is typed into, recorded through `recordSource`, and the video decoded by ffmpeg and checked frame by
 // frame against the frames that went in. The image needs Screen Recording permission for the app the test runs under.
@@ -124,7 +124,7 @@ async function typeFor(interaction: NativeInteractionSession, milliseconds: numb
   return { fills, failed, durationsMs }
 }
 
-describe('capture of a real macOS app into the real media process, with TaskDesk', { skip }, () => {
+describe('capture of a real macOS app into the real recorder, with TaskDesk', { skip }, () => {
   let desktop: MacosDesktop
   let app: MacosAppRuntime
   let service: TaskService
@@ -228,12 +228,12 @@ describe('capture of a real macOS app into the real media process, with TaskDesk
     const stats: CaptureStats = await measuredSource.stop(20_000)
     assert.deepEqual(typing.failed, [], 'every fill went while capture ran')
     assert.deepEqual(ended, [])
-    const size = looked[0] === undefined ? undefined : await imageSize(needs.ffprobe, looked[0].bytes, 'png')
+    const size = looked[0] === undefined ? undefined : await imageSize(needs.ffprobe, looked[0].bytes, looked[0].format)
     assert.ok(size !== undefined && stats.delivered >= 2, JSON.stringify(stats))
 
     const folder = await mkdtemp(join(tmpdir(), 'retest-capture-macos-video-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
-    const media = await MediaProcess.start({ executable: needs.binary, args: mediaArguments({ ffmpeg: needs.ffmpeg }), startTimeoutMs: defaultTimeouts.setup })
+    const media = await startPlaywrightMedia({ executable: needs.recorder }, defaultTimeouts.setup)
     t.after(() => media.close(10_000))
     const { source, frames } = watched(interaction.frameSource(identity))
     const keptFrames = process.env['RETEST_CAPTURE_PROOF_OUT']
@@ -246,8 +246,8 @@ describe('capture of a real macOS app into the real media process, with TaskDesk
       if (keptFrames === undefined) return
       const raw = join(keptFrames, 'raw')
       await mkdir(raw, { recursive: true })
-      for (const [index, frame] of frames.entries()) await writeFile(join(raw, `${index + 1}.png`), frame.bytes)
-      await writeFile(join(raw, 'frames.json'), `${JSON.stringify(frames.map((frame, index) => ({ file: `${index + 1}.png`, timestampUs: frame.timestampUs, earliestUs: frame.earliestUs, identity: frame.identity })), null, 2)}\n`)
+      for (const [index, frame] of frames.entries()) await writeFile(join(raw, `${index + 1}.${frame.format}`), frame.bytes)
+      await writeFile(join(raw, 'frames.json'), `${JSON.stringify(frames.map((frame, index) => ({ file: `${index + 1}.${frame.format}`, timestampUs: frame.timestampUs, earliestUs: frame.earliestUs, identity: frame.identity })), null, 2)}\n`)
     })
     const recorded = await typeFor(interaction, 5000)
     stop.abort()
@@ -272,6 +272,8 @@ describe('capture of a real macOS app into the real media process, with TaskDesk
     assert.equal(report.source, 'window-crop')
     assert.deepEqual(ending.identity, { runId: owner.runId, ...identity })
     assert.equal(ending.frames.received, report.frames.sent)
+    assert.ok(frames.every((frame) => frame.format === 'jpeg'), 'every frame went to the recorder as a JPEG')
+    assert.equal(ending.frames.undecodable, 0, 'Playwright’s ffmpeg decoded every frame')
     assert.deepEqual(matched.unmapped, [], 'the frame map accounts for every video frame')
     for (const entry of matched.matched) {
       if (entry.nearestOther === undefined) continue

@@ -1,4 +1,3 @@
-import type { RuntimeIdentity } from '../driver/contract.ts'
 import type { MediaExit } from './client.ts'
 import type { EncoderProbe, Ended, FrameSequence, FrameSequenceRequest, Hello, LeftoverFile, Leftovers, Released, StartRecording } from './protocol.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
@@ -10,7 +9,7 @@ import { MEDIA_PROTOCOL_VERSION } from './protocol.ts'
 import { findPlaywrightFfmpeg, probeFfmpeg } from './playwright-ffmpeg.ts'
 import { PlaywrightRecording } from './playwright-recording.ts'
 
-// The recorder a run uses for its browsers and Electron apps, in Retest's own process over Playwright's own ffmpeg
+// The recorder a run uses for every session it records, in Retest's own process over Playwright's own ffmpeg
 // (decision D37 of the round). It answers what the run asks of its media process, as `retest-media` does: its greeting
 // and encoder probe, recordings, the kept frames of an interval, their release, what killed runs left, and its close.
 // It starts no program of its own: each recording starts one ffmpeg, which ends with it.
@@ -20,20 +19,6 @@ export type PlaywrightMediaLocation = { readonly executable: string; readonly ff
 
 // How long one look at Playwright's ffmpeg may take while the recorder starts.
 const probeTimeoutMs = 10_000
-
-/** The recorder a session records with: the one in Retest's own process over Playwright's ffmpeg, or `retest-media`. */
-export type SessionRecorder = 'playwright' | 'retest-media'
-
-/**
- * Which recorder a session records with, from what it runs on: Retest's own process for a web page or an Electron
- * window, `retest-media` for a phone's or a Mac app's screen, whose PNG frames Playwright's ffmpeg cannot decode
- * (decision D67 of the round). A run that records both kinds has both recorders.
- *
- * @example sessionRecorder({ kind: 'macos', bundleId, appPath, processIds }) // 'retest-media'
- */
-export function sessionRecorder(runtime: RuntimeIdentity): SessionRecorder {
-  return runtime.kind === 'web' ? 'playwright' : 'retest-media'
-}
 
 /**
  * Finds Playwright's ffmpeg for a run that records on the Playwright driver. A media binary or ffmpeg the run was given

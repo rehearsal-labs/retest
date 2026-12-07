@@ -1,4 +1,5 @@
 import type { AppBuild, NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../driver/contract.ts'
+import type { FrameFormat } from '../media/protocol.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ExecutorBuild, NativePinSet } from './executors.ts'
 import type { AppBundle, PinnedExecutionIdentity, SimulatorDevice } from './identity.ts'
@@ -193,17 +194,17 @@ export async function deleteSimulator(tools: NativeTools, udid: string, bounds: 
 }
 
 /**
- * A PNG of the simulator's display, read by simctl: a capture source of its own, apart from WebDriverAgent's.
+ * A PNG or JPEG of the simulator's display, read by simctl: a capture source of its own, apart from WebDriverAgent's.
  *
  * @example await simulatorScreenshot(systemTools, udid, { timeoutMs: 15_000 })
  */
-export async function simulatorScreenshot(tools: NativeTools, udid: string, bounds: RequestBounds): Promise<{ readonly ok: true; readonly png: Uint8Array } | { readonly ok: false; readonly result: CommandResult }> {
+export async function simulatorScreenshot(tools: NativeTools, udid: string, bounds: RequestBounds, format: FrameFormat = 'png'): Promise<{ readonly ok: true; readonly image: Uint8Array } | { readonly ok: false; readonly result: CommandResult }> {
   const folder = await mkdtemp(join(tmpdir(), 'retest-simctl-io-'))
   try {
-    const path = join(folder, 'display.png')
-    const result = await simctl(tools, ['io', udid, 'screenshot', '--type=png', path], bounds)
+    const path = join(folder, `display.${format === 'png' ? 'png' : 'jpg'}`)
+    const result = await simctl(tools, ['io', udid, 'screenshot', `--type=${format}`, path], bounds)
     if (result.code !== 0) return { ok: false, result }
-    return { ok: true, png: new Uint8Array(await readFile(path)) }
+    return { ok: true, image: new Uint8Array(await readFile(path)) }
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
@@ -643,10 +644,10 @@ class IosAppDriver implements NativeAppDriver {
     return simulatorAppProcesses(this.#tools, this.#runtime.udid, this.bundle.bundleId, bounds)
   }
 
-  async capture(source: CaptureSource, bounds: RequestBounds): Promise<DriverAnswer<Uint8Array>> {
+  async capture(source: CaptureSource, bounds: RequestBounds, format?: FrameFormat): Promise<DriverAnswer<Uint8Array>> {
     if (source === 'executor-screen') return this.#executor.screenshot(bounds)
-    const taken = await simulatorScreenshot(this.#tools, this.#runtime.udid, bounds)
-    if (taken.ok) return { status: 'answered', value: taken.png, durationMs: 0 }
+    const taken = await simulatorScreenshot(this.#tools, this.#runtime.udid, bounds, format)
+    if (taken.ok) return { status: 'answered', value: taken.image, durationMs: 0 }
     return { status: 'failed', failure: simctlFailure('xcrun simctl io screenshot', taken.result), input: 'not_sent' }
   }
 
