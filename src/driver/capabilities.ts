@@ -43,15 +43,6 @@ export type Capability = NamedCapability | ExtraCapability
 /** Every named capability, in the order part 5 lists them. */
 export const capabilityNames: readonly NamedCapability[] = Object.values(capabilityGroups).flat()
 
-/**
- * Whether a text names a capability: one the contract names, or `extra.` and a name.
- *
- * @example isCapability('swipe') // true
- */
-export function isCapability(text: string): text is Capability {
-  return capabilityNames.some((name) => name === text) || /^extra\.[A-Za-z][A-Za-z0-9]*$/.test(text)
-}
-
 /** The drivers that declare capabilities: the Playwright driver, and the native drivers. */
 export type DriverId = 'playwright' | 'webdriveragent' | 'mac2' | 'agent-device'
 
@@ -144,12 +135,6 @@ export function locatorFormUndeclared(declaration: DriverDeclaration, locators: 
     if (member !== undefined) return notSupported(declaration, { capability: 'locatorForms', cannot: `find with ${member}`, details: { finder: member } })
   }
   return undefined
-}
-
-/** Whether a failure is the one error, for a capability. */
-export function isNotSupported(failure: Failure): boolean {
-  const capability = failure.details?.['capability']
-  return failure.class === 'unsupported' && typeof capability === 'string' && typeof failure.details?.['driver'] === 'string'
 }
 
 /**

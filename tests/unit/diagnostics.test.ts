@@ -345,10 +345,14 @@ describe('diagnostics policy and attempt reporting', () => {
       const lines = diagnosticsCardLines([{ app: 'web', sessionId: 's:web', path: 'diagnostics/a.jsonl', scope: pageScope, console: consoleCounts, network: networkCounts }], 'run')
       assert.deepEqual(lines, [
         { label: 'Diagnostics', value: `web: ${describeConsole(consoleCounts)} · ${describeNetwork(networkCounts)} · ${join('run', 'diagnostics/a.jsonl')}` },
-        { label: 'Scope', value: 'web: console covers top level document, same process frames, dedicated workers; network covers top level document, same process frames' },
       ])
       assert.equal(describeConsole({ ...consoleCounts, runtimeErrors: 0, handledLater: 1 }), 'console 4 entries, 1 error, 2 warnings, 1 handled later, 1 cut')
       assert.deepEqual(diagnosticsCardLines([{ sessionId: 's:page', console: { state: 'disabled' }, network: { state: 'disabled' } }], 'run'), [{ label: 'Diagnostics', value: 'capture disabled' }])
+      const electronScope = { ...pageScope, console: { ...pageScope.console, notCovered: ['main_process' as const, 'other_windows' as const] }, network: { ...pageScope.network, notCovered: ['main_process' as const, 'other_windows' as const] } }
+      const electronLines = diagnosticsCardLines([{ app: 'desktop', sessionId: 's:desktop', path: 'diagnostics/e.jsonl', scope: electronScope, console: consoleCounts, network: networkCounts }], 'run')
+      assert.equal(electronLines.length, 2)
+      assert.equal(electronLines[1]?.label, 'Scope')
+      assert.match(electronLines[1]?.value ?? '', /^desktop: An Electron app's main process runs outside its windows/)
     })
 
     test('add up across tests only what is worth a look', () => {
@@ -586,8 +590,10 @@ describe('diagnostics in runs', () => {
       assert.match(saves.failure?.message ?? '', /^The diagnostics policy failed the test: its pages had 1 HTTP error response, and the policy allows none\. Records: \S+:page n1 in diagnostics\/\S+\.jsonl\.$/)
       const policy = ran.events.find((event) => event.type === 'diagnostics.started')
       assert.deepEqual(policy?.type === 'diagnostics.started' ? policy.policy : undefined, { strict: { httpErrors: true } })
-      assert.match(ran.human, new RegExp(`Diagnostics {6}console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n {4}Scope {12}console covers top level document`), 'the card names the counts, the artifact and what it covers')
-      assert.match(ran.agent, new RegExp(`\\n {2}diagnostics console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n {2}scope console covers`))
+      assert.match(ran.human, new RegExp(`Diagnostics {6}console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n`), 'the card names the counts and the artifact')
+      assert.doesNotMatch(ran.human, /\n {4}Scope /)
+      assert.match(ran.agent, new RegExp(`\\n {2}diagnostics console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n`))
+      assert.doesNotMatch(ran.agent, /\n {2}scope /)
       for (const words of ['could not load', 'GET http']) assert.equal(ran.human.includes(words) || ran.agent.includes(words), false, `no report prints ${words}`)
     })
 

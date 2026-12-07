@@ -3,6 +3,7 @@ import type { ScreenshotItem } from './evidence-status.ts'
 import type { Markup } from './markup.ts'
 import { missingFileView } from './artifact-files.ts'
 import { html } from './markup.ts'
+import { capitalized } from '../../protocol/screenshot.ts'
 
 /**
  * A picture of the run folder, linked to its file, or a frame standing where it would have been that says why it is
@@ -31,8 +32,4 @@ export function screenshotsView(items: readonly ScreenshotItem[], options: { mis
     return pictureView(item.picture, subject, facts.join(' · '))
   })
   return html`<div class="shots">${shown}</div>`
-}
-
-function capitalized(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 }

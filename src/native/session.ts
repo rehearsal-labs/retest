@@ -709,7 +709,7 @@ function checkedTimeout(timeoutMs: number): number | undefined {
 
 // A stop takes its class from the signal's reason when that is a failure, and counts as a timeout otherwise, as the
 // session contract says.
-function stopFailure(reason: unknown, input: InputDispatch): Failure {
+export function stopFailure(reason: unknown, input: InputDispatch): Failure {
   const parsed = parse(failureSchema, reason)
   const cause: Failure = parsed.ok ? parsed.value : { class: 'timeout', message: 'The time for the request ran out.' }
   const said = input === 'not_sent' ? 'Retest stopped before it sent the request.' : 'The request had gone; it is not taken back, so it may have taken effect.'

@@ -217,10 +217,10 @@ describe('help, version and commands', () => {
     ]) {
       assert.ok(stdout.includes(option), option)
     }
-    for (const unbuilt of ['--watch', '--retries', '--dry-run', '--repeat-each', 'github', 'junit', '--project']) {
+    for (const unbuilt of ['--watch', '--retries', '--dry-run', '--repeat-each', 'github', '--project']) {
       assert.ok(!stdout.includes(unbuilt), unbuilt)
     }
-    assert.match(stdout, /--reporter <name> {9}Terminal output: human, jsonl, agent or html\./)
+    assert.match(stdout, /--reporter <name> {9}Terminal output: human, jsonl, agent, html or junit\./)
     assert.match(stdout, /Add :line to a file/)
     assert.match(
       stdout,
@@ -455,8 +455,8 @@ describe('terminal colour, marks and pipes', () => {
 
   test('the install reports draw the marks they are given', () => {
     const refused = { ok: false, message: 'Nothing is pinned here.', stopped: false } as const
-    assert.equal(describeResult('electron', refused, createStyle(false, consoleMarks)).startsWith('  × electron'), true)
-    assert.equal(describeResult('electron', refused, createStyle(false)).startsWith('  ✗ electron'), true)
+    assert.equal(describeResult('mac2', refused, createStyle(false, consoleMarks)).startsWith('  × mac2'), true)
+    assert.equal(describeResult('mac2', refused, createStyle(false)).startsWith('  ✗ mac2'), true)
     assert.equal(renderMediaInstall(refused, consoleMarks), '  × media            Nothing is pinned here.\n')
     assert.equal(renderMediaInstall(refused), '  ✗ media            Nothing is pinned here.\n')
   })

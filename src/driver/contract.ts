@@ -279,8 +279,9 @@ export interface NavigationCapability {
   readonly url: string | undefined
   /**
    * Reads the page's address, its title and whether its visible text holds each query, within `timeoutMs`. Sends
-   * no input. The visible text is `document.body.innerText` of the top-level document, read by `pageTextHolds`,
-   * and never leaves the page: only the answers do, one for each query.
+   * no input. The visible text is `document.body.innerText` of the top-level document, its whitespace normalised as
+   * locators normalise it, and lowercased when the query ignores case. It never leaves the page: only the answers do,
+   * one for each query.
    */
   readPage(queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading>
   /**

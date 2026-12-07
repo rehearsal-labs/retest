@@ -32,6 +32,7 @@ import { Operation } from './operation.ts'
 import { hostTime } from './run-time.ts'
 import { callerLocation, describeLine } from './source-location.ts'
 import { testContext } from './test-context.ts'
+import { capitalize } from '../protocol/dialogs.ts'
 
 export type TestRunOptions = {
   testId: string
@@ -1104,10 +1105,6 @@ export class TestRun {
   }
 }
 
-function capitalize(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
-}
-
 // An action's options are refused under the method the test called. A press with no element came from the keyboard,
 // and the keyboard's own controls and an alert's answers are commands whose kind no test writes.
 function calledMethod(command: ActionCommand): string {
@@ -1145,6 +1142,6 @@ function started(action: (() => unknown) | undefined): Promise<unknown> {
   }
 }
 
-function lineOrNull(location: SourceLocation | undefined): string | null {
+export function lineOrNull(location: SourceLocation | undefined): string | null {
   return location === undefined ? null : formatLine(location)
 }

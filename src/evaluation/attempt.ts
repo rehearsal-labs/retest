@@ -29,7 +29,7 @@ import { bounded } from '../runner/bounded.ts'
 import { readAnswer, unsentSettingsOf } from './answer.ts'
 import { gatherEvidence, sha256 } from './evidence.ts'
 import { buildRequest, citable, settle } from './judging.ts'
-import { evidenceKindOf, judgeAccepts } from './judges.ts'
+import { abortedPromise, evidenceKindOf, judgeAccepts } from './judges.ts'
 import { checkEffect } from './policy.ts'
 
 /**
@@ -503,9 +503,4 @@ function stopReason(signal: AbortSignal): string {
   const reason: unknown = signal.reason
   if (typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string') return reason.message
   return 'The check was stopped before its answer came.'
-}
-
-function abortedPromise(signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
-  return new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
 }

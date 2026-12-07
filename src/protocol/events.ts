@@ -289,6 +289,8 @@ type AssertionFields = TestScope & {
   actual: TruncatedText | null
   comparison?: string
   attempts: number
+  /** How many looks sent for this check got no answer. Absent when every look answered. */
+  unanswered?: number
   timeoutMs?: number
   durationMs: number
   location?: SourceLocation
@@ -958,6 +960,7 @@ const assertionFields = {
   actual: s.nullable(truncatedTextSchema),
   comparison: s.optional(s.string()),
   attempts: count,
+  unanswered: s.optional(count),
   timeoutMs: s.optional(count),
   durationMs: duration,
   location: s.optional(sourceLocationSchema),

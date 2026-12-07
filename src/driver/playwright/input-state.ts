@@ -186,7 +186,7 @@ function plainLines(lines: readonly string[]): string[] {
   return lines.map(plainLine).filter((line) => line.length > 0)
 }
 
-function firstLine(error: unknown): string {
+export function firstLine(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   return message.split('\n')[0] ?? ''
 }

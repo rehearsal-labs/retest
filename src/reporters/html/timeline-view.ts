@@ -18,6 +18,7 @@ import {
   describeInboxRead,
   describeLeaseExpired,
   describeLocks,
+  describeLooksCount,
   describePage,
   describePreparation,
   describeResources,
@@ -48,11 +49,11 @@ const deepest = 6
  * A test's events as a table, in order: steps, actions, navigations, checks with the looks they rested on, host checks,
  * screenshots, AI checks and diagnostics, each at its time since the test's first event. A test with a variant names
  * the app of each row about a page. Every row carries its moment on the run's clock, which a recording's own clock maps
- * to its video.
+ * to its video. An event with a panel shows it under its row, to open.
  *
- * @example timelineView(test, record.events)
+ * @example timelineView(test, record.events, stepPanels(test, record.events, files).panels)
  */
-export function timelineView(test: TestResult, events: readonly TestEvent[]): Markup {
+export function timelineView(test: TestResult, events: readonly TestEvent[], panels?: ReadonlyMap<TestEvent, Markup>): Markup {
   if (events.length === 0) return html`<p class="gap">No steps are shown: the run folder holds no events for this test.</p>`
   const start = events[0]?.elapsedMs ?? 0
   // A popup's steps are the popup's own, so a test that was given one names the app of every row, as a variant does.
@@ -65,7 +66,8 @@ export function timelineView(test: TestResult, events: readonly TestEvent[]): Ma
     if (event.type === 'step.finished') depth = Math.max(0, depth - 1)
     const described = entry.kind === 'event' ? describe(entry, stepNames) : { what: describeLooks(entry.looks, entry.last) }
     const app = named && isPageEvent(event) ? event.session : undefined
-    rows.push(row({ described, offsetMs: event.elapsedMs - start, elapsedMs: event.elapsedMs, app, depth, named, jump: (test.recordings?.length ?? 0) > 0 }))
+    const panel = entry.kind === 'event' ? panels?.get(entry.event) : undefined
+    rows.push(row({ described, offsetMs: event.elapsedMs - start, elapsedMs: event.elapsedMs, app, depth, named, jump: (test.recordings?.length ?? 0) > 0, panel }))
     if (event.type === 'step.started') {
       stepNames.set(event.stepId, event.name)
       depth += 1
@@ -75,9 +77,9 @@ export function timelineView(test: TestResult, events: readonly TestEvent[]): Ma
   return html`<div class="table-wrap"><table class="timeline"><thead><tr><th scope="col">Time</th>${appHead}<th scope="col">Step</th><th scope="col">Took</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
-type RowParts = { described: Described; offsetMs: number; elapsedMs: number; app: string | undefined; depth: number; named: boolean; jump: boolean }
+type RowParts = { described: Described; offsetMs: number; elapsedMs: number; app: string | undefined; depth: number; named: boolean; jump: boolean; panel: Markup | undefined }
 
-function row({ described, offsetMs, elapsedMs, app, depth, named, jump }: RowParts): Markup {
+function row({ described, offsetMs, elapsedMs, app, depth, named, jump, panel }: RowParts): Markup {
   const { mark, what, took, failure, details = [] } = described
   const marked = mark === undefined ? '' : html`<span class="status ${markClasses[mark]}">${marks[mark]}</span> `
   const failed = failure === undefined ? '' : html` <span class="status status-failed">${failure}</span>`
@@ -87,7 +89,7 @@ function row({ described, offsetMs, elapsedMs, app, depth, named, jump }: RowPar
   const appCell = named ? html`<td class="app">${app ?? ''}</td>` : ''
   const rowClass = mark === 'failed' ? html` class="row-failed"` : ''
   const words = jump ? html`<button type="button" class="jump-step words" data-jump-step data-elapsed-ms="${elapsedMs}"${app === undefined ? '' : html` data-jump-app="${app}"`}>${what}</button>` : html`<span class="words">${what}</span>`
-  return html`<tr${rowClass} data-elapsed-ms="${elapsedMs}"><td class="time">${formatDuration(offsetMs)}</td>${appCell}<td class="what${indent}">${marked}${words}${failed}${under}</td><td class="number">${took === undefined ? '' : formatDuration(took)}</td></tr>`
+  return html`<tr${rowClass} data-elapsed-ms="${elapsedMs}"><td class="time">${formatDuration(offsetMs)}</td>${appCell}<td class="what${indent}">${marked}${words}${failed}${under}${panel}</td><td class="number">${took === undefined ? '' : formatDuration(took)}</td></tr>`
 }
 
 function isPageEvent(event: TestEvent): boolean {
@@ -242,7 +244,7 @@ const resumedWords: Record<EventOfType<'capture.resumed'>['endedBy'], string> = 
 }
 
 // A run from before titles and causes has neither, and the row claims neither.
-function describeNavigation(event: EventOfType<'navigation'>): string {
+export function describeNavigation(event: EventOfType<'navigation'>): string {
   const cause = event.cause === undefined ? '' : `, ${causes[event.cause]}`
   return `navigated to ${describePage(event.url, event.title)}${cause}`
 }
@@ -254,7 +256,7 @@ type AssertionEvent = EventOfType<'assertion.passed'> | EventOfType<'assertion.f
 function describeAssertion(event: AssertionEvent, looks: readonly Look[]): Described {
   const passed = event.type === 'assertion.passed'
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
-  const notes = [...(looks.length === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
+  const notes = [...(looks.length === 0 && (event.unanswered ?? 0) === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
   const described: Described = {
     what: `${event.matcher}${target}`,
     mark: passed ? 'passed' : 'failed',
@@ -266,19 +268,21 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[]): Descr
 }
 
 function looksDetail(event: AssertionEvent, looks: readonly Look[]): string[] {
-  if (looks.length === 0) return []
-  const looked = `looked ${plural(looks.length, 'time')}`
+  const unanswered = event.unanswered ?? 0
+  if (looks.length === 0 && unanswered === 0) return []
+  const looked = describeLooksCount(unanswered > 0 ? event.attempts : looks.length, unanswered)
+  if (looks.length === 0) return [looked]
   if (event.observationId === undefined) return [`${looked}, last ${describeLook(looks.at(-1))}`]
   const named = looks.find((look) => look.observationId === event.observationId)
   return [`${looked}, ${event.type === 'assertion.passed' ? 'passed' : 'failed'} on ${named === undefined ? event.observationId : describeLook(named)}`]
 }
 
-function describeLook(look: Look | undefined): string {
+export function describeLook(look: Look | undefined): string {
   return look === undefined ? '' : `${look.observationId}: ${describeObserved(look.observed)}`
 }
 
 // Looks no check claimed, such as those of a check the run stopped while it looked.
-function describeLooks(looks: readonly Look[], last: Look): string {
+export function describeLooks(looks: readonly Look[], last: Look): string {
   const looked = `looked at ${describeLocator(last.locator)}`
   return looks.length === 1 ? `${looked}, ${describeLook(last)}` : `${looked} ${plural(looks.length, 'time')}, last ${describeLook(last)}`
 }

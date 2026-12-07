@@ -511,7 +511,7 @@ function scaleSentence(picture: PictureSize, expected: PictureSize, named: strin
   return ` The picture was taken at a device scale factor of ${picture.scale}, and ${named} at ${expected.scale}.`
 }
 
-function capitalized(text: string): string {
+export function capitalized(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 }
 

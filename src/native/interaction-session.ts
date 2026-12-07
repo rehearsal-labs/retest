@@ -15,9 +15,8 @@ import type { CaptureSource, NativeAppSession, NativeCapture, NativeReference, P
 import type { ExecutorAnswer, ExecutorClient, ExecutorSession, Rect, RequestBounds } from './webdriver-client.ts'
 import { waitUntilDeadline } from '../assertions/wait-before-read.ts'
 import { Deadline } from '../protocol/deadline.ts'
-import { errorMessage, failureSchema } from '../protocol/failures.ts'
+import { errorMessage } from '../protocol/failures.ts'
 import { describeLocator } from '../protocol/locator.ts'
-import { parse } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { locatorSubject, waitUntilActionable } from './actionability.ts'
 import { answerAlert, readAlert } from './alerts.ts'
@@ -30,7 +29,7 @@ import { automationOverlayPids, coveringWindows, readWindowsOnScreen, windowsOnS
 import { listProcesses, ProcessListUnread } from './processes.ts'
 import { SecureFieldMemory } from './secure-fields.ts'
 import { redactNativeFailure } from './output.ts'
-import { NativeError, SerialLane } from './session.ts'
+import { NativeError, SerialLane, stopFailure } from './session.ts'
 import { ExecutorElements, inputDispatch } from './webdriver-client.ts'
 
 // The interaction half of a native session. It wraps a `NativeAppSession`, which owns the app's lifecycle, its scoped
@@ -764,13 +763,4 @@ function holdsCentre(window: Rect, frame: Rect): boolean {
   const x = frame.x + frame.width / 2
   const y = frame.y + frame.height / 2
   return x >= window.x && x < window.x + window.width && y >= window.y && y < window.y + window.height
-}
-
-// A stop takes its class from the signal's reason when that is a failure, and counts as a timeout otherwise, as the
-// session contract says.
-function stopFailure(reason: unknown, input: InputDispatch): Failure {
-  const parsed = parse(failureSchema, reason)
-  const cause: Failure = parsed.ok ? parsed.value : { class: 'timeout', message: 'The time for the request ran out.' }
-  const said = input === 'not_sent' ? 'Retest stopped before it sent the request.' : 'The request had gone; it is not taken back, so it may have taken effect.'
-  return { class: cause.class, message: `${cause.message} ${said}`, details: { ...cause.details, inputSent: input } }
 }

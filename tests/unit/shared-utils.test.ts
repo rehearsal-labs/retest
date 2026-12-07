@@ -1261,6 +1261,19 @@ describe('guide command', () => {
       for (const topic of topicNames()) {
         assert.match(stdout, new RegExp(`^- \\[${topic}\\]\\(references/${topic}\\.md\\): \\S.*$`, 'm'), topic)
       }
+      const lines = skillText('SKILL.md').trimEnd().split('\n')
+      assert.ok(lines.length < 60, `SKILL.md has ${lines.length} lines, expected under 60`)
+      assert.match(stdout, /^# Retest\n\n[\s\S]*?## Write, run and read one test\n/)
+      assert.doesNotMatch(stdout.slice(0, 300), /fix the app/i)
+      assert.match(stdout, /secrets:\s*\{\s*password:\s*env\('[^']+'\)\s*\}/)
+      assert.match(stdout, /fill\(secret\('password'\)\)/)
+      assert.match(stdout, /a red check means the app is wrong until you prove otherwise/)
+      assert.match(stdout, /tool_timeout_sec = 600/)
+      assert.match(stdout, /write `npx retest` for every call/)
+      assert.match(stdout, /`look` tool with `session: "s1"`/)
+      assert.match(stdout, /no raw Playwright access is a clean pass/)
+      assert.doesNotMatch(stdout, /\buser\b|;/)
+      assert.doesNotMatch(skillText('references/shape.md'), /env\('APP_PASSWORD'\)/)
     })
 
     test('prints each topic exactly as its file holds it', async () => {
@@ -1271,6 +1284,27 @@ describe('guide command', () => {
         assert.equal(stdout, skillText(`references/${topic}.md`), topic)
       }
       assert.match((await call(['guide', 'rules'])).stdout, /^# The nine rules\n/)
+    })
+
+    test('lists and prints the user documentation pages under docs/', async () => {
+      const index = await call(['guide', 'docs'])
+      assert.equal(index.code, 0, index.stderr)
+      assert.match(index.stdout, /^# Documentation pages\n/)
+      assert.match(index.stdout, /^- docs\/start: Get started$/m)
+      assert.match(index.stdout, /^- docs\/write: Write tests$/m)
+      assert.match(index.stdout, /^- docs\/reference\/cli: CLI reference$/m)
+      assert.doesNotMatch(index.stdout, /releasing|architecture|migrating-to-0\.6|compatibility/)
+      const start = await call(['guide', 'docs/start'])
+      assert.equal(start.code, 0, start.stderr)
+      assert.match(start.stdout, /^# Get started\n/)
+      const docsWrite = await call(['guide', 'docs/write'])
+      assert.equal(docsWrite.code, 0, docsWrite.stderr)
+      assert.match(docsWrite.stdout, /^# Write tests\n/)
+      const refCli = await call(['guide', 'docs/reference/cli'])
+      assert.equal(refCli.code, 0, refCli.stderr)
+      assert.match(refCli.stdout, /^# CLI reference\n/)
+      const bare = await call(['guide', 'start'])
+      assert.equal(bare.code, 2)
     })
 
     test('an unknown topic fails, with the topic it is close to or else every topic', async () => {
@@ -1294,7 +1328,7 @@ describe('guide command', () => {
 
     test('is in the list of commands, which points coding agents to it', async () => {
       const { stdout } = await call(['--help'])
-      assert.match(stdout, /\n {2}guide \[topic\] {13}Print a topic of the skill that teaches coding agents Retest\n/)
+      assert.match(stdout, /\n {2}guide \[topic\] {13}Print a skill topic or a documentation page\n/)
       assert.match(stdout, /\nCoding agents learn to fix and write tests with retest guide\.\n/)
     })
   })

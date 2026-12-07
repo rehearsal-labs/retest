@@ -422,12 +422,12 @@ function isTrue(value: JsonValue): boolean {
 }
 
 // The tree writes frames as the executor rounds them for XML; within half a point is the same frame.
-function sameFrame(first: Rect, second: Rect): boolean {
+export function sameFrame(first: Rect, second: Rect): boolean {
   const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.5
   return near(first.x, second.x) && near(first.y, second.y) && near(first.width, second.width) && near(first.height, second.height)
 }
 
-function describeFrame(frame: Rect): string {
+export function describeFrame(frame: Rect): string {
   return `${frame.x},${frame.y} ${frame.width}x${frame.height}`
 }
 
@@ -484,7 +484,7 @@ const reachAdvice: Readonly<Record<Extract<Check, 'alert' | 'keyboard' | 'hittab
   front: 'Bring the app to the front with nothing over it, then act on it.',
 }
 
-function capitalise(text: string): string {
+export function capitalise(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 

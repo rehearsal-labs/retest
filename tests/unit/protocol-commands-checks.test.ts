@@ -18,11 +18,9 @@ import {
   hostCheckResultSchema,
   hostChecksFor,
   matchesAddress,
-  normalizePageText,
-  pageTextHolds,
   unmatchedHostCheckKeys,
 } from '../../src/protocol/host-check.ts'
-import { keyStrokes, namedKeys, parseKey } from '../../src/protocol/keys.ts'
+import { namedKeys, parseKey } from '../../src/protocol/keys.ts'
 import {
   checkRecordProblem,
   containsAnything,
@@ -38,7 +36,6 @@ import {
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
 import {
   formatObservationId,
-  isObservationId,
   observedItemTextLimit,
   observedRecord,
   observedRecordSchema,
@@ -76,6 +73,7 @@ import { maxTimeout } from '../../src/protocol/timeouts.ts'
 import { mustCheckRule, mustCheckWarning } from '../../src/protocol/warnings.ts'
 import { wordedAnswer } from '../../src/runner/rule-facts.ts'
 import { observationOf } from '../support/observation.ts'
+import { normalizePageText, pageTextHolds } from '../support/page-text.ts'
 
 describe('select and option choices', () => {
   const selected: RetestEvent = {
@@ -483,7 +481,7 @@ describe('trust rules and refusals', () => {
   })
 })
 
-describe('parseKey and keyStrokes', () => {
+describe('parseKey', () => {
   function accepted(text: string): Key {
     const parsed = parseKey(text)
     assert.ok(parsed.ok, `expected ${JSON.stringify(text)} to be a key`)
@@ -522,11 +520,6 @@ describe('parseKey and keyStrokes', () => {
     assert.deepEqual(accepted('Alt+ArrowLeft'), { kind: 'named', name: 'ArrowLeft', held: ['Alt'] })
     assert.deepEqual(accepted('Control++'), { kind: 'character', character: '+', shift: false, held: ['Control'] })
     assert.deepEqual(accepted('Control+/'), { kind: 'character', character: '/', shift: false, held: ['Control'] })
-
-    assert.equal(keyStrokes(accepted('Enter')), 1)
-    assert.equal(keyStrokes(accepted('Shift+Tab')), 2)
-    assert.equal(keyStrokes(accepted('Control+Alt+Delete')), 3)
-    assert.equal(keyStrokes(accepted('A')), 1, 'an uppercase letter holds no Shift key of its own')
   })
 
   test('refuses unknown keys, invalid or repeated modifiers, non-printable characters and Shift+letter', () => {
@@ -853,9 +846,5 @@ describe('observedRecord and observation ids', () => {
 
     assert.deepEqual([1, 2, 13].map(formatObservationId), ['o1', 'o2', 'o13'])
     for (const sequence of [0, -1, 1.5, Number.NaN, 2 ** 53]) assert.throws(() => formatObservationId(sequence), RangeError)
-    for (const id of ['o1', 'o9', 'o10', 'o123456']) assert.equal(isObservationId(id), true, id)
-    for (const id of ['', 'o', 'o0', 'o01', 'O1', '1', 'o-1', 'o1.5', ' o1', 'o1 ', 'o1\n', 'observation-1', 'oo1']) {
-      assert.equal(isObservationId(id), false, JSON.stringify(id))
-    }
   })
 })
