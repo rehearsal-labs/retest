@@ -39,13 +39,11 @@ A run is valid only when every expected test passed and the process exited 0. Me
 
 ## Rules
 
-From the plan's methodology section.
-
 - Both fixtures are always published together.
 - Both tools run on their defaults. A Playwright row with one worker is the like-for-like comparison for a single file, and the default-workers row is what a user gets.
 - The row "Retest, on Playwright's own spec files" runs the Playwright project's files unchanged through `retest run --playwright`, so the two tools are compared on the very same files.
 - The rows where Retest is slower stay in.
-- Never compared to Vitest. It is a unit runner.
+- Never compared to a unit test runner.
 
 <a id="recording-measurements"></a>
 ## Recording measurements
@@ -60,7 +58,7 @@ lockf -t 0 /tmp/retest-heavy-gate.lock sh benchmarks/recording-session.sh \
   "$PWD/.retest/benchmarks/<fresh-session>" /tmp/retest-measurements-workspace
 ```
 
-The lock stays held for the entire script. Run no tests during the session, including unit tests. Preflight refuses an active test, automation browser, simulator, media process or benchmark. The founder-authorized idle test child 36744 is recorded and left untouched. It must remain at 0% CPU. Preflight stores process names and resource summaries, without unrelated command arguments. A personal browser or development service contributes host load and is named in the session report.
+The lock stays held for the entire script. Run no tests during the session, including unit tests. Preflight refuses an active test, automation browser, simulator, media process or benchmark. Preflight stores process names and resource summaries, without unrelated command arguments. A personal browser or development service contributes host load and is named in the session report.
 
 Cold means a new empty `NODE_COMPILE_CACHE` for each sample. Warm means one successful uncounted priming run with the same cache, followed by the measured run. Both launch a fresh CLI, browser and isolated context. Neither clears OS filesystem caches or keeps a browser alive. Servers are started before the CLI timer. Off/on order alternates between repetitions. Five measured repetitions per cell are required; report median, min/max and quartiles. JSON also holds nearest-rank p95, which equals the observed maximum with five samples and is not a reliable population tail estimate.
 

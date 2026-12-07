@@ -52,6 +52,6 @@ npm run test:types
 | Local setup, test suites, synchronization rules, code style | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Source tree, driver contract, execution, evidence, processes | [docs/architecture.md](docs/architecture.md) |
 | Nine trust rules (R1 to R9) and mapped test cases | [docs/rules.md](docs/rules.md) |
-| Config, test API, CLI flags, platform limits | [docs/guide.md](docs/guide.md) |
+| Start, write, run, fix, CI, platforms and reference | [docs/start.md](docs/start.md), [docs/reference/README.md](docs/reference/README.md) |
 | Release and manual CI gate commands | [docs/releasing.md](docs/releasing.md) |
 | Shipped coding-agent skill | [skill/SKILL.md](skill/SKILL.md) |

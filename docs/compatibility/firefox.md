@@ -1,6 +1,6 @@
 # Firefox
 
-Retest drives Firefox through the Playwright driver, on the Firefox build that Playwright 1.65.1 installs (`retest install firefox`), on macOS, Linux and Windows. The [guide](../guide.md#firefox) says how to configure a Firefox target. This page lists where Firefox ends a shared case otherwise than Chrome, and why.
+Retest drives Firefox through the Playwright driver, on the Firefox build that Playwright 1.65.1 installs (`retest install firefox`), on macOS, Linux and Windows. [Run tests](../run.md#browsers-and-targets) says how to configure a Firefox target. This page lists where Firefox ends a shared case otherwise than Chrome, and why.
 
 ## Engine differences
 

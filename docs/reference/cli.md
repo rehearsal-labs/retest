@@ -1,0 +1,109 @@
+# CLI reference
+
+After this page you can look up any Retest command, option, exit code or environment variable.
+
+Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-labs/retest init` before installation. Global flags: `-h`, `--help`, `-v`, `--version`.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `retest init [options]` | Create config, example test, `tests/tsconfig.json`, scripts, `.gitignore`, skills and optional CI workflow |
+| `retest doctor [options]` | Verify Node, browsers, app servers, secrets, pinned builds and macOS permissions without running tests |
+| `retest install [engine...]` | Install Playwright browsers or Retest pinned builds (`electron`, `webdriveragent`, `mac2`, `media`, `supervisor`) |
+| `retest licences [engine]` | Print verified licence notices kept with installed pinned builds |
+| `retest list [files...]` | Collect and list tests with lines, tags, apps and targets without opening a browser |
+| `retest run [files...]` | Run `.retest.ts` files (or `.spec.*` with `--playwright`) |
+| `retest inspect <run-folder>` | Inspect a run folder or one test's timeline without running anything |
+| `retest report <run-folder>` | Write self-contained `report.html` into a run folder |
+| `retest guide [topic]` | Print the coding-agent skill, a skill topic, or a documentation page |
+| `retest session <action> [id]` | Drive a persistent browser session (`open`, `look`, `try`, `close`, `list`) |
+| `retest mcp [options]` | Run the MCP stdio server exposing `run`, `open`, `look`, `try` and `close` |
+| `retest help [command]` | Show help for any command |
+
+## `retest init` options
+
+- `--app <name=url>`: app name and base URL (for example `web=http://localhost:3000`).
+- `--start <command>`: command that starts the app server.
+- `--browser <name>`: `chromium`, `chrome`, `edge`, `firefox` or `webkit`.
+- `--ci <name>`: write a CI workflow (`github` writes `.github/workflows/retest.yml`).
+- `--install` / `--no-install`: run or skip package manager installation.
+- `--no-skill`: skip installing `.agents/skills/retest` and `.claude/skills/retest`.
+- `--yes`: accept defaults for all prompts without flags.
+
+## `retest doctor` options
+
+- `--config <path>`: config path (default `retest.config.ts`).
+
+## `retest install` options
+
+Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msedge`, `electron`, `webdriveragent`, `mac2`, `media`, `supervisor`.
+
+- `--with-deps`: install Linux system libraries with browsers via Playwright's installer.
+- `--offline`: build `media` using `cargo --offline` from already cached crates.
+- `--media-binary <path>` / `--media-mirror <url>`: install a prebuilt media binary only if an exact pinned checksum exists (currently refused until a prebuilt binary is pinned).
+- `--list`: show pinned builds and local cache status without downloading.
+- `--verify`: with `--list`, verify every file hash of each installed pinned build.
+- `--json`: with `--list`, print one JSON document.
+
+## `retest list` options
+
+- `--config <path>`: config file (default `retest.config.ts`).
+- `--grep <text | /pattern/flags>`: filter by full test title.
+- `--tag <expression>`: filter by boolean tag expression (`and`, `or`, `not`, parentheses).
+- `--target <app=name>`: filter by app target (repeatable).
+- `--last-failed`: list tests that did not pass in `.retest/last-run.json`.
+- `--json`: print one JSON document (no JSON Schema published for `list --json`).
+
+## `retest run` options
+
+- `--config <path>`: config file (default `retest.config.ts`).
+- `--browser <name|path>`: run without a config using `chromium`, `firefox`, `webkit` or a Chromium/Chrome binary path. Refused when a config file exists.
+- `--base-url <url | app=url>`: override base URL (repeatable for named apps).
+- `--grep <text | /pattern/flags>`: filter by full title (`g` and `y` flags refused).
+- `--tag <expression>`: filter by declared tag expression.
+- `--target <app=name>`: select target per app (repeatable).
+- `--last-failed`: rerun failures from `.retest/last-run.json`.
+- `--reporter <name>`: `human`, `jsonl`, `agent` or `html`.
+- `--output <dir>`: write run folder to `<dir>` (must be empty or nonexistent; default `.retest/runs/<time>`).
+- `--timeouts <list>`: comma-separated millisecond budgets (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`).
+- `--workers <n>`: parallel test file processes (default half CPU cores, min 1).
+- `--browsers <n>`: browsers per target (default one per worker).
+- `--playwright`: run Playwright `.spec.*` files via `@rehearsal-labs/retest/playwright`.
+- `--allow-only`: permit `test.only` when `CI` is set.
+- `--update-screenshots`: update baselines for `toHaveScreenshot()`.
+- `--strict`: exit 2 on rule warnings and refuse `{ raw: true }` tests.
+- `--headed`: show browser windows (CLI end-to-end and Firefox/WebKit headed not yet checked; Chromium `headless: false` checked).
+- `--agent` / `--no-agent`: force agent or human terminal report.
+- `--keep`: run one test (`file:line`) in the session holder and keep its failing screen open; allowed only with `--config`, `--target` and `--strict`.
+
+## `retest inspect`, `report`, `guide`, `session`, `mcp` options
+
+- **`inspect <run-folder>`:** `--json`, `--test <id>`, `--target <app=name>` (repeatable).
+- **`report <run-folder>`:** no options beyond `-h`/`--help`.
+- **`guide [topic]`:** skill overview (no topic), skill topic (`fix`, `playwright`, `refused`, `rules`, `shape`, `write`), doc index (`docs`), or doc page (`start`, `docs/write`, `reference/cli`, etc.).
+- **`session <open|look|try|close|list> [id]`:** `--config <path>`, `--app <name>` (with `open`), `--target <name>` (with `open`), `--in <part>` (with `look`), `--trace` (with `look`), `--from <file | ->` (with `try`), `--json`.
+- **`mcp`:** `--config <path>`.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Passed and cleaned up (or read/installed/listed cleanly). |
+| `1` | One or more tests failed a check, host check, required AI check, strict diagnostics rule or `session try` line. |
+| `2` | Usage error, invalid config, missing secret, missing browser/build, collection/setup/cleanup failure, lost browser, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or `--strict` refusal. |
+| `130` | Interrupted by SIGINT (Ctrl+C) or programmatic stop. |
+| `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
+
+## Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `CI` | Refuses `test.only` unless `--allow-only` is passed (any value except empty, `0`, `false`) |
+| `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT` | Auto-select compact agent terminal output unless `--reporter` or `--no-agent` is set |
+| `PLAYWRIGHT_BROWSERS_PATH` | Custom folder for Playwright browser installs |
+| `RETEST_DOWNLOAD_MIRROR` | Mirror URL for pinned builds (`electron`); SHA-256 checks still apply |
+| `RETEST_MEDIA_BINARY`, `RETEST_FFMPEG` | Override `retest-media` binary or host `ffmpeg` path for native recordings |
+| `RETEST_NATIVE_WITHHOLDING` | Literal `true` or `false` overriding `recording.nativeWithholding` |
+| `RETEST_SESSION_IDLE_MS`, `RETEST_SESSION_HOLD_MS` | Override session idle timeout (default 30 min) and max hold (default 2 h) in ms |
+| `XDG_RUNTIME_DIR`, `TMPDIR` (`TEMP`, `TMP` on Windows) | Shared temporary/socket location for session holder and raw Playwright sockets |

@@ -1,0 +1,127 @@
+# Phones and desktop
+
+After this page you can configure and run tests for iOS simulator apps, macOS apps, Electron apps, and multi-platform flows, and see what is checked vs not yet checked for Android.
+
+## Platform status
+
+| Platform | Driver | Status |
+| --- | --- | --- |
+| iOS simulator apps | WebDriverAgent (default) | Checked on iOS 26.5 simulator (macOS arm64); swipe, keyboard and alert helpers tested against stand-in only |
+| iOS simulator apps | `agent-device` 0.21.36 (optional peer) | Checked on iOS 26.5 simulator with Xcode 27.0 |
+| macOS apps | `appium-mac2-driver` macOS runner | Checked on macOS arm64; alert helpers tested against stand-in only |
+| Electron apps | Playwright Electron support | Checked with Electron 44.5.1 on macOS arm64 and Windows x64; downloads and popups on macOS only; mocked responses, frames, Linux and packaged apps not yet checked |
+| Android apps | `agent-device` 0.21.36 | Built and unit-tested against a stand-in only; **not yet checked** on an emulator or device |
+| Real iPhones, iPads, Android devices, Windows native apps | None | Not built yet |
+
+## One test across platforms
+
+Declare web, phone and desktop targets in `retest.config.ts` and list `{ apps: ['phone', 'web', 'desk'] }` on a test. See [fixtures/cross-platform/tests/reference-flow.retest.ts](../fixtures/cross-platform/tests/reference-flow.retest.ts) for the full checked flow.
+
+```ts
+import { chrome, defineConfig, env } from '@rehearsal-labs/retest'
+
+const config = defineConfig({
+  apps: {
+    phone: { platform: 'ios-simulator', appPath: './TaskPhone.app', device: 'iPhone 17', runtime: '26.5' },
+    web: chrome({ baseUrl: 'http://127.0.0.1:4310' }),
+    desk: { platform: 'macos', appPath: './TaskDesk.app' },
+  },
+  secrets: { password: env('TASKS_PASSWORD') },
+  secretOrigins: { password: ['dev.retest.fixtures.taskphone', 'dev.retest.fixtures.taskdesk'] },
+})
+```
+
+A test can combine one macOS app, one iOS simulator app and any number of web apps. Two macOS apps or two apps on the same simulator device/runtime in one test are refused because each holds one interactive session.
+
+## iOS simulators and macOS apps
+
+### Prerequisites and build
+
+- macOS arm64 with the pinned Xcode and iOS simulator runtime installed.
+- For macOS apps: Automation Mode enabled without interactive prompts, and Screen Recording permission granted to the terminal or agent running Retest (checked by `retest doctor`).
+- Build the pinned native executors locally from their checkouts with `npx retest install webdriveragent` and `npx retest install mac2`.
+- On Windows, iOS and macOS targets are refused at setup by name while web targets continue.
+
+### Configuration and API
+
+```ts
+phone: {
+  platform: 'ios-simulator',
+  appPath: './TaskPhone.app',
+  device: 'iPhone 17',
+  runtime: '26.5',
+  arguments: ['-reset', '-serviceURL', 'http://127.0.0.1:4310'],
+},
+desk: {
+  platform: 'macos',
+  appPath: './TaskDesk.app',
+  arguments: ['-reset'],
+  environment: { TASK_MODE: 'test' },
+},
+```
+
+- **Finders:** `getByTestId` (accessibility identifier), `getByRole`, `getByLabel`, `getByText`, chaining, `first`, `last`, `nth`. CSS, placeholders, frames and web navigation are refused.
+- **Actions:** `tap` (iOS), `click` (macOS), `fill`, `press`, `scroll`. iOS also exposes `swipe`, `keyboard.wait()`, `keyboard.dismiss()`, `keyboard.dismissFirstRunCard()`, and both expose `alert.accept(label)` and `alert.dismiss(label)` (these helpers are tested against a stand-in only, not yet checked on real targets).
+- **Matchers:** `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toHaveText`, `toHaveValue`, `toBeSelected`, `toHaveCount` (with `.not`). Text checks on editable fields are refused; use `toHaveValue`.
+- **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values are withheld from native tools and app environments.
+- **Isolation:** each iOS test creates and deletes its own fresh simulator. macOS apps keep their app data and keychain; pass `-reset` if your app supports it.
+
+## Phones through `agent-device`
+
+Install the exact optional peer version checked with Retest:
+
+```sh
+npm install --save-dev agent-device@0.21.36
+```
+
+Enable `driver: 'agent-device'` for iOS simulator targets, or declare `platform: 'android'`:
+
+```ts
+phone: { platform: 'ios-simulator', driver: 'agent-device', appPath: './TaskPhone.app', device: 'iPhone 17', runtime: '26.5', arguments: ['-reset'] },
+androidApp: { platform: 'android', appPath: './app-debug.apk', package: 'com.example.tasks', serial: 'emulator-5554' },
+```
+
+- **iOS simulator through `agent-device`:** checked on iOS 26.5 simulator (`tests/integration/agent-device-phone.test.ts`). Creates and deletes a fresh simulator per test, supports `tap`, `fill` (including `secret()`), `press`, `scroll`, standard native finders/matchers, and failure screenshots through `simctl`. Retest checks only for the software keyboard over an element; other covering views rely on `agent-device`'s snapshot. R8 `dialog` (system alerts) is not enforced and reported in `notEnforced`.
+- **Android through `agent-device`:** built and unit-tested against a stand-in only; **not yet checked** on an emulator or real device. Because `agent-device` types text on Android through `adb` process arguments, Retest refuses `secret()` on Android under R1.
+- Not built yet through `agent-device`: `swipe`, keyboard helpers, alerts, element scrolling, recording, diagnostics, launch `environment`, Android launch `arguments`, real devices and Windows.
+
+## Electron apps
+
+Install the pinned Electron 44.5.1 build (macOS arm64 and Windows x64) and pass the printed executable path:
+
+```sh
+npx retest install electron
+```
+
+```ts
+import { defineConfig, electron } from '@rehearsal-labs/retest'
+
+export default defineConfig({
+  apps: {
+    desktop: electron({
+      executablePath: '/path/from/retest-install-electron',
+      appPath: './desktop',
+      // userDataDir: './.electron-data', // optional: persist data across tests
+    }),
+  },
+})
+```
+
+- Each test launches Electron afresh with a temporary data folder (removed at exit) unless `userDataDir` is set. No two targets may share one `userDataDir`. Electron windows open visibly; Electron has no headless mode.
+- The app's first window is the test's `page`. `page.goto()` is refused by name. Additional windows opened via `window.open`, target links or `BrowserWindow` are obtained with `page.popup()` (checked on macOS only; Windows not yet checked).
+- Downloads in the first window work with `page.download()` (checked on macOS only; Windows not yet checked).
+- Secrets require an `http` or `https` origin explicitly listed in `secretOrigins` (`file://` windows and web apps' `baseUrl` origins do not qualify).
+- Refused by name on Electron: `page.goto()`, `page.raw()`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
+- Mocked responses (`page.route`) and locators inside frames on Electron are **not yet checked**.
+
+## Native recording and diagnostics
+
+Phone and macOS app screen recordings use `retest-media` (built locally from shipped Rust source with Rust 1.88+ and host `ffmpeg` on macOS arm64 and Linux x64):
+
+```sh
+npx retest install media
+```
+
+Electron apps record inside Retest with Playwright's `ffmpeg` like web pages (first window only; popups are not recorded).
+
+For native diagnostics, configure `diagnostics: { logs: 'stdout' | 'none', network?: { path, client } }` on a native target to collect owned stdout and an explicit network JSONL log file. Electron's first-window console and network diagnostics are always `partial` because the window starts before capture attaches.

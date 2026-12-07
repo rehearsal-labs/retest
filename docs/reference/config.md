@@ -1,0 +1,109 @@
+# Configuration reference
+
+After this page you can configure every key in `retest.config.ts`, including targets, browser contexts, proxies, locks, leases, diagnostics, recordings and AI judges.
+
+## Top-level keys of `defineConfig`
+
+| Key | Purpose |
+| --- | --- |
+| `apps` | Named apps: `app({ baseUrl?, start?, targets })`, or a single target with optional `baseUrl` and `start` |
+| `defaultApp` | App bound to `page`. Defaults to the only app; required when multiple apps exist and any test omits `apps` |
+| `runs` | Target pairings (`[{ desktop: 'chrome', phone: 'pixel' }]`) when a test uses multiple multi-target apps |
+| `secrets` | Named secret sources: `env('VAR')` or `({ signal }) => string \| Promise<string>` |
+| `secretOrigins` | Additional allowed origins (or native bundle ids) per secret name |
+| `inboxes` | Named mailboxes: `({ signal }) => Promise<InboxMessage[]>` or `{ messages, origins }` |
+| `testIds` | Type-only list or constant object restricting `getByTestId()` at compile time |
+| `testIdAttribute` | Attribute read by `getByTestId()` on web pages (`data-testid` by default; letters, digits, `-`, `_`) |
+| `tags` | Allowed test tags; `--tag` refuses undeclared tags |
+| `states` | Allowed `test.setup` state names |
+| `locks` | Allowed lock names for `test(..., { locks })` |
+| `timeouts` | Millisecond budgets (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`) |
+| `evaluation` | AI check judges, `defaultJudge`, `timeoutMs` and `limits` |
+| `diagnostics` | Console/network capture, `strict`, `requireComplete` and `limits` |
+| `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`, `nativeWithholding`) |
+| `pixels` | Per-app pixel capture rules (`{ screenshots?: 'allowed' \| 'never', recordings?: 'allowed' \| 'never' }`) |
+| `strict` | `true` exits 2 on rule warnings and refuses `{ raw: true }` tests |
+
+Names for apps, targets, secrets, inboxes, tags, states and locks start with a letter and hold letters, digits, `_` and `-` (tags cannot be `and`, `or` or `not`). Relative `executablePath`, `appPath` and `start.cwd` resolve from the config file's directory. Unknown keys fail validation with exit 2.
+
+Register types once in `retest.config.ts`:
+
+```ts
+declare module '@rehearsal-labs/retest' {
+  interface Register {
+    config: typeof config
+  }
+}
+```
+
+## Browser targets
+
+- `chromium({ executablePath?, headless?, viewport?, emulate?, proxy?, ...context })`: runs Playwright's headless shell when headless, or full Chromium when `headless: false` or `--headed` (or `executablePath` when set).
+- `chrome({ channel?, headless?, viewport?, emulate?, proxy?, ...context })`: Google Chrome (`stable`, `beta`, `dev`, `canary`).
+- `edge({ channel?, headless?, viewport?, emulate?, proxy?, ...context })`: Microsoft Edge (`stable`, `beta`, `dev`, `canary`).
+- `firefox({ headless?, viewport?, emulate?, proxy?, ...context })` or `{ browser: 'firefox', ... }`: Playwright's Firefox. Refuses `isMobile: true`.
+- `webkit({ headless?, viewport?, emulate?, proxy?, ...context })` or `{ browser: 'webkit', ... }`: Playwright's WebKit. Refuses `proxy` on macOS and refuses wheel `scroll()` with `isMobile: true`.
+- `electron({ executablePath, appPath, args?, userDataDir? })`: Electron desktop app (macOS arm64 and Windows x64).
+
+### Emulation and viewport
+
+- Without `viewport` or `emulate`, pages open at 1280 by 720.
+- `viewport: { width, height }` sets window size with pixel ratio 1 and no touch screen. Cannot be combined with `emulate`.
+- `emulate` accepts any Playwright device name (for example `'Pixel 7'`, `'Pixel 9'`, `'Galaxy S24'`, `'iPhone 17'`, `'iPad Pro 11'`, `'iPhone 15 landscape'`) or `{ viewport: { width, height }, deviceScaleFactor, touch, isMobile?, userAgent? }`.
+- `page.setViewportSize({ width, height })` resizes an open page without changing `deviceScaleFactor`, `touch` or `isMobile`.
+
+### Browser context settings
+
+Every browser target accepts:
+
+- `locale`: language tag (such as `'de-DE'`).
+- `timezoneId`: IANA time zone (such as `'Europe/Berlin'`).
+- `geolocation`: `{ latitude, longitude, accuracy? }` (pair with `permissions: ['geolocation']`).
+- `permissions`: granted browser permissions (such as `['geolocation']`, `['notifications']`).
+- `colorScheme`: `'light' | 'dark' | 'no-preference'`.
+- `reducedMotion`: `'reduce' | 'no-preference'`.
+- `forcedColors`: `'active' | 'none'`.
+- `screen`: `{ width, height }` for `window.screen`.
+- `offline`: `true` to start offline.
+- `serviceWorkers`: `'block'` to prevent service worker registration.
+- `httpCredentials`: `{ username, password: { secret: '<name>' }, origin? }`. `password` must reference a secret; credentials are sent only to `origin` (or the app's `baseUrl` origin) if allowed by R1.
+
+Refused by name in every browser config:
+
+- `recordHar`, `recordVideo`, `tracesDir`, `tracing`, `trace`, `ignoreHTTPSErrors`, `extraHTTPHeaders`, `clientCertificates` (R1).
+- `bypassCSP`, `javaScriptEnabled`, `contrast`, `slowMo`, `downloadsPath`, `args`, `ignoreDefaultArgs`, `firefoxUserPrefs`, `headlessShell`.
+
+### Proxy
+
+```ts
+web: chromium({ baseUrl, proxy: { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>'] } })
+```
+
+- `server` accepts `http`, `https`, `socks4` or `socks5` URLs without credentials (only `http` proxies have been checked).
+- Retest does not sign in to a proxy: credentials in `server` or `username`/`password` fields are refused by name. Run a local forwarding proxy if upstream auth is needed.
+- Loopback hosts go through the proxy unless excluded by `bypass`.
+- On macOS, WebKit refuses `proxy` by name; on Windows, WebKit allows one proxy per browser.
+
+## App server (`start`)
+
+```ts
+start: { command: 'npm run dev', ready: 'http://127.0.0.1:4173', cwd: './app', timeoutMs: 30_000 }
+```
+
+If `ready` already accepts connections, Retest reuses it and leaves it running. Otherwise Retest launches `command` in its own process group (`sh` on macOS/Linux, `cmd.exe` on Windows), logs to `logs/app-<name>.log`, waits for any HTTP response at `ready`, and stops the process group when the run ends.
+
+## Locks, resources and leases
+
+Every test acquires resources in a fixed deadlock-free order before launching contexts or apps:
+
+1. Named `locks` declared on the test/describe (scoped to one run).
+2. Shared machine resources: macOS desktop, iOS simulator, or Electron `userDataDir` (shared across runs in the same process; macOS desktop and native network log files also lock across processes).
+3. Host `SessionBudget` slots (when running via `runFiles` with `sessions`).
+
+Wait times do not consume test budgets. Resources are released in reverse order on exit; if cleanup does not free a desktop, simulator or `userDataDir` within the cleanup budget, a `lease.expired` event is recorded and the resource stays held.
+
+## Diagnostics, recording and evaluation config
+
+- **`diagnostics`:** `{ capture?: boolean, strict?: { runtimeErrors?, consoleErrors?, transportFailures?, httpErrors?, allow?: string[] }, requireComplete?: boolean, limits?: { consoleEntries?, consoleBytes?, requests?, networkBytes?, textLength?, stackFrames? } }`. Default limits: 1000 console entries (1 MiB), 1000 request hops (2 MiB), 4096 chars per message, 20 stack frames.
+- **`recording`:** `{ record?: boolean, apps?: Record<string, boolean>, required?: boolean, keep?: 'all' | 'failures', fps?: number, size?: { width, height }, nativeWithholding?: boolean }`. Defaults: `record: false`, `keep: 'all'`, `fps: 10` (1 to 30), `size: 1280x720` (even integers 16 to 4096), `required: false`.
+- **`evaluation`:** `{ judges: Record<string, { adapter, credentials?, options?, accepts: ('text' | 'images' | 'frames')[] }>, defaultJudge?, timeoutMs?, limits?: { callsPerTest?, callsPerRun?, concurrentCalls?, maxOutputTokens?, maxInputBytes?, maxImages?, maxImageWidth?, maxImageHeight?, maxFrames?, maxDiagnosticRecords? } }`. Defaults: `timeoutMs: 30000`, `callsPerTest: 5`, `callsPerRun: 100`, `concurrentCalls: 2`, `maxOutputTokens: 1000`, `maxInputBytes: 8000000`, `maxImages: 4`, `maxImageWidth/Height: 4096`, `maxFrames: 16`, `maxDiagnosticRecords: 200`.

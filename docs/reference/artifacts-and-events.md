@@ -1,0 +1,71 @@
+# Artifacts and events reference
+
+After this page you can read Retest's run folder files, version 1 event records, diagnostics format, retention rules and pixel-withholding rules around secrets.
+
+## Run folder layout
+
+Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`). Paths recorded inside events and results are relative POSIX paths so a run folder can be moved or archived.
+
+```text
+<run>/events.jsonl                                        version 1 JSONL event stream
+<run>/result.json                                         summary written once at run end
+<run>/report.html                                         self-contained HTML report (when requested)
+<run>/logs/<file-slug>.log                                test file stdout and stderr
+<run>/logs/browser-<target>.log                           browser stderr (logs/browser.log without config)
+<run>/logs/app-<name>.log                                 managed app server stdout and stderr
+<run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png failure screenshots
+<run>/artifacts/<attempt>/<app>/recording-1.webm          web/Electron VP9 WebM recording (.mp4 for native)
+<run>/artifacts/<attempt>/<app>/thumbnail-recording-1.png recording thumbnail (or .jpg for native)
+<run>/artifacts/<attempt>/<app>/frames-1/000000.png       frames extracted for AI checks (or .jpg for native)
+<run>/artifacts/<attempt>/<app>/downloads/<name>          saved downloads
+<run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png    screenshot comparison expected/actual/diff images
+<run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl     console, runtime error and network records
+<run>/electron/<app-target>/<launch>/windows.json         Electron window tracking log
+.retest/last-run.json                                     last run failures for --last-failed
+```
+
+Temporary `<run>/states/` (saved sign-in cookies) and `<run>/uploads/<attempt>/` (in-memory upload buffers) exist only while a run is active and are deleted when the run ends.
+
+## Events and schemas (`schemaVersion: 1`)
+
+- Every line of `events.jsonl` is one JSON object with `schemaVersion: 1`, `elapsedMs` (run clock) and `origin: 'parent' | 'child'`.
+- Session records carry `testId`, `attemptId`, `session` (or `app`), `sessionId` (`<attemptId>:<app>`) and `observationId` (`o1`, `o2`, ...) when resting on a look.
+- Navigation events record `title` (redacted, control characters stripped, cut at 300 code units), `document` (`'new' | 'same'`) and `cause` (`'goto' | 'action' | 'page'`).
+- When a run learns a secret mid-run (such as from a function source or inbox), Retest atomically rewrites `events.jsonl` via `events.jsonl.partial` before `run.finished` so saved files hold `{{name}}`.
+- Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `@rehearsal-labs/retest/protocol`).
+- Readers built from newer releases read older v1 folders; older strict readers reject folders carrying newer optional v1 fields.
+
+## Diagnostics records
+
+Each session diagnostics artifact is JSONL (`capture.started`, records in arrival order, `capture.finished`) with record types `console` (`c1`, ...), `runtime_error` (`e1`, ...), `network.request`, `network.response`, `network.finished`, `network.failed` and `network.pending` (`n1`, ...).
+
+- Capture states: `complete`, `partial` (limits hit, unreadable event or lost page), `unavailable` or `disabled`.
+- Left out by design: request/response headers and bodies, shared workers, URL credentials, query strings (`?...`), fragments (`#...`) and token-like path segments (`...`).
+- Default limits per attempt (all apps combined): 1000 console entries in 1 MiB, 1000 request hops in 2 MiB, 4096 chars per text, 20 stack frames.
+- On Chromium, console and network cover top-level document, same-site and cross-site frames, dedicated workers and service workers. Firefox and WebKit cover the same except service workers.
+
+## Artifact safety and retention
+
+- Retest refuses to read any artifact path that is invalid, missing, a symbolic link, outside the run folder, a hard link, not a regular file, over the caller's size limit or swapped between checks.
+- Everything is retained except:
+  - With `recording: { keep: 'failures' }`, recordings and thumbnails for passed attempts (not referenced by an AI check) are removed when the attempt finishes.
+  - Unreferenced `.partial` recording leftovers are removed when the run finishes.
+- Screenshots, frames, downloads, diagnostics, logs and `report.html` are never deleted by retention.
+
+## Recordings
+
+- **Web and Electron:** Retest encodes VP9 WebM (max 600 kbit/s, 10 fps default) using Playwright's ffmpeg. Chromium and non-macOS WebKit stream frames via screencast (falling back to a capture if no first paint arrives within 500 ms after navigation); Firefox and macOS WebKit capture in a screenshot loop (each screenshot capped at 4 s).
+- **Phone and macOS apps:** recorded by `retest-media` using host `ffmpeg`.
+- Recording failures never turn a passed test into a failed test; evidence completeness is tracked separately in `evidenceStatus` (`complete`, `partial`, `unavailable`, `not_requested`). When `recording.required: true`, incomplete evidence exits 2 (or 1 if a test failed).
+- Recording clocks (`clock.videoZeroUs` and `clock.shortened`) map every `elapsedMs` timeline step to the video position in `report.html`.
+
+## Pixel policy and secret withholding
+
+Text redaction never reaches pixels. Retest enforces a separate pixel capture policy whenever a run declares secrets, inboxes, `pixels` rules or recordings:
+
+- **Per-app rules (`pixels.<app>`):** `screenshots: 'allowed' | 'never'` and `recordings: 'allowed' | 'never'`. Refused captures are omitted and recorded; an AI check missing required pixels cannot pass.
+- **Masked browser password fields:** `<input type="password">` draws dots on Chromium, Firefox and WebKit, so its frames and screenshots are kept (`capture.masked_entry`). On Edge's channels, password fields are treated as unmasked because Edge's reveal button and Alt+F8 can show characters while `type` remains `password`.
+- **Plain-text secret fields:** typing a secret into a non-password field (or toggling a "show password" control) opens a withholding stretch (`capture.withheld`) before the first key. Retest pauses screencasts and discards overlapping captures until reads (every 40 ms) confirm the field is empty, removed or masked again (`capture.resumed`), plus a 300 ms paint wait before resuming video.
+- **Navigation and view transitions:** leaving a document does not end withholding until the next document paints (or renders plus 1 second) with no active view transition. Retest also polls visible fields across documents on allowed origins using salted SHA-256 digests inside Playwright's isolated world so browser back/reload autofill triggers withholding again.
+- **Native apps:** secure fields rely on platform masking plus masked length read-back. Plain native fields keep pixels by default; set `recording: { nativeWithholding: true }` or `RETEST_NATIVE_WITHHOLDING=true` to withhold them until guarded resume confirms the field is gone, masked, empty or unfocused (with no iOS keyboard).
+- **Limits:** Retest cannot hide a secret the app itself renders as plain text outside tracked fields, inside a closed shadow root, or between 40 ms polls. Keep run folders where secrets can be stored safely.
