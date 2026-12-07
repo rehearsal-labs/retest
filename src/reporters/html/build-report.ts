@@ -36,7 +36,7 @@ export async function buildReport(input: ReportInput): Promise<string> {
   const context: ReportContext = { input, record, targets, rootDir: record.started?.rootDir, files: new ArtifactFiles(input.directory), sourceFrames: new Map() }
   const cardOptions = { record, runFolder: input.shown, targets }
   const entries: TestEntry[] = input.result.files.flatMap((file) => file.tests).map((test, index) => {
-    const events = record.test(test.testId, test.variantKey)?.events ?? []
+    const events = record.test(test.testId, test.variantKey, test.repeat)?.events ?? []
     return { test, id: `test-${index + 1}`, events, card: isCarded(test.status) ? testCard(test, cardOptions) : undefined, evidence: testEvidence(test, events, context.files) }
   })
   const cards = failureCards(input.result, cardOptions)
@@ -116,6 +116,7 @@ function outcomeData(input: ReportInput, entries: readonly TestEntry[]): JsonVal
       testId: test.testId,
       name: test.name,
       ...(test.variantKey === undefined ? {} : { variantKey: test.variantKey }),
+      ...(test.repeat === undefined ? {} : { repeat: test.repeat }),
       status: test.status,
       ...(test.failure === undefined ? {} : { failureClass: test.failure.class }),
       ...(isWarned(test) ? { warned: true } : {}),

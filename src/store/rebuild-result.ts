@@ -35,7 +35,7 @@ export function rebuildResult(events: readonly RetestEvent[]): RunResult {
     throw new RunFolderReadError(`${eventsFile} has no run.started event, so the run cannot be rebuilt.`)
   }
   const removed = removedRecordings(record.removals)
-  const files = [...record.files.values()].map((file) => fileResult(file, { endMs: last.elapsedMs, finished: finished !== undefined, removed }))
+  const files = [...record.files.values()].map((file) => fileResult(file, { endMs: last.elapsedMs, finished: finished !== undefined, removed, repeatEach: started.options.repeatEach }))
   const pending = new Set<string>()
   for (const event of record.removals) {
     if (event.type === 'artifact.removal_requested') pending.add(event.path)
@@ -67,6 +67,8 @@ export function rebuildResult(events: readonly RetestEvent[]): RunResult {
     ...narrowed,
     ...baselinesWritten(events),
     ...neverMatchedChecks(events),
+    ...(started.options.shard === undefined ? {} : { shard: { ...started.options.shard, ...(finished?.resultFacts?.shardFingerprint === undefined ? {} : { fingerprint: finished.resultFacts.shardFingerprint }) } }),
+    ...(started.options.repeatEach === undefined ? {} : { repeatEach: started.options.repeatEach }),
     ...(finished?.evidenceStatus !== undefined ? { evidenceStatus: finished.evidenceStatus } : files.some(file => file.tests.some(test => test.recordings !== undefined)) ? { evidenceStatus: runEvidence(files.flatMap(file => file.tests), [], false) } : {}),
     files,
   }
@@ -94,7 +96,7 @@ function missingResult(finished: EventOfType<'run.finished'> | undefined, outcom
 // A run that finished gave every attempt it chose a test.finished, so a collected test with neither a start nor an end
 // was left out by the selection, test.only included, and the result leaves it out too. A run that stopped early may
 // have chosen it, so it stays, as not run.
-function fileResult(file: FileRecord, { endMs, finished, removed }: { endMs: number; finished: boolean; removed: ReadonlySet<string> }): FileResult {
+function fileResult(file: FileRecord, { endMs, finished, removed, repeatEach }: { endMs: number; finished: boolean; removed: ReadonlySet<string>; repeatEach?: number | undefined }): FileResult {
   const { collection } = file
   if (collection?.type === 'collection.failed') {
     return { file: file.file, collection: 'failed', failure: collection.failure, tests: [] }
@@ -108,7 +110,7 @@ function fileResult(file: FileRecord, { endMs, finished, removed }: { endMs: num
     }
   }
   const failed = file.failed === undefined ? {} : { failure: file.failed.failure }
-  const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : file.tests
+  const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : expandRepeats(file.tests, collection === undefined ? undefined : repeatEach)
   return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => retried(test, endMs, removed)) }
 }
 
@@ -126,13 +128,20 @@ function retried(test: TestRecord, endMs: number, removed: ReadonlySet<string>):
   return { ...result, status, attempts: ends.length }
 }
 
+function expandRepeats(tests: readonly TestRecord[], repeatEach: number | undefined): TestRecord[] {
+  if (repeatEach === undefined) return [...tests]
+  const byKey = new Map(tests.map((test) => [`${test.testId}\n${test.variantKey ?? ''}\n${test.repeat ?? ''}`, test]))
+  const empty = (test: TestRecord, repeat: number): TestRecord => ({ ...test, repeat, started: undefined, finished: undefined, events: [] })
+  return tests.filter((test) => test.repeat === undefined).flatMap((test) => (test.setup === true ? [test] : Array.from({ length: repeatEach }, (_, index) => byKey.get(`${test.testId}\n${test.variantKey ?? ''}\n${index + 1}`) ?? empty(test, index + 1))))
+}
+
 function browserInfo(event: EventOfType<'browser.started'>): BrowserInfo {
   const { product, version, executablePath, app, target } = event
   return { product, version, executablePath, ...(app === undefined ? {} : { app }), ...(target === undefined ? {} : { target }) }
 }
 
 function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string>): TestResult {
-  const { testId, name, file, location, describePath, variant, variantKey, setup } = test
+  const { testId, name, file, location, describePath, variant, variantKey, repeat, setup } = test
   const described = {
     testId,
     name,
@@ -141,6 +150,7 @@ function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string
     ...(describePath === undefined ? {} : { describePath }),
     ...(variant === undefined ? {} : { variant }),
     ...(variantKey === undefined ? {} : { variantKey }),
+    ...(repeat === undefined ? {} : { repeat }),
     ...(setup === undefined ? {} : { setup }),
   }
   // A test with a variant ran with a config, where each screenshot's session names its app. A screenshot names the

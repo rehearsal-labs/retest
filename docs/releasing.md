@@ -35,12 +35,13 @@ GitHub keeps a receipt for 30 days. Leave `gates_run` empty and the promotion ru
 
 ## What a promotion does
 
-It runs four jobs in order. Each starts only when the one before it passed.
+It runs five jobs. The first three run in order, and the last two start once publish succeeds.
 
 1. **Check the commit and the version.** The run stops here if it was started from a branch other than `main`, or if the commit is not a full SHA on `main`. It also stops if `package.json` at that commit is marked private or names another package. The version must be `X.Y.Z` and above every version npm has, and a package npm has never published counts as 0.0.0. The tag `vX.Y.Z` must not exist yet.
 2. **Gates.** It calls `ci.yml` on the commit, and every Linux, macOS and Windows gate must pass. The gates are `ci.yml` as it is on `main`, and the code they check is the commit's. When the first job accepted a `gates_run`, this job is left out: that run was the same gates on the same commit.
 3. **Publish to npm.** It checks out the commit and writes the version into `package.json` with `npm version X.Y.Z --no-git-tag-version`. It runs `npm ci` and `npm run build`, checks that `retest --version` prints the version, and runs `npm publish --provenance --access public`. npm publishes as the run's OIDC identity and signs a provenance statement that links the package to the commit. The job then writes a receipt with the name, version, tag and commit. The receipt is in the run summary and in the `release-receipt-<attempt>` artifact, kept for 90 days.
 4. **Tag and release.** It waits up to five minutes for npm to serve the version. Then it tags the commit `vX.Y.Z` and makes a GitHub release for the tag. This is the only job that can write to the repository. A tag the workflow makes starts no workflow.
+5. **Deploy the docs site.** It runs in the `docs` GitHub environment. If `CF_API_TOKEN` and `CF_ACCOUNT_ID` are missing, or if npm `latest` does not match the promoted version, it skips with a notice. Otherwise it stamps the version and builds `site/` with `npm ci --no-audit --no-fund --ignore-scripts && npm run generate`. Then it runs `npx --no-install wrangler deploy --env production --tag "$TAG"` to deploy to `https://retest.rehearsal.dev`.
 
 One promotion runs at a time. A second one waits for the first to end. If a third is started while the second waits, GitHub cancels the second.
 
@@ -77,15 +78,15 @@ gh workflow run ci.yml --ref main -f ref=<branch, tag or full SHA>
 
 The first job turns the ref into one commit, inventories the unit and integration test files, and assigns each file exactly once per platform. Every job checks that commit. A promotion always requests the full matrix.
 
-- Build, TypeScript and consumer type checks report independently on Linux x64, Linux arm64, macOS arm64 and Windows x64. Unit files run in shards of about 150 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
+- Build, TypeScript and consumer type checks report independently on Linux x64, Linux arm64, macOS arm64 and Windows x64. A `site` job on `ubuntu-24.04` also builds and type-checks `site/` unless `suite` is `unit` or `integration`. Unit files run in shards of about 150 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
 - Linux integration runs in shards of about 300 seconds of tests per architecture through `docker/linux/run.sh`, with Chrome's sandbox on. The image holds Google Chrome, Debian's Chromium, Playwright's Chromium, headless shell, Firefox and WebKit with their system libraries, Rust 1.88.0, a linker, ffmpeg and ffprobe. On x64 it fetches the locked media dependencies, builds the release binary offline and runs the media reply tests: `retest-media` records phone and Mac apps, Android among them on Linux. Native files remain assigned on Linux, including their portable controls and explicit platform skips. Linux arm64 still has no verified media target.
 - On the standard `macos-26` arm64 runner it uses Node.js 24.12.0, the oldest version `package.json` allows. The media reply tests use locked Rust dependencies and run offline. Integration uses the runner's Google Chrome, Playwright's Chromium, headless shell, Firefox and WebKit, and Electron 44.5.1.
-- `scripts/ci/prepare-macos-integration.ts` downloads the pinned Electron archive through Retest's downloader and checks its size and SHA-256 against `src/cli/install/builds.ts`. It keeps a copy for the installer tests and seeds the product installer's download cache. The built `retest install chromium firefox webkit electron media` command then installs Playwright's browsers through Playwright's installer, installs that Electron copy, verifies its files and notices, and builds retest-media 0.1.0 from the checked commit's pinned source with `cargo build --release --locked`. `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
-- Each macOS integration shard installs Rust 1.88.0, the oldest version the media crate supports, through rustup and ffmpeg with ffprobe through Homebrew. It exports the installed browser paths and both the test and product media paths. Setup prints the OS, architecture, default Xcode, exported paths and tool versions, and verifies the installed files before integration tests.
-- Setup restores two caches: npm's downloads and the Electron archive. npm checks each package against the lock file's integrity hash. `scripts/ci/macos-cache-keys.ts` reads the archive cache key and the Rust version from the product's pins; the key names the archive's address, size and SHA-256, so a changed pin starts a new cache. A cached archive is used only when its size and SHA-256 match the pin; anything else is downloaded again. The archive cache is saved as soon as it is made, so a shard whose tests fail still leaves it; setup-node saves npm's cache only when the job succeeds. The Rust toolchain and the media builds are made fresh in every shard.
+- `.github/actions/setup-macos-integration/action.yml` downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with `ditto`, and caches the zip under `electron-44.5.1-darwin-arm64`. `scripts/ci/prepare-macos-integration.ts` exports the media binary, `ffmpeg` and `ffprobe` paths to the tests. The built `retest install chromium firefox webkit media` command installs Playwright's browsers through Playwright's installer and builds `retest-media` from the checked commit's pinned source with `cargo build --release --locked`. `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
+- Each macOS integration shard installs Rust 1.88.0, the oldest version the media crate supports, through rustup and ffmpeg with ffprobe through Homebrew. It exports the installed browser paths and both the test and product media paths. Setup prints the OS, architecture, default Xcode, exported paths and tool versions, and verifies installed builds with `retest install --list --verify` before integration tests.
+- Setup restores caches for npm downloads, the Electron 44.5.1 zip (`electron-44.5.1-darwin-arm64`), Playwright browsers and `retest-media` with `~/.cargo/registry`. npm checks each package against the lock file's integrity hash. `scripts/ci/macos-cache-keys.ts` reads the pinned Rust version from `src/cli/install/media-pins.ts`. Each cached Electron zip is still verified against its SHA-256 before unpacking, and the zip cache is saved as soon as it is downloaded.
 - macOS browser integration runs in shards of about 360 seconds of tests. The files that use the desktop or simulator run in their own native shards, also of 360 seconds. Every shard runs one file at a time on its own machine, preserving test assertions, deadlines and shared-resource isolation. All integration files remain assigned. Native tests retain their exact Xcode checks and existing skips; the workflow leaves the default Xcode selected and installs no native executor.
 - The assignment uses `scripts/ci/test-durations.json`: for each file, its slowest passing time on each platform, rounded up to whole seconds, from CI runs of October and November 2026, with the macOS times corrected from run 46598984924. The Firefox and WebKit files that skipped on a system before Playwright drove them there weigh their macOS time until a full run measures them. Each platform plans a file by its own time. A file with no time on a platform counts the largest time another platform has; a file no passing run has timed counts 20 seconds for integration and 1 for unit. These are balancing weights, not promised CI timings. A new file is included automatically. Each shard writes file results and actual elapsed times to a seven-day metadata artifact. TAP prints failure details immediately. Native screenshots and recordings are not included in these metadata artifacts.
-- Windows integration runs in shards of about 300 seconds of tests through `.github/actions/setup-windows-integration`: Rust 1.88.0 through rustup and ffmpeg with ffprobe through Chocolatey, which the tests read recordings with, the pinned Electron archive from a cache keyed by its pin, then `retest install supervisor chromium firefox webkit electron` and a verification of every installed file. The browser files run on the runner image's own Google Chrome, as on macOS; Playwright's Chromium is the second browser.
+- Windows integration runs in shards of about 300 seconds of tests through `.github/actions/setup-windows-integration`: Rust 1.88.0 through rustup and ffmpeg with ffprobe through Chocolatey, which the tests read recordings with. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with Windows `tar.exe`, and caches it under `electron-44.5.1-win32-x64`. Then it runs `retest install supervisor chromium firefox webkit` and checks installed builds with `retest install --list --verify`. The browser files run on the runner image's own Google Chrome, as on macOS; Playwright's Chromium is the second browser.
 - Integration jobs start once build and types pass on every platform. They do not wait for the unit shards, and a failed unit shard still fails the final job.
 - Job limits are 15 minutes for build/types, 20 for unit shards, 20 for Linux integration, 25 for macOS browser integration, 75 for macOS native integration and 30 for Windows integration. No shard is planned past two thirds of its limit, set-up included: the longest, `diagnostics-engines` alone on macOS, is about 500 seconds of tests after about six minutes of set-up. A run of every suite on every platform plans 151 jobs. A final job refuses a missing, failed or cancelled requested job. The full matrix remains required for promotion.
 
@@ -94,7 +95,7 @@ For a failed file, choose its suite and platform instead of repeating the full m
 ```sh
 gh workflow run ci.yml --ref main -f ref=<full SHA> \
   -f suite=integration -f platform=linux-x64 \
-  -f files=tests/integration/browser-state.test.ts
+  -f files=tests/integration/browser-lifecycle-state-secrets.test.ts
 ```
 
 Multiple file paths can be passed as one quoted, space-separated value. Unknown paths, duplicates and files from the wrong suite are refused before any test job starts. `suite=checks` runs build and type checks only. A focused run is labelled as focused and cannot replace the full promotion gates. A new manual run cancels an older manual run from the same workflow branch, suite and platform; promotion calls are never cancelled by that rule.
@@ -213,11 +214,30 @@ npm lets a package name a trusted publisher only once the package exists, so 0.1
 
 From then on every release is a promotion.
 
+## Docs site
+
+The docs site under `site/` renders the markdown pages from `docs/` as static files for `https://retest.rehearsal.dev`.
+
+Preview it locally from `site/`:
+
+```sh
+npm ci --ignore-scripts && npm run dev
+```
+
+Preview the generated static output with Wrangler from `site/`:
+
+```sh
+npm ci --ignore-scripts && npm run generate && npx --no-install wrangler dev --env production
+```
+
+- **Release setup:** create a GitHub environment named `docs` (allowing only `main`) with `CF_API_TOKEN` and `CF_ACCOUNT_ID`. Until those secrets exist, the promotion's docs job skips with a notice.
+- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `site/shared/docs-source.ts`. Add any new user page there, to the 17-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
+
 ## The published manifest
 
 npm publishes the root `package.json` of the promoted commit, with the version written in.
 
-- `files` ships `dist`, the media crate manifest, lock, build script and Rust sources, `LICENSE`, and the installer media notices and licence files. npm also adds `package.json` and `README.md`.
+- `files` ships `dist`, the shipped user pages under `docs/`, `skill/`, the `media` and `supervisor` Rust crate sources and lock files, `LICENSE`, `NOTICE`, and `src/cli/install/media-notices.txt`. npm also adds `package.json` and `README.md`.
 - `bin` is `dist/cli/main.js`, with no leading `./`. npm 11 removes a bin path written with `./` when it publishes, and the package then installs no `retest` command.
 - `repository` names `rehearsal-labs/retest`. npm rejects a provenance statement whose repository differs from the manifest's.
 - `publishConfig` sets public access and provenance. A publish from a laptop fails unless it passes `--provenance=false`.

@@ -39,12 +39,12 @@ export type AppServerOptions = {
 
 /**
  * A server `start` made ready. One that was already there, whose port took Retest's connection, is `reused` and never
- * stopped. One Retest `started` has the process id of its shell. `stop` ends only processes whose launch ancestry and
- * exact identity Retest recorded.
+ * stopped. One Retest `started` has the process id of its shell, and `exit` once that shell has ended. `stop` ends only
+ * processes whose launch ancestry and exact identity Retest recorded.
  */
 export type AppServerHandle =
   | { readonly status: 'reused'; readonly durationMs: number; stop(timeoutMs: number): Promise<void> }
-  | { readonly status: 'started'; readonly pid: number; readonly durationMs: number; stop(timeoutMs: number): Promise<void> }
+  | { readonly status: 'started'; readonly pid: number; readonly durationMs: number; readonly exit?: ProcessExit | undefined; stop(timeoutMs: number): Promise<void> }
 
 /** Thrown when a server does not become ready. `failure.class` is `setup_failed`, or `interrupted`. */
 export class AppServerError extends Error {
@@ -150,7 +150,7 @@ export async function startAppServer(options: AppServerOptions, timeoutMs: numbe
     }
     if ((await look(start.ready, smallestBudget(probeLimitMs, deadline.commandTimeoutMs))) === 'answered') {
       server.settle()
-      return { status: 'started', pid: server.pid, durationMs: elapsedMs(startedAt), stop: (budget) => server.stop(budget) }
+      return { status: 'started', pid: server.pid, durationMs: elapsedMs(startedAt), get exit() { return server.exit }, stop: (budget) => server.stop(budget) }
     }
     if (deadline.reached) break
     const waitToEndMs = deadline.waitToEndMs

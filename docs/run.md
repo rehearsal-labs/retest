@@ -55,9 +55,9 @@ Target notes:
 
 ### Headed runs
 
-Pass `--headed` on the command line or set `headless: false` on a target to show browser windows. On Linux, run under `xvfb-run` or set `DISPLAY`.
+Pass `--headed` on the command line or set `headless: false` on a target to show browser windows. On Linux, run Chrome and Chromium under `xvfb-run` or set `DISPLAY`. Without a display on Linux, the launch error does not name the missing display.
 
-A shown browser is checked on Chromium only (`headless: false`). End-to-end CLI `--headed` runs and headed runs on Firefox and WebKit are not yet checked.
+Shown Chrome and Chromium windows are checked (`headless: false`, including Linux under `Xvfb`). Headed runs on Firefox and WebKit are not yet checked.
 
 ## Parallelism and locks
 
@@ -83,6 +83,7 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 - `--reporter agent`: compact report ending with the next `inspect` and `--keep` commands. Selected automatically when a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT`) is set; pass `--no-agent` to force human output, or `--agent` to force agent output.
 - `--reporter jsonl`: streams only versioned JSONL event lines to stdout.
 - `--reporter html`: prints the human report and writes `<run>/report.html`.
+- `--reporter junit`: prints the human report and writes `<run>/junit.xml`. See [CI and containers](ci.md#reports-and-github-actions) for JUnit and GitHub Actions output.
 - `--output <dir>`: write the run folder to `<dir>` (must be empty or new) instead of `.retest/runs/<time>`.
 - `--update-screenshots`: rewrite baselines for every `toHaveScreenshot()` check in the run.
 
@@ -94,7 +95,15 @@ Pass `--strict` (or set `strict: true` in `retest.config.ts`) so any rule warnin
 
 ## Recording a run
 
-Recording is off by default. Enable it in `retest.config.ts`:
+Recording is off by default. Turn it on for one run with `--record`, or set `recording` in `retest.config.ts`:
+
+```sh
+npx retest run --record on-failure
+```
+
+- `--record <off|on|on-failure>` replaces the config's `record` and `keep` (`on` keeps all recordings; `on-failure` keeps failures only).
+- `--record` keeps `apps`, `fps`, `size`, `required` and `nativeWithholding` from `retest.config.ts`.
+- `--record` cannot go with `--keep`. `--record off` exits 2 when `recording.required: true` is set in the config.
 
 ```ts
 recording: {
@@ -107,6 +116,30 @@ recording: {
 ```
 
 Web and Electron targets record VP9 WebM videos inside Retest using Playwright's ffmpeg (installed with `retest install chromium`). Phone and macOS apps use `retest-media` (`retest install media`). When `required: true`, incomplete recording evidence exits 2 (unless a test already failed with exit 1).
+
+In a run that records, a failed attempt saves step pictures and page trees for `report.html`. See [Fix failures](fix.md#open-the-html-report).
+
+## Watch mode
+
+Pass `--watch` to run the chosen tests and watch the project folder. On each file change, Retest runs the same tests with the same filters:
+
+```sh
+npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
+```
+
+- `--watch` cannot go with `--output`, `--update-screenshots` or `--keep`.
+- Watch ignores dot folders, `node_modules`, `__screenshots__` folders and each run's output folder.
+- Watch does not read `retest.config.ts` again after start. Stop watch and start it again to pick up config changes.
+- On Linux, a project with very many folders can reach the system's watch limit (`ENOSPC` or `EMFILE`).
+- Watch mode prints status lines on stderr:
+  - `Watching for changes. Press q or Ctrl+C to stop.` in a terminal, or `Watching for changes. Stop with Ctrl+C.` when standard input is not a terminal.
+  - `Changed <path>. Running the chosen tests again.` or `Changed <n> files. Running the chosen tests again.`
+  - `<path> changes during every run, so watch ignores it now.`
+  - `<config-path> changed. Stop watch and start it again to use it.`
+  - `No chosen test file exists now, so nothing ran.`
+  - `Could not watch <cwd>: the system reached its limit on watched folders (<code>). Raise the limit, or run without --watch.`
+- Exit codes: stopping during a run exits with that run's code (`130` when interrupted). Pressing `q` while waiting exits with the last run's code. Ctrl+C while waiting exits `130`, and SIGTERM exits `143`.
+- Watch mode is not yet checked on Windows, in a real terminal's raw mode, or with Firefox, WebKit, Electron and phone targets.
 
 ## Exit codes
 

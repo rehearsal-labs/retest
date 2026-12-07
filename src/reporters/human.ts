@@ -41,6 +41,7 @@ import {
   testsRows,
   testTitle,
   titleWithin,
+  totalTests,
 } from './format.ts'
 import { countHostChecks } from './host-checks.ts'
 import { renderCard } from './human-card.ts'
@@ -149,7 +150,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           return
         case 'test.finished': {
           head()
-          const test = record.test(event.testId, event.variantKey)
+          const test = record.test(event.testId, event.variantKey, event.repeat)
           write(testLines(event, test, { style, targets: currentTargets() }))
           if (event.evidenceStatus?.state === 'partial' || event.evidenceStatus?.state === 'unavailable') {
             for (const gap of event.evidenceStatus.gaps ?? []) shownGaps.add(gapKey(event.attemptId, gap))
@@ -161,7 +162,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
         case 'assertion.passed':
         case 'assertion.failed':
           // Counted as the record keeps a test's checks: one whose test no collection or start described is not.
-          if (record.test(event.testId, event.variantKey) !== undefined) checks[event.type === 'assertion.passed' ? 'passed' : 'failed'] += 1
+          if (record.test(event.testId, event.variantKey, event.repeat) !== undefined) checks[event.type === 'assertion.passed' ? 'passed' : 'failed'] += 1
       }
     },
     onOutput(output) {
@@ -175,7 +176,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       const rootDir = record.started?.rootDir
       const targets = runTargets(record, result)
       for (const card of failureCards(result, { record, runFolder, targets })) {
-        write(`\n${renderCard(card, { style, runFolder, rootDir })}`)
+        write(`\n${renderCard(card, { style, runFolder, rootDir, redact: context?.redactText })}`)
       }
       write(notRunLines(result, targets, style))
       write(runFailureLines(result, style))
@@ -202,6 +203,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       write(notEnforcedBlock(result, style))
       write(warningBlock(result, targets, style))
       write(rawPassBlock(result, targets, style))
+      if (result.shard !== undefined && totalTests(result.counts) === 0 && result.exitCode === 0) write(`\n  Share ${result.shard.current}/${result.shard.total} has no tests to run.\n`)
       write(summaryLines(result, { checks, targets, runFolder, style }))
     },
   }
@@ -234,6 +236,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   }
   const name = test === undefined ? event.testId : titleWithin(test.name, test.describePath)
   const setup = test?.setup === true ? ` ${style.dim('(setup)')}` : ''
+  const repeat = event.repeat === undefined ? '' : ` ${style.dim(`(repeat ${event.repeat})`)}`
   const label = variantLabel(test?.variant, context.targets)
   const variant = label === undefined ? '' : `  ${style.cyan(label)}`
   // An advisory AI check that did not pass is a warning, shown whatever the test's status, beside its rule's warning.
@@ -261,7 +264,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
   // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
   const raw = rawLine(event.rawAccess, style)
-  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}${unsteady}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
+  return `    ${mark} ${name}${setup}${repeat}${variant}  ${style.dim(after)}${warnedWord}${unsteady}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
 }
 
 // What a test that used raw access lost, in one line under it, marked as its pass is: no rule's warning.
@@ -353,7 +356,9 @@ function runFailureLines(result: RunResult, style: Style): string {
   const failure = runFailureToShow(result)
   if (failure === undefined) return ''
   const details = Object.entries(failure.details ?? {}).map(([key, value]) => `${key}  ${formatDetail(value)}`)
-  const lines = [style.red(failureLabel(failure.class)), ...messageLines(failure.message), ...details]
+  // A strict run's failure for its warned tests says its first line: the Warnings block below names each test.
+  const said = messageLines(failure.message).slice(0, failure.details?.['warned'] === undefined ? undefined : 1)
+  const lines = [style.red(failureLabel(failure)), ...said, ...details]
   return `\n  ${style.bold('Run failed')}\n${lines.map((line) => `    ${line}`).join('\n')}\n`
 }
 
@@ -380,6 +385,7 @@ function summaryLines(result: RunResult, context: SummaryContext): string {
   if (files.length > 0) rows.push(['Files', files.join(' · ')])
   if (result.evidenceStatus !== undefined) rows.push(['Evidence', describeEvidence(result.evidenceStatus)])
   if (result.baselinesWritten !== undefined) rows.push(['Baselines', describeBaselinesWritten(result.baselinesWritten)])
+  if (result.shard !== undefined) rows.push(['Share', `${result.shard.current}/${result.shard.total}`])
   rows.push(['Time', formatDuration(result.durationMs)], ['Output', context.runFolder])
   const notes = runNotes(result)
   const exit = `${result.exitCode}${notes.length === 0 ? '' : ` · ${notes.join(', ')}`}`

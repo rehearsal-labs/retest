@@ -424,7 +424,7 @@ type ListedStep = { readonly step: TraceStep; readonly stepId?: string; readonly
 
 // The events of the test's own attempt, in the order they happened.
 function attemptEvents(events: readonly RetestEvent[], test: TestResult): TestEvent[] {
-  const record = recordEvents(events).test(test.testId, test.variantKey)
+  const record = recordEvents(events).test(test.testId, test.variantKey, test.repeat)
   return (record?.events ?? []).filter((event) => !('attemptId' in event) || event.attemptId === test.attemptId)
 }
 

@@ -10,10 +10,12 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 <run>/events.jsonl                                        version 1 JSONL event stream
 <run>/result.json                                         summary written once at run end
 <run>/report.html                                         self-contained HTML report (when requested)
+<run>/junit.xml                                           JUnit XML report (with --reporter junit)
 <run>/logs/<file-slug>.log                                test file stdout and stderr
 <run>/logs/browser-<target>.log                           browser stderr (logs/browser.log without config)
 <run>/logs/app-<name>.log                                 managed app server stdout and stderr
 <run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png failure screenshots
+<run>/artifacts/<test-slug>-<attempt>-steps/steps.json    step viewer index for a failed recorded attempt (pictures `1.png`, ...)
 <run>/artifacts/<attempt>/<app>/recording-1.webm          web/Electron VP9 WebM recording (.mp4 for native)
 <run>/artifacts/<attempt>/<app>/thumbnail-recording-1.png recording thumbnail (or .jpg for native)
 <run>/artifacts/<attempt>/<app>/frames-1/000000.png       frames extracted for AI checks (or .jpg for native)
@@ -51,7 +53,8 @@ Each session diagnostics artifact is JSONL (`capture.started`, records in arriva
 - Everything is retained except:
   - With `recording: { keep: 'failures' }`, recordings and thumbnails for passed attempts (not referenced by an AI check) are removed when the attempt finishes.
   - Unreferenced `.partial` recording leftovers are removed when the run finishes.
-- Screenshots, frames, downloads, diagnostics, logs and `report.html` are never deleted by retention.
+- Screenshots, frames, downloads, diagnostics, logs, `report.html`, `junit.xml` and failed-attempt step files are never deleted by retention.
+- In recorded runs, a failed attempt saves step pictures and trees for up to its last 200 steps (`steps.json` and `1.png`, ...). Passing attempts write no step files.
 
 ## Recordings
 
@@ -69,4 +72,5 @@ Text redaction never reaches pixels. Retest enforces a separate pixel capture po
 - **Plain-text secret fields:** typing a secret into a non-password field (or toggling a "show password" control) opens a withholding stretch (`capture.withheld`) before the first key. Retest pauses screencasts and discards overlapping captures until reads (every 40 ms) confirm the field is empty, removed or masked again (`capture.resumed`), plus a 300 ms paint wait before resuming video.
 - **Navigation and view transitions:** leaving a document does not end withholding until the next document paints (or renders plus 1 second) with no active view transition. Retest also polls visible fields across documents on allowed origins using salted SHA-256 digests inside Playwright's isolated world so browser back/reload autofill triggers withholding again.
 - **Native apps:** secure fields rely on platform masking plus masked length read-back. Plain native fields keep pixels by default; set `recording: { nativeWithholding: true }` or `RETEST_NATIVE_WITHHOLDING=true` to withhold them until guarded resume confirms the field is gone, masked, empty or unfocused (with no iOS keyboard).
+- **Step pictures:** in recorded runs, a step keeps its picture only when the pixel policy allows it and its page tree holds no secret Retest knows. The tree holds headings, alerts, status messages and controls in its first 60 lines. A secret in other text, in a `srcdoc` frame, in a cross-origin frame or past line 60 can still appear.
 - **Limits:** Retest cannot hide a secret the app itself renders as plain text outside tracked fields, inside a closed shadow root, or between 40 ms polls. Keep run folders where secrets can be stored safely.

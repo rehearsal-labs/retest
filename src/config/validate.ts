@@ -91,7 +91,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     ...(diagnostics === undefined ? {} : { diagnostics }),
     ...(recording === undefined ? {} : { recording }),
     ...(pixels === undefined || pixels.size === 0 ? {} : { pixels }),
-    ...(strict === true ? { strict } : {}),
+    ...(strict === false ? { strict } : {}),
     ...(retries === undefined || retries === 0 ? {} : { retries }),
   }
 }

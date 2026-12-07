@@ -401,7 +401,7 @@ describe('the exit code of a run, for each required outcome alone', async () => 
   const exits: Record<string, number> = {}
   const reasons: string[] = []
   for (const name of ['required pass', 'required fail', 'required inconclusive', 'provider error']) {
-    const { result } = await runProject(root, { files: ['tests/outcomes.retest.ts'], selection: { grep: new RegExp(`^${name}$`) } })
+    const { result } = await runProject(root, { files: ['tests/outcomes.retest.ts'], selection: { grep: new RegExp(`^${name}$`) }, strict: false })
     exits[name] = result.exitCode
     reasons.push(`${name}: ${whyExit(result)}`)
   }
@@ -425,10 +425,11 @@ describe('advisory AI checks', async () => {
   const agent = writer()
   const root = tempProject({ 'retest.config.ts': config({ tag: 'advisory' }), 'tests/advisory.retest.ts': advisory, 'tests/advisory-only.retest.ts': `${imports}\ntest('advisory only', async () => {\n  ${check('pass', ", mode: 'advisory'")}\n})\n` })
   const record = await runProject(root, {
+    strict: false,
     files: ['tests/advisory.retest.ts'],
     reporters: [createHumanReporter({ stdout: human, stderr: human, color: false, runFolder: 'run' }), createAgentReporter({ stdout: agent, runFolder: 'run' })],
   })
-  const alone = await runProject(root, { files: ['tests/advisory-only.retest.ts'] })
+  const alone = await runProject(root, { files: ['tests/advisory-only.retest.ts'], strict: false })
 
   test('never change the test: every test passes and the run exits 0', () => {
     assert.deepEqual(allTests(record).map((result) => [result.name, result.status]), [['advisory pass', 'passed'], ['advisory fail', 'passed'], ['advisory inconclusive', 'passed'], ['advisory throw', 'passed']])
