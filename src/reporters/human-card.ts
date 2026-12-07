@@ -43,6 +43,8 @@ export type HumanCardOptions = {
   runFolder: string
   /** The run's root directory, which the code frame reads from. Without it there is no code frame. */
   rootDir: string | undefined
+  /** Hides each secret's value in the code frame, as the run's redactor does. */
+  redact?: ((text: string) => string) | undefined
 }
 
 const indent = '    '
@@ -59,7 +61,7 @@ export function renderCard(card: FailureCard, options: HumanCardOptions): string
   const { style } = options
   const lines = [heading(card, style), '', ...summary(card, style)]
   if (card.location !== undefined && options.rootDir !== undefined) {
-    lines.push('', ...frame(options.rootDir, card.location, style))
+    lines.push('', ...frame(options.rootDir, card.location, style, options.redact))
   }
   lines.push('', ...closing(card, options))
   return `${lines.join('\n')}\n`
@@ -123,7 +125,7 @@ function ruledLines(message: string, style: Style): string[] {
 }
 
 export function headline(card: FailureCard): string {
-  if (card.failure !== undefined) return failureLabel(card.failure.class)
+  if (card.failure !== undefined) return failureLabel(card.failure)
   return card.test === undefined ? failureLabel('collection_failed') : statusLabel(card.test.status)
 }
 
@@ -154,9 +156,9 @@ function cutNote(label: string, value: TruncatedText, style: Style): string[] {
   return [style.dim(`${indent}${label} shows ${shownLength} of ${value.length} characters.`)]
 }
 
-function frame(rootDir: string, location: SourceLocation, style: Style): string[] {
+function frame(rootDir: string, location: SourceLocation, style: Style, redact: ((text: string) => string) | undefined): string[] {
   const where = `${indent}${style.dim(formatLocation(location))}`
-  const code = readCodeFrame(rootDir, location)
+  const code = readCodeFrame(rootDir, location, redact)
   if (!code.ok) return [`${where}  ${style.dim(`(${code.problem})`)}`]
   const width = String(code.lines.at(-1)?.number ?? location.line).length
   const lines = code.lines.map((line) => {

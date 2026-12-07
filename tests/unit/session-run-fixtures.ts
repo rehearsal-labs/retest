@@ -182,7 +182,7 @@ export const passedRunAnswer: RunAnswer = {
   exitCode: 0,
   report: 'retest: 1 passed (1) in 2.1s, exit 0\nnext: npx retest inspect .retest/runs/2026-11-29T10-00-00.000Z --json\n',
   trace: null,
-  screen: { kind: 'not-kept', reason: 'The test passed, so no page was kept.' },
+  screen: { kind: 'not-kept', reason: 'The test did not fail, so no page was kept.' },
   session: null,
   holder: { ...keptRunAnswer.holder, sessions: 0 },
 }

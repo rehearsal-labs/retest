@@ -134,10 +134,10 @@ export type RunOptions = {
   /**
    * A strict run counts only clean proof. A test that passed with a rule's warning, as when it checked nothing on the page,
    * stops the run: the run fails with its own failure, `no_assertions` with `details.rule` naming the rules, and exit code
-   * 2, while every test keeps its status; an advisory AI check's warning stays advisory. A test that asks for raw
+   * 2, or 1 when a test failed. Every test keeps its status; an advisory AI check's warning stays advisory. A test that asks for raw
    * Playwright access is refused before it starts. Given, it decides whatever the config's `strict` says. Absent: the
-   * config's, and without one a run with warnings and no failure passes with exit code 0, its warnings printed under each
-   * test and again at the end.
+   * config's, and strict without one. False: a run with warnings and no failure passes with exit code 0, its warnings
+   * printed under each test and again at the end.
    */
   strict?: boolean
   /**

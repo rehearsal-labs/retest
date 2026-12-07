@@ -11,7 +11,7 @@ happened, and ends with what to do.
 **R2 must-check.** A test that proved nothing is never a clean pass. A forgotten `await` fails.
 - Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.`
 - Instead: end with an `expect` on the page for what the person should see.
-  A warning stays green, but it is not proof.
+  A warning keeps the test green, but it is not proof, and it fails a strict run.
 
 **R3 no-model-decides.** A model never acts and never passes a test. Its answer can only fail one.
 - Retest says: a test whose only passed checks are AI checks gets R2's warning.

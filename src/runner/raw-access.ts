@@ -56,7 +56,7 @@ export type RawStart = {
 export function rawRefusal(start: RawStart): Failure | undefined {
   if (!start.raw) return undefined
   if (start.strict) {
-    const message = 'Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --strict, or take { raw: true } out of the test.'
+    const message = 'Not run: this test asks for raw Playwright access, and this run is strict. A strict run does not start such a test, since a test with raw access is never a clean pass. To run this test, pass --no-strict, set strict: false in the config, or take { raw: true } out of the test.'
     return { class: 'unsupported', message, details: { capability: 'raw' } }
   }
   for (const [app, name] of Object.entries(start.targets)) {
