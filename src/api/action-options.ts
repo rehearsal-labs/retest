@@ -106,12 +106,3 @@ function readPoint(value: unknown): ElementPoint | undefined {
 function refused(problem: string): ReadOption {
   return { ok: false, problem }
 }
-
-/**
- * The options that `run.action` reads itself, from what `readActionOptions` read: the call's own time.
- *
- * @example callOptionsOf({ ok: true, pointer: {}, timeoutMs: 2000 }) // { timeout: 2000 }
- */
-export function callOptionsOf(read: Extract<ReadActionOptions, { ok: true }>): { readonly timeout: number } | undefined {
-  return read.timeoutMs === undefined ? undefined : { timeout: read.timeoutMs }
-}

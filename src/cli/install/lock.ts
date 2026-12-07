@@ -15,6 +15,7 @@ import { entryKind, readRecordText } from '../../shared/regular-file.ts'
 import { readProcessTableAsync } from '../../shared/process-ownership.ts'
 import { launchesHeldByJob, readHeldProcess } from '../../shared/process-system.ts'
 import { compareStarts, readMachine, startReader } from './process-start.ts'
+import { holderCommand } from '../../native/desktop-lock.ts'
 
 // One install of a build at a time on one machine, using nothing only macOS has: the file system, and the start of a
 // process as /proc keeps it on Linux and `ps` prints it on macOS. The lock is a folder of generations. Generation n is
@@ -92,7 +93,7 @@ type Refusal = { readonly ok: false; readonly message: string; readonly stopped?
  * held from another machine or container is refused, never taken. The lock lasts until `release`, and a holder that
  * ends without it is passed over by the next taker. Nothing is thrown: a folder that cannot be read is a refusal.
  *
- * @example const lock = await takeInstallLock('/…/retest/locks/electron-44.5.1-mac-arm64.lock', { signal })
+ * @example const lock = await takeInstallLock('/…/retest/locks/media-0.1.0-aarch64-apple-darwin.lock', { signal })
  */
 export async function takeInstallLock(path: string, options: InstallLockOptions = {}): Promise<InstallLock> {
   const { signal } = options
@@ -453,10 +454,4 @@ function mayStillRun(pid: number): boolean {
   } catch {
     return true
   }
-}
-
-// How this process was started: its program and entry script, never the arguments after them, which can carry a value
-// that must not reach a file.
-function holderCommand(): string {
-  return [process.execPath, process.argv[1]].filter((part) => part !== undefined && part.length > 0).join(' ')
 }

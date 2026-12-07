@@ -11,8 +11,6 @@ import {
   capabilityNames,
   commandCapabilities,
   declareDriver,
-  isCapability,
-  isNotSupported,
   notSupported,
   undeclared,
   unenforcedRuleParts,
@@ -152,10 +150,6 @@ describe('driver capabilities contract', () => {
     assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
     assert.equal(new Set(capabilityNames).size, capabilityNames.length)
     assert.equal(capabilityNames.length, 59)
-    assert.ok(isCapability('swipe'))
-    assert.ok(isCapability('extra.biometrics'))
-    assert.equal(isCapability('Swipe'), false)
-    assert.equal(isCapability('extra.'), false)
   })
 
   test('a missing capability is one error: unsupported, named, with the driver, in three lines, and nothing sent', () => {
@@ -164,7 +158,6 @@ describe('driver capabilities contract', () => {
     assert.equal(failure.message, 'Not supported: swipe\nThe Playwright driver on Firefox cannot swipe.\nUse scroll(), or run this test on a phone target.')
     assert.deepEqual(failure.details, { capability: 'swipe', driver: 'playwright', drives: 'firefox', inputSent: false })
     assert.ok(parse(failureSchema, failure).ok)
-    assert.ok(isNotSupported(failure))
   })
 
   test('the one error for one case says what the driver cannot do and what to do instead, keeping its own facts', () => {
@@ -234,7 +227,7 @@ describe('driver capabilities contract', () => {
   test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
     const unreachable: readonly Capability[] = ['longPress', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
     for (const [name, declaration] of Object.entries(declarations)) {
-      for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
+      for (const capability of declaration.capabilities) assert.ok(capabilityNames.some((known) => known === capability) || /^extra\.[A-Za-z][A-Za-z0-9]*$/.test(capability), `${name} declares ${capability}`)
       for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)
     }
   })

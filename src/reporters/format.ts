@@ -80,6 +80,9 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
+/** How many looks a check sent, and how many got no answer when any did. */
+export const describeLooksCount = (attempts: number, unanswered = 0): string => `looked ${plural(attempts, 'time')}${unanswered > 0 ? `, ${unanswered} gave no answer` : ''}`
+
 /** How many of the passed tests are counted apart: those with a warning, and those with raw access and no warning. */
 export type PassedApart = { readonly warned?: number; readonly raw?: number }
 
@@ -327,6 +330,11 @@ export function messageLines(message: string): string[] {
   return message.split('\n').map(printable)
 }
 
+/** A message flattened onto one printable line. */
+export function singleLine(message: string): string {
+  return messageLines(message).map((line) => line.trim()).filter((line) => line !== '').join(' ')
+}
+
 /** A failure detail as text. Text is quoted, so page text cannot pass for Retest's own words. */
 export function formatDetail(value: FailureDetail): string {
   if (typeof value === 'string') return quoteRecorded(truncateText(value))
@@ -346,6 +354,11 @@ export function titleWithin(name: string, describePath: readonly string[] = []):
 /** A test as a heading. Commands use the ASCII `>` of the test id instead. */
 export function testTitle(file: string, name: string, describePath?: readonly string[]): string {
   return `${file} › ${titleWithin(name, describePath)}`
+}
+
+/** A test's name inside its `test.describe` blocks, with its variant in brackets when present. */
+export function testLabel(test: { readonly name: string; readonly describePath?: readonly string[] | undefined }, variant?: string): string {
+  return `${titleWithin(test.name, test.describePath)}${variant === undefined ? '' : ` [${variant}]`}`
 }
 
 type AppEvent = Extract<RetestEvent, { type: 'app.started' | 'app.reused' | 'app.failed' }>

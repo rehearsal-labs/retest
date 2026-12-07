@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-label="Retest">
+  <rect width="32" height="32" rx="7" fill="#0b0b0e" />
+  <g fill="#ffffff">
+    <circle cx="9" cy="9" r="2.2" />
+    <circle cx="15.5" cy="9" r="2.2" />
+    <circle cx="22" cy="9" r="2.2" />
+    <circle cx="9" cy="15.5" r="2.2" />
+    <circle cx="15.5" cy="15.5" r="2.2" />
+    <circle cx="22" cy="15.5" r="2.2" />
+    <circle cx="9" cy="22" r="2.2" />
+    <circle cx="18.5" cy="22" r="2.2" />
+  </g>
+</svg>

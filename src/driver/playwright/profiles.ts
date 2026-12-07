@@ -5,15 +5,14 @@ import { join } from 'node:path'
 import { makeLaunchFolder, removeAtExit as removeLaunchAtExit, removeLaunchFolder } from './runtime-folders.ts'
 
 const ownershipFile = '.retest-profile-owner.json'
-// The profiles this process made that no process has been started on yet. Nothing runs in them, so the process removes
-// them as it exits, however it exits, as when a second Ctrl+C lands while a launch opens its log; the process started
-// on one takes it over with an exit hook of its own, which removes it once that process is shown gone.
+// The profiles this process made and has not discarded. The process removes them as it exits, however it exits, as
+// when a second Ctrl+C lands while a launch opens its log.
 const unstarted = new Set<string>()
 let removedAtExit = false
 
 /**
- * Creates an exclusive temporary profile and records its owner before any app can use it. Until `profileStarted` hands
- * it to the process started on it, this process removes it as it exits.
+ * Creates an exclusive temporary profile and records its owner before any app can use it. This process removes it as
+ * it exits.
  */
 export async function createTemporaryProfile(folder: string, pid: number = process.pid): Promise<string> {
   const root = await realpath(folder)
@@ -26,11 +25,6 @@ export async function createTemporaryProfile(folder: string, pid: number = proce
     await discardProfile(path)
     throw error
   }
-}
-
-/** Hands a temporary profile to the process just started on it, whose own exit hook removes it from now on. */
-export function profileStarted(path: string): void {
-  unstarted.delete(path)
 }
 
 /** Removes a temporary profile no process was started on. */

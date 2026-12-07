@@ -11,6 +11,7 @@
  * Artifacts go under ~/Library/Caches/retest-proofs/artifacts/lifecycle/<run>/.
  */
 import type { ExecutorName } from '../../src/native/executors.ts'
+import type { NativeResetPolicy, StateItem } from '../../src/native/reset-policy.ts'
 import type { NativeAppSession, NativeCapture } from '../../src/native/session.ts'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,9 +22,10 @@ import { startTaskService } from '../../fixtures/cross-platform/service/task-ser
 import { ensureExecutorBuild } from '../../src/native/executors.ts'
 import { IosSimulatorRuntime, listSimulators } from '../../src/native/ios-simulator.ts'
 import { MacosDesktop } from '../../src/native/macos-app.ts'
-import { decodePng, distinctColours } from '../../src/native/png.ts'
+import { decodePng } from '../../src/native/png.ts'
 import { listProcesses, runCommand, systemTools } from '../../src/native/processes.ts'
-import { describeResetPolicy, iosSimulatorResetPolicy, macosResetPolicy } from '../../src/native/reset-policy.ts'
+import { iosSimulatorResetPolicy, macosResetPolicy } from '../../src/native/reset-policy.ts'
+import { distinctColours } from '../../tests/support/png.ts'
 import { CACHE_ROOT, ProofRecord, StepStopped } from './shared/evidence.ts'
 
 const { values } = parseArgs({ options: { only: { type: 'string' } } })
@@ -222,3 +224,19 @@ try {
 }
 await record.finish(artifacts)
 process.exitCode = record.exitCode
+
+/**
+ * The policy in words, one line per item, for the proof's record.
+ *
+ * @example describeResetPolicy(iosSimulatorResetPolicy).split('\n')[0] // 'Boundary: One runtime: …'
+ */
+function describeResetPolicy(policy: NativeResetPolicy): string {
+  const section = (title: string, items: readonly StateItem[]): string[] => (items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `  - ${item.state}. ${item.how}`)])
+  return [
+    `Boundary: ${policy.boundary}`,
+    ...section('Cleared by Retest', policy.cleared),
+    ...section("Left to the app's own reset", policy.leftToTheApp),
+    ...section('Not isolated', policy.notIsolated),
+    `App data ${policy.contract.appData}, keychain ${policy.contract.keychain}, as the session contract states it.`,
+  ].join('\n')
+}

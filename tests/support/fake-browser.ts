@@ -24,11 +24,11 @@ import { LaunchError } from '../../src/driver/contract.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { describeCommand } from '../../src/protocol/commands.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
-import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
 import { describeOptionChoice } from '../../src/protocol/option-choices.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { observationOf } from './observation.ts'
+import { pageTextHolds } from './page-text.ts'
 
 /**
  * How the page answers a command during which the browser is lost: it had sent the command's input, it

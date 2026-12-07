@@ -14,11 +14,10 @@ import { createChildEcho } from './child-output.ts'
 import {
   describeFileProblem,
   failureCards,
-  fileProblemOf,
+  fileProblemCounts,
   notRunReason,
   runFailureToShow,
   testsNotRun,
-  type FileProblem,
 } from './failure-card.ts'
 import {
   countParts,
@@ -433,15 +432,6 @@ function targetMark(summary: TargetSummary, style: Style): string {
   if (summary.warned > 0) return style.yellow('!')
   if (summary.raw > 0) return style.yellow(rawPassMark)
   return style.green(style.marks.passed)
-}
-
-function fileProblemCounts(result: RunResult): string[] {
-  const problems = result.files.map(fileProblemOf)
-  const counted = (problem: FileProblem): string[] => {
-    const count = problems.filter((found) => found === problem).length
-    return count === 0 ? [] : [`${plural(count, 'file')} ${describeFileProblem(problem)}`]
-  }
-  return [...counted('collection'), ...counted('process')]
 }
 
 function countChecks({ passed, failed }: CheckCounts): string[] {

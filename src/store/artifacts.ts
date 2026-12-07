@@ -57,6 +57,9 @@ export const artifactsFolder = 'artifacts'
 /** The run's HTML report, at the top of the run folder, so its references to artifacts are the references themselves. */
 export const reportFile = 'report.html'
 
+/** The run's JUnit XML report, at the top of the run folder, beside `report.html`. */
+export const junitFile = 'junit.xml'
+
 /** What the media process adds to a recording's path while ffmpeg writes it; the finished video drops it. */
 export const partialSuffix = '.partial'
 
@@ -560,8 +563,8 @@ export function readArtifactFile(runFolder: string, reference: string, limits: R
  */
 export type ArtifactReference = {
   readonly path: string
-  /** What the file is; `download` is a file a page downloaded, which retention never removes. */
-  readonly kind: ArtifactKind | 'download'
+  /** What the file is; `download` is a file a page downloaded, which retention never removes, and `steps` a failed attempt's `steps.json`. */
+  readonly kind: ArtifactKind | 'download' | 'steps'
   readonly namedBy: string
   readonly testId?: string
   readonly attemptId?: string
@@ -663,7 +666,7 @@ export type ArtifactInventory = {
   readonly truncated: boolean
 }
 
-const runOwnFiles: ReadonlySet<string> = new Set([eventsFile, eventsRewriteFile, resultFile, `${resultFile}${partialSuffix}`, reportFile])
+const runOwnFiles: ReadonlySet<string> = new Set([eventsFile, eventsRewriteFile, resultFile, `${resultFile}${partialSuffix}`, reportFile, junitFile])
 const runOwnFolders: ReadonlySet<string> = new Set([logsFolder, statesFolder])
 const defaultMaxEntries = 100_000
 const maxDepth = 16
@@ -758,8 +761,6 @@ function fileEntry(walked: Walked, reference: string, path: string): InventoryFi
  * rules say, except the `.partial` files lost recordings leave, which go when the run ends unless a record names one.
  */
 export type RetentionRules = { readonly recordings: 'all' | 'failures' }
-
-export const defaultRetentionRules: RetentionRules = Object.freeze({ recordings: 'all' })
 
 /**
  * When retention may run. `attempt_finished`: once an attempt's `test.finished` is written and every recording of it

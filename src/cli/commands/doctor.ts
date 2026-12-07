@@ -98,7 +98,7 @@ function plainNoticeCheck(check: Check): Check {
     if (check.text.includes(' supplied licence notices ')) return { ...rest, text: check.noticeText }
     return { ...rest, ...(path === undefined || path === '' ? {} : { detail: path }), text: check.text.includes(check.noticeText) ? check.text : `${check.text}; ${check.noticeText}` }
   }
-  if (check.ok && (check.group === 'builds' && check.text.includes('installed by Retest') || check.text.includes('built in Retest\'s cache') && check.text.endsWith('doctor starts neither'))) {
+  if (check.ok && check.text.includes('built in Retest\'s cache') && check.text.endsWith('doctor starts neither')) {
     return { ...check, text: `${check.text}; licence notices present and verified` }
   }
   return check

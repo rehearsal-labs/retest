@@ -1,6 +1,6 @@
 # Retest architecture
 
-How Retest is built, as of release 0.6.0. The [guide](guide.md) says what each part does for a test; this page says
+How Retest is built, as of release 0.6.0. The [start guide](start.md) and [reference](reference/README.md) say what each part does for a test; this page says
 where it lives and why it is split as it is.
 
 Retest owns its runner, test API, checks, trust rules, events and reports. Playwright 1.65.1, pinned exactly, is its one

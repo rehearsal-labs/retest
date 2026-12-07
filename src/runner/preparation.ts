@@ -8,7 +8,7 @@ import { errorMessage, failure } from '../protocol/failures.ts'
 import { unmatchedHostCheckKeys } from '../protocol/host-check.ts'
 import { isName } from '../protocol/names.ts'
 import { describeValue, formatPath, isArray, isPlainObject } from '../protocol/schema.ts'
-import { maxTimeout } from '../protocol/timeouts.ts'
+import { isBudget, maxTimeout } from '../protocol/timeouts.ts'
 import { bounded } from './bounded.ts'
 
 /**
@@ -388,10 +388,6 @@ function readMetadata(value: unknown): { ok: true; metadata: Record<string, stri
 
 function cut(text: string): string {
   return text.length > longestText ? `${text.slice(0, longestText)}…` : text
-}
-
-function isBudget(value: unknown): boolean {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxTimeout
 }
 
 function usage(problems: readonly string[]): Failure | undefined {

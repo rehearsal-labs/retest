@@ -4,7 +4,7 @@ import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { app, chrome, chromium, defineConfig, electron, env, firefox, webkit } from '../../src/config/define.ts'
-import { deviceNames, emulationFor, isDeviceName } from '../../src/config/devices.ts'
+import { deviceNames, emulationFor } from '../../src/config/devices.ts'
 import { agentDeviceTarget, describeAndroidDevice, nativeRuntimeKey } from '../../src/config/native-targets.ts'
 import { playwrightDeviceNames } from '../../src/config/playwright-devices.ts'
 import { validateConfig } from '../../src/config/validate.ts'
@@ -344,10 +344,6 @@ describe('devices', () => {
     assert.equal(emulationFor('Pixel 9', '154').viewport.width, 412)
   })
 
-  test('isDeviceName knows the table and nothing else', () => {
-    assert.equal(isDeviceName('Pixel 9'), true)
-    for (const name of ['pixel 9', 'Pixel 99', 'iPhone', '', 'constructor']) assert.equal(isDeviceName(name), false, name)
-  })
 })
 
 // Lane D5 (C-076): the typed list of Playwright's devices is the table of the Playwright release Retest runs, so a

@@ -10,9 +10,12 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { EDIT_HEADING, HELD_PATH, TELL_PATH } from '../../fixtures/task-app/leaving-page.ts'
 import { hasElementIdentity } from '../../src/agent/identity.ts'
+import { stepFile } from '../../src/protocol/run-folder.ts'
+import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { shortTrace } from '../../src/reporters/trace.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
+import { stepsRecordSchema, type StepsRecord } from '../../src/runner/step-pictures.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { launchesHeldByJob } from '../../src/shared/process-system.ts'
 import {
@@ -755,6 +758,11 @@ describe('trust rules (R1-R9)', () => {
     r1Written: 'R1: a secret typed on its own origin and shown on the page is in no text of any file the run wrote, a failed check included',
     r1Late: 'R1: a secret read from a function after the page showed it is in no text of any file the run wrote, its report and its trace included',
     r1Pictures: 'R1: a secret typed into a field that shows its text leaves no picture of it, and its recording is withheld from the fill on, as Retest records it',
+    r1Steps: 'R1: the steps of a failed test that typed a secret into a field that shows it keep no picture or tree of the value, and no file of its report holds it',
+    r1StepsLate: 'R1: a secret from a function that the page showed before its first use is in no file of the run, and the step before keeps no picture',
+    r1StepsApps: 'R1: a secret one app typed and a second app shows leaves no picture in the steps of the second app',
+    r1StepsCopied: 'R1: a secret the page copies from its field into its text leaves no picture in the steps from the copy on',
+    stepsSideBySide: 'each action and check run side by side, on one app and on two, opens on the picture and tree of its own app',
     r2: "R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning",
     r3: "R3: a test whose only passed check is a model's passes with R2's warning, never as proof",
     r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
@@ -1221,6 +1229,148 @@ test(${JSON.stringify(names.r1Pictures)}, async ({ page }) => {
       assert.ok((recording.withheld?.durationUs ?? 0) > 0, `the stretch the recording withheld has a length: ${JSON.stringify(recording.withheld)}`)
       assert.ok(recording.gaps.some((gap) => gap.code === 'pixels_withheld'), `the recording names the gap it has for the secret: ${JSON.stringify(recording.gaps)}`)
       assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no text of any file the run wrote holds the value')
+    })
+
+    await t.test(names.r1Steps, async () => {
+      const result = testNamed(run, names.r1Pictures)
+      const read = parse(stepsRecordSchema, JSON.parse(await readFile(join(run.output, stepFile(result.testId, result.attemptId, 'steps.json')), 'utf8')))
+      assert.ok(read.ok, 'the failed attempt kept its steps')
+      const [opened, filled, checked] = read.value.steps
+      assert.equal(read.value.steps.length, 3, 'one step for the goto, the fill and the check')
+      assert.ok(opened !== undefined && 'picture' in opened, `the page before the fill has its picture: ${JSON.stringify(opened)}`)
+      assert.ok(filled !== undefined && 'noPicture' in filled && checked !== undefined && 'noPicture' in checked, 'no picture was kept from the fill on, and each step without one says why')
+      for (const step of [filled, checked]) {
+        const field = step.tree?.state === 'read' ? step.tree.lines.find((line) => line.role === 'textbox' && line.name === 'Token') : undefined
+        assert.deepEqual([field?.valueWithheld, field?.value], ['secret', undefined], `the tree names the field and withholds its value: ${JSON.stringify(step?.tree)}`)
+      }
+      const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
+      assert.equal(reported.exit.code, 0, reported.stderr)
+      const report = await readFile(join(run.output, 'report.html'), 'utf8')
+      assert.equal(report.split('<summary>The page as this step ended</summary>').length - 1, 3, 'the report opens each step')
+      assert.ok(report.includes(`<img src="${opened.picture}"`), 'the report shows the picture before the fill')
+      assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run or its report holds the value')
+    })
+  })
+
+  const stepsKey = 'steps-W4k9Lr2Tq7xZ5mVb'
+  const stepsPage = (body: string): string => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Steps</title><link rel="icon" href="data:,"></head>
+<body>
+${body}
+<p data-testid="status">Ready</p>
+</body>
+</html>`
+
+  const stepsTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.r1StepsLate)}, { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/key-shown')
+  await web.getByLabel('Token').fill(secret('apiKey'))
+  await expect(web.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
+})
+
+test(${JSON.stringify(names.r1StepsApps)}, { apps: ['web', 'admin'] }, async ({ web, admin }) => {
+  await web.goto('/shown')
+  await web.getByLabel('Token').fill(secret('password'))
+  await admin.goto('/seen')
+  await expect(admin.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
+})
+
+test(${JSON.stringify(names.r1StepsCopied)}, { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/copied')
+  await web.getByLabel('Token').fill(secret('password'))
+  await web.getByRole('button', { name: 'Copy' }).click()
+  await expect(web.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
+})
+
+test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async ({ web, admin }) => {
+  await Promise.all([web.goto('/web'), admin.goto('/admin')])
+  await Promise.all([expect(web.getByRole('heading')).toHaveText('Web'), expect(web.getByRole('button')).toHaveText('Web')])
+  await Promise.all([expect(web.getByRole('heading')).toBeVisible(), expect(admin.getByRole('heading')).toBeVisible()])
+  await expect(web.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
+})
+`
+
+  test(`gate C: R1, the steps a failed test keeps of a secret the page showed, on ${engine.label}`, { timeout: 240_000 }, async (t) => {
+    const site = await servePages(t, {
+      '/key-shown': stepsPage(`<h1>Key ${stepsKey}</h1><label>Token <input data-testid="token"></label>`),
+      '/shown': shownPage,
+      '/seen': stepsPage(`<h1>Token ${password}</h1>`),
+      '/copied': stepsPage(`<h1 id="copy">Nothing</h1><label>Token <input id="token"></label><button onclick="copy.textContent = token.value; token.value = ''">Copy</button>`),
+      '/web': stepsPage('<h1>Web</h1><button>Web</button>'),
+      '/admin': stepsPage('<h1>Admin</h1>'),
+    })
+    const target = engine.target(`baseUrl: ${JSON.stringify(site.url)}`)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{
+  apps: { web: ${target}, admin: ${target} },
+  secrets: { password: env('RETEST_RULES_PASSWORD'), apiKey: () => ${JSON.stringify(stepsKey)} },
+  recording: { record: true, fps: 10, size: { width: 320, height: 240 } },
+}`),
+      'tests/steps.retest.ts': stepsTests,
+    })
+    const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_PASSWORD: password } })
+    assert.equal(run.exit.code, 1, run.stderr)
+    const stepsOf = async (name: string): Promise<StepsRecord['steps']> => {
+      const result = testNamed(run, name)
+      assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
+      const read = parse(stepsRecordSchema, JSON.parse(await readFile(join(run.output, stepFile(result.testId, result.attemptId, 'steps.json')), 'utf8')))
+      assert.ok(read.ok, `the failed attempt kept its steps: ${JSON.stringify(read)}`)
+      return read.value.steps
+    }
+    const reasons = (steps: StepsRecord['steps']): string[] => steps.map((step) => ('picture' in step ? 'picture' : step.noPicture))
+    const shown = 'The page showed a secret in its text, so Retest kept no picture.'
+    const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
+    assert.equal(reported.exit.code, 0, reported.stderr)
+
+    await t.test(names.r1StepsLate, async () => {
+      const [opened, ...rest] = await stepsOf(names.r1StepsLate)
+      assert.deepEqual(reasons(opened === undefined ? [] : [opened]), ['The page showed a secret the run learned later, so Retest kept no picture.'], 'the step before the fill keeps no picture')
+      assert.equal(rest.length, 2, 'one step for the fill and one for the check')
+      assert.ok(rest.every((step) => 'noPicture' in step), `no step from the fill on keeps a picture: ${JSON.stringify(reasons(rest))}`)
+      assert.ok(existsSync(join(run.output, 'report.html')), 'the HTML report was written, and is searched with the rest')
+      assert.deepEqual(filesHolding(run.output, stepsKey, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run or its report holds the value')
+    })
+
+    await t.test(names.r1StepsApps, async () => {
+      const steps = await stepsOf(names.r1StepsApps)
+      assert.deepEqual(steps.map((step) => step.app), ['web', 'web', 'admin', 'admin'])
+      assert.ok('picture' in (steps[0] ?? {}), 'the page before the fill has its picture')
+      assert.deepEqual(reasons(steps.slice(2)), [shown, shown], 'the second app keeps no picture of the page that shows the secret')
+      assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run or its report holds the value')
+    })
+
+    await t.test(names.r1StepsCopied, async () => {
+      const steps = await stepsOf(names.r1StepsCopied)
+      assert.equal(steps.length, 4, 'one step for the goto, the fill, the copy and the check')
+      assert.ok('picture' in (steps[0] ?? {}), 'the page before the fill has its picture')
+      assert.deepEqual(reasons(steps.slice(2)), [shown, shown], 'no step from the copy on keeps a picture')
+    })
+
+    await t.test(names.stepsSideBySide, async () => {
+      const result = testNamed(run, names.stepsSideBySide)
+      const steps = new Map((await stepsOf(names.stepsSideBySide)).map((step) => [step.sequence, step]))
+      const ended = run.events.filter((event) => (event.type === 'action.completed' || event.type === 'assertion.passed' || event.type === 'assertion.failed') && event.attemptId === result.attemptId)
+      assert.equal(ended.length, 7, 'two pages opened, four checks side by side and the failed check')
+      const headings = { web: 'Web', admin: 'Admin' }
+      for (const event of ended) {
+        const step = steps.get(event.sequence)
+        const app = event.session === 'admin' ? 'admin' : 'web'
+        const heading = step?.tree?.state === 'read' ? step.tree.lines.find((line) => line.role === 'heading')?.name : undefined
+        assert.deepEqual([step?.app, heading, step !== undefined && 'picture' in step], [app, headings[app], true], `the step of event ${event.sequence} is its own app's: ${JSON.stringify(step)}`)
+      }
+      const report = await readFile(join(run.output, 'report.html'), 'utf8')
+      const start = report.indexOf(`data-test-id="${result.testId.replaceAll('&', '&amp;').replaceAll('>', '&gt;')}"`)
+      const card = report.slice(start, report.indexOf('data-test-id="', start + 1))
+      const rows = card.split(/<tr(?: class="row-failed")? data-elapsed-ms=/).filter((row) => row.includes('<summary>The page as this step ended</summary>'))
+      assert.equal(rows.length, 7, 'the report opens each of them')
+      for (const [index, event] of ended.entries()) {
+        const step = steps.get(event.sequence)
+        const row = rows[index] ?? ''
+        const pictured = step !== undefined && 'picture' in step && row.includes(`<img src="${step.picture}" alt="The page of ${step.app} as this step ended"`)
+        assert.ok(pictured && row.includes(`heading &quot;${step.app === 'admin' ? 'Admin' : 'Web'}&quot;`), `the row of event ${event.sequence} opens on its own picture and tree: ${row.slice(0, 600)}`)
+      }
     })
   })
 })

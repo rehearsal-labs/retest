@@ -5,7 +5,7 @@ import type { PageSession } from './session.ts'
 import { originAndPath } from '../../shared/page-url.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { describeLocator } from '../../protocol/locator.ts'
-import { isPlainObject } from '../../protocol/schema.ts'
+import { isArray, isPlainObject } from '../../protocol/schema.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { lookEngineName, passwordFieldsPart, secretFieldsPart } from './finders-engine.ts'
@@ -167,10 +167,6 @@ function readNode(value: unknown): AriaNode | string {
     states: statesOf(value),
     children: isArray(children) ? children.map(readNode) : [],
   }
-}
-
-function isArray(value: unknown): value is readonly unknown[] {
-  return Array.isArray(value)
 }
 
 // The states Playwright gives a node, written as its own snapshots write them.

@@ -18,23 +18,21 @@ import type { ReadTree } from './tree.ts'
 import { waitBeforeRead, waitUntilDeadline } from '../../assertions/wait-before-read.ts'
 import { ScreenshotLoopSource } from '../../media/capture.ts'
 import { Deadline } from '../../protocol/deadline.ts'
-import { failureSchema } from '../../protocol/failures.ts'
 import { parseKey } from '../../protocol/keys.ts'
 import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
-import { parse } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { quoteText } from '../../protocol/text.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
-import { steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
+import { describeFrame, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
 import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
-import { nativeSecretField, secureFieldPixels } from '../input.ts'
+import { nativeSecretField, notSent, secureFieldPixels, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
 import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
 import { SecureFieldMemory } from '../secure-fields.ts'
-import { NativeError, SerialLane } from '../session.ts'
+import { NativeError, SerialLane, stopFailure } from '../session.ts'
 import { buildTree, readSnapshot } from './tree.ts'
 import { declares, notSupported } from '../../driver/capabilities.ts'
 
@@ -759,16 +757,6 @@ function elementKey(element: NativeElement): string {
   return JSON.stringify([element.type, element.testIds?.verified ?? [], element.attributes['label'] ?? ''])
 }
 
-// Within half a point is the same frame, as agent-device rounds nothing and a layout settles on fractions.
-function sameFrame(first: Rect, second: Rect): boolean {
-  const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.5
-  return near(first.x, second.x) && near(first.y, second.y) && near(first.width, second.width) && near(first.height, second.height)
-}
-
-function describeFrame(frame: Rect): string {
-  return `${frame.x},${frame.y} ${frame.width}x${frame.height}`
-}
-
 const becauseOf: Readonly<Record<string, string>> = {
   tree: "Retest could not read the app's tree",
   visible: 'it is not visible',
@@ -786,20 +774,3 @@ function unreadyFailure(last: Unready | undefined, verb: string, subject: string
   return { class: 'not_actionable', message: `Could not ${verb} ${subject} within ${waitedMs} ms: ${becauseOf[last.check] ?? last.check}: ${last.detail}.`, details: { check: last.check, waitedMs } }
 }
 
-
-function notSent(failure: Failure): DispatchedRequest {
-  return { result: { ok: false, failure: { ...failure, details: { ...failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }
-}
-
-function worst(first: InputDispatch, second: InputDispatch): InputDispatch {
-  if (first === 'unknown' || second === 'unknown') return 'unknown'
-  return first === 'sent' || second === 'sent' ? 'sent' : 'not_sent'
-}
-
-// A stop takes its class from the signal's reason when that is a failure, and counts as a timeout otherwise.
-function stopFailure(reason: unknown, input: InputDispatch): Failure {
-  const parsed = parse(failureSchema, reason)
-  const cause: Failure = parsed.ok ? parsed.value : { class: 'timeout', message: 'The time for the request ran out.' }
-  const said = input === 'not_sent' ? 'Retest stopped before it sent the request.' : 'The request had gone; it is not taken back, so it may have taken effect.'
-  return { class: cause.class, message: `${cause.message} ${said}`, details: { ...cause.details, inputSent: input } }
-}

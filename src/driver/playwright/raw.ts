@@ -6,7 +6,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSyn
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { isDialogType } from '../../protocol/dialogs.ts'
+import { article, isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { errorCode } from '../../shared/error-code.ts'
 import { playwrightErrorText } from './errors.ts'
@@ -336,8 +336,4 @@ function namesEndpoint(file: string, endpoint: string): boolean {
   } catch {
     return false
   }
-}
-
-function article(word: string): string {
-  return /^[aeiou]/.test(word) ? 'an' : 'a'
 }

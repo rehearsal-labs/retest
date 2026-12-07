@@ -9,10 +9,10 @@ import {
   callLocator,
   callName,
   callNotes,
+  cardText,
   describeAttempts,
   describeFileProblem,
   describeWait,
-  messageRepeatsValues,
   recordedValues,
   unshownDetails,
   type FailureCard,
@@ -87,16 +87,18 @@ function summary(card: FailureCard, style: Style): string[] {
 }
 
 function callLines(card: FailureCard, style: Style): string[] {
-  const { failure, call } = card
+  const { call } = card
   const values = recordedValues(call)
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
+  const { message, hint } = cardText(card)
   const lines = [field(style.red(style.bold(headline(card))), name)]
-  if (failure !== undefined && !messageRepeatsValues(card)) lines.push(...ruledLines(failure.message, style))
+  if (message !== undefined) lines.push(...ruledLines(message, style))
   if (locator !== undefined) lines.push(field('Locator', describeLocator(locator)))
   if (call?.pageUrl !== undefined) lines.push(field('Page', describePage(call.pageUrl, call.pageTitle)))
   if (values !== undefined) lines.push(...valueLines(values, style))
-  if (call?.type === 'assertion.failed' && call.comparison !== undefined) lines.push(field('Compared', call.comparison))
+  if (hint !== undefined) lines.push(field('Hint', hint))
+  if (values !== undefined && call?.type === 'assertion.failed' && call.comparison !== undefined) lines.push(field('Compared', call.comparison))
   if (call !== undefined) lines.push(field('Waited', describeWait(call, formatDuration)))
   return lines
 }
@@ -123,7 +125,7 @@ function ruledLines(message: string, style: Style): string[] {
   return [`${indent}${style.bold(first.slice(indent.length))}`, ...rest]
 }
 
-function headline(card: FailureCard): string {
+export function headline(card: FailureCard): string {
   if (card.failure !== undefined) return failureLabel(card.failure.class)
   return card.test === undefined ? failureLabel('collection_failed') : statusLabel(card.test.status)
 }

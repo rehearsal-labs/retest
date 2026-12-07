@@ -1,4 +1,4 @@
-import type { ConsoleCapture, DiagnosticScope, DiagnosticsSummary, KindScope, NetworkCapture } from '../protocol/diagnostics.ts'
+import type { ConsoleCapture, DiagnosticScope, DiagnosticsSummary, NetworkCapture } from '../protocol/diagnostics.ts'
 import type { TestResult } from '../protocol/result.ts'
 import { join } from 'node:path'
 import { capturedCounts } from '../protocol/diagnostics.ts'
@@ -13,6 +13,12 @@ export type DiagnosticsLine = { label: string; value: string }
 // A state's reason comes from Retest, and sometimes quotes the browser; a report shows this much of it.
 const reasonLength = 160
 
+/** The one scope fact kept on a card and in the HTML report: an Electron window does not capture its main process. */
+export const scopeNote = (scope: DiagnosticScope | undefined): string | undefined =>
+  scope !== undefined && (scope.console.notCovered.includes('main_process') || scope.network.notCovered.includes('main_process'))
+    ? "An Electron app's main process runs outside its windows, so neither its own console nor its requests are captured, and a window's capture covers that window alone."
+    : undefined
+
 /**
  * Card lines for each session of a test: each kind's counts or state, a partial or unavailable capture with its reason,
  * and the artifact; then, beside the artifact, what the capture covers.
@@ -25,22 +31,9 @@ export function diagnosticsCardLines(summaries: readonly DiagnosticsSummary[], r
     const app = summary.app === undefined ? '' : `${summary.app}: `
     const parts = bothDisabled(summary) ? ['capture disabled'] : [describeConsole(summary.console, summary.scope?.source === 'owned_app' ? 'app log' : 'console'), describeNetwork(summary.network)]
     const line = { label: 'Diagnostics', value: `${app}${[...parts, ...where].join(' · ')}` }
-    return summary.scope === undefined || summary.path === undefined ? [line] : [line, { label: 'Scope', value: `${app}${describeScope(summary.scope)}` }]
+    const note = bothDisabled(summary) ? undefined : scopeNote(summary.scope)
+    return note === undefined ? [line] : [line, { label: 'Scope', value: `${app}${note}` }]
   })
-}
-
-/**
- * What a capture covers, as reports say it.
- *
- * @example describeScope(chromiumScope) // 'console covers top level document, same process frames, dedicated workers; network covers top level document, same process frames'
- */
-export function describeScope(scope: DiagnosticScope): string {
-  const covers = `${scope.source === 'owned_app' ? 'app log' : 'console'} covers ${coveredAreas(scope.console)}; network covers ${coveredAreas(scope.network)}`
-  return scope.reason === undefined ? covers : `${covers}. ${scope.reason}`
-}
-
-function coveredAreas(scope: KindScope): string {
-  return scope.covered.length === 0 ? 'nothing' : scope.covered.map((area) => area.replaceAll('_', ' ')).join(', ')
 }
 
 /**

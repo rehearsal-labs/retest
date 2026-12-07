@@ -8,11 +8,12 @@ import { after, afterEach, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
 import { IosSimulatorRuntime, listSimulators, simulatorAppProcesses } from '../../src/native/ios-simulator.ts'
-import { decodePng, distinctColours } from '../../src/native/png.ts'
+import { decodePng } from '../../src/native/png.ts'
 import { iosSimulatorResetPolicy } from '../../src/native/reset-policy.ts'
 import { selectedXcodebuild } from '../../src/native/executor-process.ts'
 import { commandOf, endRecorded, recordedIdentity, runCommand, systemTools } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
+import { distinctColours } from '../support/png.ts'
 import { executorBuild, listeningAddresses, listeningOf, logFolder, nativeSkipReason, prepareFixtureService, processesWith, taskPhoneApp, within } from './native-harness.ts'
 
 // The iOS simulator lifecycle on the real simulator, WebDriverAgent and the TaskPhone fixture: a runtime of its own,

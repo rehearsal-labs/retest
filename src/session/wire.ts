@@ -104,8 +104,6 @@ export type BrowserFacts = { product: string; version: string; processIds: numbe
 /** How a session ended, as `AgentSession` says it. */
 export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost' | 'run'
 
-export const endingKinds: readonly EndingKind[] = ['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run']
-
 /** Where a kept screen came from: the run folder of the run that kept it, and the file and line of its test's failure. */
 export type KeptFrom = { runFolder: string; file: string; line: number }
 
@@ -331,7 +329,7 @@ const treeLineSchema: Schema<TreeLine> = s.object({
   unread: s.optional(s.literal(true)),
 })
 
-const lookTreeSchema: Schema<LookTree> = s.discriminatedUnion('state', [
+export const lookTreeSchema: Schema<LookTree> = s.discriminatedUnion('state', [
   s.object({ state: s.literal('read'), lines: s.array(treeLineSchema), left: s.number({ integer: true, min: 0 }) }),
   s.object({ state: s.literal('not-read'), reason: s.string() }),
 ])

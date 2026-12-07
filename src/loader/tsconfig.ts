@@ -37,20 +37,6 @@ class TsconfigError extends Error {}
 const configDirectory = '${configDir}'
 
 /**
- * The tsconfig.json nearest `folder`: in it, or in the closest folder above it. Undefined when there is none up to
- * the file system's root.
- *
- * @example findTsconfig('/work/tests') // '/work/tsconfig.json'
- */
-export function findTsconfig(folder: string): string | undefined {
-  for (let current = resolve(folder); ; current = dirname(current)) {
-    const candidate = join(current, tsconfigFileName)
-    if (isFile(candidate)) return candidate
-    if (dirname(current) === current) return undefined
-  }
-}
-
-/**
  * The path aliases of a tsconfig.json, following `extends`. A file that is empty or holds only comments reads as `{}`,
  * as `tsc` reads it. A file that is not JSON with comments, extends a file that is not there or holds `paths` `tsc`
  * would refuse is a usage failure that names the file.
