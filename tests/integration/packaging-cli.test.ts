@@ -98,9 +98,9 @@ describe('cli commands', () => {
   })
 
   test('an unknown option exits 2 before anything runs, and points to the help', async (t) => {
-    const run = await retestCommand(t, ['run', exampleFile, '--retries', '2', '--browser', browserPath()])
+    const run = await retestCommand(t, ['run', exampleFile, '--retry', '2', '--browser', browserPath()])
     assert.equal(run.exit.code, 2)
-    assert.match(run.stderr, /Unknown option --retries\./)
+    assert.match(run.stderr, /Unknown option --retry\./)
     assert.match(run.stderr, /See retest help run\./)
   })
 

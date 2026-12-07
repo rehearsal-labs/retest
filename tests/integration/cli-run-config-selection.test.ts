@@ -71,7 +71,7 @@ test('an invalid config is a usage error that names the file and each key at fau
     'retest.config.ts': configSource(`{
   apps: { web: chrome({ baseUrl: 'ftp://tasks.example' }), admin: chromium({ emulate: 'Pixel 99' }) },
   defaultApp: 'mobile',
-  retries: 2,
+  retry: 2,
 }`),
     'tests/tasks.retest.ts': savesTask,
   })
@@ -86,7 +86,7 @@ test('an invalid config is a usage error that names the file and each key at fau
     `  apps.admin.emulate: expected one of Playwright's devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?`,
     '  apps.web.baseUrl: expected an http or https URL, received "ftp://tasks.example"',
     '  defaultApp: expected one of "web", "admin", received "mobile"',
-    '  retries: unknown key',
+    '  retry: unknown key',
   ])
 })
 
