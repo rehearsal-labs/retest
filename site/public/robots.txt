@@ -1,0 +1,8 @@
+# Every page of retest.rehearsal.dev may be crawled.
+# Docs index for language models: https://retest.rehearsal.dev/llms.txt
+# Every docs page in one file: https://retest.rehearsal.dev/llms-full.txt
+
+User-agent: *
+Allow: /
+
+Sitemap: https://retest.rehearsal.dev/sitemap.xml
