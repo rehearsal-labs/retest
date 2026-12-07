@@ -111,4 +111,4 @@ Default output folder: `.retest/runs/<time>/`.
 .retest/last-run.json                                  failures for --last-failed
 ```
 
-Temporary `states/` (saved sign-in cookies) and `uploads/` (in-memory upload files) exist only while the run is active and are removed at exit. See [Artifacts and events reference](reference/artifacts-and-events.md) for retention rules, safe artifact reading and pixel withholding around secrets.
+Temporary `states/` (saved sign-in cookies) and `uploads/` (files staged on disk from uploaded content) exist only while the run is active and are removed when a run ends cleanly. See [Artifacts and events reference](reference/artifacts-and-events.md) for retention rules, safe artifact reading and pixel withholding around secrets.

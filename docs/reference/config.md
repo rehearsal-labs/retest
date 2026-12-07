@@ -17,7 +17,7 @@ After this page you can configure every key in `retest.config.ts`, including tar
 | `tags` | Allowed test tags; `--tag` refuses undeclared tags |
 | `states` | Allowed `test.setup` state names |
 | `locks` | Allowed lock names for `test(..., { locks })` |
-| `timeouts` | Millisecond budgets (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`) |
+| `timeouts` | Millisecond timeouts (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`) |
 | `evaluation` | AI check judges, `defaultJudge`, `timeoutMs` and `limits` |
 | `diagnostics` | Console/network capture, `strict`, `requireComplete` and `limits` |
 | `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`, `nativeWithholding`) |
@@ -76,13 +76,23 @@ Refused by name in every browser config:
 ### Proxy
 
 ```ts
-web: chromium({ baseUrl, proxy: { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>'] } })
+web: chromium({ baseUrl, proxy: { server: 'http://127.0.0.1:8080', bypass: ['localhost', '.internal.example'] } })
 ```
 
 - `server` accepts `http`, `https`, `socks4` or `socks5` URLs without credentials (only `http` proxies have been checked).
 - Retest does not sign in to a proxy: credentials in `server` or `username`/`password` fields are refused by name. Run a local forwarding proxy if upstream auth is needed.
-- Loopback hosts go through the proxy unless excluded by `bypass`.
+- Loopback addresses go through the proxy. On Chromium, name a loopback host in `bypass` (such as `'localhost'` or `'127.0.0.1'`) to send it around the proxy; `'<-loopback>'` changes nothing. On Firefox and WebKit, loopback addresses go through the proxy whatever `bypass` says.
 - On macOS, WebKit refuses `proxy` by name; on Windows, WebKit allows one proxy per browser.
+
+## Runs
+
+A test runs once per target, or once per matching `runs` entry. When two or more apps in a test have several targets each and no `runs` entry names them all, the file fails collection.
+
+## Inboxes
+
+- An inbox function returns messages newest first, each `{ subject, from, text, codes: string[], links: { url, text }[], receivedAt }`. The host program finds the codes and links itself.
+- A code shorter than 4 characters fails the read as `setup_failed`.
+- `latest()` returns only messages received since the test started and never the same message twice. `receivedAt` must come from a clock that agrees with Retest's.
 
 ## App server (`start`)
 
@@ -94,13 +104,13 @@ If `ready` already accepts connections, Retest reuses it and leaves it running. 
 
 ## Locks, resources and leases
 
-Every test acquires resources in a fixed deadlock-free order before launching contexts or apps:
+Before Retest opens a page or starts an app for a test, the test takes what it needs in this order:
 
 1. Named `locks` declared on the test/describe (scoped to one run).
 2. Shared machine resources: macOS desktop, iOS simulator, or Electron `userDataDir` (shared across runs in the same process; macOS desktop and native network log files also lock across processes).
 3. Host `SessionBudget` slots (when running via `runFiles` with `sessions`).
 
-Wait times do not consume test budgets. Resources are released in reverse order on exit; if cleanup does not free a desktop, simulator or `userDataDir` within the cleanup budget, a `lease.expired` event is recorded and the resource stays held.
+Wait times do not consume the test timeout. Resources are released in reverse order on exit; if cleanup does not free a desktop, simulator or `userDataDir` within the cleanup timeout, a `lease.expired` event is recorded and the resource stays held.
 
 ## Diagnostics, recording and evaluation config
 

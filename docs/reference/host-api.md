@@ -47,7 +47,7 @@ const result = await runFiles(
 
 Key `RunOptions` fields:
 
-- `signal`: `AbortSignal` to stop a run cleanly (`'SIGINT'`, `'SIGTERM'` or a `Failure` object, exiting 130).
+- `signal`: `AbortSignal` to stop a run cleanly (`'SIGTERM'` exits 143; `'SIGINT'` or a `Failure` object exits 130).
 - `testEnvironment`: explicit environment passed to test processes (`env()` secret variables are always removed).
 - `forbidOnly`: message string that refuses `test.only` before any test starts.
 - `strict`: `true` exits 2 on rule warnings and refuses `{ raw: true }` tests.

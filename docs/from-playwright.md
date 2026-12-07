@@ -29,7 +29,7 @@ How `--playwright` resolves files and imports:
 - With no files named, Retest discovers `.spec.ts`, `.spec.js`, `.spec.mts` and `.spec.mjs` files (skipping `.test.` files so unit tests are not picked up). Named `.test.` files still run when passed explicitly.
 - `@playwright/test` and `playwright/test` resolve automatically to `@rehearsal-labs/retest/playwright`.
 - Retest does not read `playwright.config.ts`. Supply browser, base URL, workers and timeouts via CLI flags or `retest.config.ts`.
-- The human report starts with `playwright compatibility` and sets `run.started.options.playwright: true`.
+- The human report header reads `retest <version>, playwright compatibility`, and `run.started.options.playwright` is `true`.
 
 See [Playwright compatibility](compatibility/playwright.md) for the case-by-case comparison run against Playwright.
 
@@ -47,7 +47,7 @@ Unsupported Playwright APIs fail at the exact line as `unsupported`, naming the 
 
 1. **Whole-text matching (R9).** In `.retest.ts` files, `getByText('Saved')`, `getByRole('button', { name: 'Save' })`, `getByLabel`, `getByPlaceholder` and `filter({ hasText })` match the whole trimmed text, case-sensitive. Use `{ exact: false }` or a `RegExp` (such as `/Saved/i`) for partial matches.
 2. **Trust rules (R1 to R9).** No `force: true`; no retries after input is sent; tests that check nothing on the page get an R2 warning (or exit 2 in strict runs); unexpected dialogs and file pickers fail; `toContainText('')` is refused.
-3. **Budgets.** Default test timeout is 60 s and action timeout is 10 s (Playwright defaults to 30 s test and no action limit). Timeouts of `0` are refused.
+3. **Timeouts.** Default test timeout is 60 s and action timeout is 10 s (Playwright defaults to 30 s test and no action limit). Timeouts of `0` are refused.
 4. **Select and date inputs.** `select()` / `selectOption()` uses keyboard input on `<select>` elements, refuses ambiguous option matches, and sends nothing if already selected. Date/time/range/colour fills read back the field and fail if the browser rejected the value.
 5. **Close and properties.** `page.close()` always runs `beforeunload` handlers (`runBeforeUnload` is refused). `download.suggestedFilename` and `chooser.multiple` are properties, not methods.
 6. **Sign-in state instead of `storageState`.** Use `test.setup('signed-in', ...)` and `{ state: 'signed-in' }` instead of `playwright.config.ts` project dependencies and `test.use({ storageState })`.
@@ -57,7 +57,7 @@ Unsupported Playwright APIs fail at the exact line as `unsupported`, naming the 
 
 ## Raw Playwright access
 
-When a test genuinely needs an API Retest leaves out (such as `page.evaluate()`, `page.mouse`, `page.clock` or `page.on()`), opt in explicitly with `{ raw: true }` and call `await page.raw()`:
+For an API Retest leaves out, such as `page.evaluate()`, give the test `{ raw: true }` and call `await page.raw()`:
 
 ```ts runnable
 import { expect, test } from '@rehearsal-labs/retest'
@@ -77,5 +77,3 @@ test('reads raw page state when needed', { raw: true }, async ({ page }) => {
 - Refused by `--strict` / `strict: true` before any browser starts.
 
 See [Test API reference](reference/test-api.md#refused-playwright-members) for the full list of Playwright members refused by name.
-
-<!-- 0.7.0 builder notes: upcoming fixtures, beforeAll, Playwright migration additions go here -->

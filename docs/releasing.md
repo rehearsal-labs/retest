@@ -8,7 +8,8 @@ The founder publishes the first version, 0.1.0, by hand. Every later version goe
 
 1. Choose a commit on `main`. Write down its full 40-character SHA.
 2. Choose a version above every version on npm, written `X.Y.Z`. Retest publishes no prereleases.
-3. Open Actions, choose Promote, run it from `main`, and enter the commit and the version.
+3. When the commit changes the coding-agent flow (`--keep`, `session`, `mcp`, `guide` or the skill), run the hand test in Claude Code and Codex before promoting: pack the build (`npm run build && npm pack`), install the tarball into two fresh copies of `examples/door-sample`, run `npx retest init --yes` and remove `tests/example.retest.ts`, configure `retest mcp` (`.mcp.json` for Claude Code; `~/.codex/config.toml` with `tool_timeout_sec = 600` for Codex), and prompt each agent with `"The checkout test fails. Fix it."`. When finished, `npx retest run tests/checkout.retest.ts` must pass, `git diff --stat` must touch only app code (nothing under `tests/`), and `npx retest session list` must report no open sessions.
+4. Open Actions, choose Promote, run it from `main`, and enter the commit and the version.
 
 From a terminal:
 

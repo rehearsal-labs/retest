@@ -81,8 +81,9 @@ phone: { platform: 'ios-simulator', driver: 'agent-device', appPath: './TaskPhon
 androidApp: { platform: 'android', appPath: './app-debug.apk', package: 'com.example.tasks', serial: 'emulator-5554' },
 ```
 
-- **iOS simulator through `agent-device`:** checked on iOS 26.5 simulator (`tests/integration/agent-device-phone.test.ts`). Creates and deletes a fresh simulator per test, supports `tap`, `fill` (including `secret()`), `press`, `scroll`, standard native finders/matchers, and failure screenshots through `simctl`. Retest checks only for the software keyboard over an element; other covering views rely on `agent-device`'s snapshot. R8 `dialog` (system alerts) is not enforced and reported in `notEnforced`.
-- **Android through `agent-device`:** built and unit-tested against a stand-in only; **not yet checked** on an emulator or real device. Because `agent-device` types text on Android through `adb` process arguments, Retest refuses `secret()` on Android under R1.
+- **iOS simulator through `agent-device`:** checked on iOS 26.5 simulator. Creates and deletes a fresh simulator per test, supports `tap`, `fill` (including `secret()`), `press`, `scroll`, standard native finders/matchers, and failure screenshots through `simctl`. Retest checks only for the software keyboard over an element; other covering views rely on `agent-device`'s snapshot. R8 `dialog` (system alerts) is not enforced and reported in `notEnforced`.
+- **Android through `agent-device`:** built and unit-tested against a stand-in only; **not yet checked** on an emulator or real device. Name the device by `device` or by `serial`, not both. `package` must match the application id the APK installs. Because `agent-device` types text on Android through `adb` process arguments, Retest refuses `secret()` on Android under R1.
+- An `agent-device` version other than `0.21.36` fails setup.
 - Not built yet through `agent-device`: `swipe`, keyboard helpers, alerts, element scrolling, recording, diagnostics, launch `environment`, Android launch `arguments`, real devices and Windows.
 
 ## Electron apps
@@ -111,6 +112,7 @@ export default defineConfig({
 - The app's first window is the test's `page`. `page.goto()` is refused by name. Additional windows opened via `window.open`, target links or `BrowserWindow` are obtained with `page.popup()` (checked on macOS only; Windows not yet checked).
 - Downloads in the first window work with `page.download()` (checked on macOS only; Windows not yet checked).
 - Secrets require an `http` or `https` origin explicitly listed in `secretOrigins` (`file://` windows and web apps' `baseUrl` origins do not qualify).
+- Electron `args` may not carry a secret. They are recorded only as a count and a SHA-256 hash.
 - Refused by name on Electron: `page.goto()`, `page.raw()`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
 - Mocked responses (`page.route`) and locators inside frames on Electron are **not yet checked**.
 
@@ -122,6 +124,8 @@ Phone and macOS app screen recordings use `retest-media` (built locally from shi
 npx retest install media
 ```
 
+`retest-media` needs a host `ffmpeg` with the `rawvideo` demuxer and either `libx264` with MP4 or `libvpx` with WebM.
+
 Electron apps record inside Retest with Playwright's `ffmpeg` like web pages (first window only; popups are not recorded).
 
-For native diagnostics, configure `diagnostics: { logs: 'stdout' | 'none', network?: { path, client } }` on a native target to collect owned stdout and an explicit network JSONL log file. Electron's first-window console and network diagnostics are always `partial` because the window starts before capture attaches.
+For native diagnostics, configure `diagnostics: { logs: 'stdout' | 'none', network?: { path, client } }` on a native target to collect owned stdout and an explicit network JSONL log file. Electron's first-window console and network diagnostics are always `partial` because the window starts before capture attaches, so every Electron test fails today with `diagnostics.requireComplete: true`.

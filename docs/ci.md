@@ -1,6 +1,6 @@
 # CI and containers
 
-After this page you can run Retest in GitHub Actions, configure Ubuntu's Chromium sandbox, and run headless browsers safely inside Docker without disabling the sandbox.
+After this page you can run Retest in GitHub Actions, configure Ubuntu's Chromium sandbox, and run Retest in Docker with Chrome's sandbox on.
 
 ## GitHub Actions
 
@@ -46,6 +46,7 @@ jobs:
 - When `CI` is set (to anything other than empty, `0` or `false`), any `test.only` or `test.describe.only` fails the run with exit 2 before any browser starts. Pass `--allow-only` to override.
 - Point tests at a preview deployment without editing the config by passing `--base-url https://preview.example.com` (or `--base-url web=https://preview.example.com`).
 - On cancellation, SIGTERM stops the run cleanly with exit 143, writes `result.json`, closes browsers, stops app servers and deletes saved sign-in states.
+- SIGKILL or `taskkill /F` leaves no result. Saved sign-in state, with its session cookies, stays in `<run>/states/`, and `retest inspect` reads the folder as incomplete.
 
 ## Run on Ubuntu 23.10 and later
 
@@ -53,7 +54,7 @@ Retest never disables Chrome's sandbox. Ubuntu 23.10 and later (including GitHub
 
 Outside a container, a run of Playwright's Chromium stops with Chrome's sandbox error and prints the two AppArmor commands that write and load a profile for the exact Playwright Chromium binary (or headless shell). [`.github/workflows/ubuntu-sandbox.yml`](../.github/workflows/ubuntu-sandbox.yml) verifies those commands on `ubuntu-24.04`.
 
-Alternatively, you can run inside Docker with the seccomp profile below, or consult Chromium's [AppArmor documentation](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) for system options. Note: `chrome()` outside a container on Ubuntu has not yet been checked since moving to Playwright.
+You can also run Retest in Docker with the seccomp profile below. `chrome()` outside a container on Ubuntu is not yet checked.
 
 ## Run in a Docker container
 
@@ -75,5 +76,3 @@ Docker gives `/dev/shm` 64 MB by default; pass `--shm-size` for large pages on G
 ## Reporters, sharding and artifacts
 
 Upload `.retest/runs` on `if: always()` so screenshots, diagnostics, `events.jsonl`, `result.json` and `report.html` are kept on failure.
-
-<!-- 0.7.0 builder notes: upcoming JUnit reporter, sharding, report merge and CI workflow updates go here -->

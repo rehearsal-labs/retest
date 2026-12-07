@@ -26,7 +26,7 @@ npx retest run tests/task.retest.ts --browser chromium --base-url http://127.0.0
 
 Combine selection flags to narrow a run. Setups required by selected tests run automatically, even from other files.
 
-- `--grep <text | /pattern/flags>`: match full titles (`describe > test name`). The `g` and `y` flags are refused.
+- `--grep <text | /pattern/flags>`: keep tests whose full title (`describe > test name`) contains `<text>` or matches `/pattern/flags`. The `g` and `y` flags are refused.
 - `--tag "<expression>"`: boolean expression with `and`, `or`, `not` and parentheses (for example `"smoke and not slow"`). Tags must be declared in `retest.config.ts`.
 - `--target <app=name>`: run only that target for the app. Repeat for additional apps.
 - `--last-failed`: run only tests that did not pass in `.retest/last-run.json`. Every run overwrites `.retest/last-run.json`.
@@ -40,9 +40,9 @@ A selection that matches nothing, or only skipped tests, exits 2.
 
 Configure browser targets in `retest.config.ts`:
 
-- `chromium({ executablePath?, headless?, emulate?, viewport?, proxy? })`: runs Playwright's Chromium, using Playwright's headless shell when headless. With `--headed` or `headless: false`, runs full Playwright Chromium.
+- `chromium({ executablePath?, headless?, emulate?, viewport?, proxy? })`: runs Playwright's Chromium, using Playwright's headless shell when headless. With `--headed` or `headless: false`, runs full Playwright Chromium. The headless shell has no PDF viewer, no Widevine and no `window.chrome`. Use `chrome()`, or Chromium with a window, for those tests.
 - `chrome({ channel?, ... })`: runs installed Google Chrome (`stable`, `beta`, `dev`, `canary`). Only `chrome()` stable is checked in Retest's suite; beta, dev and canary are not yet checked.
-- `edge({ channel?, ... })`: runs installed Microsoft Edge. Checked on macOS and Windows where Edge is installed; Linux and preview channels are not yet checked.
+- `edge({ channel?, ... })`: runs installed Microsoft Edge. Only launching the stable channel is checked (where Edge is installed on macOS and Windows); running tests on Edge, Linux and preview channels are not yet checked.
 - `firefox({ ... })` and `webkit({ ... })`: run Playwright's Firefox and WebKit builds on macOS, Linux and Windows.
 
 Target notes:
@@ -57,15 +57,15 @@ Target notes:
 
 Pass `--headed` on the command line or set `headless: false` on a target to show browser windows. On Linux, run under `xvfb-run` or set `DISPLAY`.
 
-`headless: false` is checked on Chromium (`tests/integration/browser-context-routes-proxy.test.ts`). End-to-end CLI `--headed` runs and headed runs on Firefox and WebKit are not yet checked.
+A shown browser is checked on Chromium only (`headless: false`). End-to-end CLI `--headed` runs and headed runs on Firefox and WebKit are not yet checked.
 
 ## Parallelism and locks
 
 - `--workers <n>`: test files run in parallel, each in its own Node process. Default is half the CPU cores (at least 1). Tests inside one file run one after another.
 - `--browsers <n>`: browser instances per target (default: one per worker).
-- **Locks:** declare `locks: ['inbox']` in `retest.config.ts` and `{ locks: ['inbox'] }` on tests that share external state (such as one mailbox or counter). Tests sharing a lock never overlap across workers within one run. Waiting for a lock does not consume test budgets.
+- **Locks:** declare `locks: ['inbox']` in `retest.config.ts` and `{ locks: ['inbox'] }` on tests that share external state (such as one mailbox or counter). Tests sharing a lock never overlap across workers within one run. Waiting for a lock does not consume the test timeout.
 
-## Budgets (timeouts)
+## Timeouts
 
 Defaults (milliseconds): `collection=10000`, `setup=60000`, `action=10000`, `navigation=30000`, `assertion=5000`, `test=60000`, `cleanup=10000`.
 
@@ -91,8 +91,6 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 A test that proves nothing about the page (no checks, only value or AI checks, checks only on locators that never matched, or checks only on a route-mocked main document) gets a `Warning: R2 must-check`.
 
 Pass `--strict` (or set `strict: true` in `retest.config.ts`) so any rule warning exits 2 and tests with `{ raw: true }` are refused before any browser starts. Advisory AI warnings never stop a run.
-
-<!-- 0.7.0 builder notes: upcoming default strictness, --no-strict, watch, repeat-each, recording flag, and parallel targets go here -->
 
 ## Recording a run
 

@@ -18,10 +18,11 @@ Retest drives browsers through Playwright and holds every test to [nine rules](d
 Retest runs on Node.js 24.12 or later on macOS, Linux or Windows x64.
 
 ```sh
-npx @rehearsal-labs/retest init
+npx --yes @rehearsal-labs/retest init --yes --browser chromium
 npx retest install --with-deps chromium
-npx retest doctor
 ```
+
+At an interactive terminal, run `npx @rehearsal-labs/retest init` to answer prompts (default browser: Google Chrome). Once your app runs at `http://localhost:3000` or `start` is set in `retest.config.ts`, check the setup with `npx retest doctor`.
 
 ## First test
 
@@ -50,13 +51,14 @@ npx retest run
 - A model never acts on the page or passes a test.
 - Nothing in a run turns a failure, unfinished step or lost browser into a pass.
 - Retest refuses forced clicks and clicks on covered, hidden or disabled elements.
-- Unexpected dialogs and file pickers fail, and secrets stay out of tests and files.
+- A dialog or file picker nobody waited for fails the test.
+- Secrets stay out of test code, events, logs and reports.
 
 ## Documentation
 
 - [Get started](docs/start.md): install Retest, configure apps and run your first test.
 - [Write tests](docs/write.md): locators, actions, matchers, secrets, inboxes and routes.
-- [Run tests](docs/run.md): filters, browsers, parallelism, budgets, reporters and exit codes.
+- [Run tests](docs/run.md): filters, browsers, parallelism, timeouts, reporters and exit codes.
 - [Fix failures](docs/fix.md): inspect runs, open HTML reports and debug on a live screen.
 - [CI and containers](docs/ci.md): GitHub Actions, Ubuntu AppArmor and Docker.
 - [Trust rules](docs/rules.md): the nine rules (R1 to R9) and raw Playwright access.

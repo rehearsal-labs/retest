@@ -1,6 +1,6 @@
 # Get started
 
-After this page you can install Retest, configure your app and browser, verify the setup with `doctor`, and run your first green test.
+After this page you can install Retest, configure your app and browser, verify the setup with `doctor`, and run your first test.
 
 ## Prerequisites
 
@@ -11,11 +11,11 @@ After this page you can install Retest, configure your app and browser, verify t
 ## Initialize a project
 
 ```sh
-npx @rehearsal-labs/retest init
+npx --yes @rehearsal-labs/retest init --yes --browser chromium
 npx retest install --with-deps chromium
-npx retest doctor
-npx retest run
 ```
+
+Once your app answers at `http://localhost:3000` (or `start` is set in `retest.config.ts`), run `npx retest doctor` and `npx retest run`.
 
 Give `npx` the full package name `@rehearsal-labs/retest` before Retest is installed. On npm, `retest` alone is another package. After installation, run `npx retest`.
 
@@ -24,7 +24,7 @@ Give `npx` the full package name `@rehearsal-labs/retest` before Retest is insta
 - `retest.config.ts` with the type registration block.
 - `tests/example.retest.ts`.
 - `tests/tsconfig.json`, extending your project's `tsconfig.json` when present.
-- `package.json` updates: adds `test:e2e` and `typecheck:e2e` scripts and dev dependencies (`@rehearsal-labs/retest`, `typescript`, `@types/node`), then runs your package manager's install.
+- `package.json` updates: adds `test:e2e` and `typecheck:e2e` scripts and dev dependencies (`@rehearsal-labs/retest`, `typescript`, `@types/node`).
 - `.gitignore`: adds `.retest/`.
 - Coding-agent skills in `.agents/skills/retest` and `.claude/skills/retest`, updated when they differ from the installed version. Pass `--no-skill` to omit them.
 - `.github/workflows/retest.yml` when you pass `--ci github`.
@@ -32,14 +32,18 @@ Give `npx` the full package name `@rehearsal-labs/retest` before Retest is insta
 `init` asks questions only at an interactive terminal with no coding agent detected. Every answer has a flag:
 
 ```sh
-npx @rehearsal-labs/retest init \
+npx --yes @rehearsal-labs/retest init \
   --app web=http://localhost:3000 \
   --start "npm run dev" \
   --browser chromium \
   --install
 ```
 
-Pass `--yes` to accept defaults without prompts, or `--no-install` to skip running the package manager. Set `"type": "module"` in `package.json` so Node loads `.retest.ts` files as ES modules without warnings.
+- **Package installation:** `init` installs packages only at an interactive terminal with no coding agent detected, or with `--yes` or `--install`. Otherwise run the install command it prints. Pass `--no-install` to skip installing.
+- **Package manager detection:** `init` picks the manager from `packageManager` in `package.json`, then the lock file (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, `package-lock.json`), then the tool that started `init`, then `npm`.
+- **Failed installs:** if the package install fails, `init` exits 2 and keeps the files it wrote.
+- **Default browser:** `init`'s default browser is Google Chrome (`chrome()`). Pass `--browser` to pick another target; the browser install command depends on the target (`npx retest install --with-deps <browser>`).
+- **ES modules:** set `"type": "module"` in `package.json` so Node loads `.retest.ts` files as ES modules without warnings.
 
 ## Install browsers and tools
 
@@ -92,7 +96,12 @@ declare module '@rehearsal-labs/retest' {
 }
 ```
 
-The `declare module` block registers your config type once for the TypeScript program. Your editor and `npm run typecheck:e2e` then check app names, tags, states, locks, secrets, inboxes and `testIds`. Retest checks the same rules at runtime too.
+The `declare module` block registers your config type once for the TypeScript program. Your editor and `npm run typecheck:e2e` then check app names, tags, states, locks, secrets, inboxes and `testIds`. Retest checks the same rules at runtime too:
+
+- Without a registered config, a test cannot declare `apps` or `state`.
+- A config with no `locks` accepts no lock, and one with no `secrets` accepts no secret.
+- A config with no `tags`, `states` or `testIds` accepts any string.
+- `tap()` exists only when every target of the app emulates a touch screen.
 
 ### Starting the app server
 
@@ -100,7 +109,7 @@ When an app declares `start: { command, ready, cwd?, timeoutMs? }`, Retest check
 
 1. If the port at `ready` accepts a connection, Retest uses that running server and never stops it.
 2. Otherwise Retest runs `command` in a shell (`sh` on macOS/Linux, `cmd.exe` on Windows) in its own process group and logs output to `logs/app-<name>.log`.
-3. Retest waits until `ready` answers any HTTP status within `timeoutMs` (or the setup budget).
+3. Retest waits until `ready` answers any HTTP status within `timeoutMs` (or the setup timeout).
 4. When the run ends, Retest stops every server it started, even after Ctrl+C or a forced kill.
 
 ## Check the setup with `doctor`

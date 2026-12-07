@@ -49,7 +49,7 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 ## `retest list` options
 
 - `--config <path>`: config file (default `retest.config.ts`).
-- `--grep <text | /pattern/flags>`: filter by full test title.
+- `--grep <text | /pattern/flags>`: keep tests whose full title contains `<text>` or matches `/pattern/flags`.
 - `--tag <expression>`: filter by boolean tag expression (`and`, `or`, `not`, parentheses).
 - `--target <app=name>`: filter by app target (repeatable).
 - `--last-failed`: list tests that did not pass in `.retest/last-run.json`.
@@ -60,13 +60,13 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 - `--config <path>`: config file (default `retest.config.ts`).
 - `--browser <name|path>`: run without a config using `chromium`, `firefox`, `webkit` or a Chromium/Chrome binary path. Refused when a config file exists.
 - `--base-url <url | app=url>`: override base URL (repeatable for named apps).
-- `--grep <text | /pattern/flags>`: filter by full title (`g` and `y` flags refused).
+- `--grep <text | /pattern/flags>`: keep tests whose full title contains `<text>` or matches `/pattern/flags` (`g` and `y` flags refused).
 - `--tag <expression>`: filter by declared tag expression.
 - `--target <app=name>`: select target per app (repeatable).
 - `--last-failed`: rerun failures from `.retest/last-run.json`.
 - `--reporter <name>`: `human`, `jsonl`, `agent` or `html`.
 - `--output <dir>`: write run folder to `<dir>` (must be empty or nonexistent; default `.retest/runs/<time>`).
-- `--timeouts <list>`: comma-separated millisecond budgets (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`).
+- `--timeouts <list>`: comma-separated millisecond timeouts (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`).
 - `--workers <n>`: parallel test file processes (default half CPU cores, min 1).
 - `--browsers <n>`: browsers per target (default one per worker).
 - `--playwright`: run Playwright `.spec.*` files via `@rehearsal-labs/retest/playwright`.
@@ -81,7 +81,7 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 
 - **`inspect <run-folder>`:** `--json`, `--test <id>`, `--target <app=name>` (repeatable).
 - **`report <run-folder>`:** no options beyond `-h`/`--help`.
-- **`guide [topic]`:** skill overview (no topic), skill topic (`fix`, `playwright`, `refused`, `rules`, `shape`, `write`), doc index (`docs`), or doc page (`start`, `docs/write`, `reference/cli`, etc.).
+- **`guide [topic]`:** skill overview (no topic), skill topic (`fix`, `playwright`, `refused`, `rules`, `shape`, `write`), user doc index (`docs`), or user doc page (`docs/start`, `docs/write`, `docs/reference/cli`, etc.).
 - **`session <open|look|try|close|list> [id]`:** `--config <path>`, `--app <name>` (with `open`), `--target <name>` (with `open`), `--in <part>` (with `look`), `--trace` (with `look`), `--from <file | ->` (with `try`), `--json`.
 - **`mcp`:** `--config <path>`.
 

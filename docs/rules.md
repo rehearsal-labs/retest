@@ -2,7 +2,7 @@
 
 After this page you can read every rule Retest enforces (R1 to R9), understand why a step was refused or warned, and decide when to use strict mode or raw Playwright access.
 
-Retest holds every test to nine rules. Each rule stops a test from going green while the app is broken, or stops a secret from leaving a run. Two words this page uses: a **look** is Retest reading the page to find an element and its state, and a **record** is what a run writes down (events, result and reports).
+Retest holds every test to nine rules. Each rule stops a test from passing while the app is broken, or stops a secret from leaving a run. Two words this page uses: a **look** is Retest reading the page to find an element and its state, and a **record** is what a run writes down (events, result and reports).
 
 ## What a refusal or warning says
 
@@ -34,9 +34,10 @@ Retest types each secret itself so test code never needs its value, and keeps ev
 - Retest types a secret only on allowed origins: the test apps' `baseUrl` origins and origins listed in `secretOrigins` (exact bundle ids for native apps).
 - Retest withholds password field values, secret-filled field values, matching attributes (`value`, `aria-valuetext`, `aria-valuenow` or any attribute holding the value) and editable secret text from reads and records. `inputValue()` and `getAttribute('value')` on those fields fail under R1, while `toHaveValue()` still judges the real value inside Retest's own process.
 - Retest refuses a secret where a made-up document served by a route (the page, a same-site frame, opener, popup, `by-name` window, cached routed page, or in a routed test a service-worker/`blob:`/`data:` document) could read the field, and blocks made-up documents on that site after a secret is typed.
+- In a test with a route on Chromium, a secret is refused while a service worker of the field's site is registered. Set `serviceWorkers: 'block'` on the target, or type the secret in a test with no route.
 - Retest withholds screenshots and recording frames while a secret may appear in a field that shows plain text, while keeping masked `<input type="password">` captures (except on Edge, where a browser button can reveal password text). See [Artifacts and events reference](reference/artifacts-and-events.md) for the full pixel withholding rules and limits.
 
-**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user); text redaction never hides a secret the app draws onto the page in pixels; a function secret is hidden only from its first read onward (text files are redacted again when the run finishes, unless killed outright); and a closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach.
+**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user); text redaction never hides a secret the app draws onto the page in pixels; a function secret is hidden only from its first read onward (text files are redacted again when the run finishes, unless killed outright); a check of a withheld value still tells the test one fact about it (for example, `toHaveValue(/^h/)` says whether the value starts with `h`); and a closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach.
 
 **To do:** fill with `secret('name')` and list allowed origins in `secretOrigins`.
 

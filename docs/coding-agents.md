@@ -4,7 +4,7 @@ After this page you can run Retest in compact agent mode, debug failures live wi
 
 ## Agent report mode
 
-When Retest detects a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT`), `retest run` prints a short, token-efficient report ending with the next commands to run:
+When Retest detects a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT`), `retest run` prints a short report that ends with the next commands to run:
 
 ```text
 retest: 1 failed (1) in 6.1s, exit 1
@@ -20,7 +20,7 @@ Pass `--agent` to force this output anywhere, or `--no-agent` (or `--reporter hu
 
 ## Keep a failing screen open (`--keep` and `retest session`)
 
-`retest run <file>:<line> --keep` runs one test in a background session holder. If the test fails, Retest writes the final run result first, prints a short trace (failing line, recent steps, expected/received values, console errors, failed requests and session id), and keeps the browser open so the agent can inspect the failing screen and try lines of test code:
+`--keep` runs one test in a background process. When the test fails, Retest writes the result and prints a short trace. The browser stays open so you can look at the screen and try lines:
 
 ```sh
 npx retest run tests/checkout.retest.ts:3 --keep
@@ -56,11 +56,11 @@ Key session rules:
 Print the skill or any documentation page from the terminal with `retest guide`:
 
 ```sh
-npx retest guide                 # print the skill overview and topics
-npx retest guide fix             # print a skill topic (fix, write, shape, rules, refused, playwright)
-npx retest guide docs            # list documentation pages
-npx retest guide start           # print a documentation page
-npx retest guide docs/write      # print a documentation page whose name overlaps a skill topic
+npx retest guide                     # print the skill overview and topics
+npx retest guide fix                 # print a skill topic (fix, write, shape, rules, refused, playwright)
+npx retest guide docs                # list documentation pages
+npx retest guide docs/start          # print a documentation page
+npx retest guide docs/reference/cli  # print a reference page
 ```
 
 ## Connect an MCP client (`retest mcp`)

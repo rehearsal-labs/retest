@@ -20,23 +20,23 @@ Retest claims a capability works only where a test in this repository exercises 
 | Locators, actions, assertions, reads, waits | Checked | Checked | Checked |
 | Emulation (viewport, pixel ratio, touch, tap) | Checked | Checked (refuses `isMobile: true`) | Checked (refuses wheel `scroll` on `isMobile: true`) |
 | Proxy (`http` proxy without auth) | Checked | Checked | Checked on Linux and Windows; refused on macOS |
-| Drag and drop (`dragTo`) | Checked | Checked (`browser-actions.test.ts`) | Checked (`browser-actions.test.ts`) |
-| Mocked responses (`page.route`, `context.route`) | Checked | Checked (`driver-playwright-guard-network.test.ts`) | Checked (refuses made-up 3xx redirects) |
-| Frames (cross-site route & R1 secret checks) | Checked | Checked (`driver-playwright-guard-network.test.ts`, `driver-playwright-secrets.test.ts`) | Checked (`driver-playwright-guard-network.test.ts`, `driver-playwright-secrets.test.ts`) |
+| Drag and drop (`dragTo`) | Checked | Checked | Checked |
+| Mocked responses (`page.route`, `context.route`) | Checked | Checked | Checked (refuses made-up 3xx redirects) |
+| Frames (cross-site route & R1 secret checks) | Checked | Checked | Checked |
 | Frames (full frame actions, layout & element screenshots) | Checked | Not yet checked | Not yet checked |
-| Dialogs (`alert`, `confirm`, `prompt`, `beforeunload`) | Checked | Arming checked (`browser-dialogs-popups-files.test.ts`); full dialog acceptance/dismissal not yet checked | Arming checked (`browser-dialogs-popups-files.test.ts`); full dialog acceptance/dismissal not yet checked |
-| Layout matchers (`toOverlap`, `toOverflowViewport`, `toHaveClippedText`, `toScrollHorizontally`, `toBeMisaligned`) | Checked (`web-interactions.test.ts`, `driver-playwright-finders-reads.test.ts`) | Not yet checked | Not yet checked |
+| Dialogs (`alert`, `confirm`, `prompt`, `beforeunload`) | Checked | Arming checked; full dialog acceptance/dismissal not yet checked | Arming checked; full dialog acceptance/dismissal not yet checked |
+| Layout matchers (`toOverlap`, `toOverflowViewport`, `toHaveClippedText`, `toScrollHorizontally`, `toBeMisaligned`) | Checked | Not yet checked | Not yet checked |
 | Screenshot comparison (`toHaveScreenshot`) | Checked | Checked | Checked |
 | Video recording (VP9 WebM) | Checked | Checked | Checked |
 | Diagnostics (console and network) | Checked (incl. service workers) | Checked (no service workers) | Checked (no service workers) |
 | Raw Playwright access (`{ raw: true }`) | Checked | Checked | Checked |
-| Headed browser (`headless: false` / `--headed`) | `headless: false` checked (`browser-context-routes-proxy.test.ts`); CLI `--headed` end-to-end not yet checked | Not yet checked | Not yet checked |
-| Test inboxes (`inbox()`) | Checked | Not yet checked | Not yet checked |
+| Headed browser (`headless: false` / `--headed`) | `headless: false` checked; CLI `--headed` end-to-end not yet checked | Not yet checked | Not yet checked |
+| Test inboxes (`inbox()`) | Checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked |
 
 Channel notes:
 
 - `chrome()` stable and `chromium()` (Playwright Chromium + headless shell) are checked.
-- `edge()` stable is checked where installed on macOS and Windows; `edge()` on Linux and Chrome/Edge `beta`, `dev` and `canary` channels are not yet checked.
+- Only launching `edge()` stable is checked (where Edge is installed on macOS and Windows); running tests on Edge, `edge()` on Linux and Chrome/Edge `beta`, `dev` and `canary` channels are not yet checked.
 - Only `http` proxies have been checked; `https`, `socks4` and `socks5` proxies are not yet checked.
 
 See [Conformance](../compatibility/conformance.md), [Firefox differences](../compatibility/firefox.md) and [WebKit differences](../compatibility/webkit.md) for engine-specific behavior.

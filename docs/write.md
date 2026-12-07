@@ -27,14 +27,15 @@ test.describe('tasks', { tags: ['smoke'] }, (test) => {
 ```
 
 - `test(name, options?, fn)` accepts `apps`, `tags`, `state`, `locks`, `timeout` and `raw`. Names are unique within a file.
+- A test with `{ apps: ['web', 'admin'] }` gets one page per app by name: `async ({ web, admin }) => ...`. Each app has its own browser context, and `state` takes one value per app, as in `{ web: 'signed-in' }`.
 - `test.describe(name, options?, fn)` groups tests and passes `apps`, `tags`, `state` and `locks` down.
 - `test.beforeEach(fn)` runs outermost first; `test.afterEach(fn)` runs innermost first, even after a failure.
-- `test.for(rows)(name, options?, fn)` creates one test per row. `$key` in the name interpolates `row.key`.
+- `test.for(rows)(name, options?, fn)` creates one test per row and passes the row as the second argument: `async ({ page }, { title }) => ...`. `$key` in the name interpolates `row.key`.
 - `test.step(name, fn)` records a named step in reports and returns `fn`'s value.
 - `test.skip` and `test.describe.skip` declare tests that do not run (reported as `skipped`, never `passed`).
 - `test.only` and `test.describe.only` narrow a local run; CI refuses them unless `--allow-only` is passed.
 
-Each test gets fresh browser contexts and pages. A fresh browser context does not reset your app's backend database.
+Each test gets fresh browser contexts and pages. A fresh browser context does not reset your app's backend database. Test files load more than once: once to plan the run, then for each visit. Top-level code runs each time, and tests in one file share module state.
 
 ## Sign-in state
 
@@ -64,7 +65,7 @@ test('opens account signed in', { state: 'signed-in' }, async ({ page }) => {
 
 ## Locators
 
-A locator is a recipe resolved fresh on every action and look. An action needs exactly one match: zero waits for the action timeout, and two or more fail immediately as `ambiguous`.
+Retest finds a locator's element again before every action and every check. An action needs exactly one match: zero waits for the action timeout, and two or more fail immediately as `ambiguous`.
 
 | Locator | Finds |
 | --- | --- |
@@ -208,10 +209,11 @@ await page.getByLabel('Password').fill(secret('password'))
 ```
 
 - The test process never receives the secret value. Retest types it only on allowed origins (`baseUrl` origins and `secretOrigins`) and writes `{{password}}` in events, logs and reports.
+- An `env()` secret that is missing, empty or shorter than 4 characters stops the run with exit 2 before any test.
 - Secrets are refused on pages served by a mocked route (R1).
 - Text redaction never hides pixels in screenshots or video if the app prints a secret in plain text.
 
-For email verification flows, declare `inboxes` in config and read messages with `inbox('name').latest({ subject? })`, then pass `message.code` to `fill()` and `message.link()` to `goto()`. Hold a lock (`{ locks: ['inbox'] }`) so parallel tests do not consume each other's messages. Inboxes are checked on Chromium; Firefox and WebKit are not yet checked.
+For email verification flows, declare `inboxes` in config and read messages with `inbox('name').latest({ subject? })`, then pass `message.code` to `fill()` and `message.link()` to `goto()`. Hold a lock (`{ locks: ['inbox'] }`) so parallel tests do not consume each other's messages. Reading messages, typing `message.code` and pixel withholding are checked on Chromium, Firefox and WebKit. Opening `message.link()` with `goto()` is checked on Chromium; Firefox and WebKit are not yet checked.
 
 ## Mocked responses
 
