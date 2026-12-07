@@ -710,7 +710,7 @@ test.describe.skip('archive', (test) => {
 `
 
     test('a skipped test is its own status, never a pass, and starts nothing', async () => {
-      const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/a.retest.ts': skipping }), { files: ['tests/a.retest.ts'] })
+      const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/a.retest.ts': skipping }), { files: ['tests/a.retest.ts'], strict: false })
       const { result, events } = record
       assert.equal(result.exitCode, 0)
       assert.equal(result.status, 'passed')
@@ -780,7 +780,7 @@ test.describe.only('block', (test) => {
     }
 
     test('keeps only the marked tests in every file, and the events, result and reports say the run was narrowed', async () => {
-      const record = await runProject(tempProject(files), { files: ['tests/a.retest.ts', 'tests/b.retest.ts'] })
+      const record = await runProject(tempProject(files), { files: ['tests/a.retest.ts', 'tests/b.retest.ts'], strict: false })
       const { result, events } = record
       assert.equal(result.exitCode, 0, JSON.stringify(result.failure))
       assert.deepEqual(result.files.flatMap((file) => file.tests).map((each) => [each.name, each.status]), [
@@ -825,6 +825,7 @@ test.describe.only('block', (test) => {
       const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n${passes('plain')}\n` }), {
         files: ['tests/a.retest.ts'],
         forbidOnly: 'CI is set.',
+        strict: false,
       })
       assert.equal(record.result.exitCode, 0)
     })
@@ -876,7 +877,7 @@ test('second holder', { locks: ['inbox'] }, async () => {
       const root = tempProject(files)
       // One browser for the three workers: three fake browsers starting at once can hold the first holder's grant past the
       // millisecond, and the report would then show a wait it did not have to make.
-      const running = runProject(root, { files: ['tests/a.retest.ts', 'tests/b.retest.ts', 'tests/c.retest.ts'], workers: 3, browsers: 1 })
+      const running = runProject(root, { files: ['tests/a.retest.ts', 'tests/b.retest.ts', 'tests/c.retest.ts'], workers: 3, browsers: 1, strict: false })
       await Promise.all([waitForFile(join(root, 'signals/other-done')), waitForFile(join(root, 'signals/second-ready'))])
       // The second holder asks for the inbox right after second-ready; hold it long enough to record a clear wait.
       await delay(250)
@@ -925,7 +926,7 @@ test('short budget', { locks: ['inbox'], timeout: ${budgetMs} }, async () => {
 })`),
       }
       const root = tempProject(files)
-      const running = runProject(root, { files: ['tests/a.retest.ts', 'tests/b.retest.ts'], workers: 2 })
+      const running = runProject(root, { files: ['tests/a.retest.ts', 'tests/b.retest.ts'], workers: 2, strict: false })
       await waitForFile(join(root, 'signals/second-ready'))
       // Wait well past the waiter's budget once the preceding test finished and it is queuing for the lock.
       await delay(budgetMs + 350)
@@ -1113,7 +1114,7 @@ test('in another file', async () => {
     }
 
     test('agree for a run narrowed by test.only, with skipped tests, in declaration order', async () => {
-      const { result, events } = await runProject(markedProject(), { files })
+      const { result, events } = await runProject(markedProject(), { files, strict: false })
       assert.equal(result.exitCode, 0, JSON.stringify(result.failure))
       assert.deepEqual(result.files.map((each) => each.tests.map((eachTest) => [eachTest.name, eachTest.status])), [
         [

@@ -189,6 +189,7 @@ describe('core runs', () => {
     test('a failed assertion nobody awaited, or one the test caught, still fails it', () => {
       assert.equal(failureOf('lets a failed assertion go unawaited')?.class, 'not_found')
       assert.equal(failureOf('catches a failed assertion')?.class, 'not_found')
+      assert.match(failureOf('catches a failed assertion')?.message ?? '', /\nR5 failure-is-final: the test went on past this failure, and it still fails the test\.$/)
     })
 
     test('an action still running, or never awaited, fails the test', () => {
@@ -243,7 +244,7 @@ describe('core runs', () => {
   })
 
   describe('test output', async () => {
-    const record = await runSupportFiles(['output.retest.ts'])
+    const record = await runSupportFiles(['output.retest.ts'], { strict: false })
 
     test('goes to the file log and to onOutput, never into events', () => {
       const log = readFileSync(join(record.folder, childLogFile(supportFile('output.retest.ts'))), 'utf8')
@@ -324,7 +325,7 @@ test('${name} runs', () => {
   test('the browser starts launching while the first test file loads to run, and is told just before its test starts, as before', async () => {
     const root = tempProject({ 'retest.config.ts': config, 'tests/first.retest.ts': waitsToRun('first', 'launching') })
     // The file loads to run only once the launch has begun: a browser launched when the test first asks would never come.
-    const record = await runProject(root, { files: ['tests/first.retest.ts'], fake: { holdLaunch: async () => writeFileSync(join(root, 'launching'), '') }, timeouts: { collection: 3000 } })
+    const record = await runProject(root, { files: ['tests/first.retest.ts'], fake: { holdLaunch: async () => writeFileSync(join(root, 'launching'), '') }, timeouts: { collection: 3000 }, strict: false })
     assert.equal(record.result.exitCode, 0, JSON.stringify(record.result.files))
     assert.equal(record.browsers.length, 1)
     assert.deepEqual(startOrder(record.events), ['run.started', 'collection.completed', 'browser.started', 'test.started'])
@@ -336,6 +337,7 @@ test('${name} runs', () => {
     let begun = 0
     const both = Promise.withResolvers<void>()
     const record = await runProject(root, {
+      strict: false,
       files: ['tests/one.retest.ts', 'tests/two.retest.ts'],
       workers: 2,
       fake: { holdLaunch: async () => { begun += 1; if (begun === 2) both.resolve(); await both.promise } },

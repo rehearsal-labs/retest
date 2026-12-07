@@ -724,7 +724,7 @@ test('a heading seen, then gone', async ({ page }) => {
       [file]: source,
     })
     const run = await runProject(t, root, { reporter: 'human', timeouts: budgets() })
-    assert.equal(run.exit.code, 0, run.stdout)
+    assert.equal(run.exit.code, 2, run.stdout)
     const misspelt = testNamed(run, 'a misspelt banner check')
     const gone = testNamed(run, 'a heading seen, then gone')
     const passed = eventsOf(run.events, 'assertion.passed')
@@ -1015,6 +1015,7 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
       const caught = testNamed(run, names.r5)
       assert.equal(caught.status, 'failed', JSON.stringify(caught))
       assert.ok(['not_found', 'check_failed'].includes(caught.failure?.class ?? ''), caught.failure?.message)
+      assert.match(caught.failure?.message ?? '', /\nR5 failure-is-final: the test went on past this failure, and it still fails the test\.$/)
     })
     await t.test(names.r6, () => {
       assertRefused(run, names.r6, { rule: 'R6', title: 'runner-judges', class: 'usage', words: /\ntoHaveURL\(\) takes no function\. Only Retest's own process judges the page, on an address it read itself\.\nPass the address as a string, a RegExp or a URLPattern\.$/ })
@@ -1414,6 +1415,7 @@ describe('proof warnings (R2)', () => {
     madeUp: 'a page the test made up passes with a warning that names the route',
     dataRoute: "a route that answers only a request for data, on the app's own page, is clean",
     both: 'a made-up page and a misspelt test id together pass with one warning that names both',
+    behindIf: 'a check behind isVisible() of something never there never runs, and the test passes with a warning',
   } as const
 
   const checkout = `<!doctype html>
@@ -1489,6 +1491,14 @@ test(${JSON.stringify(names.both)}, async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Order placed' })).toBeVisible()
   await expect(page.getByTestId('eror-banner')).toBeHidden()
 })
+
+test(${JSON.stringify(names.behindIf)}, async ({ page }) => {
+  await page.goto('/checkout')
+  await page.getByTestId('pay').click()
+  if (await page.getByTestId('order-confirmation').isVisible()) {
+    await expect(page.getByTestId('order-confirmation')).toHaveText('Thank you')
+  }
+})
 `
 
   function lineOf(text: string): number {
@@ -1501,8 +1511,9 @@ test(${JSON.stringify(names.both)}, async ({ page }) => {
       'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
       [file]: tests,
     })
-    const run = await runProject(t, root, { env: engine.environment })
-    const strict = await runProject(t, root, { env: engine.environment, args: ['--strict'] })
+    const run = await runProject(t, root, { env: engine.environment, args: ['--no-strict'] })
+    const strict = await runProject(t, root, { env: engine.environment })
+    const asked = await runProject(t, root, { env: engine.environment, args: ['--strict'] })
 
     const warned = (name: string, reason: string): string => {
       const result = testNamed(run, name)
@@ -1538,10 +1549,16 @@ test(${JSON.stringify(names.both)}, async ({ page }) => {
       assert.match(said, /^Warning: R2 must-check\nEvery check of the page in this test read a page the test's own route answered, or passed on a locator that matched nothing: the test's route for '\*\*\/checkout' answered http:\/\/127\.0\.0\.1:\d+\/checkout \(tests\/proof\.retest\.ts:\d+\); getByTestId\('eror-banner'\) matched nothing at any point in this test \(tests\/proof\.retest\.ts:\d+\)\. Such a check passes whatever the app does\.\n/)
       assert.match(said, /\nCheck a page the app serves, and first check that what you look for is there\.$/)
     })
-    await t.test('the run passes, and a strict run stops on the warnings', () => {
+    await t.test('a check that never ran', () => {
+      assert.match(warned(names.behindIf, 'no_checks'), /^Warning: R2 must-check\nThere are no checks in this test\./)
+    })
+    await t.test('a run stops on the warnings and names each warned test by its rule, --strict changes nothing, and --no-strict lets it pass', () => {
       assert.equal(run.exit.code, 0, run.stderr)
       assert.equal(strict.exit.code, 2, strict.stderr)
-      assert.match(strict.result?.failure?.message ?? '', /^4 tests passed with a warning, and this run is strict\./)
+      const message = strict.result?.failure?.message ?? ''
+      assert.match(message, /^5 tests passed with a warning, and this run is strict\./)
+      for (const name of [names.misspelt, names.countNone, names.madeUp, names.both, names.behindIf]) assert.ok(message.includes(`\n${file}:${testNamed(strict, name).location.line} ${name}: R2 must-check`), `${name}: ${message}`)
+      assert.deepEqual([asked.exit.code, asked.result?.failure?.message], [2, message])
     })
   })
 })

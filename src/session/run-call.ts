@@ -95,7 +95,7 @@ export function planHeldRun(args: RunArgs, source: HeldRunSource, now: Date, sig
     commandLineTimeouts: {},
     outputDir: resolve(source.project, shownFolder),
     headless: true,
-    ...(args.strict === true ? { strict: true } : {}),
+    ...(args.strict === undefined ? {} : { strict: args.strict }),
     ...(Object.keys(selection).length === 0 ? {} : { selection }),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     sessions: { owner: source.owner, budget: source.budget },
@@ -138,7 +138,7 @@ export function traceReporter(shownFolder: string): TraceReporter {
 /**
  * The run call that runs the first test that did not pass in a run that kept no screen again, and keeps its screen, when
  * `keep` can keep that test's; `retest run` decides the same for the command it prints. The call names the test's line
- * and row, the targets that pick out its variant, and `strict` when the call that ran it was strict.
+ * and row, the targets that pick out its variant, and the `strict` the call that ran it gave.
  *
  * @example keepRunCall(result, events, { file: 'tests/checkout.retest.ts' }) // { file: 'tests/checkout.retest.ts', line: 3, keep: 'on-failure' }
  */
@@ -152,7 +152,7 @@ export function keepRunCall(result: RunResult, events: readonly RetestEvent[], a
     line: offer.line,
     ...(offer.row === undefined ? {} : { row: offer.row }),
     ...(targets.length === 0 ? {} : { targets }),
-    ...(args.strict === true ? { strict: true } : {}),
+    ...(args.strict === undefined ? {} : { strict: args.strict }),
     keep: 'on-failure',
   }
 }

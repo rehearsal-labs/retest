@@ -205,11 +205,13 @@ test('has no touch screen', { apps: ['device'] }, async ({ device }) => {
 })
 `
 
+// The task tests check values, not a page, so the config is not strict and a value check passes the run.
 async function selectionProject(t: TestContext): Promise<string> {
   const app = await openApp(t)
   const baseUrl = JSON.stringify(app.url)
   return writeProject(t, {
     'retest.config.ts': configSource(`{
+  strict: false,
   apps: {
     web: chrome({ baseUrl: ${baseUrl} }),
     device: app({ baseUrl: ${baseUrl}, targets: { desktop: chrome(), phone: chrome({ emulate: 'Pixel 9' }) } }),

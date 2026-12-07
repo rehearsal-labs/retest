@@ -142,7 +142,7 @@ test('opens it again', async ({ page }) => {
 `
 
 type ServedProject = { root: string; url: string; port: number }
-type ServedOptions = { port?: number; flags?: AppServerFlags; command?: string; timeoutMs?: number }
+type ServedOptions = { port?: number; flags?: AppServerFlags; command?: string; timeoutMs?: number; tests?: string }
 
 async function servedProject(t: TestContext, options: ServedOptions = {}): Promise<ServedProject> {
   const port = options.port ?? (await freePort())
@@ -153,7 +153,7 @@ async function servedProject(t: TestContext, options: ServedOptions = {}): Promi
     'retest.config.ts': configSource(`{
   apps: { web: chrome({ baseUrl: ${JSON.stringify(url)}, start: { command: ${JSON.stringify(command)}, ready: ${JSON.stringify(url)}${timeout} } }) },
 }`),
-    'tests/served.retest.ts': servedTests,
+    'tests/served.retest.ts': options.tests ?? servedTests,
   })
   return { root, url, port }
 }
@@ -219,6 +219,35 @@ test('a server that exits before it answers is a setup failure that gives its ex
   assert.equal(run.exit.code, 2, run.stderr)
   assert.match(onlyEvent(run.events, 'app.failed').failure.message, new RegExp(`^The server for web exited with exit code 3 before ${url} answered\\.`))
   assert.match(readFileSync(join(run.output, appLogFile('web')), 'utf8'), /about to fail/)
+})
+
+const killingTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('the server stops in the middle', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading')).toHaveText('Served by the app server')
+  process.kill(Number(await page.getByTestId('server-pid').textContent()), 'SIGKILL')
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  await page.getByRole('heading').click()
+})
+
+test('opens the page after', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading')).toHaveText('Served by the app server')
+})
+`
+
+test('a server Retest started that exits during a test leaves that test unfinished, names its exit, and stops the run', async (t) => {
+  const { root, port } = await servedProject(t, { tests: killingTests })
+  const run = await runProject(t, root)
+
+  assert.equal(run.exit.code, 2, run.stderr)
+  const [stopped, after] = [testNamed(run, 'the server stops in the middle'), testNamed(run, 'opens the page after')]
+  assert.deepEqual([stopped.status, stopped.failure?.class], ['error', 'session_lost'], JSON.stringify(stopped.failure))
+  assert.match(stopped.failure?.message ?? '', /^The server Retest started for web exited with (signal SIGKILL|exit code \d+) after it answered\. A test of web cannot pass without it\. Its output is in .+app-web-[a-z0-9-]+\.log\.$/)
+  assert.notEqual(after.status, 'passed', JSON.stringify(after))
+  assert.equal(after.failure?.message, stopped.failure?.message)
+  assert.deepEqual(await appServersOn(port), [])
 })
 
 test('a server that ignores SIGTERM is killed after the close grace, with its group', async (t) => {

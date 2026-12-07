@@ -706,10 +706,19 @@ describe('retest run --keep', () => {
     assert.deepEqual(made.calls, [{ call: 'run', args: { file: 'tests/checkout.retest.ts', line: 3, strict: true, keep: 'on-failure' } }])
   })
 
+  test('--no-strict goes to the holder too, and cannot go with --strict', async () => {
+    const made = door({ ok: true, answer: keptRunAnswer })
+    await runKept(['tests/checkout.retest.ts:3', '--keep', '--no-strict'], sessionDependencies(shop(), capture()), made.connect)
+    assert.deepEqual(made.calls, [{ call: 'run', args: { file: 'tests/checkout.retest.ts', line: 3, strict: false, keep: 'on-failure' } }])
+    const both = door({ ok: true, answer: keptRunAnswer })
+    await assert.rejects(runKept(['tests/checkout.retest.ts:3', '--keep', '--strict', '--no-strict'], sessionDependencies(shop(), capture()), both.connect), (error: unknown) => error instanceof UsageError && error.message === 'Use --strict or --no-strict, not both.')
+    assert.deepEqual(both.connects, [])
+  })
+
   test('refuses what cannot go with it, by name, before it calls anything', async () => {
     const root = shop()
     for (const [args, words] of [
-      [['tests/checkout.retest.ts:3', '--keep', '--workers', '2', '--headed'], /--keep runs one test in the session holder, and goes only with --config, --target and --strict, so it cannot go with --workers or --headed\./],
+      [['tests/checkout.retest.ts:3', '--keep', '--workers', '2', '--headed'], /--keep runs one test in the session holder, and goes only with --config, --target, --strict and --no-strict, so it cannot go with --workers or --headed\./],
       [['tests/checkout.retest.ts:3', '--keep', '--browser', 'firefox'], /so it cannot go with --browser\./],
       [['--keep'], /--keep runs one test\. Name its file and the line its test\( starts on/],
       [['tests/checkout.retest.ts:3', 'tests/checkout.retest.ts:9', '--keep'], /--keep runs one test\./],

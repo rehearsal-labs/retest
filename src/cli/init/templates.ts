@@ -127,6 +127,7 @@ export function browserInstallCommand(browser: BrowserName | undefined): string 
 /**
  * The GitHub workflow `init` writes: it installs the packages and the browser the config's target runs, or every engine
  * of Playwright's when `init` left an existing config as it was, then type-checks and runs the tests and keeps the runs.
+ * The run is strict without a flag. The test step shows where the variables of the config's `env()` secrets go.
  */
 export function workflowSource(browser: BrowserName | undefined): string {
   return [
@@ -143,6 +144,9 @@ export function workflowSource(browser: BrowserName | undefined): string {
     `      - run: ${browserInstallCommand(browser)}`,
     '      - run: npm run typecheck:e2e',
     '      - run: npm run test:e2e',
+    "        # Each env() secret in the config needs its variable here, from the repository's secrets:",
+    '        # env:',
+    '        #   APP_PASSWORD: ${{ secrets.APP_PASSWORD }}',
     '      - uses: actions/upload-artifact@v4',
     '        if: always()',
     '        with: { name: retest-runs, path: .retest/runs }',

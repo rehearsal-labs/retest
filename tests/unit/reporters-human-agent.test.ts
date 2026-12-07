@@ -799,7 +799,7 @@ test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page
     const events: RetestEvent[] = []
     const collector: Reporter = { name: 'collector', onEvent: (event) => void events.push(event), onRunEnd: () => undefined }
     const stdout = capture()
-    const plainOption = shape.plain === false ? {} : { plain: { strict: shape.strict === true } }
+    const plainOption = shape.plain === false ? {} : { plain: { strict: shape.strict } }
     const agent = createAgentReporter({ stdout, runFolder: folder, ...plainOption })
     const options: RunOptions = {
       files: [...(shape.testFiles ?? [runFile])],
@@ -945,10 +945,11 @@ test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page
     assert.deepEqual(offerOf(result, unknown)?.targets, entry.variant)
   })
 
-  test('formatKeepCommand names the test with its row, the config when it is not the default, the targets and --strict', () => {
-    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
-    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, row: 2, strict: false }, 'linux'), 'npx retest run "tests/checkout.retest.ts:3#2" --keep')
-    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, config: 'retest.config.ts', strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+  test('formatKeepCommand names the test with its row, the config when it is not the default, the targets, and --strict or --no-strict', () => {
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3 }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, row: 2 }, 'linux'), 'npx retest run "tests/checkout.retest.ts:3#2" --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, config: 'retest.config.ts' }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep --no-strict')
     assert.equal(
       formatKeepCommand({ file: 'tests/my shop/checkout.retest.ts', line: 3, config: 'configs/shop.config.ts', targets: { web: 'beta', admin: 'stable' }, strict: true }, 'linux'),
       'npx retest run "tests/my shop/checkout.retest.ts:3" --keep --config configs/shop.config.ts --target admin=stable --target web=beta --strict',
@@ -956,7 +957,7 @@ test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page
   })
 
   test('formatKeepCommand keeps forward slashes on Windows and keepWords counts screens', () => {
-    assert.equal(formatKeepCommand({ file: 'tests\\checkout.retest.ts', line: 3, config: 'configs\\shop.config.ts', strict: false }, 'win32'), 'npx retest run tests/checkout.retest.ts:3 --keep --config configs/shop.config.ts')
+    assert.equal(formatKeepCommand({ file: 'tests\\checkout.retest.ts', line: 3, config: 'configs\\shop.config.ts' }, 'win32'), 'npx retest run tests/checkout.retest.ts:3 --keep --config configs/shop.config.ts')
     assert.equal(keepWords(1), 'keeps the failing screen open, to look at and try a line on')
     assert.equal(keepWords(3), 'keeps the first of 3 failing screens open, to look at and try a line on')
   })

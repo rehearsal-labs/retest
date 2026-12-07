@@ -134,13 +134,14 @@ type WaitSending = { readonly app: string; readonly location: SourceLocation | u
 type WaitRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait: number }
 
 /** How a test ended, as the child reports it. */
-export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertionCount: number; durationMs: number }
+/** `caught`: the test's function went on and returned after a failure, as a catch lets it (R5). */
+export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertionCount: number; durationMs: number; caught?: true }
 
 /** A page command a test's action sends: every command but a look. */
 export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeLoadState' }>
 type Progress = { readonly observed: boolean; readonly settled: boolean }
 type Tracked = Work & { kind: 'action' | 'assertion' | 'read' | 'step'; operation: Progress }
-type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
+type Ending = { kind: 'returned'; past?: true } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
 type HookKind = 'beforeEach' | 'afterEach'
 /** A command's budget, where the test sent it from, and the time the call gave itself, when it gave one. */
 type Sending = { readonly timeoutMs: number; readonly location: SourceLocation | undefined; readonly callTimeoutMs?: number }
@@ -167,6 +168,9 @@ export class TestRun {
   readonly #startedAt: number
   readonly #deadline: Deadline
   readonly #failures: Failure[] = []
+  // The failures thrown into the test's code, and those of them that came back to Retest as nobody caught them.
+  readonly #thrown = new Set<Failure>()
+  readonly #escaped = new Set<Failure>()
   readonly #answers = new Map<number, (result: CommandResult) => void>()
   readonly #evaluations = new Map<number, (answer: EvaluationAnswer) => void>()
   readonly #checks = new Map<number, (answer: CheckAnswer) => void>()
@@ -277,6 +281,7 @@ export class TestRun {
   /** Records a failure against the test and returns the error to throw into test code. */
   fail(problem: Failure): RetestError {
     this.record(problem)
+    this.#thrown.add(problem)
     return new RetestError(problem)
   }
 
@@ -291,7 +296,10 @@ export class TestRun {
    * `origin` is the test whose code threw it, when that code ran inside a test; an earlier test is named.
    */
   recordThrown(error: unknown, origin?: TestRun): void {
-    if (this.#isRecorded(error)) return
+    if (error instanceof RetestError && this.#isRecorded(error)) {
+      this.#escaped.add(error.failure)
+      return
+    }
     const problem = failureFrom(error, this.#options.rootDir)
     this.record(origin === undefined || origin === this ? problem : fromEarlierTest(problem, origin.name))
   }
@@ -310,8 +318,9 @@ export class TestRun {
     let ending = await this.#hooks('beforeEach', test.hooks.beforeEach, context)
     if (ending.kind === 'returned') ending = await this.#phase('the test', () => test.body(context))
     if (ending.kind === 'aborted') return this.#finish(true)
+    const caught = ending.kind === 'returned' && ending.past === true
     const after = await this.#hooks('afterEach', test.hooks.afterEach, context)
-    return this.#finish(after.kind === 'aborted')
+    return this.#finish(after.kind === 'aborted', caught)
   }
 
   /** The parent stopped the test: refuse new commands and stop waiting for its code. */
@@ -928,6 +937,7 @@ export class TestRun {
   // Runs one function of the test. When it ends, what it threw and any work it left behind are recorded.
   async #phase(what: string, body: () => unknown, stepId?: string): Promise<Ending> {
     const scope: Scope = stepId === undefined ? { run: this } : { run: this, stepId }
+    const before = this.#failures.length
     const ending = await Promise.race<Ending>([
       callInScope(scope, body).then(
         (): Ending => ({ kind: 'returned' }),
@@ -939,9 +949,10 @@ export class TestRun {
     // Rejections nobody handled are reported after the current microtasks; let them arrive first.
     await yieldToEventLoop()
     if (ending.kind === 'threw') this.recordThrown(ending.error)
+    const past = ending.kind === 'returned' && this.#failures.slice(before).some((each) => this.#thrown.has(each) && !this.#escaped.has(each))
     for (const problem of this.#dialogsLeftOpen(what)) this.record(problem)
     for (const problem of this.#unfinishedWork(what)) this.record(problem)
-    return ending
+    return past ? { kind: 'returned', past } : ending
   }
 
   #startStep(name: string, location: SourceLocation | undefined, marks: { parentStepId?: string | undefined; hook?: HookKind }): string {
@@ -1050,12 +1061,12 @@ export class TestRun {
 
   // A test that made no check is not failed here: the runner counts the checks it judged and decides whether a pass
   // proved anything, so this process's word that it passed is never the last one.
-  #finish(aborted: boolean): Verdict {
+  #finish(aborted: boolean, caught = false): Verdict {
     const durationMs = elapsedMs(this.#startedAt, this.time.now)
     const assertionCount = this.#assertionCount
     this.#state = 'finished'
     const [first, ...rest] = this.#failures
-    if (first !== undefined) return { status: 'failed', failure: withAlso(first, rest), assertionCount, durationMs }
+    if (first !== undefined) return { status: 'failed', failure: withAlso(first, rest), assertionCount, durationMs, ...(caught ? { caught } : {}) }
     return { status: aborted ? 'failed' : 'passed', assertionCount, durationMs }
   }
 

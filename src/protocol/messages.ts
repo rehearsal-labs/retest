@@ -155,6 +155,8 @@ export type ChildMessage =
       assertionCount: number
       durationMs: number
       modules?: string[]
+      /** The test's function returned after a failure, as a catch lets it. */
+      caught?: true
     }
   | { type: 'end-heard'; testId: string; attemptId: string }
   | { type: 'process-error'; failure: Failure }
@@ -319,6 +321,7 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     assertionCount: count,
     durationMs: s.number({ min: 0 }),
     modules: s.optional(s.array(s.string())),
+    caught: s.optional(s.literal(true)),
   }),
   s.object({ type: s.literal('end-heard'), testId: s.string(), attemptId: s.string() }),
   s.object({ type: s.literal('process-error'), failure: failureSchema }),

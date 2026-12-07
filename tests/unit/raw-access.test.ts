@@ -165,7 +165,7 @@ describe('the parent before a raw test starts', () => {
     assert.equal(refused?.class, 'unsupported')
     assert.equal(
       refused?.message,
-      'Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --strict, or take { raw: true } out of the test.',
+      'Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it with --no-strict, or set strict: false in the config, or take { raw: true } out of the test.',
     )
   })
 

@@ -3,6 +3,7 @@ import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { FileResult } from '../protocol/result.ts'
 import type { StopReason, StopSignal } from './contract.ts'
 import { failure, failureSchema, withAlso } from '../protocol/failures.ts'
+import { isRuleId, ruleTitle } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { warnedTestsNote } from '../protocol/warnings.ts'
 
@@ -156,16 +157,18 @@ function decideExitCode(facts: RunFacts, counts: Counts): ExitCode {
 }
 
 // The run's own failure when a test passed with a rule's warning and the run is strict. It keeps the class a test with
-// no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass.
+// no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass. Its message names each
+// such test by its line, once, with the rule it did not meet.
 function warningsFailure(facts: RunFacts): Failure | undefined {
   if (facts.strict !== true) return undefined
-  const warnings = facts.files.flatMap((file) => file.tests).flatMap((test) => (test.status === 'passed' && test.warning !== undefined ? [test.warning] : []))
-  const warned = warnings.length
+  const warnedTests = facts.files.flatMap((file) => file.tests).flatMap((test) => (test.status === 'passed' && test.warning !== undefined ? [{ test, warning: test.warning }] : []))
+  const warned = warnedTests.length
   if (warned === 0) return undefined
   const tests = warned === 1 ? '1 test passed with a warning' : `${warned} tests passed with a warning`
   // The rules the warned tests did not meet, each once: R2 alone while it is the only rule that warns.
-  const rule = [...new Set(warnings.map((warning) => warning.rule))].sort().join(', ')
-  return { ...failure('no_assertions', `${tests}, and this run is strict. ${warnedTestsNote}`), details: { rule, warned } }
+  const rule = [...new Set(warnedTests.map(({ warning }) => warning.rule))].sort().join(', ')
+  const named = new Set(warnedTests.map(({ test, warning }) => `${test.location.file}:${test.location.line} ${[...(test.describePath ?? []), test.name].join(' › ')}: ${isRuleId(warning.rule) ? ruleTitle(warning.rule) : warning.rule}`))
+  return { ...failure('no_assertions', [`${tests}, and this run is strict. ${warnedTestsNote}`, ...named].join('\n')), details: { rule, warned } }
 }
 
 // The Failure the run was stopped with, what stopped the run before its tests, lost output, a file's process that

@@ -203,8 +203,8 @@ describe('the AI SDK adapter from the packed package', () => {
     })
   }
 
-  function run(t: TestContext, folder: string, env: Record<string, string>): Promise<FinishedRun> {
-    return runRetest(t, { files: [], cwd: folder, browser: false, command: installedRetest(folder), env, timeouts: budgets({ test: 90_000 }) })
+  function run(t: TestContext, folder: string, env: Record<string, string>, args: readonly string[] = []): Promise<FinishedRun> {
+    return runRetest(t, { files: [], cwd: folder, browser: false, command: installedRetest(folder), env, args, timeouts: budgets({ test: 90_000 }) })
   }
 
   test('without the SDK installed, a judge that names the adapter fails its setup by the package name, and ordinary tests run', async (t) => {
@@ -333,7 +333,8 @@ test('${judgeName}', async () => {
 `
     await writeFile(join(install.folder, 'tests/judged.retest.ts'), `import { test } from '@rehearsal-labs/retest'\n${['resource', 'endpoint', 'anthropic', 'openai'].map(check).join('')}`)
     const keys = { RETEST_E2E_AZURE_KEY: mockKeys.azure, RETEST_E2E_ANTHROPIC_KEY: mockKeys.anthropic, RETEST_E2E_OPENAI_KEY: mockKeys.openai }
-    const finished = await run(t, install.folder, { ...keys, ...sdkVariables, ...throughStandIn(stand.url, certificate.path) })
+    // Each test checks only through a model, which passes with R3's warning, so the run is not strict.
+    const finished = await run(t, install.folder, { ...keys, ...sdkVariables, ...throughStandIn(stand.url, certificate.path) }, ['--no-strict'])
 
     assert.equal(finished.exit.code, 0, `${finished.stdout}\n${finished.stderr}`)
     const judged = [['resource', 'azure', resource.model], ['endpoint', 'azure', endpoint.model], ['anthropic', 'anthropic', 'claude-sonnet-5'], ['openai', 'openai', 'gpt-5.5-2026-04-23']] as const

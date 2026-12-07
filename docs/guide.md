@@ -186,7 +186,7 @@ The first line names the package in full, since npx runs a package the project d
 - `retest.config.ts`, with the block that registers its types;
 - `tests/example.retest.ts`;
 - `tests/tsconfig.json`, which extends the project's own `tsconfig.json` when there is one and lets `tsc` pass what Retest loads and refuse what it does not; see [TypeScript and imports](#typescript-and-imports);
-- `.github/workflows/retest.yml`, only with `--ci github`. It installs the browser the config runs on, with the system libraries it needs, through Playwright's installer: `npx playwright@1.65.1 install --with-deps chromium`, or `chrome`, `msedge`, `firefox` or `webkit`. When `init` leaves a config as it was, the step installs Playwright's builds of every engine;
+- `.github/workflows/retest.yml`, only with `--ci github`. It installs the browser the config runs on, with the system libraries it needs, through Playwright's installer: `npx retest install --with-deps chromium`, or `chrome`, `msedge`, `firefox` or `webkit`. When `init` leaves a config as it was, the step installs Playwright's builds of every engine;
 - `package.json`, which it creates for ES modules when there is none: the `test:e2e` and `typecheck:e2e` scripts, and `@rehearsal-labs/retest`, `typescript` and `@types/node` in `devDependencies`, each one only when neither `dependencies` nor `devDependencies` lists it;
 - `.retest/` in `.gitignore`.
 

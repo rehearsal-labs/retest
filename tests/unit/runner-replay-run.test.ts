@@ -324,6 +324,7 @@ test('imports nothing more', async ({ page }) => {
           requirement: { version: `release ${secret}` },
           hostEvaluations: { 'tests/a.retest.ts': [{ id: 'reads-well', criteria: { pass: 'The text reads well.' }, evidence: { text: 'Thank you.' } }] },
           testEnvironment: { TOKEN: secret },
+          strict: false,
         },
         [],
         launch,
@@ -1477,7 +1478,7 @@ test('opens both', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
 `
 
   describe('a proxy for each target', async () => {
-    const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/proxy.retest.ts': tests }), { files: ['tests/proxy.retest.ts'] })
+    const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/proxy.retest.ts': tests }), { files: ['tests/proxy.retest.ts'], strict: false })
     const pages = record.browsers.flatMap((browser) => browser.pages)
 
     test("each app's page gets a browser context with its own target's proxy, and none without one; one browser serves them all", () => {
@@ -1523,7 +1524,7 @@ test('opens both', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
       }
       const root = tempProject({ 'tests/a.retest.ts': "import { expect, test } from '@rehearsal-labs/retest'\ntest('runs', () => expect(1).toBe(1))\n" })
       const result = await runFilesWith(
-        { files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded, secrets: new Map() }, timeouts: quickTimeouts, outputDir: folder, headless: true, signal: new AbortController().signal },
+        { files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded, secrets: new Map() }, timeouts: quickTimeouts, outputDir: folder, headless: true, signal: new AbortController().signal, strict: false },
         [],
         launch,
       )

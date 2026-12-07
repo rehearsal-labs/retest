@@ -1352,7 +1352,12 @@ export class RunSession {
     const diagnosed = await diagnostics.finishNative(this.#interruption === undefined ? 'attempt_ended' : 'run_interrupted')
     // Recordings end after the last check and before the screenshot, so their frames stop before anything is closed.
     const recordings = recorder === undefined ? {} : { recordings: await recorder.finish() }
-    const verdict = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
+    const ended = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
+    // A test that went on past a failure, as a catch lets it, still fails, and its failure names the rule (R5).
+    const named = ended !== undefined && report.caught === true ? { ...ended, message: `${ended.message}\nR5 failure-is-final: the test went on past this failure, and it still fails the test.` } : ended
+    // A server the run started that exited during the test leaves it unfinished, whatever its checks said (R4).
+    const lost = this.#servers.lost(described.test.apps)
+    const verdict = lost === undefined ? named : named === undefined ? lost : withAlso(named, [lost])
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()])
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
@@ -2314,9 +2319,9 @@ export class RunSession {
     }
   }
 
-  // Whether a test that passed with a warning stops the run: the caller's word, else the config's.
+  // Whether a test that passed with a warning stops the run: the caller's word, else the config's, else it does.
   #isStrict(): boolean {
-    return this.#options.strict ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.strict === true)
+    return this.#options.strict ?? !(this.#options.apps.kind === 'config' && this.#options.apps.config.strict === false)
   }
 
   // The config's attribute for test ids, when it names one other than data-testid (C-004).

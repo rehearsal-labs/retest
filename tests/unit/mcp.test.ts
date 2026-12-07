@@ -599,7 +599,7 @@ describe('the tools', () => {
             items: { type: 'string' },
             description: 'The target to run each app on, as app=target, such as web=firefox, as retest run --target takes it. A run that keeps its screen runs one test on one target, so name one for each app that has several.',
           },
-          strict: { type: 'boolean', description: "true counts only clean proof: a test that passed with a rule's warning, such as one that checked nothing on the page, fails the run, and a test that asks for raw Playwright access does not run." },
+          strict: { type: 'boolean', description: "false lets a test that passed with a rule's warning, such as one that checked nothing on the page, pass the run, and runs a test that asks for raw Playwright access. Left out, the run is strict unless the config says strict: false." },
           keep: { type: 'string', enum: ['on-failure'], description: 'on-failure keeps the screen of a failing test open as a session.' },
         },
         required: ['file'],

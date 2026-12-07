@@ -45,7 +45,7 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
       "The client's settings must pass on every variable the config's secrets read, PATH, and the temporary folder",
       '(TMPDIR, and TEMP and TMP on Windows) as a terminal has it, so both reach one session holder.',
       'A run can take minutes: give the tools a timeout of 600 seconds, as Codex takes with tool_timeout_sec = 600.',
-      "The run tool's strict: true makes a strict run, as --strict does: it counts only clean proof, so a warning fails it.",
+      "Every run is strict unless the config says strict: false: a rule's warning fails it. The run tool's strict: false lets it pass, as --no-strict does.",
     ].join('\n'),
     options,
     notes: 'Exit codes: 0 its input ended, 2 the command line is wrong, 130 interrupted.',
