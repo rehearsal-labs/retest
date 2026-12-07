@@ -13,6 +13,8 @@ export type Block = {
   readonly skipped: boolean
   readonly beforeEach: Hook[]
   readonly afterEach: Hook[]
+  readonly beforeAll: Hook[]
+  readonly afterAll: Hook[]
 }
 
 /** What a `test.describe` block is: how it names itself, what it passes down, and whether `.skip` declared it. */
@@ -20,12 +22,12 @@ export type NewBlock = { readonly describe: DescribeBlock; readonly declared: De
 
 /** The block a file's top-level tests and hooks belong to. */
 export function fileBlock(): Block {
-  return { parent: undefined, describe: undefined, declared: {}, skipped: false, beforeEach: [], afterEach: [] }
+  return { parent: undefined, describe: undefined, declared: {}, skipped: false, beforeEach: [], afterEach: [], beforeAll: [], afterAll: [] }
 }
 
 /** A `test.describe` block inside `parent`, passing down its own options merged with what it inherits. */
 export function describeBlock(parent: Block, { describe, declared, skip }: NewBlock): Block {
-  return { parent, describe, declared: mergeDeclared(parent.declared, declared), skipped: parent.skipped || skip, beforeEach: [], afterEach: [] }
+  return { parent, describe, declared: mergeDeclared(parent.declared, declared), skipped: parent.skipped || skip, beforeEach: [], afterEach: [], beforeAll: [], afterAll: [] }
 }
 
 /**
@@ -58,6 +60,7 @@ export function hooksOf(block: Block): TestHooks {
   return {
     beforeEach: blocks.flatMap((each) => each.beforeEach),
     afterEach: blocks.toReversed().flatMap((each) => each.afterEach),
+    blocks,
   }
 }
 
