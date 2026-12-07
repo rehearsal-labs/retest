@@ -465,8 +465,8 @@ type Kept = {
   readonly close: () => Promise<void>
 }
 
-// A project whose red test at `line` failed, run with --keep, so the screen is kept as s1: as FAIL with exit 1, or, for
-// an outcome Retest cannot tell, as ERROR with exit 2.
+// A project whose red test at `line` failed, run with --keep, so the screen is kept as s1: as Failed with exit 1, or,
+// for an outcome Retest cannot tell, as Error with exit 2.
 async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdict: 'FAIL' | 'ERROR' = 'FAIL'): Promise<Kept> {
   const site = await servePages(t, { '/': signUpPage, '/password': passwordPage, '/refusing': refusingPage })
   const folder = await scratchFolder(t, 'retest-session-members-')

@@ -226,6 +226,7 @@ describe('run without a config', () => {
       assert.match(await rejected([file, ...browser, '--workers', '0']), /--workers takes a whole number from 1, not 0\./)
       assert.match(await rejected([file, ...browser, '--workers', 'two']), /--workers takes a whole number from 1, not two\./)
       assert.match(await rejected([file, ...browser, '--workers', '1.5']), /not 1\.5\./)
+      assert.match(await rejected([file, ...browser, '--workers', '01']), /--workers takes a whole number from 1, not 01\./)
     })
   })
 

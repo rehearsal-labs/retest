@@ -313,7 +313,7 @@ test(`the lamp shop door and fix loop: CLI and MCP parity (run --keep, look, try
     shown(t, `retest run ${redTest}:${redLine} --keep, exit ${String(red.code)}`, red.stdout)
     assert.equal(red.code, 1, `the run's own exit code for a failed test. stderr:\n${red.stderr}`)
     const redLines = assertFitsScreen('run --keep', red.stdout)
-    assert.match(redLines[0] ?? '', new RegExp(`^FAIL pays for a cart +${redTest.replaceAll('.', '\\.')}:${checkLine} +\\d+:\\d\\d$`), 'it names the failing line')
+    assert.match(redLines[0] ?? '', new RegExp(`^Failed pays for a cart +${redTest.replaceAll('.', '\\.')}:${checkLine} +\\d+:\\d\\d$`), 'it names the failing line')
     assert.ok(redLines.includes('           saw: "Card declined"'), 'it shows what the check saw')
     assert.ok(redLines.includes('           expected: /^Order #\\d+ is paid\\.$/'), 'and the pattern it expected')
     if (engine.name === 'chromium') {

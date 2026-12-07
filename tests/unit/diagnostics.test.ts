@@ -352,7 +352,7 @@ describe('diagnostics policy and attempt reporting', () => {
       const electronLines = diagnosticsCardLines([{ app: 'desktop', sessionId: 's:desktop', path: 'diagnostics/e.jsonl', scope: electronScope, console: consoleCounts, network: networkCounts }], 'run')
       assert.equal(electronLines.length, 2)
       assert.equal(electronLines[1]?.label, 'Scope')
-      assert.match(electronLines[1]?.value ?? '', /^desktop: An Electron app's main process runs outside its windows/)
+      assert.match(electronLines[1]?.value ?? '', /^desktop: Retest does not capture the console or the requests of an Electron app's main process\./)
     })
 
     test('add up across tests only what is worth a look', () => {

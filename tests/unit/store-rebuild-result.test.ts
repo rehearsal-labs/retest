@@ -159,6 +159,21 @@ describe('reading run folders and rebuilding results', () => {
       assert.equal(saves?.assertionCount, 1)
     })
 
+    test('a run cut off during a retry keeps the first attempt as it finished, and counts the retry', () => {
+      const events = failingRun(root)
+      const ended = events.findIndex((event) => event.type === 'test.finished')
+      const started = events.find((event) => event.type === 'test.started')
+      assert.ok(started?.type === 'test.started')
+      const retry: RetestEvent[] = [
+        { ...started, attemptId: 'attempt-2', retry: 1 },
+        ...stamp([{ type: 'evidence.captured', testId: started.testId, attemptId: 'attempt-2', session: 'page', kind: 'screenshot', path: 'artifacts/retry.png', reason: 'failure' }]),
+      ]
+      const cut = [...events.slice(0, ended + 1), ...retry].map((event, sequence) => ({ ...event, sequence }))
+      const saves = rebuildResult(cut).files[0]?.tests[0]
+      assert.deepEqual(saves?.evidence, [{ kind: 'screenshot', path: 'artifacts/saves-a-task-failure.png' }])
+      assert.deepEqual([saves?.attemptId, saves?.status, saves?.failure?.class, saves?.attempts], ['attempt-1', 'failed', 'check_failed', 2])
+    })
+
     test('a file whose process failed keeps that failure, even when the run stopped before it finished', () => {
       const events = lateErrorRun(root)
       assert.deepEqual(rebuildResult(events).files[0]?.failure, lateError)

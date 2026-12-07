@@ -307,17 +307,17 @@ describe('build records, cache inspection, and doctor checks', () => {
         assert.equal(inspection.state, 'damaged')
         return inspection.problems
       }
-      const inProducts = (sentences: string): string[] => [`In its products at ${build.products}: ${sentences}`]
-      const setIdSentence = 'It holds files that would run as their owner or group: WebDriverAgentRunner-Runner.app/runner.'
+      const fromBuild = (sentences: string): string[] => [`The build at ${build.products} ${sentences}`]
+      const setIdSentence = 'holds files that would run as their owner or group: WebDriverAgentRunner-Runner.app/runner.'
       // Permissions are not part of the products checksum, so only the walk sees the bit.
       for (const [mode, bit] of [[0o4755, 'set-user-id'], [0o2755, 'set-group-id']] as const) {
         await chmod(runner, mode)
         assert.equal((await lstat(runner)).mode & 0o7777, mode, `the file system kept the ${bit} bit`)
-        assert.deepEqual(await fullCheck(), inProducts(setIdSentence), bit)
+        assert.deepEqual(await fullCheck(), fromBuild(setIdSentence), bit)
       }
       const pipe = join(app, 'pipe')
       assert.equal(spawnSync('/usr/bin/mkfifo', [pipe]).status, 0, 'mkfifo made the FIFO')
-      assert.deepEqual(await fullCheck(), inProducts(`It holds entries that are not files, folders or links: WebDriverAgentRunner-Runner.app/pipe (a FIFO). ${setIdSentence}`))
+      assert.deepEqual(await fullCheck(), fromBuild(`holds entries that are not files, folders or links: WebDriverAgentRunner-Runner.app/pipe (a FIFO). It ${setIdSentence}`))
       await chmod(runner, 0o644)
       await rm(pipe)
       // A socket's path must be short, so it is made in the temporary folder and moved into the build.
@@ -326,7 +326,7 @@ describe('build records, cache inspection, and doctor checks', () => {
       await new Promise<void>((resolve) => listening.listen(short, resolve))
       try {
         await rename(short, join(app, 'control'))
-        assert.deepEqual(await fullCheck(), inProducts('It holds entries that are not files, folders or links: WebDriverAgentRunner-Runner.app/control (a socket).'))
+        assert.deepEqual(await fullCheck(), fromBuild('holds entries that are not files, folders or links: WebDriverAgentRunner-Runner.app/control (a socket).'))
       } finally {
         await new Promise<void>((resolve) => listening.close(() => resolve()))
       }

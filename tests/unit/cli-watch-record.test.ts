@@ -231,7 +231,7 @@ describe('watchRun', () => {
     // Changed config file prints a notice and does not run.
     watcher.emitChange('retest.config.ts')
     await waitFor(() => stderr.text.includes('retest.config.ts changed.'), 'config change notice')
-    assert.match(stderr.text, /retest\.config\.ts changed\. Stop watch and start it again to use it\./)
+    assert.match(stderr.text, /retest\.config\.ts changed\. Press Ctrl\+C, then run retest run --watch again to use the new config\./)
     await new Promise((r) => setTimeout(r, 20))
     assert.equal(executed.length, 2)
 

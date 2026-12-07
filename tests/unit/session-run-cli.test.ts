@@ -521,10 +521,10 @@ describe('the run call', () => {
     }
     const [strict, loose] = texts
     assert.equal(strict?.exitCode, 2)
-    assert.match(strict?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 2\nrun failed: 1 test passed with a warning, and this run is strict\. Retest does not accept these tests as proof\.\n {2}rule "R2"\n {2}warned 1\nWARNING opens the page and checks nothing /)
+    assert.match(strict?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 2\nrun failed: 1 test passed with a warning, and this run is strict\. Retest does not accept these tests as proof\.\n {2}rule "R2"\n {2}warned 1\nWarning opens the page and checks nothing /)
     assert.match(strict?.text ?? '', /\n {2}screen {3}not kept: The test did not fail, so no page was kept\.$/)
     assert.equal(loose?.exitCode, 0)
-    assert.match(loose?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 0\nWARNING opens the page and checks nothing /)
+    assert.match(loose?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 0\nWarning opens the page and checks nothing /)
     assert.doesNotMatch(loose?.text ?? '', /run failed/)
   })
 
@@ -600,7 +600,7 @@ describe('the run call', () => {
     assert.deepEqual([read.value.trace, read.value.screen], [ran.trace, { kind: 'kept', session: 's1' }])
     const words = answerText({ call: 'look', args: { trace: true } }, again, Date.now())
     assert.ok(words.ok)
-    assert.match(words.text, /^FAIL saves a draft /)
+    assert.match(words.text, /^Failed saves a draft /)
     assert.match(words.text, /\n {2}screen {3}kept open as session s1 +next: look s1$/)
     assert.ok((await ask(holder, { call: 'open', args: {} })).ok)
     const none = refused(await ask(holder, { call: 'look', args: { session: 's2', trace: true } }))
@@ -699,7 +699,7 @@ describe('retest run --keep', () => {
     assert.deepEqual(made.calls, [keptCall])
     assert.equal(code, 1)
     assert.equal(stdout.text, `${answerText(keptCall, { ok: true, answer: keptRunAnswer }, Date.now()).text}\n`)
-    assert.match(stdout.text, /^retest: 1 failed \(1\) in 7\.2s, exit 1\nFAIL pays for a cart {21}tests\/checkout\.retest\.ts:42 {3}0:07\n/)
+    assert.match(stdout.text, /^retest: 1 failed \(1\) in 7\.2s, exit 1\nFailed pays for a cart {19}tests\/checkout\.retest\.ts:42 {3}0:07\n/)
     assert.match(stdout.text, /\n {2}screen {3}kept open as session s1 {7}next: look s1\n$/)
   })
 
@@ -819,7 +819,7 @@ describe('a run through the session client', () => {
     assert.equal(made.holders[0]?.browsers.every((browser) => browser.closed), true, 'and closed the first screen')
     const shown = answerText(keptRun, second, Date.now())
     assert.equal(shown.exitCode, 1)
-    assert.match(shown.text, /^retest: 1 failed \(1\) in \d+ ms, exit 1\nFAIL saves a draft /)
+    assert.match(shown.text, /^retest: 1 failed \(1\) in \d+ ms, exit 1\nFailed saves a draft /)
     assert.match(shown.text, /\n {2}screen {3}kept open as session s2 +next: look s2\nRetest closed s1 to start this run in a session holder of its own\.$/)
 
     const closed = await client.call({ call: 'close', args: {} })
@@ -860,7 +860,7 @@ describe('the same run through both doors', () => {
     },
     { name: 'a red test whose screen was not kept', answer: { ok: true, answer: { ...keptRunAnswer, screen: { kind: 'not-kept', reason: 'The browser of shop was gone when the test ended, so no page was kept.' }, session: null } }, exitCode: 1 },
     { name: 'a holder that could not start', answer: { ok: false, failure: refusal('setup_failed', 'The session holder could not start. It exited with code 1 before it was ready.', 'holder-start') } },
-    { name: 'an answer of a shape nobody reads', answer: { ok: true, answer: { trace: 'FAIL pays for a cart', session: 's1' } } },
+    { name: 'an answer of a shape nobody reads', answer: { ok: true, answer: { trace: 'Failed pays for a cart', session: 's1' } } },
   ]
 
   async function commandText(each: Case): Promise<{ text: string; failed: boolean; code: number | undefined; calls: SessionCall[] }> {

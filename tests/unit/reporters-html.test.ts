@@ -371,7 +371,7 @@ describe('the steps of a failed attempt', async () => {
     const unread = { ...files, [diagnosticsArtifact]: 'not json\n' }
     const shown = section(await reportOf(writeFolder(root, 'steps-unread', { events, result: resultOf(events), files: unread })), configTest)
     const first = visible(shown.split('<summary>The page as this step ended</summary>')[1] ?? '')
-    assert.match(first, /The console records of web are not readable here\. Console and network below says why\./)
+    assert.match(first, /The console lines of web are not readable here\. The Console and network section below says why\./)
     assert.doesNotMatch(first, /No console lines in this step/)
   })
 })
@@ -422,7 +422,7 @@ describe('a route answer the report says was refused', () => {
         : event,
     )
     const electronHtml = await reportOf(writeFolder(root, 'electron-scope-note', { events: electronEvents, result: resultOf(electronEvents), files: configFiles() }))
-    assert.equal(visible(electronHtml).includes("An Electron app's main process runs outside its windows"), true)
+    assert.equal(visible(electronHtml).includes("Retest does not capture the console or the requests of an Electron app's main process."), true)
     assert.equal(visible(electronHtml).includes(reason), false)
   })
 })

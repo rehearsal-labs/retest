@@ -534,6 +534,13 @@ describe('redaction', () => {
       })
     })
 
+    test("a response's header names hide each value once, the longest first, in any letter case", () => {
+      const redactor = taught({ tok: 'longsecret', other: 'tok' })
+      const response = { url: 'http://127.0.0.1:4173/api', status: 200, statusText: 'OK', headers: { 'X-LongSecret': 'tok', 'x-tok': '1' }, body: '' }
+      const redacted = redactor.redactCommandResult({ ok: true, kind: 'request', response })
+      assert.deepEqual(redacted.ok && redacted.kind === 'request' ? redacted.response.headers : undefined, { 'x-{{tok}}': '{{other}}', 'x-{{other}}': '1' })
+    })
+
     test('a look at the page has its address, title and base URL redacted, and a title that cleans to nothing reads as empty', () => {
       const redactor = taught({ password: 'hunter2' })
       const look: CommandResult = {

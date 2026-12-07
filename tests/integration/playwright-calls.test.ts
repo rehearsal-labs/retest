@@ -134,6 +134,10 @@ test('refuses a request option it cannot take', async ({ page }) => {
   await page.request.get('/api/echo', { maxRedirects: -1 })
 })
 
+test('refuses a request method that is not text', async ({ page }) => {
+  await page.request.fetch('/api/echo', JSON.parse('{ "method": 123 }'))
+})
+
 test('refuses a relative address with no base URL', { apps: ['bare'] }, async ({ bare }) => {
   await bare.request.get('/api/echo')
 })
@@ -254,11 +258,12 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
     assert.match(said('says the server did not answer a request in time'),/^Retest began to call page\.request\.get\('\/api\/slow'\), but the server did not answer within \d+ ms\. The request may or may not have taken effect\./)
     assert.deepEqual(failureOf(run, 'refuses a clock time in the past').class, 'usage')
     assert.match(said('refuses a clock time in the past'), /^Could not call page\.clock\.pauseAt\(1577836800000\): .+\. Check the time given to the clock\.$/)
-    assert.deepEqual([failureOf(run, 'refuses a clock date that is not valid').class, said('refuses a clock date that is not valid')], ['usage', 'page.clock.install() takes a valid Date, and this Date is invalid.'])
+    assert.deepEqual([failureOf(run, 'refuses a clock date that is not valid').class, said('refuses a clock date that is not valid')], ['usage', 'page.clock.install() received an invalid Date. Check the date you passed.'])
     assert.equal(said('refuses a request option it cannot take'), 'page.request.get() cannot take maxRedirects (expected integer >= 0, received -1).')
+    assert.deepEqual([failureOf(run, 'refuses a request method that is not text').class, said('refuses a request method that is not text')], ['usage', 'page.request.fetch() cannot take method (expected string, received 123).'])
     assert.equal(said('refuses a relative address with no base URL'), "Could not call page.request.get('/api/echo'): /api/echo is not a full URL, and no baseUrl of the app makes it one. Set baseUrl on the app, or pass a full URL.")
     assert.equal(said('says a removed response member is not in Retest'), 'response.headersArray() is not in Retest. Read the headers with headers().')
-    assert.equal(said('refuses the innerText of an element that is not HTML'), "locator('#icon').allInnerTexts() cannot read locator('#icon'): its element is not an HTML element, so it has no innerText.")
+    assert.equal(said('refuses the innerText of an element that is not HTML'), "locator('#icon').allInnerTexts() cannot read locator('#icon'): a matched element is not an HTML element, so it has no innerText.")
   })
 
   await t.test('R1: a secret goes only to its origin and never in data, and its value reaches no file of the run', () => {
