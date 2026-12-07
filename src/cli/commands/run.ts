@@ -30,6 +30,7 @@ import { statIfPresent } from '../file-system.ts'
 import { readTestScope, selectionArguments, selectionOptions } from '../selection.ts'
 import { shouldUseColor, terminalMarks } from '../terminal.ts'
 import { readFileArguments } from '../test-files.ts'
+import { recordModes, recordingOverride, watchRun } from '../watch.ts'
 import { configFile } from './session.ts'
 
 const reporterNames = ['human', 'jsonl', 'agent', 'html'] as const
@@ -74,6 +75,12 @@ const options = {
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
   keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --strict only'),
+  record: value({
+    placeholder: '<when>',
+    description: `Record each session as video: ${listWords(recordModes)}.\nOverrides the config`,
+    choices: recordModes,
+  }),
+  watch: flag('Run the chosen tests, then watch for changes and run again.\nPress q or Ctrl+C to stop'),
 }
 
 export const runCommand: Command = {
@@ -100,16 +107,19 @@ export const runCommand: Command = {
     if (parsed.flag('keep')) return runKept(args, dependencies, connectClient)
     const plan = await planRun(parsed, dependencies)
     if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
-    const { reporter, onOutput } = await createReporter(plan, dependencies)
-    const watched = watchRunEnd(reporter)
-    const runOptions = { ...plan.options, ...(onOutput === undefined ? {} : { onOutput }) }
-    const result = await dependencies.runFiles(runOptions, [watched.reporter])
-    const unseen = result.failure
-    if (unseen !== undefined && !isDeepStrictEqual(unseen, watched.shown()?.failure)) {
-      const label = createStyle(shouldUseColor(dependencies.stderr, dependencies.env)).red('error')
-      dependencies.stderr.write(`${label}: ${unseen.message}\n`)
+    const execute = async (current: RunPlan): Promise<ExitCode> => {
+      const { reporter, onOutput } = await createReporter(current, dependencies)
+      const watched = watchRunEnd(reporter)
+      const runOptions = { ...current.options, ...(onOutput === undefined ? {} : { onOutput }) }
+      const result = await dependencies.runFiles(runOptions, [watched.reporter])
+      const unseen = result.failure
+      if (unseen !== undefined && !isDeepStrictEqual(unseen, watched.shown()?.failure)) {
+        const label = createStyle(shouldUseColor(dependencies.stderr, dependencies.env)).red('error')
+        dependencies.stderr.write(`${label}: ${unseen.message}\n`)
+      }
+      return dependencies.signal.aborted ? interruptedExitCode(dependencies.signal) : result.exitCode
     }
-    return dependencies.signal.aborted ? interruptedExitCode(dependencies.signal) : result.exitCode
+    return parsed.flag('watch') ? watchRun({ plan, dependencies, execute }) : execute(plan)
   },
 }
 
@@ -152,6 +162,10 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
+  if (parsed.flag('watch') && parsed.value('output') !== undefined) {
+    throw new UsageError('--watch runs more than once, so it cannot go with --output.')
+  }
+  const recording = recordingOverride(parsed.value('record'), config?.recording)
   const runFolder = parsed.value('output') ?? defaultRunFolder(new Date())
   const outputDir = resolve(cwd, runFolder)
   checkRunFolder(runFolder, outputDir)
@@ -171,6 +185,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
     ...(parsed.flag('strict') ? { strict: true } : {}),
+    ...(recording === undefined ? {} : { recording }),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
