@@ -9,14 +9,15 @@ After this page you can look up exact signatures, options, edge cases and refuse
 - `test.setup(state, options?, fn)`: top-level setup using one app; saves cookies, `localStorage` and IndexedDB under `state`.
 - `test.for(rows)(name, options?, fn)`: expands one test per row; `$key` interpolates `row.key`.
 - `test.beforeEach(fn)` and `test.afterEach(fn)`: per-test hooks (outermost-first before, innermost-first after).
-- `test.beforeAll(fn)` and `test.afterAll(fn)`: once-per-block hooks in the file's process.
+- `test.beforeAll(fn)` and `test.afterAll(fn)`: once-per-block hooks in each target's process.
 - `test.extend<Added>(fixtures)`: returns a `test` with per-test fixtures.
 - `test.step(name, fn)`: named step returning `fn`'s value (`{ timeout }` and `{ box }` are refused).
 - `test.skip`, `test.describe.skip`, `test.only`, `test.describe.only`.
 
 ### Block hooks and fixtures
 
-`test.beforeAll(fn: () => void | Promise<void>)` and `test.afterAll(fn: () => void | Promise<void>)` run once in the file's process.
+`test.beforeAll(fn: () => void | Promise<void>)` and `test.afterAll(fn: () => void | Promise<void>)` run once in each target's process.
+A block on three targets runs each hook three times.
 `beforeAll` runs before the block's first test, outer blocks first.
 `afterAll` runs when the next test outside the block starts, or at process close, inner blocks first.
 Both take no arguments.
@@ -52,10 +53,11 @@ test.describe('tasks', (test) => {
 - The next test runs and is judged on its own.
 - At process close, `afterAll` gets the test timeout.
 - If the process ends first, the result and terminal say `test.afterAll() of "<block>" did not finish: the process for <file> ended first.`
-- Repeats (`--repeat-each`) of a block's tests share one `beforeAll` and one `afterAll`.
+- Repeats (`--repeat-each`) of a block's tests share one `beforeAll` and one `afterAll` on each target.
 - `beforeAll` and `afterAll` run once across a test's retries, and their failures trigger no retries ([Retries](../run.md#retries)).
 - A share (`--shard`) runs only the block hooks of its own files.
 - Block hooks do not run around `test.setup()`.
+- For how locks cover `beforeAll` and `afterAll`, see [Locks](../run.md#locks).
 
 `base.extend<Added>(fixtures)` returns a `test` whose tests and hooks receive those fixtures beside their pages.
 Each fixture is a value other than a function, or an async function `(fixtures, use) => Promise<void>`.

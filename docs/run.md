@@ -61,9 +61,42 @@ Shown Chrome and Chromium windows are checked (`headless: false`, including Linu
 
 ## Parallelism and locks
 
-- `--workers <n>`: test files run in parallel, each in its own Node process. Default is half the CPU cores (at least 1). Tests inside one file run one after another.
-- `--browsers <n>`: browser instances per target (default: one per worker).
-- **Locks:** declare `locks: ['inbox']` in `retest.config.ts` and `{ locks: ['inbox'] }` on tests that share external state (such as one mailbox or counter). Tests sharing a lock never overlap across workers within one run. Waiting for a lock does not consume the test timeout.
+`--workers <n>` sets how many file processes run at once (default: half the CPU cores, at least 1).
+`--browsers <n>` sets browser instances per target (default: one per worker).
+
+Tests inside one file run one after another on each target, and the targets run side by side.
+A file with tests on several targets runs one Node process per target.
+A file whose tests each have one target stays in one process.
+Module state in a test file is not shared between targets.
+A run takes about as long as its slowest browser.
+Measured on one Mac, one browser took 8.7 s.
+Three browsers took 12.1 s (about 28 s before).
+
+```ts
+// retest.config.ts
+targets: { chromium: chromium(), firefox: firefox(), webkit: webkit() }
+```
+
+```sh
+npx retest run --workers 3
+```
+
+What stays in order:
+
+- Tests inside one file run in order on each target.
+- Each target's setups run in order in their own lane, and the lanes run side by side before tests start.
+- A test's repeats (`--repeat-each`) on one target run in order in that target's process.
+- A retry runs in its target's process while other targets go on.
+- With `--workers 1`, a file's targets run one after another.
+
+### Locks
+
+Declare `locks: ['inbox']` in `retest.config.ts` and `{ locks: ['inbox'] }` on tests or blocks sharing external state.
+Tests sharing a lock never overlap across workers within one run.
+Waiting for a lock does not consume the test timeout.
+`test.beforeAll()` runs under the block's first test's locks.
+The last test's locks stay held while `test.afterAll()` runs at process close.
+An `afterAll` between two tests runs under the next test's locks.
 
 ## Shares and repeats
 
@@ -85,7 +118,7 @@ npx retest run --shard=4/4 --output retest-share-4
 
 ### Merge shares (`retest report merge`)
 
-Combine sharded run folders into one new run folder:
+Combine share folders into one new run folder:
 
 ```sh
 npx retest report merge retest-share-1 retest-share-2 retest-share-3 retest-share-4 --output retest-merged
@@ -93,7 +126,7 @@ npx retest report merge retest-share-1 retest-share-2 retest-share-3 retest-shar
 
 - `retest report merge <folder>... [--output <dir>]` writes `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html` into a new folder (default `.retest/runs/<time>`). It prints the terminal summary.
 - The merged folder does not hold the shares' `logs/`.
-- Merge takes sharded run folders only. It exits 2 and names the folders when a share is missing, given twice, of another total, from another selection, or names a file it cannot copy safely.
+- Merge takes share folders from `--shard` only, and exits 2 when a share is missing, outside 1 to `n`, given twice, of another total, from another selection, or names a file it cannot copy safely.
 - The merged exit code is worked out again from the merged tests and is never better than the worst share: `0` passed or unsteady, `1` a test failed, `2` a share is incomplete or the run could not check everything, `130` interrupted, `143` stopped by SIGTERM.
 - Shares run with different `--retries` counts still merge, and a merged run exiting `0` with an unsteady test ends `unsteady` ([Retries](#retries)).
 
@@ -106,7 +139,7 @@ npx retest run tests/tasks.retest.ts --repeat-each 5
 ```
 
 - Each repeat is its own result (`repeat: 1` to `n` when `n` is 2 or more). One failed repeat fails the run. Setups run once per target.
-- Repeats of a test run in the file's process. A value kept at the top of the file carries from one repeat to the next.
+- Repeats of a test on one target run in that target's process, so top-level module state carries across repeats on that target.
 - Open one repeat with `npx retest inspect <run-folder> --test "<id>" --repeat <k>`. Failure cards, the agent's `next:` line and `report.html` name the repeat.
 - With [Retries](#retries), each repeat retries on its own, and its card and `retest inspect --repeat <k>` name the repeat and its attempts.
 

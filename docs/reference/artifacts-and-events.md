@@ -28,6 +28,9 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 
 Temporary `<run>/states/` (saved sign-in cookies) and `<run>/uploads/<attempt>/` (files staged on disk from uploaded content) exist only while a run is active and are deleted when a run ends cleanly.
 
+For a file with tests on several targets, `logs/<file-slug>.log` holds the output of all its target processes.
+The lines are mixed together and do not name the target.
+
 A merged run folder from `retest report merge <folder>... [--output <dir>]` holds `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`. It does not hold the shares' `logs/`.
 
 ## Events and schemas (`schemaVersion: 1`)
@@ -37,7 +40,13 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 - Navigation events record `title` (redacted, control characters stripped, cut at 300 code units), `document` (`'new' | 'same'`) and `cause` (`'goto' | 'action' | 'page'`).
 - Rule R2 warning records carry `reason`: `no_checks`, `page_not_checked`, `hook_checks`, `never_matched` or `made_up_page`.
 - A strict run's failure for warned tests uses class `no_assertions` (labelled `Warning in a strict run`). A dead `start` app server uses class `session_lost` (labelled `Server lost`). A failure caught by test code keeps its check message and carries `details.rule: "R5"`.
-- Sharded runs record `shard` (`{ current, total, fingerprint }`) in `result.json` and `shard` in `run.started.options`. Repeated runs (`--repeat-each` 2 or more) record `repeatEach` on the run and `repeat` (from 1) on each repeated test result and attempt event.
+- Runs split into shares (`--shard`) record `shard` (`{ current, total, fingerprint }`) in `result.json` and `shard` in `run.started.options`.
+- Repeated runs (`--repeat-each` 2 or more) record `repeatEach` on the run and `repeat` (from 1) on each repeated test result and attempt event.
+- In runs from a config, `result.browsers` lists each target once, sorted by app name, then target name.
+- `result.browser` is the first entry of `result.browsers`, or `null` when no browser started.
+- Results rebuilt from `events.jsonl` and `report.html` list browsers in the same order.
+- When a file runs one process per target, each `file.failed` message starts with its target, as in `On web=firefox:`.
+- Every process failure of a file is kept in `events.jsonl`, `result.json` (later failures in `details.also`) and rebuilt results.
 - Retries record `retry` (from `1`) on `test.started`, and `retriesStopped: true` on `test.finished` when the file process ended with retries left.
 - A retry that passes ends its attempt with `status: 'unsteady'` and `ending.kind: 'unsteady'`, keeping any rule `warning`.
 - A retried test in `result.json` keeps its first attempt's fields and failure, adds `attempts` (from `2`), and gets `status: 'unsteady'` only when a retry passes with no rule warning.
