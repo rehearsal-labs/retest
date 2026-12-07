@@ -10,15 +10,15 @@ Generate a starter workflow with `init`:
 npx @rehearsal-labs/retest init --ci github
 ```
 
-This writes `.github/workflows/retest.yml`, which checks out the repository, sets up Node.js 24, runs `npm ci`, installs the configured browser with `npx retest install --with-deps <browser>`, runs `npm run typecheck:e2e` and `npm run test:e2e`, and uploads `.retest/runs` as a build artifact.
+This writes `.github/workflows/retest.yml`. It checks out the repository, sets up Node `^24.12`, runs `npm ci`, and installs the browser with `npx retest install --with-deps <browser>`. For Chromium, it adds an AppArmor step after the install. Then it runs `npm run typecheck:e2e` and `npm run test:e2e`, and uploads `.retest/runs`. The generated file has not yet been run on GitHub.
 
 Before pushing that workflow to GitHub:
 
 1. **Pass secrets in `env:`** for every `env('VAR')` secret declared in `retest.config.ts`. Missing secret variables stop the run with exit 2 before any test starts.
-2. **Add `--strict`** (or `strict: true` in `retest.config.ts`) if you want tests that pass with a rule warning to fail CI.
-3. **Configure AppArmor on Ubuntu 24.04** when running `chromium()`, as described below, or run inside a container with the seccomp profile.
+2. **Strict mode is on by default.** Any test that passed with a rule warning exits 2, and `{ raw: true }` tests do not start. Pass `--no-strict` or set `strict: false` in `retest.config.ts` only if you want the old behaviour.
+3. **Keep the AppArmor step on Ubuntu 24.04** when running `chromium()` outside Docker (added by `init --ci github`), or run inside Docker with the seccomp profile below.
 
-Example workflow with secrets and strict mode:
+Example workflow with secrets:
 
 ```yaml
 name: Retest
@@ -29,11 +29,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 24 }
+        with: { node-version: '^24.12' }
       - run: npm ci
       - run: npx retest install --with-deps chromium
       - run: npm run typecheck:e2e
-      - run: npx retest run --strict
+      - run: npx retest run
         env:
           APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
       - uses: actions/upload-artifact@v4
@@ -52,7 +52,7 @@ jobs:
 
 Retest never disables Chrome's sandbox. Ubuntu 23.10 and later (including GitHub's `ubuntu-24.04` runners) restrict unprivileged user namespaces with AppArmor. Ubuntu ships a profile for Google Chrome at `/opt/google/chrome/chrome`, but not for Playwright's Chromium under `~/.cache/ms-playwright`.
 
-Outside a container, a run of Playwright's Chromium stops with Chrome's sandbox error and prints the two AppArmor commands that write and load a profile for the exact Playwright Chromium binary (or headless shell). [`.github/workflows/ubuntu-sandbox.yml`](../.github/workflows/ubuntu-sandbox.yml) verifies those commands on `ubuntu-24.04`.
+Outside a container, a run of Playwright's Chromium stops with Chrome's sandbox error and prints the two AppArmor commands that write and load a profile for the exact Playwright Chromium binary (or headless shell). `retest init --ci github` includes an AppArmor step after installing Chromium (not yet run on GitHub). [`.github/workflows/ubuntu-sandbox.yml`](../.github/workflows/ubuntu-sandbox.yml) verifies those commands on `ubuntu-24.04`.
 
 You can also run Retest in Docker with the seccomp profile below. `chrome()` outside a container on Ubuntu is not yet checked.
 
@@ -95,3 +95,71 @@ Retest also reads GitHub Actions environment variables automatically:
 - How the annotations and summary table display on GitHub itself has not yet been checked.
 
 Upload `.retest/runs` (or your `--output` folder) on `if: always()` so screenshots, diagnostics, `events.jsonl`, `result.json`, `report.html` and `junit.xml` are kept on failure.
+
+## Run in shares and merge reports
+
+Split test files across matrix jobs with `--shard=<i>/<n>`, then combine the share folders with `retest report merge`.
+
+- Give every share the same files, filters (`--grep`, `--tag`, `--target`, `--last-failed`), strict setting and `--repeat-each`.
+- Name `--output` without a leading dot (such as `retest-share-1`), so `actions/upload-artifact@v4` uploads every file.
+- On `ubuntu-latest` (Ubuntu 24.04) outside Docker, add the AppArmor step above after installing Chromium.
+- The merge job prints the terminal summary, writes one `report.html` into `retest-merged`, and exits with the merged run's exit code (never better than the worst share). The merged folder does not hold the shares' `logs/`.
+
+```yaml
+name: Retest
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '^24.12'
+      - run: npm ci
+      - run: npx retest install --with-deps chromium
+      - run: npx retest run --shard=${{ matrix.share }}/4 --output retest-share-${{ matrix.share }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: retest-share-${{ matrix.share }}
+          path: retest-share-${{ matrix.share }}
+          retention-days: 7
+
+  merge:
+    runs-on: ubuntu-latest
+    needs: test
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '^24.12'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: retest-share-*
+          path: retest-shares
+          merge-multiple: false
+      - run: >-
+          npx retest report merge
+          retest-shares/retest-share-1
+          retest-shares/retest-share-2
+          retest-shares/retest-share-3
+          retest-shares/retest-share-4
+          --output retest-merged
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: retest-report
+          path: retest-merged/report.html
+          retention-days: 14
+```
+
+Shares and report merge are not yet checked on Firefox, WebKit, Electron or phones.

@@ -109,7 +109,8 @@ When an app declares `start: { command, ready, cwd?, timeoutMs? }`, Retest check
 1. If the port at `ready` accepts a connection, Retest uses that running server and never stops it.
 2. Otherwise Retest runs `command` in a shell (`sh` on macOS/Linux, `cmd.exe` on Windows) in its own process group and logs output to `logs/app-<name>.log`.
 3. Retest waits until `ready` answers any HTTP status within `timeoutMs` (or the setup timeout).
-4. When the run ends, Retest stops every server it started, even after Ctrl+C or a forced kill.
+4. After each test, Retest asks `ready` again with a 1 s limit. No answer ends the test as not finished (`session_lost`, labelled `Server lost`, exit 2, or exit 1 if another test failed). An app with only `baseUrl` is not asked between tests.
+5. When the run ends, Retest stops every server it started, even after Ctrl+C or a forced kill.
 
 ## Check the setup with `doctor`
 

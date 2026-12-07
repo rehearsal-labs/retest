@@ -43,6 +43,9 @@ Card details:
 - **Whole-text mismatch:** a whole-text `getByText('Signed in as sam.')` that finds nothing prints `No element has the whole text "Signed in as sam.". A longer text holds the words: "Signed in as sam. Help".`
 - **Longer received text:** a `toHaveText` failure whose received text holds the expected text adds a `Hint` line: `The received text holds the expected text inside a longer text.` No card tells you to change a check.
 - **Look counts:** the failure card, `retest inspect` and the HTML timeline print the same count, such as `looked 6 times` or `looked 6 times, 1 gave no answer`.
+- **Caught failures:** a failure the test caught keeps its check message, carries `details.rule: "R5"`, and adds the note `R5 failure-is-final: the test caught this failure. A caught failure still fails the test.`
+- **Special labels:** an app server that stops answering after a test is labelled `Server lost` (class `session_lost`). A strict run's failure for warned tests is labelled `Warning in a strict run` (class `no_assertions`).
+- **Repeats:** in a `--repeat-each` run, failure cards, the agent's `next:` line and `report.html` name the repeat.
 
 Every run saves its events to `.retest/runs/<time>/` so you can examine a failure without rerunning the suite.
 
@@ -55,9 +58,12 @@ npx retest inspect .retest/runs/<time>
 npx retest inspect .retest/runs/<time> --json
 npx retest inspect .retest/runs/<time> --test "tests/tasks.retest.ts > saves a task"
 npx retest inspect .retest/runs/<time> --test "tests/tasks.retest.ts > saves a task" --target desktop=chromium
+npx retest inspect .retest/runs/<time> --test "tests/tasks.retest.ts > saves a task" --repeat 2
 ```
 
-With `--test`, `inspect` prints the step-by-step timeline: navigations with their cause (`goto`, `action` or `page`), every action and duration, every check with the same look count as the failure card, console messages and network requests on the same clock, the full diagnostics scope paragraph under `Diagnostics`, screenshots, downloads and AI checks.
+With `--test`, `inspect` prints the step-by-step timeline: navigations with their cause (`goto`, `action` or `page`), every action and duration, every check with the same look count as the failure card, console messages and network requests on the same clock, the full diagnostics scope paragraph under `Diagnostics`, screenshots, downloads and AI checks. Add `--repeat <k>` to open one repeat from a `--repeat-each` run.
+
+`retest inspect` does not hide a secret in its code frame. The terminal card printed during `retest run` does.
 
 ## Open the HTML report
 
@@ -66,7 +72,10 @@ Generate a self-contained HTML report during or after a run:
 ```sh
 npx retest run --reporter html
 npx retest report .retest/runs/<time>
+npx retest report merge retest-share-1 retest-share-2 --output retest-merged
 ```
+
+`retest report merge <folder>... [--output <dir>]` merges sharded run folders into one new folder (default `.retest/runs/<time>`). It writes `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`, and prints the terminal summary. The merged folder does not hold the shares' `logs/`.
 
 `report.html` lives inside the run folder, needs no server and makes no network requests. Open it directly in a browser. It shows:
 

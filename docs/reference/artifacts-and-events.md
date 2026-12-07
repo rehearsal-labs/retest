@@ -28,12 +28,16 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 
 Temporary `<run>/states/` (saved sign-in cookies) and `<run>/uploads/<attempt>/` (files staged on disk from uploaded content) exist only while a run is active and are deleted when a run ends cleanly.
 
+A merged run folder from `retest report merge <folder>... [--output <dir>]` holds `events.jsonl`, `result.json`, copied `artifacts/` and `diagnostics/`, and `report.html`. It does not hold the shares' `logs/`.
+
 ## Events and schemas (`schemaVersion: 1`)
 
 - Every line of `events.jsonl` is one JSON object with `schemaVersion: 1`, `elapsedMs` (run clock) and `origin: 'parent' | 'child'`.
 - Session records carry `testId`, `attemptId`, `session` (or `app`), `sessionId` (`<attemptId>:<app>`) and `observationId` (`o1`, `o2`, ...) when resting on a look.
 - Navigation events record `title` (redacted, control characters stripped, cut at 300 code units), `document` (`'new' | 'same'`) and `cause` (`'goto' | 'action' | 'page'`).
 - Rule R2 warning records carry `reason`: `no_checks`, `page_not_checked`, `never_matched` or `made_up_page`.
+- A strict run's failure for warned tests uses class `no_assertions` (labelled `Warning in a strict run`). A dead `start` app server uses class `session_lost` (labelled `Server lost`). A failure caught by test code keeps its check message and carries `details.rule: "R5"`.
+- Sharded runs record `shard` (`{ current, total, fingerprint }`) in `result.json` and `shard` in `run.started.options`. Repeated runs (`--repeat-each` 2 or more) record `repeatEach` on the run and `repeat` (from 1) on each repeated test result and attempt event.
 - When a run learns a secret mid-run (such as from a function source or inbox), Retest atomically rewrites `events.jsonl` via `events.jsonl.partial` before `run.finished` so saved files hold `{{name}}`.
 - Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `@rehearsal-labs/retest/protocol`).
 - Readers built from newer releases read older v1 folders; older strict readers reject folders carrying newer optional v1 fields.
