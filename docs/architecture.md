@@ -1,6 +1,6 @@
 # Retest architecture
 
-How Retest is built, as of release 0.6.0. The [start guide](start.md) and [reference](reference/README.md) say what each part does for a test; this page says
+How Retest is built, as of release 0.7.0. The [start guide](start.md) and [reference](reference/README.md) say what each part does for a test; this page says
 where it lives and why it is split as it is.
 
 Retest owns its runner, test API, checks, trust rules, events and reports. Playwright 1.65.1, pinned exactly, is its one
@@ -17,9 +17,9 @@ Playwright owns launching a browser, its contexts and pages, input, finding elem
 a page. Retest calls it through one driver, and only through the contract below. Retest does not use `@playwright/test`:
 `retest run --playwright` runs Playwright test files on Retest's own runner, with Retest's own checks.
 
-Node.js 24.12 or later runs Retest. Browsers come from Playwright's installer, which `retest install` runs. Retest
-ships Rust for two programs of its own: `retest-media`, which records the screens of phone and Mac apps on macOS and
-Linux, and `retest-supervisor`, which holds every process a run starts on Windows.
+Node.js 24.12 or later runs Retest.
+Browsers come from Playwright's installer, which `retest install` runs.
+Retest ships one Rust program, `retest-supervisor`, which holds every process a run starts on Windows.
 
 ## 2. The source tree
 
@@ -37,13 +37,12 @@ src/
   reporters/    terminal, agent, JSONL, HTML, JUnit and GitHub Actions reports
   diagnostics/  console, runtime errors and network records of a page
   evaluation/   AI checks: judges, budgets, frames and screenshots as evidence
-  media/        the recorders: Retest's own over Playwright's ffmpeg, and the client of retest-media
+  media/        the recorder over Playwright's ffmpeg, capture sources and the pixel policy
   config/       reading and checking `retest.config.ts`
   loader/       loading TypeScript test files with Node's own transformer
   store/        the run folder
   shared/       process ownership, paths and small helpers every part uses
   cli/          the commands: run, list, doctor, install, licences, init, inspect, report
-media/          retest-media, in Rust
 supervisor/     retest-supervisor, in Rust, for Windows
 ```
 
@@ -85,11 +84,12 @@ it happens. The reports are read from those events, so the terminal, the agent's
 
 Screenshots, recordings, diagnostics and AI checks' evidence live in the run folder, one place each.
 
-A web page or an Electron window records in Retest's own process: the driver hands over its frames (Chrome's screencast
-on Chromium, a loop of screenshots on Firefox and WebKit on macOS), Retest stamps each with the run's clock, places it on
-ten-a-second ticks and encodes VP9 in WebM with Playwright's ffmpeg. A phone's or a Mac app's screen records in
-`retest-media`, with the machine's ffmpeg, since Playwright's ffmpeg cannot read the PNG frames those screens give. A
-run that records both kinds holds both recorders, each started only when a session of its kind is recorded.
+Every recorded session encodes VP9 in WebM inside Retest's own process with Playwright's ffmpeg.
+Chromium, Electron's first window and WebKit on Linux and Windows stream frames.
+Firefox, WebKit on macOS, WebDriverAgent iOS simulators and macOS apps capture JPEG frames in a screenshot loop.
+Retest stamps each frame with the run's clock and places it on constant-rate ticks.
+The recorder starts only when a recorded session needs it.
+Apps driven through `agent-device` are not recorded yet.
 
 A typed secret's field is read again and again while it may show the secret, and every capture that could hold it is
 withheld (R1). Text redaction never reaches a picture.

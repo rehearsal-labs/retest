@@ -161,7 +161,7 @@ Default output folder: `.retest/runs/<time>/`.
 <run>/logs/app-<name>.log                              app server output
 <run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png  failure screenshots
 <run>/artifacts/<test-slug>-<attempt>-steps/steps.json step viewer index for failed recorded attempts (`1.png`, ...)
-<run>/artifacts/<attempt>/<app>/recording-1.webm       recordings (or .mp4 for native apps)
+<run>/artifacts/<attempt>/<app>/recording-1.webm       VP9 WebM recordings
 <run>/artifacts/<attempt>/<app>/downloads/<name>       saved downloads
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png failed screenshot baseline diffs
 <run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl  console and network records per session

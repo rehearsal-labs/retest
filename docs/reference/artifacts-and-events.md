@@ -16,9 +16,8 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 <run>/logs/app-<name>.log                                 managed app server stdout and stderr
 <run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png failure screenshots
 <run>/artifacts/<test-slug>-<attempt>-steps/steps.json    step viewer index for a failed recorded attempt (pictures `1.png`, ...)
-<run>/artifacts/<attempt>/<app>/recording-1.webm          web/Electron VP9 WebM recording (.mp4 for native)
-<run>/artifacts/<attempt>/<app>/thumbnail-recording-1.png recording thumbnail (or .jpg for native)
-<run>/artifacts/<attempt>/<app>/frames-1/000000.png       frames extracted for AI checks (or .jpg for native)
+<run>/artifacts/<attempt>/<app>/recording-1.webm          VP9 WebM recording
+<run>/artifacts/<test>-<attempt>-<app>-<check>-<id>-frame-001.jpg  frames extracted for AI checks (.png when resized)
 <run>/artifacts/<attempt>/<app>/downloads/<name>          saved downloads
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png    screenshot comparison expected/actual/diff images
 <run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl     console, runtime error and network records
@@ -68,15 +67,17 @@ Each session diagnostics artifact is JSONL (`capture.started`, records in arriva
 
 - Retest refuses to read any artifact path that is invalid, missing, a symbolic link, outside the run folder, a hard link, not a regular file, over the caller's size limit or swapped between checks.
 - Everything is retained except:
-  - With `recording: { keep: 'failures' }`, recordings and thumbnails for passed attempts (not referenced by an AI check) are removed when the attempt finishes; recordings of unsteady attempts are kept.
+  - With `recording: { keep: 'failures' }`, recordings for passed attempts (not referenced by an AI check) are removed when the attempt finishes; recordings of unsteady attempts are kept.
   - Unreferenced `.partial` recording leftovers are removed when the run finishes.
 - Screenshots, frames, downloads, diagnostics, logs, `report.html`, `junit.xml` and failed-attempt step files are never deleted by retention.
 - In recorded runs, a failed attempt saves step pictures and trees for up to its last 200 steps (`steps.json` and `1.png`, ...). Passing attempts write no step files.
 
 ## Recordings
 
-- **Web and Electron:** Retest encodes VP9 WebM (max 600 kbit/s, 10 fps default) using Playwright's ffmpeg. Chromium and non-macOS WebKit stream frames via screencast (falling back to a capture if no first paint arrives within 500 ms after navigation); Firefox and macOS WebKit capture in a screenshot loop (each screenshot capped at 4 s).
-- **Phone and macOS apps:** recorded by `retest-media` using host `ffmpeg`.
+- **One recorder:** Retest encodes VP9 WebM (max 600 kbit/s, 10 fps default) in its own process with Playwright's `ffmpeg`, and makes no thumbnails.
+- **Web and Electron:** Chromium, Electron's first window and non-macOS WebKit stream frames (taking a picture if no first paint arrives within 500 ms after navigation). Firefox and macOS WebKit capture JPEG frames in a screenshot loop (each screenshot capped at 4 s).
+- **Phone and macOS apps:** WebDriverAgent iOS simulators (`simctl io screenshot`) and macOS apps (`screencapture`) capture JPEG frames in a screenshot loop. Recording them through Playwright's `ffmpeg` is not yet checked on a real simulator or window. Apps driven through `agent-device` are not recorded yet.
+- **Closing the recorder:** Retest waits for each `ffmpeg` encoder to exit. An encoder that had to be killed is noted on close, and one whose exit is not seen is a cleanup failure.
 - Recording failures never turn a passed test into a failed test; evidence completeness is tracked separately in `evidenceStatus` (`complete`, `partial`, `unavailable`, `not_requested`). When `recording.required: true`, incomplete evidence exits 2 (or 1 if a test failed).
 - Recording clocks (`clock.videoZeroUs` and `clock.shortened`) map every `elapsedMs` timeline step to the video position in `report.html`.
 

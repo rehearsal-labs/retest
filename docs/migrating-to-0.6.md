@@ -12,7 +12,7 @@ Retest 0.6.0 runs browsers on Playwright 1.65.1 and removes Retest's own browser
 - **`headlessShell` removed:** `chromium()` selects Playwright's headless shell automatically when headless and refuses `headlessShell` by name.
 - **Node types:** add `@types/node` to `devDependencies` (or enable `skipLibCheck: true`) because `page.raw()` references Playwright's types.
 - **Offline installs:** pack `playwright@1.65.1` and `playwright-core@1.65.1` beside Retest and point npm `overrides` at them; see [Get started](start.md#offline-installation).
-- **Recordings:** web and Electron recordings encode VP9 WebM inside Retest using Playwright's ffmpeg, with PNG thumbnails and fitted frames. `retest install media` is only for phone and macOS apps and refuses on Windows.
+- **Recordings:** web and Electron recordings encode VP9 WebM inside Retest using Playwright's ffmpeg, with PNG thumbnails and fitted frames. In 0.6, `retest install media` is only for phone and macOS apps and refuses on Windows. Retest 0.7.0 removed `retest install media` and records those apps with Playwright's ffmpeg too.
 - **Ubuntu AppArmor:** re-apply the AppArmor profile commands Retest prints, as they now target Playwright's Chromium or headless shell path under `~/.cache/ms-playwright`.
 
 ## Test and behavior changes

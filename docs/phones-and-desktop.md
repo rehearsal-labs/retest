@@ -6,9 +6,9 @@ After this page you can configure and run tests for iOS simulator apps, macOS ap
 
 | Platform | Driver | Status |
 | --- | --- | --- |
-| iOS simulator apps | WebDriverAgent (default) | Checked on iOS 26.5 simulator (macOS arm64); swipe, keyboard and alert helpers tested against stand-in only |
-| iOS simulator apps | `agent-device` 0.21.36 (optional peer) | Checked on iOS 26.5 simulator with Xcode 27.0 |
-| macOS apps | `appium-mac2-driver` macOS runner | Checked on macOS arm64; alert helpers tested against stand-in only |
+| iOS simulator apps | WebDriverAgent (default) | Checked on iOS 26.5 simulator (macOS arm64); swipe, keyboard and alert helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real simulator |
+| iOS simulator apps | `agent-device` 0.21.36 (optional peer) | Checked on iOS 26.5 simulator with Xcode 27.0; recording not built yet |
+| macOS apps | `appium-mac2-driver` macOS runner | Checked on macOS arm64; alert helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
 | Electron apps | Playwright Electron support | Checked with Electron 44.5.1 on macOS arm64 and Windows x64; downloads and popups on macOS only; mocked responses, frames, Linux and packaged apps not yet checked |
 | Android apps | `agent-device` 0.21.36 | Built and unit-tested against a stand-in only; **not yet checked** on an emulator or device |
 | Real iPhones, iPads, Android devices, Windows native apps | None | Not built yet |
@@ -117,14 +117,16 @@ export default defineConfig({
 
 ## Native recording and diagnostics
 
-Phone and macOS app screen recordings use `retest-media` (built locally from shipped Rust source with Rust 1.88+ and host `ffmpeg` on macOS arm64 and Linux x64):
+WebDriverAgent iOS simulators, macOS apps and Electron's first window record VP9 WebM inside Retest with Playwright's `ffmpeg`.
+No Rust and no machine `ffmpeg` are needed to record.
+Install Playwright's `ffmpeg` beside a browser:
 
 ```sh
-npx retest install media
+npx retest install chromium
 ```
 
-`retest-media` needs a host `ffmpeg` with the `rawvideo` demuxer and either `libx264` with MP4 or `libvpx` with WebM.
-
-Electron apps record inside Retest with Playwright's `ffmpeg` like web pages (first window only; popups are not recorded).
+Recording an iOS simulator or a macOS app through Playwright's `ffmpeg` has not yet been checked on a real simulator or window.
+Apps driven through `agent-device` (Android, and iOS through `agent-device`) are not recorded yet.
+Electron records its first window only; popups are not recorded.
 
 For native diagnostics, configure `diagnostics: { logs: 'stdout' | 'none', network?: { path, client } }` on a native target to collect owned stdout and an explicit network JSONL log file. Electron's first-window console and network diagnostics are always `partial` because the window starts before capture attaches, so every Electron test fails today with `diagnostics.requireComplete: true`.
