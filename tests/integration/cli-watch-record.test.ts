@@ -1,8 +1,10 @@
+import type { ServerResponse } from 'node:http'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { retestEventSchema } from '../../src/protocol/events.ts'
@@ -47,62 +49,16 @@ function parsePrintedEvents(stdout: string): RetestEvent[] {
   return completeLines(stdout).map((line, index) => parseLine(retestEventSchema, line, `stdout line ${index + 1}`))
 }
 
-test('watch mode reruns a changed test file, reruns last chosen tests on another file change, and stops cleanly on Ctrl+C with no leftover browser', { timeout: 90_000 }, async (t) => {
-  const app = await openApp(t)
-  const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} }) } }`),
-    'tests/first.retest.ts': taskTest('first saves a task', 'Release checklist'),
-    'tests/second.retest.ts': taskTest('second saves a task', 'Release checklist'),
-    'src/note.txt': 'initial\n',
-  })
-
-  const retest = await RetestProcess.start(t, {
-    cwd: root,
-    args: ['run', '--watch', '--reporter', 'jsonl', '--timeouts', budgets({ assertion: 500 })],
-  })
-
-  const firstEnd = await retest.waitForEvent('run.finished')
-  assert.equal(firstEnd.exitCode, 0)
-  await waitFor('watch waiting prompt after first run', () => retest.stderr.includes('Watching for changes. Press q or Ctrl+C to stop.'))
-
-  // Change one test file so it fails, and verify the second run runs only that file and reports its failure.
-  await writeFile(join(root, 'tests/first.retest.ts'), taskTest('first after edit', 'Wrong title'))
-  const secondEnd = await retest.waitForEvent('run.finished', (event) => event.runId !== firstEnd.runId)
-  assert.equal(secondEnd.exitCode, 1)
-  await waitFor('watch waiting prompt after second run', () => retest.stderr.split('Watching for changes. Press q or Ctrl+C to stop.').length >= 3)
-
-  // Change a non-test file under the project and verify the third run reruns the last chosen tests (tests/first.retest.ts).
-  await writeFile(join(root, 'src/note.txt'), 'changed\n')
-  const thirdEnd = await retest.waitForEvent('run.finished', (event) => event.runId !== firstEnd.runId && event.runId !== secondEnd.runId)
-  assert.equal(thirdEnd.exitCode, 1)
-
-  const events = parsePrintedEvents(retest.stdout)
-  const started = eventsOf(events, 'run.started')
-  assert.equal(started.length, 3)
-  assert.deepEqual(started[0]?.files, ['tests/first.retest.ts', 'tests/second.retest.ts'])
-  assert.deepEqual(started[1]?.files, ['tests/first.retest.ts'])
-  assert.deepEqual(started[2]?.files, ['tests/first.retest.ts'])
-  const secondRunTests = eventsOf(events, 'test.finished').filter((event) => event.runId === secondEnd.runId)
-  assert.deepEqual(secondRunTests.map((event) => [event.testId, event.status]), [['tests/first.retest.ts > first after edit', 'failed']])
-
-  retest.signal('SIGINT')
-  const exit = await retest.exited
-  assert.deepEqual(exit, { code: 130, signal: null })
-  await assertReleased(retest, events)
-  await assertNoLeftoverBrowsers(retest.tmp)
-})
-
-test('watch mode exits 0 cleanly on pressing q and leaves no leftover browser', { timeout: 60_000 }, async (t) => {
-  const app = await openApp(t)
-  const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} }) } }`),
-    'tests/one.retest.ts': taskTest('saves a task', 'Release checklist'),
-  })
-  const tmp = join(await scratchFolder(t), 'tmp')
+async function spawnPipedWatch(
+  t: { after: (fn: () => void | Promise<void>) => void },
+  cwd: string,
+  args: readonly string[],
+) {
+  const tmp = join(await scratchFolder(t as Parameters<typeof scratchFolder>[0]), 'tmp')
   await mkdir(tmp, { recursive: true })
   const [executable = process.execPath, ...leading] = sourceCommand
-  const child = spawn(executable, [...leading, 'run', '--watch', '--reporter', 'jsonl', '--timeouts', budgets()], {
-    cwd: root,
+  const child = spawn(executable, [...leading, ...args], {
+    cwd,
     env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
@@ -114,18 +70,145 @@ test('watch mode exits 0 cleanly on pressing q and leaves no leftover browser', 
     child.on('close', (code, signal) => resolve({ code, signal }))
   })
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+  return {
+    child,
+    tmp,
+    exited,
+    stdout: () => stdout,
+    stderr: () => stderr,
+  }
+}
 
-  await waitFor('watch mode ready for q', () => stderr.includes('Watching for changes. Press q or Ctrl+C to stop.'))
-  child.stdin.write('q')
-  const exit = await exited
-  assert.deepEqual(exit, { code: 0, signal: null })
-  const finished = eventsOf(parsePrintedEvents(stdout), 'run.finished')
-  assert.equal(finished.length, 1)
-  assert.equal(finished[0]?.exitCode, 0)
-  await assertNoLeftoverBrowsers(tmp)
+test('watch mode keeps the first chosen tests and --grep on reruns, skips config edits, and stops cleanly on Ctrl+C', { timeout: 90_000 }, async (t) => {
+  const app = await openApp(t)
+  const initialConfig = configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} }) } }`)
+  const root = await writeProject(t, {
+    'retest.config.ts': initialConfig,
+    'tests/first.retest.ts': taskTest('first saves a task', 'Release checklist'),
+    'tests/second.retest.ts': taskTest('second saves a task', 'Release checklist'),
+  })
+
+  const retest = await RetestProcess.start(t, {
+    cwd: root,
+    args: ['run', '--watch', '--grep', 'second saves', '--reporter', 'jsonl', '--timeouts', budgets({ assertion: 500 })],
+  })
+
+  const firstEnd = await retest.waitForEvent('run.finished')
+  assert.equal(firstEnd.exitCode, 0)
+  await waitFor('watch waiting prompt after first run', () => retest.stderr.includes('Watching for changes. Stop with Ctrl+C.'))
+  assert.equal(retest.stderr.includes('Press q'), false)
+
+  // Editing tests/first.retest.ts (which does not match --grep) still runs the first chosen tests with --grep.
+  await writeFile(join(root, 'tests/first.retest.ts'), taskTest('first edited', 'Release checklist'))
+  const secondEnd = await retest.waitForEvent('run.finished', (event) => event.runId !== firstEnd.runId)
+  assert.equal(secondEnd.exitCode, 0)
+  await waitFor('watch prompt after second run', () => retest.stderr.split('Watching for changes. Stop with Ctrl+C.').length >= 3)
+  assert.match(retest.stderr, /Changed tests\/first\.retest\.ts\. Running the chosen tests again\./)
+
+  // Editing retest.config.ts prints a notice and does not run.
+  await writeFile(join(root, 'retest.config.ts'), `${initialConfig}\n// edited\n`)
+  await waitFor('config changed notice', () => retest.stderr.includes('retest.config.ts changed. Stop watch and start it again to use it.'))
+  await new Promise((r) => setTimeout(r, 250))
+  assert.equal(eventsOf(parsePrintedEvents(retest.stdout), 'run.started').length, 2)
+
+  // Editing tests/second.retest.ts triggers a third run that fails.
+  await writeFile(join(root, 'tests/second.retest.ts'), taskTest('second saves a task', 'Wrong title'))
+  const thirdEnd = await retest.waitForEvent('run.finished', (event) => event.runId !== firstEnd.runId && event.runId !== secondEnd.runId)
+  assert.equal(thirdEnd.exitCode, 1)
+
+  const events = parsePrintedEvents(retest.stdout)
+  const started = eventsOf(events, 'run.started')
+  assert.equal(started.length, 3)
+  assert.deepEqual(started[0]?.files, ['tests/first.retest.ts', 'tests/second.retest.ts'])
+  assert.deepEqual(started[1]?.files, ['tests/first.retest.ts', 'tests/second.retest.ts'])
+  assert.deepEqual(started[2]?.files, ['tests/first.retest.ts', 'tests/second.retest.ts'])
+  const secondRunTests = eventsOf(events, 'test.finished').filter((event) => event.runId === secondEnd.runId)
+  assert.deepEqual(secondRunTests.map((event) => [event.testId, event.status]), [['tests/second.retest.ts > second saves a task', 'passed']])
+
+  retest.signal('SIGINT')
+  const exit = await retest.exited
+  assert.deepEqual(exit, { code: 130, signal: null })
+  await assertReleased(retest, events)
+  await assertNoLeftoverBrowsers(retest.tmp)
 })
 
-test('--record on-failure keeps a recording for a failed test and none for a passed test, and --record overrides the config', { timeout: 90_000 }, async (t) => {
+test('watch mode ignores a file written during every run after two runs and exits with the run code on q', { timeout: 90_000 }, async (t) => {
+  const heldResponses: ServerResponse[] = []
+  let slowHit: (() => void) | undefined
+  const slowReached = new Promise<void>((resolve) => { slowHit = resolve })
+  let logFile: string | undefined
+
+  const server = createServer((req, res) => {
+    if (req.url === '/slow') {
+      heldResponses.push(res)
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.write('<html><body>loading')
+      slowHit?.()
+      return
+    }
+    if (logFile !== undefined) appendFileSync(logFile, `${Date.now()}\n`)
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<html><body><div data-testid="status">broken</div></body></html>')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address !== 'string')
+  const url = `http://127.0.0.1:${address.port}`
+  t.after(async () => {
+    for (const res of heldResponses) res.destroy()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+
+  // Part 1: app writes app.log during every run; after two runs watch ignores app.log, and q after failed run exits 1.
+  const loopRoot = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} }) } }`),
+    'tests/fail.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+
+test('checks status', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('status')).toHaveText('ok')
+})
+`,
+  })
+  logFile = join(loopRoot, 'app.log')
+  const failedWatch = await spawnPipedWatch(t, loopRoot, ['run', '--watch', '--reporter', 'jsonl', '--timeouts', budgets({ assertion: 400 })])
+
+  await waitFor(
+    'app.log ignored notice',
+    () => failedWatch.stderr().includes('app.log changes during every run, so watch ignores it now.'),
+    30_000,
+  )
+  await new Promise((r) => setTimeout(r, 300))
+  const loopFinished = eventsOf(parsePrintedEvents(failedWatch.stdout()), 'run.finished')
+  assert.equal(loopFinished.length, 2, `expected 2 runs before app.log was ignored, saw ${loopFinished.length}`)
+  assert.equal(loopFinished[1]?.exitCode, 1)
+
+  failedWatch.child.stdin.write('q')
+  assert.deepEqual(await failedWatch.exited, { code: 1, signal: null })
+  await assertNoLeftoverBrowsers(failedWatch.tmp)
+
+  // Part 2: pressing q during an active run interrupts it and exits 130.
+  const slowRoot = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} }) } }`),
+    'tests/slow.retest.ts': `import { test } from '@rehearsal-labs/retest'
+
+test('waits on slow page', async ({ page }) => {
+  await page.goto('/slow')
+})
+`,
+  })
+  const slowWatch = await spawnPipedWatch(t, slowRoot, ['run', '--watch', '--reporter', 'jsonl', '--timeouts', budgets()])
+  await slowReached
+  slowWatch.child.stdin.write('q')
+  assert.deepEqual(await slowWatch.exited, { code: 130, signal: null })
+  const slowFinished = eventsOf(parsePrintedEvents(slowWatch.stdout()), 'run.finished')
+  assert.equal(slowFinished.length, 1)
+  assert.equal(slowFinished[0]?.exitCode, 130)
+  assert.equal(slowFinished[0]?.status, 'interrupted')
+  await assertNoLeftoverBrowsers(slowWatch.tmp)
+})
+
+test('--record keeps excluded apps off, refuses off when required is true, and controls retention', { timeout: 90_000 }, async (t) => {
   const app = await openApp(t)
   const suiteSource = `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -146,7 +229,7 @@ test('fails', async ({ page }) => {
   const target = `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} })`
   const shortBudgets = budgets({ assertion: 500 })
 
-  // Config has recording turned off; --record on-failure overrides it for this run.
+  // Config has recording turned off; --record on-failure keeps only failed test recordings.
   const offRoot = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${target} }, recording: { record: false, fps: 10, size: { width: 320, height: 240 } } }`),
     'tests/pair.retest.ts': suiteSource,
@@ -165,16 +248,30 @@ test('fails', async ({ page }) => {
   assert.equal(existsSync(join(onFailure.output, failedRec.path)), true, 'failed test leaves a recording file')
   assert.ok(statSync(join(onFailure.output, failedRec.path)).size > 0)
 
-  // --record on overrides recording: false and keeps recordings for both passed and failed tests.
-  const alwaysOn = await runProject(t, offRoot, { args: ['--record', 'on'], timeouts: shortBudgets })
-  assert.equal(alwaysOn.exit.code, 1)
-  for (const name of ['passes', 'fails'] as const) {
-    const rec = testNamed(alwaysOn, name).recordings?.[0]
-    assert.ok(rec?.path !== undefined && rec.removed === undefined)
-    assert.equal(existsSync(join(alwaysOn.output, rec.path)), true, `${name} keeps its recording with --record on`)
+  // Config excludes admin (apps: { admin: false }); neither --record on nor --record on-failure records admin.
+  const excludedRoot = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${target}, admin: ${target} }, defaultApp: 'web', recording: { record: true, apps: { admin: false }, fps: 10, size: { width: 320, height: 240 } } }`),
+    'tests/both.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+
+test('uses web and admin', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
+  await web.goto('/')
+  await admin.goto('/')
+  await expect(web.getByTestId('save-task')).toBeVisible()
+  await expect(admin.getByTestId('saved-task')).toHaveText('Wrong title')
+})
+`,
+  })
+  for (const mode of ['on', 'on-failure'] as const) {
+    const run = await runProject(t, excludedRoot, { args: ['--record', mode], timeouts: shortBudgets })
+    assert.equal(run.exit.code, 1)
+    const started = eventsOf(run.events, 'recording.started')
+    assert.deepEqual(started.map((event) => event.session), ['web'], `--record ${mode} must not record admin`)
+    const recordings = testNamed(run, 'uses web and admin').recordings ?? []
+    assert.deepEqual(recordings.map((rec) => rec.app), ['web'])
+    assert.ok(recordings[0]?.path !== undefined && existsSync(join(run.output, recordings[0].path)))
   }
 
-  // Config has recording turned on; --record off overrides it and records nothing.
+  // Config has recording on with required: false -> --record off records nothing.
   const onRoot = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${target} }, recording: { record: true, keep: 'all', fps: 10, size: { width: 320, height: 240 } } }`),
     'tests/pair.retest.ts': suiteSource,
@@ -184,4 +281,14 @@ test('fails', async ({ page }) => {
   assert.equal(turnedOff.events.some((event) => event.type.startsWith('media.') || event.type.startsWith('recording.')), false)
   assert.equal(testNamed(turnedOff, 'passes').recordings, undefined)
   assert.equal(testNamed(turnedOff, 'fails').recordings, undefined)
+
+  // Config has required: true -> --record off is refused with exit 2.
+  const requiredRoot = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${target} }, recording: { record: true, required: true } }`),
+    'tests/pair.retest.ts': suiteSource,
+  })
+  const refused = await RetestProcess.start(t, { cwd: requiredRoot, args: ['run', '--record', 'off'] })
+  assert.deepEqual(await refused.exited, { code: 2, signal: null })
+  assert.match(refused.stderr, /--record off/)
+  assert.match(refused.stderr, /recording\.required: true/)
 })

@@ -316,6 +316,9 @@ function isFraction(value: number): boolean {
   return Number.isFinite(value) && value >= 0 && value <= 1
 }
 
+/** The folder beside a test file where Retest stores its screenshot baselines. */
+export const baselineFolder = '__screenshots__'
+
 /**
  * Where a test file's baseline of a screenshot is, POSIX and relative to the project's root: beside the test file,
  * in `__screenshots__/<file name>/`, named with the engine and the platform, since their pixels differ.
@@ -326,7 +329,7 @@ export function baselineFile(options: { testFile: string; name: string; engine: 
   const { testFile, name, engine, platform } = options
   const cut = testFile.lastIndexOf('/')
   const folder = cut === -1 ? '' : `${testFile.slice(0, cut)}/`
-  return `${folder}__screenshots__/${testFile.slice(cut + 1)}/${name}-${engine}-${platform}.png`
+  return `${folder}${baselineFolder}/${testFile.slice(cut + 1)}/${name}-${engine}-${platform}.png`
 }
 
 /**

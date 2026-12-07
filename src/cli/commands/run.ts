@@ -1,4 +1,6 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
+import type { RecordingSettings } from '../../config/read-recording.ts'
+import type { RecordingConfig } from '../../config/types.ts'
 import type { ExitCode } from '../../protocol/events.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { Reporter } from '../../reporters/reporter.ts'
@@ -30,10 +32,11 @@ import { statIfPresent } from '../file-system.ts'
 import { readTestScope, selectionArguments, selectionOptions } from '../selection.ts'
 import { shouldUseColor, terminalMarks } from '../terminal.ts'
 import { readFileArguments } from '../test-files.ts'
-import { recordModes, recordingOverride, watchRun } from '../watch.ts'
+import { watchRun } from '../watch.ts'
 import { configFile } from './session.ts'
 
 const reporterNames = ['human', 'jsonl', 'agent', 'html'] as const
+const recordModes = ['off', 'on', 'on-failure'] as const
 type ReporterName = (typeof reporterNames)[number]
 
 const timeoutList = formatTimeouts(defaultTimeouts)
@@ -77,7 +80,7 @@ const options = {
   keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --strict only'),
   record: value({
     placeholder: '<when>',
-    description: `Record each session as video: ${listWords(recordModes)}.\nOverrides the config`,
+    description: `Record each test's app as video: ${listWords(recordModes)}.\nReplaces the config's record and keep. Refuses off when required is true`,
     choices: recordModes,
   }),
   watch: flag('Run the chosen tests, then watch for changes and run again.\nPress q or Ctrl+C to stop'),
@@ -162,9 +165,8 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   const workers = readCount('--workers', parsed.value('workers'))
   const browsers = readCount('--browsers', parsed.value('browsers'))
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
-  if (parsed.flag('watch') && parsed.value('output') !== undefined) {
-    throw new UsageError('--watch runs more than once, so it cannot go with --output.')
-  }
+  if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
+  if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
   const recording = recordingOverride(parsed.value('record'), config?.recording)
   const runFolder = parsed.value('output') ?? defaultRunFolder(new Date())
   const outputDir = resolve(cwd, runFolder)
@@ -195,6 +197,17 @@ function readCount(flagName: string, value: string | undefined): number | undefi
   if (value === undefined) return undefined
   if (!/^[1-9]\d*$/.test(value)) throw new UsageError(`${flagName} takes a whole number from 1, not ${value}.`)
   return Number(value)
+}
+
+function recordingOverride(mode: string | undefined, configured: RecordingSettings | undefined): RecordingConfig | undefined {
+  if (mode === undefined) return undefined
+  if (mode === 'off') {
+    if (configured?.required === true) throw new UsageError('--record off cannot go with recording.required: true in the config. Remove --record off, or set recording.required to false.')
+    return configured === undefined ? { record: false } : { nativeWithholding: configured.nativeWithholding, record: false }
+  }
+  const apps = configured === undefined || configured.apps.size === 0 ? {} : { apps: Object.fromEntries(configured.apps) }
+  const kept = configured === undefined ? {} : { nativeWithholding: configured.nativeWithholding, fps: configured.fps, size: configured.size, required: configured.required, ...apps }
+  return { ...kept, record: true, keep: mode === 'on-failure' ? 'failures' : 'all' }
 }
 
 type Mode = { kind: 'browser'; browser: string } | { kind: 'config'; config: LoadedConfig }
