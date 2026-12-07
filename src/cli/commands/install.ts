@@ -21,7 +21,7 @@ const engineColumn = 17
 const options = {
   'with-deps': flag("With a browser, install the system libraries it needs too, as Playwright's installer does on Linux"),
   list: flag('List the pinned builds for this machine and what the cache holds. Nothing is downloaded'),
-  verify: flag("With --list, read each installed build's products again and compare them with its record"),
+  verify: flag("With --list, read each installed build's files again and compare them with the install record"),
   json: flag('With --list, print one JSON document'),
 }
 
@@ -94,7 +94,7 @@ export const installCommand: Command = {
       const pin = platform === undefined ? undefined : findPin(engine, platform)
       if (pin === undefined) {
         failed = true
-        const message = platform === undefined ? unpinnedMachine() : unpinnedMessage(engine, platform)
+        const message = platform === undefined ? `Retest builds the ${engine} executor only on macOS arm64. This machine is ${thisMachine()}.` : unpinnedMessage(engine, platform)
         dependencies.stdout.write(describeResult(engine, { ok: false, message, stopped: false }, style))
         continue
       }
@@ -130,10 +130,10 @@ function readEngines(names: readonly string[]): InstallEngine[] {
 }
 
 function pinnedPlatform(platform: BuildPlatform | undefined): BuildPlatform {
-  if (platform === undefined) throw new CliError(unpinnedMachine())
+  if (platform === undefined) throw new CliError(`No builds are pinned for ${thisMachine()}.`)
   return platform
 }
 
-function unpinnedMachine(): string {
-  return `Retest pins builds only for macOS arm64, Linux x64 and Windows x64, and this machine is ${process.platform} ${process.arch}.`
+function thisMachine(): string {
+  return `${process.platform} ${process.arch}`
 }

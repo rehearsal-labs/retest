@@ -18,7 +18,7 @@ export const driverAnswers = ['done', 'stale', 'not_actionable', 'page_opened', 
  * Answers about the look before an action and the request as written, which a driver that still looks for its element
  * itself gives: no match, several matches, and a request it cannot read, such as a CSS selector the page refuses or an
  * address that resolves to none. The phone and Mac drivers still give them. On a driver that
- * leaves the look to the runner (lane C2, `runnerLooks`), the runner decides no match and several matches, and the
+ * leaves the look to the runner (`runnerLooks`), the runner decides no match and several matches, and the
  * driver answers `stale` when the page changed after the runner's look; a `not_found` or `ambiguous` about the element
  * is then a fault. What stays is about a request against what the element holds, which only the driver reads: an option
  * of a select that matches none or several (`details.choice`), and `usage`, as several files for an input that takes one.
@@ -38,7 +38,7 @@ export type DriverFault = { readonly answer: 'fault'; readonly answered: Failure
 export type AnswerContext = {
   readonly stopped: boolean
   readonly input?: InputDispatch | undefined
-  /** The runner looked before the action and held its locator to one match itself (lane C2). */
+  /** The runner looked before the action and held its locator to one match itself. */
   readonly lookedFirst?: boolean
 }
 

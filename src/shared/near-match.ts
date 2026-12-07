@@ -13,7 +13,9 @@ const secretMarker = /\{\{[^{}]+\}\}|\[withheld\]/
 function targetOf(recipe: LocatorRecipe): Target | undefined {
   if ((recipe.within?.length ?? 0) > 0 || (recipe.frame?.length ?? 0) > 0 || recipe.pick !== undefined) return undefined
   if (recipe.by === 'testId' && typeof recipe.value === 'string') return { kind: 'testId', sought: recipe.value, request: { attr: recipe.attribute ?? defaultTestIdAttribute } }
-  return recipe.by === 'text' && typeof recipe.text === 'string' && (recipe.dialect === 'playwright' ? recipe.exact === true : recipe.exact !== false) ? { kind: 'text', sought: recipe.text, request: { text: recipe.text } } : undefined
+  if (recipe.by !== 'text' || typeof recipe.text !== 'string') return undefined
+  const exact = recipe.dialect === 'playwright' ? recipe.exact === true : recipe.exact !== false
+  return exact ? { kind: 'text', sought: recipe.text, request: { text: recipe.text } } : undefined
 }
 /** Candidates to gather after a plain single-step locator finds nothing. */
 export const nearRequestFor = (recipe: LocatorRecipe): NearRequest | undefined => targetOf(recipe)?.request
@@ -23,8 +25,15 @@ export function notFoundNearDetails(recipe: LocatorRecipe, observation: Observat
   if (target === undefined || observation?.near === undefined) return {}
   const candidates = observation.near.filter((each) => !secretMarker.test(each))
   if (target.kind === 'text') {
-    const sought = checkText(target.sought), lower = sought.toLowerCase()
-    const pick = (fold: boolean): string | undefined => sought === '' ? undefined : candidates.find((each) => { const t = checkText(each); return t.length > sought.length && (fold ? t.toLowerCase().includes(lower) : t.includes(sought)) })
+    const sought = checkText(target.sought)
+    const lower = sought.toLowerCase()
+    const pick = (fold: boolean): string | undefined => {
+      if (sought === '') return undefined
+      return candidates.find((each) => {
+        const text = checkText(each)
+        return text.length > sought.length && (fold ? text.toLowerCase().includes(lower) : text.includes(sought))
+      })
+    }
     const longer = pick(false) ?? pick(true)
     return longer === undefined ? {} : { longerText: longer }
   }
@@ -35,13 +44,17 @@ export function notFoundNearDetails(recipe: LocatorRecipe, observation: Observat
 export function describeNotFoundNear(recipe: LocatorRecipe | undefined, details: Readonly<Record<string, FailureDetail>> | undefined): string | undefined {
   const target = recipe === undefined || details === undefined ? undefined : targetOf(recipe)
   if (target === undefined || details === undefined) return undefined
-  if (target.kind === 'text' && typeof details['longerText'] === 'string' && !secretMarker.test(details['longerText'])) return `No element has the whole text ${quoteText(target.sought)}. A longer text holds the words: ${quoteText(details['longerText'])}.`
-  return target.kind === 'testId' && typeof details['near'] === 'string' && details['near'] !== target.sought && !secretMarker.test(details['near']) ? `No element has the test id ${quoteText(target.sought)}. Did you mean ${quoteText(details['near'])}?` : undefined
+  const longerText = details['longerText']
+  if (target.kind === 'text' && typeof longerText === 'string' && !secretMarker.test(longerText)) return `No element has the whole text ${quoteText(target.sought)}. A longer text holds the words: ${quoteText(longerText)}.`
+  const near = details['near']
+  if (target.kind !== 'testId' || typeof near !== 'string' || near === target.sought || secretMarker.test(near)) return undefined
+  return `No element has the test id ${quoteText(target.sought)}. Did you mean ${quoteText(near)}?`
 }
 /** States when a whole-text `toHaveText` received text holds the expected text inside a longer text. */
 export function wholeTextHint(expected: string, actual: string, comparison: string | undefined): string | undefined {
   if (comparison === undefined || !comparison.startsWith('whole text') || actual.includes('[withheld]')) return undefined
   const fold = (value: string): string => (comparison.includes('in any case') ? checkText(value).toLowerCase() : checkText(value))
-  const wanted = fold(expected), received = fold(actual)
+  const wanted = fold(expected)
+  const received = fold(actual)
   return wanted !== '' && received.length > wanted.length && received.includes(wanted) ? 'The received text holds the expected text inside a longer text.' : undefined
 }

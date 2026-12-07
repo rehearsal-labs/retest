@@ -2,15 +2,14 @@ import { KeyObject } from 'node:crypto'
 import { types } from 'node:util'
 import { formatValue } from '../api/format-value.ts'
 
-// Lane D2, C-051 and D167: `toEqual` and `toStrictEqual` as Playwright Test 1.65.1 compares, which is Jest's `equals`
-// with its iterable tester, and for `toStrictEqual` its type, sparse-array and buffer testers
-// (playwright/lib/matchers/expect.js). An instance of a class is compared by its own enumerable keys, as Playwright's is,
-// so its private fields and the state its closures hold are not seen. Where Playwright's own answer is broken or
+// C-051 and D167: `toEqual` and `toStrictEqual` as Playwright Test 1.65.1 compares, with its iterable tester, and for
+// `toStrictEqual` its type, sparse-array and buffer testers (playwright/lib/matchers/expect.js). An instance of a class is compared by its own enumerable keys, as Playwright's
+// is, so its private fields and the state its closures hold are not seen. Where Playwright's own answer is broken or
 // meaningless, Retest refuses by name (`NotCompared`, `refusedKinds`): buffers, a Promise, the weak collections, a Blob
 // or a File, two errors of one message that differ in their cause or fields, and two Sets or Maps that are equal one
-// way only, where Playwright's answer depends on the order of its two arguments. By kind rather than by name (review 3,
-// finding 4): an object of a built-in or library kind, such as `Intl.DateTimeFormat`, `URLPattern` or a Temporal date,
-// that shows Playwright no key on either side, and a Proxy around a built-in.
+// way only, where Playwright's answer depends on the order of its two arguments. By kind rather than by name: an object
+// of a built-in or library kind, such as `Intl.DateTimeFormat`, `URLPattern` or a Temporal date, that shows Playwright
+// no key on either side, and a Proxy around a built-in.
 
 /** How `toEqual` compares, printed with every result so a reader never has to guess. */
 export const equalComparison =

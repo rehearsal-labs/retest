@@ -75,7 +75,7 @@ export type Subject = { readonly role: 'source' | 'target'; readonly named: stri
 
 /**
  * Which element a failure speaks of, when not the action's only one (`subject`), the point of it the action presses,
- * when the test named one (`at`, lane D3), in place of its centre, whether its input is a key or the focus (`key`), whose
+ * when the test named one (`at`), in place of its centre, whether its input is a key or the focus (`key`), whose
  * checks are Retest's own, so R7 names them (D151), and whether Retest's guard stopped a press at the cover the failure
  * names (`stopped`), which R7 names too. `recipe` is the command's own locator, which a wait before input asks, inside a
  * pinned command, whether another element took the pinned one's place.
@@ -91,7 +91,7 @@ export type Where = { readonly subject?: Subject | undefined; readonly at?: Elem
  */
 export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, { subject, at, key, stopped }: Where = {}): Failure {
   const ruled = { ...(key === true ? { key } : {}), ...(stopped === true ? { stopped } : {}) }
-  // Lane D3: a press at a point of the element the test named, said with the point, in R7's form for a cover the guard
+  // A press at a point of the element the test named, said with the point, in R7's form for a cover the guard
   // stopped a press at (D151).
   if (at !== undefined && check === 'hit-target') {
     const spot = `point { x: ${at.x}, y: ${at.y} }`
@@ -101,7 +101,7 @@ export function notReady(action: string, check: Check, covering: string | null, 
   const reason = covering === null ? unreachedReasons[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
-  // In the words every web driver shares, in R7's form where Retest itself refused or stopped the input (lane C4, D151).
+  // In the words every web driver shares, in R7's form where Retest itself refused or stopped the input (D151).
   return unreachedFailure({ action, check, said, covered: covering !== null, ...ruled, waitedMs, details })
 }
 

@@ -202,7 +202,7 @@ function readInputFile(item: unknown, folder: string): InputFileRecord | string 
   const { name, mimeType, content, buffer } = Object.fromEntries(given)
   if (typeof name !== 'string') return `takes a file's name as text, received ${formatValue(name)}.`
   if (mimeType !== undefined && typeof mimeType !== 'string') return `takes mimeType as text, such as 'text/plain', received ${formatValue(mimeType)}.`
-  // Lane D3 (C-029): `buffer` is Playwright's name for the bytes; a file takes one or the other.
+  // C-029: `buffer` is Playwright's name for the bytes; a file takes one or the other.
   if (content !== undefined && buffer !== undefined) return `takes a file's bytes as content or as buffer, not both, received both for ${JSON.stringify(name)}.`
   if (buffer !== undefined) return buffer instanceof Uint8Array ? { name, ...(mimeType === undefined ? {} : { mimeType }), base64: Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString('base64') } : `takes a file's buffer as bytes, such as Buffer.from('hello'), received ${formatValue(buffer)}.`
   const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content instanceof Uint8Array ? Buffer.from(content.buffer, content.byteOffset, content.byteLength) : undefined

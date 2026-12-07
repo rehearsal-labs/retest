@@ -9,7 +9,7 @@ import { readCallOptions } from './call-options.ts'
 import { misuse } from './misuse.ts'
 import { Secret } from './secret.ts'
 
-// Part 4 of 0.7: Playwright's `page.mouse`, `page.clock` and `page.request`. Each call is one action of the app's page,
+// Playwright's `page.mouse`, `page.clock` and `page.request`. Each call is one action of the app's page,
 // with the arguments the test gave, which the parent's driver hands to Playwright.
 
 /** The page's mouse, at points of the viewport in CSS pixels. */
@@ -28,7 +28,7 @@ export function pageMouse(target: PageTarget): Mouse {
 /** The page's fake clock, as Playwright's `page.clock`. */
 export function pageClock(target: PageTarget): Clock {
   const send = (method: string, time?: number | string | Date): Promise<void> => {
-    if (time instanceof Date && Number.isNaN(time.getTime())) throw misuse(`page.clock.${method}() takes a valid Date, and this Date is invalid.`, target.run)
+    if (time instanceof Date && Number.isNaN(time.getTime())) throw misuse(`page.clock.${method}() received an invalid Date. Check the date you passed.`, target.run)
     return sendCall(target, `page.clock.${method}`, { kind: 'clock', method, time: time instanceof Date ? time.getTime() : time })
   }
   return {
@@ -53,7 +53,10 @@ export function pageRequest({ run, app }: PageTarget): ApiRequest {
     const parts = { form, headers: typed ? { ...headers, 'content-type': 'application/json' } : headers, params }
     const secrets = Object.entries(parts).flatMap(([part, values]) => Object.entries(values ?? {}).flatMap(([name, value]) => (value instanceof Secret ? [{ part, name, secret: value.name }] : [])))
     const plain = Object.fromEntries(Object.entries(parts).map(([part, values]) => [part, isPlainObject(values) ? Object.fromEntries(Object.entries(values).filter(([, value]) => !(value instanceof Secret))) : values]))
-    const command = checked(run, called, { kind: 'request', method: method.toUpperCase(), url, options: definedOf({ ...rest, ...plain, data: body, secrets: secrets.length === 0 ? undefined : secrets }) })
+    // A method that is not text, from JavaScript, fails in the schema's words.
+    const verb = typeof method === 'string' ? method.toUpperCase() : method
+    const requestOptions = definedOf({ ...rest, ...plain, data: body, secrets: secrets.length === 0 ? undefined : secrets })
+    const command = checked(run, called, { kind: 'request', method: verb, url, options: requestOptions })
     const read = readCallOptions(called, timeout === undefined ? undefined : { timeout })
     return run.actionAnswered(app, command, { location: run.location(), read }, (result) => {
       if (result.kind !== 'request') throw new Error(`Retest's runner answered ${called}() with no response.`)

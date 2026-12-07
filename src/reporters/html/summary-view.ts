@@ -9,7 +9,7 @@ import { countEvaluations } from '../../evaluation/report.ts'
 import { describeFileProblem, runFailureToShow } from '../failure-card.ts'
 import { describeBaselinesWritten, describeNarrowed, failureLabel, formatDetail, formatDuration, runNotes, testsRows, testTitle } from '../format.ts'
 import { countHostChecks } from '../host-checks.ts'
-import { describeBrowser, describeNative, describeNotEnforced, targetSummaries, unenforcedTargets, variantLabel } from '../targets.ts'
+import { describeBrowser, describeNative, describeNotEnforced, firstBrowsers, targetSummaries, unenforcedTargets, variantLabel } from '../targets.ts'
 import { countRawPassed, rawPassedSentence } from '../../protocol/raw-access.ts'
 import { countRuleWarned, countWarned, proofNote } from '../../protocol/warnings.ts'
 import { codeFrameView, failureView } from './failure-view.ts'
@@ -87,7 +87,7 @@ function factsView(entries: readonly TestEntry[], context: ReportContext): Marku
   ]
   if (result.shard !== undefined) rows.push(['Share', `${result.shard.current}/${result.shard.total}`])
   if (started !== undefined) rows.push(['Node', `${started.node} on ${started.platform}`])
-  for (const browser of context.record.browsers.filter((each) => each.instance === undefined)) {
+  for (const browser of firstBrowsers(context.record.browsers)) {
     const target = browser.app === undefined || browser.target === undefined ? '' : `${browser.app}=${browser.target.name}: `
     const engine = [...(browser.engine === undefined ? [] : [`engine ${browser.engine}`]), ...(browser.build === undefined ? [] : [`build ${browser.build}`])]
     rows.push(['Browser', `${target}${describeBrowser(browser)}${engine.length === 0 ? '' : ` · ${engine.join(', ')}`}${browser.instances === undefined ? '' : ` · ${browser.instances} browsers`}`])

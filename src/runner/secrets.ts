@@ -248,7 +248,7 @@ function tooShort(name: string, variable?: string): string {
   return `The secret ${JSON.stringify(name)}${from} is shorter than ${minSecretLength} characters, too short to redact safely. Use a longer value.`
 }
 
-// A secret fill refused for where it would go, in R1's form (lane C4), as it always was: not actionable, nothing read.
+// A secret fill refused for where it would go, in R1's form, as it always was: not actionable, nothing read.
 function refusedR1(words: RuleWords, details: Failure['details']): FillResolution {
   return { ok: false, failure: ruleRefusal('R1', { class: 'not_actionable', ...words, details }) }
 }

@@ -368,7 +368,7 @@ function describeProgress({ receivedBytes, totalBytes }: { receivedBytes: number
 function fileProblem(path: string): string | undefined {
   try {
     const stats = statSync(path)
-    // Lane D3 (C-029): a folder upload stays out of Retest's own API.
+    // C-029: a folder upload stays out of Retest's own API.
     if (stats.isDirectory()) return `received ${path}, which is a folder. Retest gives an input files, never a folder. ${rawAccessHas('folder uploads')}`
     return stats.isFile() ? undefined : `received ${path}, which is not a file.`
   } catch {

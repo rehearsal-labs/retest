@@ -152,10 +152,18 @@ export class Redactor {
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
   }
 
-  // The test reads a header's name in lower case, as Playwright gives it, so a value in a name is hidden in any letter case.
+  // The test reads a header's name in lower case, as Playwright gives it, so a value in a name is hidden in any letter
+  // case. The name is read once from left to right, the longest value first, so no value is found inside a placeholder.
   #redactName(name: string): string {
-    const known = [...this.#names].sort(([first], [second]) => second.length - first.length)
-    return known.reduce((text, [form, owner]) => text.replaceAll(form.toLowerCase(), secretPlaceholder(owner)), name.toLowerCase())
+    const known = [...this.#names].map(([form, owner]) => ({ form: form.toLowerCase(), owner })).sort((first, second) => second.form.length - first.form.length)
+    const lower = name.toLowerCase()
+    let shown = ''
+    for (let index = 0; index < lower.length;) {
+      const found = known.find(({ form }) => lower.startsWith(form, index))
+      shown += found === undefined ? lower.charAt(index) : secretPlaceholder(found.owner)
+      index += found === undefined ? 1 : found.form.length
+    }
+    return shown
   }
 
   /**
@@ -318,9 +326,9 @@ const fragmentSet = new Set([...' "<>`'])
 /**
  * Every way a value is written once a page puts it in a URL: the value itself, then as `encodeURIComponent`,
  * `encodeURI`, a form submission and the URL standard's path, query and fragment write it, each also with
- * lowercase hex. A form that equals the value is left out, so a value of unreserved characters has one form. A value a
- * test writes inside a regular expression, as a route's pattern, is written with its special characters escaped, and
- * its slashes too in a literal's source, so those forms are kept as well. So are its base64 and base64url forms.
+ * lowercase hex. A value a test writes inside a regular expression, as a route's pattern, is written with its special
+ * characters escaped, and its slashes too in a literal's source, so those forms are kept as well. So are its base64 and
+ * base64url forms. A form that equals an earlier one is left out.
  *
  * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b', 'YSBi']
  */

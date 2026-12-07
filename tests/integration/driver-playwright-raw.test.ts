@@ -212,7 +212,7 @@ test('reads the page through raw access', { raw: true }, async ({ page }) => {
   const run = await runProject(t, root, { env: runEnvironment(t) })
   const refused = testNamed(run, 'reads the page through raw access')
   assert.equal(refused.status, 'not_run')
-  assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run is strict\. A strict run does not start such a test/)
+  assert.match(refused.failure?.message ?? '', /^Not run: this test uses raw Playwright access, and this run is strict\. Raw access is never a clean pass\./)
   assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
   assert.notEqual(run.exit.code, 0)
 })

@@ -8,17 +8,19 @@ import { retestEventSchema } from '../../src/protocol/events.ts'
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { formatGitHubAnnotations, formatGitHubSummary } from '../../src/reporters/github.ts'
 import { testCard } from '../../src/reporters/failure-card.ts'
 import { buildReport } from '../../src/reporters/html/build-report.ts'
 import { renderCard } from '../../src/reporters/human-card.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
+import { renderJunitXml } from '../../src/reporters/junit.ts'
 import { recordEvents } from '../../src/reporters/run-record.ts'
 import { createStyle } from '../../src/reporters/style.ts'
 import { runTargets } from '../../src/reporters/targets.ts'
 import { lastRunOf } from '../../src/runner/last-run.ts'
 import { runOutcome } from '../../src/runner/outcome.ts'
 import { inDeclarationOrder } from '../../src/runner/result-order.ts'
-import { attemptKey, scheduleRun, selectionFingerprint, shardFiles, shardPlan, shardRepeatProblems } from '../../src/runner/schedule.ts'
+import { attemptKey, checkShard, parseCount, scheduleRun, selectionFingerprint, shardFiles, shardPlan, shardRepeatProblems } from '../../src/runner/schedule.ts'
 import { mergeRuns } from '../../src/store/merge-runs.ts'
 import { readEvents, readRunFolder } from '../../src/store/read-run-folder.ts'
 import { rebuildResult } from '../../src/store/rebuild-result.ts'
@@ -43,7 +45,13 @@ describe('sharding and repeat scheduling', () => {
 
   test('shardRepeatProblems rejects out-of-range values with share wording', () => {
     assert.deepEqual(shardRepeatProblems({ current: 1, total: 3 }, 3), [])
-    assert.match(shardRepeatProblems({ current: 4, total: 3 }, undefined)[0] ?? '', /shard share 4 is greater than 3 shares/)
+    assert.match(shardRepeatProblems({ current: 4, total: 3 }, undefined)[0] ?? '', /shard 4\/3 names share 4 of 3\. Pick a share from 1 to 3\./)
+    assert.equal(checkShard('2/1', '--shard'), '--shard 2/1 names share 2 of 1. Pick a share from 1 to 1.')
+    assert.equal(checkShard('01/03', '--shard'), '--shard takes <share>/<shares> from 1, such as 1/3, not 01/03.')
+    assert.equal(checkShard('', '--shard'), '--shard takes <share>/<shares> from 1, such as 1/3, not "".')
+    assert.equal(parseCount('', '--repeat-each'), '--repeat-each takes a whole number from 1, not "".')
+    assert.equal(parseCount('01', '--workers'), '--workers takes a whole number from 1, not 01.')
+    assert.equal(parseCount('0', '--retries', 0, 100), 0)
     assert.match(shardRepeatProblems({ current: 0, total: 3 }, undefined)[0] ?? '', /from 1/)
     assert.match(shardRepeatProblems(undefined, 0)[0] ?? '', /from 1/)
   })
@@ -121,8 +129,8 @@ describe('sharding and repeat scheduling', () => {
     assert.deepEqual(last.tests, [{ testId: base.testId, status: 'failed' }])
   })
 
-  test('empty share exits 0 only when emptyShare is true and nothing failed, and reporters guard on exitCode 0', () => {
-    const empty = runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], emptyShare: true, files: [] })
+  test('empty share exits 0 only when allowEmptyShare is true and nothing failed, and reporters guard on exitCode 0', () => {
+    const empty = runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], allowEmptyShare: true, files: [] })
     assert.deepEqual([empty.exitCode, empty.status, empty.complete, empty.failure], [0, 'passed', true, undefined])
 
     const unmatched = runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files: [] })
@@ -132,7 +140,7 @@ describe('sharding and repeat scheduling', () => {
       stoppedBy: undefined,
       runFailures: [],
       outputFailures: [],
-      emptyShare: true,
+      allowEmptyShare: true,
       files: [{ file: 'tests/broken.retest.ts', collection: 'failed', failure: { class: 'collection_failed', message: 'Syntax error.' }, tests: [] }],
     })
     assert.equal(broken.exitCode, 2)
@@ -233,6 +241,16 @@ describe('RunRecord, rebuildResult, reporters and inspect with repeats', () => {
     assert.match(rendered, /\(repeat 2\)/)
     assert.match(rendered, /--repeat 2/)
 
+    // GitHub annotates each failed check of the repeat, and both CI reports name the repeat as the others do.
+    const twice = events.flatMap((event): RetestEvent[] => (event.type === 'assertion.failed' ? [event, { ...event, failure: { ...event.failure, message: 'The count is wrong.' } }] : [event]))
+    const ci = { record: recordEvents(twice.map((event, sequence) => ({ ...event, sequence }))), runFolder: 'runs/rep' }
+    const annotations = formatGitHubAnnotations(rebuilt, ci).trim().split('\n')
+    assert.deepEqual(annotations.map((line) => /saves a task \(repeat 2\): /.test(line)), [true, true])
+    assert.match(annotations[1] ?? '', /The count is wrong\./)
+    assert.match(formatGitHubSummary(rebuilt, ci), /saves a task \(repeat 2\)/)
+    const junitNames = [...renderJunitXml(rebuilt, ci).matchAll(/<testcase [^>]*name="(saves a task[^"]*)"/g)].map((found) => found[1])
+    assert.deepEqual(junitNames, ['saves a task (repeat 1)', 'saves a task (repeat 2)', 'saves a task (repeat 3)'])
+
     const dir = tempFolder('retest-repeat-inspect-')
     writeRunFolder(dir, 'rep', { events, result: rebuilt })
     const html = await buildReport({ directory: join(dir, 'rep'), shown: 'rep', source: 'result.json', result: rebuilt, events, warnings: [] })
@@ -267,7 +285,7 @@ describe('CLI validation and report merge', () => {
     assert.deepEqual(ok.runs[0]?.options.shard, { current: 1, total: 2 })
     assert.equal(ok.runs[0]?.options.repeatEach, 3)
 
-    for (const bad of [['--shard=0/2'], ['--shard=3/2'], ['--shard=abc'], ['--repeat-each', '0'], ['--repeat-each', 'two']]) {
+    for (const bad of [['--shard=0/2'], ['--shard=3/2'], ['--shard=abc'], ['--shard=01/02'], ['--repeat-each', '0'], ['--repeat-each', 'two'], ['--repeat-each', '02']]) {
       const fake = fakeCli({ cwd: root, runFiles: playing(passingRun(root)) })
       assert.equal(await fake.cli(['run', file, '--browser', browserPath, ...bad]), 2, bad.join(' '))
       assert.equal(fake.runs.length, 0)
@@ -329,13 +347,16 @@ describe('CLI validation and report merge', () => {
     assert.throws(() => mergeRuns([read(s1, 's1'), read(s1Of4, 's1-of-4')]), /s1 is a share of 3, and s1-of-4 is share 1\/4/)
 
     const unsharded = writeRunFolder(dir, 'whole', { events: passEvents, result: resultOf(passEvents) })
-    assert.throws(() => mergeRuns([read(unsharded, 'whole')]), /whole is not a sharded run/)
+    assert.throws(() => mergeRuns([read(unsharded, 'whole')]), /whole is not a share folder\. Pass folders created with retest run --shard\./)
+
+    const s4Of3 = makeShare('s4-of-3', passEvents, { current: 4, total: 3, fingerprint: fp }, 'tests/d.retest.ts')
+    assert.throws(() => mergeRuns([read(s1, 's1'), read(s2, 's2'), read(s3, 's3'), read(s4Of3, 's4-of-3')]), /s4-of-3 names share 4 of 3\. Merge only shares from 1 to 3\./)
 
     const s2NoFp = makeShare('s2-nofp', failEvents, { current: 2, total: 3 }, 'tests/b.retest.ts')
     assert.throws(() => mergeRuns([read(s1, 's1'), read(s2NoFp, 's2-nofp'), read(s3, 's3')]), /s2-nofp has no selection fingerprint/)
 
     const s2OtherFp = makeShare('s2-other', failEvents, { current: 2, total: 3, fingerprint: 'different-fp' }, 'tests/b.retest.ts')
-    assert.throws(() => mergeRuns([read(s1, 's1'), read(s2OtherFp, 's2-other'), read(s3, 's3')]), /s1 and s2-other come from different test selections/)
+    assert.throws(() => mergeRuns([read(s1, 's1'), read(s2OtherFp, 's2-other'), read(s3, 's3')]), /s1 and s2-other ran different test selections\. Run every share/)
 
     const s2SameTest = makeShare('s2-dup-test', passEvents, { current: 2, total: 3, fingerprint: fp }, 'tests/a.retest.ts')
     assert.throws(() => mergeRuns([read(s1, 's1'), read(s2SameTest, 's2-dup-test'), read(s3, 's3')]), /appears in both s1 and s2-dup-test/)
@@ -360,6 +381,15 @@ describe('CLI validation and report merge', () => {
       mutateResult: (result) => ({ ...result, status: 'interrupted', exitCode: 143, complete: false }),
     })
     assert.equal(mergeRuns([read(s1, 's1'), read(s2Term, 's2-term'), read(s3, 's3')]).result.exitCode, 143)
+
+    // A file that failed in each of three shares keeps every share's failure.
+    const brokenFile = (share: number) => (result: RunResult): RunResult => ({
+      ...result,
+      files: [...result.files, { file: 'tests/broken.retest.ts', collection: 'failed', tests: [], failure: { class: 'collection_failed', message: `share ${share} broke` } }],
+    })
+    const broken = [1, 2, 3].map((current) => makeShare(`broken-${current}`, current === 2 ? failEvents : passEvents, { current, total: 3, fingerprint: fp }, `tests/${current}.retest.ts`, { mutateResult: brokenFile(current) }))
+    const brokenFailure = mergeRuns(broken.map((folder) => read(folder))).result.files.find((item) => item.file === 'tests/broken.retest.ts')?.failure
+    assert.deepEqual([brokenFailure?.message, brokenFailure?.details?.['also']], ['share 1 broke', 'collection_failed: share 2 broke\ncollection_failed: share 3 broke'])
 
     // Full merge of s1, s2, s3 has exitCode 1 and uses wall-clock duration instead of summing parallel shares.
     const normalMerged = mergeRuns([read(s1, 's1'), read(s2, 's2'), read(s3, 's3')])

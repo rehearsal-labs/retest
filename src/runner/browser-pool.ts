@@ -101,7 +101,7 @@ type LaunchPlan =
       target: WebTarget
       engine?: WebEngine
       device?: NamedDevice
-      /** Lane D9: launches a browser that can share itself with one raw test's process; the Playwright driver's alone. */
+      /** Launches a browser that can share itself with one raw test's process; the Playwright driver's alone. */
       launchShareable?: LaunchBrowser
     }
   | { ok: true; kind: 'electron'; target: LoadedElectronTarget }
@@ -138,6 +138,7 @@ export class BrowserPool {
   // When each app target's turn at setup begins: once every target asked for before it is set up.
   readonly #turns = new Map<string, Promise<unknown>>()
   readonly #started: StartedTarget[] = []
+  readonly #listed = new Set<string>()
   readonly #releases: Promise<unknown>[] = []
   readonly #outputSettlements = new Set<Promise<void>>()
   // Each launched browser's output settlement and log, so a browser taken out of the pool takes both with it.
@@ -157,7 +158,7 @@ export class BrowserPool {
   // A data folder the config named holds one running app at a time, which Chromium does not guard: each launch on it
   // waits for the app before it to go.
   readonly #folders = new Map<string, Promise<void>>()
-  // Lane D9: the browsers launched for one test with raw access alone, closed with the rest should the run end first, and
+  // The browsers launched for one test with raw access alone, closed with the rest should the run end first, and
   // how many each target has had, which names each one's log.
   readonly #own = new Set<OwnedBrowser>()
   readonly #ownLaunches = new Map<string, number>()
@@ -168,7 +169,7 @@ export class BrowserPool {
     this.#options = options
   }
 
-  /** Every app target's browser, in the order they were first used. */
+  /** Each app target's first browser told, in the order they were told. */
   get started(): readonly StartedTarget[] {
     return this.#started
   }
@@ -265,7 +266,7 @@ export class BrowserPool {
   }
 
   /**
-   * Lane D9: a browser of the target launched for one test with raw Playwright access alone, never one another test
+   * A browser of the target launched for one test with raw Playwright access alone, never one another test
    * shares: the test's process joins it, and would see every page of a shared one (probe A5). Only the Playwright
    * driver's browsers can be shared, so a target it does not run is refused by name. It is told as the target's browser
    * is, with a log of its own. The caller closes it with `closeOwn` as its test ends; the pool closes it with the rest
@@ -307,7 +308,7 @@ export class BrowserPool {
     return { ok: true, value: { browser, runtime, ...(emulation === undefined ? {} : { emulation }), ...(plan.target.proxy === undefined ? {} : { proxy: plan.target.proxy }), ...(context === undefined ? {} : { context }) } }
   }
 
-  /** Lane D9: closes, within the cleanup budget, a browser `ensureOwn` launched, as its test ends. */
+  /** Closes, within the cleanup budget, a browser `ensureOwn` launched, as its test ends. */
   async closeOwn(browser: OwnedBrowser): Promise<void> {
     if (!this.#own.delete(browser)) return
     await this.#closeBrowser(browser, this.#options.timeouts.cleanup)
@@ -424,10 +425,10 @@ export class BrowserPool {
     const playwright = await import('../driver/playwright/index.ts')
     const engine = engineOf(driver.target)
     const headless = this.#options.headless && driver.target.headless
-    // Lane D5: Chrome and Edge start from Playwright's channels, where each installs (C-168).
+    // Chrome and Edge start from Playwright's channels, where each installs (C-168).
     const channel = playwrightChannel(driver.target)
     const executablePath = channel === undefined && 'executablePath' in driver.target ? driver.target.executablePath : undefined
-    // Lane D5: a device by name is Playwright's, with Playwright's sizes (C-076).
+    // A device by name is Playwright's, with Playwright's sizes (C-076).
     const device = typeof driver.target.emulate === 'string' ? await namedDevice(playwright, app.name, driver.target) : undefined
     if (device !== undefined && !device.ok) return device
     const key = JSON.stringify(['playwright', engine, executablePath ?? channel ?? null, headless, driver.target.emulate ?? null, instance])
@@ -627,8 +628,8 @@ export class BrowserPool {
     this.#options.onLost(browser, reason)
   }
 
-  // The run's result lists each app target once, so only its first browser joins `started`; every browser is told, with
-  // the build its driver read about it, never one taken from a pin.
+  // The run's result lists each app target once, so only the first of its browsers told joins `started`, whichever that
+  // is; every browser is told, with the build its driver read about it, never one taken from a pin.
   #announce(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, instance: number): void {
     const { target, build: readBuild } = plan
     const { product, version, userAgent, pid, executablePath } = browser
@@ -641,11 +642,13 @@ export class BrowserPool {
     const numbered = instance > 0 ? { instance: instance + 1 } : size > 1 ? { instances: size } : {}
     const build = readBuild(browser)
     const started: StartedTarget = { info: { product, version, executablePath, ...named }, userAgent, pid, ...numbered, engine: engineOf(target), ...(build === undefined ? {} : { build }) }
-    if (instance === 0) this.#started.push(started)
+    const listed = JSON.stringify([app.name, target.name])
+    if (!this.#listed.has(listed)) this.#started.push(started)
+    this.#listed.add(listed)
     this.#options.onStarted(started)
   }
 
-  // Lane D9: a browser launched for one raw test is told as the target's browsers are; it joins `started` only when the
+  // A browser launched for one raw test is told as the target's browsers are; it joins `started` only when the
   // target has no other, so the run's result names every target it used once.
   #announceOwn(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, id: string): void {
     const { target, build: readBuild } = plan
@@ -662,7 +665,7 @@ export class BrowserPool {
   }
 }
 
-// Lane D9: each browser launched for one raw test writes a log of its own beside the target's, as logs/browser-raw-1.log.
+// Each browser launched for one raw test writes a log of its own beside the target's, as logs/browser-raw-1.log.
 function ownLogFile(logFile: string, launch: number): string {
   return logFile.replace(/\.log$/, `-raw-${launch}.log`)
 }
@@ -698,7 +701,7 @@ type NamedDevice = { readonly emulation: Emulation; readonly screen?: { readonly
 
 type DriverModule = typeof import('../driver/playwright/index.ts')
 
-// Lane D5: a device a target names, read from Playwright's table, or a setup failure that names it and the nearest name
+// A device a target names, read from Playwright's table, or a setup failure that names it and the nearest name
 // Playwright has.
 async function namedDevice(playwright: DriverModule, app: string, target: WebTarget): Promise<{ ok: true; value: NamedDevice } | { ok: false; failure: Failure }> {
   const name = typeof target.emulate === 'string' ? target.emulate : ''
@@ -711,7 +714,7 @@ async function namedDevice(playwright: DriverModule, app: string, target: WebTar
 }
 
 /**
- * Lane D5: Chrome's and Edge's channels by Playwright's names; a Chromium, Firefox or WebKit target has none.
+ * Chrome's and Edge's channels by Playwright's names; a Chromium, Firefox or WebKit target has none.
  *
  * @example playwrightChannel({ name: 'edge', browser: 'edge', channel: 'beta', headless: true }) // 'msedge-beta'
  */

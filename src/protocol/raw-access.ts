@@ -86,7 +86,7 @@ export type RawAccessLoss = 'R7' | 'R8' | 'calls' | 'secrets'
 
 /**
  * The stamp of a test that used raw access, on its result and its `test.finished`: what it loses. A test whose browser
- * was never shared with its process has none. Lane D9, an optional key of schema version 1 (D127).
+ * was never shared with its process has none. It is an optional key of schema version 1 (D127).
  */
 export type RawAccessRecord = { loses: RawAccessLoss[] }
 

@@ -50,7 +50,7 @@ export function pageOfAnswer(answer: EngineAnswer): PageFacts {
  * whether a frame on the way is hidden, so that nothing inside it reads as shown; or, when one of the frames is not
  * there, which one, as the empty step a look reports. `page` is the page's own address and title, read in the page's
  * document with the first frame's element. A frame's element that matches several elements, or one that holds no frame,
- * is refused at once, by a `Refusal` the command words. With `view`, for `toBeInViewport` (lane D2), each frame's element
+ * is refused at once, by a `Refusal` the command words. With `view`, for `toBeInViewport`, each frame's element
  * is read for the part of the frame its parent shows, and `window` is the part of the innermost frame's viewport a person
  * could see, in that frame's own coordinates (finders-viewport.ts).
  */

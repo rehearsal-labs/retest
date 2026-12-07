@@ -1,18 +1,18 @@
-// Lane D6 (C-069): the look engine's part for a read's facts (finders-reads.ts says what each does and why). It imports
+// C-069: the look engine's part for a read's facts (finders-reads.ts says what each does and why). It imports
 // nothing, so the look engine (finders-engine.ts) can take it in before any other module of the driver loads. It runs in
-// the engine's scope after lane D2's part (finders-states.ts), whose `retarget` it uses, so a field is found from its
+// the engine's scope after finders-states.ts, whose `retarget` it uses, so a field is found from its
 // label as every look finds it.
 
 /**
- * The engine's memory of password fields (R1, D143), taken in before lane D2's part and this file's, which both read it.
- * A field is a password field when its type is `password` now, or was at any look of this document, or it took the place
- * of one: a "show password" button that turns a field to text, or swaps it for a new text field as Vue's `v-if`,
+ * The engine's memory of password fields (R1, D143), taken in before finders-states.ts and this file, which both read
+ * it. A field is a password field when its type is `password` now, or was at any look of this document, or it took the
+ * place of one: a "show password" button that turns a field to text, or swaps it for a new text field as Vue's `v-if`,
  * Svelte's `{#if}` and Angular's `@if` do, does not make its value any less a password. Each look notes every password
  * field of its document and of every open shadow root in it as it starts (`notePasswordFields`), and every element it
  * reads; the driver has every other frame of the page do the same before each look (finders.ts). A field takes on a
- * password field's part when it shares its name, its id, its label, its `aria-label` or its placeholder, or when it sits
- * at the place of one that left the document, the same field of the same parent: in doubt, Retest withholds. Only a
- * field's type makes it a password field to begin with, as lane D7 measured.
+ * password field's part when it shares its name, its id, its label, its `aria-label` or its placeholder, or when it
+ * sits at the place of one that left the document, the same field of the same parent: in doubt, Retest withholds. Only
+ * a field's type makes it a password field to begin with.
  */
 export const passwordFieldsSource: string = String.raw`
   const passwordFields = new WeakSet()

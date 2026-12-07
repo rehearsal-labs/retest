@@ -761,7 +761,7 @@ function notAnImage(image: Extract<NonNullable<ObservedFacts['image']>, { kind: 
 }
 
 // The picture of an <img> as the check reads it: loaded with a size and shown, broken, asking for nothing, still
-// loading, lazy and not loaded because the browser has not reached it (review finding 14), or loaded but not shown;
+// loading, lazy and not loaded because the browser has not reached it, or loaded but not shown;
 // undefined for a look that read no image. An image that asks for nothing is complete on every engine, so a request that
 // has not ended is read first: a lazy image whose request has no address yet, or one off screen, waits for a scroll.
 function pictureOf(observation: Observation): { state: 'loaded' | 'broken' | 'none' | 'loading' | 'deferred' | 'unseen'; image: Extract<NonNullable<ObservedFacts['image']>, { kind: 'image' }> } | undefined {
@@ -829,8 +829,8 @@ function roundSize(pixels: number): string {
   return String(Math.round(pixels * 10) / 10)
 }
 
-// Why a field's value attribute is not read (R1): a password field's, and, since lane D6 notes them, a field's Retest typed
-// a secret into.
+// Why a field's value attribute is not read (R1): a password field's, and, since the look engine notes them, a field's
+// Retest typed a secret into.
 const withheldValue: Readonly<Record<WithheldFact, string>> = {
   password: 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).',
   secret: 'Retest does not read the value attribute of a field it typed a secret into, since the page may have changed the secret into a form no redactor finds (R1).',
@@ -1247,7 +1247,7 @@ function urlPatternRule(pattern: TextPattern, ignoreCase: boolean | undefined): 
 // `toHaveURL(new URLPattern(…))`, as Playwright's: the pattern tests the page's whole address, part by part (C-048).
 // A URLPattern's `ignoreCase` does not cross, since nothing reads it back from a pattern, so the parts are tested as
 // written and in any case: an address that matches only in any case is one the dropped option would decide, and passes
-// neither way, so no check, negated or not, passes because the option was lost (review finding 12).
+// neither way, so no check, negated or not, passes because the option was lost.
 function urlPartsRule(parts: UrlPatternParts): PageRule {
   const shown = describeRoutePattern({ urlPattern: parts })
   const asWritten = (url: string): boolean => new URLPattern(parts).test(url)

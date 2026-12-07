@@ -8,7 +8,7 @@ import type { PictureOptions, ScreenshotTarget } from '../protocol/screenshot.ts
 
 /**
  * What a screenshot comparison asks a page for: a picture of its viewport, or of the one element `locator` finds, taken
- * as `PictureOptions` say (lane D7).
+ * as `PictureOptions` say.
  */
 export type PictureRequest = { readonly locator?: LocatorRecipe } & Readonly<PictureOptions>
 

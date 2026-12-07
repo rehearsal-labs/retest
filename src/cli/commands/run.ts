@@ -214,7 +214,8 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
 // --strict changes nothing unless the config says strict: false; --no-strict lets a warned test pass the run.
 function strictOption(parsed: Parsed): { strict?: boolean } {
   if (parsed.flag('strict') && parsed.flag('no-strict')) throw new UsageError('Use --strict or --no-strict, not both.')
-  return parsed.flag('strict') ? { strict: true } : parsed.flag('no-strict') ? { strict: false } : {}
+  if (parsed.flag('strict')) return { strict: true }
+  return parsed.flag('no-strict') ? { strict: false } : {}
 }
 
 function readCount(flagName: string, value: string | undefined, least?: number, most?: number): number | undefined {
@@ -255,7 +256,7 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
   return { kind: 'browser', browser }
 }
 
-// Lane D5: chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a program named
+// Chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a program named
 // chromium in this folder is written ./chromium.
 function browserApps(parsed: Parsed, browser: string, cwd: string): RunApps {
   const baseUrl = singleBaseUrl(parsed.list('base-url'))
@@ -325,11 +326,9 @@ async function createReporters(plan: RunPlan, dependencies: CliDependencies): Pr
   const { createHumanReporter } = await import('../../reporters/human.ts')
   const human = createHumanReporter({ stdout, stderr, color: shouldUseColor(stdout, env), marks: terminalMarks(stdout, env), runFolder })
   const directory = resolve(dependencies.cwd, runFolder)
-  const primary = name === 'html'
-    ? (await import('../../reporters/html/reporter.ts')).createHtmlReporter({ terminal: human, stdout, runFolder, directory })
-    : name === 'junit'
-      ? (await import('../../reporters/junit.ts')).createJunitReporter({ terminal: human, stdout, runFolder, directory, strict })
-      : human
+  let primary: Reporter = human
+  if (name === 'html') primary = (await import('../../reporters/html/reporter.ts')).createHtmlReporter({ terminal: human, stdout, runFolder, directory })
+  if (name === 'junit') primary = (await import('../../reporters/junit.ts')).createJunitReporter({ terminal: human, stdout, runFolder, directory, strict })
   return { reporters: [primary, ...extra], onOutput: (output) => human.onOutput(output) }
 }
 

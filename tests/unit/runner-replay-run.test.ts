@@ -1504,7 +1504,9 @@ test('opens both', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
           ['web', { name: 'direct' }],
         ],
       )
-      assert.deepEqual(record.result.browsers?.map((browser) => browser.target?.proxy?.server), ['http://127.0.0.1:8080', 'socks5://127.0.0.1:1080', undefined])
+      const servers = record.result.browsers?.map((browser) => browser.target?.proxy?.server)
+      assert.deepEqual(servers, ['socks5://127.0.0.1:1080', undefined, 'http://127.0.0.1:8080'], 'the result lists them by app, then target')
+      assert.deepEqual(rebuildResult(record.events).browsers, record.result.browsers, 'and so does the result rebuilt from the events')
     })
   })
 

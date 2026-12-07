@@ -107,7 +107,7 @@ test('watch mode keeps the first chosen tests and --grep on reruns, skips config
 
   // Editing retest.config.ts prints a notice and does not run.
   await writeFile(join(root, 'retest.config.ts'), `${initialConfig}\n// edited\n`)
-  await waitFor('config changed notice', () => retest.stderr.includes('retest.config.ts changed. Stop watch and start it again to use it.'))
+  await waitFor('config changed notice', () => retest.stderr.includes('retest.config.ts changed. Press Ctrl+C, then run retest run --watch again to use the new config.'))
   await new Promise((r) => setTimeout(r, 250))
   assert.equal(eventsOf(parsePrintedEvents(retest.stdout), 'run.started').length, 2)
 

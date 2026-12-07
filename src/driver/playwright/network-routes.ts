@@ -7,8 +7,8 @@ import { describeRoutePattern, samePattern } from '../../protocol/routes.ts'
 import { playwrightErrorText } from './errors.ts'
 import { playwrightPatternProblem, playwrightRouteMatches } from './network-patterns.ts'
 
-// Made-up responses on the Playwright driver, on Chromium, Firefox and WebKit: the routes of a page (lane B4), and of its
-// browser context (lane D4, C-042), answered with Playwright's own `page.route` and `context.route`. A route stays data:
+// Made-up responses on the Playwright driver, on Chromium, Firefox and WebKit: the routes of a page, and of its
+// browser context (C-042), answered with Playwright's own `page.route` and `context.route`. A route stays data:
 // a status, headers, a content type and a body, or a refusal with one of the named network errors. Which route answers
 // a request is decided by Playwright's own pattern rules (network-patterns.ts, C-041), the latest route first, and
 // Playwright asks a page's routes before its context's, as it always does; Retest keeps the table itself, so Playwright
@@ -27,7 +27,7 @@ import { playwrightPatternProblem, playwrightRouteMatches } from './network-patt
 //
 // The documents of a context are followed apart from its routes (network-documents.ts), since a document may come from a
 // route of the page or of its context: each table tells them of every request a route answered (`onAnswered`), and a
-// secret is never typed where a document a route served can read the field (R1, lane B6, D117).
+// secret is never typed where a document a route served can read the field (R1, D117).
 
 /** What one of the routes did to a request, for its records: its pattern, its status, and why the browser refused it. */
 export type RouteMark = { readonly route: string; readonly status?: number; readonly refused?: string; readonly scope?: 'context' }
@@ -196,7 +196,7 @@ export function fulfilment(answer: Exclude<RouteAnswerRecord, { abort: AbortReas
 
 /**
  * Whether a browser could show a route's answer as a document: one whose content type names HTML or XML, as SVG's does,
- * or that names none, which the browser then sniffs (review 3's finding 5).
+ * or that names none, which the browser then sniffs.
  *
  * @example answersDocument({ contentType: 'application/json', body: '{}' }) // false
  */

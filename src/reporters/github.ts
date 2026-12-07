@@ -54,7 +54,7 @@ export function formatGitHubAnnotations(result: RunResult, options: CiReportOpti
   return lines.length === 0 ? '' : `${lines.join('\n')}\n`
 }
 
-/** Formats a short markdown summary table of counts, followed by one row per failed test. */
+/** Formats a short markdown summary table of counts, followed by one row per test or file that did not pass. */
 export function formatGitHubSummary(result: RunResult, options: CiReportOptions): string {
   const tests = result.files.flatMap((file) => file.tests)
   const counted = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, '')
@@ -92,7 +92,7 @@ function problemItems(result: RunResult, options: CiReportOptions): ProblemItem[
 }
 
 function testAnnotations(card: TestCard, label: string, fallback: string, record: RunRecord, redact: (text: string) => string, emit: (location: SourceLocation | undefined, message: string) => string): string[] {
-  const testRecord = record.test(card.test.testId, card.test.variantKey)
+  const testRecord = record.test(card.test.testId, card.test.variantKey, card.test.repeat)
   const checks = (testRecord?.events ?? []).filter((event): event is EventOfType<'assertion.failed'> => event.type === 'assertion.failed' && event.attemptId === card.test.attemptId)
   const lines = checks.map((event) => emit(event.location ?? event.failure.location ?? testRecord?.location ?? card.location, `${label}: ${redact(event.failure.message)}`))
   const covered = card.failure !== undefined && checks.some((event) => event.failure.class === card.failure?.class && event.failure.message === card.failure?.message)

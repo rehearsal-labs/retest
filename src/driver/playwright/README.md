@@ -26,7 +26,7 @@ Before the driver is asked, the runner looks once and again through this driver'
 action names matches exactly one, holds a key to an element a person could reach, and words every refusal
 (`src/runner/before-action.ts`). The page says so with `runnerLooks`. The look at the action's own element is
 `lookToAct`, the same look keyed (`observeKeyed`), and the runner sends the action through `dispatchTo`, pinned to the
-element that look judged (`finders-identity.ts`, review finding 7). What follows is the driver's own part.
+element that look judged (`finders-identity.ts`). What follows is the driver's own part.
 
 1. The driver builds the locator through `locate` (`locators.ts`). Inside a pinned command it keeps only the pinned
    element, so Playwright's own wait, its hit test and its input reach that element or none.

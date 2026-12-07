@@ -10,7 +10,7 @@ import { DeadlineReached } from './call.ts'
 import { ownPart, ownPartIn } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 
-// Lane D7 (C-063, C-064): the field a secret is typed into, read for the pixel policy. Just before the first key the
+// C-063, C-064: the field a secret is typed into, read for the pixel policy. Just before the first key the
 // driver reads what the field is and starts watching it; after the last key, and again every `readEveryMs` while the
 // policy asks, it reads whether the field still masks what it holds, shows it, is empty, or left its document. Each read
 // is one query in Playwright's utility world, apart from the page's own world, so a page that redefines `type`, `value`

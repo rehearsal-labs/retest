@@ -32,10 +32,10 @@ import { enterFrames, frameNavigationsOf } from './finders-look.ts'
 import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
-// Lane B5, pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
+// Pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
 // sources for the recorder and for live frames. Pictures are Playwright's own, on Chromium, Firefox and WebKit. A
 // screenshot is taken as the page shows it, at the device scale. The picture a screenshot check compares is taken as
-// Playwright's `toHaveScreenshot` takes it (lane D7, C-060): animations stopped, the text caret hidden, at CSS scale,
+// Playwright's `toHaveScreenshot` takes it (C-060): animations stopped, the text caret hidden, at CSS scale,
 // unless the check asks otherwise; an element is scrolled into view first (C-059), and masks are painted over it in
 // Retest's own process (C-061, pictures-mask.ts). The layout measure, the clip of an element's picture and the boxes of
 // its masks are read in Playwright's utility world, where the page's own scripts cannot change them (capture-measure.ts).
@@ -83,7 +83,7 @@ export async function screenshot(session: PageSession, timeoutMs: number): Promi
   }
 }
 
-// Lane G5, C-062: a Chromium page opening another document is pictured by Chrome's own capture of its view, through the
+// C-062: a Chromium page opening another document is pictured by Chrome's own capture of its view, through the
 // session the page was given as it appeared (chrome-capture.ts): the viewport as shown, at the device scale, as `asShown`
 // takes it. Firefox and WebKit answered Playwright's screenshot in 8 to 24 ms in the same state, so they keep it.
 async function chromeCapture(session: PageSession, held: Promise<CDPSession>, call: Call, timeoutMs: number): Promise<Uint8Array> {
@@ -131,7 +131,7 @@ export async function takePicture(session: PageSession, request: PictureRequest,
     }
     const located = locate(session.page, locator)
     if (!located.ok) return located
-    // Review finding 4: the element is measured, scrolled to and masked with the page's animations stopped, as the
+    // The element is measured, scrolled to and masked with the page's animations stopped, as the
     // picture shows it, so its clip and the picture come from one moment.
     return await stilled(session, still, call, () => elementPicture(session, { located, request, taken, color }, call))
   } catch (error) {
@@ -206,7 +206,7 @@ export async function observeLayout(session: PageSession, command: Extract<Brows
   return { ok: true, kind: 'observeLayout', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
 }
 
-// Lane D2: each match of a target, as the read measured it alone, in document order.
+// Each match of a target, as the read measured it alone, in document order.
 function eachOf(look: LayoutLook, places: readonly number[]): MeasuredElement[] {
   return places.flatMap((place) => {
     const element = look.targets[place]?.element

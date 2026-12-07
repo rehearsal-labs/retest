@@ -130,7 +130,7 @@ const engineSource = String.raw`(() => {
     if ((ask.hit || ask.focus) && isInert(element)) return blocked('inert')
     let point = null
     if (ask.hit && ask.at) {
-      // Lane D3: the point of the element the test named, from the top left corner of its padding box, as Playwright reads it.
+      // The point of the element the test named, from the top left corner of its padding box, as Playwright reads it.
       const box = element.getBoundingClientRect()
       const at = { x: box.left + element.clientLeft + ask.at.x, y: box.top + element.clientTop + ask.at.y }
       const hit = elementAt(at.x, at.y)
@@ -155,7 +155,7 @@ const engineSource = String.raw`(() => {
   const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }
     if (named(control, 'input')) {
-      // Lane D3 (C-014): a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
+      // C-014: a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
       // one-line field goes in as the browser takes it, as Playwright's fill puts it in.
       if (scriptedTypes.includes(control.type)) return { status: 'script', type: control.type }
       if (!fieldTypes.includes(control.type)) return { status: 'unsupported', reason: 'field', element: describeField(control) }
@@ -179,7 +179,7 @@ const engineSource = String.raw`(() => {
   // When the last key reached each element Retest focused for keys, kept in this world for the document's life. A
   // select forgets the keys typed into it a second after the last one, so its next type-ahead waits until that second is
   // up, counted from the last key that arrived: a key a busy page took late is counted when it landed, not from the
-  // focus before it (lane C2's reading of Firefox's select case under load).
+  // focus before it, as Firefox's select case under load needs.
   const typing = () => {
     if (globalThis.retestTyped === undefined) globalThis.retestTyped = new WeakMap()
     return globalThis.retestTyped
@@ -197,7 +197,7 @@ const engineSource = String.raw`(() => {
     return at === undefined ? 0 : Math.max(0, Math.ceil(1100 - (performance.now() - at)))
   }
   // An option matches a choice when every key the choice names matches: its label, its value, its index, and for
-  // selectOption's bare string (lane D3, C-020) its value or its label.
+  // selectOption's bare string (C-020) its value or its label.
   const matchesChoice = (option, choice) =>
     (choice.label === undefined || normalize(option.label) === normalize(choice.label)) &&
     (choice.value === undefined || option.value === choice.value) &&
@@ -396,7 +396,7 @@ const engineSource = String.raw`(() => {
     const active = focusedElement()
     const inFrame = active !== null && (named(active, 'iframe') || named(active, 'frame'))
     // Playwright's Firefox and WebKit emulate a touch screen with no touch points, but every engine then reports a
-    // coarse pointer (measured by lane B9 on Playwright 1.65.1).
+    // coarse pointer (measured on Playwright 1.65.1).
     const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches
     return { centre: { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 }, scale: visualViewport.scale, touch, frameFocus: inFrame ? describe(active) : null }
   }
@@ -493,7 +493,7 @@ export type ActionRead =
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled
- * into view when its centre is not, and nothing else at its visible centre, or at the point `at` of it, lane D3), and
+ * into view when its centre is not, and nothing else at its visible centre, or at the point `at` of it), and
  * `focus` (focused, and keeping the focus in the same task).
  */
 export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean; readonly at?: { readonly x: number; readonly y: number } }

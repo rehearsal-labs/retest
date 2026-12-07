@@ -238,13 +238,13 @@ npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
 
 - `--watch` cannot go with `--output`, `--update-screenshots` or `--keep`.
 - Watch ignores dot folders, `node_modules`, `__screenshots__` folders and each run's output folder.
-- Watch does not read `retest.config.ts` again after start. Stop watch and start it again to pick up config changes.
+- Watch does not read `retest.config.ts` again after start. Press Ctrl+C and run `retest run --watch` again to pick up config changes.
 - On Linux, a project with very many folders can reach the system's watch limit (`ENOSPC` or `EMFILE`).
 - Watch mode prints status lines on stderr:
   - `Watching for changes. Press q or Ctrl+C to stop.` in a terminal, or `Watching for changes. Stop with Ctrl+C.` when standard input is not a terminal.
   - `Changed <path>. Running the chosen tests again.` or `Changed <n> files. Running the chosen tests again.`
   - `<path> changes during every run, so watch ignores it now.`
-  - `<config-path> changed. Stop watch and start it again to use it.`
+  - `<config-path> changed. Press Ctrl+C, then run retest run --watch again to use the new config.`
   - `No chosen test file exists now, so nothing ran.`
   - `Could not watch <cwd>: the system reached its limit on watched folders (<code>). Raise the limit, or run without --watch.`
 - Exit codes: stopping during a run exits with that run's code (`130` when interrupted). Pressing `q` while waiting exits with the last run's code. Ctrl+C while waiting exits `130`, and SIGTERM exits `143`.

@@ -10,7 +10,7 @@ import { nativeCapabilities } from '../native/capabilities.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 
-// Lane D9, the runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
+// The runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
 // with `{ raw: true }`. Before anything starts, the runner refuses such a test where raw access cannot keep its
 // conditions: in a strict run, on a driver that does not declare `raw` (an Electron app, a native app), with the one
 // error, and on a target that gives its pages a secret. A test it lets run gets a browser launched for it alone, which the test's process joins
@@ -56,7 +56,7 @@ export type RawStart = {
 export function rawRefusal(start: RawStart): Failure | undefined {
   if (!start.raw) return undefined
   if (start.strict) {
-    const message = 'Not run: this test asks for raw Playwright access, and this run is strict. A strict run does not start such a test, since a test with raw access is never a clean pass. To run this test, pass --no-strict, set strict: false in the config, or take { raw: true } out of the test.'
+    const message = 'Not run: this test uses raw Playwright access, and this run is strict. Raw access is never a clean pass. Pass --no-strict, set strict: false, or remove { raw: true }.'
     return { class: 'unsupported', message, details: { capability: 'raw' } }
   }
   for (const [app, name] of Object.entries(start.targets)) {

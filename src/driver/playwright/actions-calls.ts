@@ -11,7 +11,7 @@ import { deliver, deliverUnguarded, pageFactsNow, sentFailure, thrownFailure } f
 import { readInPlaywrightWorld } from './actions-world.ts'
 import { isTimeout, playwrightErrorText } from './errors.ts'
 
-// Part 4 of 0.7: Playwright's `page.mouse`, `page.clock` and `page.request`, each one call into Playwright.
+// Playwright's `page.mouse`, `page.clock` and `page.request`, each one call into Playwright.
 //
 // R7: the mouse is real input at a point, with no element named. Before any input, Retest refuses a point outside the
 // viewport, the same on every engine, and a press on a frame, whose document the guard is not armed in. A press goes
@@ -31,7 +31,10 @@ const pointViewSchema = s.object({ width: s.number(), height: s.number(), frame:
 export async function mouseCommand(session: PageSession, command: CallCommand<'mouse'>, call: Call, action: string): Promise<CommandResult> {
   const page = await pageFactsNow(session, call)
   const pressed = command.method === 'down' || command.method === 'click' || command.method === 'dblclick'
-  const point = command.method === 'down' ? (mousePoints.get(session.page) ?? { x: 0, y: 0 }) : command.method === 'up' || command.method === 'wheel' ? undefined : { x: command.x ?? 0, y: command.y ?? 0 }
+  // A press goes where the mouse is; a release and a wheel name no point.
+  let point: Point | undefined = { x: command.x ?? 0, y: command.y ?? 0 }
+  if (command.method === 'down') point = mousePoints.get(session.page) ?? { x: 0, y: 0 }
+  if (command.method === 'up' || command.method === 'wheel') point = undefined
   if (point !== undefined) {
     const refused = await pointRefused(session, call, point, pressed, action)
     if (refused !== undefined) return { ok: false, failure: refused }

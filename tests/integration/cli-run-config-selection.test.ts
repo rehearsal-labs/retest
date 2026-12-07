@@ -71,7 +71,7 @@ test('an invalid config is a usage error that names the file and each key at fau
     'retest.config.ts': configSource(`{
   apps: { web: chrome({ baseUrl: 'ftp://tasks.example' }), admin: chromium({ emulate: 'Pixel 99' }) },
   defaultApp: 'mobile',
-  retries: 2,
+  retry: 2,
 }`),
     'tests/tasks.retest.ts': savesTask,
   })
@@ -86,7 +86,7 @@ test('an invalid config is a usage error that names the file and each key at fau
     `  apps.admin.emulate: expected one of Playwright's devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?`,
     '  apps.web.baseUrl: expected an http or https URL, received "ftp://tasks.example"',
     '  defaultApp: expected one of "web", "admin", received "mobile"',
-    '  retries: unknown key',
+    '  retry: unknown key',
   ])
 })
 
@@ -599,7 +599,8 @@ test('an app with two targets runs its test on each, and a run of two such apps 
     ['web=chrome', browserPath(), versions.chrome],
     ['web=testing', secondBrowserPath(), versions.testing],
   ])
-  assert.equal(resultOf(run).browsers?.length, 4)
+  const listed = resultOf(run).browsers?.map((browser) => `${browser.app}=${browser.target?.name}`)
+  assert.deepEqual(listed, ['admin=chrome', 'admin=testing', 'web=chrome', 'web=testing'], 'by app, then target')
   const pids = new Map(browsers.map((event) => [event.executablePath, event.pid]))
   assert.equal(pids.size, 2, 'targets on the same executable share one browser process')
   for (const event of [...eventsOf(run.events, 'test.started'), ...eventsOf(run.events, 'action.completed'), ...eventsOf(run.events, 'assertion.passed')]) {
@@ -651,6 +652,44 @@ test('--target keeps only the runs on that target, and starts only the browsers 
   assert.deepEqual(unknown.events, [], 'no run started')
   assert.match(unknown.stderr, /web=beta/)
   assert.match(unknown.stderr, /chrome, testing|chrome and testing/)
+})
+
+// Answers no page until `count` pages have been asked for, so a test on one target passes only while the test on the
+// other target is running too.
+function meeting(count: number): () => Promise<void> {
+  const met = Promise.withResolvers<void>()
+  let arrived = 0
+  return () => {
+    arrived += 1
+    if (arrived >= count) met.resolve()
+    return met.promise
+  }
+}
+
+test("a file's tests on two targets run at the same time on two workers, and one after another on one", async (t) => {
+  const meetingPage = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Meeting</title><p data-testid="met">met</p>'
+  const executable = JSON.stringify(browserPath())
+  const project = (url: string): Record<string, string> => ({
+    'retest.config.ts': configSource(`{ apps: { web: app({ baseUrl: ${JSON.stringify(url)}, targets: { one: chromium({ executablePath: ${executable} }), two: chromium({ executablePath: ${executable} }) } }) } }`),
+    'tests/meet.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+
+test('meets the other target', async ({ page }) => {
+  await page.goto('/meet')
+  await expect(page.getByTestId('met')).toHaveText('met')
+})
+`,
+  })
+  const statuses = (run: FinishedRun) => resultOf(run).files.flatMap((file) => file.tests).map((each) => [each.variantKey, each.status])
+
+  const together = await servePages(t, { '/meet': meetingPage }, { hold: meeting(2) })
+  const run = await runProject(t, await writeProject(t, project(together.url)), { args: ['--workers', '2'], timeouts: budgets({ navigation: 5000 }) })
+  assert.equal(run.exit.code, 0, run.stderr)
+  assert.deepEqual(statuses(run), [['web=one', 'passed'], ['web=two', 'passed']])
+
+  const apart = await servePages(t, { '/meet': meetingPage }, { hold: meeting(2) })
+  const one = await runProject(t, await writeProject(t, project(apart.url)), { args: ['--workers', '1'], timeouts: budgets({ navigation: 1000 }) })
+  assert.equal(one.exit.code, 1, one.stderr)
+  assert.deepEqual(statuses(one), [['web=one', 'failed'], ['web=two', 'passed']], 'the first waited alone until its navigation ran out of time')
 })
 
 test('two apps with several targets and no runs entry naming both fail collection, and the other files still run', async (t) => {

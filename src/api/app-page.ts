@@ -95,7 +95,7 @@ export class AppPage implements Page<true> {
     const location = this.#run.location()
     const { command, call } = navigationOptions(this.#run, 'goto', options)
     const link = inboxLinkReference(url)
-    // Lane D9: a link from an inbox can carry a token, and a test with raw access could read it from the page's address.
+    // A link from an inbox can carry a token, and a test with raw access could read it from the page's address.
     if (link !== undefined && this.#run.raw) throw this.#run.fail(withLocation(rawTestSecret('goto() of a link from an inbox'), location))
     if (link !== undefined) return this.#run.action(this.#app, { kind: 'goto', url: link, ...command }, location, call)
     if (typeof url !== 'string') throw misuse(`goto() takes a URL string, received ${formatValue(url)}.`, this.#run)
@@ -300,7 +300,7 @@ export class AppPage implements Page<true> {
     return swipe({ run: this.#run, app: this.#app }, direction, options)
   }
 
-  // Lane D9: Playwright's own page for this app's page, which the test's process joins; refused by name in a test that
+  // Playwright's own page for this app's page, which the test's process joins; refused by name in a test that
   // did not ask for raw access.
   raw(): Promise<PlaywrightPage> {
     return this.#run.rawPage(this.#app, this.#run.location())
@@ -456,7 +456,7 @@ export class AppLocator implements Locator<true> {
     const location = run.location()
     // A code from an inbox is a secret too, so it is told apart first.
     const code = inboxCodeReference(value)
-    // Lane D9: a test with raw access holds Playwright's page and could read the field, so it is typed no secret (R1).
+    // A test with raw access holds Playwright's page and could read the field, so it is typed no secret (R1).
     if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("fill() of an inbox message's code"), location))
     if (code !== undefined) return run.action(app, { kind: 'fill', locator: recipe, value: code }, location, options)
     if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`fill() of secret(${JSON.stringify(value.name)})`), location))

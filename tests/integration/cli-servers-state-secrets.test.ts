@@ -244,7 +244,7 @@ test('a server Retest started that exits before a failing action leaves that tes
   assert.equal(run.exit.code, 2, run.stderr)
   const [stopped, after] = [testNamed(run, 'the server stops in the middle'), testNamed(run, 'opens the page after')]
   assert.deepEqual([stopped.status, stopped.failure?.class], ['error', 'session_lost'], JSON.stringify(stopped.failure))
-  assert.match(stopped.failure?.message ?? '', /^The server Retest started for web exited with (signal SIGKILL|exit code \d+)\. A test of web cannot pass without its server\. Its output is in .+app-web-[a-z0-9-]+\.log\.$/)
+  assert.match(stopped.failure?.message ?? '', /^The server Retest started for web exited with (signal SIGKILL|exit code \d+)\. Its output is in .+app-web-[a-z0-9-]+\.log\. Check that the server stays up, then run the tests again\.$/)
   assert.match(String(stopped.failure?.details?.['also']), /^[a-z_]+: .*ERR_CONNECTION_REFUSED/m, 'the failed action stays under the lost server')
   assert.notEqual(after.status, 'passed', JSON.stringify(after))
   assert.equal(after.failure?.message, stopped.failure?.message)
@@ -272,7 +272,7 @@ test('a server under a wrapper that is gone when a test ends leaves that test un
   assert.equal(run.exit.code, 2, run.stdout)
   const stopped = testNamed(run, 'the server stops as the test ends')
   assert.deepEqual([stopped.status, stopped.failure?.class], ['error', 'session_lost'], JSON.stringify(stopped.failure))
-  const words = `The server Retest started for web did not answer at ${url} when a test of web ended. A test of web cannot pass without its server. Its output is in `
+  const words = `The server Retest started for web stopped answering at ${url}. Its output is in `
   assert.ok(stopped.failure?.message.startsWith(words), stopped.failure?.message)
   assert.match(run.stdout, /Server lost/)
   assert.doesNotMatch(run.stdout, /Browser lost/)

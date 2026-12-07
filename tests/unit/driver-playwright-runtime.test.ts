@@ -1264,7 +1264,7 @@ describe('Electron launch and window management', () => {
       const scope = electronScope({ engine: 'chromium', source: 'page_target', console: { covered: ['top_level_document'], notCovered: ['shared_workers'] }, network: { covered: ['top_level_document'], notCovered: [] } })
       assert.deepEqual(scope.console.notCovered, ['shared_workers', 'main_process', 'other_windows'])
       assert.deepEqual(scope.network.notCovered, ['main_process', 'other_windows'])
-      assert.match(scope.reason ?? '', /^An Electron app's main process runs outside its windows/)
+      assert.match(scope.reason ?? '', /^Retest does not capture the console or the requests of an Electron app's main process\./)
     })
   })
 })

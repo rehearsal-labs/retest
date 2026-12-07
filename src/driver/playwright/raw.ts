@@ -13,7 +13,7 @@ import { playwrightErrorText } from './errors.ts'
 import { letStraysPass } from './guard.ts'
 import { outsideLaunches } from './runtime-folders.ts'
 
-// Lane D9, raw Playwright access on the driver, by the route probe A5 measured on Chromium, Firefox and WebKit, on Linux,
+// Raw Playwright access on the driver, by the route probe A5 measured on Chromium, Firefox and WebKit, on Linux,
 // macOS and Windows (D31): a browser launched for one raw test alone is bound with `browser.bind()` in Retest's process,
 // and the test's process joins it with `connect()`. The probe's eight conditions, and where each is held:
 //
@@ -24,7 +24,7 @@ import { outsideLaunches } from './runtime-folders.ts'
 //    hands its pages a secret, and types no secret in the test.
 // 3. On Linux and macOS the socket lies where no other user can reach or move it. Playwright picks its folder from this
 //    process's environment and `os.tmpdir()` as it binds; Retest changes neither, so nothing of one bind reaches a launch
-//    or a process started meanwhile (review of phases C and D, finding 14). It makes Playwright's folder itself first,
+//    or a process started meanwhile. It makes Playwright's folder itself first,
 //    700, checks that no other user can change a folder above it, and binds only while no launch points `os.tmpdir()`
 //    elsewhere (`socketFolders`, `prepareSocketFolder`, `bindPrivately`). Windows' pipe refuses other users itself.
 // 4. The file bind writes, which names the endpoint and holds the launch options, is removed before the endpoint leaves
@@ -267,7 +267,7 @@ function ownersProblem(folder: string, me: number | undefined): string | undefin
 /**
  * Binds the browser for the test's process to join, and says where. Playwright reads where the socket goes from this
  * process's environment and from `os.tmpdir()` as it binds. Retest changes neither: it binds while no launch points
- * `os.tmpdir()` at a launch's folder (lane B10's `launchingInto`), having made and checked the folder Playwright will
+ * `os.tmpdir()` at a launch's folder (`launchingInto`), having made and checked the folder Playwright will
  * use first, and binds nothing when another user could reach the socket.
  */
 export async function bindPrivately(browser: Pick<Browser, 'bind'>, folders: () => string[] = () => socketFolders(process.env, process.platform, tmpdir())): Promise<string> {

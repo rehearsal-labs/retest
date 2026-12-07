@@ -65,8 +65,8 @@ export function diagnosticsBetween(test: TestResult, events: readonly TestEvent[
     const requests = requestRows(lines).filter((row) => within(row.request.time))
     const browser = browserOf(test.execution?.sessions ?? [], own[0]?.sessionId ?? '')
     const none = (kind: 'console' | 'network', what: string): Markup => {
-      if (!own.some((summary) => summary[kind].state === 'complete' || summary[kind].state === 'partial')) return html`<p class="muted small">This test kept no ${kind} records of ${app}.</p>`
-      return html`<p class="muted small">${read.every((file) => file?.ok === true) ? `No ${what} in this step.` : `The ${kind} records of ${app} are not readable here. Console and network below says why.`}</p>`
+      if (!own.some((summary) => summary[kind].state === 'complete' || summary[kind].state === 'partial')) return html`<p class="muted small">This test kept no ${what} of ${app}.</p>`
+      return html`<p class="muted small">${read.every((file) => file?.ok === true) ? `No ${what} in this step.` : `The ${what} of ${app} are not readable here. The Console and network section below says why.`}</p>`
     }
     const consoleRows = html`${consoleTable('console', entries.slice(0, shownEntries).map((entry) => consoleRow(entry, clock)))}${more(entries.length, shownEntries)}`
     const requestLines = html`${networkTable(requests.slice(0, shownRequests).map((row) => requestRow(row, clock, browser)))}${more(requests.length, shownRequests)}`

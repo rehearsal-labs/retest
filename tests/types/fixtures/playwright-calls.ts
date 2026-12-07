@@ -49,5 +49,5 @@ test('reads values by selector and by locator', async ({ page }) => {
 })
 
 export async function electronHasNoCalls(desktop: ElectronPage): Promise<void> {
-  await desktop.mouse.click(1, 1) // type-error TS2339 Property 'click' does not exist on type 'RetestTypeError<"An Electron app's mouse is not Retest's yet. Click an element with a locator's click().">'.
+  await desktop.mouse.click(1, 1) // type-error TS2339 Property 'click' does not exist on type 'RetestTypeError<"Retest does not support page.mouse in an Electron app yet. Click an element with a locator's click().">'.
 }

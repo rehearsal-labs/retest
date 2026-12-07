@@ -55,7 +55,7 @@ export function renderTimeline(test: TestResult, events: TimelineEvent[], option
   const rule = isWarned(test) ? testWarning(test) : undefined
   const ruleLines = rule === undefined ? [] : messageLines(rule.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
   const advisory = isWarned(test) ? (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [`  ${style.yellow('!')} ${printable(record.warning)}`])) : []
-  // Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
+  // A test that used raw Playwright access, whatever its status, and what it lost.
   const raw = test.rawAccess === undefined ? [] : [`  ${style.yellow(rawPassMark)} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(test.rawAccess))}`]
   const warned = [...ruleLines, ...advisory, ...raw]
   const start = events[0]?.elapsedMs ?? 0
@@ -276,7 +276,8 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
   const passed = event.type === 'assertion.passed'
   const mark = passed ? style.green(style.marks.passed) : style.red(style.marks.failed)
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
-  const unanswered = event.unanswered ?? 0
+  // A passed check prints no count of looks that gave no answer.
+  const unanswered = passed ? 0 : (event.unanswered ?? 0)
   const facts = [
     formatDuration(event.durationMs),
     ...(looks.length === 0 && unanswered === 0 ? [plural(event.attempts, 'look')] : []),
@@ -286,7 +287,7 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
   const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : ''
   const line = `${mark} ${event.matcher}${target}  ${style.dim(facts.join(', '))}${failed}`
   if (looks.length === 0 && unanswered === 0) return [line]
-  const looked = describeLooksCount(unanswered > 0 ? event.attempts : looks.length, unanswered)
+  const looked = describeLooksCount(event.attempts, unanswered)
   if (looks.length === 0) return [line, looked]
   const named = looks.find((look) => look.observationId === event.observationId)
   if (event.observationId === undefined) return [line, `${looked}, last ${describeLook(looks.at(-1))}`]
@@ -298,7 +299,7 @@ function hostCheckFacts(event: EventOfType<'host_check.passed'> | EventOfType<'h
   return `${formatDuration(event.durationMs)}, ${plural(event.attempts, 'look')}`
 }
 
-// The rule a failed step's refusal names, after its class, as "  R7 real-input" (lane C4), or nothing.
+// The rule a failed step's refusal names, after its class, as "  R7 real-input", or nothing.
 function ruleNamed(failure: { readonly details?: Record<string, FailureDetail> | undefined }): string {
   const rule = ruleOf(failure)
   return rule === undefined ? '' : `  ${ruleTitle(rule)}`

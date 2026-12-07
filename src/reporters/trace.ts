@@ -12,13 +12,13 @@ import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
 import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
-import { plural, printable, quoteRecorded, titleWithin } from './format.ts'
+import { plural, printable, quoteRecorded, statusLabel, titleWithin } from './format.ts'
 import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
 
 /*
  * The short trace: what a coding agent reads after a test fails, on one screen whatever the test did.
  *
- *   FAIL pays for a cart                     tests/checkout.retest.ts:42   0:07
+ *   Failed pays for a cart                   tests/checkout.retest.ts:42   0:07
  *     3 earlier steps left out
  *     step 4   fill in the payment           passed
  *     step 5   close the cookie banner       passed
@@ -49,7 +49,7 @@ import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
  *   the diagnostics file keeps them: no query, no token, every secret's value replaced.
  * - `rule`: the id of the rule that refused the step, from the failure's `details.rule`, or none.
  * - `warning`: a warning a test carries in its result, today an advisory AI check that did not pass. R2's warning (a
- *   test that proved nothing) is printed on this line too once step 2 writes it where these come from; it goes after
+ *   test that proved nothing) is printed on this line too once the result holds it; it goes after
  *   `rule` and before `screen`. A test with R2's warning passes, so `retest run --keep` prints the run's report for it,
  *   with the warning; `traceSubject` is the one place to change if such a test should get the trace instead.
  * - `screen`: where the kept screen is and the call that looks at it, named as a call so it reads the same from the
@@ -230,8 +230,7 @@ const stepColumn = 30
 const shownSteps = 4
 
 function headLines(trace: ShortTrace): string[] {
-  const words = { failed: 'FAIL', error: 'ERROR', warned: 'WARNING', inconclusive: 'INCONCLUSIVE', unsteady: 'UNSTEADY' } as const
-  const word = words[trace.status]
+  const word = trace.status === 'warned' ? 'Warning' : statusLabel(trace.status)
   const head = `${word} ${trace.title}`
   const where = `${trace.file}:${trace.line}`
   const right = `${where}   ${clock(trace.durationMs)}`
@@ -493,9 +492,11 @@ function failedStepOf(steps: readonly ListedStep[], tops: ReadonlyMap<string, st
 
 function failureOf(call: FailedCall | undefined, failure: Failure | undefined): TraceFailure {
   const shown = call?.failure ?? failure
+  const near = shown?.class === 'not_found' ? describeNotFoundNear(call?.locator, shown.details) : undefined
   // A refusal in a rule's form names its rule on its first line, which the trace's rule line says already: what
   // happened is its second.
-  const said = (shown?.class === 'not_found' ? describeNotFoundNear(call?.locator, shown.details) : undefined) ?? (shown === undefined ? undefined : shown.message.split('\n')[ruleInMessage(shown.message) === undefined ? 0 : 1])
+  const happenedLine = shown === undefined || ruleInMessage(shown.message) === undefined ? 0 : 1
+  const said = near ?? shown?.message.split('\n')[happenedLine]
   const problem = shown === undefined ? undefined : `${shown.class}: ${printable(said ?? '')}`
   if (call === undefined) return problem === undefined ? {} : { problem }
   const label = callLabel(call)

@@ -145,7 +145,7 @@ function findTest(folder: RunFolder, testId: string, targets: Variant | undefine
   }
   if (new Set(kept.map((candidate) => candidate.variantKey ?? '')).size > 1) throw new UsageError(`"${testId}" ran on ${ran}. Name one with --target, such as --target ${kept[0]?.variantKey ?? ''}.`)
   if (repeat === undefined && kept.length === 1 && kept[0] !== undefined) return kept[0]
-  if (repeat === undefined) throw new UsageError(`"${testId}" ran ${kept.length} repeats (${listWords(kept.map((c) => String(c.repeat ?? 1)), 'and')}). Name one with --repeat, such as --repeat ${kept[0]?.repeat ?? 1}.`)
+  if (repeat === undefined) throw new UsageError(`"${testId}" ran ${kept.length} repeats (${listWords(kept.map((candidate) => String(candidate.repeat ?? 1)), 'and')}). Name one with --repeat, such as --repeat ${kept[0]?.repeat ?? 1}.`)
   const found = kept.find((candidate) => candidate.repeat === repeat)
   if (found !== undefined) return found
   const repeats = kept.flatMap((candidate) => (candidate.repeat === undefined ? [] : [String(candidate.repeat)]))

@@ -259,21 +259,22 @@ type AssertionEvent = EventOfType<'assertion.passed'> | EventOfType<'assertion.f
 function describeAssertion(event: AssertionEvent, looks: readonly Look[]): Described {
   const passed = event.type === 'assertion.passed'
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
-  const notes = [...(looks.length === 0 && (event.unanswered ?? 0) === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
+  // A passed check prints no count of looks that gave no answer.
+  const unanswered = passed ? 0 : (event.unanswered ?? 0)
+  const notes = [...(looks.length === 0 && unanswered === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
   const described: Described = {
     what: `${event.matcher}${target}`,
     mark: passed ? 'passed' : 'failed',
     took: event.durationMs,
     ...(event.type === 'assertion.failed' ? { failure: failureLabel(event.failure.class) } : {}),
   }
-  const details = [...(notes.length === 0 ? [] : [notes.join(', ')]), ...looksDetail(event, looks)]
+  const details = [...(notes.length === 0 ? [] : [notes.join(', ')]), ...looksDetail(event, looks, unanswered)]
   return details.length === 0 ? described : { ...described, details }
 }
 
-function looksDetail(event: AssertionEvent, looks: readonly Look[]): string[] {
-  const unanswered = event.unanswered ?? 0
+function looksDetail(event: AssertionEvent, looks: readonly Look[], unanswered: number): string[] {
   if (looks.length === 0 && unanswered === 0) return []
-  const looked = describeLooksCount(unanswered > 0 ? event.attempts : looks.length, unanswered)
+  const looked = describeLooksCount(event.attempts, unanswered)
   if (looks.length === 0) return [looked]
   if (event.observationId === undefined) return [`${looked}, last ${describeLook(looks.at(-1))}`]
   const named = looks.find((look) => look.observationId === event.observationId)

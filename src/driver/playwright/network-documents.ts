@@ -19,20 +19,20 @@ import { Listeners } from './listeners.ts'
 //   so Retest cannot tell it from the made-up one;
 // - Retest cannot tell where it came from: it committed before the answer to its navigation arrived, or it is a
 //   document Retest saw no navigation of; a service worker answered its navigation, whose cache a route of the context
-//   may have filled (review finding 3); or it is a `blob:` or `data:` document Retest saw no navigation of, which a
-//   script of any document could have made, since Playwright names no creator (finding 7).
+//   may have filled; or it is a `blob:` or `data:` document Retest saw no navigation of, which a
+//   script of any document could have made, since Playwright names no creator.
 // A move within a document, such as `history.pushState`, keeps the document's own standing.
 //
 // A document can read another when the two are of one site, not only of one origin: two documents of sibling hosts that
-// both set `document.domain` to their common domain read each other (review finding 8). One site here is the same scheme
+// both set `document.domain` to their common domain read each other. One site here is the same scheme
 // and either the same host, one host within the other, or the same last two labels of the host; without the public
 // suffix list that errs only towards counting a document. An address by IP is its own site.
 //
 // From the moment a secret is typed into a page, no route serves a document of the field's site to that page's group
-// of windows for the rest of the test (D150, review finding 2): `refusesDocument` says which secret refuses it. A
+// of windows for the rest of the test (D150): `refusesDocument` says which secret refuses it. A
 // service worker's own request carries no frame and, on Chromium, is no navigation even when it fetches a frame's
 // document, so a route's answer to it that a browser could show as a document is refused while a secret's page of its
-// site is open (review 3's finding 5). A document a service worker answers into the field's group of windows after the
+// site is open. A document a service worker answers into the field's group of windows after the
 // secret is typed cannot be told from a made-up one, since a route may have filled the worker's cache before; nothing
 // can stop it then, so `onWorkerDocument` tells of it, and the test fails under R1 as for a made-up one.
 
@@ -123,7 +123,7 @@ export class ContextDocuments {
 
   /**
    * Tells of each document a service worker answered into the group of windows of a page a secret was typed into, of
-   * the field's site, after the secret was typed (review 3's finding 5). Returns a function that stops listening.
+   * the field's site, after the secret was typed. Returns a function that stops listening.
    */
   onWorkerDocument(listener: (document: WorkerDocument) => void): () => void {
     return this.#workerDocuments.add(listener)
@@ -172,7 +172,7 @@ export class ContextDocuments {
    * field a secret was typed into, in that page or a page of its group of windows. A navigation whose page Playwright
    * cannot name yet, such as a popup's first, is refused too, since Retest cannot tell which group it joins. So is a
    * service worker's request answered with what a browser could show as a document (`asDocument`), since the worker
-   * may hand it to any window of its site (review 3's finding 5).
+   * may hand it to any window of its site.
    */
   refusesDocument(request: Request, asDocument: boolean): Promise<string | undefined> {
     const ofWorker = request.serviceWorker() !== null
@@ -486,7 +486,7 @@ export function frameOf(request: Request): Frame | undefined {
 }
 
 /**
- * Whether two addresses or origins are of one site, as far as `document.domain` could join them (review finding 8): the
+ * Whether two addresses or origins are of one site, as far as `document.domain` could join them: the
  * same scheme, and the same host, one host within the other, or the same last two labels. An IP address is a site of
  * its own; an address with no origin, such as `data:`, matches only itself. Errs towards one site.
  *

@@ -33,7 +33,10 @@ export function codeFrame(source: string, line: number): CodeFrame {
   return { ok: true, lines: frame }
 }
 
-/** Reads the file at `location`, relative to the run's root directory, as it is now, with every secret's value hidden. */
+/**
+ * Reads the file at `location`, relative to the run's root directory, as it is now. `redact` hides secrets' values; by
+ * default nothing is hidden.
+ */
 export function readCodeFrame(rootDir: string, location: SourceLocation, redact: (text: string) => string = (text) => text): CodeFrame {
   let source: string
   try {

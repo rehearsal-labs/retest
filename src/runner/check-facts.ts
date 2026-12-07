@@ -6,7 +6,7 @@ import { misaligned } from '../protocol/layout-checks.ts'
 import { lookFactsFor } from '../protocol/locator-checks.ts'
 import { describeLocator } from '../protocol/locator.ts'
 
-// Lane D2 (C-049): a check such as `toBeFocused()`, `toHaveAttribute()` or `toBeLoaded()` rests on a fact only the
+// C-049: a check such as `toBeFocused()`, `toHaveAttribute()` or `toBeLoaded()` rests on a fact only the
 // Playwright driver's look reads, and `toBeMisaligned()` on a layout look of every match, which only it measures. A
 // native app's page refuses it by name before any look, since its elements have no such state, so such a check never
 // half works. A look is what every driver must do (SURFACE part 5), so the list of capabilities has no name for these

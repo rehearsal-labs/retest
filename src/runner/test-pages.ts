@@ -17,7 +17,7 @@ import { settleWaitMs, unpaintedLimitMs } from '../media/policy.ts'
 import { failureScreenshotFile, stateFile } from '../protocol/run-folder.ts'
 import { PrivateFolderError } from '../shared/private-file.ts'
 import { bounded } from './bounded.ts'
-import { abortGraceMs } from './running-test.ts'
+import { abortGraceMs, runStoppedNoPicture } from './running-test.ts'
 import { timerMs } from './timer.ts'
 
 /**
@@ -145,7 +145,7 @@ export function screenshotSource(runtime: RuntimeIdentity): CaptureSourceName | 
  */
 export async function stepPicture(context: PagesContext, { app, page, browser, session }: AppPage, timeoutMs: number): Promise<{ picture: Uint8Array } | { noPicture: string }> {
   if (page instanceof NativePageAdapter) return { noPicture: 'Retest keeps step pictures for web pages only.' }
-  if (context.interruption() !== undefined) return { noPicture: 'The run was stopped before the picture.' }
+  if (context.interruption() !== undefined) return { noPicture: runStoppedNoPicture }
   if (!context.connected(browser)) return { noPicture: 'The browser was gone, so Retest took no picture.' }
   const identity = { testId: context.testId, attemptId: context.attemptId, app, sessionId: session.sessionId }
   const source = screenshotSource(session.runtime)
@@ -158,7 +158,7 @@ export async function stepPicture(context: PagesContext, { app, page, browser, s
     const after = span === undefined ? undefined : await settledBy(context, identity, source, span, timeoutMs, 'step')
     return after === undefined ? { picture } : { noPicture: after.message }
   } catch (error) {
-    return { noPicture: `Retest could not take the picture: ${errorMessage(error)}. Run the test again to take it.` }
+    return { noPicture: `Retest could not take the step picture: ${errorMessage(error)}. Run the test again.` }
   }
 }
 

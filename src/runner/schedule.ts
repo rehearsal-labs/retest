@@ -10,8 +10,8 @@ import { testSelected, variantSelected } from './selection.ts'
 /** One run of a test: the target each of its apps uses. */
 export type Attempt = { test: PlannedTest; targets: Variant; repeat?: number }
 
-/** Attempts that run one after another in one process for their file. */
-export type Visit = { file: string; attempts: Attempt[] }
+/** Attempts that run one after another in one process for their file. `target` names it when its file has several. */
+export type Visit = { file: string; attempts: Attempt[]; target?: string }
 
 /**
  * The visits in order, how many attempts the selection chose, before setups were added, and the chosen attempts of
@@ -87,42 +87,76 @@ export function selectionFingerprint(plan: Plan, schedule: Schedule, options: { 
   return createHash('sha256').update(JSON.stringify({ total: options.total, strict: options.strict, repeatEach: options.repeatEach ?? 1, files, attempts })).digest('hex')
 }
 
+// A count is written as 1 or 10, never with a leading zero, as 01.
 export function parseCount(value: string | number, label: string, least: number = 1, most: number = Number.MAX_SAFE_INTEGER): number | string {
-  const count = typeof value === 'string' ? (/^\d+$/.test(value) ? Number(value) : Number.NaN) : value
+  const count = typeof value === 'string' ? (/^(0|[1-9]\d*)$/.test(value) ? Number(value) : Number.NaN) : value
   if (Number.isInteger(count) && count >= least && count <= most) return count
-  return `${label} takes a whole number from ${least}${most === Number.MAX_SAFE_INTEGER ? '' : ` to ${most}`}, not ${value}.`
+  const range = most === Number.MAX_SAFE_INTEGER ? `from ${least}` : `from ${least} to ${most}`
+  return `${label} takes a whole number ${range}, not ${value === '' ? '""' : value}.`
 }
 
 export function checkShard(value: string | Shard, label = 'shard'): Shard | string {
-  const match = typeof value === 'string' ? /^(\d+)\/(\d+)$/.exec(value) : null
+  const match = typeof value === 'string' ? /^([1-9]\d*)\/([1-9]\d*)$/.exec(value) : null
   const shard = typeof value === 'string' ? { current: Number(match?.[1]), total: Number(match?.[2]) } : value
-  if (!Number.isInteger(shard.current) || !Number.isInteger(shard.total) || shard.current < 1 || shard.total < 1) return `${label} takes <share>/<shares> from 1, such as 1/3, not ${typeof value === 'string' ? value : `${shard.current}/${shard.total}`}.`
-  return shard.current > shard.total ? `${label} share ${shard.current} is greater than ${shard.total} shares.` : shard
+  const shown = typeof value === 'string' ? value || '""' : `${shard.current}/${shard.total}`
+  const whole = Number.isInteger(shard.current) && Number.isInteger(shard.total) && shard.current >= 1 && shard.total >= 1
+  if (!whole) return `${label} takes <share>/<shares> from 1, such as 1/3, not ${shown}.`
+  if (shard.current > shard.total) return `${label} ${shown} names share ${shard.current} of ${shard.total}. Pick a share from 1 to ${shard.total}.`
+  return shard
 }
 
 export function shardRepeatProblems(shard: Shard | undefined, repeatEach: number | undefined): string[] {
   return [shard === undefined ? undefined : checkShard(shard, 'shard'), repeatEach === undefined ? undefined : parseCount(repeatEach, 'repeatEach')].filter((item): item is string => typeof item === 'string')
 }
 
-/** The visits in two phases: those that run setups, which come first one after another, and those that run tests. */
-export type Phases = { setups: Visit[]; tests: Visit[] }
+/**
+ * The visits in two phases. The setups come first, in one lane for each target, whose visits run one after another.
+ * Then the tests.
+ */
+export type Phases = { setups: Visit[][]; tests: Visit[] }
 
 /**
- * Splits the visits into the setup phase and the test phase. A visit that holds both, the last setup's file going
- * straight on to its own tests, becomes one visit in each, so a file's setups run in a visit of their own.
+ * Splits the visits into the setup phase and the test phase. A setup starts only from states saved on its own target,
+ * so each target's setups form a lane that needs no other. A file whose tests each have one variant is one visit. In any
+ * other file, each variant its tests run on is a visit, in the order the tests plan them, so the workers can run a file's
+ * targets side by side. A test with one variant joins the visit of that variant, or else the first whose targets agree
+ * with its own on every app they share, or else the first. Every visit keeps its attempts in order, a test's repeats
+ * together.
  *
  * @example phasesOf(scheduleRun(plan, {}, true).visits).tests.length
  */
 export function phasesOf(visits: readonly Visit[]): Phases {
-  const setups: Visit[] = []
+  const lanes = new Map<string, Visit[]>()
   const tests: Visit[] = []
   for (const { file, attempts } of visits) {
-    const own = attempts.filter((attempt) => attempt.test.registered.setup === true)
-    const rest = attempts.filter((attempt) => attempt.test.registered.setup !== true)
-    if (own.length > 0) setups.push({ file, attempts: own })
-    if (rest.length > 0) tests.push({ file, attempts: rest })
+    for (const own of attempts.filter((attempt) => attempt.test.registered.setup === true)) {
+      const key = variantKey(own.targets)
+      const lane = lanes.get(key) ?? []
+      const last = lane.at(-1)
+      if (last?.file === file) last.attempts.push(own)
+      else lanes.set(key, [...lane, { file, attempts: [own] }])
+    }
+    const split = byVariant(attempts.filter((attempt) => attempt.test.registered.setup !== true))
+    tests.push(...[...split].map(([target, each]) => ({ file, attempts: each, ...(split.size > 1 ? { target } : {}) })))
   }
-  return { setups, tests }
+  return { setups: [...lanes.values()], tests }
+}
+
+// A file's attempts by the variant they run on, as `phasesOf` says, by its key; one visit with no key when none of its
+// tests has several variants.
+function byVariant(attempts: readonly Attempt[]): Map<string, Attempt[]> {
+  const spread = attempts.filter((attempt) => attempt.test.variants.length > 1)
+  if (spread.length === 0) return new Map<string, Attempt[]>(attempts.length === 0 ? [] : [['', [...attempts]]])
+  const chosen = new Set(spread.map((attempt) => variantKey(attempt.targets)))
+  const planned = new Map(spread.flatMap((attempt) => attempt.test.variants).map((variant): [string, Variant] => [variantKey(variant), variant]))
+  const keys = [...planned.keys()].filter((key) => chosen.has(key))
+  const visits = new Map(keys.map((key): [string, Attempt[]] => [key, []]))
+  for (const attempt of attempts) {
+    const key = variantKey(attempt.targets)
+    const agrees = (other: string): boolean => Object.entries(planned.get(other) ?? {}).every(([app, target]) => (attempt.targets[app] ?? target) === target)
+    visits.get(visits.has(key) ? key : (keys.find(agrees) ?? keys[0] ?? ''))?.push(attempt)
+  }
+  return visits
 }
 
 /** An attempt's identity in a run: its test id and its variant's key. */

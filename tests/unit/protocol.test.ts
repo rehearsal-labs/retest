@@ -1190,6 +1190,8 @@ describe('commands', () => {
     assert.equal(describeCommand({ kind: 'scroll', x: 120, y: 0 }), 'page.scroll({ x: 120 })')
     assert.equal(describeCommand({ kind: 'scroll', locator: { by: 'testId', value: 'terms' }, x: -40.5, y: 1200 }), "getByTestId('terms').scroll({ x: -40.5, y: 1200 })")
     assert.equal(describeCommand({ kind: 'scroll', x: 0, y: 0 }), 'page.scroll({ x: 0, y: 0 })')
+    assert.equal(describeCommand({ kind: 'request', method: 'POST', url: '/api' }), "page.request.post('/api')")
+    assert.equal(describeCommand({ kind: 'request', method: 'OPTIONS', url: '/api' }), "page.request.fetch('/api', { method: 'OPTIONS' })")
   })
 
   test('swipes and the software keyboard are named as a test writes them', () => {

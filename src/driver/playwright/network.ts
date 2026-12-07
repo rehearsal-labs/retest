@@ -18,10 +18,10 @@ import { RouteTable } from './network-routes.ts'
 import { notSupported, undeclared } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
-// Lane B4, the network: made-up responses (routes), the proxy, and the console and network records, on Chromium,
+// The network: made-up responses (routes), the proxy, and the console and network records, on Chromium,
 // Firefox and WebKit. Each page's routes and records are kept here, by the Playwright page, and reached through the page
 // class. network-routes.ts answers the routes and keeps which documents a route served; network-records.ts collects the
-// records from Playwright's events. Lane D4 adds the routes of a browser context, which answer every page of it, its
+// records from Playwright's events. It also holds the routes of a browser context, which answer every page of it, its
 // popups' first documents included (C-042), and Playwright's own pattern rules (C-041, network-patterns.ts).
 //
 // The proxy is a setting of the page's own browser context, so every request of the page and of its frames and workers
@@ -178,10 +178,10 @@ export function onRouteRefused(session: PageSession, listener: (refusal: RouteRe
 }
 
 /**
- * The check lane B6 reads, as `PageSession.madeUpReader`, before it types a secret (R1, D117): the first document that
- * can read a field in the frame `field` and that a made-up response served, a route of a page or of the context, or
- * that Retest cannot tell from one (network-documents.ts). Undefined in a context that never had a route. The page is
- * followed from this call on, as it is set up, so its documents are known from its creation once its context has a
+ * The check the driver reads, as `PageSession.madeUpReader`, before it types a secret (R1, D117): the first document
+ * that can read a field in the frame `field` and that a made-up response served, a route of a page or of the context,
+ * or that Retest cannot tell from one (network-documents.ts). Undefined in a context that never had a route. The page
+ * is followed from this call on, as it is set up, so its documents are known from its creation once its context has a
  * route, a popup's first document included.
  */
 export function madeUpReaderOf(session: Pick<PageSession, 'page' | 'context' | 'onListenerError'>): (field: Frame | undefined) => Promise<MadeUpReader | undefined> {
@@ -285,7 +285,7 @@ function servedTo(session: PageSession): (request: Request, mark: RouteMark) => 
   }
 }
 
-// Lane D7, D150: the secret whose typing refuses a route's made-up answer to a request, as the context's documents tell it.
+// D150: the secret whose typing refuses a route's made-up answer to a request, as the context's documents tell it.
 function refusedBySecretOf(session: PageSession): (request: Request, asDocument: boolean) => Promise<string | undefined> {
   const documents = documentsOf(session.context, session.onListenerError)
   return (request, asDocument) => documents.refusesDocument(request, asDocument)
@@ -302,7 +302,7 @@ function contextOf(session: PageSession): ContextRoutes {
     for (const { listener } of told.length === 0 ? listeners.slice(0, 1) : told) listener(refusal)
   }
   table.onRefused(({ refusal, request }) => tell(frameOf(request)?.page(), refusal))
-  // Review 3's finding 5: a document a service worker answered after a secret was typed is told as a refused answer.
+  // A document a service worker answered after a secret was typed is told as a refused answer.
   documentsOf(session.context, session.onListenerError).onWorkerDocument(({ page, url, secret }) => tell(page, { pattern: '', url, reason: 'R1', secret, serviceWorker: true }))
   const made = { table, listeners }
   contextRoutes.set(session.context, made)

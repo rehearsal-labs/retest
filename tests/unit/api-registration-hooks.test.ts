@@ -188,7 +188,7 @@ extended('never hands it over', async ({ silent }) => {})`)
     const messageOf = async (name: string) => (await runNamed(name)).verdict.failure?.message
     assert.equal((await runNamed('takes the replaced list and the page')).verdict.status, 'passed')
     assert.equal(await messageOf('calls use twice'), 'The fixture twice called use() twice. Call it once.')
-    assert.equal(await messageOf('misspells a fixture'), 'There is no fixture or page named lst. The fixtures here are list, page, twice, caught, first, second and silent.')
+    assert.equal(await messageOf('misspells a fixture'), 'There is no fixture or page named lst. The fixtures and pages here are list, page, twice, caught, first, second and silent.')
     assert.equal(await messageOf('needs itself'), 'The fixture first needs itself: first uses second uses first. Remove one of these uses.')
     assert.equal(await messageOf('never hands it over'), 'The fixture silent returned without calling use(). Call await use(value) once the value is set up.')
     const caught = await runNamed('catches a failed check')

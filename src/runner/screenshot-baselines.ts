@@ -363,8 +363,8 @@ export class AttemptScreenshots implements ScreenshotAccess {
   }
 }
 
-// The refusal of a picture the capture policy withheld. One withheld because a secret was on screen is R1's, in its form
-// (lane C4); one the config's own rules leave out is the config's, and keeps its plain words.
+// The refusal of a picture the capture policy withheld. One withheld because a secret was on screen is R1's, in its
+// form; one the config's own rules leave out is the config's, and keeps its plain words.
 function withheldPicture(decision: Extract<PixelDecision, { capture: false }>, redact: (text: string) => string): Failure {
   const happened = redact(decision.message)
   if (decision.withheld !== 'secret_entry') return failure('unsupported', happened)
