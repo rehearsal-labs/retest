@@ -7,9 +7,9 @@ import { hollowChecksWarning, mustCheckWarning, type HollowCheck, type MustCheck
  * The checks of a test's body that passed, as the runner wrote them: `page` it judged itself on a look it served, `value`
  * the test file's process judged on a value only it holds, such as `expect(1).toBe(1)`. `hollow` holds the passed checks
  * of the page, among `page`, that proved nothing about the app: each on a locator that matched nothing in the whole
- * test, or on a page a route of the test made up.
+ * test, or on a page a route of the test made up. `hooks` counts the passed checks of the page that hooks and fixtures made.
  */
-export type BodyChecks = { readonly page: number; readonly value: number; readonly hollow?: readonly HollowCheck[] }
+export type BodyChecks = { readonly page: number; readonly value: number; readonly hooks?: number; readonly hollow?: readonly HollowCheck[] }
 
 /** Everything an attempt checked, from the runner's own records: its body's checks, its host checks and its AI checks. */
 export type AttemptChecks = {
@@ -31,6 +31,7 @@ export function unprovenReason(checks: AttemptChecks): MustCheckReason | undefin
   const page = checks.body.page - hollow.length + checks.hostChecks.filter((check) => check.status === 'passed').length
   if (page > 0) return undefined
   if (hollow.length > 0) return hollow.some((check) => check.route !== undefined) ? 'made_up_page' : 'never_matched'
+  if ((checks.body.hooks ?? 0) > 0) return 'hook_checks'
   const other = checks.body.value + checks.evaluations.filter((record) => record.verdict !== 'not_run' && record.verdict !== 'cancelled').length
   return other > 0 ? 'page_not_checked' : 'no_checks'
 }

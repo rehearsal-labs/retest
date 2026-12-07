@@ -1,23 +1,28 @@
+import type { FixtureSet } from '../api/fixtures.ts'
 import type { Page } from './page.ts'
 import { withPlaywrightRules } from '../api/app-page.ts'
 import { declareDescribe, declareHook, declareTest } from '../api/declare.ts'
+import { extendFixtures, withFixtures as withExtended } from '../api/fixtures.ts'
 import { test as retestTest } from '../api/test.ts'
 import { guard, notYet } from './not-yet.ts'
 
 /** What a Playwright test function is handed. `page` is Retest's page for the run's app, under Playwright's names. */
 export type PlaywrightFixtures = { readonly page: Page }
 
-type TestBody = (fixtures: PlaywrightFixtures) => unknown
+type TestBody<Fixtures> = (fixtures: PlaywrightFixtures & Fixtures) => unknown
 
 /**
- * Playwright's `test`, as far as Retest runs it: tests, `describe` blocks, `beforeEach` and `afterEach` hooks and
- * steps. Every other member fails where it is read, naming itself.
+ * Playwright's `test`, as far as Retest runs it: tests, `describe` blocks, hooks, `extend` and steps. Every other member
+ * fails where it is read, naming itself.
  */
-export interface PlaywrightTest {
-  (title: string, body: TestBody): void
+export interface PlaywrightTest<Fixtures extends object = object> {
+  (title: string, body: TestBody<Fixtures>): void
   describe(title: string, body: () => void): void
-  beforeEach(body: TestBody): void
-  afterEach(body: TestBody): void
+  beforeEach(body: TestBody<Fixtures>): void
+  afterEach(body: TestBody<Fixtures>): void
+  beforeAll(body: () => unknown): void
+  afterAll(body: () => unknown): void
+  extend<Added extends object>(fixtures: { readonly [Name in keyof Added]: Added[Name] | ((fixtures: PlaywrightFixtures & Fixtures & Added, use: (value: Added[Name]) => Promise<void>) => Promise<void>) }): PlaywrightTest<Omit<Fixtures, keyof Added> & Added>
   step<T>(title: string, body: () => T | Promise<T>): Promise<T>
 }
 
@@ -56,24 +61,9 @@ function withFixtures(body: unknown): unknown {
   return (context: unknown, ...rest: unknown[]): unknown => Reflect.apply(body, undefined, [fixturesOf(context), ...rest])
 }
 
-function declare(title: unknown, ...rest: unknown[]): void {
-  if (rest.length > 1) throw notYet('test(title, details, body)')
-  declareTest(title, rest.map(withFixtures))
-}
-
 function describe(title: unknown, ...rest: unknown[]): void {
   if (rest.length > 1) throw notYet('test.describe(title, details, body)')
   declareDescribe(title, rest, test)
-}
-
-function beforeEach(body: unknown, ...extra: unknown[]): void {
-  if (extra.length > 0) throw notYet('test.beforeEach(title, body)')
-  declareHook('beforeEach', withFixtures(body), extra)
-}
-
-function afterEach(body: unknown, ...extra: unknown[]): void {
-  if (extra.length > 0) throw notYet('test.afterEach(title, body)')
-  declareHook('afterEach', withFixtures(body), extra)
 }
 
 function step<T>(title: string, body: () => T | Promise<T>, ...rest: unknown[]): Promise<T> {
@@ -92,12 +82,25 @@ function guardFunction<T extends object>(target: T, label: string): T {
   })
 }
 
+// A `test` from `extend()` hands its tests and hooks its fixtures too, each page finding by Playwright's rules.
+function makeTest<Fixtures extends object>(fixtures: FixtureSet | undefined): PlaywrightTest<Fixtures> {
+  const handed = (body: unknown): unknown => (fixtures === undefined ? withFixtures(body) : withExtended(fixtures, body, fixturesOf))
+  const declare = (title: unknown, ...rest: unknown[]): void => {
+    if (rest.length > 1) throw notYet('test(title, details, body)')
+    declareTest(title, rest.map(handed))
+  }
+  const each = (kind: 'beforeEach' | 'afterEach') => (body: unknown, ...extra: unknown[]): void => {
+    if (extra.length > 0) throw notYet(`test.${kind}(title, body)`)
+    declareHook(kind, handed(body), extra)
+  }
+  const once = (kind: 'beforeAll' | 'afterAll') => (body: unknown, ...extra: unknown[]): void => declareHook(kind, body, extra)
+  const extend = <Added extends object>(added: unknown): PlaywrightTest<Omit<Fixtures, keyof Added> & Added> => makeTest(extendFixtures(fixtures ?? new Map(), added))
+  return guardFunction(Object.assign(declare, { describe: guardFunction(describe, 'test.describe'), beforeEach: each('beforeEach'), afterEach: each('afterEach'), beforeAll: once('beforeAll'), afterAll: once('afterAll'), extend, step }), 'test')
+}
+
 /**
  * `test` as a Playwright test file imports it from `@playwright/test`.
  *
  * @example test('saves a task', async ({ page }) => { await page.goto('/') })
  */
-export const test: PlaywrightTest = guardFunction(
-  Object.assign(declare, { describe: guardFunction(describe, 'test.describe'), beforeEach, afterEach, step }),
-  'test',
-)
+export const test: PlaywrightTest = makeTest(undefined)

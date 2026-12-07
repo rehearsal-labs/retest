@@ -550,7 +550,7 @@ describe("Retest's Playwright compatibility layer", () => {
   describe("test under Retest's Playwright compatibility", () => {
     check('members Playwright has and Retest does not fail by name where they are read', () => {
       assert.equal(thrownBy(() => Reflect.get(playwrightTest, 'skip')).failure.message, notYet('test.skip'))
-      assert.equal(thrownBy(() => Reflect.get(playwrightTest, 'beforeAll')).failure.message, notYet('test.beforeAll'))
+      assert.equal(thrownBy(() => Reflect.get(playwrightTest, 'use')).failure.message, notYet('test.use'))
       assert.equal(thrownBy(() => Reflect.get(playwrightTest.describe, 'serial')).failure.message, notYet('test.describe.serial'))
       assert.equal(thrownBy(() => Reflect.get(playwrightTest, 'skip')).failure.class, 'unsupported')
     })

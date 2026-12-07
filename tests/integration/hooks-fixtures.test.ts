@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import { openApp } from './browser-harness.ts'
-import { childLog, configSource, eventsOf, filesHolding, runProject, testNamed, textHolds, writeProject } from './cli-harness.ts'
+import { childLogIfAny, configSource, eventsOf, filesHolding, resultOf, runProject, testNamed, textHolds, writeProject } from './cli-harness.ts'
 
 // test.beforeAll, test.afterAll and test.extend() fixtures: the order they run in, a failing beforeAll, tear-down after
-// a failed test, and R1, R2 and R4 as they apply to hooks and fixtures.
+// a failed test, afterAll when the process closes or ends first, and R1, R2 and R4 as they apply to hooks and fixtures.
 
 const orderTests = `import { expect, test as base } from '@rehearsal-labs/retest'
 
@@ -85,6 +85,46 @@ test('outside the block', async ({ page }) => {
 })
 `
 
+// The block's second test is not run, so its afterAll runs as the process closes; the file's afterAll fails there.
+const closingTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test.afterAll(() => {
+  throw new Error('the file reset failed')
+})
+
+test.describe('db', (test) => {
+  test.afterAll(() => console.log('order db afterAll'))
+
+  test('passes first', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByLabel('Title')).toBeVisible()
+  })
+
+  test('starts from a state its setup did not save', { state: 'broken' }, async ({ page }) => {
+    await page.goto('/')
+  })
+})
+`
+
+const brokenSetup = `import { test } from '@rehearsal-labs/retest'
+
+test.setup('broken', async () => {
+  throw new Error('no state today')
+})
+`
+
+// The test never lets the process answer, so Retest ends it before the block's afterAll can run.
+const timedOutTests = `import { test } from '@rehearsal-labs/retest'
+
+test.describe('slow', (test) => {
+  test.afterAll(() => console.log('order slow afterAll'))
+
+  test('never ends', { timeout: 1000 }, () => {
+    while (Date.now() > 0) {}
+  })
+})
+`
+
 const ruleTests = `import { expect, secret, test as base } from '@rehearsal-labs/retest'
 import type { Page } from '@rehearsal-labs/retest'
 
@@ -131,13 +171,16 @@ test('beforeAll, afterAll and fixtures run in order, a failing beforeAll fails i
     'tests/order.retest.ts': orderTests,
     'tests/before-all.retest.ts': failingBeforeAll,
     'tests/rules.retest.ts': ruleTests,
+    'tests/closing.retest.ts': closingTests,
+    'tests/broken.retest.ts': brokenSetup,
+    'tests/time-limit.retest.ts': timedOutTests,
   })
   const run = await runProject(t, root, { env: { RETEST_E2E_PASSWORD: TASK_APP_PASSWORD } })
   assert.equal(run.exit.code, 1, run.stderr)
 
   // Order: each block's beforeAll before its first test, fixtures around the test, the one used by another first, and
   // each block's afterAll after its last test, a failed one included.
-  const printed = (file: string) => childLog(run, file).split('\n').filter((line) => line.startsWith('order ')).map((line) => line.slice('order '.length))
+  const printed = (file: string) => childLogIfAny(run, file).split('\n').filter((line) => line.startsWith('order ')).map((line) => line.slice('order '.length))
   assert.deepEqual(printed('tests/order.retest.ts'), [
     'file beforeAll',
     'saving beforeAll',
@@ -166,8 +209,8 @@ test('beforeAll, afterAll and fixtures run in order, a failing beforeAll fails i
     ['beforeAll', 'beforeAll'],
     ['beforeAll', 'beforeAll'],
     ['beforeEach', 'beforeEach'],
-    ['fixture', 'form'],
     ['fixture', 'title'],
+    ['fixture', 'form'],
     ['afterEach', 'afterEach'],
     ['fixture', 'form'],
     ['fixture', 'title'],
@@ -180,7 +223,7 @@ test('beforeAll, afterAll and fixtures run in order, a failing beforeAll fails i
   const [firstInBlock, secondInBlock] = [testNamed(run, 'first in the block'), testNamed(run, 'second in the block')]
   assert.deepEqual([firstInBlock.status, firstInBlock.failure?.message], ['failed', 'Error: the seed failed'])
   assert.equal(secondInBlock.status, 'failed')
-  assert.equal(secondInBlock.failure?.message, 'test.beforeAll() failed in "first in the block", so this test did not start. Error: the seed failed')
+  assert.equal(secondInBlock.failure?.message, 'test.beforeAll() failed before "first in the block", so this test did not start. Error: the seed failed')
   const ranInBlock = eventsOf(run.events, 'action.completed').filter((event) => event.testId === firstInBlock.testId || event.testId === secondInBlock.testId)
   assert.deepEqual(ranInBlock, [], 'no test of the block ran its function')
   assert.deepEqual(printed('tests/before-all.retest.ts'), ['seeded afterAll'])
@@ -191,6 +234,24 @@ test('beforeAll, afterAll and fixtures run in order, a failing beforeAll fails i
   assert.deepEqual([checked.status, checked.warning], ['passed', undefined])
   assert.equal(mustCheckRule(testNamed(run, 'has no check of its own after a fixture that checks')), 'R2')
   assert.equal(mustCheckRule(testNamed(run, 'has no check of its own after a hook that checks')), 'R2')
+  assert.equal(
+    testNamed(run, 'has no check of its own after a hook that checks').warning?.message,
+    'Warning: R2 must-check\nOnly a hook or a fixture checked the page.\nAdd an expect() in the test itself.',
+  )
+
+  // An afterAll runs as the process closes when the block's later test is not run, and its failure fails the file.
+  assert.equal(testNamed(run, 'starts from a state its setup did not save').status, 'not_run')
+  assert.deepEqual(printed('tests/closing.retest.ts'), ['db afterAll'])
+  const fileFailure = (file: string) => resultOf(run).files.find((each) => each.file === file)?.failure?.message
+  const closingFailure = 'tests/closing.retest.ts threw an error while no test was running: test.afterAll() of the file failed: Error: the file reset failed'
+  assert.equal(fileFailure('tests/closing.retest.ts'), closingFailure)
+  // A process that ends before a block's afterAll says so, in result.json and in the terminal.
+  assert.equal(testNamed(run, 'never ends').failure?.class, 'timeout')
+  assert.deepEqual(printed('tests/time-limit.retest.ts'), [])
+  const notFinished = 'test.afterAll() of "slow" did not finish: the process for tests/time-limit.retest.ts ended first.'
+  assert.equal(fileFailure('tests/time-limit.retest.ts'), notFinished)
+  const printedFailures = eventsOf(run.events, 'file.failed').map((event) => event.failure.message)
+  assert.deepEqual(printedFailures.toSorted(), [notFinished, closingFailure].toSorted(), 'stdout, being the events, prints both')
 
   // R1: the secret a fixture typed is in no file the run wrote and nowhere in its output.
   assert.ok(filesHolding(run.output, '{{password}}').includes('events.jsonl'))

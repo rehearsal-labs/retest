@@ -174,8 +174,6 @@ type Described = {
   hostChecks: TestHostCheck[]
   hostEvaluations: AttemptHostCheck[]
   hostPreparations: TestPreparation[]
-  /** The id of the test the visit runs after this one, which the file's process needs for `afterAll`. */
-  next?: string
 }
 /**
  * `paths` names every module the file's process said it had loaded when the attempt ended. `leftOpen` holds the browsers
@@ -874,14 +872,15 @@ export class RunSession {
 
   // The process is closed before the visit's results are final, so an error it reports after its last test, or
   // an ending no test explains before it said it had finished, fails the file. The event keeps that failure for a run
-  // that stops before it finishes.
+  // that stops before it finishes. A process with `afterAll` hooks due runs them as it closes, in a test's time.
   async #closeVisit(child: TestFileProcess, file: string, ran: VisitRun, output: Output): Promise<void> {
     const record = this.#record(file)
     try {
-      const closed = await child.close(abortGraceMs)
+      const graceMs = child.afterAllDue.length > 0 ? this.#options.timeouts.test : abortGraceMs
+      const closed = await child.close(graceMs)
       record.tests.push(...ran.tests)
       if (!ran.loaded) return
-      const end = { file, closed, errors: child.errors, killed: child.killed, exitRecorded: ran.exitRecorded }
+      const end = { file, closed, errors: child.errors, killed: child.killed, exitRecorded: ran.exitRecorded, graceMs, afterAllDue: child.afterAllDue }
       // An ending that fails nothing is still written down, beside whatever the process printed as it ended.
       const note = endedAfterFinishing(end)
       if (note !== undefined) output.write('stderr', `${note}\n`)
@@ -966,9 +965,8 @@ export class RunSession {
     // earlier test imported is that test's, so a test's bundle is the same whichever tests ran before it.
     const hashes = new Map<string, string>()
     let known: readonly string[] = loaded.modules ?? []
-    for (const [index, attempt] of attempts.entries()) {
-      const next = attempts[index + 1]?.test.testId
-      const described = { ...this.#describe(attempt, planned), ...(next === undefined ? {} : { next }) }
+    for (const attempt of attempts) {
+      const described = this.#describe(attempt, planned)
       const modules: AttemptModules = { collected: loaded.modules, known, hashes }
       const outcome: TestOutcome = declared.has(described.testId)
         ? await this.#runAttempt(child, described, planned, { notRunReason: laterTests, worker, modules })
@@ -1660,7 +1658,6 @@ export class RunSession {
       testId: id,
       attemptId,
       ...(variant === undefined ? {} : { variant }),
-      ...(described.next === undefined ? {} : { next: described.next }),
       timeouts,
       emit: (body, origin, named) => {
         const sequence = this.#emitFor(described, body, origin)

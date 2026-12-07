@@ -84,7 +84,7 @@ export function declareHook(kind: 'beforeEach' | 'afterEach' | 'beforeAll' | 'af
   if (location === undefined) return problem(collection, `Retest could not find where this test.${kind}() is declared.`, location)
   const taken = once ? namesTaken(fn) : []
   const instead = kind === 'beforeAll' ? 'beforeEach' : 'afterEach'
-  if (taken.length > 0) return problem(collection, `test.${kind}() runs once for all the tests of its block, so it is given no ${listWords(taken, 'or')}. Use test.${instead}() for that.`, location)
+  if (taken === undefined || taken.length > 0) return problem(collection, `test.${kind}() runs once for its whole block, so its function takes nothing. Use test.${instead}() to get a page or a fixture.`, location)
   collection.block[kind].push({ body: fn, location })
 }
 

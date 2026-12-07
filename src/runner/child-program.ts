@@ -5,7 +5,7 @@ import { inspect } from 'node:util'
 import { currentScope } from '../api/context.ts'
 import { failureFrom, fromEarlierTest } from '../api/failure.ts'
 import { collectFile, findTest, reportCollectionProblem, sourceRoot } from '../api/registry.ts'
-import { TestRun, type OpenBlocks } from '../api/test-run.ts'
+import { TestRun, type OpenBlocks, type TestRunOptions } from '../api/test-run.ts'
 import { explainLoadFailure, loadedModules, useProject, withSentence } from '../loader/project.ts'
 import { playwrightArgument } from '../loader/resolve.ts'
 import { failure } from '../protocol/failures.ts'
@@ -20,7 +20,9 @@ type RunMessage = Extract<ParentMessage, { type: 'run' }>
 let current: TestRun | undefined
 let lastCommandId = 0
 // The blocks whose beforeAll hooks have run in this process and whose afterAll hooks have not.
-const openBlocks: OpenBlocks['open'] = new Map()
+const openBlocks: OpenBlocks = new Map()
+// The last test's options, with which the afterAll hooks still due run when the parent closes the process.
+let lastRun: TestRunOptions | undefined
 // Lane D9: how long a test's process waits for its connections to the browsers it joined through raw access to end.
 const rawLeaveMs = 2000
 // Set once an error outside any test is on its way to the parent; the process then ends with that error.
@@ -77,7 +79,7 @@ function receive(message: ParentMessage): void {
     case 'abort':
       return current?.abort()
     case 'close':
-      return closeAfterQueuedWork()
+      return void closeBlocks().then(closeAfterQueuedWork)
     // Review 3, finding 2: said back at once, so the parent knows everything this process sent before is in.
     case 'end-heard':
       return send({ type: 'end-heard', testId: message.testId, attemptId: message.attemptId })
@@ -115,13 +117,22 @@ function explained(problem: Failure): Failure {
   return explanation === undefined ? problem : { ...problem, message: withSentence(problem.message, explanation) }
 }
 
-async function run({ testId, attemptId, timeouts, apps, addresses, next }: RunMessage): Promise<void> {
+// The afterAll hooks still due run before the process finishes. No test is running then, so a failure fails the file.
+async function closeBlocks(): Promise<void> {
+  if (lastRun === undefined || openBlocks.size === 0) return
+  const testRun = new TestRun(lastRun)
+  current = testRun
+  for (const problem of await testRun.closeBlocks(openBlocks)) send({ type: 'process-error', failure: problem })
+  current = undefined
+}
+
+async function run({ testId, attemptId, timeouts, apps, addresses }: RunMessage): Promise<void> {
   const found = findTest(testId)
   if (found === undefined) {
     const unknown = failure('test_error', `This file has no test with the id ${JSON.stringify(testId)}.`)
     return send({ type: 'test-finished', testId, attemptId, status: 'failed', failure: unknown, assertionCount: 0, durationMs: 0 })
   }
-  const testRun = new TestRun({
+  lastRun = {
     testId,
     attemptId,
     name: found.test.name,
@@ -133,10 +144,10 @@ async function run({ testId, attemptId, timeouts, apps, addresses, next }: RunMe
     nextCommandId: () => ++lastCommandId,
     ...(found.test.raw === true ? { raw: true } : {}),
     ...(addresses === undefined ? {} : { addresses }),
-  })
+  }
+  const testRun = new TestRun(lastRun)
   current = testRun
-  const nextBlocks = next === undefined ? [] : (findTest(next)?.test.hooks.blocks ?? [])
-  const verdict = await testRun.execute(found.test, { open: openBlocks, next: nextBlocks })
+  const verdict = await testRun.execute(found.test, openBlocks)
   // Lane D9: the browsers the test joined through raw access are let go before it reports; the parent ends them.
   await testRun.leaveRaw(rawLeaveMs)
   if (current === testRun) current = undefined

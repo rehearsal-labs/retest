@@ -19,12 +19,15 @@ type NoFixtures = Record<never, never>
 /** What a test's or a hook's function receives: its apps' pages, and the fixtures of the `test` that declared it. */
 type ContextWith<Names extends AppName, Fixtures extends object> = [keyof Fixtures] extends [never] ? ContextFor<Names> : ContextFor<Names> & Fixtures
 
+/** The fixtures of a `test` once `Added` are added: a fixture of the same name is replaced. */
+type Extended<Fixtures extends object, Added extends object> = Omit<Fixtures, keyof Added> & Added
+
 /**
- * The fixtures `test.extend()` adds, by name. Each is a value, or a function that sets the value up from the pages and
- * fixtures it names, hands it to the test with `use`, and tears it down once `use` returns.
+ * The fixtures `test.extend()` adds, by name. Each is a value other than a function, or a function that sets the value
+ * up from the pages and fixtures it names, hands it to the test with `use`, and tears it down once `use` returns.
  */
 type FixtureDefinitions<Added extends object, Available> = {
-  readonly [Name in keyof Added]: Added[Name] | ((fixtures: Available, use: (value: Added[Name]) => Promise<void>) => Promise<void>)
+  readonly [Name in keyof Added]: (Added[Name] extends (...args: never[]) => unknown ? never : Added[Name]) | ((fixtures: Available, use: (value: Added[Name]) => Promise<void>) => Promise<void>)
 }
 
 // Written out so a setup declared before registering prints the message itself, not the alias `Unregistered`.
@@ -135,15 +138,16 @@ export interface Test<Inherited extends AppName = never, Fixtures extends object
    */
   afterEach(fn: Body<ContextWith<Inherited, Fixtures>>): void
   /**
-   * Runs once in the file's process, before the first test of this file or block that runs, outermost blocks first. It
-   * is given no page and no fixture. When it fails, that test and every later test of the block fail with its failure.
+   * Runs once in the file's process, before the first test of this file or block. Outer blocks run theirs first. Its
+   * function takes nothing. When it fails, the block's tests fail and their functions do not run.
    *
    * @example test.beforeAll(async () => { await fetch('http://127.0.0.1:3000/api/reset', { method: 'POST' }) })
    */
   beforeAll(fn: () => void | Promise<void>): void
   /**
-   * Runs once after the last test of this file or block that runs, innermost blocks first, even when tests failed. It
-   * is given no page and no fixture, and its failures are that last test's.
+   * Runs once after the last test of this file or block, inner blocks first, even when tests failed. Its function takes
+   * nothing. It runs as the next test outside the block starts, or as the file's process closes. A failure fails that
+   * test, or the file.
    *
    * @example test.afterAll(async () => { await fetch('http://127.0.0.1:3000/api/reset', { method: 'POST' }) })
    */
@@ -191,9 +195,9 @@ export interface Test<Inherited extends AppName = never, Fixtures extends object
    */
   evaluate<const Judge extends JudgeName = DefaultJudgeName & JudgeName>(check: EvaluateCheck<Judge>): Promise<void>
   /**
-   * A `test` whose tests and hooks are also given these fixtures. A fixture is set up the first time a function of a
-   * test names it, and torn down after the test's afterEach hooks, the last set up first. Retest reads the names from
-   * the function's first parameter, written as `{ ... }`.
+   * A `test` whose tests and hooks also get these fixtures. A fixture is set up the first time a function of a test names
+   * it. It is torn down after the test's afterEach hooks, the last set up first. Retest reads the names from the
+   * function's first parameter, written as `{ ... }`. A fixture that names itself gets the page or fixture it replaces.
    *
    * @example
    * const test = base.extend<{ list: TaskList }>({
@@ -202,7 +206,7 @@ export interface Test<Inherited extends AppName = never, Fixtures extends object
    *   },
    * })
    */
-  extend<Added extends object>(fixtures: FixtureDefinitions<Added, ContextWith<Inherited, Fixtures & Added>>): Test<Inherited, Fixtures & Added>
+  extend<Added extends object>(fixtures: FixtureDefinitions<Added, ContextWith<Inherited, Extended<Fixtures, Added>>>): Test<Inherited, Extended<Fixtures, Added>>
 }
 
 // Every argument is checked when the file loads, because JavaScript callers have no types. A `test` from `test.extend()`
@@ -223,7 +227,7 @@ function makeTest<Inherited extends AppName, Fixtures extends object>(fixtures: 
     setup: (state: unknown, ...rest: unknown[]): void => declareSetup(state, given(rest)),
     step,
     evaluate,
-    extend: <Added extends object>(added: FixtureDefinitions<Added, ContextWith<Inherited, Fixtures & Added>>) => makeTest<Inherited, Fixtures & Added>(extendFixtures(fixtures ?? new Map(), added)),
+    extend: <Added extends object>(added: FixtureDefinitions<Added, ContextWith<Inherited, Extended<Fixtures, Added>>>) => makeTest<Inherited, Extended<Fixtures, Added>>(extendFixtures(fixtures ?? new Map(), added)),
   })
   // Playwright Test's members Retest leaves out fail by name where they are used, and stay out of the types (left-out.ts).
   refuseLeftOut(self, 'test')
