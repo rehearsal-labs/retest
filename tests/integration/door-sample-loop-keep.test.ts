@@ -253,7 +253,7 @@ function sameWords(text: string): string {
     .trimEnd()
     .replace(/\bs\d+\b/g, 's#')
     .replace(/\b\d+:\d\d\b/g, '#:##')
-    .replace(/\b\d+\.\ds\b/g, '#.#s')
+    .replace(/\b\d+(\.\d)?s\b/g, '#.#s')
     .replace(/\b\d+ ms\b/g, '# ms')
 }
 
