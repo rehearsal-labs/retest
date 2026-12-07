@@ -269,6 +269,8 @@ export type ReleaseOptions = {
   readonly whenFree: (part: ResourceNeed) => Promise<void> | undefined
   readonly giveBackSessions: (sessions: SessionLease) => boolean
   readonly ending: boolean
+  /** Keeps the locks until it settles, with no bound, as while a file's `afterAll` hooks may run as its process closes. */
+  readonly locksUntil?: Promise<void> | undefined
 }
 
 /** What did not come free within its time once the attempt let go, which stays held until it is, and what had really come back by then. */
@@ -335,8 +337,9 @@ export class ResourceLease {
 
   /**
    * Gives back everything in the reverse of the acquisition order: sessions by the caller's rule, then each data folder,
-   * device and desktop once it is free, then the locks. A part not free within `releaseWithinMs` expires the lease and
-   * stays held until it is, and the rest is given back. A second call waits for the first.
+   * device and desktop once it is free, then the locks, once `locksUntil` settles. A part not free within
+   * `releaseWithinMs` expires the lease and stays held until it is, and the rest is given back. A second call waits for
+   * the first.
    */
   release(options: ReleaseOptions): Promise<void> {
     this.#releasing ??= this.#release(options)
@@ -355,12 +358,17 @@ export class ResourceLease {
     if (left.length > 0) this.#expire(left)
   }
 
-  async #release({ whenFree, giveBackSessions, ending }: ReleaseOptions): Promise<void> {
+  async #release({ whenFree, giveBackSessions, ending, locksUntil }: ReleaseOptions): Promise<void> {
     const deadline = new Deadline(Math.min(Math.max(0, this.releaseWithinMs), maxTimeout))
     const stuck: ResourceNeed[] = []
     for (const need of releaseOrder(this.covers)) {
       if (need.kind === 'sessions') {
         if (this.sessions !== undefined && giveBackSessions(this.sessions)) this.#released.add(need)
+        continue
+      }
+      if (need.kind === 'lock' && locksUntil !== undefined) {
+        this.#pending.set(need, locksUntil)
+        void locksUntil.then(() => this.#giveBack(need))
         continue
       }
       const free = need.kind === 'lock' ? undefined : freeSignal(whenFree, need)

@@ -38,8 +38,8 @@ export type TestRecord = TestDescription & {
 export type FileRecord = {
   file: string
   collection?: EventOfType<'collection.completed'> | EventOfType<'collection.failed'>
-  /** The file's process failed outside its tests. */
-  failed?: EventOfType<'file.failed'>
+  /** Each of the file's processes that failed outside its tests, in the order they said so. */
+  failed: EventOfType<'file.failed'>[]
   tests: TestRecord[]
 }
 
@@ -145,7 +145,7 @@ export class RunRecord {
         this.#file(event.file).collection = event
         return
       case 'file.failed':
-        this.#file(event.file).failed = event
+        this.#file(event.file).failed.push(event)
         return
       case 'test.started': {
         const base = event.repeat === undefined ? undefined : this.test(event.testId, event.variantKey)
@@ -217,7 +217,7 @@ export class RunRecord {
   #file(name: string): FileRecord {
     const existing = this.files.get(name)
     if (existing !== undefined) return existing
-    const file: FileRecord = { file: name, tests: [] }
+    const file: FileRecord = { file: name, failed: [], tests: [] }
     this.files.set(name, file)
     return file
   }

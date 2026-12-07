@@ -10,8 +10,8 @@ import { testSelected, variantSelected } from './selection.ts'
 /** One run of a test: the target each of its apps uses. */
 export type Attempt = { test: PlannedTest; targets: Variant; repeat?: number }
 
-/** Attempts that run one after another in one process for their file. */
-export type Visit = { file: string; attempts: Attempt[] }
+/** Attempts that run one after another in one process for their file. `target` names it when its file has several. */
+export type Visit = { file: string; attempts: Attempt[]; target?: string }
 
 /**
  * The visits in order, how many attempts the selection chose, before setups were added, and the chosen attempts of
@@ -112,9 +112,11 @@ export type Phases = { setups: Visit[][]; tests: Visit[] }
 
 /**
  * Splits the visits into the setup phase and the test phase. A setup starts only from states saved on its own target,
- * so each target's setups form a lane that needs no other. A file's tests on their first targets are one visit, on their
- * second targets the next, and so on: the workers can run a file's targets side by side. A test's repeats on one target
- * stay in that target's visit, in order.
+ * so each target's setups form a lane that needs no other. A file whose tests each have one variant is one visit. In any
+ * other file, each variant its tests run on is a visit, in the order the tests plan them, so the workers can run a file's
+ * targets side by side. A test with one variant joins the visit of that variant, or else the first whose targets agree
+ * with its own on every app they share, or else the first. Every visit keeps its attempts in order, a test's repeats
+ * together.
  *
  * @example phasesOf(scheduleRun(plan, {}, true).visits).tests.length
  */
@@ -129,25 +131,27 @@ export function phasesOf(visits: readonly Visit[]): Phases {
       if (last?.file === file) last.attempts.push(own)
       else lanes.set(key, [...lane, { file, attempts: [own] }])
     }
-    tests.push(...byRun(attempts.filter((attempt) => attempt.test.registered.setup !== true)).map((own) => ({ file, attempts: own })))
+    const split = byVariant(attempts.filter((attempt) => attempt.test.registered.setup !== true))
+    tests.push(...[...split].map(([target, each]) => ({ file, attempts: each, ...(split.size > 1 ? { target } : {}) })))
   }
   return { setups: [...lanes.values()], tests }
 }
 
-// Each test's runs on its first target, then on its second, and so on, each in the order the attempts came, so a
-// test's repeats on one target stay together.
-function byRun(attempts: readonly Attempt[]): Attempt[][] {
-  const runs: Attempt[][] = []
-  const targets = new Map<string, string[]>()
+// A file's attempts by the variant they run on, as `phasesOf` says, by its key; one visit with no key when none of its
+// tests has several variants.
+function byVariant(attempts: readonly Attempt[]): Map<string, Attempt[]> {
+  const spread = attempts.filter((attempt) => attempt.test.variants.length > 1)
+  if (spread.length === 0) return new Map<string, Attempt[]>(attempts.length === 0 ? [] : [['', [...attempts]]])
+  const chosen = new Set(spread.map((attempt) => variantKey(attempt.targets)))
+  const planned = new Map(spread.flatMap((attempt) => attempt.test.variants).map((variant): [string, Variant] => [variantKey(variant), variant]))
+  const keys = [...planned.keys()].filter((key) => chosen.has(key))
+  const visits = new Map(keys.map((key): [string, Attempt[]] => [key, []]))
   for (const attempt of attempts) {
-    const seen = targets.get(attempt.test.testId) ?? []
     const key = variantKey(attempt.targets)
-    const known = seen.includes(key) ? seen : [...seen, key]
-    targets.set(attempt.test.testId, known)
-    const run = known.indexOf(key)
-    runs[run] = [...(runs[run] ?? []), attempt]
+    const agrees = (other: string): boolean => Object.entries(planned.get(other) ?? {}).every(([app, target]) => (attempt.targets[app] ?? target) === target)
+    visits.get(visits.has(key) ? key : (keys.find(agrees) ?? keys[0] ?? ''))?.push(attempt)
   }
-  return runs
+  return visits
 }
 
 /** An attempt's identity in a run: its test id and its variant's key. */

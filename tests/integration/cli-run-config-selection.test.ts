@@ -599,8 +599,8 @@ test('an app with two targets runs its test on each, and a run of two such apps 
     ['web=chrome', browserPath(), versions.chrome],
     ['web=testing', secondBrowserPath(), versions.testing],
   ])
-  const inConfigOrder = resultOf(run).browsers?.map((browser) => `${browser.app}=${browser.target?.name}`)
-  assert.deepEqual(inConfigOrder, ['web=chrome', 'web=testing', 'admin=chrome', 'admin=testing'], 'the config names web first, and chrome before testing')
+  const listed = resultOf(run).browsers?.map((browser) => `${browser.app}=${browser.target?.name}`)
+  assert.deepEqual(listed, ['admin=chrome', 'admin=testing', 'web=chrome', 'web=testing'], 'by app, then target')
   const pids = new Map(browsers.map((event) => [event.executablePath, event.pid]))
   assert.equal(pids.size, 2, 'targets on the same executable share one browser process')
   for (const event of [...eventsOf(run.events, 'test.started'), ...eventsOf(run.events, 'action.completed'), ...eventsOf(run.events, 'assertion.passed')]) {

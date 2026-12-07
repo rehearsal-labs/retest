@@ -516,6 +516,21 @@ describe('scheduleRun', () => {
     assert.deepEqual(repeated.map((visit) => visit.attempts.map((attempt) => `${variantKey(attempt.targets)} ${attempt.repeat}`)), [['web=stable 1', 'web=stable 2'], ['web=beta 1', 'web=beta 2']])
   })
 
+  test("a file's visits split by target whichever targets its tests ran on last, and a test limited to one target joins its visit", () => {
+    const pair = configOf({ apps: { web: appWith('one', 'two'), admin: appWith('x', 'y') }, defaultApp: 'web', runs: [{ web: 'two', admin: 'x' }] })
+    const file = planOf(pair, { 'tests/a.retest.ts': [registered('first', 2), registered('second', 4), registered('syncs', 6, { apps: ['web', 'admin'] })] })
+    const lastFailed = [
+      { testId: 'tests/a.retest.ts > first', variantKey: 'web=two', status: 'failed' as const },
+      { testId: 'tests/a.retest.ts > second', variantKey: 'web=one', status: 'failed' as const },
+      { testId: 'tests/a.retest.ts > second', variantKey: 'web=two', status: 'failed' as const },
+    ]
+    const again = phasesOf(scheduleRun(file, { lastFailed }, true).visits).tests
+    assert.deepEqual(named(again), ['tests/a.retest.ts: second web=one', 'tests/a.retest.ts: first web=two, second web=two'])
+    assert.deepEqual(again.map((visit) => visit.target), ['web=one', 'web=two'])
+    const limited = phasesOf(scheduleRun(file, {}, true).visits).tests
+    assert.deepEqual(named(limited), ['tests/a.retest.ts: first web=one, second web=one', 'tests/a.retest.ts: first web=two, second web=two, syncs admin=x,web=two'])
+  })
+
   test('a setup the selection leaves out still runs, for the targets its dependents use and no others', () => {
     const schedule = scheduleRun(plan, { tags: { kind: 'tag', tag: 'smoke' }, targets: { web: 'beta' } }, true)
     assert.deepEqual(visits(schedule), ['tests/sign-in.retest.ts: signed-in web=beta', 'tests/archive.retest.ts: archives web=beta'])

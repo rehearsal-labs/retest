@@ -9,6 +9,7 @@ import { withFinalBundle } from '../protocol/execution.ts'
 import { failure, withAlso } from '../protocol/failures.ts'
 import { eventsFile, resultFile } from '../protocol/run-folder.ts'
 import { recordEvents, type FileRecord, type RunRecord, type TestRecord } from '../reporters/run-record.ts'
+import { firstBrowsers } from '../reporters/targets.ts'
 import { attemptEvidence, runEvidence } from '../runner/evidence-status.ts'
 import { countTests } from '../runner/outcome.ts'
 
@@ -22,9 +23,9 @@ export class RunFolderReadError extends Error {
  * incomplete, with status `error` and exit code 2, so it can never read as a completed pass. A test that
  * started and never finished is an `error`; a test that never started did not run. A test lists the host
  * checks its events recorded; one the run stopped before it ended has no event and is never listed as passed.
- * A file keeps the failure of its process that `file.failed` recorded. The run's failure says whether it
- * stopped early or finished without its result, and `run.narrowed` keeps how `test.only` narrowed it. A run that
- * finished lists only the tests it chose, as its `result.json` would.
+ * A file keeps every failure of its processes that `file.failed` recorded, joined as `result.json` joins them. The
+ * run's failure says whether it stopped early or finished without its result, and `run.narrowed` keeps how `test.only`
+ * narrowed it. A run that finished lists only the tests it chose, as its `result.json` would.
  *
  * @example rebuildResult(readEvents(text).events).complete // false
  */
@@ -45,8 +46,8 @@ export function rebuildResult(events: readonly RetestEvent[]): RunResult {
     if (test.recordings === undefined) continue
     test.recordings = test.recordings.map((recording) => recording.path !== undefined && pending.has(recording.path) ? { ...recording, removalPending: true } : recording)
   }
-  // A target's further browsers are events of their own; the result lists each target once, by its first.
-  const browsers = record.browsers.filter((event) => event.instance === undefined).map(browserInfo)
+  // A target's further browsers are events of their own; the result lists each target once, by its first told.
+  const browsers = firstBrowsers(record.browsers).map(browserInfo)
   const [browser = null] = browsers
   const narrowed = record.narrowed === undefined ? {} : { narrowed: { only: record.narrowed.only, kept: record.narrowed.kept, collected: record.narrowed.collected } }
   return {
@@ -109,7 +110,8 @@ function fileResult(file: FileRecord, { endMs, finished, removed, repeatEach }: 
       tests: [],
     }
   }
-  const failed = file.failed === undefined ? {} : { failure: file.failed.failure }
+  const [first, ...rest] = file.failed.map((event) => event.failure)
+  const failed = first === undefined ? {} : { failure: withAlso(first, rest) }
   const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : expandRepeats(file.tests, collection === undefined ? undefined : repeatEach)
   return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => retried(test, endMs, removed)) }
 }
