@@ -74,7 +74,7 @@ const options = {
   }),
   retries: value({
     placeholder: '<n>',
-    description: `How many times a test that failed or ended in an error runs again,\nfrom 0 to ${maxRetries}. A test that passes on a retry is unsteady, never passed.\nA test that ran out of time or whose process crashed is not retried.\nDefault: the config's retries, or 0`,
+    description: `How many times a test that failed or ended in an error runs again,\nfrom 0 to ${maxRetries}. A test that passes on a retry is unsteady, never passed.\nNo retry runs after a time limit, a crashed process or a lost app server.\nDefault: the config's retries, or 0`,
   }),
   shard: value({ placeholder: '<i/n>', description: 'Run one share of the test files, such as 1/3.\nAn empty share exits 0 when other shares have tests' }),
   'repeat-each': value({ placeholder: '<n>', description: 'Run each chosen test n times.\nEvery repeat is its own result' }),

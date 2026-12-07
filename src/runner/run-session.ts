@@ -1012,12 +1012,13 @@ export class RunSession {
 
   // A test that failed or ended in an error runs again in the same process, up to the run's retries, while the process
   // lives and the run goes on. Its result stays its first attempt's, failure included (R5). It is unsteady only when a
-  // retry passed with no warning: a retry that passed with one proves nothing, so the next retry runs.
+  // retry passed with no warning: a retry that passed with one proves nothing, so the next retry runs. A server of the
+  // test's apps that is gone stays gone, so no retry runs against it and the attempt that lost it stands (R4).
   async #runRetried(child: TestFileProcess, attempt: Attempt, described: Described, planned: Planned, place: { notRunReason: Failure | undefined; worker: number; modules: AttemptModules }): Promise<TestOutcome> {
     const first = await this.#runAttempt(child, described, planned, place)
     let last = first
     let attempts = 1
-    while (retryable(last.result) && attempts <= this.#retries && last.laterTests === undefined && child.exit === undefined && this.#stopReason === undefined) {
+    while (retryable(last.result) && attempts <= this.#retries && last.laterTests === undefined && child.exit === undefined && this.#stopReason === undefined && (await this.#servers.lost(described.test.apps)) === undefined) {
       const modules = { ...place.modules, known: last.paths ?? place.modules.known }
       last = await this.#runAttempt(child, { ...this.#describe(attempt, planned), retry: attempts }, planned, { ...place, modules })
       attempts += 1

@@ -98,7 +98,7 @@ function orderShares(shares: readonly ShareFolder[]): [ShareFolder, ...ShareFold
 
 function mergeFiles(shares: readonly ShareFolder[]): { files: FileResult[]; skipped: Set<string> } {
   const byFile = new Map<string, FileResult>()
-  const setups = new Map<string, { file: FileResult; index: number; test: TestResult }>()
+  const setups = new Map<string, { file: FileResult; index: number; test: TestResult; share: ShareFolder }>()
   const seen = new Map<string, string>()
   const skipped = new Set<string>()
   for (const share of shares) for (const file of share.folder.result.files) {
@@ -115,14 +115,21 @@ function mergeFiles(shares: readonly ShareFolder[]): { files: FileResult[]; skip
         continue
       }
       const prior = setups.get(key)
-      if (prior === undefined) setups.set(key, { file: target, index: target.tests.push(test) - 1, test })
+      if (prior === undefined) setups.set(key, { file: target, index: target.tests.push(test) - 1, test, share })
       else if (setupRank[test.status] > setupRank[prior.test.status]) {
-        if (prior.test.attemptId !== '') skipped.add(prior.test.attemptId)
+        for (const id of attemptIds(prior.share, prior.test)) skipped.add(id)
         prior.file.tests[prior.index] = prior.test = test
-      } else if (test.attemptId !== '') skipped.add(test.attemptId)
+        prior.share = share
+      } else for (const id of attemptIds(share, test)) skipped.add(id)
     }
   }
   return { files: [...byFile.values()].sort((left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0)), skipped }
+}
+
+// Each attempt of a setup in one share, its retries among them, so a copy the merge drops leaves none of its events.
+function attemptIds(share: ShareFolder, test: TestResult): string[] {
+  const retries = share.folder.events.flatMap((event) => (event.type === 'test.started' && event.retry !== undefined && event.testId === test.testId && event.variantKey === test.variantKey ? [event.attemptId] : []))
+  return test.attemptId === '' ? retries : [test.attemptId, ...retries]
 }
 
 function mergeEvents(shares: readonly ShareFolder[], result: RunResult, skipped: ReadonlySet<string>): RetestEvent[] {
