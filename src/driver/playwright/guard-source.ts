@@ -483,9 +483,10 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       return
     }
     const starts = type === 'pointerdown' || ((type === 'touchstart' || type === 'mousedown') && !armed.pressOpen)
+    // A press at a point of the page names no element: every press the page's own document hears reaches it.
     if (starts) {
       armed.pressOpen = true
-      if (inside(armed.hitTarget, target)) {
+      if (armed.whole || inside(armed.hitTarget, target)) {
         armed.press = 'reached'
         armed.pressesReached += 1
         return
@@ -505,7 +506,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       armed.stopped += 1
       return
     }
-    if (inside(armed.hitTarget, target)) return
+    if (armed.whole || inside(armed.hitTarget, target)) return
     stop(event)
     armed.stopped += 1
     if (armed.press === null) intercept(armed, type, target)

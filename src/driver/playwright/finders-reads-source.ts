@@ -187,6 +187,9 @@ export const readFactsSource: string = String.raw`
     }
     return facts
   }
-  const textsOf = (found) => (found.some((element) => holdsSecretText(element) || insideSecretText(element)) ? { withheld: 'secret' } : { texts: found.map((element) => (element.textContent === null ? '' : element.textContent)) })
+  // A match that is not an HTML element has no innerText, as the read of one match says (innerText: null).
+  const matchText = (element, inner) => (inner ? element.innerText : element.textContent === null ? '' : element.textContent)
+  const unfitInner = (found, inner) => inner && found.some((element) => !(element instanceof HTMLElement))
+  const textsOf = (found, inner) => (found.some((element) => holdsSecretText(element) || insideSecretText(element)) ? { withheld: 'secret' } : unfitInner(found, inner) ? { innerText: null } : { texts: found.map((element) => matchText(element, inner)) })
 `
 

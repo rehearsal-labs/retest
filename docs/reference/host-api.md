@@ -5,7 +5,7 @@ After this page you can run Retest programmatically from Node.js, enforce parent
 ## Package entry points
 
 - `@rehearsal-labs/retest`: test authoring API (`test`, `expect`, `secret`, `inbox`, `defineConfig`, browser helpers, `EvaluatorFactory`, `OptionChoice`, `ScrollDelta`, `SecretContext`, `InboxContext`, `InboxMessage`).
-- `@rehearsal-labs/retest/runner`: `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
+- `@rehearsal-labs/retest/runner`: `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `Shard`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
 - `@rehearsal-labs/retest/protocol`: event/result/command/failure types and schemas, `parse`, `testId`, `testTitle`, `eventSchemaUrl`, `resultSchemaUrl`, `eventsFile`, `resultFile`, `logsFolder`, `formatSessionId`, `testWarning`, `isWarned`, `mustCheckRule`, `rawAccessUsed`, `passedWithRawAccess`.
 - `@rehearsal-labs/retest/agent`: `AgentHost` and `AgentSession` for browser automation without test files.
 - `@rehearsal-labs/retest/playwright`: Playwright compatibility entry used by `--playwright`.
@@ -50,7 +50,9 @@ Key `RunOptions` fields:
 - `signal`: `AbortSignal` to stop a run cleanly (`'SIGTERM'` exits 143; `'SIGINT'` or a `Failure` object exits 130).
 - `testEnvironment`: explicit environment passed to test processes (`env()` secret variables are always removed).
 - `forbidOnly`: message string that refuses `test.only` before any test starts.
-- `strict`: `true` exits 2 on rule warnings and refuses `{ raw: true }` tests.
+- `strict`: defaults to `true` (or the config's `strict` when omitted). Exits 2 on rule warnings (class `no_assertions`, labelled `Warning in a strict run`) and refuses `{ raw: true }` tests. Set `false` to let warned runs exit 0 and run `{ raw: true }` tests.
+- `shard`: `{ current, total }` (from 1) to run one share of the test files and write a selection fingerprint into `result.json`.
+- `repeatEach`: whole number from 1 to run each chosen test that many times (setups run once per target).
 - `diagnostics` and `recording`: override config blocks for one run; `media: { executable, ffmpeg? }` overrides native media binaries.
 - `lastRunFile`: custom path or `false` to skip writing `.retest/last-run.json`.
 - Multiple `runFiles` calls can run concurrently in one process with separate roots and output folders.

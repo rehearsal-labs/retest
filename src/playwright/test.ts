@@ -4,8 +4,8 @@ import { declareDescribe, declareHook, declareTest } from '../api/declare.ts'
 import { test as retestTest } from '../api/test.ts'
 import { guard, notYet } from './not-yet.ts'
 
-/** What a Playwright test function is handed. `page` is Retest's page for the run's app, under Playwright's names. */
-export type PlaywrightFixtures = { readonly page: Page }
+/** What a Playwright test function is handed: Retest's page for the run's app, under Playwright's names, and its `request`. */
+export type PlaywrightFixtures = { readonly page: Page; readonly request: Page['request'] }
 
 type TestBody = (fixtures: PlaywrightFixtures) => unknown
 
@@ -23,8 +23,8 @@ export interface PlaywrightTest {
 
 /**
  * Playwright hands a test its fixtures; Retest hands it a context with `page`, whose locators find by Playwright's
- * rules where Retest can follow them. Any other fixture a test takes, such as `context`, `browser` or `request`, fails
- * by name when the test reads it.
+ * rules where Retest can follow them, and `request`, the page's own. Any other fixture a test takes, such as `context`
+ * or `browser`, fails by name when the test reads it.
  *
  * @example fixturesOf(context).browser // throws: The browser fixture is not supported yet …
  */
@@ -38,6 +38,7 @@ export function fixturesOf(context: unknown): unknown {
     {
       get(_fixtures, property) {
         if (typeof property === 'symbol') return Reflect.get(context, property, context)
+        if (property === 'request' && 'page' in context) return Reflect.get(Object(Reflect.get(context, 'page', context)), 'request')
         if (!(property in context)) throw notYet(`The ${property} fixture`)
         const value: unknown = Reflect.get(context, property, context)
         if (property !== 'page' || typeof value !== 'object' || value === null) return value

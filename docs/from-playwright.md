@@ -46,7 +46,7 @@ Unsupported Playwright APIs fail at the exact line as `unsupported`, naming the 
 ## Key differences when moving to `.retest.ts`
 
 1. **Whole-text matching (R9).** In `.retest.ts` files, `getByText('Saved')`, `getByRole('button', { name: 'Save' })`, `getByLabel`, `getByPlaceholder` and `filter({ hasText })` match the whole trimmed text, case-sensitive. Use `{ exact: false }` or a `RegExp` (such as `/Saved/i`) for partial matches.
-2. **Trust rules (R1 to R9).** No `force: true`; no retries after input is sent; tests that check nothing on the page get an R2 warning (or exit 2 in strict runs); unexpected dialogs and file pickers fail; `toContainText('')` is refused.
+2. **Trust rules (R1 to R9).** No `force: true`; no retries after input is sent; tests that check nothing on the page get an R2 warning and exit 2 by default; unexpected dialogs and file pickers fail; `toContainText('')` is refused.
 3. **Timeouts.** Default test timeout is 60 s and action timeout is 10 s (Playwright defaults to 30 s test and no action limit). Timeouts of `0` are refused.
 4. **Select and date inputs.** `select()` / `selectOption()` uses keyboard input on `<select>` elements, refuses ambiguous option matches, and sends nothing if already selected. Date/time/range/colour fills read back the field and fail if the browser rejected the value.
 5. **Close and properties.** `page.close()` always runs `beforeunload` handlers (`runBeforeUnload` is refused). `download.suggestedFilename` and `chooser.multiple` are properties, not methods.
@@ -57,9 +57,9 @@ Unsupported Playwright APIs fail at the exact line as `unsupported`, naming the 
 
 ## Raw Playwright access
 
-For an API Retest leaves out, such as `page.evaluate()`, give the test `{ raw: true }` and call `await page.raw()`:
+For an API Retest leaves out, such as `page.evaluate()`, give the test `{ raw: true }` and call `await page.raw()`. Every run is strict by default, so such a test needs `--no-strict` or `strict: false` in `retest.config.ts`:
 
-```ts runnable
+```ts runnable no-strict
 import { expect, test } from '@rehearsal-labs/retest'
 
 test('reads raw page state when needed', { raw: true }, async ({ page }) => {
@@ -74,6 +74,6 @@ test('reads raw page state when needed', { raw: true }, async ({ page }) => {
 - Runs on Chromium, Firefox and WebKit in a dedicated browser for that test. Refused on Electron and native apps.
 - No secret (`secret()`, inbox code or inbox link) may be used in a `{ raw: true }` test (R1).
 - Records `rawAccess: { loses: ['R7', 'R8', 'calls', 'secrets'] }` and prints as `~` ("passed with raw access").
-- Refused by `--strict` / `strict: true` before any browser starts.
+- Refused before any browser starts in a strict run (the default). Pass `--no-strict` or set `strict: false` in `retest.config.ts` to run it.
 
 See [Test API reference](reference/test-api.md#refused-playwright-members) for the full list of Playwright members refused by name.

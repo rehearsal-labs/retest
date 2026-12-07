@@ -14,7 +14,8 @@ import { s, type Schema } from './schema.ts'
  * computed style (`css`, by name); its id (`id`); the class attribute of each match (`classes`); and how its picture
  * stands (`image`). For a check or a read: the value of one of the one match's attributes (`attribute`, by name). For a
  * read: the one match's `textContent`, its `innerText`, the value of the field it is or that its label names
- * (`inputValue`) and its box on the page (`box`); and the `textContent` of every match (`texts`).
+ * (`inputValue`) and its box on the page (`box`); and the `textContent` of every match (`texts`), or its `innerText`
+ * (`texts: 'inner'`).
  */
 export type LookFacts = {
   editable?: true
@@ -30,7 +31,7 @@ export type LookFacts = {
   innerText?: true
   inputValue?: true
   box?: true
-  texts?: true
+  texts?: true | 'inner'
 }
 
 /**
@@ -109,7 +110,7 @@ export const lookFactsSchema: Schema<LookFacts> = s.object({
   innerText: s.optional(s.literal(true)),
   inputValue: s.optional(s.literal(true)),
   box: s.optional(s.literal(true)),
-  texts: s.optional(s.literal(true)),
+  texts: s.optional(s.union([s.literal(true), s.literal('inner')])),
 })
 
 const imageStateSchema: Schema<ImageState> = s.union([

@@ -272,6 +272,8 @@ type ActionFields = StepScope & {
   referer?: string
   /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
   stayed?: true
+  /** A call of `page.mouse`, `page.clock` or `page.request`: its method, and its point, wheel distance, time or address without its query. */
+  call?: { method: string; x?: number; y?: number; time?: number | string; url?: string }
 }
 /** A check the parent ran after the test's body. `session` is the app whose page it read. */
 type HostCheckFields = AttemptScope & {
@@ -960,6 +962,7 @@ const actionFields = {
   waitUntil: s.optional(s.enum(loadStates)),
   referer: s.optional(s.string()),
   stayed: s.optional(s.literal(true)),
+  call: s.optional(s.object({ method: s.string(), x: s.optional(s.number()), y: s.optional(s.number()), time: s.optional(s.union([s.number(), s.string()])), url: s.optional(s.string()) })),
 }
 const assertionFields = {
   ...testScope,

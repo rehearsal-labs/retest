@@ -247,7 +247,7 @@ function notRunLines(test: TestResult, reason: Failure | undefined, targets: Run
 function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): string[] {
   const actions = unguarded.filter((action) => action.testId === test.testId && action.attemptId === test.attemptId)
   if (actions.length === 0) return []
-  return [`unguarded ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...actions.map((action) => `  ${describeActionCall(action)} ${unguardedNote}${action.location === undefined ? '' : `  ${formatLine(action.location)}`}`)]
+  return [`unguarded ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...actions.map((action) => `  ${describeActionCall(action)} ${unguardedNote(action)}${action.location === undefined ? '' : `  ${formatLine(action.location)}`}`)]
 }
 
 // Lane D9: every test that used raw Playwright access, whatever its status, and what it lost. One that passed with no

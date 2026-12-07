@@ -98,6 +98,8 @@ export type RunningTestOptions = {
   emit: (body: EventBody, origin?: EventOrigin, named?: (sequence: number) => void) => void
   /** Turns a secret fill into the text to type, or says why it may not be typed. Without it, a secret fill fails. */
   fillSecret?: (command: SecretFill, context: SecretFillContext) => Promise<FillResolution>
+  /** The value of a secret a request names, once the request's address may take it (R1). Without it, such a request fails. */
+  requestSecret?: (app: string, name: string, command: Extract<PageCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }) => Promise<string | Failure>
   /** Hides secret values in everything sent to the child, and refuses a locator that holds one. */
   redactor?: Redactor
   /** The apps whose page emulates a touch screen, where a click is sent, and recorded, as a tap. */
@@ -791,8 +793,10 @@ export class RunningTest {
     if (isAdded(command)) {
       if (page.executeAdded === undefined) return { ok: false, failure: notAdded(page, command) }
       const executeAdded = page.executeAdded.bind(page)
+      const added = command.kind === 'request' ? await this.#withSecrets(message.app, command, { timeoutMs, signal: stop.signal }) : command
+      if ('failure' in added) return { ok: false, failure: added.failure }
       return actOtherwise(async (handedMs, key) => {
-        const raw = await executeAdded(command, handedMs, stop.signal, commandToken, key)
+        const raw = await executeAdded(added, handedMs, stop.signal, commandToken, key)
         entry.guard = page.inputGuardOf?.(raw)
         return this.#answered(command, page, stop.signal, Promise.resolve(raw), looked.looked)
       })
@@ -868,8 +872,25 @@ export class RunningTest {
   #resolveFill(locator: LocatorRecipe, value: SecretRef | InboxCodeRef, context: SecretFillContext): Promise<FillResolution> {
     const { fillSecret, inbox, raw } = this.#options
     if (raw !== undefined) return Promise.resolve({ ok: false, failure: rawTestSecret('secret' in value ? `fill() of secret(${JSON.stringify(value.secret)})` : "fill() of an inbox message's code") })
-    if ('secret' in value) return fillSecret === undefined ? Promise.resolve(noSecrets(value.secret)) : fillSecret({ kind: 'fill', locator, value }, context)
+    if ('secret' in value) return fillSecret === undefined ? Promise.resolve({ ok: false, failure: noSecrets(value.secret) }) : fillSecret({ kind: 'fill', locator, value }, context)
     return inbox === undefined ? Promise.resolve({ ok: false, failure: noInboxes(value.inbox) }) : inbox.fillCode({ kind: 'fill', locator, value }, context)
+  }
+
+  // R1: a request carries a secret only to an address the secret may go to, and follows no redirect, which could take
+  // it elsewhere. A test with raw access is sent no secret, since its process can read the request.
+  async #withSecrets(app: string, command: Extract<AddedCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<AddedCommand | { failure: Failure }> {
+    const { secrets = [], ...options } = command.options ?? {}
+    const [first] = secrets
+    if (first === undefined) return command
+    const { requestSecret, raw } = this.#options
+    if (raw !== undefined) return { failure: rawTestSecret(`a request with secret(${JSON.stringify(first.secret)})`) }
+    if (requestSecret === undefined) return { failure: noSecrets(first.secret) }
+    for (const { part, name, secret } of secrets) {
+      const value = await requestSecret(app, secret, command, call)
+      if (typeof value !== 'string') return { failure: value }
+      options[part] = { ...options[part], [name]: value }
+    }
+    return { ...command, options: { ...options, maxRedirects: 0 } }
   }
 
   #openLink(reference: InboxLinkRef): LinkResolution {
@@ -1877,7 +1898,7 @@ export function secretLocatorProblem(command: PageCommand, redactor: Redactor | 
 
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
-  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method' | 'waitUntil' | 'referer' | 'stayed'
+  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method' | 'waitUntil' | 'referer' | 'stayed' | 'call'
 >
 
 const listed = { multiple: true } as const
@@ -1945,6 +1966,12 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       const through = result.ok && result.kind === 'dragTo' ? { through: result.through } : {}
       return { drag: { target: command.target, ...(command.steps === undefined ? {} : { steps: command.steps }), ...through } }
     }
+    case 'mouse':
+      return { call: { method: command.method, ...(command.x === undefined || command.y === undefined ? {} : { x: command.x, y: command.y }) } }
+    case 'clock':
+      return { call: { method: command.method, ...(command.time === undefined ? {} : { time: command.time }) } }
+    case 'request':
+      return { call: { method: command.method, url: command.url.split(/[?#]/)[0] ?? command.url } }
     default:
       return {}
   }
@@ -1997,8 +2024,8 @@ function recordedKind(sent: ActionKind, result: CommandResult, touch: boolean): 
   return sent === 'click' && touch ? 'tap' : sent
 }
 
-function noSecrets(name: string): FillResolution {
-  return { ok: false, failure: failure('usage', `secret(${JSON.stringify(name)}) needs a config that declares it. This run has no secrets.`) }
+function noSecrets(name: string): Failure {
+  return failure('usage', `secret(${JSON.stringify(name)}) needs a config that declares it. This run has no secrets.`)
 }
 
 // A fill records how much it typed, or which secret, or that it typed an inbox's code, and never the text itself.
@@ -2047,9 +2074,9 @@ function forTestProcess(result: CommandResult): CommandResult {
   return result.ok && result.kind === 'observe' ? { ...result, observation: withValueWithheld(result.observation) } : result
 }
 
-// The commands a driver takes through `executeAdded` alone (lane D6).
+// The commands a driver takes through `executeAdded` alone (lane D6, part 4 of 0.7).
 function isAdded(command: PageCommand): command is AddedCommand {
-  return command.kind === 'focus' || command.kind === 'blur' || command.kind === 'scrollIntoView' || command.kind === 'observeLoadState'
+  return ['focus', 'blur', 'scrollIntoView', 'observeLoadState', 'mouse', 'clock', 'request'].includes(command.kind)
 }
 
 // A page that declares a capability an added command needs and has no way to run it says so with the one error, for
