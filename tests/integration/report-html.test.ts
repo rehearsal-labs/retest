@@ -355,7 +355,7 @@ test('recorded task', async ({ page }) => {
   let before = await viewed.state()
   while (before.readyState === 0 && performance.now() < until) { await delay(50); before = await viewed.state() }
   assert.ok(before.duration !== null && before.duration > 0 && before.currentTime === 0, JSON.stringify(before))
-  await viewed.page.getByText('Steps', { exact: true }).click()
+  // A failed test's report opens its steps, so each step's button is there to press.
   await viewed.page.getByRole('button', { name: '▸ Saved task moment', exact: true }).click()
   const after = await viewed.state()
   const expected = Math.max(0, Math.min(mappedUs / 1_000_000, clock.durationUs / 1_000_000, before.duration))
@@ -376,7 +376,6 @@ test('recorded task', async ({ page }) => {
   const incompleteUrl = pathToFileURL(join(output, 'incomplete-report.html')).href
   await viewed.page.goto(incompleteUrl)
   await viewed.page.getByText('Cannot jump to a step: the recording clock mapping is incomplete.', { exact: true }).waitFor({ state: 'visible', timeout: setupMs })
-  await viewed.page.getByText('Steps', { exact: true }).click()
   await viewed.page.getByRole('button', { name: '▸ Saved task moment', exact: true }).click()
   const untouched = await viewed.state()
   assert.equal(untouched.currentTime, 0)
