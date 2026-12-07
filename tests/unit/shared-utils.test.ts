@@ -1273,6 +1273,24 @@ describe('guide command', () => {
       assert.match((await call(['guide', 'rules'])).stdout, /^# The nine rules\n/)
     })
 
+    test('lists and prints the documentation pages under docs/', async () => {
+      const index = await call(['guide', 'docs'])
+      assert.equal(index.code, 0, index.stderr)
+      assert.match(index.stdout, /^# Documentation pages\n/)
+      assert.match(index.stdout, /^- start: Get started$/m)
+      assert.match(index.stdout, /^- docs\/write: Write tests$/m)
+      assert.match(index.stdout, /^- reference\/cli: CLI reference$/m)
+      const start = await call(['guide', 'start'])
+      assert.equal(start.code, 0, start.stderr)
+      assert.match(start.stdout, /^# Get started\n/)
+      const docsWrite = await call(['guide', 'docs/write'])
+      assert.equal(docsWrite.code, 0, docsWrite.stderr)
+      assert.match(docsWrite.stdout, /^# Write tests\n/)
+      const refCli = await call(['guide', 'reference/cli'])
+      assert.equal(refCli.code, 0, refCli.stderr)
+      assert.match(refCli.stdout, /^# CLI reference\n/)
+    })
+
     test('an unknown topic fails, with the topic it is close to or else every topic', async () => {
       const close = await call(['guide', 'rlues'])
       assert.equal(close.code, 2)
