@@ -183,7 +183,9 @@ test('has a short budget', { locks: ['inbox'], timeout: ${budgetMs} }, async () 
 `
     const config = configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) }, locks: ['inbox'] }`)
     const root = await writeProject(t, { 'retest.config.ts': config, 'tests/a.retest.ts': holding, 'tests/b.retest.ts': waiting })
-    const started = await startRun(t, { files: [], cwd: root, browser: false, args: ['--workers', '2'] })
+    // The tests in b read the inbox's holders from the app's server, not a page, so each passes with R2's warning, which
+    // the report below shows. The run is not strict, so those warnings leave it green.
+    const started = await startRun(t, { files: [], cwd: root, browser: false, args: ['--workers', '2', '--no-strict'] })
     const looked = await started.retest.waitForEvent('test.finished', (event) => event.testId.endsWith(' > waits until the inbox is held'))
     assert.equal(looked.status, 'passed', JSON.stringify(looked.failure))
     await delay(budgetMs * 2)
@@ -318,7 +320,7 @@ ${body}
 }
 const releaser = { name: 'releaser', onEvent: (event) => { if (event.type === 'test.finished' && event.testId.endsWith(' > b waits until the inbox is held')) void letGo() }, onRunEnd: () => undefined }
 const budget = new SessionBudget({ perOwner: 2, host: 2 })
-const result = await run('shared', ['tests/a.retest.ts', 'tests/b.retest.ts'], { sessions: { owner: 'agent-1', budget, waitMs: 30000 }, reporters: [releaser] })
+const result = await run('shared', ['tests/a.retest.ts', 'tests/b.retest.ts'], { sessions: { owner: 'agent-1', budget, waitMs: 30000 }, reporters: [releaser], strict: false })
 const peak = budget.peak()
 const after = budget.snapshot()
 process.stdout.write(JSON.stringify({ exitCode: result.exitCode, peak: peak.host, after: { host: after.host, waiting: after.waiting } }) + '\\n')`
@@ -337,6 +339,7 @@ process.stdout.write(JSON.stringify({ exitCode: result.exitCode, peak: peak.host
       ),
       'tests/b.retest.ts': file(held, waitsUntilHeld, shortBudget),
     })
+    // The b tests read the inbox's holders from the app's server, not a page, so the run is not strict.
     const hosted = await runHostProgram(t, root, 'host.ts', ['shared'])
     assert.equal(hosted.code, 0, hosted.stderr)
     const run = hosted.runs['shared']
@@ -932,8 +935,9 @@ describe('file process ends', () => {
 
 process.on('exit', () => process.kill(process.pid, 'SIGKILL'))
 
-test('passes before its process ends badly', () => {
-  expect(1).toBe(1)
+test('passes before its process ends badly', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible()
 })
 `
 
@@ -956,8 +960,9 @@ import { expect, test } from '@rehearsal-labs/retest'
 writeSync(1, \`pid \${process.pid}\\n\`)
 process.on('exit', () => ${block})
 
-test('passes before its process is held as it exits', () => {
-  expect(1).toBe(1)
+test('passes before its process is held as it exits', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible()
 })
 `
 
