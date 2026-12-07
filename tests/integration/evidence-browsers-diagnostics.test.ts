@@ -11,7 +11,7 @@ import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, runProject, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 import { decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
-import { recordingSkip } from './recording-harness.ts'
+import { recordingSkip, withoutPlaywrightFfmpeg } from './recording-harness.ts'
 
 const browserSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -105,7 +105,7 @@ test(`recorded evidence on real ${engineUnderTest().label}, secret pixels withhe
     assert.ok(recording.gaps.some((gap) => gap.code === 'pixels_withheld'))
     writeFileSync(join(observed, 'secrecy.json'), JSON.stringify({ fromUs: from, untilUs: until, withheldFrames: 0, decodedFrames: rgb.length / 3, blue, green }, null, 2))
   })
-  const off = await runProject(t, await make(false), { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: secret } })
+  const off = await runProject(t, await make(false), { timeouts: budgets({ test: 30000, setup: 30000, cleanup: 15000 }), env: { RETEST_EVIDENCE_SECRET: secret, ...withoutPlaywrightFfmpeg() } })
   await preserveReport(off, `${engine.name}-off`)
   secretAbsent(off, secret)
   assert.equal(off.exit.code, run.exit.code)

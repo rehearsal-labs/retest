@@ -43,7 +43,7 @@ export function findPlaywrightFfmpeg(env: Readonly<Record<string, string | undef
   const program = programNames[process.platform]
   if (program === undefined) return { ok: false, message: `Playwright has no ffmpeg for ${process.platform}, so Retest cannot record here.` }
   const path = join(browsersFolder(env, core.folder), `ffmpeg-${revision}`, program)
-  if (!existsSync(path)) return { ok: false, message: `Playwright's ffmpeg ${revision} is not at ${path}. ${playwrightFfmpegFix}` }
+  if (!existsSync(path)) return { ok: false, message: `Playwright's ffmpeg ${revision} is not at ${path}.` }
   return { ok: true, path, revision }
 }
 
@@ -55,7 +55,7 @@ function playwrightCoreFolder(): { readonly ok: true; readonly folder: string } 
     const playwright = own.resolve('playwright/package.json')
     return { ok: true, folder: dirname(createRequire(playwright).resolve('playwright-core/package.json')) }
   } catch (error) {
-    return { ok: false, message: `Recording on the Playwright driver needs the playwright package, which could not be found: ${errorMessage(error)}` }
+    return { ok: false, message: `Recording needs the playwright package, which could not be found: ${errorMessage(error)}` }
   }
 }
 
@@ -212,6 +212,8 @@ function jpegSize(bytes: Uint8Array): { readonly width: number; readonly height:
       continue
     }
     const length = ((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0)
+    // The image data or its end, with no frame header before it, or a segment too short to be one: no size.
+    if (marker === 0xda || marker === 0xd9 || length < 2) return undefined
     const startOfFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
     if (startOfFrame) {
       if (at + 9 > bytes.length) return undefined

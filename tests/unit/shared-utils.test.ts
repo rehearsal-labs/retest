@@ -33,8 +33,10 @@ import { readSkill, readTopic, skillFolder, topicNames } from '../../src/cli/ini
 import { compilerErrorLines } from '../../src/cli/install/compiler-errors.ts'
 import { takeInstallLock } from '../../src/cli/install/lock.ts'
 import { checkMedia } from '../../src/cli/install/media-doctor.ts'
+import { rustAtLeast } from '../../src/cli/install/media-tools.ts'
 import { readMachine } from '../../src/cli/install/process-start.ts'
 import { installSupervisor } from '../../src/cli/install/supervisor-install.ts'
+import { minimumSupervisorRust } from '../../src/cli/install/supervisor-pins.ts'
 import { inspectSupervisor } from '../../src/cli/install/supervisor-record.ts'
 import { chromium } from '../../src/config/define.ts'
 import { writeRedactedLog } from '../../src/driver/playwright/redacted-log.ts'
@@ -1493,5 +1495,11 @@ describe('install compiler errors', () => {
     assert.equal(dirname(build), tmpdir())
     assert.ok(!build.startsWith(home))
     await assert.rejects(stat(build), { code: 'ENOENT' })
+  })
+
+  test("retest-supervisor's Rust minimum refuses older, unreadable and prerelease toolchains", () => {
+    for (const version of ['rustc 1.81.0', 'rustc 1.87.9', 'rustc 1.88.0-nightly', 'not rustc']) assert.equal(rustAtLeast(version, minimumSupervisorRust), false, version)
+    assert.equal(rustAtLeast('rustc 1.88.0 (abc 2025-06-26)', minimumSupervisorRust), true)
+    assert.equal(rustAtLeast('cargo 1.98.1 (abc 2026-09-30)', minimumSupervisorRust), true)
   })
 })

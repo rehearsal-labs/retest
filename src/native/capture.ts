@@ -1,5 +1,5 @@
 import type { SessionIdentity } from '../driver/contract.ts'
-import type { FrameFormat } from '../media/client.ts'
+import type { FrameFormat } from '../media/protocol.ts'
 import type { GrabbedImage } from '../media/capture.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
@@ -143,6 +143,7 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
  *
  * The caller names the session it means to record, and a session that is another one gives a source that is
  * unavailable and says which it is, so one session is never recorded as another.
+ * Its frames are PNG, which the recorder counts `undecodable`: it serves checks of a capture route, not a recording.
  *
  * @example const source = sessionFrameSource(session, identity, 'executor-screen')
  */

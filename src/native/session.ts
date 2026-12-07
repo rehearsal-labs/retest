@@ -88,7 +88,7 @@ export interface NativeAppDriver {
  */
 export type NativeReference = ObservationScope & { readonly instance: string; readonly observationId: string }
 
-/** A capture as a session hands it out: the PNG, its named source, its size, its reference and when it came back. */
+/** A capture as a session hands it out: the image (`png` unless JPEG was asked), its named source, size, reference and time. */
 export type NativeCapture = {
   readonly png: Uint8Array
   readonly source: CaptureSource
@@ -335,12 +335,11 @@ export class NativeAppSession implements AppLifecycleCapability {
   /** A capture from a named source, the session's first by default, as PNG unless `format` asks for JPEG, with its reference and when it came back. Sends no input. */
   async capture(timeoutMs: number, options: { readonly source?: CaptureSource; readonly signal?: AbortSignal; readonly format?: FrameFormat } = {}): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }> {
     const source = options.source ?? this.#driver.captureSources[0] ?? 'executor-screen'
-    const format = options.format ?? 'png'
     if (!this.#driver.captureSources.includes(source)) return { ok: false, failure: { class: 'unsupported', message: `A ${this.#driver.platform} session offers ${this.#driver.captureSources.join(' and ')} captures, not ${source}.` } }
-    const read = await this.#read('capture', timeoutMs, options.signal, (bounds) => this.#driver.capture(source, bounds, format))
+    const read = await this.#read('capture', timeoutMs, options.signal, (bounds) => this.#driver.capture(source, bounds, options.format))
     if (!read.ok) return read
-    const size = imageSize(format, read.value)
-    if (size === undefined) return { ok: false, failure: { class: 'not_actionable', message: `The ${source} capture is not a ${format === 'png' ? 'PNG' : 'JPEG'}.` } }
+    const size = imageSize(options.format ?? 'png', read.value)
+    if (size === undefined) return { ok: false, failure: { class: 'not_actionable', message: `The ${source} capture is not a ${options.format === 'jpeg' ? 'JPEG' : 'PNG'}.` } }
     return { ok: true, capture: { png: read.value, source, ...size, reference: this.#reference(), capturedAt: new Date().toISOString() } }
   }
 

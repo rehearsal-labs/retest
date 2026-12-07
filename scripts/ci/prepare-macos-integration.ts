@@ -18,7 +18,6 @@ async function prepare(environmentFile: string): Promise<void> {
   if (ffmpeg === undefined || ffprobe === undefined) throw new Error('Install ffmpeg and ffprobe on PATH before this setup.')
   const environment: Record<string, string> = {
     RETEST_TEST_FFMPEG: ffmpeg,
-    RETEST_FFMPEG: ffmpeg,
     RETEST_TEST_FFPROBE: ffprobe,
   }
   const lines = Object.entries(environment).map(([name, value]) => {

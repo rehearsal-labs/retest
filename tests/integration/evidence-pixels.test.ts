@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { discoverPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { unpaintedLimitMs } from '../../src/media/policy.ts'
 import { readPng } from '../../src/shared/png.ts'
-import { servePages, setupMs } from './browser-harness.ts'
+import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 import { decoder, ffmpeg, importOption, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
@@ -442,7 +442,7 @@ function meanColour(png: Uint8Array): Colour {
   return sums.map((sum) => Math.round(sum / pixels))
 }
 
-const located = await discoverPlaywrightMedia(undefined, process.env, setupMs)
+const located = await discoverPlaywrightMedia(process.env)
 const playwrightFfmpeg = typeof located === 'string' ? undefined : (located.ffmpeg ?? located.executable)
 const machineFfmpeg = process.env['RETEST_TEST_FFMPEG'] ?? ['/usr/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find((candidate) => existsSync(candidate))
 

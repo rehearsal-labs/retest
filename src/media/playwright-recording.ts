@@ -2,12 +2,12 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Frame, FrameOutcome } from './client.ts'
 import type { CaptureGap, Ended, EncoderExit, EndStatus, EvidenceReason, FrameCounts, FrameFate, FrameFormat, FrameMapEntry, FrameSequence, FrameSequenceRequest, FrameStretch, Gap, QueueStats, SequenceFrame, Started, StartRecording } from './protocol.ts'
 import { spawn } from 'node:child_process'
-import { closeSync, constants as files, copyFileSync, existsSync, linkSync, openSync, readSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, constants as files, copyFileSync, existsSync, linkSync, openSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { constants as system } from 'node:os'
 import { errorMessage } from '../protocol/failures.ts'
 import { mediaEnvironment } from './client.ts'
 import { matroskaCluster, matroskaHeader } from './playwright-matroska.ts'
-import { fitJpeg, imageSize, looksLike, recordingArguments } from './playwright-ffmpeg.ts'
+import { fitJpeg, imageSize, recordingArguments } from './playwright-ffmpeg.ts'
 import { Timeline } from './playwright-timeline.ts'
 
 // One recording of the recorder in Retest's own process (decision D37): frames come in from a source as it captured
@@ -225,7 +225,7 @@ export class PlaywrightRecording {
     this.#ids.add(frame.frameId)
     if (this.#lastUs !== undefined && frame.timestampUs < this.#lastUs) return this.#skip(entry, 'out_of_order')
     // Playwright's ffmpeg decodes JPEG and no PNG, so a frame of another format cannot be encoded.
-    if (frame.format !== 'jpeg' || !looksLike('jpeg', frame.bytes)) return this.#skip(entry, 'undecodable')
+    if (frame.format !== 'jpeg' || imageSize('jpeg', frame.bytes) === undefined) return this.#skip(entry, 'undecodable')
     if (this.#firstUs !== undefined && frame.timestampUs - this.#firstUs > this.#limits.maxDurationMs * 1000) return this.#skip(entry, 'out_of_range')
     this.#firstUs ??= frame.timestampUs
     this.#lastUs = frame.timestampUs
@@ -269,10 +269,14 @@ export class PlaywrightRecording {
   }
 
   /** Ends a recording that is still running, as the recorder closes: queued frames are never encoded. */
-  stop(reason: string): void {
-    if (this.#over) return
+  stop(reason: string): boolean {
+    if (this.#over || this.#failure !== undefined) return false
     this.#fail('stopped', reason)
+    return true
   }
+
+  /** Whether the encoder has ended, waiting up to `timeoutMs`; true when none was started. */
+  async encoderGone(timeoutMs: number): Promise<boolean> { return this.#exited === undefined || (await settleWithin(this.#exited, timeoutMs)) !== undefined }
 
   /** Removes the kept frames. Returns the paths it removed. */
   release(): string[] {
@@ -437,6 +441,7 @@ export class PlaywrightRecording {
   // Puts the finished file at the recording's path, never over a file that appeared there since the start: then the
   // video stays at its partial file, named in the ending.
   #placeVideo(exit: { code: number | null; signal: NodeJS.Signals | null }): void {
+    if (this.#outputFrames === 0 || !existsSync(this.#partial) || statSync(this.#partial).size === 0) rmSync(this.#partial, { force: true })
     if (this.#outputFrames === 0) return this.#end('no_frames', 'No frame could be shown, so the recording has no video.')
     if (exit.code !== 0 || !existsSync(this.#partial) || statSync(this.#partial).size === 0) return this.#end('encoder_failed', `Playwright's ffmpeg ended with ${exit.signal === null ? `exit code ${exit.code ?? 'unknown'}` : `signal ${exit.signal}`} and wrote no video${this.#stderrNote()}.`)
     const path = this.started.path

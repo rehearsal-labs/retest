@@ -256,7 +256,7 @@ describe('media worker lifecycle', () => {
     t.after(() => rm(folder, { recursive: true, force: true }))
     const fake = fakeMediaStarter()
     let discoveries = 0
-    const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fake.start, discoverMedia: async (_given, _env, timeoutMs) => { discoveries++; return discoverPlaywrightMedia(undefined, { PLAYWRIGHT_BROWSERS_PATH: folder }, timeoutMs) } })
+    const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fake.start, discoverMedia: async () => { discoveries++; return discoverPlaywrightMedia({ PLAYWRIGHT_BROWSERS_PATH: folder }) } })
     assert.equal(discoveries, 1)
     assert.equal(fake.started.length, 0)
     assert.equal(run.result.files[0]?.tests[0]?.status, 'passed')

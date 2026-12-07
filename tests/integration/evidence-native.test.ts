@@ -11,6 +11,7 @@ import { budgets, configSource, eventsOf, filesHolding, runProject, writeProject
 import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp } from './native-harness.ts'
 import { decoder, ffmpeg, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
 import { assertNativeObservationTimeoutDeadline } from './native-observation-deadline-fixture.ts'
+import { withoutPlaywrightFfmpeg } from './recording-harness.ts'
 
 const target = process.env['RETEST_EVIDENCE_NATIVE'] ?? 'ios-simulator'
 assert.ok(target === 'ios-simulator' || target === 'macos')
@@ -125,7 +126,7 @@ test(`recorded evidence on real ${target}, explicit native withholding and match
   })
   if(coverage) return // The host refusal is retained as failing evidence; do not keep exercising the covered app.
   await t.test('recording off launches no media and keeps verdicts',async()=>{
-    const off=await runProject(t,await make(false),{timeouts,env:{RETEST_EVIDENCE_SECRET:secret}})
+    const off=await runProject(t,await make(false),{timeouts,env:{RETEST_EVIDENCE_SECRET:secret,...withoutPlaywrightFfmpeg()}})
     await preserveReport(off,`${target}-off`)
     secretAbsent(off,secret)
     assert.equal(off.exit.code,run.exit.code)

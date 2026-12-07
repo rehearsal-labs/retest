@@ -117,7 +117,7 @@ export const installCommand: Command = {
 function readEngines(names: readonly string[]): InstallEngine[] {
   const engines: InstallEngine[] = []
   for (const name of names.length === 0 ? ['chromium'] : names) {
-    if (name === 'media') throw new UsageError("Retest records every app with Playwright's ffmpeg, so there is no media to install. Run npx retest install chromium, which installs ffmpeg beside the browser.")
+    if (name === 'media') throw new UsageError("Retest records with Playwright's ffmpeg, so there is no media to install. Run npx retest install chromium, which installs ffmpeg beside the browser.")
     const engine = installEngines.find((candidate) => candidate === name)
     if (engine === undefined) {
       const guess = suggest(name, installEngines)

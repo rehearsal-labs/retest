@@ -1,11 +1,12 @@
 import type { Clock } from '../protocol/deadline.ts'
 import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
-import type { CaptureGap, Ended, Frame, FrameFormat, FrameOutcome, RecordingIdentity, StartRecording, Started } from './client.ts'
+import type { Frame, FrameOutcome } from './client.ts'
+import type { CaptureGap, Ended, FrameFormat, RecordingIdentity, StartRecording, Started } from './protocol.ts'
 import type { PlaywrightRecording } from './playwright-recording.ts'
 import { waitBeforeRead, waitUntilDeadline } from '../assertions/wait-before-read.ts'
 import { Deadline, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { MAX_FRAME_BYTES, MAX_FRAME_ID_CHARACTERS } from './client.ts'
+import { MAX_FRAME_BYTES, MAX_FRAME_ID_CHARACTERS } from './protocol.ts'
 
 // A session's frames on their way to the media process. A source captures and stamps; `recordSource` checks each frame
 // against the bounds and clock rules of the media protocol and hands it to one recording, counting everything. Frames

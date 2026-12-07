@@ -10,14 +10,14 @@ export type FrameFormat = 'png' | 'jpeg'
 
 /**
  * Whose recording it is: the run, the attempt and the test that held the session, the app, and the session's id as
- * `formatSessionId` writes it. Ids are Retest's own bounded strings without control characters; no secret and no app
- * text belongs in one.
+ * `formatSessionId` writes it. Ids are Retest's own bounded strings, each
+ * without control characters; no secret and no app text belongs in one.
  */
 export type RecordingIdentity = { runId: string; attemptId: string; testId: string; app: string; sessionId: string }
 
 /**
- * Begins a recording. `output` is the file path without its extension: the process adds `.mp4` or `.webm` for
- * the container it chose and names the file in its replies; a file already there, or a running recording
+ * Begins a recording. `output` is the file path without its extension: the recording adds `.webm` and names the
+ * file in its replies; a file already there, or a running recording
  * writing there, refuses the start. `deadlineMs` bounds finishing, from the finish message until the container
  * is written. The queue holds `queueFrames` frames and `queueBytes` bytes at most, 60 frames and 64 MiB unless
  * given; a full queue lets its oldest frame go. A pause between frames longer than `maxGapMs` (10 s) is
@@ -26,11 +26,8 @@ export type RecordingIdentity = { runId: string; attemptId: string; testId: stri
  *
  * `keepFrames` (on unless `false`) keeps the frames the encoder takes, as they arrived, in a file beside the
  * output (`Started.framesPath`), so a frame sequence can be asked of the recording while it runs and after it
- * ends, until it is released; `frameStoreBytes` bounds that file (512 MiB unless given). `encodedFormat` hands
- * frames of that format at the recording's size to the encoder as they are, undecoded; frames of another format
- * or size are decoded, fitted and encoded in that format first. A frame handed over as it is is still decoded once
- * and its pixels let go, so one that cannot be decoded is counted `undecodable` and never sent. Every number is a
- * whole number.
+ * ends, until it is released; `frameStoreBytes` bounds that file (512 MiB unless given). Only a JPEG whose size
+ * can be read is encoded; any other frame is counted `undecodable` and never sent. Every number is a whole number.
  */
 export type StartRecording = {
   recordingId: string
@@ -90,10 +87,7 @@ export type EncoderProbe =
   | { state: 'unavailable'; version: string; missing: string; message: string; probeMs: number }
   | { state: 'failed'; message: string; exit?: EncoderExit; probeMs: number }
 
-/**
- * The process's first message, sent as soon as it runs. Its encoder probe runs in the background, so `encoder` is
- * usually `probing`; a `ready` request is answered when the probe ends, and a start waits for it.
- */
+/** The recorder's greeting: its version and build, the ffmpeg it records with, and what that ffmpeg can do. */
 export type Hello = { type: 'hello'; protocol: number; version: string; build: BuildIdentity; ffmpeg: string; encoder: EncoderProbe }
 
 /**
@@ -131,9 +125,9 @@ export type Started = {
 
 /**
  * How a recording ended. Only `ok` leaves a video. `no_frames`: no frame could be shown. `encoder_unavailable`:
- * ffmpeg has neither libx264 nor libvpx. `encoder_failed`: the encoder could not start, did not answer as ffmpeg
+ * ffmpeg cannot encode VP9. `encoder_failed`: the encoder could not start, did not answer as ffmpeg
  * or exited without writing the video, or stalled. `deadline_exceeded`: finishing outlasted the deadline and the
- * encoder was stopped. `stopped`: the process shut down before the recording was finished. `output_failed`: the
+ * encoder was stopped. `stopped`: the recorder closed before the recording was finished. `output_failed`: the
  * encoder succeeded but its file could not be put at the path; it is kept at `partialPath`.
  */
 export type EndStatus = 'ok' | 'no_frames' | 'encoder_unavailable' | 'encoder_failed' | 'deadline_exceeded' | 'stopped' | 'output_failed'
@@ -321,11 +315,11 @@ export type FrameSequence = {
  */
 export type Released = { type: 'released'; recordingId: string; reason: 'requested' | 'limit'; removed: string[] }
 
-/** A file a lost recording or thumbnail left beside its output: a `.partial`, a `.copying` or kept frames. */
+/** A file a lost recording left beside its output: a `.partial`, a `.copying` or kept frames, or a 0.6 thumbnail's. */
 export type LeftoverFile = { path: string; kind: 'video_partial' | 'frame_store' | 'thumbnail_partial'; byteLength: number }
 
 /**
- * What was found beside an output, and whether it was removed. `in_use`: a recording or thumbnail of this process
+ * What was found beside an output, and whether it was removed. `in_use`: a recording of this recorder
  * uses that output, so nothing was touched. `skipped` names paths that are not regular files, left alone.
  */
 export type Leftovers = {

@@ -9,8 +9,8 @@ import { findPlaywrightFfmpeg, playwrightFfmpegFix, probeFfmpeg } from '../../me
 const playwrightProbeMs = 10_000
 
 /**
- * The recording check, only for a config that records an app; no target is captured. Every recorded app needs
- * Playwright's own ffmpeg, which records it in Retest's own process.
+ * The recording check, only for a config that records an app; no target is captured. A recorded web page, simulator or
+ * Mac app needs Playwright's own ffmpeg, which records it in Retest's own process.
  */
 export async function checkMedia(config: LoadedConfig, env: MediaEnvironment): Promise<Check[]> {
   const recording = config.recording

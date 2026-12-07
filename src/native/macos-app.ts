@@ -478,7 +478,7 @@ class MacosAppDriver implements NativeAppDriver {
   // the window server lists on screen where the app's tree places it, read right before the image and right after it,
   // with the same number and owner both times. A minimised or hidden window is not on screen and is not captured. The
   // image needs Screen Recording for the app Retest runs under, which `screenRecordingAllowed` reads; the runner's
-  // display capture never did, as XCTest takes it. The window's rounded corners come back transparent.
+  // display capture never did, as XCTest takes it. In a PNG the window's rounded corners come back transparent.
   async capture(_source: CaptureSource, bounds: RequestBounds, format: FrameFormat = 'png'): Promise<DriverAnswer<Uint8Array>> {
     const deadline = new Deadline(bounds.timeoutMs)
     const part = (): RequestBounds => ({ timeoutMs: deadline.commandTimeoutMs, signal: bounds.signal })

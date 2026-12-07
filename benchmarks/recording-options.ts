@@ -26,7 +26,7 @@ export const recordingUsage: string = `Usage: node benchmarks/recording.ts --wor
   --chrome <path>     Installed Chrome binary
   --firefox <path>    Installed Firefox binary
   --webkit <path>     Unpacked WebKit build folder
-  --ffmpeg <path>     Explicit host encoder
+  --ffmpeg <path>     Explicit host ffmpeg for decoding
   --ffprobe <path>    Explicit host artifact probe
   --help              Show this help
 `

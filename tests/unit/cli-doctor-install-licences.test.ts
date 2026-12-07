@@ -407,7 +407,7 @@ describe('retest install', () => {
     assert.match(typo.stderr, /Unknown engine firefx\. Did you mean firefox\?/)
     const unknown = await install(['safari'])
     assert.match(unknown.stderr, /Unknown engine safari\. The engines are chromium, firefox, webkit, chrome, msedge, webdriveragent, mac2 and supervisor\./)
-    assert.match((await install(['media'])).stderr, /Retest records every app with Playwright's ffmpeg, so there is no media to install\. Run npx retest install chromium, which installs ffmpeg beside the browser\./)
+    assert.match((await install(['media'])).stderr, /Retest records with Playwright's ffmpeg, so there is no media to install\. Run npx retest install chromium, which installs ffmpeg beside the browser\./)
     assert.match((await install(['mac2', '--json'])).stderr, /--verify and --json go with --list\./)
     assert.match((await install(['--list', 'mac2'])).stderr, /--list takes no engines, received mac2\./)
     assert.match((await install(['mac2', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)

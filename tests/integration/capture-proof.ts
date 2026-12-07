@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
 import type { CaptureStart, CapturedFrame, FrameSource, Frozen, SourceRecording } from '../../src/media/capture.ts'
-import type { Ended, FrameFormat, FrameMapEntry } from '../../src/media/client.ts'
+import type { Ended, FrameFormat, FrameMapEntry } from '../../src/media/protocol.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -49,11 +49,11 @@ function findOnPath(program: string): string | undefined {
  */
 export function mediaPrerequisites(t: TestContext): MediaPrerequisites | undefined {
   const recorder = findPlaywrightFfmpeg(process.env)
-  const ffmpeg = process.env['RETEST_FFMPEG'] || findOnPath('ffmpeg')
+  const ffmpeg = process.env['RETEST_TEST_FFMPEG'] || findOnPath('ffmpeg')
   const ffprobe = ffmpeg === undefined ? undefined : [join(ffmpeg, '..', 'ffprobe'), findOnPath('ffprobe')].find((path) => path !== undefined && existsSync(path))
   const missing = [
     ...(recorder.ok ? [] : [recorder.message]),
-    ...(ffmpeg === undefined || !existsSync(ffmpeg) ? ['ffmpeg; install it or set RETEST_FFMPEG'] : []),
+    ...(ffmpeg === undefined || !existsSync(ffmpeg) ? ['ffmpeg; install it or set RETEST_TEST_FFMPEG'] : []),
     ...(ffprobe === undefined ? ['ffprobe, which comes with ffmpeg'] : []),
   ]
   if (recorder.ok && missing.length === 0 && ffmpeg !== undefined && ffprobe !== undefined) return { recorder: recorder.path, ffmpeg, ffprobe }
@@ -525,9 +525,9 @@ export class ChromiumTickerProof {
     await this.#json('recording.json', report)
     if (report.ended?.path !== undefined) {
       try {
-        await copyFile(report.ended.path, join(this.#folder, 'video.mp4'))
-        this.#files.push('video.mp4')
-      } catch (error) { this.#problem('video.mp4', error) }
+        await copyFile(report.ended.path, join(this.#folder, 'video.webm'))
+        this.#files.push('video.webm')
+      } catch (error) { this.#problem('video.webm', error) }
     } else { this.#problems.push('No video path was returned by the recording.'); this.#problemCount += 1 }
     await this.#manifest()
   }

@@ -2,17 +2,6 @@ import type { ProcessExit } from '../shared/process-exit.ts'
 import type { Bye, FrameFormat } from './protocol.ts'
 import { encoderVariables, hostVariable } from './host.ts'
 
-export type {
-  CaptureGap,
-  Ended,
-  FrameFormat,
-  FrameMapEntry,
-  RecordingIdentity,
-  Started,
-  StartRecording,
-} from './protocol.ts'
-export { MAX_FRAME_BYTES, MAX_FRAME_ID_CHARACTERS } from './protocol.ts'
-
 /** Paths needed by the media encoder, with a fixed locale and no application or judge credentials. */
 export function mediaEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const result: Record<string, string> = { LC_ALL: 'C' }
@@ -28,7 +17,7 @@ export type MediaExit = ProcessExit & { forced: boolean; bye: Bye | undefined }
 
 /**
  * What became of a frame handed to a recording. `sent`: the recording took it. `closed`: the recording is finishing or
- * over. `dropped` and `not_sent`: the recorder could not take it. The recording's own counts say what became of it next.
+ * over. Retest's own recorder answers no other; `dropped` and `not_sent` are left for a stand-in.
  */
 export type FrameOutcome = 'sent' | 'dropped' | 'closed' | 'not_sent'
 

@@ -9,10 +9,10 @@ import type { ScopedSource } from './source-scope.ts'
 import type { ExecutorAppState, ExecutorSession, RequestBounds } from './webdriver-client.ts'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { imageSize } from '../media/playwright-ffmpeg.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject } from '../protocol/schema.ts'
@@ -194,19 +194,20 @@ export async function deleteSimulator(tools: NativeTools, udid: string, bounds: 
 }
 
 /**
- * A PNG or JPEG of the simulator's display, read by simctl: a capture source of its own, apart from WebDriverAgent's.
+ * A PNG or JPEG of the simulator's display, read by simctl through a file in `folder`: a capture source of its own.
  *
- * @example await simulatorScreenshot(systemTools, udid, { timeoutMs: 15_000 })
+ * @example await simulatorScreenshot(systemTools, udid, folder, { timeoutMs: 15_000 })
  */
-export async function simulatorScreenshot(tools: NativeTools, udid: string, bounds: RequestBounds, format: FrameFormat = 'png'): Promise<{ readonly ok: true; readonly image: Uint8Array } | { readonly ok: false; readonly result: CommandResult }> {
-  const folder = await mkdtemp(join(tmpdir(), 'retest-simctl-io-'))
+export async function simulatorScreenshot(tools: NativeTools, udid: string, folder: string, bounds: RequestBounds, format: FrameFormat = 'png'): Promise<{ readonly ok: true; readonly image: Uint8Array } | { readonly ok: false; readonly result: CommandResult }> {
+  const path = join(folder, `display-${randomBytes(6).toString('hex')}.${format === 'png' ? 'png' : 'jpg'}`)
   try {
-    const path = join(folder, `display.${format === 'png' ? 'png' : 'jpg'}`)
     const result = await simctl(tools, ['io', udid, 'screenshot', `--type=${format}`, path], bounds)
     if (result.code !== 0) return { ok: false, result }
-    return { ok: true, image: new Uint8Array(await readFile(path)) }
+    const image = new Uint8Array(await readFile(path).catch(() => Buffer.alloc(0)))
+    if (imageSize(format, image) === undefined) return { ok: false, result: { ...result, stderr: `It wrote no ${format === 'png' ? 'PNG' : 'JPEG'} image at ${path}.` } }
+    return { ok: true, image }
   } finally {
-    await rm(folder, { recursive: true, force: true })
+    await rm(path, { force: true })
   }
 }
 
@@ -253,7 +254,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
   readonly #sessions = new SerialLane()
   readonly #open = new Set<NativeAppSession>()
   readonly #listeners = new Set<(reason: string) => void>()
-  readonly #folder: string
+  readonly folder: string
   readonly #lastResort: () => void
   readonly #stopWatch: () => void
   #lost: string | undefined
@@ -353,7 +354,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
     this.#executorProcesses = [parts.xcodebuild, ...parts.runnerApps]
     this.#processIds = this.#executorProcesses.map((entry) => entry.pid)
     this.#runner = parts.runner
-    this.#folder = parts.folder
+    this.folder = parts.folder
     this.#lastResort = parts.lastResort
     this.#client = new ExecutorClient({ executor: 'webdriveragent', host: '127.0.0.1', port: parts.port })
     this.#stopWatch = watchExecutor(parts.runnerApps.map((entry) => entry.pid), (pid, problem) => {
@@ -450,7 +451,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
     problems.push(...(await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses)))
     problems.push(...(await this.#runner.finishOutput(deadline.commandTimeoutMs)))
     process.off('exit', this.#lastResort)
-    await rm(this.#folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.#folder}: ${errorMessage(error)}`))
+    await rm(this.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.folder}: ${errorMessage(error)}`))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
   }
 
@@ -646,7 +647,7 @@ class IosAppDriver implements NativeAppDriver {
 
   async capture(source: CaptureSource, bounds: RequestBounds, format?: FrameFormat): Promise<DriverAnswer<Uint8Array>> {
     if (source === 'executor-screen') return this.#executor.screenshot(bounds)
-    const taken = await simulatorScreenshot(this.#tools, this.#runtime.udid, bounds, format)
+    const taken = await simulatorScreenshot(this.#tools, this.#runtime.udid, this.#runtime.folder, bounds, format)
     if (taken.ok) return { status: 'answered', value: taken.image, durationMs: 0 }
     return { status: 'failed', failure: simctlFailure('xcrun simctl io screenshot', taken.result), input: 'not_sent' }
   }

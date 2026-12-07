@@ -560,10 +560,10 @@ export class RunSession {
     this.#clockUs = microsecondsSince(this.#start)
     const inboxes = apps.kind === 'config' ? (apps.config.inboxes?.size ?? 0) : 0
     this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 || inboxes > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
-    // Every session records in Retest's own process over Playwright's ffmpeg: web pages, phones and Mac apps.
+    // A web page, a simulator's display or a Mac app records in Retest's own process over Playwright's ffmpeg.
     if (this.#recordsApps) {
       this.#media = new RunMedia({
-        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? discoverPlaywrightMedia)(options.media, process.env, timeouts.setup, signal),
+        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => discoverMedia === undefined ? discoverPlaywrightMedia(process.env) : discoverMedia(options.media, process.env, timeouts.setup, signal),
         start: startMedia ?? startPlaywrightMedia,
         env: withoutVariables(process.env, this.#hiddenVariables),
         signal: options.signal,
@@ -2369,7 +2369,7 @@ export class RunSession {
     }
   }
 
-  // Every recording is finished, and the recorder closed and its processes confirmed gone, before any browser, app
+  // Every recording is finished, and the recorder closed and each encoder's end seen, before any browser, app
   // or executor is asked to close, so evidence is saved first; then the partial files lost recordings left and no record
   // names go. A run that records nothing has nothing here, and closes as it always has.
   async #releaseMedia(): Promise<void> {

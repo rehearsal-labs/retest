@@ -2,12 +2,15 @@ import type { UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { Dialog } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { CapturedFrame, SourceGap, StartCapture } from '../../src/media/capture.ts'
-import type { FrameCounts } from '../../src/media/protocol.ts'
+import type { EncoderProbe, FrameCounts, StartRecording } from '../../src/media/protocol.ts'
 import type { PageCommand } from '../../src/protocol/commands.ts'
 import type { RoutePattern } from '../../src/protocol/routes.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
@@ -24,10 +27,12 @@ import { paintMasks } from '../../src/driver/playwright/pictures-mask.ts'
 import { microsecondsSince } from '../../src/media/capture.ts'
 import { imageSize, looksLike, recordingArguments } from '../../src/media/playwright-ffmpeg.ts'
 import { matroskaCluster, matroskaHeader } from '../../src/media/playwright-matroska.ts'
+import { PlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { evidenceOf } from '../../src/media/playwright-recording.ts'
 import { Timeline } from '../../src/media/playwright-timeline.ts'
 import { readPng, writePng } from '../../src/shared/png.ts'
 import { fakeCapabilities } from '../support/fake-browser.ts'
+import { unixOnly } from '../support/platform-skip.ts'
 
 describe('in-process media recording and frame routing', () => {
   const noLimit = Number.MAX_SAFE_INTEGER
@@ -157,6 +162,37 @@ describe('in-process media recording and frame routing', () => {
     test("is partial with each loss named, and unavailable with the ending's status when no video was written", () => {
       assert.deepEqual(evidenceOf({ ...facts, frames: { ...none, undecodable: 1 }, captureGapsReported: 2, encoderLines: 1 }), { status: 'partial', reasons: ['frames_undecodable', 'capture_gaps', 'encoder_reported_errors'] })
       assert.deepEqual(evidenceOf({ ...facts, status: 'encoder_failed', encoderLines: 4 }), { status: 'unavailable', reasons: ['encoder_failed'] })
+    })
+  })
+
+  describe("the recorder's close", () => {
+    // Stand-in encoders that read the stream and end when killed. The second leaves a child holding its output open,
+    // so its end is never seen.
+    test('says it killed a running encoder, and rejects when an encoder is not seen to end in time', { skip: unixOnly('stand-in encoders written as shell scripts') }, async (t) => {
+      const folder = mkdtempSync(join(tmpdir(), 'retest-recorder-close-'))
+      const held = join(folder, 'held.pid')
+      t.after(() => {
+        try {
+          if (existsSync(held)) process.kill(Number(readFileSync(held, 'utf8')), 'SIGKILL')
+        } catch {
+          // The child already ended.
+        }
+        rmSync(folder, { recursive: true, force: true })
+      })
+      const encoder = (name: string, before: string): string => {
+        const path = join(folder, name)
+        writeFileSync(path, `#!/bin/sh\n${before}exec cat > /dev/null\n`, { mode: 0o755 })
+        return path
+      }
+      const ready: EncoderProbe = { state: 'ready', version: 'stand-in', codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', encodedInput: ['jpeg'], probeMs: 0 }
+      const start = (name: string): StartRecording => ({ recordingId: name, identity: { runId: 'run', attemptId: 'k3v9q0x2mb', testId: 'test', app: 'web', sessionId: 'k3v9q0x2mb:web' }, width: 64, height: 48, fps: 10, output: join(folder, name), deadlineMs: 1000 })
+      const ends = new PlaywrightMedia(encoder('ends', ''), ready)
+      assert.equal((await ends.record(start('ends'), 1000)).kind, 'started')
+      assert.deepEqual(await ends.close(2000), { code: 0, signal: null, forced: true, bye: { type: 'bye', stopped: 1 } })
+      const holds = new PlaywrightMedia(encoder('holds', `sleep 30 &\necho $! > '${held}'\n`), ready)
+      assert.equal((await holds.record(start('holds'), 1000)).kind, 'started')
+      while (!existsSync(held)) await delay(10)
+      await assert.rejects(holds.close(200), /^Error: 1 of Playwright's ffmpeg encoders did not end within the recorder's 200 ms close\.$/)
     })
   })
 

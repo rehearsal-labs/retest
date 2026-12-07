@@ -292,7 +292,7 @@ export class AgentDeviceRuntime {
   #screen(): ScreenCapture {
     return async (bounds) => {
       if (this.#platform.kind === 'ios') {
-        const taken = await simulatorScreenshot(this.#options.tools, this.#platform.udid, bounds)
+        const taken = await simulatorScreenshot(this.#options.tools, this.#platform.udid, this.#platform.folder, bounds)
         return taken.ok ? { ok: true, png: taken.image, source: 'simulator-display' } : { ok: false, failure: { class: 'not_actionable', message: `simctl took no screenshot: ${describeCommand('xcrun simctl io screenshot', taken.result)}` } }
       }
       const path = join(this.#platform.folder, `screen-${++this.#screens}.png`)

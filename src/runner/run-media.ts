@@ -65,12 +65,12 @@ type Live = { process: RunMediaProcess; start: number; lost: boolean; closing: b
 const maxStarts = 2
 
 /**
- * The recorder of a run that records: Retest's own over Playwright's ffmpeg, for web pages, phones and Mac apps.
+ * The recorder of a run that records: Retest's own over Playwright's ffmpeg, for web pages, simulators and Mac apps.
  * Its process is started the first time a recording needs it, never before. Its greeting
  * and encoder probe are waited for; an encoder that cannot record ends it, and every recording after says so. When it
  * ends while the run needs it, `media.lost` names how many recordings it took with it, and the next recording starts it
  * once more; after a second loss nothing more is started. Its first start also looks for what killed runs beside this
- * one left, and has it removed. `close` ends every process the run started, confirmed gone through the ownership layer,
+ * one left, and has it removed. `close` ends every encoder the run started, each one's end seen by Retest,
  * within its budget, and says what could not be confirmed.
  */
 export class RunMedia {
