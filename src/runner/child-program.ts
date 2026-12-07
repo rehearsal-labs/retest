@@ -117,12 +117,12 @@ function explained(problem: Failure): Failure {
   return explanation === undefined ? problem : { ...problem, message: withSentence(problem.message, explanation) }
 }
 
-// The afterAll hooks still due run before the process finishes. No test is running then, so a failure fails the file.
+// The afterAll hooks still due run before the process finishes. A failure fails the file, as between tests.
 async function closeBlocks(): Promise<void> {
   if (lastRun === undefined || openBlocks.size === 0) return
   const testRun = new TestRun(lastRun)
   current = testRun
-  for (const problem of await testRun.closeBlocks(openBlocks)) send({ type: 'process-error', failure: problem })
+  await testRun.closeBlocks(openBlocks)
   current = undefined
 }
 

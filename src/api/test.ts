@@ -146,8 +146,8 @@ export interface Test<Inherited extends AppName = never, Fixtures extends object
   beforeAll(fn: () => void | Promise<void>): void
   /**
    * Runs once after the last test of this file or block, inner blocks first, even when tests failed. Its function takes
-   * nothing. It runs as the next test outside the block starts, or as the file's process closes. A failure fails that
-   * test, or the file.
+   * nothing. It runs as the next test outside the block starts, or as the file's process closes. A failure fails the
+   * file, and the next test is judged on its own.
    *
    * @example test.afterAll(async () => { await fetch('http://127.0.0.1:3000/api/reset', { method: 'POST' }) })
    */

@@ -344,11 +344,10 @@ export class TestRun {
     return this.#finish(ending.kind === 'aborted')
   }
 
-  /** Runs the `afterAll` hooks of every block still open in this process, as the parent closes it, and their failures. */
-  async closeBlocks(open: OpenBlocks): Promise<readonly Failure[]> {
+  /** Runs the `afterAll` hooks of every block still open in this process, as the parent closes it. */
+  async closeBlocks(open: OpenBlocks): Promise<void> {
     await this.#afterAll(open, [])
     this.#finish(false)
-    return this.#failures
   }
 
   /**
@@ -996,14 +995,16 @@ export class TestRun {
     return { kind: 'returned' }
   }
 
-  // The `afterAll` hooks of each open block `kept` does not hold, innermost first. A block stays due while they run.
+  // The `afterAll` hooks of each open block `kept` does not hold, innermost first. A block stays due while they run. Their
+  // failures are the file's, sent as the process's own errors: the test that runs next did nothing wrong.
   async #afterAll(open: OpenBlocks, kept: readonly BlockHooks[]): Promise<Ending> {
     for (const block of [...open.keys()].filter((each) => !kept.includes(each)).toReversed()) {
       const recordedBefore = this.#failures.length
       const ending = await this.#hooks('afterAll', block.afterAll, noPages)
       if (ending.kind === 'aborted') return ending
-      const failed = this.#failures.splice(recordedBefore).map((problem) => ({ ...problem, message: `test.afterAll() of ${blockName(block)} failed: ${problem.message}` }))
-      this.#failures.push(...failed)
+      for (const problem of this.#failures.splice(recordedBefore)) {
+        this.#options.send({ type: 'process-error', failure: { ...problem, message: `test.afterAll() of ${blockName(block)} failed: ${problem.message}` } })
+      }
       open.delete(block)
       this.#tellDue(open)
     }
