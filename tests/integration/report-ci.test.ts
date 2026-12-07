@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { assertWellFormedXml } from '../support/well-formed-xml.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { budgets, configSource, finishRun, linkPackage, repositoryRoot, RetestProcess, scratchFolder, waitFor, writeFiles, writeProject } from './cli-harness.ts'
 
@@ -65,7 +65,7 @@ test('writes a valid JUnit report, GitHub Actions annotations and a step summary
 
   const junitPath = join(output, 'junit.xml')
   const xml = readFileSync(junitPath, 'utf8')
-  execFileSync('xmllint', ['--noout', junitPath])
+  assertWellFormedXml(xml)
   assert.match(xml, /<testsuites tests="4" failures="2" errors="0" skipped="1"/)
   assert.match(xml, /<testsuite name="tests\/ci\.retest\.ts" tests="4" failures="2" errors="0" skipped="1"/)
   assert.match(xml, /<testcase classname="tests\/ci\.retest\.ts" name="saves a task" time="[^"]+"\/>/)
@@ -109,7 +109,7 @@ test('a strict run turns a rule warning into a JUnit failure, a GitHub annotatio
 
   const junitPath = join(output, 'junit.xml')
   const xml = readFileSync(junitPath, 'utf8')
-  execFileSync('xmllint', ['--noout', junitPath])
+  assertWellFormedXml(xml)
   assert.match(xml, /<testsuites tests="1" failures="1" errors="0" skipped="0"/)
   assert.match(xml, /<failure message="Warning: R2 must-check/)
   assert.match(xml, /type="R2">/)
@@ -192,7 +192,7 @@ test('waits until stopped', async ({ page }) => {
 
   const junitPath = join(output, 'junit.xml')
   const xml = readFileSync(junitPath, 'utf8')
-  execFileSync('xmllint', ['--noout', junitPath])
+  assertWellFormedXml(xml)
   assert.match(xml, /<testsuites tests="\d+" failures="0" errors="[1-9]\d*" skipped="0"/)
   assert.match(xml, /<testsuite name="retest"/)
   assert.match(xml, /The run was stopped by SIGTERM\./)

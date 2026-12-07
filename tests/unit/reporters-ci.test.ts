@@ -2,7 +2,6 @@ import type { EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RunResult } from '../../src/protocol/result.ts'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -34,13 +33,10 @@ import {
   temporaryFolder,
 } from './reporters-fixtures.ts'
 import { variantProject, variantRun } from './reporters-variant-fixtures.ts'
+import { assertWellFormedXml } from '../support/well-formed-xml.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const expectedJunitPath = join(here, 'fixtures', 'junit-expected.xml')
-
-function validateXml(xml: string): void {
-  execFileSync('xmllint', ['--noout', '-'], { input: xml, encoding: 'utf8' })
-}
 
 function mixedEvents(rootDir: string): { events: RetestEvent[]; result: RunResult } {
   const base = failingRun(rootDir)
@@ -88,22 +84,22 @@ function warnedRun(rootDir: string, strict: boolean): { events: RetestEvent[]; r
 }
 
 describe('JUnit XML report', () => {
-  test('matches the expected XML for a run with a passed, a failed and a skipped test, and passes xmllint', () => {
+  test('matches the expected XML for a run with a passed, a failed and a skipped test, and is well-formed XML', () => {
     const { events, result } = mixedEvents(projectFolder())
     const xml = renderJunitXml(result, { record: recordEvents(events), runFolder: '.retest/runs/2026-09-30T09-15-00.000Z' })
     const expected = readFileSync(expectedJunitPath, 'utf8')
     assert.equal(xml, expected)
-    validateXml(xml)
+    assertWellFormedXml(xml)
   })
 
-  test('writes one testcase per test and target, and passes xmllint', () => {
+  test('writes one testcase per test and target, and is well-formed XML', () => {
     const events = variantRun(variantProject())
     const xml = renderJunitXml(resultOf(events), { record: recordEvents(events), runFolder: '.retest/runs/variants' })
     assert.match(xml, /<testsuite name="tests\/tasks\.retest\.ts" tests="4" failures="1" errors="0" skipped="0"/)
     assert.match(xml, /name="tasks › saves a task \[web=chromium\]"/)
     assert.match(xml, /name="tasks › saves a task \[web=pixel \(emulated\)\]"/)
     assert.match(xml, /Report: \.retest\/runs\/variants<\/failure>/)
-    validateXml(xml)
+    assertWellFormedXml(xml)
   })
 
   test('marks a rule warning as a failure only when the run is strict, and notes non-strict warnings and raw access', () => {
@@ -113,7 +109,7 @@ describe('JUnit XML report', () => {
     assert.match(plainXml, /<testsuites tests="2" failures="0" errors="0" skipped="0"/)
     assert.doesNotMatch(plainXml, /<failure/)
     assert.match(plainXml, /<system-out>Warning: R2 must-check\nThere are no checks in this test\./)
-    validateXml(plainXml)
+    assertWellFormedXml(plainXml)
 
     const strictRun = warnedRun(root, true)
     const strictXml = renderJunitXml(strictRun.result, { record: recordEvents(strictRun.events), runFolder: 'run', strict: true })
@@ -122,7 +118,7 @@ describe('JUnit XML report', () => {
     assert.match(strictXml, /type="R2">Warning: R2 must-check\nThere are no checks in this test\./)
     assert.match(strictXml, /Report: run<\/failure>/)
     assert.doesNotMatch(strictXml, /<testsuite name="retest"/)
-    validateXml(strictXml)
+    assertWellFormedXml(strictXml)
 
     // An advisory AI check's warning never turns into a failure, even in a strict run, and is noted in system-out.
     const advisoryResult = structuredClone(resultOf(passingRun(root)))
@@ -133,7 +129,7 @@ describe('JUnit XML report', () => {
     assert.match(advisoryXml, /<testsuites tests="2" failures="0" errors="0" skipped="0"/)
     assert.doesNotMatch(advisoryXml, /<failure/)
     assert.match(advisoryXml, /<system-out>The advisory AI check eval-1 failed\.<\/system-out>/)
-    validateXml(advisoryXml)
+    assertWellFormedXml(advisoryXml)
 
     // A raw-access pass carries its note in system-out too.
     const rawResult = structuredClone(resultOf(passingRun(root)))
@@ -142,7 +138,7 @@ describe('JUnit XML report', () => {
     rawTest.rawAccess = rawAccessStamp()
     const rawXml = renderJunitXml(rawResult, { record: recordEvents(passingRun(root)), runFolder: 'run' })
     assert.match(rawXml, /<system-out>raw Playwright access used: /)
-    validateXml(rawXml)
+    assertWellFormedXml(rawXml)
   })
 
   test('records errors, not_run tests, cleanup failures, collection failures and XML-escaped text validly', () => {
@@ -150,7 +146,7 @@ describe('JUnit XML report', () => {
     for (const events of [lostBrowserRun(root), cleanupFailureRun(root), collectionFailureRun(root)]) {
       const xml = renderJunitXml(resultOf(events), { record: recordEvents(events), runFolder: 'run' })
       assert.match(xml, /<error /)
-      validateXml(xml)
+      assertWellFormedXml(xml)
     }
 
     const odd = failingRun(root, { expected: 'A & B <tag>', actual: 'bad\u001b[31m\uffff\'quote"' })
@@ -163,7 +159,7 @@ describe('JUnit XML report', () => {
     assert.match(oddXml, /&lt;tag&gt;/)
     assert.match(oddXml, /\\u001b/)
     assert.ok(!oddXml.includes('\u0001') && !oddXml.includes('\u0002'), oddXml)
-    validateXml(oddXml)
+    assertWellFormedXml(oddXml)
   })
 
   test('redacts secrets learned late before writing junit.xml', async () => {
@@ -181,7 +177,7 @@ describe('JUnit XML report', () => {
     const xml = readFileSync(join(folder, 'junit.xml'), 'utf8')
     assert.ok(!xml.includes(secretValue), xml)
     assert.ok(xml.includes('{{token}}'), xml)
-    validateXml(xml)
+    assertWellFormedXml(xml)
   })
 })
 
@@ -315,7 +311,7 @@ describe('GitHub Actions annotations and summary', () => {
     const xml = renderJunitXml(withRunFailure, { record, runFolder: 'run' })
     assert.match(xml, /<testsuites tests="3" failures="1" errors="1" skipped="0"/)
     assert.match(xml, /<testsuite name="retest"/)
-    validateXml(xml)
+    assertWellFormedXml(xml)
 
     // A run stopped by SIGTERM or SIGINT after its last test passed must never read as passed.
     const passedEvents = passingRun(root)
@@ -329,7 +325,7 @@ describe('GitHub Actions annotations and summary', () => {
       const stoppedXml = renderJunitXml(stopped, { record: passedRecord, runFolder: 'run' })
       assert.match(stoppedXml, /<testsuites tests="3" failures="0" errors="1" skipped="0"/)
       assert.match(stoppedXml, new RegExp(`<error message="${expectedMessage.replaceAll('.', '\\.')}" type="interrupted">`))
-      validateXml(stoppedXml)
+      assertWellFormedXml(stoppedXml)
     }
   })
 
@@ -375,7 +371,7 @@ describe('CLI wiring for JUnit and GitHub Actions', () => {
     assert.ok(printed.endsWith(`Exit    1\n\n  Report  ${join('junit-out', 'junit.xml')}\n\n`), printed)
     const xml = readFileSync(join(root, 'junit-out', 'junit.xml'), 'utf8')
     assert.match(xml, /<testcase classname="examples\/task\.retest\.ts" name="saves a task"/)
-    validateXml(xml)
+    assertWellFormedXml(xml)
   })
 
   test('GITHUB_ACTIONS prints annotations on non-jsonl reporters and keeps jsonl stdout valid JSON lines', async () => {
