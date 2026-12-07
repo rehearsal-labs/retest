@@ -56,7 +56,7 @@ const options = {
   output: value({ placeholder: '<dir>', description: 'New folder for the run. Default: .retest/runs/<time>' }),
   timeouts: value({
     placeholder: '<list>',
-    description: `Budgets in milliseconds, such as action=500,test=3000.\nDefaults: ${timeoutList}`,
+    description: `Timeouts in milliseconds, such as action=500,test=3000.\nDefaults: ${timeoutList}`,
   }),
   workers: value({
     placeholder: '<n>',

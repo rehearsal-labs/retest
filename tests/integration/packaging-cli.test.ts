@@ -450,6 +450,23 @@ test('checks a locator like a value', async ({ page }) => {
         'LICENSE',
         'NOTICE',
         'README.md',
+        'docs/ci.md',
+        'docs/coding-agents.md',
+        'docs/fix.md',
+        'docs/from-playwright.md',
+        'docs/phones-and-desktop.md',
+        'docs/reference/README.md',
+        'docs/reference/artifacts-and-events.md',
+        'docs/reference/cli.md',
+        'docs/reference/config.md',
+        'docs/reference/host-api.md',
+        'docs/reference/matchers.md',
+        'docs/reference/support-matrix.md',
+        'docs/reference/test-api.md',
+        'docs/rules.md',
+        'docs/run.md',
+        'docs/start.md',
+        'docs/write.md',
         'media/Cargo.lock',
         'media/Cargo.toml',
         'media/build.rs',
@@ -537,6 +554,18 @@ test('checks a locator like a value', async ({ page }) => {
       for (const folder of ['.agents/skills/retest', '.claude/skills/retest']) {
         assert.equal(await readFile(join(project, folder, 'SKILL.md'), 'utf8'), shipped, folder)
       }
+    })
+
+    test('the installed retest prints the shipped documentation pages from retest guide', async () => {
+      const [bin, ...before] = retest()
+      const [index, start] = await Promise.all([
+        runProgram(bin, [...before, 'guide', 'docs'], consumer),
+        runProgram(bin, [...before, 'guide', 'docs/start'], consumer),
+      ])
+      assertSucceeded(index, 'retest guide docs')
+      assert.match(index.stdout, /^- docs\/start: Get started$/m)
+      assertSucceeded(start, 'retest guide docs/start')
+      assert.equal(start.stdout, await readFile(join(repositoryRoot, 'docs/start.md'), 'utf8'))
     })
 
     test(`a test importing ${packageName} by name typechecks with TypeScript 6 and 7 against the installed declarations`, async () => {

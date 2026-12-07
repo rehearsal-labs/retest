@@ -1273,22 +1273,25 @@ describe('guide command', () => {
       assert.match((await call(['guide', 'rules'])).stdout, /^# The nine rules\n/)
     })
 
-    test('lists and prints the documentation pages under docs/', async () => {
+    test('lists and prints the user documentation pages under docs/', async () => {
       const index = await call(['guide', 'docs'])
       assert.equal(index.code, 0, index.stderr)
       assert.match(index.stdout, /^# Documentation pages\n/)
-      assert.match(index.stdout, /^- start: Get started$/m)
+      assert.match(index.stdout, /^- docs\/start: Get started$/m)
       assert.match(index.stdout, /^- docs\/write: Write tests$/m)
-      assert.match(index.stdout, /^- reference\/cli: CLI reference$/m)
-      const start = await call(['guide', 'start'])
+      assert.match(index.stdout, /^- docs\/reference\/cli: CLI reference$/m)
+      assert.doesNotMatch(index.stdout, /releasing|architecture|migrating-to-0\.6|compatibility/)
+      const start = await call(['guide', 'docs/start'])
       assert.equal(start.code, 0, start.stderr)
       assert.match(start.stdout, /^# Get started\n/)
       const docsWrite = await call(['guide', 'docs/write'])
       assert.equal(docsWrite.code, 0, docsWrite.stderr)
       assert.match(docsWrite.stdout, /^# Write tests\n/)
-      const refCli = await call(['guide', 'reference/cli'])
+      const refCli = await call(['guide', 'docs/reference/cli'])
       assert.equal(refCli.code, 0, refCli.stderr)
       assert.match(refCli.stdout, /^# CLI reference\n/)
+      const bare = await call(['guide', 'start'])
+      assert.equal(bare.code, 2)
     })
 
     test('an unknown topic fails, with the topic it is close to or else every topic', async () => {
@@ -1312,7 +1315,7 @@ describe('guide command', () => {
 
     test('is in the list of commands, which points coding agents to it', async () => {
       const { stdout } = await call(['--help'])
-      assert.match(stdout, /\n {2}guide \[topic\] {13}Print a topic of the skill that teaches coding agents Retest\n/)
+      assert.match(stdout, /\n {2}guide \[topic\] {13}Print a skill topic or a documentation page\n/)
       assert.match(stdout, /\nCoding agents learn to fix and write tests with retest guide\.\n/)
     })
   })
