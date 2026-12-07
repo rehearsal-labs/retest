@@ -79,6 +79,9 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
+/** How many looks a check sent, and how many got no answer when any did. */
+export const describeLooksCount = (attempts: number, unanswered = 0): string => `looked ${plural(attempts, 'time')}${unanswered > 0 ? `, ${unanswered} gave no answer` : ''}`
+
 /** How many of the passed tests are counted apart: those with a warning, and those with raw access and no warning. */
 export type PassedApart = { readonly warned?: number; readonly raw?: number }
 

@@ -10,8 +10,8 @@ import {
   callLocator,
   callName,
   callNotes,
+  cardText,
   describeWait,
-  messageRepeatsValues,
   recordedValues,
   unshownDetails,
   type FailureCard,
@@ -42,16 +42,18 @@ export function failureView(card: FailureCard): Markup {
 }
 
 function callBlock(card: FailureCard): Markup {
-  const { failure, call } = card
+  const { call } = card
   const values = recordedValues(call)
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
-  const message = failure !== undefined && !messageRepeatsValues(card) ? messageBlock(failure.message) : undefined
+  const { message: cardMsg, hint } = cardText(card)
+  const message = cardMsg === undefined ? undefined : messageBlock(cardMsg)
   const rows: Line[] = []
   if (locator !== undefined) rows.push(['Locator', html`<code class="words">${describeLocator(locator)}</code>`])
   if (call?.pageUrl !== undefined) rows.push(['Page', html`<span class="words">${describePage(call.pageUrl, call.pageTitle)}</span>`])
   if (values !== undefined) rows.push(...valueLines(values))
-  if (call?.type === 'assertion.failed' && call.comparison !== undefined) rows.push(['Compared', call.comparison])
+  if (hint !== undefined) rows.push(['Hint', hint])
+  if (values !== undefined && call?.type === 'assertion.failed' && call.comparison !== undefined) rows.push(['Compared', call.comparison])
   if (call !== undefined) rows.push(['Waited', describeWait(call, formatDuration)])
   const diff = values === undefined ? undefined : diffView(values)
   return html`<div class="check"><p><span class="check-name">${headline(card)}</span> ${name === '' ? '' : html`<code class="words">${name}</code>`}</p>${message}${lines(rows)}${diff}</div>`

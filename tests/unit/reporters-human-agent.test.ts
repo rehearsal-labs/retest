@@ -1,4 +1,4 @@
-import type { RetestEvent } from '../../src/protocol/events.ts'
+import type { EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { NotEnforced } from '../../src/protocol/execution.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { HostCheckRecord } from '../../src/protocol/host-check.ts'
@@ -13,6 +13,9 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { hostCheckRecord } from '../../src/protocol/host-check.ts'
+import { truncateText } from '../../src/protocol/failures.ts'
+import { textComparison } from '../../src/protocol/text.ts'
+import { nearRequestFor, notFoundNearDetails } from '../../src/shared/near-match.ts'
 import { rawAccessStamp } from '../../src/protocol/raw-access.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -1472,5 +1475,292 @@ describe('host check formatting and counting', () => {
     const { hostChecks, ...without } = placed
     assert.ok(hostChecks !== undefined)
     assert.deepEqual(countHostChecks([without]), [])
+  })
+})
+
+describe('failure card improvements: no Scope paragraph, near matches and R9 whole text', () => {
+  const root = projectFolder()
+  const runFolder = '.retest/runs/card-cases'
+  const at = (line: number, column = 3) => ({ file, line, column })
+  const scope = { testId: `${file} > saves a task`, attemptId: 'attempt-1', session: 'web' }
+  const pageUrl = 'http://127.0.0.1:4173/shop'
+  const pageTitle = 'Lamp shop'
+
+  function renderBoth(events: RetestEvent[]): { human: string; agent: string; trace: string } {
+    const result = resultOf(events)
+    const humanOut = capture()
+    const agentOut = capture()
+    const human = createHumanReporter({ stdout: humanOut, stderr: capture(), color: false, runFolder })
+    const agent = createAgentReporter({ stdout: agentOut, runFolder })
+    for (const event of events) {
+      human.onEvent(event)
+      agent.onEvent(event)
+    }
+    human.onRunEnd(result)
+    agent.onRunEnd(result)
+    const built = shortTrace({ result, events, runFolder })
+    const trace = built === undefined ? '' : traceLines(built, { kind: 'kept', session: 's1' }).join('\n')
+    return { human: humanOut.text, agent: agentOut.text, trace }
+  }
+
+  function cardEvents(assertion: Extract<EventBody, { type: 'assertion.failed' }>, diagnostics?: Extract<EventBody, { type: 'diagnostics.finished' }>): RetestEvent[] {
+    return stamp([
+      runStarted(root),
+      { type: 'test.started', ...scope, name: 'saves a task', file, location: at(3, 1) },
+      assertion,
+      ...(diagnostics === undefined ? [] : [diagnostics]),
+      { type: 'test.finished', ...scope, status: 'failed', durationMs: 5100, assertionCount: 1, failure: assertion.failure },
+      { type: 'run.finished', status: 'failed', exitCode: 1, complete: true, counts: { passed: 0, failed: 1, error: 0, inconclusive: 0, skipped: 0, notRun: 0 }, durationMs: 5200 },
+    ])
+  }
+
+  test('case 1: a failed check with diagnostics omits the Scope paragraph in human and agent reports', () => {
+    const failure: Failure = { class: 'check_failed', message: "getByTestId('total') has text \"$12\", expected \"$53\".", location: at(7) }
+    const assertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toHaveText',
+      locator: { by: 'testId', value: 'total' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('$53'),
+      actual: truncateText('$12'),
+      comparison: textComparison,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure,
+    }
+    const diagnostics: Extract<EventBody, { type: 'diagnostics.finished' }> = {
+      type: 'diagnostics.finished',
+      ...scope,
+      sessionId: 'attempt-1:web',
+      diagnostics: {
+        app: 'web',
+        sessionId: 'attempt-1:web',
+        path: 'diagnostics/web.jsonl',
+        scope: {
+          engine: 'chromium',
+          source: 'page_target',
+          console: { covered: ['top_level_document'], notCovered: [] },
+          network: { covered: ['top_level_document'], notCovered: [] },
+          reason: "Playwright names each request by the frame that made it, so a dedicated worker's request is recorded as its page's.",
+        },
+        console: { state: 'complete', entries: 0, errors: 0, warnings: 0, runtimeErrors: 0, handledLater: 0, dropped: 0, truncated: 0, bytes: 0 },
+        network: { state: 'complete', requests: 4, httpErrors: 0, transportFailures: 0, canceled: 0, pending: 0, outOfScope: 0, dropped: 0, truncated: 0, bytes: 200 },
+      },
+    }
+    const { human, agent } = renderBoth(cardEvents(assertion, diagnostics))
+    assert.match(human, /Diagnostics {6}web: console empty · network 4 requests · \.retest\/runs\/card-cases\/diagnostics\/web\.jsonl/)
+    assert.doesNotMatch(human, /Scope|Playwright names each request/)
+    assert.match(agent, /\n {2}diagnostics web: console empty · network 4 requests · \.retest\/runs\/card-cases\/diagnostics\/web\.jsonl\n/)
+    assert.doesNotMatch(agent, /\n {2}scope |Playwright names each request/)
+  })
+
+  test('case 2: a locator that found nothing suggests a near match from the look and omits null received/Compared', () => {
+    const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['count', 'total'] }
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'totl' }, emptyLook), { near: 'total' })
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'cuont' }, emptyLook), { near: 'count' })
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'missing' }, emptyLook), {})
+
+    const failure: Failure = {
+      class: 'not_found',
+      message: "getByTestId('totl') matched no element. Looked 13 times in 5000 ms.",
+      location: at(7),
+      details: { expected: truncateText('$53'), received: null, attempts: 13, timeoutMs: 5000, comparison: textComparison, near: 'total' },
+    }
+    const assertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toHaveText',
+      locator: { by: 'testId', value: 'totl' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('$53'),
+      actual: null,
+      comparison: textComparison,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure,
+    }
+    const { human, agent, trace } = renderBoth(cardEvents(assertion))
+    const card = human.slice(human.indexOf('    Not found'), human.indexOf(`\n\n    ${file}:7:3`))
+    assert.equal(
+      card,
+      [
+        '    Not found        toHaveText',
+        '    No element has the test id "totl". Did you mean "total"?',
+        "    Locator          getByTestId('totl')",
+        '    Page             "Lamp shop" at http://127.0.0.1:4173/shop',
+        '    Waited           5s for toHaveText, looked 13 times, limit 5s',
+      ].join('\n'),
+    )
+    assert.doesNotMatch(human, /Compared|received\s+null/)
+    assert.match(agent, /\n {2}not_found toHaveText getByTestId\('totl'\)\n {2}No element has the test id "totl"\. Did you mean "total"\?\n {2}waited 5002ms for toHaveText, looked 13 times, limit 5000ms\n/)
+    assert.doesNotMatch(agent, /compared|received null/)
+    assert.match(trace, /not_found: No element has the test id "totl"\. Did you mean "total"\?/)
+  })
+
+  test('case 3: a text check or text finder that failed because a longer text holds the words states the fact without advising to weaken the check', () => {
+    const textFailure: Failure = {
+      class: 'check_failed',
+      message: `getByTestId('status') has text "Signed in as sam. Help", expected "Signed in as sam.". Compared ${textComparison}.`,
+      location: at(7),
+      details: { expected: truncateText('Signed in as sam.'), received: truncateText('Signed in as sam. Help'), attempts: 13, timeoutMs: 5000, comparison: textComparison },
+    }
+    const checkAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toHaveText',
+      locator: { by: 'testId', value: 'status' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('Signed in as sam.'),
+      actual: truncateText('Signed in as sam. Help'),
+      comparison: textComparison,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure: textFailure,
+    }
+    const checked = renderBoth(cardEvents(checkAssertion))
+    const checkCard = checked.human.slice(checked.human.indexOf('    Check failed'), checked.human.indexOf(`\n\n    ${file}:7:3`))
+    assert.equal(
+      checkCard,
+      [
+        '    Check failed     toHaveText',
+        "    Locator          getByTestId('status')",
+        '    Page             "Lamp shop" at http://127.0.0.1:4173/shop',
+        '    - Expected       "Signed in as sam."',
+        '    + Received       "Signed in as sam. Help"',
+        '    Hint             The received text holds the expected text inside a longer text.',
+        `    Compared         ${textComparison}`,
+        '    Waited           5s for toHaveText, looked 13 times, limit 5s',
+      ].join('\n'),
+    )
+    assert.match(checked.agent, /\n {2}hint The received text holds the expected text inside a longer text\.\n/)
+    assert.doesNotMatch(checked.human + checked.agent + checked.trace, /toContainText|exact:\s*false|RegExp|these words/)
+    assert.match(checked.trace, /hint: The received text holds the expected text/)
+
+    const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['Signed in as sam. Help', 'Lamp shop'] }
+    assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Signed in as sam.' }, emptyLook), { longerText: 'Signed in as sam. Help' })
+    const finderFailure: Failure = {
+      class: 'not_found',
+      message: "getByText('Signed in as sam.') matched no element. Looked 13 times in 5000 ms.",
+      location: at(7),
+      details: { expected: truncateText('visible'), received: null, attempts: 13, timeoutMs: 5000, longerText: 'Signed in as sam. Help' },
+    }
+    const finderAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: { by: 'text', text: 'Signed in as sam.' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure: finderFailure,
+    }
+    const finder = renderBoth(cardEvents(finderAssertion))
+    const finderCard = finder.human.slice(finder.human.indexOf('    Not found'), finder.human.indexOf(`\n\n    ${file}:7:3`))
+    assert.equal(
+      finderCard,
+      [
+        '    Not found        toBeVisible',
+        '    No element has the whole text "Signed in as sam.". A longer text holds the words: "Signed in as sam. Help".',
+        "    Locator          getByText('Signed in as sam.')",
+        '    Page             "Lamp shop" at http://127.0.0.1:4173/shop',
+        '    Waited           5s for toBeVisible, looked 13 times, limit 5s',
+      ].join('\n'),
+    )
+    assert.match(finder.agent, /\n {2}No element has the whole text "Signed in as sam\."\. A longer text holds the words: "Signed in as sam\. Help"\.\n/)
+    assert.doesNotMatch(finder.human + finder.agent + finder.trace, /Hint|hint|exact:\s*false|RegExp/)
+    assert.match(finder.trace, /No element has the whole text "Signed in as sam\."/)
+  })
+
+  test('review high points: no weakening hint for Not saved, no Did you mean for text, scoped and placeholder candidates dropped', () => {
+    const empty = (near: string[]) => ({ count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near })
+
+    // 1. "Not saved" against getByText('Saved') states only the fact, with no instruction to weaken.
+    const notSavedDetails = notFoundNearDetails({ by: 'text', text: 'Saved' }, empty(['Not saved']))
+    assert.deepEqual(notSavedDetails, { longerText: 'Not saved' })
+    const notSavedAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: { by: 'text', text: 'Saved' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 6,
+      timeoutMs: 1000,
+      durationMs: 1002,
+      location: at(7),
+      failure: { class: 'not_found', message: "getByText('Saved') matched no element. Looked 6 times in 1000 ms.", location: at(7), details: { ...notSavedDetails } },
+    }
+    const notSaved = renderBoth(cardEvents(notSavedAssertion))
+    assert.match(notSaved.human, /No element has the whole text "Saved"\. A longer text holds the words: "Not saved"\./)
+    assert.doesNotMatch(notSaved.human + notSaved.agent + notSaved.trace, /exact:\s*false|toContainText|RegExp|Hint|hint/)
+
+    // 2. "Payment accepted" against a page with "Payment rejected" prints no "Did you mean".
+    assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Payment accepted' }, empty(['Payment rejected', 'Order failed'])), {})
+    assert.equal(nearRequestFor({ by: 'role', role: 'heading', name: 'Payment accepted' }), undefined)
+    assert.equal(nearRequestFor({ by: 'label', text: 'Email' }), undefined)
+    assert.equal(nearRequestFor({ by: 'placeholder', text: 'Search' }), undefined)
+    const paymentAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: { by: 'text', text: 'Payment accepted' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 6,
+      timeoutMs: 1000,
+      durationMs: 1002,
+      location: at(7),
+      failure: { class: 'not_found', message: "getByText('Payment accepted') matched no element. Looked 6 times in 1000 ms.", location: at(7), details: { near: 'Payment rejected' } },
+    }
+    const payment = renderBoth(cardEvents(paymentAssertion))
+    assert.match(payment.human, /getByText\('Payment accepted'\) matched no element\./)
+    assert.doesNotMatch(payment.human + payment.agent + payment.trace, /Did you mean/)
+
+    // 3. A scoped locator (and picks, frames, equal candidates, secret placeholders) keeps the original message.
+    const scopedLocator = { by: 'text' as const, text: 'Total', within: [{ by: 'testId' as const, value: 'cart' }] }
+    assert.equal(nearRequestFor(scopedLocator), undefined)
+    assert.equal(nearRequestFor({ by: 'testId', value: 'totl', pick: 'first' }), undefined)
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'total' }, empty(['total'])), {})
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'late' }, empty(['{{late}}'])), {})
+    const scopedAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: scopedLocator,
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 14,
+      unanswered: 1,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure: { class: 'not_found', message: "getByTestId('cart').getByText('Total') matched no element. Looked 14 times in 5000 ms.", location: at(7), details: { longerText: 'Total due' } },
+    }
+    const scoped = renderBoth(cardEvents(scopedAssertion))
+    assert.match(scoped.human, /getByTestId\('cart'\)\.getByText\('Total'\) matched no element\./)
+    assert.doesNotMatch(scoped.human, /Total due/)
+    assert.match(scoped.human, /Waited {11}5s for toBeVisible, looked 14 times, 1 gave no answer, limit 5s/)
+    assert.match(scoped.agent, /waited 5002ms for toBeVisible, looked 14 times, 1 gave no answer, limit 5000ms/)
   })
 })

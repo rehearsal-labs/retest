@@ -18,6 +18,7 @@ import {
   describeInboxRead,
   describeLeaseExpired,
   describeLocks,
+  describeLooksCount,
   describePage,
   describePreparation,
   describeResources,
@@ -255,7 +256,7 @@ type AssertionEvent = EventOfType<'assertion.passed'> | EventOfType<'assertion.f
 function describeAssertion(event: AssertionEvent, looks: readonly Look[]): Described {
   const passed = event.type === 'assertion.passed'
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
-  const notes = [...(looks.length === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
+  const notes = [...(looks.length === 0 && (event.unanswered ?? 0) === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
   const described: Described = {
     what: `${event.matcher}${target}`,
     mark: passed ? 'passed' : 'failed',
@@ -267,8 +268,10 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[]): Descr
 }
 
 function looksDetail(event: AssertionEvent, looks: readonly Look[]): string[] {
-  if (looks.length === 0) return []
-  const looked = `looked ${plural(looks.length, 'time')}`
+  const unanswered = event.unanswered ?? 0
+  if (looks.length === 0 && unanswered === 0) return []
+  const looked = describeLooksCount(unanswered > 0 ? event.attempts : looks.length, unanswered)
+  if (looks.length === 0) return [looked]
   if (event.observationId === undefined) return [`${looked}, last ${describeLook(looks.at(-1))}`]
   const named = looks.find((look) => look.observationId === event.observationId)
   return [`${looked}, ${event.type === 'assertion.passed' ? 'passed' : 'failed'} on ${named === undefined ? event.observationId : describeLook(named)}`]

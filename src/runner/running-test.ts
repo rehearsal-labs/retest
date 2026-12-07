@@ -60,6 +60,7 @@ import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeRead, readRequestProblem } from '../protocol/reads.ts'
+import { nearRequestFor, notFoundNearDetails } from '../shared/near-match.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { awaitDocument, lookBeforeAction, sendLooked, toldInput } from './before-action.ts'
 import { wordedAnswer } from './rule-facts.ts'
@@ -751,7 +752,7 @@ export class RunningTest {
     // taps too (review finding 2).
     entry.touch = await this.#touchOf(message.app, page, deadline.commandTimeoutMs)
     const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: entry.touch })
-    if (!looked.ok) return { ok: false, failure: looked.failure }
+    if (!looked.ok) return { ok: false, failure: await this.#withNear(page, 'locator' in command && looked.failure.details?.['element'] !== 'target' ? command.locator : undefined, looked.failure) }
     // A command the parent did not hold goes with its whole time, as it did before the parent looked first. An action it
     // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
     const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
@@ -1068,7 +1069,11 @@ export class RunningTest {
     const { testId, attemptId } = this.#options
     const request = { testId, attemptId, stepId: message.stepId, app, check, locator, timeoutMs, location, soft: message.soft === true }
     void runCheck(request, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
-      async (outcome) => this.#settleCheck(message, outcome, await this.#stepPicture(app)),
+      async (outcome) => {
+        const named = await this.#stepPicture(app)
+        const failure = outcome.failure?.class === 'not_found' && outcome.assertion.type === 'assertion.failed' && outcome.assertion.observationId !== undefined ? await this.#withNear(this.#options.pages.get(message.app) ?? this.#popupPages.get(message.app), locator, outcome.failure) : undefined
+        this.#settleCheck(message, failure === undefined || failure === outcome.failure || outcome.assertion.type !== 'assertion.failed' ? outcome : { ...outcome, failure, assertion: { ...outcome.assertion, failure } }, named)
+      },
       (error: unknown) => {
         this.#checking.delete(id)
         const broken = failure('test_error', `Retest could not make the check ${label}: ${errorMessage(error)}`, location)
@@ -1087,6 +1092,18 @@ export class RunningTest {
     const { testId, attemptId, app, location, stepId } = owner
     this.#command({ type: 'command', testId, attemptId, id: -this.#ownLooks, app, command, timeoutMs, ...(location === undefined ? {} : { location }), ...(stepId === undefined ? {} : { stepId }) }, resolve)
     return promise
+  }
+
+  // After a not_found failure, take one extra look for near-match candidates without emitting an observation.
+  async #withNear(page: OwnedPage | undefined, locator: LocatorRecipe | undefined, problem: Failure): Promise<Failure> {
+    const budget = this.#deadline === undefined ? 1000 : Math.min(1000, this.#deadline.remainingMs)
+    if (problem.class !== 'not_found' || page?.runnerLooks !== true || locator === undefined || this.#report !== undefined || this.#revocation !== undefined || budget < 50 || nearRequestFor(locator) === undefined) return problem
+    const target = locator.by === 'testId' && locator.attribute === undefined && this.#options.testIdAttribute !== undefined ? { ...locator, attribute: this.#options.testIdAttribute } : locator
+    try {
+      const answer = await page.execute({ kind: 'observe', locator: target, near: true }, budget)
+      const near = answer.ok && answer.kind === 'observe' && answer.observation.count === 0 ? notFoundNearDetails(locator, this.#options.redactor?.redactObservation(answer.observation) ?? answer.observation) : {}
+      return Object.keys(near).length === 0 ? problem : { ...problem, details: { ...problem.details, ...near } }
+    } catch { return problem }
   }
 
   // A check that ended is written as the parent judged it, and the process hears how it ended: a pass, or the parent's own
@@ -1139,7 +1156,7 @@ export class RunningTest {
     const deadline = this.#deadline
     const timeoutMs = deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, deadline.remainingMs)
     void runRead(request, timeoutMs, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
-      (answer) => this.#settleRead(message, answer),
+      async (answer) => this.#settleRead(message, !answer.ok && request.kind === 'element' ? { ok: false, failure: await this.#withNear(page, request.locator, answer.failure) } : answer),
       (error: unknown) => this.#settleRead(message, { ok: false, failure: failure('test_error', `Retest could not run ${label}: ${errorMessage(error)}`) }),
     )
   }

@@ -1261,6 +1261,19 @@ describe('guide command', () => {
       for (const topic of topicNames()) {
         assert.match(stdout, new RegExp(`^- \\[${topic}\\]\\(references/${topic}\\.md\\): \\S.*$`, 'm'), topic)
       }
+      const lines = skillText('SKILL.md').trimEnd().split('\n')
+      assert.ok(lines.length < 60, `SKILL.md has ${lines.length} lines, expected under 60`)
+      assert.match(stdout, /^# Retest\n\n[\s\S]*?## Write, run and read one test\n/)
+      assert.doesNotMatch(stdout.slice(0, 300), /fix the app/i)
+      assert.match(stdout, /secrets:\s*\{\s*password:\s*env\('[^']+'\)\s*\}/)
+      assert.match(stdout, /fill\(secret\('password'\)\)/)
+      assert.match(stdout, /a red check means the app is wrong until you prove otherwise/)
+      assert.match(stdout, /tool_timeout_sec = 600/)
+      assert.match(stdout, /write `npx retest` for every call/)
+      assert.match(stdout, /`look` tool with `session: "s1"`/)
+      assert.match(stdout, /no raw Playwright access is a clean pass/)
+      assert.doesNotMatch(stdout, /\buser\b|;/)
+      assert.doesNotMatch(skillText('references/shape.md'), /env\('APP_PASSWORD'\)/)
     })
 
     test('prints each topic exactly as its file holds it', async () => {
