@@ -87,17 +87,22 @@ export function selectionFingerprint(plan: Plan, schedule: Schedule, options: { 
   return createHash('sha256').update(JSON.stringify({ total: options.total, strict: options.strict, repeatEach: options.repeatEach ?? 1, files, attempts })).digest('hex')
 }
 
+// A count is written as 1 or 10, never with a leading zero, as 01.
 export function parseCount(value: string | number, label: string, least: number = 1, most: number = Number.MAX_SAFE_INTEGER): number | string {
-  const count = typeof value === 'string' ? (/^\d+$/.test(value) ? Number(value) : Number.NaN) : value
+  const count = typeof value === 'string' ? (/^(0|[1-9]\d*)$/.test(value) ? Number(value) : Number.NaN) : value
   if (Number.isInteger(count) && count >= least && count <= most) return count
-  return `${label} takes a whole number from ${least}${most === Number.MAX_SAFE_INTEGER ? '' : ` to ${most}`}, not ${value}.`
+  const range = most === Number.MAX_SAFE_INTEGER ? `from ${least}` : `from ${least} to ${most}`
+  return `${label} takes a whole number ${range}, not ${value === '' ? '""' : value}.`
 }
 
 export function checkShard(value: string | Shard, label = 'shard'): Shard | string {
-  const match = typeof value === 'string' ? /^(\d+)\/(\d+)$/.exec(value) : null
+  const match = typeof value === 'string' ? /^([1-9]\d*)\/([1-9]\d*)$/.exec(value) : null
   const shard = typeof value === 'string' ? { current: Number(match?.[1]), total: Number(match?.[2]) } : value
-  if (!Number.isInteger(shard.current) || !Number.isInteger(shard.total) || shard.current < 1 || shard.total < 1) return `${label} takes <share>/<shares> from 1, such as 1/3, not ${typeof value === 'string' ? value : `${shard.current}/${shard.total}`}.`
-  return shard.current > shard.total ? `${label} share ${shard.current} is greater than ${shard.total} shares.` : shard
+  const shown = typeof value === 'string' ? value || '""' : `${shard.current}/${shard.total}`
+  const whole = Number.isInteger(shard.current) && Number.isInteger(shard.total) && shard.current >= 1 && shard.total >= 1
+  if (!whole) return `${label} takes <share>/<shares> from 1, such as 1/3, not ${shown}.`
+  if (shard.current > shard.total) return `${label} ${shown} names share ${shard.current} of ${shard.total}. Pick a share from 1 to ${shard.total}.`
+  return shard
 }
 
 export function shardRepeatProblems(shard: Shard | undefined, repeatEach: number | undefined): string[] {

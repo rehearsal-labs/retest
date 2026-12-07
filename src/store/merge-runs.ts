@@ -83,6 +83,7 @@ function orderShares(shares: readonly ShareFolder[]): [ShareFolder, ...ShareFold
     const { shard, complete } = share.folder.result
     if (shard === undefined) throw new RunFolderReadError(`${share.shown} is not a sharded run. report merge takes sharded run folders only.`)
     if (shard.total !== total) throw new RunFolderReadError(`${first.shown} is a share of ${total}, and ${share.shown} is share ${shard.current}/${shard.total}.`)
+    if (shard.current > total) throw new RunFolderReadError(`${share.shown} names share ${shard.current} of ${total}. Merge only shares from 1 to ${total}.`)
     if (byIndex.has(shard.current)) throw new RunFolderReadError(`Share ${shard.current}/${total} was given twice: ${byIndex.get(shard.current)?.shown} and ${share.shown}.`)
     if (shard.fingerprint === undefined && (complete || share.folder.result.exitCode <= 1)) throw new RunFolderReadError(`${share.shown} has no selection fingerprint, so Retest cannot verify it belongs to this run.`)
     if (shard.fingerprint !== undefined && anchor !== undefined && shard.fingerprint !== anchor.folder.result.shard?.fingerprint) throw new RunFolderReadError(`${anchor.shown} and ${share.shown} come from different test selections, so they cannot be merged.`)

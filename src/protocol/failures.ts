@@ -75,15 +75,16 @@ export function withLocation(original: Failure, location: SourceLocation | undef
 }
 
 /**
- * Keeps the first failure and lists the ones after it in `details.also`, so a later failure never
- * replaces an earlier one. Repeats of the first are dropped.
+ * Keeps the first failure and lists the ones after it in `details.also`, below the lines it already holds, so a later
+ * failure never replaces an earlier one. Repeats of the first are dropped.
  *
  * @example withAlso(checkFailed, [timedOut]).details?.also // 'timeout: The test ran longer than its 3000 ms budget.'
  */
 export function withAlso(first: Failure, others: readonly Failure[]): Failure {
   const extra = others.filter((other) => other.class !== first.class || other.message !== first.message)
   if (extra.length === 0) return first
-  const also = extra.map((other) => `${other.class}: ${other.message}`).join('\n')
+  const earlier = first.details?.['also']
+  const also = [...(typeof earlier === 'string' ? [earlier] : []), ...extra.map((other) => `${other.class}: ${other.message}`)].join('\n')
   return { ...first, details: { ...first.details, also } }
 }
 

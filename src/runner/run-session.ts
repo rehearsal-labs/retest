@@ -1825,7 +1825,7 @@ export class RunSession {
     const warning = status === 'passed' ? finished.warning : undefined
     const shown = finished.retry !== undefined && status === 'passed' ? 'unsteady' : status
     // A test whose file's process ended runs no retry it had left, and its last attempt says so.
-    const stopped = finished.processEnded === true && (finished.retry ?? 0) < this.#retries && retryable({ status: shown, failure: problem, cleanupFailures, warning })
+    const stopped = finished.processEnded === true && this.#stopReason === undefined && (finished.retry ?? 0) < this.#retries && retryable({ status: shown, failure: problem, cleanupFailures, warning })
     // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
     const unguarded = {

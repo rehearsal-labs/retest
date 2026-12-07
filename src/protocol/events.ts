@@ -294,7 +294,10 @@ type AssertionFields = TestScope & {
   actual: TruncatedText | null
   comparison?: string
   attempts: number
-  /** How many looks sent for this check got no answer. Absent when every look answered. */
+  /**
+   * How many looks sent for this check got no answer, besides a look cut off by the check's own time and a look taken
+   * while the page opened another document. Absent when there were none.
+   */
   unanswered?: number
   timeoutMs?: number
   durationMs: number

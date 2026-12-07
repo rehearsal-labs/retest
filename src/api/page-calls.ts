@@ -53,7 +53,10 @@ export function pageRequest({ run, app }: PageTarget): ApiRequest {
     const parts = { form, headers: typed ? { ...headers, 'content-type': 'application/json' } : headers, params }
     const secrets = Object.entries(parts).flatMap(([part, values]) => Object.entries(values ?? {}).flatMap(([name, value]) => (value instanceof Secret ? [{ part, name, secret: value.name }] : [])))
     const plain = Object.fromEntries(Object.entries(parts).map(([part, values]) => [part, isPlainObject(values) ? Object.fromEntries(Object.entries(values).filter(([, value]) => !(value instanceof Secret))) : values]))
-    const command = checked(run, called, { kind: 'request', method: method.toUpperCase(), url, options: definedOf({ ...rest, ...plain, data: body, secrets: secrets.length === 0 ? undefined : secrets }) })
+    // A method that is not text, from JavaScript, fails in the schema's words.
+    const verb = typeof method === 'string' ? method.toUpperCase() : method
+    const requestOptions = definedOf({ ...rest, ...plain, data: body, secrets: secrets.length === 0 ? undefined : secrets })
+    const command = checked(run, called, { kind: 'request', method: verb, url, options: requestOptions })
     const read = readCallOptions(called, timeout === undefined ? undefined : { timeout })
     return run.actionAnswered(app, command, { location: run.location(), read }, (result) => {
       if (result.kind !== 'request') throw new Error(`Retest's runner answered ${called}() with no response.`)

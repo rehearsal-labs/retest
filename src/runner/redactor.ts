@@ -152,10 +152,18 @@ export class Redactor {
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
   }
 
-  // The test reads a header's name in lower case, as Playwright gives it, so a value in a name is hidden in any letter case.
+  // The test reads a header's name in lower case, as Playwright gives it, so a value in a name is hidden in any letter
+  // case. The name is read once from left to right, the longest value first, so no value is found inside a placeholder.
   #redactName(name: string): string {
-    const known = [...this.#names].sort(([first], [second]) => second.length - first.length)
-    return known.reduce((text, [form, owner]) => text.replaceAll(form.toLowerCase(), secretPlaceholder(owner)), name.toLowerCase())
+    const known = [...this.#names].map(([form, owner]) => ({ form: form.toLowerCase(), owner })).sort((first, second) => second.form.length - first.form.length)
+    const lower = name.toLowerCase()
+    let shown = ''
+    for (let index = 0; index < lower.length;) {
+      const found = known.find(({ form }) => lower.startsWith(form, index))
+      shown += found === undefined ? lower.charAt(index) : secretPlaceholder(found.owner)
+      index += found === undefined ? 1 : found.form.length
+    }
+    return shown
   }
 
   /**

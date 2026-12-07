@@ -1,9 +1,7 @@
 import type { RuntimeContext } from './test-body.ts'
 import type { FixtureBegun, TestRun } from './test-run.ts'
-import { failure } from '../protocol/failures.ts'
 import { listWords } from '../shared/list-words.ts'
 import { requireScope } from './context.ts'
-import { RetestError } from './failure.ts'
 import { formatValue } from './format-value.ts'
 import { misuse } from './misuse.ts'
 
@@ -25,7 +23,7 @@ type Setting = { readonly run: TestRun; readonly fixtures: FixtureSet; readonly 
 export function extendFixtures(parent: FixtureSet, added: unknown): FixtureSet {
   if (typeof added !== 'object' || added === null || Array.isArray(added)) {
     const message = `test.extend() takes an object of fixtures, such as test.extend({ list: async ({ page }, use) => { await use(new TaskList(page)) } }). It received ${formatValue(added)}.`
-    throw new RetestError(failure('usage', message))
+    throw misuse(message)
   }
   const fixtures = new Map(parent)
   for (const name of Object.keys(added)) {
@@ -91,7 +89,10 @@ async function valuesOf(setting: Setting, names: readonly string[], chain: reado
   const given: object = Object.create(setting.context)
   for (const name of names) {
     const fixture = name === own?.name ? own.replaced : setting.fixtures.get(name)
-    if (fixture === undefined && !(name in setting.context)) throw misuse(`There is no fixture or page named ${name}. The fixtures here are ${listWords([...setting.fixtures.keys()], 'and')}.`)
+    if (fixture === undefined && !Object.hasOwn(setting.context, name)) {
+      const names = new Set([...setting.fixtures.keys(), ...Object.keys(setting.context)])
+      throw misuse(`There is no fixture or page named ${name}. The fixtures and pages here are ${listWords([...names], 'and')}.`)
+    }
     if (fixture === undefined) continue
     if (chain.includes(fixture)) throw misuse(`The fixture ${name} needs itself: ${[...chain.map((each) => each.name), name].join(' uses ')}. Remove one of these uses.`)
     Object.defineProperty(given, name, { value: await valueOf(setting, fixture, [...chain, fixture]), enumerable: true })

@@ -495,6 +495,9 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(false), failure: failureSchema }),
 ])
 
+// The methods `page.request` has a call of its own for. Any other goes through `fetch`.
+const requestMethods: ReadonlySet<string> = new Set(['get', 'post', 'put', 'patch', 'delete', 'head'])
+
 /**
  * Names a page command the way a test writes it. A `fill` value is never shown; a secret shows its name, and a code
  * or a link from an inbox its placeholder. Text typed on the page's keyboard shows only its length, as its record does.
@@ -588,8 +591,11 @@ export function describeCommand(command: PageCommand): string {
       return `page.mouse.${command.method}(${[command.x, command.y].filter((value) => value !== undefined).join(', ')})`
     case 'clock':
       return `page.clock.${command.method}(${command.time === undefined ? '' : JSON.stringify(command.time)})`
-    case 'request':
-      return `page.request.${command.method.toLowerCase()}(${stringLiteral(command.url)})`
+    case 'request': {
+      const method = command.method.toLowerCase()
+      if (requestMethods.has(method)) return `page.request.${method}(${stringLiteral(command.url)})`
+      return `page.request.fetch(${stringLiteral(command.url)}, { method: ${stringLiteral(command.method)} })`
+    }
     case 'observeLoadState':
       return `a wait for the page's ${command.state === 'commit' ? 'commit' : stringLiteral(command.state)} state`
   }

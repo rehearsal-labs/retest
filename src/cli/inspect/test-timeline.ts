@@ -276,7 +276,8 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
   const passed = event.type === 'assertion.passed'
   const mark = passed ? style.green(style.marks.passed) : style.red(style.marks.failed)
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
-  const unanswered = event.unanswered ?? 0
+  // A passed check prints no count of looks that gave no answer.
+  const unanswered = passed ? 0 : (event.unanswered ?? 0)
   const facts = [
     formatDuration(event.durationMs),
     ...(looks.length === 0 && unanswered === 0 ? [plural(event.attempts, 'look')] : []),
@@ -286,7 +287,7 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
   const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : ''
   const line = `${mark} ${event.matcher}${target}  ${style.dim(facts.join(', '))}${failed}`
   if (looks.length === 0 && unanswered === 0) return [line]
-  const looked = describeLooksCount(unanswered > 0 ? event.attempts : looks.length, unanswered)
+  const looked = describeLooksCount(event.attempts, unanswered)
   if (looks.length === 0) return [line, looked]
   const named = looks.find((look) => look.observationId === event.observationId)
   if (event.observationId === undefined) return [line, `${looked}, last ${describeLook(looks.at(-1))}`]
