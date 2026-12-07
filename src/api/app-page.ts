@@ -135,45 +135,16 @@ export class AppPage implements Page<true> {
   }
 
   // Playwright's page reads by selector: each is the same read of page.locator(selector).
-  getAttribute(selector: string, name: string, options?: unknown): Promise<string | null> {
-    return this.locator(selector).getAttribute(name, options)
-  }
-
-  textContent(selector: string, options?: unknown): Promise<string> {
-    return this.locator(selector).textContent(options)
-  }
-
-  innerText(selector: string, options?: unknown): Promise<string> {
-    return this.locator(selector).innerText(options)
-  }
-
-  inputValue(selector: string, options?: unknown): Promise<string> {
-    return this.locator(selector).inputValue(options)
-  }
-
-  isVisible(selector: string, options?: unknown): Promise<boolean> {
-    return this.locator(selector).isVisible(options)
-  }
-
-  isHidden(selector: string, options?: unknown): Promise<boolean> {
-    return this.locator(selector).isHidden(options)
-  }
-
-  isEnabled(selector: string, options?: unknown): Promise<boolean> {
-    return this.locator(selector).isEnabled(options)
-  }
-
-  isDisabled(selector: string, options?: unknown): Promise<boolean> {
-    return this.locator(selector).isDisabled(options)
-  }
-
-  isEditable(selector: string, options?: unknown): Promise<boolean> {
-    return this.locator(selector).isEditable(options)
-  }
-
-  isChecked(selector: string, options?: unknown): Promise<boolean> {
-    return this.locator(selector).isChecked(options)
-  }
+  readonly getAttribute = (selector: string, name: string, options?: unknown): Promise<string | null> => this.locator(selector).getAttribute(name, options)
+  readonly textContent = (selector: string, options?: unknown): Promise<string> => this.locator(selector).textContent(options)
+  readonly innerText = (selector: string, options?: unknown): Promise<string> => this.locator(selector).innerText(options)
+  readonly inputValue = (selector: string, options?: unknown): Promise<string> => this.locator(selector).inputValue(options)
+  readonly isVisible = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isVisible(options)
+  readonly isHidden = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isHidden(options)
+  readonly isEnabled = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isEnabled(options)
+  readonly isDisabled = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isDisabled(options)
+  readonly isEditable = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isEditable(options)
+  readonly isChecked = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isChecked(options)
 
   frameLocator(selector: string): AppFrame {
     return this.frame(this.#locator(selectorRecipe(selector)))

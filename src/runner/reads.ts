@@ -126,6 +126,7 @@ async function readNow(request: Extract<ReadRequest, { kind: 'element' }>, read:
   if (read.method === 'allTextContents' || read.method === 'allInnerTexts') {
     const texts = observation.facts?.texts
     if (observation.facts?.withheld !== undefined) return { ok: false, failure: withheld(request, observation.facts.withheld) }
+    if (observation.facts?.innerText === null) return { ok: false, failure: unfit(request, noInnerText) }
     return texts === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: texts }
   }
   if (observation.count > 1) return { ok: false, failure: ambiguous(request, observation.count) }
@@ -143,7 +144,7 @@ function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: Eleme
       return facts.textContent === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: facts.textContent }
     case 'innerText':
       if (facts.innerText === undefined) return { ok: false, failure: unread(request) }
-      return facts.innerText === null ? { ok: false, failure: unfit(request, 'is not an HTML element, so it has no innerText') } : { ok: true, value: facts.innerText }
+      return facts.innerText === null ? { ok: false, failure: unfit(request, noInnerText) } : { ok: true, value: facts.innerText }
     case 'inputValue':
       if (facts.inputValue === undefined) return { ok: false, failure: unread(request) }
       return facts.inputValue === null ? { ok: false, failure: unfit(request, 'is not an <input>, a <textarea> or a <select>, nor the label of one') } : { ok: true, value: facts.inputValue }
@@ -262,6 +263,8 @@ function notFound(request: Extract<ReadRequest, { kind: 'element' }>, observatio
   const empty = observation.emptyStep === undefined ? undefined : describeEmptyStep(request.locator, observation.emptyStep)
   return { class: 'not_found', message: `${describeRead(request)} found no element within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs } }
 }
+
+const noInnerText = 'is not an HTML element, so it has no innerText'
 
 function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string): Failure {
   return { class: 'usage', message: `${describeRead(request)} cannot read ${describeLocator(request.locator)}: its element ${why}.` }

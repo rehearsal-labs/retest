@@ -388,7 +388,7 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   mobileLayout: { cannot: 'lay a page out as a phone does', instead: 'Give this target a screen with isMobile false.' },
   savedState: { cannot: 'save or restore a sign-in state' },
   clock: { cannot: 'set the clock' },
-  mouse: { cannot: 'use the mouse at a point of the page' },
+  mouse: { cannot: 'use the mouse at a point on the page' },
   requests: { cannot: "send requests from the page's context" },
   secretFill: { cannot: 'type a secret', instead: 'Fill the field with text that is not a secret, or run this test on a target that types secrets.' },
   secretFieldMask: { cannot: 'tell which fields hide what is typed' },

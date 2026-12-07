@@ -482,41 +482,27 @@ export function describeAdded(command: AddedCommand): string {
     case 'mouse':
     case 'clock':
     case 'request':
-      return `run ${describeTestCommand(command)}`
+      return `call ${describeTestCommand(command)}`
   }
 }
 
 function runAdded(session: PageSession, command: AddedCommand, call: Call, described: string): Promise<CommandResult> {
-  switch (command.kind) {
-    case 'observeLoadState':
-      return waitForLoadState(session, command, call)
-    case 'mouse':
-      return mouseCommand(session, command, call, described)
-    case 'clock':
-      return clockCommand(session, command, call, described)
-    case 'request':
-      return requestCommand(session, command, call, described)
-    default:
-      return focusCommand(session, command, call)
-  }
+  if (command.kind === 'observeLoadState') return waitForLoadState(session, command, call)
+  if (command.kind === 'mouse') return mouseCommand(session, command, call, described)
+  if (command.kind === 'clock') return clockCommand(session, command, call, described)
+  if (command.kind === 'request') return requestCommand(session, command, call, described)
+  return focusCommand(session, command, call)
 }
 
 // The page's events read only whether a command acts and whether its input is a gesture: moving the focus or scrolling
-// an element into view acts as a hover does, with no gesture, and so do the clock and a mouse that moves or turns its
-// wheel. A mouse button is a gesture, as a key is. A wait for a load state and a request only look, as a look at the
-// page does.
+// an element into view acts as a hover does, with no gesture, and so do the clock and a mouse that moves, lets its button
+// up or turns its wheel. A mouse press is a gesture, as a key is. A wait for a load state and a request only look, as a
+// look at the page does.
 function wrappedAs(command: AddedCommand): BrowserCommand {
-  switch (command.kind) {
-    case 'observeLoadState':
-    case 'request':
-      return { kind: 'observePage' }
-    case 'clock':
-      return { kind: 'scroll', x: 0, y: 0 }
-    case 'mouse':
-      return command.method === 'move' || command.method === 'wheel' ? { kind: 'scroll', x: 0, y: 0 } : { kind: 'press', key: '' }
-    default:
-      return { kind: 'hover', locator: command.locator }
-  }
+  if (command.kind === 'observeLoadState' || command.kind === 'request') return { kind: 'observePage' }
+  if (command.kind === 'mouse' && (command.method === 'down' || command.method === 'click' || command.method === 'dblclick')) return { kind: 'press', key: '' }
+  if (command.kind === 'mouse' || command.kind === 'clock') return { kind: 'scroll', x: 0, y: 0 }
+  return { kind: 'hover', locator: command.locator }
 }
 
 /**

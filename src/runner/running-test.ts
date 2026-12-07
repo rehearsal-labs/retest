@@ -99,7 +99,7 @@ export type RunningTestOptions = {
   /** Turns a secret fill into the text to type, or says why it may not be typed. Without it, a secret fill fails. */
   fillSecret?: (command: SecretFill, context: SecretFillContext) => Promise<FillResolution>
   /** The value of a secret a request names, once the request's address may take it (R1). Without it, such a request fails. */
-  requestSecret?: (app: string, name: string, url: string, call: { readonly timeoutMs: number; readonly signal: AbortSignal }) => Promise<string | Failure>
+  requestSecret?: (app: string, name: string, command: Extract<PageCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }) => Promise<string | Failure>
   /** Hides secret values in everything sent to the child, and refuses a locator that holds one. */
   redactor?: Redactor
   /** The apps whose page emulates a touch screen, where a click is sent, and recorded, as a tap. */
@@ -879,22 +879,16 @@ export class RunningTest {
   // R1: a request carries a secret only to an address the secret may go to, and follows no redirect, which could take
   // it elsewhere. A test with raw access is sent no secret, since its process can read the request.
   async #withSecrets(app: string, command: Extract<AddedCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<AddedCommand | { failure: Failure }> {
-    const options = { ...command.options }
-    const names = new Set([options.form, options.headers, options.params].flatMap((values) => Object.values(values ?? {}).flatMap((value) => (typeof value === 'string' ? [] : [value.secret]))))
-    const [first] = names
+    const { secrets = [], ...options } = command.options ?? {}
+    const [first] = secrets
     if (first === undefined) return command
     const { requestSecret, raw } = this.#options
-    if (raw !== undefined) return { failure: rawTestSecret(`a request with secret(${JSON.stringify(first)})`) }
-    if (requestSecret === undefined) return { failure: noSecrets(first) }
-    const values = new Map<string, string>()
-    for (const name of names) {
-      const value = await requestSecret(app, name, command.url, call)
+    if (raw !== undefined) return { failure: rawTestSecret(`a request with secret(${JSON.stringify(first.secret)})`) }
+    if (requestSecret === undefined) return { failure: noSecrets(first.secret) }
+    for (const { part, name, secret } of secrets) {
+      const value = await requestSecret(app, secret, command, call)
       if (typeof value !== 'string') return { failure: value }
-      values.set(name, value)
-    }
-    for (const key of ['form', 'headers', 'params'] as const) {
-      const given = options[key]
-      if (given !== undefined) options[key] = Object.fromEntries(Object.entries(given).map(([field, value]) => [field, typeof value === 'string' ? value : (values.get(value.secret) ?? '')]))
+      options[part] = { ...options[part], [name]: value }
     }
     return { ...command, options: { ...options, maxRedirects: 0 } }
   }
@@ -1904,7 +1898,7 @@ export function secretLocatorProblem(command: PageCommand, redactor: Redactor | 
 
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
-  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method' | 'waitUntil' | 'referer' | 'stayed'
+  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method' | 'waitUntil' | 'referer' | 'stayed' | 'call'
 >
 
 const listed = { multiple: true } as const
@@ -1972,6 +1966,12 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       const through = result.ok && result.kind === 'dragTo' ? { through: result.through } : {}
       return { drag: { target: command.target, ...(command.steps === undefined ? {} : { steps: command.steps }), ...through } }
     }
+    case 'mouse':
+      return { call: { method: command.method, ...(command.x === undefined || command.y === undefined ? {} : { x: command.x, y: command.y }) } }
+    case 'clock':
+      return { call: { method: command.method, ...(command.time === undefined ? {} : { time: command.time }) } }
+    case 'request':
+      return { call: { method: command.method, url: command.url.split(/[?#]/)[0] ?? command.url } }
     default:
       return {}
   }

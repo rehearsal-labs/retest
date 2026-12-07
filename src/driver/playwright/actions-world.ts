@@ -400,6 +400,13 @@ const engineSource = String.raw`(() => {
     const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches
     return { centre: { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 }, scale: visualViewport.scale, touch, frameFocus: inFrame ? describe(active) : null }
   }
+  // The viewport's size, and the frame element a press at a point of it would reach, through open shadow roots.
+  const pointView = (x, y) => {
+    let found = document.elementFromPoint(x, y)
+    for (let inner = found?.shadowRoot?.elementFromPoint(x, y); inner && inner !== found; inner = found.shadowRoot?.elementFromPoint(x, y)) found = inner
+    const frame = found !== null && (named(found, 'iframe') || named(found, 'frame'))
+    return { width: innerWidth, height: innerHeight, frame: frame ? describe(found) : null }
+  }
   const element = (root) => (root.nodeType === 9 ? root.documentElement : root)
   const read = (root, request) => {
     switch (request.read) {
@@ -430,6 +437,8 @@ const engineSource = String.raw`(() => {
         return textHeld(withLabel(element(root)))
       case 'page':
         return pageView()
+      case 'point':
+        return pointView(request.x, request.y)
     }
     throw new Error('Retest asked its selector engine for a read it does not know: ' + String(request.read))
   }
@@ -480,6 +489,7 @@ export type ActionRead =
   | { readonly read: 'select-text' }
   | { readonly read: 'text-held' }
   | { readonly read: 'page' }
+  | { readonly read: 'point'; readonly x: number; readonly y: number }
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled

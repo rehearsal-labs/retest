@@ -34,6 +34,8 @@ test('sends requests with a secret in a header and reads the response', async ({
   await page.context().request.get('/api/tasks', { params: { done: 'false' } })
   await page.request.fetch('/api/tasks', { method: 'PATCH', form: { title: 'Bread' } })
   await created.body() // type-error TS2339 Property 'body' does not exist on type
+  created.headersArray() // type-error TS2339 Property 'headersArray' does not exist on type
+  await page.request.get('/api/tasks', { ignoreHTTPSErrors: true }) // type-error TS2353 Object literal may only specify known properties, and 'ignoreHTTPSErrors' does not exist in type 'ApiRequestOptions'.
 })
 
 test('reads values by selector and by locator', async ({ page }) => {
@@ -47,5 +49,5 @@ test('reads values by selector and by locator', async ({ page }) => {
 })
 
 export async function electronHasNoCalls(desktop: ElectronPage): Promise<void> {
-  await desktop.mouse.click(1, 1) // type-error TS2339 Property 'mouse' does not exist on type 'ElectronPage'.
+  await desktop.mouse.click(1, 1) // type-error TS2339 Property 'click' does not exist on type 'RetestTypeError<"An Electron app's mouse is not Retest's yet. Click an element with a locator's click().">'.
 }

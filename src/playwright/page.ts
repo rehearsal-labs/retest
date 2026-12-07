@@ -1,6 +1,6 @@
 import type { CallOptions } from '../api/call-options.ts'
 import type { KeyArgument } from '../api/key-argument.ts'
-import type { ApiRequest, ClickOptions, Clock, DblclickOptions, Mouse, PointOptions, PositionOptions, PressOptions, RoleOptions, TextOptions } from '../api/page.ts'
+import type { ApiRequest, ClickOptions, Clock, DblclickOptions, Locator as RetestLocator, Mouse, Page as RetestPage, PointOptions, PositionOptions, PressOptions, RoleOptions, TextOptions } from '../api/page.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 
 /**
@@ -92,7 +92,7 @@ export type LocatorOptions = {
 export type FilterOptions = LocatorOptions & { readonly visible?: boolean | undefined }
 
 /** A locator as a Playwright test file uses it. Every member here runs on Retest; any other fails by name. */
-export interface Locator extends Finders {
+export interface Locator extends Finders, Pick<RetestLocator, 'isHidden' | 'isDisabled' | 'isEditable' | 'allInnerTexts'> {
   /** Keeps the first match. */
   first(): Locator
   /** Keeps the last match. */
@@ -150,7 +150,7 @@ export interface Keyboard {
 }
 
 /** The page a Playwright test file is handed. Every member here runs on Retest; any other fails by name. */
-export interface Page extends Finders {
+export interface Page extends Finders, Pick<RetestPage, 'getAttribute' | 'textContent' | 'innerText' | 'inputValue' | 'isVisible' | 'isHidden' | 'isEnabled' | 'isDisabled' | 'isEditable' | 'isChecked'> {
   /** Opens a URL, relative to the base URL, and waits for the page to load. */
   goto(url: string, options?: CallOptions): Promise<Unanswered>
   /** Reloads the page and waits for it to load. */
@@ -166,10 +166,10 @@ export interface Page extends Finders {
   /** Reads the page's title. */
   title(): Promise<string>
   readonly keyboard: Keyboard
-  /** Playwright's mouse, at points of the viewport. A press goes through the guard on input. */
+  /** Moves and presses Playwright's mouse at points of the viewport. Retest refuses a press on a frame. */
   readonly mouse: Mouse
-  /** Playwright's fake clock of the page. */
+  /** Fakes the page's clock, as Playwright's `page.clock` does. */
   readonly clock: Clock
-  /** Requests from the page's browser context, with its cookies. A relative address goes to the base URL. */
+  /** Sends requests from the page's browser context, with its cookies. A relative address goes to the base URL. */
   readonly request: ApiRequest
 }

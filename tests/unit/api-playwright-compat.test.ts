@@ -66,7 +66,8 @@ describe('Playwright API member coverage contract', () => {
     return [...members].sort()
   }
 
-  const madeWithEach: Readonly<Record<string, readonly string[]>> = { Page: ['keyboard', 'mouse', 'clock', 'request'], BrowserContext: ['request'] }
+  const selectorReads = ['getAttribute', 'textContent', 'innerText', 'inputValue', 'isVisible', 'isHidden', 'isEnabled', 'isDisabled', 'isEditable', 'isChecked']
+  const madeWithEach: Readonly<Record<string, readonly string[]>> = { Page: ['keyboard', 'mouse', 'clock', 'request', ...selectorReads], BrowserContext: ['request'] }
 
   const owners = [
     ['Page', AppPage.prototype],
@@ -597,15 +598,16 @@ describe("Retest's Playwright compatibility layer", () => {
       )
     })
 
-    check('a fixture other than page fails by name, and page is guarded once, though the context is frozen', () => {
-      const page = { goto: () => {} }
+    check('a fixture other than page and request fails by name, request is the page\'s own, and page is guarded once, though the context is frozen', () => {
+      const page = { goto: () => {}, request: { get: () => {} } }
       const fixtures = fixturesOf(Object.freeze({ page }))
       assert.ok(typeof fixtures === 'object' && fixtures !== null)
       const guarded: unknown = Reflect.get(fixtures, 'page')
       assert.equal(unguarded(guarded), page)
       assert.equal(Reflect.get(fixtures, 'page'), guarded)
       assert.equal(thrownBy(() => Reflect.get(fixtures, 'browser')).failure.message, notYet('The browser fixture'))
-      assert.equal(thrownBy(() => Reflect.get(fixtures, 'request')).failure.message, notYet('The request fixture'))
+      assert.equal(Reflect.get(fixtures, 'request'), page.request)
+      assert.equal(thrownBy(() => Reflect.get(fixtures, 'context')).failure.message, notYet('The context fixture'))
     })
   })
 

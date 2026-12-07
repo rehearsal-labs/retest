@@ -144,12 +144,18 @@ export class Redactor {
     }
     if (result.kind === 'observe') return { ...result, observation: this.redactObservation(result.observation), ...page }
     if (result.kind === 'request') {
-      const { url, status, statusText, headers, headersArray, body } = result.response
-      const redactedHeaders = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, this.redact(value)]))
-      const response = { url: this.redact(url), status, statusText: this.redact(statusText), headers: redactedHeaders, headersArray: headersArray.map(({ name, value }) => ({ name, value: this.redact(value) })), body: this.redact(body) }
+      const { url, status, statusText, headers, body } = result.response
+      const redactedHeaders = Object.fromEntries(Object.entries(headers).map(([name, value]) => [this.#redactName(name), this.redact(value)]))
+      const response = { url: this.redact(url), status, statusText: this.redact(statusText), headers: redactedHeaders, body: this.redact(body) }
       return { ...result, response, ...page }
     }
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
+  }
+
+  // The test reads a header's name in lower case, as Playwright gives it, so a value in a name is hidden in any letter case.
+  #redactName(name: string): string {
+    const known = [...this.#names].sort(([first], [second]) => second.length - first.length)
+    return known.reduce((text, [form, owner]) => text.replaceAll(form.toLowerCase(), secretPlaceholder(owner)), name.toLowerCase())
   }
 
   /**
@@ -314,9 +320,9 @@ const fragmentSet = new Set([...' "<>`'])
  * `encodeURI`, a form submission and the URL standard's path, query and fragment write it, each also with
  * lowercase hex. A form that equals the value is left out, so a value of unreserved characters has one form. A value a
  * test writes inside a regular expression, as a route's pattern, is written with its special characters escaped, and
- * its slashes too in a literal's source, so those forms are kept as well.
+ * its slashes too in a literal's source, so those forms are kept as well. So are its base64 and base64url forms.
  *
- * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b']
+ * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b', 'YSBi']
  */
 function writtenForms(value: string): string[] {
   const encoded = [
@@ -329,7 +335,8 @@ function writtenForms(value: string): string[] {
   ]
   const lowered = encoded.map((form) => form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()))
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/')])]
+  const coded = [Buffer.from(value).toString('base64'), Buffer.from(value).toString('base64url')]
+  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded])]
 }
 
 function percentEncode(value: string, set: ReadonlySet<string>): string {

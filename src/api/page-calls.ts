@@ -1,8 +1,9 @@
 import type { ApiResponseRecord } from '../protocol/commands.ts'
 import type { PageTarget } from './app-page.ts'
 import type { ApiRequest, ApiRequestOptions, ApiResponse, Clock, Mouse } from './page.ts'
-import type { ActionCommand } from './test-run.ts'
+import type { ActionCommand, TestRun } from './test-run.ts'
 import { pageCommandSchema } from '../protocol/commands.ts'
+import { ruleMessage } from '../protocol/rules.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { readCallOptions } from './call-options.ts'
 import { misuse } from './misuse.ts'
@@ -13,7 +14,7 @@ import { Secret } from './secret.ts'
 
 /** The page's mouse, at points of the viewport in CSS pixels. */
 export function pageMouse(target: PageTarget): Mouse {
-  const send = (method: string, given: object = {}): Promise<void> => sendCall(target, { kind: 'mouse', method, ...given })
+  const send = (method: string, given: object = {}): Promise<void> => sendCall(target, `page.mouse.${method}`, { kind: 'mouse', method, ...given })
   return {
     move: (x, y, options) => send('move', { x, y, ...options }),
     down: (options) => send('down', options),
@@ -26,7 +27,10 @@ export function pageMouse(target: PageTarget): Mouse {
 
 /** The page's fake clock, as Playwright's `page.clock`. */
 export function pageClock(target: PageTarget): Clock {
-  const send = (method: string, time?: number | string | Date): Promise<void> => sendCall(target, { kind: 'clock', method, time: time instanceof Date ? time.getTime() : time })
+  const send = (method: string, time?: number | string | Date): Promise<void> => {
+    if (time instanceof Date && Number.isNaN(time.getTime())) throw misuse(`page.clock.${method}() takes a valid Date, and this Date is invalid.`, target.run)
+    return sendCall(target, `page.clock.${method}`, { kind: 'clock', method, time: time instanceof Date ? time.getTime() : time })
+  }
   return {
     install: (options) => send('install', options?.time),
     fastForward: (ticks) => send('fastForward', ticks),
@@ -38,49 +42,62 @@ export function pageClock(target: PageTarget): Clock {
   }
 }
 
-/** Requests from the app's browser context, as Playwright's `page.request`. A secret goes in as its name. */
+/** Requests from the app's browser context, as Playwright's `page.request`. A secret goes to the parent by its name. */
 export function pageRequest({ run, app }: PageTarget): ApiRequest {
-  const fetch = (url: string, options: ApiRequestOptions & { readonly method?: string } = {}): Promise<ApiResponse> => {
-    const { method = 'GET', data, timeout, form, headers, params, ...rest } = options
-    const named = (values: unknown): unknown => (isPlainObject(values) ? Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value instanceof Secret ? { secret: value.name } : value])) : values)
-    const sent = { ...rest, form: named(form), headers: named(headers), params: named(params), data: data === undefined || typeof data === 'string' ? data : { json: JSON.stringify(data) } }
-    const command = checked({ run, app }, { kind: 'request', method: method.toUpperCase(), url, options: definedOf(sent) })
-    const read = readCallOptions('page.request', timeout === undefined ? undefined : { timeout })
-    return run.actionAnswered(app, command, { location: run.location(), read }, (result) => responseOf(result.kind === 'request' ? result.response : noResponse))
+  const send = (called: string, url: string, options: (ApiRequestOptions & { readonly method?: string }) | null = {}): Promise<ApiResponse> => {
+    const { method = 'GET', data, timeout, form, headers, params, ...rest } = options ?? {}
+    const body = data === undefined || typeof data === 'string' ? data : JSON.stringify(data)
+    // R1: a secret goes only where the runner checks its address, which data is not.
+    if (body !== data && holdsSecret(data)) throw misuse(ruleMessage('R1', 'refused', { happened: `${called}() takes a secret only in headers, form or params, not in data.`, todo: 'Move the secret into headers, form or params.' }), run)
+    const typed = body !== data && !Object.keys(headers ?? {}).some((name) => name.toLowerCase() === 'content-type')
+    const parts = { form, headers: typed ? { ...headers, 'content-type': 'application/json' } : headers, params }
+    const secrets = Object.entries(parts).flatMap(([part, values]) => Object.entries(values ?? {}).flatMap(([name, value]) => (value instanceof Secret ? [{ part, name, secret: value.name }] : [])))
+    const plain = Object.fromEntries(Object.entries(parts).map(([part, values]) => [part, isPlainObject(values) ? Object.fromEntries(Object.entries(values).filter(([, value]) => !(value instanceof Secret))) : values]))
+    const command = checked(run, called, { kind: 'request', method: method.toUpperCase(), url, options: definedOf({ ...rest, ...plain, data: body, secrets: secrets.length === 0 ? undefined : secrets }) })
+    const read = readCallOptions(called, timeout === undefined ? undefined : { timeout })
+    return run.actionAnswered(app, command, { location: run.location(), read }, (result) => {
+      if (result.kind !== 'request') throw new Error(`Retest's runner answered ${called}() with no response.`)
+      return responseOf(result.response, run)
+    })
   }
-  const as = (method: string) => (url: string, options?: ApiRequestOptions) => fetch(url, { ...options, method })
-  return { fetch, get: as('GET'), post: as('POST'), put: as('PUT'), patch: as('PATCH'), delete: as('DELETE'), head: as('HEAD') }
+  const as = (method: string) => (url: string, options?: ApiRequestOptions | null) => send(`page.request.${method.toLowerCase()}`, url, { ...options, method })
+  return { fetch: (url, options) => send('page.request.fetch', url, options), get: as('GET'), post: as('POST'), put: as('PUT'), patch: as('PATCH'), delete: as('DELETE'), head: as('HEAD') }
 }
 
-// The runner fails any answer to a request but a response before it reaches here.
-const noResponse: ApiResponseRecord = { url: '', status: 0, statusText: '', headers: {}, headersArray: [], body: '' }
-
-function responseOf({ body, ...record }: ApiResponseRecord): ApiResponse {
-  return {
+// A response Retest's process read whole. A member of Playwright's that it leaves out fails in a sentence, not as a
+// missing function.
+function responseOf({ body, ...record }: ApiResponseRecord, run: TestRun): ApiResponse {
+  const leftOut = (member: string, instead: string) => (): never => {
+    throw misuse(`response.${member}() is not in Retest. ${instead}`, run)
+  }
+  const response: ApiResponse = {
     ok: () => record.status >= 200 && record.status <= 299,
     status: () => record.status,
     statusText: () => record.statusText,
     url: () => record.url,
     headers: () => ({ ...record.headers }),
-    headersArray: () => record.headersArray.map((header) => ({ ...header })),
     text: () => Promise.resolve(body),
     json: async () => JSON.parse(body),
     dispose: () => Promise.resolve(),
   }
+  return Object.assign(response, { body: leftOut('body', 'Read the body with text() or json().'), headersArray: leftOut('headersArray', 'Read the headers with headers().') })
 }
 
-function sendCall(target: PageTarget, given: Record<string, unknown>): Promise<void> {
-  return target.run.actionRead(target.app, checked(target, given), target.run.location(), { ok: true })
+// Whether a value sent as JSON holds a secret at any depth. It went through JSON.stringify first, so it has no cycle.
+function holdsSecret(value: unknown): boolean {
+  return value instanceof Secret || (typeof value === 'object' && value !== null && Object.values(value).some(holdsSecret))
+}
+
+function sendCall(target: PageTarget, called: string, given: Record<string, unknown>): Promise<void> {
+  return target.run.actionRead(target.app, checked(target.run, called, given), target.run.location(), { ok: true })
 }
 
 // A call's arguments are checked against its command's schema first, so a wrong one fails in the test's words.
-function checked({ run }: PageTarget, given: Record<string, unknown>): ActionCommand {
+function checked(run: TestRun, called: string, given: Record<string, unknown>): ActionCommand {
   const read = parse(pageCommandSchema, definedOf(given))
-  const called = `page.${String(given['kind'])}${given['kind'] === 'request' ? '' : `.${String(given['method'])}`}()`
-  if (!read.ok) throw misuse(`${called} cannot take ${read.issues.map((issue) => `${issue.path} (${issue.message})`).join(', ')}.`, run)
-  const command = read.value
-  if (command.kind !== 'mouse' && command.kind !== 'clock' && command.kind !== 'request') throw misuse(`${called} is not a call Retest sends.`, run)
-  return command
+  if (read.ok && (read.value.kind === 'mouse' || read.value.kind === 'clock' || read.value.kind === 'request')) return read.value
+  const problems = read.ok ? [] : read.issues.map((issue) => `${issue.path.replace(/^\$\.(options\.)?/, '')} (${issue.message})`)
+  throw misuse(`${called}() cannot take ${problems.join(', ')}.`, run)
 }
 
 // The schema takes a key that is absent, never one that is present and undefined.

@@ -35,12 +35,13 @@ export type TypedAs = (typeof typedAs)[number]
 export const mouseMethods = ['move', 'down', 'up', 'click', 'dblclick', 'wheel'] as const
 export const clockMethods = ['install', 'fastForward', 'runFor', 'pauseAt', 'resume', 'setFixedTime', 'setSystemTime'] as const
 
-/** The options of `page.request` that reach Retest's process. A header, form or param value may name a secret. */
-export type ApiRequestRecord = { data?: string | { json: string }; form?: NamedValues; headers?: NamedValues; params?: NamedValues } & { failOnStatusCode?: boolean; ignoreHTTPSErrors?: boolean; maxRedirects?: number; maxRetries?: number }
-type NamedValues = Record<string, string | SecretRef>
+/** The options of `page.request`. `secrets` names each header, form field or query parameter the runner fills in. */
+export type ApiRequestRecord = { data?: string; form?: Values; headers?: Values; params?: Values; secrets?: RequestSecret[]; failOnStatusCode?: boolean; maxRedirects?: number }
+type Values = Record<string, string>
+type RequestSecret = { part: 'form' | 'headers' | 'params'; name: string; secret: string }
 
 /** A response of `page.request`, as Playwright read it, with its body as text and no `set-cookie` header. */
-export type ApiResponseRecord = { url: string; status: number; statusText: string; headers: Record<string, string>; headersArray: { name: string; value: string }[]; body: string }
+export type ApiResponseRecord = { url: string; status: number; statusText: string; headers: Record<string, string>; body: string }
 
 /**
  * A page command from the child. `goto.url` is what the test passed, an address the parent resolves against the
@@ -296,9 +297,9 @@ const after = s.optional(s.object({ changes: s.number({ integer: true, min: 0 })
 const waitUntil = s.optional(s.enum(loadStates))
 
 const mouseCounts = { clickCount: s.optional(clickCountSchema), delay: s.optional(delaySchema), steps: s.optional(s.number({ integer: true, min: 1 })) }
-const named = s.optional(s.record(s.union([s.string(), secretRefSchema])))
-const count = s.optional(s.number({ integer: true, min: 0 }))
-const requestOptionsSchema: Schema<ApiRequestRecord> = s.object({ data: s.optional(s.union([s.string(), s.object({ json: s.string() })])), form: named, headers: named, params: named, failOnStatusCode: s.optional(s.boolean()), ignoreHTTPSErrors: s.optional(s.boolean()), maxRedirects: count, maxRetries: count })
+const values = s.optional(s.record(s.string()))
+const requestSecretSchema = s.object({ part: s.enum(['form', 'headers', 'params']), name: s.string(), secret: s.string() })
+const requestOptionsSchema: Schema<ApiRequestRecord> = s.object({ data: s.optional(s.string()), form: values, headers: values, params: values, secrets: s.optional(s.array(requestSecretSchema)), failOnStatusCode: s.optional(s.boolean()), maxRedirects: s.optional(s.number({ integer: true, min: 0 })) })
 
 export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('goto'), url: s.union([s.string(), inboxLinkRefSchema]), waitUntil, referer: s.optional(s.string()) }),
@@ -439,7 +440,7 @@ export const pageObservationSchema: Schema<PageObservation> = s.object({
 
 const page = s.optional(pageFactsSchema)
 
-const apiResponseSchema = s.object({ url: s.string(), status: s.number({ integer: true }), statusText: s.string(), headers: s.record(s.string()), headersArray: s.array(s.object({ name: s.string(), value: s.string() })), body: s.string() })
+const apiResponseSchema = s.object({ url: s.string(), status: s.number({ integer: true }), statusText: s.string(), headers: s.record(s.string()), body: s.string() })
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page, stayed: s.optional(s.literal(true)) }),

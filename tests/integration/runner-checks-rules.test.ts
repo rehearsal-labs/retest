@@ -3,8 +3,10 @@ import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -1088,6 +1090,112 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
       const after = testNamed(run, names.r4After)
       assert.deepEqual([after.status, after.failure?.class], ['not_run', 'session_lost'], JSON.stringify(after.failure))
       assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
+    })
+  })
+
+  // Part 4 of 0.7: page.request carries a secret only in a header, a form field or a query parameter, and what comes back
+  // reaches the test with the secret hidden in every form the test can read; page.mouse presses on no frame.
+  const callsKey = 'Calls-Key-4Hw8Qz2Lp6Tx'
+
+  const callNames = {
+    r1Echo: 'R1: a response that echoes a secret in a header name and as base64 reaches the test and the run with the secret hidden',
+    r1Data: 'R1: page.request refuses a secret in data, and sends nothing',
+    r7Frame: 'R7: page.mouse refuses a press on a frame, and the frame hears nothing',
+    r7FrameLocator: "R7: a click on a frame's button through frameLocator() reaches it",
+  } as const
+
+  const callsPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Calls</title><link rel="icon" href="data:,"></head>
+<body>
+<iframe title="Pay" style="position:absolute;left:0;top:0;width:300px;height:120px;border:0" srcdoc="<button style='width:280px;height:100px' onpointerdown='fetch(&quot;/framed&quot; + parent.location.search, { method: &quot;POST&quot; })'>Pay</button>"></iframe>
+<p data-testid="status" style="position:absolute;top:200px">Ready</p>
+</body>
+</html>`
+
+  const callsTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(callNames.r1Echo)}, async ({ page }) => {
+  await page.goto('/')
+  const answered = await page.request.get('/echo', { headers: { Authorization: secret('callsKey') } })
+  console.log(JSON.stringify({ headers: answered.headers(), body: await answered.text() }))
+  expect(Object.keys(answered.headers())).toContain('x-echo-{{callsKey}}')
+  expect(await answered.text()).toBe('{{callsKey}}')
+  await expect(page.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
+})
+
+test(${JSON.stringify(callNames.r1Data)}, async ({ page }) => {
+  await page.goto('/')
+  await page.request.post('/echo', { data: { key: secret('callsKey') } })
+})
+
+test(${JSON.stringify(callNames.r7Frame)}, async ({ page }) => {
+  await page.goto('/?refused')
+  await page.mouse.click(100, 50)
+})
+
+test(${JSON.stringify(callNames.r7FrameLocator)}, async ({ page }) => {
+  await page.goto('/?through')
+  await page.frameLocator('iframe').getByRole('button', { name: 'Pay' }).click()
+  await expect(page.getByTestId('status')).toHaveText('Ready')
+})
+`
+
+  // The page, and an address that answers with the authorization it received in a header's name and as base64.
+  async function serveCalls(t: TestContext): Promise<{ readonly url: string; readonly heard: (path: string) => number }> {
+    const heard = new Map<string, number>()
+    const server = createServer((request, response) => {
+      const path = request.url ?? '/'
+      heard.set(path, (heard.get(path) ?? 0) + 1)
+      if (!path.startsWith('/echo')) {
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        response.end(path.startsWith('/framed') ? '' : callsPage)
+        return
+      }
+      const authorization = request.headers.authorization ?? ''
+      response.writeHead(200, { 'content-type': 'text/plain', [`x-echo-${authorization}`]: '1' })
+      response.end(Buffer.from(authorization).toString('base64'))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const address = server.address()
+    assert.ok(address !== null && typeof address === 'object')
+    return { url: `http://127.0.0.1:${address.port}`, heard: (path) => heard.get(path) ?? 0 }
+  }
+
+  test(`gate C: R1 and R7 hold for page.request and page.mouse on ${engine.label}`, async (t) => {
+    const site = await serveCalls(t)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} }, secrets: { callsKey: env('RETEST_RULES_CALLS_KEY') } }`),
+      'tests/calls.retest.ts': callsTests,
+    })
+    const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_CALLS_KEY: callsKey } })
+
+    await t.test(callNames.r1Echo, () => {
+      const result = testNamed(run, callNames.r1Echo)
+      assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
+      assert.equal(site.heard('/echo'), 1, 'the request reached the server')
+      for (const form of [callsKey, callsKey.toLowerCase()]) {
+        assert.deepEqual(filesHolding(run.output, form, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], `no file the run wrote holds ${form === callsKey ? 'the key' : 'the key in lower case'}`)
+        assert.ok(!textHolds(run.stdout, form) && !textHolds(run.stderr, form), 'nor does what the run printed')
+      }
+    })
+    await t.test(callNames.r1Data, () => {
+      assertRefused(run, callNames.r1Data, { rule: 'R1', title: 'secret-stays-out', class: 'usage', words: /\npage\.request\.post\(\) takes a secret only in headers, form or params, not in data\.\nMove the secret into headers, form or params\.$/ })
+      assert.equal(site.heard('/echo'), 1, 'the refused request never reached the server')
+    })
+    await t.test(callNames.r7Frame, () => {
+      assertRefused(run, callNames.r7Frame, { rule: 'R7', title: 'real-input', class: 'not_actionable', words: /\nCould not call page\.mouse\.click\(100, 50\): the point is on a frame, <iframe[^\n]*>, where Retest's guard on input cannot judge a press\. Retest sent nothing\.\nFind the element with a locator inside page\.frameLocator\(\), and use that locator's click\(\)\.$/ })
+      assert.equal(site.heard('/framed?refused'), 0, 'the frame heard no press')
+    })
+    await t.test(callNames.r7FrameLocator, () => {
+      const result = testNamed(run, callNames.r7FrameLocator)
+      assert.equal(result.status, 'passed', JSON.stringify(result.failure))
+      assert.equal(site.heard('/framed?through'), 1, "the frame heard the locator's press")
     })
   })
 
