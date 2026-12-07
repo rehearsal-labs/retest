@@ -53,6 +53,7 @@ test.describe('tasks', (test) => {
 - At process close, `afterAll` gets the test timeout.
 - If the process ends first, the result and terminal say `test.afterAll() of "<block>" did not finish: the process for <file> ended first.`
 - Repeats (`--repeat-each`) of a block's tests share one `beforeAll` and one `afterAll`.
+- `beforeAll` and `afterAll` run once across a test's retries, and their failures trigger no retries ([Retries](../run.md#retries)).
 - A share (`--shard`) runs only the block hooks of its own files.
 - Block hooks do not run around `test.setup()`.
 

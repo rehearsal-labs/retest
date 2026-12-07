@@ -23,7 +23,7 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png    screenshot comparison expected/actual/diff images
 <run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl     console, runtime error and network records
 <run>/electron/<app-target>/<launch>/windows.json         Electron window tracking log
-.retest/last-run.json                                     last run failures for --last-failed
+.retest/last-run.json                                     last run failures and unsteady tests for --last-failed
 ```
 
 Temporary `<run>/states/` (saved sign-in cookies) and `<run>/uploads/<attempt>/` (files staged on disk from uploaded content) exist only while a run is active and are deleted when a run ends cleanly.
@@ -38,6 +38,10 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 - Rule R2 warning records carry `reason`: `no_checks`, `page_not_checked`, `hook_checks`, `never_matched` or `made_up_page`.
 - A strict run's failure for warned tests uses class `no_assertions` (labelled `Warning in a strict run`). A dead `start` app server uses class `session_lost` (labelled `Server lost`). A failure caught by test code keeps its check message and carries `details.rule: "R5"`.
 - Sharded runs record `shard` (`{ current, total, fingerprint }`) in `result.json` and `shard` in `run.started.options`. Repeated runs (`--repeat-each` 2 or more) record `repeatEach` on the run and `repeat` (from 1) on each repeated test result and attempt event.
+- Retries record `retry` (from `1`) on `test.started`, and `retriesStopped: true` on `test.finished` when the file process ended with retries left.
+- A retry that passes ends its attempt with `status: 'unsteady'` and `ending.kind: 'unsteady'`, keeping any rule `warning`.
+- A retried test in `result.json` keeps its first attempt's fields and failure, adds `attempts` (from `2`), and gets `status: 'unsteady'` only when a retry passes with no rule warning.
+- A run exiting `0` with at least one unsteady test records `status: 'unsteady'` and `counts.unsteady` in `run.finished` and `result.json` ([Retries](../run.md#retries)).
 - When a run learns a secret mid-run (such as from a function source or inbox), Retest atomically rewrites `events.jsonl` via `events.jsonl.partial` before `run.finished` so saved files hold `{{name}}`.
 - Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `@rehearsal-labs/retest/protocol`).
 - Readers built from newer releases read older v1 folders; older strict readers reject folders carrying newer optional v1 fields.
@@ -55,7 +59,7 @@ Each session diagnostics artifact is JSONL (`capture.started`, records in arriva
 
 - Retest refuses to read any artifact path that is invalid, missing, a symbolic link, outside the run folder, a hard link, not a regular file, over the caller's size limit or swapped between checks.
 - Everything is retained except:
-  - With `recording: { keep: 'failures' }`, recordings and thumbnails for passed attempts (not referenced by an AI check) are removed when the attempt finishes.
+  - With `recording: { keep: 'failures' }`, recordings and thumbnails for passed attempts (not referenced by an AI check) are removed when the attempt finishes; recordings of unsteady attempts are kept.
   - Unreferenced `.partial` recording leftovers are removed when the run finishes.
 - Screenshots, frames, downloads, diagnostics, logs, `report.html`, `junit.xml` and failed-attempt step files are never deleted by retention.
 - In recorded runs, a failed attempt saves step pictures and trees for up to its last 200 steps (`steps.json` and `1.png`, ...). Passing attempts write no step files.

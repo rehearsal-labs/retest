@@ -53,6 +53,7 @@ Key `RunOptions` fields:
 - `strict`: defaults to `true` (or the config's `strict` when omitted). Exits 2 on rule warnings (class `no_assertions`, labelled `Warning in a strict run`) and refuses `{ raw: true }` tests. Set `false` to let warned runs exit 0 and run `{ raw: true }` tests.
 - `shard`: `{ current, total }` (from 1) to run one share of the test files and write a selection fingerprint into `result.json`.
 - `repeatEach`: whole number from 1 to run each chosen test that many times (setups run once per target).
+- `retries`: whole number from `0` to `100` (default: config `retries`, or `0`). Overrides the config. A wrong value fails as `usage` with exit `2`. Ignored when `keep` is set ([Retries](../run.md#retries)).
 - `diagnostics` and `recording`: override config blocks for one run; `media: { executable, ffmpeg? }` overrides native media binaries.
 - `lastRunFile`: custom path or `false` to skip writing `.retest/last-run.json`.
 - Multiple `runFiles` calls can run concurrently in one process with separate roots and output folders.
@@ -69,7 +70,7 @@ Key `RunOptions` fields:
 
 - **`RunOptions.requirement`:** `{ version, checks?: Record<id, sha256> }`. Requires every host check to carry an `id` and binds each id to its content fingerprint. Passing `checks` back freezes the requirement: any changed, missing or extra check fails before any test starts.
 - **`RunOptions.appBuilds`:** records app build metadata in `execution.appBuilds`.
-- Every attempt records `execution` (loaded module hashes, config fingerprint, runtime, sessions, `startingState`) and `ending` (`passed`, `assertion_failed`, `required_check_failed`, `check_error`, `action_failed`, `setup_failed`, `timed_out`, `crashed`, `cancelled`, `outcome_unknown`, `inconclusive`, `evaluation_error`, `test_error`, `cleanup_failed`, `not_run`, `skipped`).
+- Every attempt records `execution` (loaded module hashes, config fingerprint, runtime, sessions, `startingState`) and `ending` (`passed`, `unsteady`, `assertion_failed`, `required_check_failed`, `check_error`, `action_failed`, `setup_failed`, `timed_out`, `crashed`, `cancelled`, `outcome_unknown`, `inconclusive`, `evaluation_error`, `test_error`, `cleanup_failed`, `not_run`, `skipped`).
 
 ## Preparation, cleanup and session budgets
 

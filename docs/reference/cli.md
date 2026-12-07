@@ -52,7 +52,7 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 - `--grep <text | /pattern/flags>`: keep tests whose full title contains `<text>` or matches `/pattern/flags`.
 - `--tag <expression>`: filter by boolean tag expression (`and`, `or`, `not`, parentheses).
 - `--target <app=name>`: filter by app target (repeatable).
-- `--last-failed`: list tests that did not pass in `.retest/last-run.json`.
+- `--last-failed`: list tests that did not pass in `.retest/last-run.json`, including unsteady tests.
 - `--json`: print one JSON document (no JSON Schema published for `list --json`).
 
 ## `retest run` options
@@ -63,12 +63,13 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 - `--grep <text | /pattern/flags>`: keep tests whose full title contains `<text>` or matches `/pattern/flags` (`g` and `y` flags refused).
 - `--tag <expression>`: filter by declared tag expression.
 - `--target <app=name>`: select target per app (repeatable).
-- `--last-failed`: rerun failures from `.retest/last-run.json`.
+- `--last-failed`: rerun tests that did not pass in `.retest/last-run.json`, including unsteady tests.
 - `--reporter <name>`: `human`, `jsonl`, `agent`, `html` or `junit` (`junit` prints the human report and writes `<run>/junit.xml`).
 - `--output <dir>`: write run folder to `<dir>` (must be empty or nonexistent; default `.retest/runs/<time>`).
 - `--timeouts <list>`: comma-separated millisecond timeouts (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`).
 - `--workers <n>`: parallel test file processes (default half CPU cores, min 1).
 - `--browsers <n>`: browsers per target (default one per worker).
+- `--retries <n>`: rerun a test that failed or ended in an error, from `0` to `100` (default: config `retries`, or `0`). Overrides config `retries`, so `--retries 0` turns retries off. A test that passes on a retry is `unsteady`, never `passed`. Cannot go with `--keep`. See [Retries](../run.md#retries).
 - `--shard <i/n>`: run one share of the test files (such as `1/4` or `--shard=1/4`). Files are sorted by path and cut into `n` near equal shares. Every share plans the whole selection first and writes a selection fingerprint. An empty share exits 0 and prints `Share <i>/<n> has no tests to run.` when other shares have tests to run; when the whole selection matches nothing or only skipped tests, every share exits 2.
 - `--repeat-each <n>`: run each chosen test `n` times in the file's process. Each repeat is its own result (`repeat: 1` to `n` when `n` is 2 or more). One failed repeat fails the run. Setups run once per target.
 - `--playwright`: run Playwright `.spec.*` files via `@rehearsal-labs/retest/playwright`.
@@ -95,13 +96,13 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Passed and cleaned up (or read/installed/listed cleanly). |
+| `0` | Passed or unsteady, and cleaned up (or read/installed/listed cleanly). |
 | `1` | One or more tests failed a check, host check, required AI check, strict diagnostics rule or `session try` line. |
 | `2` | Usage error, invalid config, missing secret, missing browser/build, collection/setup/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning or `{ raw: true }` test in a strict run (the default). |
 | `130` | Interrupted by SIGINT (Ctrl+C) or programmatic stop. |
 | `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
 
-A dead app server in the same run as an unrelated failed test exits 1, not 2. For `retest report merge`, the exit code is worked out again from the merged tests and is never better than the worst share: `0` passed, `1` a test failed, `2` a share is unreadable, missing, mismatched or incomplete, or the merged run could not check everything, `130` a share was interrupted, `143` a share was stopped by SIGTERM.
+A dead app server in the same run as an unrelated failed test exits 1, not 2. For `retest report merge`, the exit code is worked out again from the merged tests and is never better than the worst share: `0` passed or unsteady, `1` a test failed, `2` a share is unreadable, missing, mismatched or incomplete, or the merged run could not check everything, `130` a share was interrupted, `143` a share was stopped by SIGTERM.
 
 ## Environment variables
 
@@ -109,8 +110,8 @@ A dead app server in the same run as an unrelated failed test exits 1, not 2. Fo
 | --- | --- |
 | `CI` | Refuses `test.only` unless `--allow-only` is passed (any value except empty, `0`, `false`) |
 | `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT` | Auto-select compact agent terminal output unless `--reporter` or `--no-agent` is set |
-| `GITHUB_ACTIONS` | Prints a `::error file=...,line=...::...` annotation for each failed check when the reporter is not `jsonl` |
-| `GITHUB_STEP_SUMMARY` | Appends a Markdown run summary table and failed test list to this file |
+| `GITHUB_ACTIONS` | Prints a `::error file=...,line=...::...` annotation for each failed check (and `::warning` for an unsteady test) when the reporter is not `jsonl` |
+| `GITHUB_STEP_SUMMARY` | Appends a Markdown run summary table (with `Unsteady` when any test is unsteady) and failed or unsteady test list to this file |
 | `GITHUB_WORKSPACE` | Makes GitHub Actions annotation file paths relative to this folder |
 | `PLAYWRIGHT_BROWSERS_PATH` | Custom folder for Playwright browser installs |
 | `RETEST_MEDIA_BINARY`, `RETEST_FFMPEG` | Override `retest-media` binary or host `ffmpeg` path for native recordings |
