@@ -16,7 +16,7 @@ import type { Failure } from '../protocol/failures.ts'
 import type { HostCheckResult } from '../protocol/host-check.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { EvidenceGap, EvidenceStatus, RecordingRecord } from '../protocol/recording.ts'
-import type { Evidence, FileResult, Narrowed, RunResult, TestResult } from '../protocol/result.ts'
+import type { BrowserInfo, Evidence, FileResult, Narrowed, RunResult, TestResult } from '../protocol/result.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { Variant } from '../protocol/variant.ts'
 import type { Reporter } from '../reporters/reporter.ts'
@@ -24,7 +24,7 @@ import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactReference, RetentionMoment } from '../store/artifacts.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
-import type { ChildOutput, RunOptions, Selection, StopReason } from './contract.ts'
+import type { ChildOutput, RunApps, RunOptions, Selection, StopReason } from './contract.ts'
 import type { HostChecks, TestHostCheck } from './host-checks.ts'
 import type { RunOutcome } from './outcome.ts'
 import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
@@ -300,11 +300,11 @@ type ResultFacts = Omit<RunResult, keyof RunOutcome>
  * One run of selected files: the parent's whole lifecycle. Every file is collected first, each in a process of its
  * own and several at once, so the run knows every test before any starts. Then each visit runs its attempts in a new
  * process for its file: setups first, once per target, each target's one after another and the targets side by side,
- * then the rest in file order on the workers, a file's first run of each test in one visit and each further run in
- * the next, up to `workers` visits at once. On two workers or more the next files' processes load them while other
- * files run, and a worker goes on while its last file's process closes; on one, one file's code runs at a time. A
- * browser launches the first time a test that holds its lease needs it; app servers start the first time a test needs
- * them, and every test gets a new page for each of its apps.
+ * then the rest in file order on the workers, a file's tests on their first target in one visit and on each further
+ * target in the next, repeats together, up to `workers` visits at once. On two workers or more the next files'
+ * processes load them while other files run, and a worker goes on while its last file's process closes; on one, one
+ * file's code runs at a time. A browser launches the first time a test that holds its lease needs it; app servers start
+ * the first time a test needs them, and every test gets a new page for each of its apps.
  */
 export class RunSession {
   readonly #options: RunOptions
@@ -647,8 +647,8 @@ export class RunSession {
     // An attempt that needs a target with no driver ends here, before any server starts or browser launches, and
     // takes no share of the browsers. Setups run first, so every state is saved before a test starts from it: each
     // target's setups one after another, and the targets side by side on the workers. Then the test visits run on the
-    // workers, a file's first run of each test in one process and each further run in the next, each worker keeping to
-    // one of the browsers its targets are spread over.
+    // workers, a file's tests on their first target in one process and on each further target in the next, each worker
+    // keeping to one of the browsers its targets are spread over.
     const visits = this.#stopReason === undefined ? this.#refuseUndriven(schedule.visits, planned, selection) : schedule.visits
     const phases = phasesOf(visits)
     for (const [position, attempt] of phases.tests.flatMap((visit) => visit.attempts).entries()) this.#lockOrder.set(attemptKey(attempt), position)
@@ -767,7 +767,7 @@ export class RunSession {
   }
 
   // A worker's place among the workers that asked for an app target. The pool keeps each place to one of the target's
-  // browsers. A target can run on a few workers only, since each run of a file is a visit of its own. Counted this way,
+  // browsers. A target can run on a few workers only, since each of a file's targets is a visit of its own. Counted so,
   // its first worker still has its first browser, the one the result lists.
   #browserTurn(app: string, target: string, worker: number): number {
     const id = JSON.stringify([app, target])
@@ -2334,7 +2334,7 @@ export class RunSession {
     await this.#events.flush()
     // On Windows, what Retest's own job still holds that no launch's job does, by pid and name; empty elsewhere.
     for (const problem of await runnerStrayProblems()) this.#events.reportFailure(failure('cleanup_failed', problem))
-    const browsers = this.#browsers.started.map((started) => started.info)
+    const browsers = inConfigOrder(this.#options.apps, this.#browsers.started.map((started) => started.info))
     const evidence = this.#recordsApps ? { evidenceStatus: runEvidence(files.flatMap((file) => file.tests), [], this.#recording.required) } : {}
     const facts: ResultFacts = {
       schemaVersion: 1,
@@ -2435,6 +2435,13 @@ function notHeldOn({ app, browser, session }: AppPage): string | undefined {
 // The pool hands an Electron app out as a browser; only an Electron app says when its processes are gone.
 function isElectronRuntime(browser: OwnedBrowser): browser is ElectronRuntime {
   return 'gone' in browser && 'closeRequested' in browser
+}
+
+// The browsers in the order the config names their apps and targets, whichever launched first.
+function inConfigOrder(apps: RunApps, browsers: readonly BrowserInfo[]): BrowserInfo[] {
+  const order = apps.kind === 'config' ? [...apps.config.apps.values()].flatMap((app) => [...app.targets.keys()].map((target) => variantKey({ [app.name]: target }))) : []
+  const rank = (info: BrowserInfo): number => order.indexOf(variantKey({ [info.app ?? '']: info.target?.name ?? '' }))
+  return browsers.toSorted((first, second) => rank(first) - rank(second))
 }
 
 // A state is saved once for each target, so the pair names one outcome.

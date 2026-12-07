@@ -111,8 +111,9 @@ export type Phases = { setups: Visit[][]; tests: Visit[] }
 
 /**
  * Splits the visits into the setup phase and the test phase. A setup starts only from states saved on its own target,
- * so each target's setups form a lane that needs no other. A test's runs differ by their targets, so a file's first run
- * of each test is one visit, its second runs the next, and so on: the workers can run a file's targets side by side.
+ * so each target's setups form a lane that needs no other. A file's tests on their first targets are one visit, on their
+ * second targets the next, and so on: the workers can run a file's targets side by side. A test's repeats on one target
+ * stay in that target's visit, in order.
  *
  * @example phasesOf(scheduleRun(plan, {}, true).visits).tests.length
  */
@@ -132,13 +133,17 @@ export function phasesOf(visits: readonly Visit[]): Phases {
   return { setups: [...lanes.values()], tests }
 }
 
-// The first run of each test, then the second run of each, and so on, each in the order the attempts came.
+// Each test's runs on its first target, then on its second, and so on, each in the order the attempts came, so a
+// test's repeats on one target stay together.
 function byRun(attempts: readonly Attempt[]): Attempt[][] {
   const runs: Attempt[][] = []
-  const counted = new Map<string, number>()
+  const targets = new Map<string, string[]>()
   for (const attempt of attempts) {
-    const run = counted.get(attempt.test.testId) ?? 0
-    counted.set(attempt.test.testId, run + 1)
+    const seen = targets.get(attempt.test.testId) ?? []
+    const key = variantKey(attempt.targets)
+    const known = seen.includes(key) ? seen : [...seen, key]
+    targets.set(attempt.test.testId, known)
+    const run = known.indexOf(key)
     runs[run] = [...(runs[run] ?? []), attempt]
   }
   return runs

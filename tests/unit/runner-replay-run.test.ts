@@ -1504,7 +1504,8 @@ test('opens both', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
           ['web', { name: 'direct' }],
         ],
       )
-      assert.deepEqual(record.result.browsers?.map((browser) => browser.target?.proxy?.server), ['http://127.0.0.1:8080', 'socks5://127.0.0.1:1080', undefined])
+      const servers = record.result.browsers?.map((browser) => browser.target?.proxy?.server)
+      assert.deepEqual(servers, ['http://127.0.0.1:8080', undefined, 'socks5://127.0.0.1:1080'], "the result lists them in the config's order")
     })
   })
 

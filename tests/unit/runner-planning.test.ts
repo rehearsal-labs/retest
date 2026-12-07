@@ -501,7 +501,7 @@ describe('scheduleRun', () => {
     assert.equal(schedule.selected, 6)
   })
 
-  test("each target's setups run in a lane of their own, and a file's first runs of its tests in one visit, its second in the next", () => {
+  test("each target's setups run in a lane of their own, and a file's tests on each target in a visit of their own, repeats together", () => {
     const phases = phasesOf(scheduleRun(plan, {}, true).visits)
     assert.deepEqual(phases.setups.map(named), [['tests/sign-in.retest.ts: signed-in web=stable'], ['tests/sign-in.retest.ts: signed-in web=beta']])
     assert.deepEqual(named(phases.tests), ['tests/archive.retest.ts: archives web=stable, lists web=stable', 'tests/archive.retest.ts: archives web=beta, lists web=beta'])
@@ -512,6 +512,8 @@ describe('scheduleRun', () => {
       'tests/a.retest.ts: audits admin=chromium, archives web=stable, reviews admin=chromium',
       'tests/a.retest.ts: archives web=beta',
     ])
+    const repeated = phasesOf(scheduleRun(plan, { grep: 'lists' }, true, undefined, 2).visits).tests
+    assert.deepEqual(repeated.map((visit) => visit.attempts.map((attempt) => `${variantKey(attempt.targets)} ${attempt.repeat}`)), [['web=stable 1', 'web=stable 2'], ['web=beta 1', 'web=beta 2']])
   })
 
   test('a setup the selection leaves out still runs, for the targets its dependents use and no others', () => {
