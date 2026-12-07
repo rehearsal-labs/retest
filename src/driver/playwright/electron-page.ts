@@ -230,7 +230,7 @@ export class ElectronWindowPage extends PlaywrightPage {
  * @example electronScope(scope).network.notCovered.slice(-2) // ['main_process', 'other_windows']
  */
 export function electronScope(scope: DiagnosticScope): DiagnosticScope {
-  const reason = "An Electron app's main process runs outside its windows, so neither its own console nor its requests are captured, and a window's capture covers that window alone."
+  const reason = "Retest does not capture the console or the requests of an Electron app's main process. Each window's capture covers that window only."
   return {
     ...scope,
     console: { covered: [...scope.console.covered], notCovered: [...scope.console.notCovered, 'main_process', 'other_windows'] },

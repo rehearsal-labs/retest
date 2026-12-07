@@ -82,6 +82,9 @@ import { lineOrNull } from '../api/test-run.ts'
 export const abortGraceMs = 1000
 
 /** What a running test needs of its file's process. */
+/** Why a step has no picture when the run stopped first. */
+export const runStoppedNoPicture = 'The run stopped before a picture was taken.'
+
 export type TestProcess = Pick<TestFileProcess, 'exit' | 'closed' | 'listen' | 'send' | 'kill'>
 
 export type RunningTestOptions = {
@@ -701,8 +704,11 @@ export class RunningTest {
   async #stepPicture(app: string, entry?: InFlight): Promise<((sequence: number) => void) | undefined> {
     if (this.#options.stepPictures === undefined) return undefined
     if (entry !== undefined) entry.answeredAt = monotonicClock()
-    const stopped = this.#revocation?.class === 'interrupted' ? 'The run was stopped before the picture.' : 'Retest stopped the test before the picture.'
-    return this.#options.stepPictures(app, this.#timedOut || this.#deadline?.reached === true ? 'The test ran out of time before the picture.' : this.#revocation === undefined ? undefined : stopped)
+    let noPicture: string | undefined
+    if (this.#timedOut || this.#deadline?.reached === true) noPicture = 'The test ran out of time before a picture was taken.'
+    else if (this.#revocation?.class === 'interrupted') noPicture = runStoppedNoPicture
+    else if (this.#revocation !== undefined) noPicture = 'Retest stopped the test before a picture was taken.'
+    return this.#options.stepPictures(app, noPicture)
   }
 
   // A command the page answered is recorded, then answered, once.

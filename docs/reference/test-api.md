@@ -93,7 +93,7 @@ test('saves a task through a fixture', async ({ form, page }) => {
   - Returning without `use()`: `The fixture <name> returned without calling use(). Call await use(value) once the value is set up.`
   - Options tuple: `The fixture <name> is written as [function, options]. Retest has no fixture options, such as scope: 'worker', auto or option. Pass the function alone.`
   - Unreadable parameter (such as `(context) =>` or `{ ...rest }`): `Retest could not read the names this function takes. Write its first parameter as { page, list }, with plain names.`
-  - Unknown name: `There is no fixture or page named <name>. The fixtures here are ...`
+  - Unknown name: `There is no fixture or page named <name>. The fixtures and pages here are ...`
   - Cycle: `The fixture <name> needs itself: ... Remove one of these uses.`
 - Limits: no worker-scoped fixtures, `auto` or `option`.
 - Limits: no typed top-level fixture needing a second app's page, and pass `<{ ... }>` for typed fixtures.
@@ -157,7 +157,7 @@ await page.mouse.wheel(0, 120)
 - For a press, the guard checks only that the page heard it.
 - `move`, `up` and `wheel` go unguarded, and their steps say `went unguarded: Retest's guard on input does not judge a mouse move, a release or a wheel`.
 - Step lines print as `page.mouse.click(40, 50)` and `page.mouse.wheel(0, 120)`.
-- On Electron, `page.mouse` is refused (`An Electron app's mouse is not Retest's yet. Click an element with a locator's click().` in TypeScript; `Not supported: mouse` at run time).
+- On Electron, `page.mouse` is refused (`Retest does not support page.mouse in an Electron app yet. Click an element with a locator's click().` in TypeScript; `Not supported: mouse` at run time).
 
 ### Fake clock
 
@@ -171,11 +171,11 @@ await page.goto('/')
 await page.clock.runFor(60_000)
 ```
 
-- An invalid `Date` fails as `usage`: `page.clock.<method>() takes a valid Date, and this Date is invalid.`
+- An invalid `Date` fails as `usage`: `page.clock.<method>() received an invalid Date. Check the date you passed.`
 - A call without a time fails as `usage`: `Could not call page.clock.<method>(): give the call a time.`
 - A time Playwright refuses, such as one in the past, fails as `usage`: `Could not call page.clock.<method>(...): <reason>. Check the time given to the clock.`
 - Step lines print as `page.clock.install(1938070800000)` and `page.clock.runFor(60000)`.
-- On Electron, `page.clock` is refused (`An Electron app's clock is not Retest's yet. page.clock is for a browser's page.` in TypeScript; `Not supported: clock` at run time).
+- On Electron, `page.clock` is refused (`Retest does not support page.clock in an Electron app yet. Use page.clock on a browser's page.` in TypeScript; `Not supported: clock` at run time).
 
 ### API requests
 
@@ -208,7 +208,7 @@ const created = await page.request.post('/api/tasks', {
   - Running out of time fails as `outcome_unknown` (rule R4), stating the request may or may not have taken effect.
   - A relative URL with no `baseUrl` fails as `usage` and asks to set `baseUrl` or pass a full URL.
 - Step lines print as `page.request.post('/api/tasks')`, leaving out the URL's query and fragment.
-- On Electron, `page.request` is refused (`An Electron app's requests are not Retest's yet. page.request is for a browser's page.` in TypeScript; `Not supported: requests` at run time).
+- On Electron, `page.request` is refused (`Retest does not support page.request in an Electron app yet. Use page.request on a browser's page.` in TypeScript; `Not supported: requests` at run time).
 
 ## Reads and waits
 

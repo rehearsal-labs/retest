@@ -74,10 +74,10 @@ export class AppServers {
   #lostServer(app: string, ready: string): Failure {
     const server = this.#started.find((each) => each.app === app)?.server
     const address = withoutCredentials(ready)
-    const what = server === undefined ? `The server of ${app} that Retest found running` : `The server Retest started for ${app}`
-    const how = server?.exit === undefined ? `did not answer at ${address} when a test of ${app} ended` : `exited with ${describeExit(server.exit)}`
+    const what = server === undefined ? `The server for ${app} that Retest found running` : `The server Retest started for ${app}`
+    const how = server?.exit === undefined ? `stopped answering at ${address}` : `exited with ${describeExit(server.exit)}`
     const log = server === undefined ? '' : ` Its output is in ${this.#options.logFile(app)}.`
-    const message = `${what} ${how}. A test of ${app} cannot pass without its server.${log}`
+    const message = `${what} ${how}.${log} Check that the server stays up, then run the tests again.`
     return { ...failure('session_lost', message), details: { app, server: address, ...(server === undefined ? {} : { pid: server.pid }) } }
   }
 

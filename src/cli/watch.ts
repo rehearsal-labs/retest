@@ -138,7 +138,7 @@ export async function watchRun<Plan extends WatchablePlan>(request: WatchRunRequ
       })
       if (trigger.length === 0) continue
       if (configPath !== undefined && trigger.includes(configPath)) {
-        stderr.write(`${configPath} changed. Stop watch and start it again to use it.\n`)
+        stderr.write(`${configPath} changed. Press Ctrl+C, then run retest run --watch again to use the new config.\n`)
         continue
       }
       if (existingFiles().length === 0) {

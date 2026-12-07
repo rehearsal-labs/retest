@@ -266,8 +266,10 @@ function notFound(request: Extract<ReadRequest, { kind: 'element' }>, observatio
 
 const noInnerText = 'is not an HTML element, so it has no innerText'
 
+// A read of every match names one of them, which may be any.
 function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string): Failure {
-  return { class: 'usage', message: `${describeRead(request)} cannot read ${describeLocator(request.locator)}: its element ${why}.` }
+  const element = request.read.method === 'allInnerTexts' ? 'a matched element' : 'its element'
+  return { class: 'usage', message: `${describeRead(request)} cannot read ${describeLocator(request.locator)}: ${element} ${why}.` }
 }
 
 // R1: a password field's value, and what a field a secret was typed into holds, never leave the page; refused in the

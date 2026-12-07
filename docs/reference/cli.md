@@ -15,7 +15,7 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 | `retest list [files...]` | Collect and list tests with lines, tags, apps and targets without opening a browser |
 | `retest run [files...]` | Run `.retest.ts` files (or `.spec.*` with `--playwright`) |
 | `retest inspect <run-folder>` | Inspect a run folder or one test's timeline without running anything |
-| `retest report <run-folder>` | Write self-contained `report.html` into a run folder, or merge sharded runs with `report merge <folder>...` |
+| `retest report <run-folder>` | Write self-contained `report.html` into a run folder, or merge the run folders of a run's shares with `report merge <folder>...` |
 | `retest guide [topic]` | Print the coding-agent skill, a skill topic, or a documentation page |
 | `retest session <action> [id]` | Drive a persistent browser session (`open`, `look`, `try`, `close`, `list`) |
 | `retest mcp [options]` | Run the MCP stdio server exposing `run`, `open`, `look`, `try` and `close` |
@@ -43,7 +43,7 @@ Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msed
 - `--offline`: build `media` using `cargo --offline` from already cached crates.
 - `--media-binary <path>` / `--media-mirror <url>`: install a prebuilt media binary only if an exact pinned checksum exists (currently refused until a prebuilt binary is pinned). `--media-mirror` is the only mirror option.
 - `--list`: show pinned builds and local cache status without downloading.
-- `--verify`: with `--list`, read each installed build's products again and compare them with its record.
+- `--verify`: with `--list`, read each installed build's files again and compare them with the install record.
 - `--json`: with `--list`, print one JSON document.
 
 ## `retest list` options

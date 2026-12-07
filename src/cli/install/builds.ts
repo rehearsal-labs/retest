@@ -234,17 +234,17 @@ async function scanTree(root: string): Promise<TreeProblems> {
 }
 
 /**
- * The problems a tree walk found, as one sentence per kind naming the first five entries of each, the first with
- * `subject`, or undefined when it found none.
+ * The problems a walk of the build at `folder` found, as one sentence per kind naming the first five entries of each,
+ * or undefined when it found none.
  *
- * @example describeTreeProblems({ special: ['LICENSE (a FIFO)'], setId: [] }) // 'It holds entries that are not files, folders or links: LICENSE (a FIFO).'
+ * @example describeTreeProblems('/x/y', { special: ['LICENSE (a FIFO)'], setId: [] }) // 'The build at /x/y holds entries that are not files, folders or links: LICENSE (a FIFO).'
  */
-function describeTreeProblems(problems: TreeProblems, subject = 'It'): string | undefined {
+function describeTreeProblems(folder: string, problems: TreeProblems): string | undefined {
   const sentences = [
     problems.special.length === 0 ? undefined : `holds entries that are not files, folders or links: ${problems.special.slice(0, 5).join(', ')}.`,
     problems.setId.length === 0 ? undefined : `holds files that would run as their owner or group: ${problems.setId.slice(0, 5).join(', ')}.`,
   ].filter((sentence) => sentence !== undefined)
-  return sentences.length === 0 ? undefined : sentences.map((sentence, index) => `${index === 0 ? subject : 'It'} ${sentence}`).join(' ')
+  return sentences.length === 0 ? undefined : sentences.map((sentence, index) => `${index === 0 ? `The build at ${folder}` : 'It'} ${sentence}`).join(' ')
 }
 
 /**
@@ -315,9 +315,9 @@ async function inspectExecutorBuild(pin: BuildPin, folder: string, options: Insp
     else problems.push(...(await checkRecordedFile(folder, { path: relativeTo(folder, entry.path), sha256: entry.sha256 })))
   }
   if (options.verify === true && problems.length === 0) {
-    const unsafe = await scanTree(build.products).then(describeTreeProblems, (error: unknown) => `Its products cannot be walked: ${errorMessage(error)}.`)
+    const unsafe = await scanTree(build.products).then((found) => describeTreeProblems(build.products, found), (error: unknown) => `Its products cannot be walked: ${errorMessage(error)}.`)
     const products = unsafe === undefined ? await folderChecksum(build.products).catch((error: unknown) => `unreadable (${errorMessage(error)})`) : undefined
-    if (unsafe !== undefined) problems.push(`In its products at ${build.products}: ${unsafe}`)
+    if (unsafe !== undefined) problems.push(unsafe)
     else if (products !== build.productsSha256) problems.push(`Its products at ${build.products} read as ${products}, not the recorded ${build.productsSha256}.`)
     const xctestrun = await readFileSha256(build.xctestrun)
     if (xctestrun.kind !== 'file') problems.push(xctestrun.kind === 'missing' ? `Its test run file ${build.xctestrun} is missing.` : xctestrun.problem)

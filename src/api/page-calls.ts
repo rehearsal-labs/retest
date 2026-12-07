@@ -28,7 +28,7 @@ export function pageMouse(target: PageTarget): Mouse {
 /** The page's fake clock, as Playwright's `page.clock`. */
 export function pageClock(target: PageTarget): Clock {
   const send = (method: string, time?: number | string | Date): Promise<void> => {
-    if (time instanceof Date && Number.isNaN(time.getTime())) throw misuse(`page.clock.${method}() takes a valid Date, and this Date is invalid.`, target.run)
+    if (time instanceof Date && Number.isNaN(time.getTime())) throw misuse(`page.clock.${method}() received an invalid Date. Check the date you passed.`, target.run)
     return sendCall(target, `page.clock.${method}`, { kind: 'clock', method, time: time instanceof Date ? time.getTime() : time })
   }
   return {

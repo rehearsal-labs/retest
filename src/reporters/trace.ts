@@ -12,13 +12,13 @@ import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
 import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
-import { plural, printable, quoteRecorded, titleWithin } from './format.ts'
+import { plural, printable, quoteRecorded, statusLabel, titleWithin } from './format.ts'
 import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
 
 /*
  * The short trace: what a coding agent reads after a test fails, on one screen whatever the test did.
  *
- *   FAIL pays for a cart                     tests/checkout.retest.ts:42   0:07
+ *   Failed pays for a cart                   tests/checkout.retest.ts:42   0:07
  *     3 earlier steps left out
  *     step 4   fill in the payment           passed
  *     step 5   close the cookie banner       passed
@@ -230,8 +230,7 @@ const stepColumn = 30
 const shownSteps = 4
 
 function headLines(trace: ShortTrace): string[] {
-  const words = { failed: 'FAIL', error: 'ERROR', warned: 'WARNING', inconclusive: 'INCONCLUSIVE', unsteady: 'UNSTEADY' } as const
-  const word = words[trace.status]
+  const word = trace.status === 'warned' ? 'Warning' : statusLabel(trace.status)
   const head = `${word} ${trace.title}`
   const where = `${trace.file}:${trace.line}`
   const right = `${where}   ${clock(trace.durationMs)}`
