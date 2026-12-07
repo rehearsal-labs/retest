@@ -143,7 +143,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'cleanup.finished':
       return [describeCleanup(event.cleanup)]
     case 'step.started':
-      return [`${style.marks.step} ${event.name}`]
+      return [`${style.marks.step} ${event.name}${event.hook === undefined ? '' : ` (${event.hook})`}`]
     case 'step.finished': {
       const mark = event.status === 'passed' ? style.green(style.marks.passed) : style.red(style.marks.failed)
       return [`${mark} ${stepNames.get(event.stepId) ?? event.stepId}  ${style.dim(formatDuration(event.durationMs))}`]

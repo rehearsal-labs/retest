@@ -47,13 +47,12 @@ npx --yes @rehearsal-labs/retest init \
 
 ## Install browsers and tools
 
-`retest install` installs browsers through Playwright 1.65.1's installer and verifies Retest's own pinned builds against their SHA-256 checksums:
+`retest install` installs browsers through Playwright 1.65.1's installer and builds Retest's pinned native tools:
 
 ```sh
 npx retest install --with-deps chromium   # Playwright's Chromium and headless shell, plus Linux system libraries
 npx retest install firefox webkit         # Playwright's Firefox and WebKit
 npx retest install chrome msedge          # Google Chrome and Microsoft Edge
-npx retest install electron               # Pinned Electron 44.5.1 (macOS arm64 and Windows x64)
 npx retest install --list                 # Show pinned builds and cache state; downloads nothing
 ```
 
@@ -110,7 +109,8 @@ When an app declares `start: { command, ready, cwd?, timeoutMs? }`, Retest check
 1. If the port at `ready` accepts a connection, Retest uses that running server and never stops it.
 2. Otherwise Retest runs `command` in a shell (`sh` on macOS/Linux, `cmd.exe` on Windows) in its own process group and logs output to `logs/app-<name>.log`.
 3. Retest waits until `ready` answers any HTTP status within `timeoutMs` (or the setup timeout).
-4. When the run ends, Retest stops every server it started, even after Ctrl+C or a forced kill.
+4. After each test, Retest asks `ready` again with a 1 s limit. No answer ends the test as not finished (`session_lost`, labelled `Server lost`, exit 2, or exit 1 if another test failed). An app with only `baseUrl` is not asked between tests.
+5. When the run ends, Retest stops every server it started, even after Ctrl+C or a forced kill.
 
 ## Check the setup with `doctor`
 
@@ -155,7 +155,7 @@ npm run typecheck:e2e
 Retest runs on Windows x64 (checked on Windows Server 2025). Install the process supervisor beside your browsers:
 
 ```sh
-npx retest install supervisor chromium firefox webkit electron
+npx retest install supervisor chromium firefox webkit
 ```
 
 - `supervisor` builds `retest-supervisor.exe` from the shipped Rust crate and holds every child process in a Windows Job Object, so nothing outlives Retest even after `taskkill /F`.
@@ -166,7 +166,7 @@ npx retest install supervisor chromium firefox webkit electron
 
 ## Offline installation
 
-Where a machine has no network, pack Retest and its single runtime dependency (`playwright@1.65.1` and `playwright-core@1.65.1`) on a connected machine, point `overrides` in `package.json` at the tarballs, and install with `npm install --offline`. Copy a pre-populated `PLAYWRIGHT_BROWSERS_PATH` folder for browsers. Set `RETEST_DOWNLOAD_MIRROR` to mirror Electron downloads; SHA-256 checksums still apply.
+Where a machine has no network, pack Retest and its single runtime dependency (`playwright@1.65.1` and `playwright-core@1.65.1`) on a connected machine, point `overrides` in `package.json` at the tarballs, and install with `npm install --offline`. Copy a pre-populated `PLAYWRIGHT_BROWSERS_PATH` folder for browsers.
 
 ## Next steps
 

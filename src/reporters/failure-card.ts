@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { diagnosticsCardLines } from '../diagnostics/report.ts'
 import { evaluationCardLines } from '../evaluation/report.ts'
 import { holdsOneLabelNote } from '../protocol/locator-checks.ts'
+import { ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { countRuleWarned } from '../protocol/warnings.ts'
 import { interruptionOf } from '../runner/outcome.ts'
 import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
@@ -38,6 +39,7 @@ export type CardTest = {
   status: TestStatus
   durationMs: number
   targets?: Variant
+  repeat?: number
 }
 
 type CardSubject = { test: CardTest; fileProblem?: never } | { test?: never; fileProblem: FileProblem }
@@ -168,7 +170,7 @@ export function unshownDetails(card: FailureCard): [string, FailureDetail][] {
   const shown = card.hostCheck === undefined ? shownByCall(card.call) : shownByHostChecks(card.hostCheck, card.alsoFailedChecks, details)
   const labels = card.failure?.class === 'setup_failed' ? reservationLabels : {}
   return Object.entries(details)
-    .filter(([key, value]) => !isDeepStrictEqual(shown.get(key), value))
+    .filter(([key, value]) => !isDeepStrictEqual(shown.get(key), value) && (key !== 'rule' || caughtNote(card.failure) === undefined))
     .map(([key, value]) => [labels[key] ?? key, value])
 }
 
@@ -215,8 +217,8 @@ function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, Failure
  * @example testCard(test, { record, runFolder })
  */
 export function testCard(test: TestResult, options: CardOptions): FailureCard {
-  const record = options.record.test(test.testId, test.variantKey)
-  const events = record?.events ?? []
+  const record = options.record.test(test.testId, test.variantKey, test.repeat)
+  const events = (record?.events ?? []).filter((event) => !('attemptId' in event) || event.attemptId === test.attemptId)
   const call = findFailingCall(events, test.failure)
   const failedChecks = failedHostChecks(events, test)
   const hostCheck = call === undefined ? failedChecks.find((check) => sameFailure(check.failure, test.failure)) : undefined
@@ -240,7 +242,7 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
       ...(describePath === undefined ? {} : { describePath }),
       status,
       durationMs,
-      ...(targets === undefined ? {} : { targets }),
+      ...(targets === undefined ? {} : { targets }), ...(test.repeat === undefined ? {} : { repeat: test.repeat }),
     },
     ...(variant === undefined ? {} : { variant }),
     ...(failure === undefined ? {} : { failure }),
@@ -327,14 +329,24 @@ function messageRepeatsValues(card: FailureCard): boolean {
   return card.failure?.class === 'check_failed' && recordedValues(card.call) !== undefined
 }
 
-/** The message and optional whole-text fact a card prints beside a failing call. */
+/**
+ * The line a failure the test caught carries, when `details.rule` names R5 and its message does not (R5).
+ *
+ * @example caughtNote({ class: 'check_failed', message: 'Expected "$53".', details: { rule: 'R5' } }) // 'R5 failure-is-final: the test caught this failure. A caught failure still fails the test.'
+ */
+export function caughtNote(failure: Failure | undefined): string | undefined {
+  if (failure?.details?.['rule'] !== 'R5' || ruleInMessage(failure.message) !== undefined) return undefined
+  return `${ruleTitle('R5')}: the test caught this failure. A caught failure still fails the test.`
+}
+
+/** The message and optional whole-text fact a card prints beside a failing call. A caught failure's note ends the message. */
 export function cardText(card: FailureCard): { readonly message?: string; readonly hint?: string } {
   const { failure, call } = card
   const near = failure?.class === 'not_found' ? describeNotFoundNear(call?.locator, failure.details) : undefined
-  if (failure === undefined || near !== undefined) return near === undefined ? {} : { message: near }
   const values = recordedValues(call)
-  const hint = failure.class === 'check_failed' && call?.type === 'assertion.failed' && call.matcher === 'toHaveText' && values !== undefined ? wholeTextHint(values.expected.text, values.actual.text, call.comparison) : undefined
-  return { ...(messageRepeatsValues(card) ? {} : { message: failure.message }), ...(hint === undefined ? {} : { hint }) }
+  const hint = failure?.class === 'check_failed' && call?.type === 'assertion.failed' && call.matcher === 'toHaveText' && values !== undefined ? wholeTextHint(values.expected.text, values.actual.text, call.comparison) : undefined
+  const message = [near ?? (failure === undefined || messageRepeatsValues(card) ? undefined : failure.message), caughtNote(failure)].filter((line) => line !== undefined).join('\n')
+  return { ...(message === '' ? {} : { message }), ...(hint === undefined ? {} : { hint }) }
 }
 
 /**

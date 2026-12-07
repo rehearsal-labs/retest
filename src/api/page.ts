@@ -15,6 +15,9 @@ import type { KeyArgument } from './key-argument.ts'
 import type { PlaywrightPage } from './raw-page.ts'
 import type { GotoOptions, HistoryOptions, ReadOptions, WaitForOptions, WaitForURLOptions } from './reads.ts'
 import type { Secret } from './secret.ts'
+import type { APIResponse, Clock, Mouse } from 'playwright'
+
+export type { Clock, Mouse }
 
 /**
  * What `getByRole` asks of an element besides its role. The accessible name and description match whole and
@@ -229,6 +232,22 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   waitForTimeout(timeout: number): Promise<void>
   /**
+   * Reads by selector, as Playwright's page does. Each read is the same as the read of `page.locator(selector)`. Several
+   * matches fail, where Playwright reads the first.
+   *
+   * @example expect(await page.textContent('h1')).toBe('Tasks')
+   */
+  getAttribute(selector: string, name: string, options?: ReadOptions): Promise<string | null>
+  textContent(selector: string, options?: ReadOptions): Promise<string>
+  innerText(selector: string, options?: ReadOptions): Promise<string>
+  inputValue(selector: string, options?: ReadOptions): Promise<string>
+  isVisible(selector: string, options?: ReadOptions): Promise<boolean>
+  isHidden(selector: string, options?: ReadOptions): Promise<boolean>
+  isEnabled(selector: string, options?: ReadOptions): Promise<boolean>
+  isDisabled(selector: string, options?: ReadOptions): Promise<boolean>
+  isEditable(selector: string, options?: ReadOptions): Promise<boolean>
+  isChecked(selector: string, options?: ReadOptions): Promise<boolean>
+  /**
    * The frame shown by the `<iframe>` or `<frame>` element `locator` finds on this page, a frame of another site
    * included. The element is found again for every use, so a frame that is removed and added again is found again. Its
    * finders find elements inside the frame's document.
@@ -238,6 +257,28 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
   frame(locator: Locator<Touch>): Frame<Touch>
   /** The keyboard of this app's page. It presses keys on whatever holds the keyboard focus. */
   readonly keyboard: Keyboard
+  /**
+   * Moves and presses Playwright's mouse at points of the viewport, in CSS pixels. Retest refuses a point outside the
+   * viewport, and a press on a frame. A press goes through the guard on input, which checks only that the page heard it.
+   * A move, a release and a wheel go unguarded, and their steps say so.
+   *
+   * @example await page.mouse.click(120, 80)
+   */
+  readonly mouse: Mouse
+  /**
+   * Fakes the page's clock, as Playwright's `page.clock` does. Install the clock before the page's scripts run. Then set
+   * the time, or run the clock forward.
+   *
+   * @example await page.clock.install({ time: new Date('2026-01-01T09:00:00') })
+   */
+  readonly clock: Clock
+  /**
+   * Sends requests from the page's browser context, with the context's cookies, as Playwright does. A relative address
+   * goes to the app's base URL. Retest reads the whole body of each response as text.
+   *
+   * @example const response = await page.request.post('/api/tasks', { data: { title: 'Milk' } })
+   */
+  readonly request: ApiRequest
   /**
    * Turns the mouse wheel once at the centre of the viewport, by `x` and `y` CSS pixels. It passes once the page
    * received the wheel, and does not wait for the page to finish moving.
@@ -405,6 +446,8 @@ export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
  * them, a popup's first document included, after each page's own routes. The Playwright driver's.
  */
 export interface BrowserContext {
+  /** The page's `request`: requests from this context, with its cookies. */
+  readonly request: ApiRequest
   /**
    * Answers every request of the context's pages whose address `pattern` matches with `answer`, from now on, after the
    * routes of the page that made the request. A later route answers before an earlier one. A secret is never typed into
@@ -567,7 +610,7 @@ export type RouteAnswer = RouteFulfil | RouteAbort
  * An Electron app's page in a test: the first window the app opens, or a window `popup()` gave the test. It finds, acts
  * and checks as a web page does, and reloads and moves through its history, but it has no address to go to.
  */
-export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent' | 'raw'> & {
+export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent' | 'raw' | 'mouse' | 'clock' | 'request'> & {
   readonly goto: RetestTypeError<'An Electron app has no address. Its page is the first window the app opens.'>
   /** Refused: Playwright has no way to share an Electron app with the test's process. */
   readonly raw: RetestTypeError<'Raw Playwright access is refused in an Electron app: Playwright has no way to share one.'>
@@ -590,6 +633,30 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
   readonly unroute: RetestTypeError<"Retest does not answer an Electron app's requests yet. unroute() is for a browser's page.">
   readonly unrouteAll: RetestTypeError<"Retest does not answer an Electron app's requests yet. unrouteAll() is for a browser's page.">
   readonly context: RetestTypeError<"An Electron app's routes are not Retest's yet. context() is for a browser's page.">
+  readonly mouse: RetestTypeError<"An Electron app's mouse is not Retest's yet. Click an element with a locator's click().">
+  readonly clock: RetestTypeError<"An Electron app's clock is not Retest's yet. page.clock is for a browser's page.">
+  readonly request: RetestTypeError<"An Electron app's requests are not Retest's yet. page.request is for a browser's page.">
+}
+
+/**
+ * The options of a request, as Playwright names them. `data` is text, or a value Retest sends as JSON. A header, a form
+ * field or a query parameter may be a secret. Retest sends a secret only to an address the secret may go to, and then
+ * follows no redirect.
+ */
+export type ApiRequestOptions = { readonly data?: unknown; readonly form?: RequestValues; readonly headers?: RequestValues; readonly params?: RequestValues } & RequestLimits
+
+type RequestValues = Readonly<Record<string, string | Secret>>
+type RequestLimits = { readonly failOnStatusCode?: boolean; readonly maxRedirects?: number; readonly timeout?: number }
+
+/**
+ * A response of `page.request`, read whole. It has Playwright's `ok()`, `status()`, `statusText()`, `url()`,
+ * `headers()`, `text()`, `json()` and `dispose()`.
+ */
+export type ApiResponse = Pick<APIResponse, 'ok' | 'status' | 'statusText' | 'url' | 'headers' | 'text' | 'json' | 'dispose'>
+
+/** Requests from an app's browser context, as Playwright's `page.request`. */
+export type ApiRequest = Record<'get' | 'post' | 'put' | 'patch' | 'delete' | 'head', (url: string, options?: ApiRequestOptions) => Promise<ApiResponse>> & {
+  fetch(url: string, options?: ApiRequestOptions & { readonly method?: string }): Promise<ApiResponse>
 }
 
 /** A point of an element, in CSS pixels from the top left corner of its padding box. */
@@ -899,8 +966,14 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    * @example if (await page.getByText('Cookie settings').isVisible()) await page.getByRole('button', { name: 'Accept' }).click()
    */
   isVisible(options?: ReadOptions): Promise<boolean>
+  /** True when the element is hidden, or when nothing matches. It does not wait. Several matches fail. */
+  isHidden(options?: ReadOptions): Promise<boolean>
   /** Whether the element is enabled, once exactly one element matches. */
   isEnabled(options?: ReadOptions): Promise<boolean>
+  /** Whether the element is disabled, once exactly one element matches. */
+  isDisabled(options?: ReadOptions): Promise<boolean>
+  /** Whether a person can type into the field, once exactly one element matches. */
+  isEditable(options?: ReadOptions): Promise<boolean>
   /** Whether the checkbox, radio button or element with a checkable role is ticked, once exactly one element matches. */
   isChecked(options?: ReadOptions): Promise<boolean>
   /**
@@ -916,6 +989,8 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    * @example expect(await page.getByRole('listitem').allTextContents()).toEqual(['Milk', 'Bread'])
    */
   allTextContents(): Promise<string[]>
+  /** Every match's `innerText`, in document order. It does not wait. A match that is not an HTML element fails. */
+  allInnerTexts(): Promise<string[]>
   /**
    * A locator for each element that matches now, by its place: `nth(0)`, `nth(1)` and so on. It does not wait.
    *

@@ -82,6 +82,7 @@ export type TestStatus = 'passed' | 'failed' | 'error' | 'not_run' | 'inconclusi
 export type RunStatus = 'passed' | 'failed' | 'error' | 'interrupted'
 /** 130 and 143 are a run stopped by SIGINT and by SIGTERM. */
 export type ExitCode = 0 | 1 | 2 | 130 | 143
+export type Shard = { current: number; total: number }
 /** `skipped` is present only when a test was skipped, so a run without one reads as runs did before skipping. */
 export type Counts = { passed: number; failed: number; error: number; notRun: number; inconclusive: number; skipped?: number }
 
@@ -169,7 +170,7 @@ export type EventStamp = {
 type Common = { session?: string }
 type TestScope = { testId: string; attemptId: string }
 /** Which run of the test an attempt is, when the run has a config. The parent adds it to every attempt's events. */
-type VariantScope = { variant?: Variant; variantKey?: string }
+type VariantScope = { variant?: Variant; variantKey?: string; repeat?: number }
 type AttemptScope = TestScope & VariantScope
 type StepScope = AttemptScope & { stepId?: string }
 /**
@@ -269,6 +270,8 @@ type ActionFields = StepScope & {
   referer?: string
   /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
   stayed?: true
+  /** A call of `page.mouse`, `page.clock` or `page.request`: its method, and its point, wheel distance, time or address without its query. */
+  call?: { method: string; x?: number; y?: number; time?: number | string; url?: string }
 }
 /** A check the parent ran after the test's body. `session` is the app whose page it read. */
 type HostCheckFields = AttemptScope & {
@@ -325,6 +328,9 @@ type AssertionFields = TestScope & {
  */
 type SentAssertionFields = AssertionFields & { check?: CheckRecord }
 
+/** What a step other than `test.step()` ran: a hook of one kind, or a fixture. */
+export type StepHook = 'beforeEach' | 'afterEach' | 'beforeAll' | 'afterAll' | 'fixture'
+
 type StepEvent =
   | (TestScope & {
       type: 'step.started'
@@ -332,7 +338,7 @@ type StepEvent =
       parentStepId?: string
       name: string
       location?: SourceLocation
-      hook?: 'beforeEach' | 'afterEach'
+      hook?: StepHook
     })
   | (TestScope & { type: 'step.finished'; stepId: string; status: 'passed' | 'failed'; durationMs: number; failure?: Failure })
 
@@ -348,8 +354,8 @@ type AssertionEvent =
   | (AssertionFields & { type: 'assertion.failed'; failure: Failure })
 
 /**
- * Step and assertion events, which the child reports for the parent to stamp. `hook` marks the step a
- * `beforeEach` or `afterEach` hook ran as.
+ * Step and assertion events, which the child reports for the parent to stamp. `hook` marks the step a hook ran as,
+ * or a fixture's set-up or tear-down.
  */
 export type ChildEvent = Common &
   (
@@ -422,6 +428,8 @@ export type EventBody =
               workers?: number
               /** How many browsers each target's tests were spread over, at most. */
               browsers?: number
+              shard?: Shard
+              repeatEach?: number
               /** The run was of Playwright test files, through Retest's compatibility. */
               playwright?: true
               reporter: string
@@ -823,7 +831,7 @@ export type EventBody =
           })
         | {
             type: 'run.finished'
-            resultFacts?: { startedAt: string; finishedAt: string; namedApps?: true }
+            resultFacts?: { startedAt: string; finishedAt: string; namedApps?: true; shardFingerprint?: string }
             status: RunStatus
             exitCode: ExitCode
             complete: boolean
@@ -907,7 +915,7 @@ const envelope = {
   ...common,
 }
 const testScope = { testId: s.string(), attemptId: s.string() }
-const variantScope = { variant: s.optional(variantSchema), variantKey: s.optional(s.string()) }
+const variantScope = { variant: s.optional(variantSchema), variantKey: s.optional(s.string()), repeat: s.optional(s.number({ integer: true, min: 1 })) }
 const attemptScope = { ...testScope, ...variantScope }
 const stepScope = { ...attemptScope, stepId: s.optional(s.string()) }
 const actionFields = {
@@ -950,6 +958,7 @@ const actionFields = {
   waitUntil: s.optional(s.enum(loadStates)),
   referer: s.optional(s.string()),
   stayed: s.optional(s.literal(true)),
+  call: s.optional(s.object({ method: s.string(), x: s.optional(s.number()), y: s.optional(s.number()), time: s.optional(s.union([s.number(), s.string()])), url: s.optional(s.string()) })),
 }
 const assertionFields = {
   ...testScope,
@@ -1006,7 +1015,7 @@ const stepStarted = {
   parentStepId: s.optional(s.string()),
   name: s.string(),
   location: s.optional(sourceLocationSchema),
-  hook: s.optional(s.enum(['beforeEach', 'afterEach'])),
+  hook: s.optional(s.enum(['beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'fixture'])),
 }
 const stepFinished = {
   type: s.literal('step.finished'),
@@ -1043,6 +1052,8 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
       commandLineTimeouts: s.optional(partialTimeoutsSchema),
       workers: s.optional(s.number({ integer: true, min: 1 })),
       browsers: s.optional(s.number({ integer: true, min: 1 })),
+      shard: s.optional(s.object({ current: s.number({ integer: true, min: 1 }), total: s.number({ integer: true, min: 1 }) })),
+      repeatEach: s.optional(s.number({ integer: true, min: 2 })),
       playwright: s.optional(s.literal(true)),
       reporter: s.string(),
       hostChecks: s.optional(s.record(s.array(hostCheckRecordSchema))),
@@ -1359,7 +1370,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
   s.object({
     ...envelope,
     type: s.literal('run.finished'),
-    resultFacts: s.optional(s.object({ startedAt: s.string(), finishedAt: s.string(), namedApps: s.optional(s.literal(true)) })),
+    resultFacts: s.optional(s.object({ startedAt: s.string(), finishedAt: s.string(), namedApps: s.optional(s.literal(true)), shardFingerprint: s.optional(s.string()) })),
     status: runStatusSchema,
     exitCode: exitCodeSchema,
     complete: s.boolean(),

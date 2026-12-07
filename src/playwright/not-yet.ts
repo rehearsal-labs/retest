@@ -27,6 +27,8 @@ type OptionsAt = { readonly index: number; readonly keys: readonly string[]; rea
 
 // A goto, a reload and every action take Retest's own `{ timeout }`; finders take the options Retest's finders take.
 const timeout = ['timeout']
+// Playwright's reads by selector, and a locator's reads part 4 of 0.7 added, take only a timeout, as Retest's do.
+const timed = (names: readonly string[], index: number, form: string): Record<string, OptionsAt> => Object.fromEntries(names.map((name) => [name, { index, keys: timeout, call: `${name}(${form})` }]))
 const locatorKeys = ['has', 'hasNot', 'hasText', 'hasNotText']
 const filterKeys = [...locatorKeys, 'visible']
 const finders: Readonly<Record<string, OptionsAt>> = {
@@ -51,6 +53,8 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
     goBack: { index: 0, keys: [...timeout, 'waitUntil'], call: 'goBack(options)' },
     goForward: { index: 0, keys: [...timeout, 'waitUntil'], call: 'goForward(options)' },
     title: { index: 0, keys: [], call: 'title(options)' },
+    ...timed(['textContent', 'innerText', 'inputValue', 'isVisible', 'isHidden', 'isEnabled', 'isDisabled', 'isEditable', 'isChecked'], 1, 'selector, options'),
+    ...timed(['getAttribute'], 2, 'selector, name, options'),
   },
   locator: {
     ...finders,
@@ -70,6 +74,7 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
     last: { index: 0, keys: [], call: 'last(options)' },
     nth: { index: 1, keys: [], call: 'nth(index, options)' },
     filter: { index: 0, keys: filterKeys, call: 'filter(options)' },
+    ...timed(['isHidden', 'isDisabled', 'isEditable'], 0, 'options'),
   },
   // Playwright's keyboard takes a delay, and only a delay, on press and type.
   'page.keyboard': {

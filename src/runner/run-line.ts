@@ -124,6 +124,7 @@ type LineSetup = {
   readonly timeouts: Timeouts
   readonly redactor: Redactor
   readonly fillSecret?: NonNullable<RunningTestOptions['fillSecret']>
+  readonly requestSecret?: NonNullable<RunningTestOptions['requestSecret']>
   readonly inbox?: InboxAccess
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
@@ -239,6 +240,7 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
       emit: record,
       redactor,
       ...(setup.fillSecret === undefined ? {} : { fillSecret: setup.fillSecret }),
+      ...(setup.requestSecret === undefined ? {} : { requestSecret: setup.requestSecret }),
       ...(setup.inbox === undefined ? {} : { inbox: setup.inbox }),
       ...(setup.touch ? { touch: new Set([setup.app]) } : {}),
       ...(setup.testIdAttribute === undefined ? {} : { testIdAttribute: setup.testIdAttribute }),
@@ -281,6 +283,7 @@ function heldSetup(held: HeldPage): LineSetup {
     hiddenVariables: tools.hiddenVariables,
     ...(tools.environment === undefined ? {} : { environment: tools.environment }),
     ...(tools.fillSecret === undefined ? {} : { fillSecret: tools.fillSecret }),
+    ...(tools.requestSecret === undefined ? {} : { requestSecret: tools.requestSecret }),
     ...(tools.inbox === undefined ? {} : { inbox: tools.inbox }),
     ...(tools.testIdAttribute === undefined ? {} : { testIdAttribute: tools.testIdAttribute }),
     onRelease: tools.onRelease,

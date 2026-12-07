@@ -1,8 +1,9 @@
 import type { ActionKind, PageCommand } from '../protocol/commands.ts'
 import type { EventOfType } from './run-record.ts'
-import { describeCommand } from '../protocol/commands.ts'
+import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { pointerOptionsOf } from '../protocol/pointer.ts'
+import { parse } from '../protocol/schema.ts'
 import { plural, printable } from './format.ts'
 
 /** An action as the parent recorded it, whether it completed or failed. */
@@ -11,7 +12,7 @@ export type ActionEvent = EventOfType<'action.completed'> | EventOfType<'action.
 /**
  * An action as the test wrote it, for the actions whose kind and locator do not say what they did: a press with its
  * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close,
- * and a click, a double click, a tap or a hover with the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which a report then names by its
+ * a call of page.mouse, page.clock or page.request, and a click, a double click, a tap or a hover with the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which a report then names by its
  * kind and locator.
  *
  * @example describeWrittenAction(event) // "getByLabel('Country').select('Canada')"
@@ -56,6 +57,12 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
       if (locator === undefined || drag === undefined) return undefined
       return { kind: 'dragTo', locator, target: drag.target, ...(drag.steps === undefined ? {} : { steps: drag.steps }) }
     }
+    case 'mouse':
+    case 'clock':
+    case 'request': {
+      const read = parse(pageCommandSchema, { kind: event.command, ...event.call })
+      return read.ok ? read.value : undefined
+    }
     default:
       return undefined
   }
@@ -77,19 +84,30 @@ export function actionNotes(event: ActionEvent): string[] {
   return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : []), ...guardNotes(event)]
 }
 
-/** The words for an action that went unguarded, which a report says where a person sees the test. */
-export const unguardedNote = "went unguarded: Retest's guard on input was not in place in the page"
+// The calls of page.mouse that the guard on input never judges, since they press nothing (R7).
+const unjudgedMouse: ReadonlySet<string | undefined> = new Set(['move', 'up', 'wheel'])
+
+/**
+ * The words for an action that went unguarded, with the reason, which a report says where a person sees the test.
+ *
+ * @example unguardedNote(event) // "went unguarded: Retest's guard on input was not in place in the page"
+ */
+export function unguardedNote(event: ActionEvent): string {
+  if (event.command === 'mouse' && unjudgedMouse.has(event.call?.method)) return "went unguarded: Retest's guard on input does not judge a mouse move, a release or a wheel"
+  return "went unguarded: Retest's guard on input was not in place in the page"
+}
 
 /** The words for an action the guard judged after the page had erased it, which listened again first. */
 export const guardErasedNote = "the page had erased Retest's guard on input, which listened again before this input"
 
 // What the guard on input did for the action (D28, D46): the input it stopped before the page heard it, which was then
 // sent again until it landed, whether the page had erased it, and whether it was in place at all.
-function guardNotes({ stoppedEvents, unguarded, guardErased }: ActionEvent): string[] {
+function guardNotes(event: ActionEvent): string[] {
+  const { stoppedEvents, unguarded, guardErased } = event
   return [
     ...(stoppedEvents === undefined ? [] : [`the guard stopped ${plural(stoppedEvents, 'input event')} the page never heard`]),
     ...(guardErased === true ? [guardErasedNote] : []),
-    ...(unguarded === true ? [unguardedNote] : []),
+    ...(unguarded === true ? [unguardedNote(event)] : []),
   ]
 }
 

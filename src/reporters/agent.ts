@@ -14,6 +14,7 @@ import {
   callName,
   callNotes,
   cardText,
+  caughtNote,
   describeFileProblem,
   describeWait,
   failureCards,
@@ -55,8 +56,8 @@ import { acrossTargets, describeNotEnforced, runTargets, targetSummaries, unenfo
  */
 export type AgentReporterOptions = { stdout: Writer; runFolder: string; plain?: PlainRun }
 
-/** A run `retest run` started without `--keep`, and whether `--strict` was given. */
-export type PlainRun = { readonly strict: boolean }
+/** A run `retest run` started without `--keep`: true for `--strict`, false for `--no-strict`, absent for neither. */
+export type PlainRun = { readonly strict?: boolean | undefined }
 
 /**
  * The short report for a coding agent, printed once the run ends: counts, one block per failure, and a
@@ -96,14 +97,17 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   const cards = failureCards(result, { record, runFolder, targets })
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
   const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten)}`]
-  const lines = [firstLine(result, targets), ...warnedLine(result), ...rawPassedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
+  // A strict run's failure for its warned tests comes after the failed tests' cards.
+  const [before, after] = runFailureToShow(result)?.details?.['warned'] === undefined ? [runFailureLines(result), []] : [[], runFailureLines(result)]
+  const lines = [firstLine(result, targets), ...warnedLine(result), ...rawPassedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...before, ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
   for (const card of cards) lines.push(...cardLines(card))
+  lines.push(...after)
   for (const test of result.files.flatMap((file) => file.tests)) if (test.status === 'passed') lines.push(...warningLines(test))
   for (const test of result.files.flatMap((file) => file.tests)) lines.push(...rawAccessLines(test))
   for (const test of result.files.flatMap((file) => file.tests)) lines.push(...unguardedLines(test, unguarded))
   for (const test of testsNotRun(result)) lines.push(...notRunLines(test, notRunReason(result, test), targets))
   const first = cards.find((card) => card.test !== undefined)?.test
-  lines.push(`next: ${formatInspectCommand({ runFolder, testId: first?.testId, targets: first?.targets, json: true })}`)
+  lines.push(`next: ${formatInspectCommand({ runFolder, testId: first?.testId, targets: first?.targets, repeat: first?.repeat, json: true })}`)
   if (plain !== undefined) lines.push(...keepLines(result, record, targets, plain))
   return `${lines.join('\n')}\n`
 }
@@ -137,7 +141,8 @@ function firstLine(result: RunResult, targets: RunTargets): string {
   const total = totalTests(result.counts)
   const across = acrossTargets(targetSummaries(result, targets).length)
   const tests = result.files.flatMap((file) => file.tests)
-  const counted = total === 0 ? 'no tests ran' : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
+  const empty = result.shard !== undefined && result.exitCode === 0 ? `share ${result.shard.current}/${result.shard.total} has no tests to run` : 'no tests ran'
+  const counted = total === 0 ? empty : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
   const notes = runNotes(result).map((note) => `, ${note}`)
   return `retest: ${counted} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
 }
@@ -152,8 +157,9 @@ function runFailureLines(result: RunResult): string[] {
   const failure = runFailureToShow(result)
   if (failure === undefined) return []
   const details = Object.entries(failure.details ?? {}).map(([key, value]) => `${key} ${formatDetail(value)}`)
-  const lines = [...failureText(failure), ...details]
-  return lines.map((line, index) => (index === 0 ? `run failed: ${line}` : `  ${line}`))
+  // A strict run's failure for its warned tests says its first line, without its class: the warning lines name each test.
+  const said = failure.details?.['warned'] === undefined ? failureText(failure) : messageLines(failure.message).slice(0, 1)
+  return [...said, ...details].map((line, index) => (index === 0 ? `run failed: ${line}` : `  ${line}`))
 }
 
 function cardLines(card: FailureCard): string[] {
@@ -161,7 +167,7 @@ function cardLines(card: FailureCard): string[] {
   const where = card.location === undefined ? card.file : formatLine(card.location)
   const subject = card.test === undefined ? describeFileProblem(card.fileProblem) : titleWithin(card.test.name, card.test.describePath)
   return [
-    `${status} ${where} ${subject}${bracketed(card.variant)}`,
+    `${status} ${where} ${subject}${card.test?.repeat === undefined ? '' : ` (repeat ${card.test.repeat})`}${bracketed(card.variant)}`,
     ...(card.hostCheck === undefined ? failureLines(card) : hostCheckLines(card.hostCheck)),
     ...unshownDetails(card).map(([key, value]) => `  ${key} ${formatDetail(value)}`),
     ...card.alsoFailedChecks.flatMap(hostCheckLines),
@@ -238,7 +244,7 @@ function notRunLines(test: TestResult, reason: Failure | undefined, targets: Run
 function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): string[] {
   const actions = unguarded.filter((action) => action.testId === test.testId && action.attemptId === test.attemptId)
   if (actions.length === 0) return []
-  return [`unguarded ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...actions.map((action) => `  ${describeActionCall(action)} ${unguardedNote}${action.location === undefined ? '' : `  ${formatLine(action.location)}`}`)]
+  return [`unguarded ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...actions.map((action) => `  ${describeActionCall(action)} ${unguardedNote(action)}${action.location === undefined ? '' : `  ${formatLine(action.location)}`}`)]
 }
 
 // Lane D9: every test that used raw Playwright access, whatever its status, and what it lost. One that passed with no
@@ -251,7 +257,7 @@ function rawAccessLines(test: TestResult): string[] {
 
 // A failure as `class message`, one line per line of its message.
 function failureText(failure: Failure): string[] {
-  return messageLines(`${failure.class} ${failure.message}`)
+  return messageLines([`${failure.class} ${failure.message}`, caughtNote(failure)].filter((line) => line !== undefined).join('\n'))
 }
 
 function bracketed(label: string | undefined): string {

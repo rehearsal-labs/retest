@@ -8,7 +8,7 @@ import { NativePageAdapter } from './native-pool.ts'
 import type { AddedCommand, BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../driver/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
 import type { ActionKind, CommandResult, FillValue, PageCommand } from '../protocol/commands.ts'
-import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
+import type { ChildEvent, EventBody, EventOrigin, StepHook } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
@@ -98,6 +98,8 @@ export type RunningTestOptions = {
   emit: (body: EventBody, origin?: EventOrigin, named?: (sequence: number) => void) => void
   /** Turns a secret fill into the text to type, or says why it may not be typed. Without it, a secret fill fails. */
   fillSecret?: (command: SecretFill, context: SecretFillContext) => Promise<FillResolution>
+  /** The value of a secret a request names, once the request's address may take it (R1). Without it, such a request fails. */
+  requestSecret?: (app: string, name: string, command: Extract<PageCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }) => Promise<string | Failure>
   /** Hides secret values in everything sent to the child, and refuses a locator that holds one. */
   redactor?: Redactor
   /** The apps whose page emulates a touch screen, where a click is sent, and recorded, as a tap. */
@@ -367,7 +369,9 @@ export class RunningTest {
   readonly #matched: MatchedLocators
   readonly #passedChecks: PassedPageCheck[] = []
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
-  #checks = { page: 0, value: 0 }
+  #checks = { page: 0, value: 0, hooks: 0 }
+  /** The steps hooks and fixtures ran, and the steps inside them, by hook: their passed checks do not count for the test (R2). */
+  readonly #hookSteps = new Map<string, StepHook>()
   #graceExpired = false
   #timedOut = false
   #stopNavigation: (() => void)[] = []
@@ -791,8 +795,10 @@ export class RunningTest {
     if (isAdded(command)) {
       if (page.executeAdded === undefined) return { ok: false, failure: notAdded(page, command) }
       const executeAdded = page.executeAdded.bind(page)
+      const added = command.kind === 'request' ? await this.#withSecrets(message.app, command, { timeoutMs, signal: stop.signal }) : command
+      if ('failure' in added) return { ok: false, failure: added.failure }
       return actOtherwise(async (handedMs, key) => {
-        const raw = await executeAdded(command, handedMs, stop.signal, commandToken, key)
+        const raw = await executeAdded(added, handedMs, stop.signal, commandToken, key)
         entry.guard = page.inputGuardOf?.(raw)
         return this.#answered(command, page, stop.signal, Promise.resolve(raw), looked.looked)
       })
@@ -868,8 +874,25 @@ export class RunningTest {
   #resolveFill(locator: LocatorRecipe, value: SecretRef | InboxCodeRef, context: SecretFillContext): Promise<FillResolution> {
     const { fillSecret, inbox, raw } = this.#options
     if (raw !== undefined) return Promise.resolve({ ok: false, failure: rawTestSecret('secret' in value ? `fill() of secret(${JSON.stringify(value.secret)})` : "fill() of an inbox message's code") })
-    if ('secret' in value) return fillSecret === undefined ? Promise.resolve(noSecrets(value.secret)) : fillSecret({ kind: 'fill', locator, value }, context)
+    if ('secret' in value) return fillSecret === undefined ? Promise.resolve({ ok: false, failure: noSecrets(value.secret) }) : fillSecret({ kind: 'fill', locator, value }, context)
     return inbox === undefined ? Promise.resolve({ ok: false, failure: noInboxes(value.inbox) }) : inbox.fillCode({ kind: 'fill', locator, value }, context)
+  }
+
+  // R1: a request carries a secret only to an address the secret may go to, and follows no redirect, which could take
+  // it elsewhere. A test with raw access is sent no secret, since its process can read the request.
+  async #withSecrets(app: string, command: Extract<AddedCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<AddedCommand | { failure: Failure }> {
+    const { secrets = [], ...options } = command.options ?? {}
+    const [first] = secrets
+    if (first === undefined) return command
+    const { requestSecret, raw } = this.#options
+    if (raw !== undefined) return { failure: rawTestSecret(`a request with secret(${JSON.stringify(first.secret)})`) }
+    if (requestSecret === undefined) return { failure: noSecrets(first.secret) }
+    for (const { part, name, secret } of secrets) {
+      const value = await requestSecret(app, secret, command, call)
+      if (typeof value !== 'string') return { failure: value }
+      options[part] = { ...options[part], [name]: value }
+    }
+    return { ...command, options: { ...options, maxRedirects: 0 } }
   }
 
   #openLink(reference: InboxLinkRef): LinkResolution {
@@ -1031,6 +1054,9 @@ export class RunningTest {
   // An assertion is written only as the parent judged it; one the parent cannot accept ends the test.
   #childEvent(event: ChildEvent): void {
     if (!this.#isOwn(event)) return this.#violation(`sent ${event.type} for an inactive test attempt`)
+    // R2: a step a hook or a fixture ran, and every step inside it, holds checks that are not the test's own.
+    const hook = event.type === 'step.started' ? (event.hook ?? this.#hookSteps.get(event.parentStepId ?? '')) : undefined
+    if (hook !== undefined && event.type === 'step.started') this.#hookSteps.set(event.stepId, hook)
     if (event.type !== 'assertion.passed' && event.type !== 'assertion.failed') return this.#options.emit(event, 'child')
     this.#writeAssertion(event, 'child')
   }
@@ -1215,11 +1241,14 @@ export class RunningTest {
     const { event: recorded, seen } = verdict
     const own = sentBy === 'parent'
     const origin = own ? 'parent' : verdict.origin
+    const hook = this.#hookSteps.get(recorded.stepId ?? '')
     // A class the parent did not see, and that would make the test ours rather than the app's, stays the process's claim.
-    if (recorded.type === 'assertion.failed' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
+    // A failed check of an afterAll hook is the file's, as the process reports it, not the failure of the test after it.
+    if (recorded.type === 'assertion.failed' && hook !== 'afterAll' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
     this.#assertionsSeen++
-    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy === 'parent' ? 'page' : 'value']++
-    if (recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
+    const owned = hook === undefined
+    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy !== 'parent' ? 'value' : owned ? 'page' : 'hooks']++
+    if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
     }
@@ -1877,7 +1906,7 @@ export function secretLocatorProblem(command: PageCommand, redactor: Redactor | 
 
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
-  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method' | 'waitUntil' | 'referer' | 'stayed'
+  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method' | 'waitUntil' | 'referer' | 'stayed' | 'call'
 >
 
 const listed = { multiple: true } as const
@@ -1945,6 +1974,12 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       const through = result.ok && result.kind === 'dragTo' ? { through: result.through } : {}
       return { drag: { target: command.target, ...(command.steps === undefined ? {} : { steps: command.steps }), ...through } }
     }
+    case 'mouse':
+      return { call: { method: command.method, ...(command.x === undefined || command.y === undefined ? {} : { x: command.x, y: command.y }) } }
+    case 'clock':
+      return { call: { method: command.method, ...(command.time === undefined ? {} : { time: command.time }) } }
+    case 'request':
+      return { call: { method: command.method, url: command.url.split(/[?#]/)[0] ?? command.url } }
     default:
       return {}
   }
@@ -1997,8 +2032,8 @@ function recordedKind(sent: ActionKind, result: CommandResult, touch: boolean): 
   return sent === 'click' && touch ? 'tap' : sent
 }
 
-function noSecrets(name: string): FillResolution {
-  return { ok: false, failure: failure('usage', `secret(${JSON.stringify(name)}) needs a config that declares it. This run has no secrets.`) }
+function noSecrets(name: string): Failure {
+  return failure('usage', `secret(${JSON.stringify(name)}) needs a config that declares it. This run has no secrets.`)
 }
 
 // A fill records how much it typed, or which secret, or that it typed an inbox's code, and never the text itself.
@@ -2047,9 +2082,9 @@ function forTestProcess(result: CommandResult): CommandResult {
   return result.ok && result.kind === 'observe' ? { ...result, observation: withValueWithheld(result.observation) } : result
 }
 
-// The commands a driver takes through `executeAdded` alone (lane D6).
+// The commands a driver takes through `executeAdded` alone (lane D6, part 4 of 0.7).
 function isAdded(command: PageCommand): command is AddedCommand {
-  return command.kind === 'focus' || command.kind === 'blur' || command.kind === 'scrollIntoView' || command.kind === 'observeLoadState'
+  return ['focus', 'blur', 'scrollIntoView', 'observeLoadState', 'mouse', 'clock', 'request'].includes(command.kind)
 }
 
 // A page that declares a capability an added command needs and has no way to run it says so with the one error, for

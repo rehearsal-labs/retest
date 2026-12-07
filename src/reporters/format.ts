@@ -2,7 +2,7 @@ import type { Counts, LeasePart, RetestEvent, RunStatus, TestStatus } from '../p
 import type { CleanupRecord, PreparationRecord } from '../protocol/execution.ts'
 import type { Narrowed } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
-import { truncateText, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
+import { truncateText, type Failure, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawPassWords } from '../protocol/raw-access.ts'
 import { describeLeaseParts } from '../runner/resources.ts'
@@ -37,8 +37,14 @@ const failureLabels: Record<FailureClass, string> = {
   evidence_incomplete: 'Evidence incomplete',
 }
 
-export function failureLabel(failureClass: FailureClass): string {
-  return failureLabels[failureClass]
+/**
+ * A failure's label, by its class. Two failures have their own: an app server that is gone, which keeps a browser's
+ * class, and a strict run's failure for its warned tests, which keeps the class of a test with no check.
+ */
+export function failureLabel(failure: FailureClass | Pick<Failure, 'class' | 'details'>): string {
+  if (typeof failure === 'string') return failureLabels[failure]
+  if (failure.class === 'session_lost' && failure.details?.['server'] !== undefined) return 'Server lost'
+  return failure.class === 'no_assertions' && failure.details?.['warned'] !== undefined ? 'Warning in a strict run' : failureLabels[failure.class]
 }
 
 const statusLabels: Record<TestStatus, string> = {

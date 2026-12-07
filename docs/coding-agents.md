@@ -44,10 +44,10 @@ npx retest session close
 Key session rules:
 
 - **Single quotes in shells.** Wrap tried lines in single quotes (`'...'`) or pass `--from <file>` (`--from -` for stdin) so bash or zsh does not expand `$` prices or backticks.
-- **All rules apply.** `try` runs in a test-file process under R1 to R9 (secrets are typed by name only, password fields are withheld from `look`, and `force` is refused).
+- **All rules apply.** `try` runs in a test-file process under R1 to R9 (secrets are typed by name only, password fields are withheld from `look`, and `force` is refused). Not-found messages match `retest run`, including test-id suggestions and longer-text matches.
 - **Try is never a pass.** On an `open` session, a passing line is printed back to keep (unless a check passed on a locator that matched nothing in the session). On a `--keep` failing screen, no line is offered to keep so the agent does not rewrite checks to match a broken app. Only `retest run` decides whether a test passes.
 - **Limits and cleanup.** When one session is open, `look`, `try` and `close` need no id. `retest session list` shows open sessions. Sessions close after 30 minutes idle or 2 hours total (configurable via `RETEST_SESSION_IDLE_MS` and `RETEST_SESSION_HOLD_MS`), and the holder exits when its last session closes.
-- **`--keep` flags.** `--keep` accepts only `--config`, `--target` and `--strict` (refuses `--workers`, `--headed`, `--base-url`, `--timeouts` and `--playwright`). It does not hold Electron, native or `{ raw: true }` screens.
+- **`--keep` flags.** `--keep` accepts only `--config`, `--target`, `--strict` and `--no-strict` (refuses `--workers`, `--headed`, `--base-url`, `--timeouts`, `--shard`, `--repeat-each`, `--playwright`, `--record` and `--watch`). Its output starts with the run's outcome and exit code. It does not hold Electron, native or `{ raw: true }` screens.
 
 ## Agent skill and `retest guide`
 
@@ -66,6 +66,8 @@ npx retest guide docs/reference/cli  # print a reference page
 ## Connect an MCP client (`retest mcp`)
 
 `retest mcp` serves the same session holder over MCP stdio with five tools (`run`, `open`, `look`, `try`, `close`), using the skill as server instructions and each skill topic as a markdown resource (`retest://guide`, `retest://guide/<topic>`).
+
+The MCP `run` tool's text starts with the run's outcome and exit code. Runs are strict by default unless the config sets `strict: false`; passing `strict: false` to `run` works as `--no-strict`.
 
 Pass three things in the MCP client's environment so secrets resolve and MCP shares the same session holder as your terminal:
 

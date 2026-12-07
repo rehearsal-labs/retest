@@ -22,7 +22,7 @@ After this page you can configure every key in `retest.config.ts`, including tar
 | `diagnostics` | Console/network capture, `strict`, `requireComplete` and `limits` |
 | `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`, `nativeWithholding`) |
 | `pixels` | Per-app pixel capture rules (`{ screenshots?: 'allowed' \| 'never', recordings?: 'allowed' \| 'never' }`) |
-| `strict` | `true` exits 2 on rule warnings and refuses `{ raw: true }` tests |
+| `strict` | Default `true`: exits 2 on rule warnings and refuses `{ raw: true }` tests. Set `false` to let warned runs exit 0 and run `{ raw: true }` tests |
 
 Names for apps, targets, secrets, inboxes, tags, states and locks start with a letter and hold letters, digits, `_` and `-` (tags cannot be `and`, `or` or `not`). Relative `executablePath`, `appPath` and `start.cwd` resolve from the config file's directory. Unknown keys fail validation with exit 2.
 
@@ -43,7 +43,7 @@ declare module '@rehearsal-labs/retest' {
 - `edge({ channel?, headless?, viewport?, emulate?, proxy?, ...context })`: Microsoft Edge (`stable`, `beta`, `dev`, `canary`).
 - `firefox({ headless?, viewport?, emulate?, proxy?, ...context })` or `{ browser: 'firefox', ... }`: Playwright's Firefox. Refuses `isMobile: true`.
 - `webkit({ headless?, viewport?, emulate?, proxy?, ...context })` or `{ browser: 'webkit', ... }`: Playwright's WebKit. Refuses `proxy` on macOS and refuses wheel `scroll()` with `isMobile: true`.
-- `electron({ executablePath, appPath, args?, userDataDir? })`: Electron desktop app (macOS arm64 and Windows x64).
+- `electron({ executablePath, appPath, args?, userDataDir? })`: Electron desktop app (macOS arm64 and Windows x64). Point `executablePath` at your app's own Electron binary; Retest does not install Electron.
 
 ### Emulation and viewport
 
@@ -102,6 +102,8 @@ start: { command: 'npm run dev', ready: 'http://127.0.0.1:4173', cwd: './app', t
 
 If `ready` already accepts connections, Retest reuses it and leaves it running. Otherwise Retest launches `command` in its own process group (`sh` on macOS/Linux, `cmd.exe` on Windows), logs to `logs/app-<name>.log`, waits for any HTTP response at `ready`, and stops the process group when the run ends.
 
+After each test, Retest asks `ready` again with a 1 s limit. No answer ends the test as not finished (`session_lost`, labelled `Server lost`, exit 2, or exit 1 if another test failed). An app with only `baseUrl` is not asked between tests.
+
 ## Locks, resources and leases
 
 Before Retest opens a page or starts an app for a test, the test takes what it needs in this order:
@@ -115,5 +117,5 @@ Wait times do not consume the test timeout. Resources are released in reverse or
 ## Diagnostics, recording and evaluation config
 
 - **`diagnostics`:** `{ capture?: boolean, strict?: { runtimeErrors?, consoleErrors?, transportFailures?, httpErrors?, allow?: string[] }, requireComplete?: boolean, limits?: { consoleEntries?, consoleBytes?, requests?, networkBytes?, textLength?, stackFrames? } }`. Default limits: 1000 console entries (1 MiB), 1000 request hops (2 MiB), 4096 chars per message, 20 stack frames.
-- **`recording`:** `{ record?: boolean, apps?: Record<string, boolean>, required?: boolean, keep?: 'all' | 'failures', fps?: number, size?: { width, height }, nativeWithholding?: boolean }`. Defaults: `record: false`, `keep: 'all'`, `fps: 10` (1 to 30), `size: 1280x720` (even integers 16 to 4096), `required: false`.
+- **`recording`:** `{ record?: boolean, apps?: Record<string, boolean>, required?: boolean, keep?: 'all' | 'failures', fps?: number, size?: { width, height }, nativeWithholding?: boolean }`. Defaults: `record: false`, `keep: 'all'`, `fps: 10` (1 to 30), `size: 1280x720` (even integers 16 to 4096), `required: false`. Override `record` and `keep` for one run with `--record <off|on|on-failure>`. When recording is on, failed attempts also save per-step pictures and page trees for `report.html`.
 - **`evaluation`:** `{ judges: Record<string, { adapter, credentials?, options?, accepts: ('text' | 'images' | 'frames')[] }>, defaultJudge?, timeoutMs?, limits?: { callsPerTest?, callsPerRun?, concurrentCalls?, maxOutputTokens?, maxInputBytes?, maxImages?, maxImageWidth?, maxImageHeight?, maxFrames?, maxDiagnosticRecords? } }`. Defaults: `timeoutMs: 30000`, `callsPerTest: 5`, `callsPerRun: 100`, `concurrentCalls: 2`, `maxOutputTokens: 1000`, `maxInputBytes: 8000000`, `maxImages: 4`, `maxImageWidth/Height: 4096`, `maxFrames: 16`, `maxDiagnosticRecords: 200`.

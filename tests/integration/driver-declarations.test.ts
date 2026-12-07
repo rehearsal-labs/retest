@@ -302,6 +302,10 @@ const heldElsewhere: Readonly<Partial<Record<NamedCapability, string>>> = {
   networkRecords: 'tests/integration/diagnostics-*.test.ts',
   // Lane D9: raw access is a browser launched for one test alone and shared with its process, which a page alone has none of.
   raw: 'tests/integration/driver-playwright-raw.test.ts',
+  // Part 4 of 0.7: Playwright's own page.mouse, page.clock and page.request, run by a test file on a real page.
+  mouse: 'tests/integration/playwright-calls.test.ts',
+  clock: 'tests/integration/playwright-calls.test.ts',
+  requests: 'tests/integration/playwright-calls.test.ts',
 }
 
 // How each capability is asked of the page directly, past the runner, so a driver that lacks it answers by itself.
