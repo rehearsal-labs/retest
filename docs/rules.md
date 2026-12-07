@@ -104,7 +104,8 @@ Retest refuses or stops:
 - `force: true` on any action.
 - Keys sent to a hidden or disabled element, or `focus()` on a hidden, disabled, covered or non-focusable element.
 - Input to a field that drops keyboard focus, or clicks/presses/hovers intercepted by a covering element (stopped by Retest's input guard before page listeners hear them).
-- For `page.mouse`, points outside the viewport and presses (`down`, `click`, `dblclick`) on frames, before any input (`move`, `up` and `wheel` go unguarded and say so; see [Mouse](reference/test-api.md#mouse)).
+- A `page.mouse` call at a point outside the viewport, and a press (`down`, `click`, `dblclick`) at a point over a frame.
+  The guard does not judge `move`, `up` and `wheel`, and their steps say so ([Mouse](reference/test-api.md#mouse)).
 - Values set by script, except two named exceptions recorded with `input: 'script'`: date/time/month/week/range/colour fields (which lack a portable keyboard flow) and clearing a file input. `setInputFiles()` also sets hidden `<input type="file">` controls and dispatches real browser `input` and `change` events.
 
 A click or fill whose element stays covered, hidden, disabled, read-only, inert or moving until timeout fails as `not_actionable` (Playwright's actionability wait), without naming R7 unless the input guard stopped a press.
