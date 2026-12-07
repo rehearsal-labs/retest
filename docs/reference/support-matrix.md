@@ -21,6 +21,8 @@ Retest claims a capability works only where a test in this repository exercises 
 | Emulation (viewport, pixel ratio, touch, tap) | Checked | Checked (refuses `isMobile: true`) | Checked (refuses wheel `scroll` on `isMobile: true`) |
 | Proxy (`http` proxy without auth) | Checked | Checked | Checked on Linux and Windows; refused on macOS |
 | Drag and drop (`dragTo`) | Checked | Checked | Checked |
+| Mouse, clock and API requests (`page.mouse`, `page.clock`, `page.request`) | Checked (zoomed phone pages and secret requests from a held page not yet checked) | Checked | Checked |
+| Block hooks and fixtures (`test.beforeAll`, `test.afterAll`, `test.extend`) | Checked | Not yet checked | Not yet checked |
 | Mocked responses (`page.route`, `context.route`) | Checked | Checked | Checked (refuses made-up 3xx redirects) |
 | Frames (cross-site route & R1 secret checks) | Checked | Checked | Checked |
 | Frames (full frame actions, layout & element screenshots) | Checked | Not yet checked | Not yet checked |
@@ -50,7 +52,7 @@ See [Conformance](../compatibility/conformance.md), [Firefox differences](../com
 | iOS simulator (WebDriverAgent) | Checked on iOS 26.5 simulator (macOS arm64) | `swipe`, `keyboard.*` and `alert.*` helpers tested against stand-in only |
 | iOS simulator (`agent-device` 0.21.36) | Checked on iOS 26.5 simulator (macOS arm64) | R8 `dialog` not enforced (`notEnforced`) |
 | macOS apps (`appium-mac2-driver`) | Checked on macOS arm64 | `alert.*` helpers tested against stand-in only |
-| Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; mocked responses, frames, Linux and packaged apps not yet checked |
+| Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; `page.mouse`, `page.clock` and `page.request` refused by name; mocked responses, frames, Linux and packaged apps not yet checked |
 | Android (`agent-device` 0.21.36) | **Not yet checked** | Built and unit-tested against a stand-in only; never run on an emulator or device in the test suite; `secret()` refused under R1 |
 | Real iPhones, iPads, Android devices, Windows native apps | Not built yet | |
 
