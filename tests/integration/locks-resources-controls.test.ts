@@ -34,6 +34,7 @@ import {
   childLog,
   childLogIfAny,
   configSource,
+  environmentOutsideJob,
   eventsOf,
   finishRun,
   inspectJson,
@@ -859,7 +860,7 @@ describe('run interrupt', () => {
         'assertion=60000',
       ]
       prepareOwnedLaunch()
-      const retest = spawn(process.execPath, args, { cwd: rootDir, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      const retest = spawn(process.execPath, args, { cwd: rootDir, env: environmentOutsideJob(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
       const exited = once(retest, 'exit')
       assert.ok(retest.pid !== undefined, 'retest started')
       const launched = holdLaunch(retest)

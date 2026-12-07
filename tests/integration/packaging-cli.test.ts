@@ -25,6 +25,7 @@ import {
   budgets,
   childLog,
   compilers,
+  environmentOutsideJob,
   eventsOf,
   exampleFile,
   finishRun,
@@ -520,9 +521,9 @@ test('checks a locator like a value', async ({ page }) => {
       const project = join(root, 'fresh-project')
       await mkdir(project, { recursive: true })
       const [overview, fix, initialized] = await Promise.all([
-        runProgram(bin, [...before, 'guide'], consumer),
-        runProgram(bin, [...before, 'guide', 'fix'], consumer),
-        runProgram(bin, [...before, 'init', '--yes', '--no-install'], project),
+        runProgram(bin, [...before, 'guide'], consumer, environmentOutsideJob()),
+        runProgram(bin, [...before, 'guide', 'fix'], consumer, environmentOutsideJob()),
+        runProgram(bin, [...before, 'init', '--yes', '--no-install'], project, environmentOutsideJob()),
       ])
       assertSucceeded(overview, 'retest guide')
       assert.match(overview.stdout, /^# Retest\n/)
@@ -538,8 +539,8 @@ test('checks a locator like a value', async ({ page }) => {
     test('the installed retest prints the shipped documentation pages from retest guide', async () => {
       const [bin, ...before] = retest()
       const [index, start] = await Promise.all([
-        runProgram(bin, [...before, 'guide', 'docs'], consumer),
-        runProgram(bin, [...before, 'guide', 'docs/start'], consumer),
+        runProgram(bin, [...before, 'guide', 'docs'], consumer, environmentOutsideJob()),
+        runProgram(bin, [...before, 'guide', 'docs/start'], consumer, environmentOutsideJob()),
       ])
       assertSucceeded(index, 'retest guide docs')
       assert.match(index.stdout, /^- docs\/start: Get started$/m)
@@ -726,7 +727,7 @@ describe('init installs what the project needs', () => {
     mkdirSync(bin)
     mkdirSync(project)
     for (const name of managers) writeStandIn(bin, name, exitCode)
-    const inherited = Object.entries(process.env).filter(([name]) => name !== 'npm_config_user_agent')
+    const inherited = Object.entries(environmentOutsideJob()).filter(([name]) => name !== 'npm_config_user_agent')
     const env: NodeJS.ProcessEnv = { ...Object.fromEntries(inherited), NO_COLOR: '1', [recordVariable]: record, ...(userAgent === undefined ? {} : { npm_config_user_agent: userAgent }) }
     const pathKey = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'
     env[pathKey] = `${bin}${delimiter}${env[pathKey] ?? ''}`

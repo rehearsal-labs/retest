@@ -16,7 +16,7 @@ import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { consoleHost } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, holdLaunch, launchesHeldByJob, launchOwnership, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
 import { processesUsing, waitForGroupEnd } from '../integration/browser-harness.ts'
-import { assertJudged, eventsOf, readEvents, readResult, retestEntriesIn, sendStop, statesLeftIn } from '../integration/cli-harness.ts'
+import { assertJudged, environmentOutsideJob, eventsOf, readEvents, readResult, retestEntriesIn, sendStop, statesLeftIn } from '../integration/cli-harness.ts'
 import { killBrowserFromOutside } from '../integration/outside-kill.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 
@@ -82,7 +82,7 @@ export class RunProcess {
     await mkdir(tmp, { recursive: true })
     const [executable = process.execPath, ...leading] = request.command
     // Node's tmpdir() reads TMPDIR on macOS and Linux and TEMP and TMP on Windows; the run gets its folder as each.
-    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) }
+    const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) }
     for (const name of agentVariables) delete env[name]
     if (launchesHeldByJob) prepareOwnedLaunch()
     const child = spawn(executable, [...leading, ...request.args], {
