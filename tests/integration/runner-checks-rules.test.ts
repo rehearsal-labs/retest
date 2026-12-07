@@ -760,6 +760,7 @@ describe('trust rules (R1-R9)', () => {
     r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
     r4After: 'R4: the test after the browser was lost does not run',
     r5: 'R5: a failed check the test caught still fails the test',
+    r5Retry: 'R5: a failed check stays in the record when a retry passes, and the test is unsteady, never passed',
     r6: 'R6: toHaveURL() with a function is refused, since only the runner judges the page',
     r6Forged: "R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner",
     r6End: "R6: a click the test's process sends after it said the test had ended is refused, and the test fails",
@@ -1080,6 +1081,41 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
       const after = testNamed(run, names.r4After)
       assert.deepEqual([after.status, after.failure?.class], ['not_run', 'session_lost'], JSON.stringify(after.failure))
       assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
+    })
+  })
+
+  // The test counts its attempts in a file beside it, and checks for the right text only from its second attempt on.
+  const retriedTests = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { expect, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
+  const counter = new URL('./attempts.txt', import.meta.url)
+  const attempt = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) + 1 : 1
+  writeFileSync(counter, String(attempt))
+  await page.goto('/')
+  await expect(page.getByTestId('status')).toHaveText(attempt === 1 ? 'Saved' : 'Ready', { timeout: 300 })
+})
+`
+
+  test(`gate C: R5, a retry that passes after a failed check, on ${engine.label}`, async (t) => {
+    const site = await servePages(t, { '/': page })
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+      'tests/retried.retest.ts': retriedTests,
+    })
+    const run = await runProject(t, root, { reporter: 'human', args: ['--retries', '1'], env: engine.environment })
+
+    await t.test(names.r5Retry, () => {
+      assert.equal(run.exit.code, 0, run.stderr)
+      const retried = testNamed(run, names.r5Retry)
+      assert.deepEqual([retried.status, retried.attempts, retried.failure?.class, retried.failure?.details?.['expected']], ['unsteady', 2, 'check_failed', { text: 'Saved', truncated: false, length: 5 }], 'the result keeps the first failure')
+      assert.deepEqual([resultOf(run).counts.passed, resultOf(run).counts.unsteady], [0, 1])
+      assert.deepEqual(eventsOf(run.events, 'test.started').map((event) => event.retry), [undefined, 1])
+      assert.deepEqual(eventsOf(run.events, 'test.finished').map((event) => event.status), ['failed', 'unsteady'], 'no attempt ends as passed')
+      assert.equal(eventsOf(run.events, 'assertion.failed').length, 1, "the first attempt's failed check stays in the events")
+      assert.match(run.stdout, /- Expected +"Saved"\n.*\+ Received +"Ready"/s, 'the terminal prints the first failure in full')
+      assert.match(run.stdout, /^ +Attempts +2, the last one passed$/m)
+      assert.match(run.stdout, /^ {2}Tests +0 passed\n {2}Unsteady +1 test failed, then passed on a retry$/m)
     })
   })
 

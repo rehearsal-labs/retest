@@ -405,6 +405,8 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  *   the page does, stops the run with exit code 2, and a test that asks for raw Playwright access is refused before it
  *   starts; an advisory AI check's warning stays advisory. False by default: a warned run passes, its warnings printed
  *   under each test and at the end. It is not the diagnostics block's `strict`, which names what fails a test.
+ * - `retries`: how many times a test that failed or ended in an error runs again; 0 by default. A test that passes on a
+ *   retry is unsteady, never passed: it keeps its first failure and does not fail the run.
  */
 export type RetestConfig = {
   readonly apps: Readonly<Record<string, AppConfig | (WebTargetConfig & AppSettings) | ElectronApp | NativeApp>>
@@ -424,4 +426,5 @@ export type RetestConfig = {
   readonly recording?: RecordingConfig | undefined
   readonly pixels?: PixelsConfig | undefined
   readonly strict?: boolean | undefined
+  readonly retries?: number | undefined
 }

@@ -143,6 +143,12 @@ export type RunOptions = {
    * `/playwright` subpath, relative imports may leave out their extension, and the run says so in `run.started`.
    */
   playwright?: true
+  /**
+   * How many times a test that failed or ended in an error runs again. A test that passes on a retry is unsteady, never
+   * passed, and keeps its first failure. Given, it decides whatever the config's `retries` says. Absent: the config's,
+   * and 0 without one.
+   */
+  retries?: number
   /** Aborted to stop the run. Its reason is a `StopReason`: 'SIGINT', 'SIGTERM' or a `Failure` that says why. */
   signal: AbortSignal
   /** Receives each test file's stdout and stderr as it arrives. The run folder keeps a copy either way. */

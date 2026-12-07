@@ -28,7 +28,7 @@ import { timelineView } from './timeline-view.ts'
 /** One test as a section shows it: its result, its events, its card when it did not pass, and its evidence. */
 export type TestEntry = { test: TestResult; id: string; events: readonly TestEvent[]; card?: FailureCard | undefined; evidence: TestEvidence }
 
-const statusMarks: Record<TestStatus, string> = { passed: '✓', failed: '✗', error: '!', not_run: '–', inconclusive: '?', skipped: '○' }
+const statusMarks: Record<TestStatus, string> = { passed: '✓', failed: '✗', error: '!', not_run: '–', inconclusive: '?', skipped: '○', unsteady: '~' }
 
 /** A status as a mark and a word, coloured by what it says. */
 export function statusView(status: TestStatus): Markup {

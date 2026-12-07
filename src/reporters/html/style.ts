@@ -71,7 +71,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status { font-weight: 600; white-space: nowrap; }
 .status-passed { color: var(--passed); }
 .status-failed { color: var(--failed); }
-.status-error, .status-warned, .status-raw { color: var(--error); }
+.status-error, .status-warned, .status-raw, .status-unsteady { color: var(--error); }
 .status-inconclusive { color: var(--undecided); }
 .status-skipped, .status-not-run { color: var(--quiet); }
 .evidence { white-space: nowrap; }

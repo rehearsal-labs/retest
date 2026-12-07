@@ -37,7 +37,7 @@ export async function buildReport(input: ReportInput): Promise<string> {
   const cardOptions = { record, runFolder: input.shown, targets }
   const entries: TestEntry[] = input.result.files.flatMap((file) => file.tests).map((test, index) => {
     const events = record.test(test.testId, test.variantKey)?.events ?? []
-    const failing = test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive'
+    const failing = test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive' || test.status === 'unsteady'
     return { test, id: `test-${index + 1}`, events, card: failing ? testCard(test, cardOptions) : undefined, evidence: testEvidence(test, events, context.files) }
   })
   const cards = failureCards(input.result, cardOptions)
@@ -104,7 +104,7 @@ function recordingClocks(entries: readonly TestEntry[]): JsonValue {
  */
 function outcomeData(input: ReportInput, entries: readonly TestEntry[]): JsonValue {
   const { result, source } = input
-  const { passed, failed, error, notRun, inconclusive, skipped } = result.counts
+  const { passed, failed, error, notRun, inconclusive, skipped, unsteady } = result.counts
   return {
     version: outcomeDataVersion,
     runId: result.runId,
@@ -112,7 +112,7 @@ function outcomeData(input: ReportInput, entries: readonly TestEntry[]): JsonVal
     exitCode: result.exitCode,
     complete: result.complete,
     source,
-    counts: { passed, failed, error, notRun, inconclusive, ...(skipped === undefined ? {} : { skipped }) },
+    counts: { passed, failed, error, notRun, inconclusive, ...(skipped === undefined ? {} : { skipped }), ...(unsteady === undefined ? {} : { unsteady }) },
     tests: entries.map(({ test, evidence }) => ({
       testId: test.testId,
       name: test.name,

@@ -211,13 +211,14 @@ describe('help, version and commands', () => {
       '--timeouts <list>',
       '--workers <n>',
       '--browsers <n>',
+      '--retries <n>',
       '--headed',
       '--agent',
       '--no-agent',
     ]) {
       assert.ok(stdout.includes(option), option)
     }
-    for (const unbuilt of ['--watch', '--retries', '--dry-run', '--repeat-each', 'github', 'junit', '--project']) {
+    for (const unbuilt of ['--watch', '--dry-run', '--repeat-each', 'github', 'junit', '--project']) {
       assert.ok(!stdout.includes(unbuilt), unbuilt)
     }
     assert.match(stdout, /--reporter <name> {9}Terminal output: human, jsonl, agent or html\./)

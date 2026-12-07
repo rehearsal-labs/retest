@@ -173,6 +173,8 @@ type Described = {
   hostChecks: TestHostCheck[]
   hostEvaluations: AttemptHostCheck[]
   hostPreparations: TestPreparation[]
+  /** Which retry of the test the attempt is, from 1. Absent on its first attempt. */
+  retry?: number
 }
 /**
  * `paths` names every module the file's process said it had loaded when the attempt ended. `leftOpen` holds the browsers
@@ -967,7 +969,7 @@ export class RunSession {
       const described = this.#describe(attempt, planned)
       const modules: AttemptModules = { collected: loaded.modules, known, hashes }
       const outcome: TestOutcome = declared.has(described.testId)
-        ? await this.#runAttempt(child, described, planned, { notRunReason: laterTests, worker, modules })
+        ? await this.#runRetried(child, attempt, described, planned, { notRunReason: laterTests, worker, modules })
         : { result: this.#notRun(described, failure('collection_failed', 'Not run: its file no longer declared it when it loaded again to run it.')) }
       tests.push(outcome.result)
       laterTests ??= outcome.laterTests
@@ -975,6 +977,23 @@ export class RunSession {
       startOnce()
     }
     return { loaded: true, tests, exitRecorded: laterTests !== undefined }
+  }
+
+  // A test that failed or ended in an error runs again in the same process, up to the run's retries, while the process
+  // lives and the run goes on. Its result stays its first attempt's, failure included (R5): a later attempt that passed
+  // makes it unsteady, never passed, and a pass with a rule's warning proves nothing, so the test stays failed.
+  async #runRetried(child: TestFileProcess, attempt: Attempt, described: Described, planned: Planned, place: { notRunReason: Failure | undefined; worker: number; modules: AttemptModules }): Promise<TestOutcome> {
+    const first = await this.#runAttempt(child, described, planned, place)
+    let last = first
+    let attempts = 1
+    const retries = this.#options.retries ?? (this.#options.apps.kind === 'config' ? this.#options.apps.config.retries : undefined) ?? 0
+    while ((last.result.status === 'failed' || last.result.status === 'error') && attempts <= retries && last.laterTests === undefined && child.exit === undefined && this.#stopReason === undefined) {
+      const modules = { ...place.modules, known: last.paths ?? place.modules.known }
+      last = await this.#runAttempt(child, { ...this.#describe(attempt, planned), retry: attempts }, planned, { ...place, modules })
+      attempts += 1
+    }
+    if (attempts === 1) return first
+    return { ...last, result: { ...first.result, status: last.result.status === 'unsteady' ? 'unsteady' : first.result.status, attempts } }
   }
 
   // An attempt acquires everything it needs before anything is launched for it, in the acquisition order of
@@ -1209,7 +1228,8 @@ export class RunSession {
     const shown = { name: test.registered.name, file: test.file, location: test.registered.location, ...describePath(test), ...setupMark(test) }
     // A host's preparation can send mail the test then reads, so the attempt's inboxes count from here.
     this.#attemptStarts.set(described.attemptId, Date.now())
-    this.#emitFor(described, { type: 'test.started', testId: described.testId, attemptId: described.attemptId, ...shown, execution })
+    const retry = described.retry === undefined ? {} : { retry: described.retry }
+    this.#emitFor(described, { type: 'test.started', testId: described.testId, attemptId: described.attemptId, ...shown, execution, ...retry })
     const finished: Finished = { ...described, startedAt, failure: undefined, assertionCount: 0, evidence: [], cleanupFailures: [], execution }
     const { variant } = described
     const owner = this.#options.sessions?.owner
@@ -1729,12 +1749,13 @@ export class RunSession {
   }
 
   // A passed attempt that proved nothing keeps its status, carries no failure and says why in its own `warning`; its
-  // ending is a pass too.
+  // ending is a pass too. A retry that passed with no warning is unsteady, in its event and its result.
   #finishTest(finished: Finished): TestResult {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
     const warning = status === 'passed' ? finished.warning : undefined
+    const shown = finished.retry !== undefined && status === 'passed' && warning === undefined ? 'unsteady' : status
     // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
     const unguarded = {
@@ -1764,12 +1785,12 @@ export class RunSession {
     const { finalBundle } = finished
     const bundle = finalBundle === undefined ? {} : { bundle: finalBundle }
     const evidenceStatus = this.#evidenceOf(attemptId, finished.recordings)
-    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
+    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status: shown, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
     const recordings = this.#retain(attemptId, status, finished.recordings)
     const execution = finished.execution === undefined ? undefined : withFinalBundle(finished.execution, finalBundle)
     const records = attemptRecords({ ...finished, ...(execution === undefined ? {} : { execution }) })
     const diagnostics = finished.diagnostics === undefined || finished.diagnostics.length === 0 ? {} : { diagnostics: finished.diagnostics }
-    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, ...unguarded, evidence: finished.evidence })
+    return this.#settled(finished, { ...this.#resultHead(finished), status: shown, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, ...unguarded, evidence: finished.evidence })
   }
 
   // A check the host required of a skipped test is never made, and test code cannot waive it, so it fails the run.

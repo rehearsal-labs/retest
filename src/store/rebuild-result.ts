@@ -81,7 +81,7 @@ export function rebuildRecordedResult(events: readonly RetestEvent[]): RunResult
   const { finished, outcome } = recordEvents(events)
   if (finished?.resultFacts === undefined) throw new RunFolderReadError('The events have no exact final result facts; only an incomplete result can be rebuilt.')
   const incomplete = rebuildResult(events)
-  if ((['passed', 'failed', 'error', 'notRun', 'inconclusive'] as const).some((key) => incomplete.counts[key] !== finished.counts[key]) || (incomplete.counts.skipped ?? 0) !== (finished.counts.skipped ?? 0)) throw new RunFolderReadError('The final counts do not agree with the recorded tests.')
+  if ((['passed', 'failed', 'error', 'notRun', 'inconclusive'] as const).some((key) => incomplete.counts[key] !== finished.counts[key]) || (['skipped', 'unsteady'] as const).some((key) => (incomplete.counts[key] ?? 0) !== (finished.counts[key] ?? 0))) throw new RunFolderReadError('The final counts do not agree with the recorded tests.')
   const { failure: _missing, browsers, ...facts } = incomplete
   const settled = outcome ?? finished
   return {
@@ -134,7 +134,18 @@ function fileResult(file: FileRecord, { endMs, finished, removed }: { endMs: num
   }
   const failed = file.failed === undefined ? {} : { failure: file.failed.failure }
   const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : file.tests
-  return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => testResult(test, endMs, removed)) }
+  return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => retried(testResult(test, endMs, removed), test)) }
+}
+
+// A retried test keeps its first attempt's status and failure, and is unsteady when its last attempt was, as the run
+// wrote it (R5).
+function retried(result: TestResult, test: TestRecord): TestResult {
+  const ends = test.events.filter((event): event is EventOfType<'test.finished'> => event.type === 'test.finished')
+  const [first] = ends
+  if (first === undefined || ends.length < 2) return result
+  const { failure: _last, ...rest } = result
+  const status = result.status === 'unsteady' ? 'unsteady' : first.status
+  return { ...rest, status, ...(first.failure === undefined ? {} : { failure: first.failure }), attempts: ends.length }
 }
 
 function browserInfo(event: EventOfType<'browser.started'>): BrowserInfo {

@@ -5,13 +5,13 @@ import { dirname, join, resolve } from 'node:path'
 import { lastRunFile } from '../protocol/last-run.ts'
 
 /**
- * What `--last-failed` reads after this run: each test that failed, ended in an error or was kept from running,
- * with its variant's key when it has one.
+ * What `--last-failed` reads after this run: each test that failed, ended in an error, was kept from running or passed
+ * only on a retry, with its variant's key when it has one.
  */
 export function lastRunOf(result: Pick<RunResult, 'runId' | 'finishedAt' | 'files'>): LastRun {
   const tests = result.files.flatMap((file) =>
     file.tests.flatMap(({ testId, variantKey, status }): LastRunTest[] => {
-      if (status !== 'failed' && status !== 'error' && status !== 'not_run') return []
+      if (status !== 'failed' && status !== 'error' && status !== 'not_run' && status !== 'unsteady') return []
       return [variantKey === undefined ? { testId, status } : { testId, variantKey, status }]
     }),
   )

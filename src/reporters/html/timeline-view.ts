@@ -134,7 +134,7 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
     case 'native.ended':
       return { what: 'native session ended', ...(event.unknownOutcomes.length === 0 ? {} : { mark: 'warning' as const, details: [`${plural(event.unknownOutcomes.length, 'action')} with an unknown outcome kept`] }) }
     case 'test.started':
-      return { what: 'started' }
+      return { what: event.retry === undefined ? 'started' : `started retry ${event.retry}` }
     case 'lock.acquired':
       return { what: describeLocks(event) }
     case 'session.reserved':

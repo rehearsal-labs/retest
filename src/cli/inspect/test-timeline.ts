@@ -125,7 +125,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'native.ended':
       return ['native session ended', ...(event.unknownOutcomes.length === 0 ? [] : [`${event.unknownOutcomes.length} unknown outcomes were retained`])]
     case 'test.started':
-      return ['started']
+      return [event.retry === undefined ? 'started' : `started retry ${event.retry}`]
     case 'lock.acquired':
       return [describeLocks(event)]
     case 'session.reserved':

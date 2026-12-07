@@ -33,6 +33,8 @@ export type CardTest = {
   status: TestStatus
   durationMs: number
   targets?: Variant
+  /** How many attempts ran, when the test was retried. */
+  attempts?: number
 }
 
 type CardSubject = { test: CardTest; fileProblem?: never } | { test?: never; fileProblem: FileProblem }
@@ -84,8 +86,8 @@ export function describeFileProblem(problem: FileProblem): string {
 }
 
 /**
- * One card for each file that could not be collected, each test that failed, ended in an error or could not be
- * decided, and each file whose process failed outside its tests, in run order.
+ * One card for each file that could not be collected, each test that failed, ended in an error, could not be decided
+ * or passed only on a retry, and each file whose process failed outside its tests, in run order.
  *
  * @example failureCards(result, { record, runFolder: '.retest/runs/latest' })
  */
@@ -95,11 +97,21 @@ export function failureCards(result: RunResult, options: CardOptions): FailureCa
     const problem = fileProblemOf(file)
     if (problem === 'collection') cards.push(fileCard(file, problem, options))
     for (const test of file.tests) {
-      if (test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive') cards.push(testCard(test, options))
+      if (test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive' || test.status === 'unsteady') cards.push(testCard(test, options))
     }
     if (problem === 'process') cards.push(fileCard(file, problem, options))
   }
   return cards
+}
+
+/**
+ * How many attempts a retried test had, and whether its last one passed.
+ *
+ * @example describeAttempts({ ...test, status: 'unsteady', attempts: 2 }) // '2, the last one passed'
+ */
+export function describeAttempts(test: CardTest | undefined): string | undefined {
+  if (test?.attempts === undefined) return undefined
+  return test.status === 'unsteady' ? `${test.attempts}, the last one passed` : String(test.attempts)
 }
 
 /** What went wrong with a file itself, if anything. */
@@ -190,7 +202,8 @@ function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, Failure
  */
 export function testCard(test: TestResult, options: CardOptions): FailureCard {
   const record = options.record.test(test.testId, test.variantKey)
-  const events = record?.events ?? []
+  // A retried test's card is its first attempt's, as its result is.
+  const events = (record?.events ?? []).filter((event) => test.attempts === undefined || event.attemptId === test.attemptId)
   const call = findFailingCall(events, test.failure)
   const failedChecks = failedHostChecks(events, test)
   const hostCheck = call === undefined ? failedChecks.find((check) => sameFailure(check.failure, test.failure)) : undefined
@@ -202,7 +215,7 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
   ]
   const targets = namingTargets(test.variant, options.targets)
   const variant = variantLabel(test.variant, options.targets)
-  const { testId, name, describePath, status, durationMs } = test
+  const { testId, name, describePath, status, durationMs, attempts } = test
   return {
     title: testTitle(test.file, name, describePath),
     file: test.file,
@@ -213,6 +226,7 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
       status,
       durationMs,
       ...(targets === undefined ? {} : { targets }),
+      ...(attempts === undefined ? {} : { attempts }),
     },
     ...(variant === undefined ? {} : { variant }),
     ...(failure === undefined ? {} : { failure }),

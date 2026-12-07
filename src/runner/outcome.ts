@@ -76,7 +76,7 @@ export type RunOutcome = { status: RunStatus; exitCode: ExitCode; complete: bool
  * caller stopped it with; 2 when nothing trustworthy came out, a host's check among it; 1 when a test failed its checks; 2 when anything
  * else did not finish cleanly, including a file whose process failed outside its tests, evidence the run required
  * that is missing or incomplete, and a test that passed with a rule's warning in a strict run; otherwise 0.
- * A test that passed with a warning counts as passed.
+ * A test that passed with a warning counts as passed. An unsteady test, which passed only on a retry, fails nothing here.
  *
  * @example runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files }).exitCode
  */
@@ -88,7 +88,7 @@ export function runOutcome(facts: RunFacts): RunOutcome {
   return problem === undefined ? outcome : { ...outcome, failure: problem }
 }
 
-/** How many tests ended each way. `skipped` is counted only when a test was skipped. */
+/** How many tests ended each way. `skipped` and `unsteady` are counted only when a test ended so. */
 export function countTests(files: readonly FileResult[]): Counts {
   const counts: Counts = { passed: 0, failed: 0, error: 0, notRun: 0, inconclusive: 0 }
   for (const test of files.flatMap((file) => file.tests)) addToCounts(counts, test.status)
@@ -103,6 +103,7 @@ export function countTests(files: readonly FileResult[]): Counts {
 export function addToCounts(counts: Counts, status: TestStatus): void {
   if (status === 'not_run') counts.notRun++
   else if (status === 'skipped') counts.skipped = (counts.skipped ?? 0) + 1
+  else if (status === 'unsteady') counts.unsteady = (counts.unsteady ?? 0) + 1
   else counts[status]++
 }
 
@@ -196,7 +197,7 @@ function whyNothingRan(files: readonly FileResult[]): Failure {
 }
 
 function testsRan(counts: Counts): number {
-  return counts.passed + counts.failed + counts.error + counts.inconclusive
+  return counts.passed + counts.failed + counts.error + counts.inconclusive + (counts.unsteady ?? 0)
 }
 
 // A file that failed collection has a failure too.
@@ -222,6 +223,6 @@ function runStatus(exitCode: ExitCode): RunStatus {
 // ended cleanly and every output was kept.
 function isComplete(facts: RunFacts): boolean {
   if (facts.stoppedBy !== undefined || facts.outputFailures.length > 0 || facts.runFailures.length > 0 || (facts.hostFailures?.length ?? 0) > 0 || facts.evidenceFailure !== undefined) return false
-  const settled: readonly TestStatus[] = ['passed', 'failed', 'skipped']
+  const settled: readonly TestStatus[] = ['passed', 'failed', 'skipped', 'unsteady']
   return facts.files.every((file) => file.failure === undefined && file.tests.every((test) => settled.includes(test.status)))
 }

@@ -76,14 +76,15 @@ import { variantSchema, type Variant } from './variant.ts'
 
 /**
  * Milestone 1 never produces `inconclusive`. `skipped` is a test that `test.skip`, or a `test.describe.skip` around
- * it, kept from running: it is never a pass. A run recorded before skipping existed has none.
+ * it, kept from running: it is never a pass. A run recorded before skipping existed has none. `unsteady` is a test that
+ * failed and then passed on a retry: it is never a pass either, and its result keeps its first failure.
  */
-export type TestStatus = 'passed' | 'failed' | 'error' | 'not_run' | 'inconclusive' | 'skipped'
+export type TestStatus = 'passed' | 'failed' | 'error' | 'not_run' | 'inconclusive' | 'skipped' | 'unsteady'
 export type RunStatus = 'passed' | 'failed' | 'error' | 'interrupted'
 /** 130 and 143 are a run stopped by SIGINT and by SIGTERM. */
 export type ExitCode = 0 | 1 | 2 | 130 | 143
-/** `skipped` is present only when a test was skipped, so a run without one reads as runs did before skipping. */
-export type Counts = { passed: number; failed: number; error: number; notRun: number; inconclusive: number; skipped?: number }
+/** `skipped` and `unsteady` are present only when a test ended so, so a run without one reads as runs did before. */
+export type Counts = { passed: number; failed: number; error: number; notRun: number; inconclusive: number; skipped?: number; unsteady?: number }
 
 /**
  * A test as collection found it. `describePath` names its `test.describe` blocks, outermost first. `apps` are
@@ -540,6 +541,8 @@ export type EventBody =
             setup?: true
             /** What the attempt runs: its bundle, configuration, runtime, sessions, requirement and starting state. */
             execution?: ExecutionRecord
+            /** Which retry of the test the attempt is, from 1. Absent on its first attempt. */
+            retry?: number
           })
         | (AttemptScope & { type: 'preparation.finished'; preparation: PreparationRecord })
         | (AttemptScope & { type: 'cleanup.finished'; cleanup: CleanupRecord })
@@ -849,7 +852,7 @@ const duration = s.number({ min: 0 })
 const processId = s.number({ integer: true, min: 1 })
 const names = s.optional(s.array(s.string()))
 
-export const testStatusSchema: Schema<TestStatus> = s.enum(['passed', 'failed', 'error', 'not_run', 'inconclusive', 'skipped'])
+export const testStatusSchema: Schema<TestStatus> = s.enum(['passed', 'failed', 'error', 'not_run', 'inconclusive', 'skipped', 'unsteady'])
 export const runStatusSchema: Schema<RunStatus> = s.enum(['passed', 'failed', 'error', 'interrupted'])
 export const exitCodeSchema: Schema<ExitCode> = s.union([s.literal(0), s.literal(1), s.literal(2), s.literal(130), s.literal(143)])
 export const countsSchema: Schema<Counts> = s.object({
@@ -859,6 +862,7 @@ export const countsSchema: Schema<Counts> = s.object({
   notRun: count,
   inconclusive: count,
   skipped: s.optional(count),
+  unsteady: s.optional(count),
 })
 export const targetInfoSchema: Schema<TargetInfo> = s.object({
   name: s.string(),
@@ -1141,6 +1145,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     describePath: names,
     setup: s.optional(s.literal(true)),
     execution: s.optional(executionRecordSchema),
+    retry: s.optional(s.number({ integer: true, min: 1 })),
   }),
   s.object({ ...envelope, type: s.literal('preparation.finished'), ...attemptScope, preparation: preparationRecordSchema }),
   s.object({ ...envelope, type: s.literal('cleanup.finished'), ...attemptScope, cleanup: cleanupRecordSchema }),

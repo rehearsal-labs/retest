@@ -18,6 +18,7 @@ Each case reaches the part of Retest that holds its rule, so it fails if that pa
 | R4 | runner-lifecycle.test.ts (unit) | lost during an action that does not answer in time: its outcome is unknown, reported once |
 | R4 | runner-end-of-body.test.ts (unit) | an action still with the page when the process says the test passed fails it as outcome_unknown |
 | R5 | rules.test.ts | R5: a failed check the test caught still fails the test |
+| R5 | runner-checks-rules.test.ts | R5: a failed check stays in the record when a retry passes, and the test is unsteady, never passed |
 | R6 | rules.test.ts | R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner |
 | R6 | rules.test.ts | R6: toHaveURL() with a function is refused, since only the runner judges the page |
 | R6 | rules.test.ts | R6: a click the test's process sends after it said the test had ended is refused, and the test fails |
@@ -321,10 +322,11 @@ To do: read whether the input arrived, run the test again, and look at what stop
 
 ### R5 failure-is-final
 
-Nothing in a run turns a failure into a pass.
+A failure is never removed from the record and never becomes a pass.
 
-Not a rerun, not a later check that passes, not a `catch` in the test, and not an action repeated inside a check. A
-check the test caught still fails the test.
+A check the test caught still fails the test, and a later check that passes does not undo it. A test that fails and
+then passes on a retry is unsteady, never passed. Its result keeps its first failure, and its events keep every
+attempt. A check never repeats an action: one inside `expect.poll()` is refused.
 
 ```
 Refused: R5 failure-is-final

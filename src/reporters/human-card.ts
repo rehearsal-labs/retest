@@ -9,6 +9,7 @@ import {
   callLocator,
   callName,
   callNotes,
+  describeAttempts,
   describeFileProblem,
   describeWait,
   messageRepeatsValues,
@@ -75,6 +76,8 @@ function heading(card: FailureCard, style: Style): string {
 function summary(card: FailureCard, style: Style): string[] {
   const lines = card.hostCheck === undefined ? callLines(card, style) : hostCheckLines(card.hostCheck, style)
   for (const [key, value] of unshownDetails(card)) lines.push(field(key, formatDetail(value)))
+  const attempts = describeAttempts(card.test)
+  if (attempts !== undefined) lines.push(field('Attempts', attempts))
   for (const check of card.alsoFailedChecks) lines.push('', ...hostCheckLines(check, style))
   if (card.notRunChecks.length > 0) lines.push('')
   for (const { check, app } of card.notRunChecks) lines.push(field('Not run', `host check ${describeHostCheck(check, app)}`))

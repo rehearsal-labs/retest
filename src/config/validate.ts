@@ -22,7 +22,7 @@ import { readSecrets } from './read-secrets.ts'
 
 export type ConfigResult = { ok: true; config: LoadedConfig } | { ok: false; failure: Failure }
 
-const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'testIdAttribute', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'strict'])
+const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'testIdAttribute', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'strict', 'retries'])
 const namesSchema = s.array(s.string())
 const runsSchema = s.array(s.record(s.string()))
 const testIdsSchema = s.union([s.record(s.string()), s.array(s.string())])
@@ -71,6 +71,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const pixels = readPixels(value['pixels'], problems, declaredApps)
   const recording = readRecording(value['recording'], problems, declaredApps, pixels ?? new Map())
   const strict = value['strict'] === undefined ? undefined : problems.check(s.boolean(), value['strict'], ['strict'])
+  const retries = value['retries'] === undefined ? undefined : problems.check(s.number({ integer: true, min: 0 }), value['retries'], ['retries'])
   return {
     file,
     apps,
@@ -88,6 +89,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     ...(recording === undefined ? {} : { recording }),
     ...(pixels === undefined || pixels.size === 0 ? {} : { pixels }),
     ...(strict === true ? { strict } : {}),
+    ...(retries === undefined || retries === 0 ? {} : { retries }),
   }
 }
 

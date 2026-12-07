@@ -66,6 +66,10 @@ const options = {
     placeholder: '<n>',
     description: `How many browsers each target's tests are spread over, each worker keeping to one.\nDefault: one for each worker, ${defaultBrowsers(defaultWorkers())} here`,
   }),
+  retries: value({
+    placeholder: '<n>',
+    description: 'How many times a test that failed runs again. A test that passes\non a retry is unsteady, never passed. Default: the config\'s retries, or 0',
+  }),
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
@@ -92,7 +96,7 @@ export const runCommand: Command = {
   ].join('\n'),
   options,
   notes: [
-    'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
+    'Exit codes: 0 every test passed or was unsteady, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
     'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning, and does not accept a test with a rule\'s warning as proof. --strict, or strict: true in the config, makes such a run exit 2 and refuses a test that asks for raw Playwright access. An advisory AI check\'s warning never stops a run.',
   ].join('\n'),
   async run(args, dependencies) {
@@ -171,6 +175,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
     ...(parsed.flag('strict') ? { strict: true } : {}),
+    ...readRetries(parsed.value('retries')),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
@@ -180,6 +185,12 @@ function readCount(flagName: string, value: string | undefined): number | undefi
   if (value === undefined) return undefined
   if (!/^[1-9]\d*$/.test(value)) throw new UsageError(`${flagName} takes a whole number from 1, not ${value}.`)
   return Number(value)
+}
+
+function readRetries(value: string | undefined): { retries?: number } {
+  if (value === undefined) return {}
+  if (!/^\d+$/.test(value)) throw new UsageError(`--retries takes a whole number from 0, not ${value}.`)
+  return { retries: Number(value) }
 }
 
 type Mode = { kind: 'browser'; browser: string } | { kind: 'config'; config: LoadedConfig }

@@ -48,6 +48,7 @@ const statusLabels: Record<TestStatus, string> = {
   not_run: 'Not run',
   inconclusive: 'Inconclusive',
   skipped: 'Skipped',
+  unsteady: 'Unsteady',
 }
 
 /** @example statusLabel('not_run') // 'Not run' */
@@ -96,6 +97,7 @@ export function countParts(counts: Counts, apart: PassedApart = {}): string[] {
     [counts.failed, 'failed'],
     [counts.error, counts.error === 1 ? 'error' : 'errors'],
     [counts.inconclusive, 'inconclusive'],
+    [counts.unsteady ?? 0, 'unsteady'],
     [counts.passed - warned - raw, 'passed'],
     [warned, 'passed with a warning'],
     [raw, rawPassWords],
@@ -135,7 +137,7 @@ export function describeNeverMatched(count: number): string {
 }
 
 export function totalTests(counts: Counts): number {
-  return counts.passed + counts.failed + counts.error + counts.notRun + counts.inconclusive + (counts.skipped ?? 0)
+  return counts.passed + counts.failed + counts.error + counts.notRun + counts.inconclusive + (counts.skipped ?? 0) + (counts.unsteady ?? 0)
 }
 
 /**

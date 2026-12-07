@@ -19,7 +19,8 @@ export const settingsInTarget = app({
   targets: { beta: chrome({ baseUrl: 'http://127.0.0.1:4173' }) }, // type-error TS2322 is not assignable to type 'undefined'
 })
 
-export const unknownKey = defineConfig({ apps: { web: chromium() }, retries: 2 }) // type-error TS2322 Type 'number' is not assignable to type 'never'
+export const unknownKey = defineConfig({ apps: { web: chromium() }, retry: 2 }) // type-error TS2322 Type 'number' is not assignable to type 'never'
+export const retried = defineConfig({ apps: { web: chromium() }, retries: 2 })
 export const unknownAppKey = app({ targets: { chromium: chromium() }, baseURL: 'http://127.0.0.1:4173' }) // type-error TS2322 Type 'string' is not assignable to type 'never'
 export const tagsAsText = defineConfig({ apps: { web: chromium() }, tags: 'smoke' }) // type-error TS2322 Type 'string' is not assignable to type
 export const secretAsText = defineConfig({ apps: { web: chromium() }, secrets: { password: 'hunter2' } }) // type-error TS2322 Type 'string' is not assignable to type 'SecretSource'

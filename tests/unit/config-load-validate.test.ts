@@ -498,11 +498,22 @@ describe('validateConfig: what it rejects', () => {
   })
 
   test('names the config path and the key in a one-problem message', () => {
-    const result = validateConfig({ apps: webApps, retries: 2 }, 'config/retest.config.ts')
+    const result = validateConfig({ apps: webApps, retry: 2 }, 'config/retest.config.ts')
     assert.deepEqual(result, {
       ok: false,
-      failure: { class: 'usage', message: 'config/retest.config.ts: retries: unknown key', details: { key: 'retries' } },
+      failure: { class: 'usage', message: 'config/retest.config.ts: retry: unknown key', details: { key: 'retry' } },
     })
+  })
+
+  test('retries is a whole number from 0, and 0 reads as no retries', () => {
+    const loaded = (retries: number): number | undefined => {
+      const result = validateConfig({ apps: webApps, retries }, 'retest.config.ts')
+      assert.ok(result.ok, JSON.stringify(result))
+      return result.config.retries
+    }
+    assert.deepEqual([loaded(2), loaded(0)], [2, undefined])
+    assert.deepEqual(problems({ apps: webApps, retries: -1 }), ['retries: expected integer >= 0, received -1'])
+    assert.deepEqual(problems({ apps: webApps, retries: 1.5 }), ['retries: expected integer >= 0, received 1.5'])
   })
 
   test('lists every problem, each with its key, when there are several', () => {
