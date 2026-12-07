@@ -69,8 +69,8 @@ A file with tests on several targets runs one Node process per target.
 A file whose tests each have one target stays in one process.
 Module state in a test file is not shared between targets.
 A run takes about as long as its slowest browser.
-Measured on one Mac, one browser took 8.7 s.
-Three browsers took 12.1 s (about 28 s before).
+Measured on one Mac with a shop app's five tests: one browser took 8.7 s and three browsers took 12.1 s.
+Before 0.7 the three browsers took about 28 s.
 
 ```ts
 // retest.config.ts
