@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { resultFile } from '../../src/protocol/run-folder.ts'
-import { describeActionCall } from '../../src/reporters/actions.ts'
+import { actionNotes, describeActionCall } from '../../src/reporters/actions.ts'
 import { browserPath } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, readResult, runCli, runProject, scratchFolder, testNamed, writeFiles, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
@@ -237,6 +237,8 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
     const steps = eventsOf(run.events, 'action.completed').filter((event) => ['mouse', 'clock', 'request'].includes(event.command))
     const mouse = steps.filter((event) => event.command === 'mouse')
     assert.deepEqual(mouse.map((event) => [event.call?.method, event.unguarded === true]), [['move', true], ['down', false], ['up', true], ['click', false], ['dblclick', false], ['wheel', true]])
+    const unjudged = "went unguarded: Retest's guard on input does not judge a mouse move, a release or a wheel"
+    assert.deepEqual(mouse.map((event) => actionNotes(event).includes(unjudged)), [true, false, true, false, false, true], 'a report gives the reason for each unguarded call')
     const written = steps.map(describeActionCall)
     for (const call of ['page.mouse.click(40, 50)', 'page.mouse.wheel(0, 120)', 'page.clock.install(1938070800000)', 'page.clock.runFor(60000)', "page.request.post('/api/echo')", "page.request.get('/api/echo')"]) assert.ok(written.includes(call), `${call} is in ${written.join(', ')}`)
     assert.ok(!written.some((call) => call.includes('done=false')), 'no step keeps a query')

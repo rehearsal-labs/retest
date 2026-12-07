@@ -268,11 +268,11 @@ function rawLine(record: RawAccessRecord | undefined, style: Style): string {
 }
 
 // Each action of the attempt that went unguarded, under its test whatever the test's status (D28): R7's guard on input
-// was not in place in the page, as after the page rewrote itself with document.open(), so nobody reads the action as
-// one the guard held.
+// was not in place in the page, as after the page rewrote itself with document.open(), or does not judge the action, as
+// a mouse move. So nobody reads the action as one the guard held.
 function unguardedLines(test: TestRecord | undefined, attemptId: string, style: Style): string {
   const actions = (test?.events ?? []).filter((noted): noted is ActionEvent => (noted.type === 'action.completed' || noted.type === 'action.failed') && noted.attemptId === attemptId && noted.unguarded === true)
-  return actions.map((action) => `      ${style.yellow('!')} ${style.yellow(`${describeActionCall(action)} ${unguardedNote}`)}${action.location === undefined ? '' : `  ${style.dim(formatLine(action.location))}`}\n`).join('')
+  return actions.map((action) => `      ${style.yellow('!')} ${style.yellow(`${describeActionCall(action)} ${unguardedNote(action)}`)}${action.location === undefined ? '' : `  ${style.dim(formatLine(action.location))}`}\n`).join('')
 }
 
 // A test's warnings, in one place under it: its rule's, one line each with the rule first in bold, then each advisory AI

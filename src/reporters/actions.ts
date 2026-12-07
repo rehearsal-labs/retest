@@ -84,19 +84,30 @@ export function actionNotes(event: ActionEvent): string[] {
   return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : []), ...guardNotes(event)]
 }
 
-/** The words for an action that went unguarded, which a report says where a person sees the test. */
-export const unguardedNote = "went unguarded: Retest's guard on input was not in place in the page"
+// The calls of page.mouse that the guard on input never judges, since they press nothing (R7).
+const unjudgedMouse: ReadonlySet<string | undefined> = new Set(['move', 'up', 'wheel'])
+
+/**
+ * The words for an action that went unguarded, with the reason, which a report says where a person sees the test.
+ *
+ * @example unguardedNote(event) // "went unguarded: Retest's guard on input was not in place in the page"
+ */
+export function unguardedNote(event: ActionEvent): string {
+  if (event.command === 'mouse' && unjudgedMouse.has(event.call?.method)) return "went unguarded: Retest's guard on input does not judge a mouse move, a release or a wheel"
+  return "went unguarded: Retest's guard on input was not in place in the page"
+}
 
 /** The words for an action the guard judged after the page had erased it, which listened again first. */
 export const guardErasedNote = "the page had erased Retest's guard on input, which listened again before this input"
 
 // What the guard on input did for the action (D28, D46): the input it stopped before the page heard it, which was then
 // sent again until it landed, whether the page had erased it, and whether it was in place at all.
-function guardNotes({ stoppedEvents, unguarded, guardErased }: ActionEvent): string[] {
+function guardNotes(event: ActionEvent): string[] {
+  const { stoppedEvents, unguarded, guardErased } = event
   return [
     ...(stoppedEvents === undefined ? [] : [`the guard stopped ${plural(stoppedEvents, 'input event')} the page never heard`]),
     ...(guardErased === true ? [guardErasedNote] : []),
-    ...(unguarded === true ? [unguardedNote] : []),
+    ...(unguarded === true ? [unguardedNote(event)] : []),
   ]
 }
 
