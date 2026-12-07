@@ -144,9 +144,9 @@ export type RunOptions = {
    */
   playwright?: true
   /**
-   * How many times a test that failed or ended in an error runs again. A test that passes on a retry is unsteady, never
-   * passed, and keeps its first failure. Given, it decides whatever the config's `retries` says. Absent: the config's,
-   * and 0 without one.
+   * How many times a test that failed or ended in an error runs again, from 0 to 100. A test that passes on a retry is
+   * unsteady, never passed, and keeps its first failure. Given, it decides whatever the config's `retries` says. Absent:
+   * the config's, and 0 without one. A run that keeps a screen runs no retry.
    */
   retries?: number
   /** Aborted to stop the run. Its reason is a `StopReason`: 'SIGINT', 'SIGTERM' or a `Failure` that says why. */
