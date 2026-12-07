@@ -93,7 +93,8 @@ export type RunningTestOptions = {
   variant?: Variant
   /** `test` is this test's own budget. */
   timeouts: Timeouts
-  emit: (body: EventBody, origin?: EventOrigin) => void
+  /** Writes an event. `named` hears the sequence the event was written with, as a step's picture is named by it. */
+  emit: (body: EventBody, origin?: EventOrigin, named?: (sequence: number) => void) => void
   /** Turns a secret fill into the text to type, or says why it may not be typed. Without it, a secret fill fails. */
   fillSecret?: (command: SecretFill, context: SecretFillContext) => Promise<FillResolution>
   /** Hides secret values in everything sent to the child, and refuses a locator that holds one. */
@@ -144,6 +145,12 @@ export type RunningTestOptions = {
    * check is judged against the whole test. Without it, the attempt starts with nothing found.
    */
   matched?: MatchedLocators
+  /**
+   * Takes the picture and the tree of an app's page as each action and check ends, before the test hears how it ended,
+   * so the next step cannot change the page first, or notes why there is none as `skipped` says. Answers with what
+   * names the step by its event. Present in a run that records.
+   */
+  stepPictures?: (app: string, skipped: string | undefined) => Promise<(sequence: number) => void>
 }
 
 /**
@@ -250,6 +257,10 @@ type InFlight = {
   guard: InputGuardFacts | undefined
   /** The page the command went to emulates a touch screen, as the page said when the runner asked (R7). */
   touch: boolean
+  /** When the page's answer was ready, before the step's picture, which the action's time leaves out. */
+  answeredAt?: number
+  /** Names the step's picture by the action's event. */
+  named?: (sequence: number) => void
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -674,7 +685,17 @@ export class RunningTest {
     if (!result.ok && result.failure.class === 'timeout') this.#navigations.writeWaiting(app)
     const earlier = result.ok && !isNavigationKind(result.kind) ? entry.navigations : this.#navigations.waiting(app)
     if (earlier !== undefined) await earlier
+    const named = isLook(command) ? undefined : await this.#stepPicture(app, entry)
+    if (named !== undefined) entry.named = named
     this.#complete(entry)
+  }
+
+  // The step's picture, or why it has none: the test ran out of time, or was stopped.
+  async #stepPicture(app: string, entry?: InFlight): Promise<((sequence: number) => void) | undefined> {
+    if (this.#options.stepPictures === undefined) return undefined
+    if (entry !== undefined) entry.answeredAt = monotonicClock()
+    const stopped = this.#revocation?.class === 'interrupted' ? 'The run was stopped before the picture.' : 'Retest stopped the test before the picture.'
+    return this.#options.stepPictures(app, this.#timedOut || this.#deadline?.reached === true ? 'The test ran out of time before the picture.' : this.#revocation === undefined ? undefined : stopped)
   }
 
   // A command the page answered is recorded, then answered, once.
@@ -865,10 +886,10 @@ export class RunningTest {
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, { guard: entry.guard, touch: entry.touch })
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt, () => entry.answeredAt ?? monotonicClock()), ...timing }, { guard: entry.guard, touch: entry.touch, named: entry.named })
   }
 
-  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, asked: { readonly guard?: InputGuardFacts | undefined; readonly touch?: boolean } = {}): void {
+  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, asked: { readonly guard?: InputGuardFacts | undefined; readonly touch?: boolean; readonly named?: ((sequence: number) => void) | undefined } = {}): void {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
     const { guard } = asked
@@ -890,7 +911,7 @@ export class RunningTest {
       ...(timing.timeoutMs === undefined || timing.callTimeoutMs === undefined ? {} : { timeoutMs: timing.timeoutMs, callTimeoutMs: timing.callTimeoutMs }),
       ...guardFields(guard),
     }
-    this.#options.emit(result.ok ? { type: 'action.completed', ...fields } : { type: 'action.failed', ...fields, failure: result.failure })
+    this.#options.emit(result.ok ? { type: 'action.completed', ...fields } : { type: 'action.failed', ...fields, failure: result.failure }, undefined, asked.named)
   }
 
   // The budget the run gives a command of this kind; a look's is the test process's to choose, within the test's time.
@@ -1047,7 +1068,7 @@ export class RunningTest {
     const { testId, attemptId } = this.#options
     const request = { testId, attemptId, stepId: message.stepId, app, check, locator, timeoutMs, location, soft: message.soft === true }
     void runCheck(request, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
-      (outcome) => this.#settleCheck(message, outcome),
+      async (outcome) => this.#settleCheck(message, outcome, await this.#stepPicture(app)),
       (error: unknown) => {
         this.#checking.delete(id)
         const broken = failure('test_error', `Retest could not make the check ${label}: ${errorMessage(error)}`, location)
@@ -1071,10 +1092,10 @@ export class RunningTest {
   // A check that ended is written as the parent judged it, and the process hears how it ended: a pass, or the parent's own
   // failure, which may say more than the looks alone, as when the browser was lost while it looked. Only a failure that is
   // still the check's own verdict keeps `expect.soft`'s leave to go on.
-  #settleCheck(message: CheckMessage, { assertion, failure: problem, soft }: CheckOutcome): void {
+  #settleCheck(message: CheckMessage, { assertion, failure: problem, soft }: CheckOutcome, named: ((sequence: number) => void) | undefined): void {
     this.#checking.delete(message.id)
     if (this.#report !== undefined) return
-    const written = this.#writeAssertion(assertion, 'parent')
+    const written = this.#writeAssertion(assertion, 'parent', named)
     if (written === undefined) return
     if (written.type === 'assertion.passed') return this.#answerCheck(message.id, { ok: true })
     const shown = this.#options.redactor?.redactFailure(written.failure) ?? written.failure
@@ -1139,7 +1160,7 @@ export class RunningTest {
   // An assertion the parent writes: one the test process sent (`child`), or one of the parent's own checks (`parent`), whose
   // failure the parent saw for itself and which is always the parent's record. It is judged on the look it names before it
   // is written, and undefined is answered when the parent could not accept it, which ends the test.
-  #writeAssertion(event: Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>, sentBy: EventOrigin): AssertionRecord | undefined {
+  #writeAssertion(event: Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>, sentBy: EventOrigin, named?: (sequence: number) => void): AssertionRecord | undefined {
     // An assertion that names no app looks at the test's first one, as milestone 1's single page. One that names an app
     // the test does not have names a session that never existed.
     if (event.session !== undefined && !this.#options.pages.has(event.session) && !this.#popupPages.has(event.session)) {
@@ -1186,7 +1207,7 @@ export class RunningTest {
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
     }
     this.#looking = undefined
-    this.#options.emit(recorded, origin)
+    this.#options.emit(recorded, origin, named)
     this.#checkReported?.resolve()
     return recorded
   }

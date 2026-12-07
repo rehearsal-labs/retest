@@ -13,9 +13,10 @@ export type PixelPermission = 'allowed' | 'never'
 
 /**
  * What the config allows for one app. `screenshots` covers every single capture: the screenshot taken when a test
- * fails, the screenshots an AI check sends its judge, and a screenshot comparison's pictures. `recordings` covers frames:
- * saved video and live frames. Both are allowed unless the config says `never`; allowing recordings does not turn
- * recording on, which a run does only when asked. An agent session, whose host reads no config, has the default rules.
+ * fails, each step's picture, the screenshots an AI check sends its judge, and a screenshot comparison's pictures.
+ * `recordings` covers frames: saved video and live frames. Both are allowed unless the config says `never`; allowing
+ * recordings does not turn recording on, which a run does only when asked. An agent session, whose host reads no
+ * config, has the default rules.
  */
 export type AppPixelRules = { readonly screenshots: PixelPermission; readonly recordings: PixelPermission }
 
@@ -39,15 +40,18 @@ export function appPixelRules(input: AppPixelRulesInput | undefined): AppPixelRu
   return Object.freeze({ screenshots: input?.screenshots ?? 'allowed', recordings: input?.recordings ?? 'allowed' })
 }
 
-/** A single capture: when a test failed, for an AI check's judge, an agent session's frame, or a screenshot comparison. */
-export type ScreenshotUse = 'failure' | 'evaluation' | 'agent' | 'comparison'
+/**
+ * A single capture: when a test failed, for an AI check's judge, an agent session's frame, a screenshot comparison, or
+ * a step's picture in a run that records.
+ */
+export type ScreenshotUse = 'failure' | 'evaluation' | 'agent' | 'comparison' | 'step'
 
 /** A frame of a capture that runs: for a saved recording, or sent live to a viewer. */
 export type FrameUse = 'recording' | 'live'
 
 export type PixelUse = ScreenshotUse | FrameUse
 
-const screenshotUses: ReadonlySet<PixelUse> = new Set<PixelUse>(['failure', 'evaluation', 'agent', 'comparison'])
+const screenshotUses: ReadonlySet<PixelUse> = new Set<PixelUse>(['failure', 'evaluation', 'agent', 'comparison', 'step'])
 
 // Masking -----------------------------------------------------------------------------------------------------------
 

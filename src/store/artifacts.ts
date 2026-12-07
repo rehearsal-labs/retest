@@ -560,8 +560,8 @@ export function readArtifactFile(runFolder: string, reference: string, limits: R
  */
 export type ArtifactReference = {
   readonly path: string
-  /** What the file is; `download` is a file a page downloaded, which retention never removes. */
-  readonly kind: ArtifactKind | 'download'
+  /** What the file is; `download` is a file a page downloaded, which retention never removes, and `steps` a failed attempt's `steps.json`. */
+  readonly kind: ArtifactKind | 'download' | 'steps'
   readonly namedBy: string
   readonly testId?: string
   readonly attemptId?: string

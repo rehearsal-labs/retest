@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { join, relative } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { eventsFile } from '../../src/protocol/run-folder.ts'
+import { eventsFile, stepFile } from '../../src/protocol/run-folder.ts'
 import { jumpScript, jumpScriptHash } from '../../src/reporters/html/jump-script.ts'
 import { contentSecurityPolicy } from '../../src/reporters/html/page.ts'
 import { styleSheet } from '../../src/reporters/html/style.ts'
@@ -326,6 +326,53 @@ describe('the report of a run from a config', async () => {
     assert.match(failing, /<tr class="row-failed" data-elapsed-ms="\d+">/)
     assert.match(failing, new RegExp(`<img src="${configScreenshot}" alt="Failure screenshot of web"`))
     assert.match(text, /artifacts\/config-failure\.png · chromium · session k3v9q0x2mb:web/)
+  })
+})
+
+describe('the steps of a failed attempt', async () => {
+  const picture = (number: number): string => stepFile(configTest, 'k3v9q0x2mb', `${number}.png`)
+  const tree = { state: 'read', left: 0, lines: [{ role: 'textbox', name: 'Token', depth: 0, states: [], valueWithheld: 'secret' }, { role: 'button', name: 'Save', depth: 1, states: ['disabled'] }] }
+  // Each step names its event by sequence: the goto, the fill and the failed check of the config run. The fill answered
+  // at 69 ms, before its picture and its event at 70 ms, so the console line at 70 ms is the check's.
+  const steps = { version: 1, steps: [
+    { sequence: 5, app: 'web', answeredMs: 48, picture: picture(1), tree },
+    { sequence: 7, app: 'web', answeredMs: 69, picture: picture(2), tree },
+    { sequence: 10, app: 'web', answeredMs: 98, noPicture: 'Retest withheld the picture while a secret may show.', tree: { state: 'not-read', reason: 'The page closed.' } },
+  ] }
+  const events = configRun(root)
+  const files = { ...configFiles(), [picture(1)]: png(32, 24), [picture(2)]: png(32, 24), [stepFile(configTest, 'k3v9q0x2mb', 'steps.json')]: JSON.stringify(steps) }
+  const html = await reportOf(writeFolder(root, 'steps', { events, result: resultOf(events), files }))
+  const failing = section(html, configTest)
+  const panels = failing.split('<summary>The page as this step ended</summary>').slice(1).map((panel) => visible(panel.slice(0, panel.indexOf('</details>'))))
+
+  test('opens the steps, and each action and check opens on its picture, its tree, and the console and network rows since the step before answered', () => {
+    assert.match(failing, /<details class="part" open><summary>Steps<\/summary>/)
+    assert.equal(panels.length, 3)
+    assert.match(failing, new RegExp(`<img src="${picture(1)}" alt="The page of web as this step ended" width="32" height="24"`))
+    assert.match(panels[0] ?? '', /textbox "Token" \[secret\]: value withheld button "Save" \[disabled\]/)
+    assert.match(panels[0] ?? '', /No console lines in this step\. No requests in this step\./)
+    assert.match(panels[1] ?? '', /No console lines in this step\. No requests in this step\./)
+    assert.match(panels[2] ?? '', /No picture\. Retest withheld the picture while a secret may show\. Tree tree not read\. The page closed\./)
+    assert.match(panels[2] ?? '', /saving the task.*Uncaught Error: save failed.*r1 POST 404.*r2 GET failed/)
+  })
+
+  test('names the steps file and its pictures as kept by the run, and a run that kept none says how to keep them only when it did not record', async () => {
+    assert.doesNotMatch(html, /named by no record/)
+    const plainReport = section(await reportOf(configFolder(root, 'no-steps')), configTest)
+    assert.match(visible(plainReport), /A run that records keeps a picture and a tree of each step\. Set recording: \{ record: true \} to keep them\./)
+    assert.doesNotMatch(plainReport, /The page as this step ended/)
+    const recorded = recordedRun(root)
+    const recordedReport = visible(section(await reportOf(writeFolder(root, 'recorded-no-steps', { events: recorded, result: resultOf(recorded), files: { ...configFiles(), [recordingPath]: mp4() } })), configTest))
+    assert.match(recordedReport, /The run folder holds no steps file for this attempt\./)
+    assert.doesNotMatch(recordedReport, /Set recording/)
+  })
+
+  test('says no step has rows when the records cannot be read, rather than that there were none', async () => {
+    const unread = { ...files, [diagnosticsArtifact]: 'not json\n' }
+    const shown = section(await reportOf(writeFolder(root, 'steps-unread', { events, result: resultOf(events), files: unread })), configTest)
+    const first = visible(shown.split('<summary>The page as this step ended</summary>')[1] ?? '')
+    assert.match(first, /The console records of web are not readable here\. Console and network below says why\./)
+    assert.doesNotMatch(first, /No console lines in this step/)
   })
 })
 
