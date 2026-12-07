@@ -466,7 +466,7 @@ type Kept = {
 }
 
 // A project whose red test at `line` failed, run with --keep, so the screen is kept as s1: as FAIL with exit 1, or, for
-// an outcome Retest cannot tell, as ERROR with exit 2.
+// an outcome Retest cannot tell, as ERROR with exit 2. The run's outcome and exit code come first, then the trace.
 async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdict: 'FAIL' | 'ERROR' = 'FAIL'): Promise<Kept> {
   const site = await servePages(t, { '/': signUpPage, '/password': passwordPage, '/refusing': refusingPage })
   const folder = await scratchFolder(t, 'retest-session-members-')
@@ -487,7 +487,9 @@ async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdi
   }
   const ran = await command('retest run --keep', ['run', `tests/sign-up.retest.ts:${line}`, '--keep'])
   assert.equal(ran.code, verdict === 'FAIL' ? 1 : 2, `the test is red. stderr:\n${ran.stderr}`)
-  assert.ok(ran.stdout.startsWith(`${verdict} `), ran.stdout)
+  const [outcome = '', trace = ''] = ran.stdout.split('\n')
+  assert.match(outcome, verdict === 'FAIL' ? /^retest: 1 failed \(1\) in .+, exit 1$/ : /^retest: 1 error \(1\) in .+, exit 2, incomplete$/, ran.stdout)
+  assert.ok(trace.startsWith(`${verdict} `), ran.stdout)
   assert.match(ran.stdout, / {2}screen {3}kept open as session s1 +next: look s1\n$/)
   const close = async (): Promise<void> => {
     assert.equal((await command('retest session close', ['session', 'close'])).code, 0)
