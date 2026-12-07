@@ -1,5 +1,5 @@
 import type { FileLine } from '../runner/contract.ts'
-import { readdirSync } from 'node:fs'
+import { readdirSync, type Stats } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { relativePosixPath } from '../shared/posix-path.ts'
 import { findTestFiles, testFileSuffix } from '../shared/test-files.ts'
@@ -13,12 +13,11 @@ export type NamedFiles = { files: string[]; locations: FileLine[] }
 
 type Place = { line: number; row?: number }
 
-const listedFiles = 5
 const ownSuffixes: readonly string[] = [testFileSuffix]
 const lineColumnAndRow = /^([1-9]\d*)(?::[1-9]\d*)?(?:#([1-9]\d*))?$/
 
 /**
- * Checks the files named on the command line. Each may carry a line, `file:line`, to keep only the test,
+ * Checks the files and folders named on the command line. Each may carry a line, `file:line`, to keep only the test,
  * `test.for` rows or `test.describe` block declared there; a column after it, as a code frame prints, is allowed.
  * `#row` after the line keeps one row of the `test.for` there, counted from 1.
  *
@@ -26,15 +25,11 @@ const lineColumnAndRow = /^([1-9]\d*)(?::[1-9]\d*)?(?:#([1-9]\d*))?$/
  *
  * @example readFileArguments('/work', ['tests/a.retest.ts:7#2']) // { files: ['tests/a.retest.ts'], locations: [{ file: 'tests/a.retest.ts', line: 7, row: 2 }] }
  */
-export function readFileArguments(cwd: string, args: readonly string[], suffixes: readonly string[] = ownSuffixes): NamedFiles {
+export function readFileArguments(cwd: string, args: readonly string[], suffixes: readonly string[] = ownSuffixes, folderSuffixes: readonly string[] = suffixes): NamedFiles {
   const files: string[] = []
   const locations: FileLine[] = []
   const wholeFiles = new Set<string>()
-  for (const arg of args) {
-    const { path, place } = splitLine(arg, suffixes)
-    const absolute = resolve(cwd, path)
-    checkFile(path, absolute, suffixes)
-    const file = relativePosixPath(cwd, absolute)
+  for (const { arg, path, file, place } of expandArguments(cwd, args, suffixes, folderSuffixes)) {
     if (!files.includes(file)) files.push(file)
     const named = place === undefined ? wholeFiles.has(file) : locations.some((known) => known.file === file && known.line === place.line && known.row === place.row)
     if (named) throw new UsageError(`${arg} is named twice.`)
@@ -75,22 +70,28 @@ function splitLine(arg: string, suffixes: readonly string[]): { path: string; pl
   return { path, place: row === undefined ? { line: Number(line) } : { line: Number(line), row: Number(row) } }
 }
 
-function checkFile(arg: string, absolute: string, suffixes: readonly string[]): void {
-  const stats = statIfPresent(absolute)
-  if (stats?.isDirectory() === true) throw new CliError(folderMessage(arg, absolute, suffixes))
+function expandArguments(cwd: string, args: readonly string[], suffixes: readonly string[], folderSuffixes: readonly string[]): { arg: string; path: string; file: string; place?: Place }[] {
+  return args.flatMap((arg) => {
+    const { path, place } = splitLine(arg, suffixes)
+    const absolute = resolve(cwd, path)
+    const stats = statIfPresent(absolute)
+    if (stats?.isDirectory() !== true) {
+      checkFile(path, absolute, stats, suffixes)
+      return [{ arg, path, file: relativePosixPath(cwd, absolute), ...(place === undefined ? {} : { place }) }]
+    }
+    if (place !== undefined) throw new UsageError(`${path} is a folder, so it cannot take a line.`)
+    const inside = findTestFiles(absolute, folderSuffixes)
+    if (inside.length === 0) throw new UsageError(`No test files found in ${arg}. Test files end in ${listWords(folderSuffixes)}.`)
+    return inside.map((found) => { const file = relativePosixPath(cwd, join(absolute, found)); return { arg: file, path: file, file } })
+  })
+}
+
+function checkFile(arg: string, absolute: string, stats: Stats | undefined, suffixes: readonly string[]): void {
   if (!suffixes.some((suffix) => arg.endsWith(suffix))) {
     throw new CliError(`${arg} is not a test file. Test files end in ${listWords(suffixes)}.`)
   }
   if (stats === undefined) throw new CliError(missingMessage(arg, absolute, suffixes))
   if (!stats.isFile()) throw new CliError(`${arg} is not a file.`)
-}
-
-function folderMessage(arg: string, absolute: string, suffixes: readonly string[]): string {
-  const inside = testFilesIn(absolute, suffixes)
-    .slice(0, listedFiles)
-    .map((name) => join(arg, name))
-  const hint = inside.length === 0 ? '' : ` Test files in it: ${inside.join(', ')}.`
-  return `${arg} is a folder. Pass files, not folders.${hint}`
 }
 
 function missingMessage(arg: string, absolute: string, suffixes: readonly string[]): string {

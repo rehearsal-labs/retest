@@ -387,7 +387,7 @@ function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall 
   if (where === undefined || more.length > 0) throw new UsageError('--keep runs one test. Name its file and the line its test( starts on, such as tests/checkout.retest.ts:3.')
   const named = readFileArguments(cwd, [where])
   const [file] = named.files
-  if (file === undefined) throw new UsageError(`${where} names no test file.`)
+  if (file === undefined || named.files.length > 1) throw new UsageError('--keep runs one test. Name its file and the line its test( starts on, such as tests/checkout.retest.ts:3.')
   const [place] = named.locations
   const targets = parsed.list('target')
   // Each is read as an app=name pair here; the holder checks the pairs against the config it reads.
