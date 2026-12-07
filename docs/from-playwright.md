@@ -35,13 +35,34 @@ See [Playwright compatibility](compatibility/playwright.md) for the case-by-case
 
 ### What works under `--playwright`
 
-- Structure: `test`, `test.describe`, `test.beforeEach`, `test.afterEach`, `test.step`, and the `page` fixture.
+- Structure: `test`, `test.describe`, `test.beforeEach`, `test.afterEach`, `test.beforeAll`, `test.afterAll`, `test.extend`, `test.step`, `page`, and `request` (the default app's `page.request`, with the page's cookies).
 - Navigation and waits: `page.goto`, `reload`, `goBack`, `goForward`, `url`, `title`, `waitForURL`, `waitForLoadState`, `waitForTimeout`, `setDefaultTimeout`, `setDefaultNavigationTimeout`, `locator.waitFor`.
 - Locators: `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder`, `getByAltText`, `getByTitle`, `locator` (CSS and XPath), `filter`, `and`, `or`, `first`, `last`, `nth`, open shadow roots, and table rows by cell text. Under `--playwright`, text/label/placeholder/role-name finders match any substring case-insensitively unless `exact: true`, matching Playwright's defaults.
-- Actions and reads: `click`, `dblclick`, `hover`, `fill`, `clear`, `press`, `pressSequentially`, `check`, `uncheck`, `selectOption`, `focus`, `blur`, `scrollIntoViewIfNeeded`, `page.keyboard.press/down/up/type/insertText`, pointer options (`button`, `modifiers`, `position`, `clickCount`, `delay`), and element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isEnabled`, `isChecked`, `boundingBox`, `all`, `allTextContents`).
+- Actions: `click`, `dblclick`, `hover`, `fill`, `clear`, `press`, `pressSequentially`, `check`, `uncheck`, `selectOption`, `focus`, `blur`, `scrollIntoViewIfNeeded`, pointer options (`button`, `modifiers`, `position`, `clickCount`, `delay`), and `page.keyboard.press/down/up/type/insertText`.
+- Mouse, clock and requests: `page.mouse` (`move`, `down`, `up`, `click`, `dblclick`, `wheel`), `page.clock` (`install`, `fastForward`, `runFor`, `pauseAt`, `resume`, `setFixedTime`, `setSystemTime`), and `page.request` (`get`, `post`, `put`, `patch`, `delete`, `head`, `fetch`).
+- Reads: element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `boundingBox`, `all`, `allTextContents`, `allInnerTexts`) and page reads by selector (`page.textContent(selector)` and the other nine).
 - Assertions: all Retest locator, page and value matchers, `.not`, `expect.soft` and `expect.poll`.
 
-Unsupported Playwright APIs fail at the exact line as `unsupported`, naming the member and what to use instead. Nothing is silently ignored. Under `--playwright`, files (`setInputFiles`, `fileChooser`, `download`), `test.skip`, `test.only`, `test.use`, custom fixtures and reading return values from `goto`/`reload`/`goBack`/`goForward` are refused by name.
+```ts runnable playwright
+import { expect, test } from '@playwright/test'
+
+test('uses the request fixture and selector reads', async ({ page, request }) => {
+  const listed = await request.get('/api/tasks')
+  expect(listed.ok()).toBe(true)
+  await page.goto('/')
+  expect(await page.textContent('h1')).toBe('Tasks')
+  await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible()
+})
+```
+
+Unsupported Playwright calls fail at the exact line as `unsupported`, naming the member and what to use instead.
+Under `--playwright`, each refusal reads `<member> is not supported yet by Retest's Playwright compatibility.` (with an alternative where Retest has one).
+Still refused under `--playwright`:
+
+- Files (`setInputFiles`, `fileChooser`, `download`) and `page.context()`.
+- Built-in fixtures other than `page` and `request`, such as `context` and `browser`.
+- `test.skip`, `test.only`, `test.use`, and reading return values from `goto`, `reload`, `goBack` or `goForward`.
+- Playwright members Retest omits, such as `page.touchscreen`, `context.clock`, `innerHTML` and `page.evaluate` (see [Refused Playwright members](reference/test-api.md#refused-playwright-members)).
 
 ## Key differences when moving to `.retest.ts`
 
@@ -51,9 +72,20 @@ Unsupported Playwright APIs fail at the exact line as `unsupported`, naming the 
 4. **Select and date inputs.** `select()` / `selectOption()` uses keyboard input on `<select>` elements, refuses ambiguous option matches, and sends nothing if already selected. Date/time/range/colour fills read back the field and fail if the browser rejected the value.
 5. **Close and properties.** `page.close()` always runs `beforeunload` handlers (`runBeforeUnload` is refused). `download.suggestedFilename` and `chooser.multiple` are properties, not methods.
 6. **Sign-in state instead of `storageState`.** Use `test.setup('signed-in', ...)` and `{ state: 'signed-in' }` instead of `playwright.config.ts` project dependencies and `test.use({ storageState })`.
-7. **No `test.beforeAll` / `test.afterAll` / `test.extend`.** Use `test.setup` for shared sign-in state and `beforeEach` / `afterEach` for per-test setup.
+7. **Block hooks and fixtures.**
+   `test.beforeAll`, `test.afterAll` and `test.extend` work in `.retest.ts` and `--playwright` files.
+   Block hooks take no arguments.
+   `test.extend` has no fixture options (`scope: 'worker'`, `auto`, `option`) and reads plain destructured names (`{ page, list }`).
+   Checks inside hooks or fixtures do not count under R2.
+   See [Block hooks and fixtures](reference/test-api.md#block-hooks-and-fixtures).
 8. **Selector engines.** `locator()` accepts plain CSS and XPath (`//`, `..`, `xpath=`). Playwright's `:has-text()`, `:visible`, `text=`, `_react=` and `>>` are refused; use `getByText()`, `filter({ hasText })`, `filter({ visible: true })` and chained locators instead.
 9. **Traces and screenshots.** Playwright `tracing`, `recordHar` and `recordVideo` are refused because they can record secrets unredacted (R1). Use `retest inspect`, `retest report` and Retest's `recording` config instead.
+10. **Mouse, clock, requests and selector reads.**
+    Selector reads fail on several matches where Playwright reads the first, and `textContent()` never returns `null`.
+    `page.mouse` refuses off-viewport points and presses on frames under R7.
+    `page.request` withholds `Set-Cookie` and `Set-Cookie2` and restricts secrets under R1.
+    `page.touchscreen`, `context.clock` and `innerHTML` stay refused.
+    See [Test API reference](reference/test-api.md#mouse).
 
 ## Raw Playwright access
 

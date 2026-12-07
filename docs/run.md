@@ -136,7 +136,7 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 
 Every run is strict by default.
 
-A test that proves nothing about the page (no checks, only value or AI checks, checks only on locators that never matched, or checks only on a route-mocked main document) gets a `Warning: R2 must-check`.
+A test that proves nothing about the page (no checks, only value or AI checks, checks only in hooks or fixtures, checks only on locators that never matched, or checks only on a route-mocked main document) gets a `Warning: R2 must-check`.
 
 - In a strict run, a test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
 - A test declaring `{ raw: true }` does not start in a strict run.

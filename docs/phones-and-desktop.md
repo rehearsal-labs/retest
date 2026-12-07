@@ -112,7 +112,7 @@ export default defineConfig({
 - Downloads in the first window work with `page.download()` (checked on macOS only; Windows not yet checked).
 - Secrets require an `http` or `https` origin explicitly listed in `secretOrigins` (`file://` windows and web apps' `baseUrl` origins do not qualify).
 - Electron `args` may not carry a secret. They are recorded only as a count and a SHA-256 hash.
-- Refused by name on Electron: `page.goto()`, `page.raw()`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
+- Refused by name on Electron: `page.goto()`, `page.raw()`, `page.mouse`, `page.clock`, `page.request`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
 - Mocked responses (`page.route`) and locators inside frames on Electron are **not yet checked**.
 
 ## Native recording and diagnostics
