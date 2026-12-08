@@ -60,7 +60,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 
 ### Fixed
 
-- **Runs on Google Chrome end sooner.** Chrome on macOS sat idle for seconds before it exited, and Retest waited for it. Retest now gives a browser 500 ms to exit, then ends it and removes Chrome's folder in the temporary folder. On one Mac, three short tests on `chrome()` ran in 3.6 s instead of 7.4 s, and a raw test took 1.5 s instead of 7 s.
+- **Runs on Google Chrome end sooner.** Chrome on macOS sat idle for seconds before it exited, and Retest waited for it. Retest now gives Chrome, Edge and Chromium 500 ms to exit, then ends them. It removes the folder Chrome and Chromium keep in the temporary folder. On one Mac, three short tests on `chrome()` ran in 3.6 s instead of 7.4 s, and a raw test took 1.5 s instead of 7 s.
 - **Mac apps on macOS 26.** Retest finds a Mac app it launched on macOS 26, where `lsappinfo` prints the pid and bundle id in another form than on macOS 27; before, the launch failed with `"the app's process was not seen within 5000 ms"` ([Phones and desktop](docs/phones-and-desktop.md#ios-simulators-and-macos-apps)).
 
 ### Not checked

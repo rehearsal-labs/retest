@@ -130,8 +130,9 @@ and engine, `launch()` over a pipe does no better. A close, an exit without a cl
 process that started the browser do the same by either route: each ends the browser, except that Google Chrome on
 macOS outlives a killed owner by either. A browser that stops answering is ended by Playwright's own close only 30
 seconds later, and only the server's `kill()` and the process it hands over end it within the close's time. A close
-gives the browser 500 ms to exit once asked, then ends its process group: Chromium and WebKit exit within about 100 ms,
-and Google Chrome on macOS sat idle for 2 to 8 seconds before it exited, with nothing left to save. The process
+gives Chromium, Chrome and Edge 500 ms to exit once asked, then ends the process group: Chromium exits within about
+100 ms, and Google Chrome on macOS sat idle for 2 to 8 seconds before it exited, with nothing left to save. WebKit
+keeps the rest of the close's time. The process
 also carries the browser's own output, which the log keeps, redacted line by line, with every address in a line kept
 as the console and network records keep it: origin and path, no credentials, query or fragment (`runtime-output.ts`).
 Firefox prints each uncaught error of a page there with the script's whole address. Its id is the record's and the
@@ -151,8 +152,8 @@ without the file.
 
 What a run killed outright can still leave in the temporary folder, which no launch removes:
 
-- Chrome's own `com.google.Chrome.*` folder for its singleton socket, which Chrome makes there itself and removes as it
-  exits. A close that ends Chrome removes it too.
+- The folder Chrome or Chromium makes there for its profile's socket, such as `com.google.Chrome.*`, which the browser
+  removes as it exits. A close that ends Chrome or Chromium removes it too, and leaves Edge's, whose name is unchecked.
 - The profile and artifacts folders of a launch Playwright tried again on Linux after glibc's "Inconsistency detected
   by ld.so": the second try makes them after Retest has pointed `tmpdir` back, in the system's temporary folder. Covering
   it would hold every other launch of the process until each browser has started.
