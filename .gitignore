@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 .retest/
+.claude/
 *.tsbuildinfo
 .DS_Store
 .env

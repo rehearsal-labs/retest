@@ -120,6 +120,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - if: ${{ matrix.platform == 'linux-x64' }}
+        run: npm run check:docs
+      - if: ${{ matrix.platform == 'linux-x64' }}
+        run: npm run lint
+      - if: ${{ matrix.platform == 'linux-x64' }}
         run: npm run typecheck
       - if: ${{ matrix.platform == 'linux-x64' }}
         run: npm run test:types

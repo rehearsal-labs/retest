@@ -1,0 +1,87 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-debugger": "error",
+    "no-control-regex": "off",
+    "no-unused-expressions": [
+      "error",
+      {
+        "allowTernary": true,
+        "allowShortCircuit": true
+      }
+    ],
+    "no-unused-vars": [
+      "error",
+      {
+        "ignoreRestSiblings": true,
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": true,
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false
+      }
+    ],
+    "typescript/no-this-alias": "off",
+    "unicorn/filename-case": [
+      "error",
+      {
+        "case": "kebabCase"
+      }
+    ],
+    "unicorn/no-new-array": "off",
+    "unicorn/no-single-promise-in-promise-methods": "off",
+    "unicorn/no-thenable": "off",
+    "unicorn/no-useless-fallback-in-spread": "off",
+    "unicorn/no-useless-spread": "off",
+    "unicorn/prefer-string-starts-ends-with": "off",
+    "oxc/erasing-op": "off"
+  },
+  "overrides": [
+    {
+      "files": [
+        "proofs/**/*.ts"
+      ],
+      "rules": {
+        "unicorn/no-invalid-fetch-options": "off"
+      }
+    },
+    {
+      "files": [
+        "tests/**/*.test.ts"
+      ],
+      "plugins": [
+        "jest"
+      ],
+      "rules": {
+        "jest/no-focused-tests": "error"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    ".retest/**",
+    ".claude/**",
+    "fixtures/**",
+    "examples/**",
+    "media/**",
+    "supervisor/**",
+    "coverage/**",
+    "tests/types/fixtures/**"
+  ]
+}

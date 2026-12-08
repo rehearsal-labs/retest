@@ -1,0 +1,30 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/runner/child.ts",
+    "src/session/holder-main.ts",
+    "scripts/**/*.ts",
+    "tests/conformance/run.ts",
+    "tests/unit/**/*.test.ts",
+    "tests/integration/**/*.test.ts",
+    "tests/unit/engine-expectations-suite.ts",
+    "tests/unit/media-client-worker.ts"
+  ],
+  "project": [
+    "src/**/*.ts",
+    "scripts/**/*.ts",
+    "tests/**/*.ts"
+  ],
+  "ignore": [
+    "tests/support/**/*.retest.ts",
+    "tests/support/inherited-stderr-fixture.ts",
+    "tests/types/fixtures/**"
+  ],
+  "ignoreDependencies": [
+    "agent-device"
+  ],
+  "ignoreBinaries": [
+    "taskkill.exe",
+    "firefox.exe"
+  ]
+}
