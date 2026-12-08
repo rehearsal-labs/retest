@@ -303,6 +303,11 @@ describe('a test that passed with raw access, in every report (review of phases 
     assert.match(page, /Tests<\/span> 1 passed · 1 passed with raw access/)
     assert.match(page, /<article class="test raw-passed"[^>]*data-raw-access="true"[^>]*><div class="test-head"><h3><span class="status status-raw">~ Passed with raw access<\/span> <span class="test-title">examples\/task\.retest\.ts › saves a task<\/span>/, 'its heading has its own mark, not the tick')
     assert.match(page, /<tr><td><span class="status status-raw">~ Passed with raw access<\/span><\/td><td><a class="words" href="#[^"]+">examples\/task\.retest\.ts › saves a task<\/a>/, 'so does its row in the table')
+    assert.match(page, /<h1>Retest run <span class="status status-passed">✓ Passed<\/span><\/h1>/, 'a run with a clean pass keeps the tick')
+    const allRaw = passingRun(root).map((event): RetestEvent => (event.type === 'test.finished' && event.status === 'passed' ? { ...event, rawAccess: rawAccessStamp() } : event))
+    const rawOnly = await buildReport({ directory: tempFolder('raw-only-report-'), shown: 'run', source: 'result.json', result: resultOf(allRaw), events: allRaw, warnings: [] })
+    assert.match(rawOnly, /<title>Retest run [^<]+: Passed with raw access<\/title>/)
+    assert.match(rawOnly, /<h1>Retest run <span class="status status-raw">~ Passed with raw access<\/span><\/h1>/, 'a run whose every pass used raw access never gets the tick')
   })
 
   check('retest inspect says it passed with raw access, and what it lost', () => {

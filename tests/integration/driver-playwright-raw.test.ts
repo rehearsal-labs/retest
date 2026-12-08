@@ -18,8 +18,8 @@ import { browserPath } from '../support/test-browser.ts'
 // is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
 // the value reaches no file of the run, while a test without raw access in the same run types the secret in the shared
 // browser. A test with two apps gets a browser for each, and a window and a file picker are a raw test's own to take. A
-// strict run starts a raw test and lists its pass as one with raw access, and a run killed outright leaves no raw
-// browser behind.
+// strict run starts a raw test, lists its pass as one with raw access and fails on its failure, and a run killed
+// outright leaves no raw browser behind.
 
 const password = 'Raw-Canary 93f1-Qx7w'
 const secrets = { RETEST_RAW_PASSWORD: password }
@@ -201,7 +201,7 @@ test('chromium: a raw test evaluates a script on its own browser and passes stam
   assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
 })
 
-test('chromium: a strict run, the default, starts a raw test and lists its pass as one with raw access', { timeout: 120_000 }, async (t) => {
+test('chromium: a strict run, the default, starts a raw test, lists its pass as one with raw access and fails on its failure', { timeout: 120_000 }, async (t) => {
   const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
@@ -216,7 +216,19 @@ test('reads the page through raw access', { raw: true }, async ({ page }) => {
   assert.deepEqual(passed.rawAccess, rawAccessStamp())
   assert.match(run.stdout, /~ reads the page through raw access {2}.+ {2}passed with raw access\n/)
   assert.match(run.stdout, /Raw access {2}1 test passed with raw access\.\n/)
+  assert.match(run.stdout, /\n {2}Tests +1 passed with raw access\n/)
   assert.equal(run.exit.code, 0, run.stdout)
+  const failing = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
+
+test('finds no checkout through raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  await page.raw()
+  await expect(page.getByRole('heading', { name: 'Checkout' })).toBeVisible({ timeout: 500 })
+})
+`)
+  const failed = await runProject(t, failing.root, { env: runEnvironment(t) })
+  assert.equal(testNamed(failed, 'finds no checkout through raw access').status, 'failed')
+  assert.equal(failed.exit.code, 1)
 })
 
 test('chromium: a run killed outright while a raw test holds its page leaves no raw browser behind', { timeout: 120_000 }, async (t) => {

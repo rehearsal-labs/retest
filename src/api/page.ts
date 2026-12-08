@@ -376,7 +376,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * Playwright's own page for this page, in a test with raw Playwright access: the page Retest drives, typed with
    * Playwright's own declarations. Ask for it with `{ raw: true }` in the test's options. The test gets a browser of its
    * own and is typed no secret, and its result says raw access was used. The Playwright driver's; refused in an Electron
-   * app and in a strict run.
+   * app.
    *
    * @example
    * test('reads the cart total', { raw: true }, async ({ page }) => {
