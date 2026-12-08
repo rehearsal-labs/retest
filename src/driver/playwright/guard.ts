@@ -509,7 +509,7 @@ class GuardedRun {
       const frames = pageKeys || heldOnPage ? await this.#armFrames() : []
       const around = await this.#armAroundFrame()
       // A request the page sends from here to a moment after the verdict may be the input's (R2).
-      const sent = this.#session.inputs.sending(arming.action, (arming.recipe?.frame ?? []).length > 0, armed.facts.href)
+      const sent = this.#session.inputs.sending(arming.action, (arming.recipe?.frame ?? []).length > 0, armed.facts.href, this.#call.commandToken)
       let value: T
       try {
         value = await send({ next: () => this.#readyForMore(armed.documentId) })

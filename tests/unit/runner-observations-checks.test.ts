@@ -1449,13 +1449,15 @@ describe('a check that passed before the app answered (R2)', () => {
   const count: LocatorRecipe = { by: 'testId', value: 'count' }
   const at: SourceLocation = { file: 'tests/cart.retest.ts', line: 8, column: 3 }
   const passed = (fields: Partial<PassedElementCheck> = {}): PassedElementCheck => ({ app: 'web', check: { matcher: 'toHaveText', text: '0' }, locator: count, location: at, inputs: 1, ...fields })
-  const open = (fields: { inputs?: number; answered?: Promise<void>; path?: string } = {}): OwnedPage['inputRequests'] => ({
+  type Answer = { readonly method: string; readonly path: string } | undefined
+  const open = (fields: { inputs?: number; answered?: Promise<Answer>; path?: string } = {}): OwnedPage['inputRequests'] => ({
     inputs: fields.inputs ?? 1,
-    open: new Map([[{}, { method: 'POST', path: fields.path ?? '/api/cart', by: 'the click' }]]),
-    answered: () => fields.answered ?? Promise.resolve(),
+    open: new Map([[{}, {}]]),
+    unanswered: true,
+    answered: () => fields.answered ?? Promise.resolve({ method: 'POST', path: fields.path ?? '/api/cart' }),
   })
-  const none: OwnedPage['inputRequests'] = { inputs: 1, open: new Map(), answered: () => assert.fail('nothing open is waited for') }
-  const never = new Promise<void>(() => {})
+  const none: OwnedPage['inputRequests'] = { inputs: 1, open: new Map(), unanswered: false, answered: () => assert.fail('nothing open is waited for') }
+  const never = new Promise<never>(() => {})
   const base = { timeoutMs: 1000, stop: never, redact: (text: string) => text }
   // Looks that show each text in turn, the last one from then on, on a clock that moves 60 ms a look.
   const looks = (texts: readonly string[], served = new ServedObservations(), redactor?: Redactor) => {
@@ -1484,7 +1486,7 @@ describe('a check that passed before the app answered (R2)', () => {
     const stale = looks(['1'])
     const warning = await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...stale })
     assert.deepEqual([warning?.rule, warning?.reason, warning?.location, warning?.details], ['R2', 'stale_check', at, { request: 'POST /api/cart' }])
-    assert.equal(warning?.message, "Warning: R2 must-check\nThe check toHaveText (tests/cart.retest.ts:8) passed before the app answered POST /api/cart, sent by the click. After the answer: getByTestId('count') has text \"1\", expected \"0\". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.\nCheck for what the answer changes.")
+    assert.equal(warning?.message, "Warning: R2 must-check\nThe check toHaveText (tests/cart.retest.ts:8) passed before the app answered POST /api/cart. After the answer: getByTestId('count') has text \"1\", expected \"0\". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.\nCheck for what the answer changes.")
     assert.deepEqual(stale.seen, [undefined, { changes: 1, waitMs: 100 }, { changes: 2, waitMs: 100 }, { changes: 3, waitMs: 100 }], 'it kept looking for 150 ms, each look waiting for the page to change')
     const holds = looks(['0'])
     assert.equal(await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...holds }), undefined)
@@ -1493,13 +1495,14 @@ describe('a check that passed before the app answered (R2)', () => {
     assert.equal((await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...looks(['0', '1']) }))?.reason, 'stale_check', 'a page that changes a moment after the answer')
   })
 
-  test("an answer that does not come within the check's time, or two seconds, or a stop, leaves the test as it was", async () => {
+  test("an answer that does not come within the check's time, or one second, a failed request, or a stop, leave the test as it was", async () => {
     const shown = looks(['1'])
     const started = performance.now()
     assert.equal(await staleCheck({ ...base, timeoutMs: 30, pages: [['web', open({ answered: never })]], passed: [passed()], ...shown }), undefined)
+    assert.equal(await staleCheck({ ...base, pages: [['web', open({ answered: Promise.resolve(undefined) })]], passed: [passed()], ...shown }), undefined, 'every request failed, or the page closed')
     let reads = 0
-    // The clock reads 1990 ms past the deadline's start, so only a wait cut to two seconds ends at once.
-    const late = (): number => (reads++ === 0 ? 0 : 1990)
+    // The clock reads 990 ms past the deadline's start, so only a wait cut to one second ends at once.
+    const late = (): number => (reads++ === 0 ? 0 : 990)
     assert.equal(await staleCheck({ ...base, timeoutMs: 60_000, pages: [['web', open({ answered: never })]], passed: [passed()], look: shown.look, clock: late }), undefined)
     assert.equal(await staleCheck({ ...base, timeoutMs: 60_000, stop: Promise.resolve(), pages: [['web', open({ answered: never })]], passed: [passed()], ...shown }), undefined)
     assert.deepEqual(shown.seen, [])
@@ -1528,7 +1531,7 @@ describe('a check that passed before the app answered (R2)', () => {
     assert.equal(await staleCheck({ ...base, pages: [['web', open({ inputs: 2 })], ['admin', none]], passed: [passed(), admin], ...shown }), undefined)
     assert.deepEqual(shown.seen, [], "a POST of web's says nothing of admin's check, nor of a check web made before its last input")
     const warning = await staleCheck({ ...base, pages: [['admin', none], ['web', open({ inputs: 2, path: '/api/orders' })]], passed: [admin, passed({ inputs: 2, location: { ...at, line: 12 } })], ...looks(['1']) })
-    assert.match(warning?.message ?? '', /The check toHaveText \(tests\/cart\.retest\.ts:12\) passed before the app answered POST \/api\/orders,/)
+    assert.match(warning?.message ?? '', /The check toHaveText \(tests\/cart\.retest\.ts:12\) passed before the app answered POST \/api\/orders\. After/)
   })
 })
 

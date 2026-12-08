@@ -445,7 +445,8 @@ describe('advisory AI checks', async () => {
 
   // Beside a value check, an AI check never looked at the page, so each test also carries R2's warning.
   test('are shown by both reports though every test passed', () => {
-    assert.match(human.text, /! advisory fail .*passed with a warning\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n {6}Add an expect\(\) on the page for what the person should see at the end\.\n {6}! The advisory AI check evaluation-1 failed/)
+    assert.match(human.text, /! advisory fail .*passed with a warning\n {6}Warning: R2 must-check\n {6}! The advisory AI check evaluation-1 failed/)
+    assert.match(human.text, /! tests\/advisory\.retest\.ts › advisory fail {2}[^\n]+\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n {6}Add an expect\(\) on the page for what the person should see at the end\.\n {6}! The advisory AI check evaluation-1 failed/)
     assert.match(human.text, /\n {2}AI checks +1 advisory passed · 3 warnings\n/)
     assert.match(agent.text, /^warn tests\/advisory\.retest\.ts:\d+ advisory fail\n {2}Warning: R2 must-check\n {2}Nothing in this test checked the page\.\n {2}Add an expect\(\) on the page for what the person should see at the end\.\n {2}The advisory AI check evaluation-1 failed/m)
   })

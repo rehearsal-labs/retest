@@ -106,8 +106,8 @@ export function hollowChecksWarning(hollow: readonly HollowCheck[], location?: S
 }
 
 /** The warning of a check that passed before the app answered a request the test's input sent, and fails after the answer. */
-export function staleCheckWarning({ matcher, location, request, by, shows }: { matcher: string; location?: SourceLocation | undefined; request: string; by: string; shows: string }): TestWarning {
-  const happened = `The check ${matcher}${lineOf(location)} passed before the app answered ${request}, sent by ${by}. After the answer: ${shows}`
+export function staleCheckWarning({ matcher, location, request, shows }: { matcher: string; location?: SourceLocation | undefined; request: string; shows: string }): TestWarning {
+  const happened = `The check ${matcher}${lineOf(location)} passed before the app answered ${request}. After the answer: ${shows}`
   const message = ruleMessage(mustCheckRule, 'warning', { happened, todo: 'Check for what the answer changes.' })
   return { rule: mustCheckRule, reason: 'stale_check' satisfies MustCheckReason, message, ...(location === undefined ? {} : { location }), details: { request } }
 }

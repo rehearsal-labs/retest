@@ -855,13 +855,14 @@ describe('a run whose passes the runner did not all judge', async () => {
     assert.match(agent.text, /^retest: 1 passed, 3 passed with a warning \(4\) in .*, exit 0\n/)
   })
 
-  test('the human report prints each warning under its test, and again in one block at the end', () => {
-    assert.match(human.text, /\n {4}! acts and checks nothing {2}[^\n]+ {2}passed with a warning\n {6}Warning: R2 must-check\n {6}There are no checks in this test\.\n {6}Add an expect\(\) on the page for what the person should see at the end\.\n/)
+  test('the human report names each warning under its test, and words it once, in one block at the end', () => {
+    assert.match(human.text, /\n {4}! acts and checks nothing {2}[^\n]+ {2}passed with a warning\n {6}Warning: R2 must-check\n {4}! checks only a value /)
     assert.match(human.text, /\n {4}✓ checks the page {2}[^\n]+\n/)
     assert.doesNotMatch(human.text, /checks the page {2}[^\n]*\n {6}Warning/, 'a clean pass has no warning under it')
     const end = human.text.slice(human.text.indexOf('\n  Warnings  '))
     assert.match(end, /^\n {2}Warnings {2}3 tests passed with a warning\. Retest does not accept these tests as proof\.\n/)
     assert.match(end, /\n {4}! tests\/support\/files\/must-check\.retest\.ts › checks only a value {2}tests\/support\/files\/must-check\.retest\.ts:8\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n/)
+    assert.equal(human.text.slice(0, human.text.indexOf('\n  Warnings  ')).includes('There are no checks in this test.'), false, 'the words come only at the end')
     assert.equal(end.includes('checks the page '), false, 'a clean pass is not listed')
   })
 

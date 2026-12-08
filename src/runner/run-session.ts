@@ -1460,8 +1460,8 @@ export class RunSession {
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()])
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
-    // A pass with no other warning, outside a raw test, looks again at checks that may have read a page too early (R2).
-    const stale = (verdict ?? unsaved ?? attemptWarning({ body: report.checks, hostChecks: checked?.results ?? [], evaluations: [...evaluations.records] }, described.test.registered.location)) === undefined && this.#interruption === undefined && described.test.registered.raw !== true ? await running.staleCheck(this.#stopped.promise) : undefined
+    const unproven = attemptWarning({ body: report.checks, hostChecks: checked?.results ?? [], evaluations: [...evaluations.records] }, described.test.registered.location)
+    const stale = (verdict ?? unsaved ?? unproven) === undefined && this.#interruption === undefined && described.test.registered.raw !== true ? await running.staleCheck(this.#stopped.promise) : undefined
     if (pageLost(verdict)) await this.#hearLoss(pages)
     const browserLost = pages.some((page) => !this.#connected(page.browser))
     // A run that keeps a page leaves the one it chose open; its sessions stay held with it (`#releaseSessions`).
@@ -1487,8 +1487,7 @@ export class RunSession {
     const evaluated = [...evaluations.records]
     // Whether a pass proved anything is decided from the parent's own records alone: the body's checks it wrote, its host
     // checks and its AI checks. A test that failed, or whose cleanup failed, gets no warning on top.
-    const checks = { body: report.checks, hostChecks: checked?.results ?? [], evaluations: evaluated }
-    const warning = problem === undefined && cleanupFailures.length === 0 ? (attemptWarning(checks, described.test.registered.location) ?? stale) : undefined
+    const warning = problem === undefined && cleanupFailures.length === 0 ? (unproven ?? stale) : undefined
     // The test's own AI checks the parent recorded count as assertions, as they did in the test's process.
     const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {

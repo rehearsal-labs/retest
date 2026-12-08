@@ -264,7 +264,8 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
   // A test that used raw Playwright access says so under its line, whatever its status, with what it lost.
   const raw = rawLine(event.rawAccess, style)
-  return `    ${mark} ${name}${setup}${repeat}${variant}  ${style.dim(after)}${warnedWord}${unsteady}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
+  // A rule's warning is named by its first line: the rest, which can hold page text, waits for the last redaction (R1).
+  return `    ${mark} ${name}${setup}${repeat}${variant}  ${style.dim(after)}${warnedWord}${unsteady}\n${notes.join('')}${warningsUnder(ruleWarning && { ...ruleWarning, message: messageLines(ruleWarning.message)[0] ?? '' }, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
 }
 
 // What a test that used raw access lost, in one line under it, marked as its pass is: no rule's warning.

@@ -1263,7 +1263,7 @@ export class RunningTest {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
       const { check } = event
-      if (check !== undefined && recorded.locator !== undefined && !isPageCheck(check) && !isLayoutCheck(check) && !isScreenshotCheck(check)) this.#passedElements.push({ app, check, locator: recorded.locator, location: recorded.location, inputs: page?.inputRequests?.inputs })
+      if (check !== undefined && recorded.locator !== undefined && page?.inputRequests?.unanswered === true && !isPageCheck(check) && !isLayoutCheck(check) && !isScreenshotCheck(check)) this.#passedElements.push({ app, check, locator: recorded.locator, location: recorded.location, inputs: page.inputRequests.inputs })
     }
     this.#looking = undefined
     this.#options.emit(recorded, origin, named)
@@ -2111,31 +2111,31 @@ function asCleared(result: CommandResult, locator: LocatorRecipe): CommandResult
   return message === result.failure.message ? result : { ok: false, failure: { ...result.failure, message } }
 }
 
-/** A check of an element that passed: its app, check, locator and line, and how many inputs its app's page had then. */
-export type PassedElementCheck = { readonly app: string; readonly check: LocatorCheckRecord; readonly locator: LocatorRecipe; readonly location?: SourceLocation | undefined; readonly inputs: number | undefined }
+/** A check of an element that passed while its app's last input had a request with no response: the app's input count then. */
+export type PassedElementCheck = { readonly app: string; readonly check: LocatorCheckRecord; readonly locator: LocatorRecipe; readonly location?: SourceLocation | undefined; readonly inputs: number }
 
 /**
- * R2: once the app answered, within `timeoutMs` and two seconds, looks again at each check of an element that passed after
- * its app's last input while a request it sent was open. `look` gives its failure, redacted, and the page's change count.
+ * R2: once the app answered within `timeoutMs` and one second, looks again at each check of an element that passed after
+ * its app's last input while a request that input sent was open. `look` gives its failure, redacted, and the change count.
  */
 export async function staleCheck({ pages, passed, timeoutMs, stop, look, redact, clock = monotonicClock }: { pages: Iterable<readonly [string, OwnedPage['inputRequests']]>; passed: readonly PassedElementCheck[]; timeoutMs: number; stop: Promise<unknown>; look: (passed: PassedElementCheck, after: ObserveAfter | undefined) => Promise<{ readonly failure: Failure | undefined; readonly changes: number } | undefined>; redact: (text: string) => string; clock?: () => number }): Promise<TestWarning | undefined> {
-  const deadline = new Deadline(Math.min(timeoutMs, 2000), { clock })
+  const deadline = new Deadline(Math.min(timeoutMs, 1000), { clock })
   for (const [app, requests] of pages) {
-    const [request] = requests?.open.values() ?? []
-    const checks = passed.filter((check) => check.app === app && check.inputs === requests?.inputs)
-    if (requests === undefined || request === undefined || checks.length === 0) continue
+    const checks = requests === undefined || requests.open.size === 0 ? [] : passed.filter((check) => check.app === app && check.inputs === requests.inputs)
+    if (requests === undefined || checks.length === 0) continue
     const answered = await bounded(requests.answered(), deadline.waitToEndMs, stop)
     if (answered.status === 'stopped') return undefined
-    for (const check of answered.status === 'done' ? checks : []) {
+    const request = answered.status === 'done' ? answered.value : undefined
+    if (request === undefined) continue
+    for (const check of checks) {
       const failure = await lookAgain(check, look, clock)
-      if (failure !== undefined) return staleCheckWarning({ matcher: locatorCheck(check.check).matcher, location: check.location, request: redact(`${request.method} ${request.path}`), by: request.by, shows: failure.message })
+      if (failure !== undefined) return staleCheckWarning({ matcher: locatorCheck(check.check).matcher, location: check.location, request: redact(`${request.method} ${request.path}`), shows: failure.message })
     }
   }
   return undefined
 }
 
-// The check's failure once it failed on every look for 150 ms, or nothing once it held on a look that waited for the
-// page to change: a page may show something else for a frame as it redraws. An answer that never came changes nothing.
+// The check's failure once every look for 150 ms failed, or nothing once it held after a change: a redraw can blank a frame.
 async function lookAgain(passed: PassedElementCheck, look: Parameters<typeof staleCheck>[0]['look'], clock: () => number): Promise<Failure | undefined> {
   let after: ObserveAfter | undefined
   let failingSince: number | undefined

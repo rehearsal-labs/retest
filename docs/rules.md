@@ -57,27 +57,41 @@ A test that checked nothing on the page is never a clean pass.
 
 **A check that passed before the app answered.** A click can send a request, and a check right after it can read the page before the answer changes it.
 
-- Retest notes the requests each input sends: a click, tap, key press, typing, fill, check, select or drag.
+- Retest notes the requests each input action sends: a click, tap, key press, typing, fill, check, select or drag.
+  A select or `pressSequentially()` is one action, however many keys it types.
   It notes a fetch or XHR from the element's frame to that frame's own origin, with a method other than `GET`, `HEAD` or `OPTIONS`.
-  The request must start between the input and 50 ms after Retest's guard has judged it. A redirect is followed to its last hop.
+  The request must start between the moment Retest hands the input to the browser and 50 ms after Retest's guard has judged it.
+  That time includes the browser's own wait for the element to be ready. A redirect is followed to its last hop.
+- Only the requests of an app's last input action count. Each new action forgets the requests of the one before.
 - When a test passes with no other warning, Retest looks for such a request that is still open on an app.
-  It also needs an element check on that app that passed after the app's last input. Otherwise nothing is waited for.
-- With both, Retest waits for the answer, up to the assertion timeout and at most 2 seconds.
+  It also needs an element check on that app that passed after the app's last input, before that request had a response.
+  Otherwise nothing is waited for.
+- With both, Retest waits for the answer, up to the assertion timeout and at most 1 second.
+  Only a response is an answer. A request that failed or was cut off, or a page that closed, gives none, and the test passes clean.
 - Then it looks again at each element check on that app that passed after the last input, letting the page change for 100 ms.
   A check that holds stays clean. One that still fails after about 150 ms gives the warning (`stale_check`).
 - Page, layout and screenshot checks, popups, phone and Mac apps and raw tests are not looked at again.
 
 ```text
 Warning: R2 must-check
-The check toHaveText (cart.retest.ts:8) passed before the app answered POST /api/cart, sent by the click. After the answer: getByTestId('count') has text "1", expected "0". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.
+The check toHaveText (cart.retest.ts:8) passed before the app answered POST /api/cart. After the answer: getByTestId('count') has text "1", expected "0". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.
 Check for what the answer changes.
 ```
 
-What it does not see:
+The terminal names the warning under the test as it ends. Its words come once, in the Warnings block at the end of the run.
 
-- A request the input starts more than 50 ms after the guard judged it, such as a save that waits for typing to stop.
-- A check made before the app's last input. It is never looked at again.
-- A request with no answer in 2 seconds. It is left alone, and the test passes clean.
+What it costs: a test may wait up to 1 second at its end for the answer.
+That happens when its last input's request is still open, and a check passed before the request had a response.
+It holds for a request the input started from a worker or with `keepalive` too.
+
+Limits:
+
+- A request the input starts more than 50 ms after the guard judged it is not seen, such as a save that waits for typing to stop.
+- A check made before the app's last input is never looked at again.
+- A check that passed after the response's headers came, while its body was still on the way, is not looked at again.
+- A request with no answer in 1 second is left alone, and the test passes clean.
+- A check of something shown only while the app works, such as a spinner, a "Saving" text or a clock, gets the warning when the answer changes it.
+  After such a check, check what the answer changes.
 
 **To do:** add an `expect()` on what a person sees on the page, check that an element appeared before checking it disappeared, check for what an action's answer changes, and `await` every call.
 

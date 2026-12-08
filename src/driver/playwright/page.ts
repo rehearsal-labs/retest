@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, InputRequests, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
@@ -85,7 +85,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #guarded: Promise<void>
   // The runner looks before every action and holds it to one match (src/runner/before-action.ts).
   readonly runnerLooks = true as const
-  readonly inputRequests: InputRequests
+  get inputRequests(): InputRequestTracker { return this.#session.inputs }
 
   /** Whether the page's context emulates a touch screen, a popup's as its opener's. */
   emulatesTouch(timeoutMs: number): Promise<boolean> {
@@ -129,7 +129,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
     }
-    this.inputRequests = this.#session.inputs
     followProxy(opened.context, opened.proxy)
     // A popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
     // The windows of one Electron app share their context's events, the first window's included.

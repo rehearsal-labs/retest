@@ -1,5 +1,5 @@
 import type { Judging, Verdict } from '../../src/driver/playwright/guard.ts'
-import type { Request } from '../../src/driver/playwright/library.ts'
+import type { Page, Request } from '../../src/driver/playwright/library.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -328,7 +328,8 @@ describe('the requests an input sent (R2)', () => {
   type Frame = { parentFrame(): Frame | null; url(): string }
   const main: Frame = { parentFrame: () => null, url: () => 'http://shop.test/cart' }
   const inner: Frame = { parentFrame: () => main, url: () => 'http://shop.test/chat' }
-  const sent = (fields: { url?: string; method?: string; type?: string; frame?: Frame; navigation?: true; worker?: true; from?: Request; answer?: Promise<null> } = {}): Request =>
+  const cart = { method: 'POST', path: '/api/cart' }
+  const sent = (fields: { url?: string; method?: string; type?: string; frame?: Frame; navigation?: true; worker?: true; from?: Request; status?: number } = {}): Request =>
     ({
       url: () => fields.url ?? 'http://shop.test/api/cart?item=lamp',
       method: () => fields.method ?? 'POST',
@@ -337,20 +338,25 @@ describe('the requests an input sent (R2)', () => {
       serviceWorker: () => (fields.worker === true ? {} : null),
       frame: () => fields.frame ?? main,
       redirectedFrom: () => fields.from ?? null,
-      response: () => fields.answer ?? Promise.resolve(null),
+      existingResponse: () => (fields.status === undefined ? null : { status: () => fields.status }),
     }) as unknown as Request
-  const tracked = (): { tracker: InputRequestTracker; at: (ms: number) => void } => {
-    const tracker = new InputRequestTracker()
+  // A tracker of a page that tells of its requests and its end as Playwright's does, on a clock the test moves.
+  const tracked = (): { tracker: InputRequestTracker; at: (ms: number) => void; emit: (event: string, request?: Request) => void } => {
+    const heard = new Map<string, (request?: Request) => void>()
+    const page = { on: (event: string, listener: (request?: Request) => void): unknown => (heard.set(event, listener), page) }
+    const tracker = new InputRequestTracker(page as unknown as Page)
     let now = 0
     tracker.clock = () => now
-    return { tracker, at: (ms) => (now = ms) }
+    return { tracker, at: (ms) => (now = ms), emit: (event, request) => heard.get(event)?.(request) }
   }
+  // The answer a wait settled with, or `waits` while it has not settled.
+  const settled = (answer: Promise<unknown>): Promise<unknown> => Promise.race([answer, new Promise((resolve) => setImmediate(resolve, 'waits'))])
 
   test("only a fetch or XHR that may change something, to the input's origin from its frame, is the input's", () => {
     const { tracker } = tracked()
     tracker.requested(sent())
     assert.equal(tracker.open.size, 0, "a request before any input is the page's own")
-    tracker.sending('click', false, 'http://shop.test/cart')
+    tracker.sending('click', false, 'http://shop.test/cart', 1)
     const requests: [string, Request, boolean][] = [
       ['a POST by fetch', sent(), true],
       ['a PUT by XHR', sent({ type: 'xhr', method: 'PUT' }), true],
@@ -365,13 +371,13 @@ describe('the requests an input sent (R2)', () => {
     ]
     for (const [, request] of requests) tracker.requested(request)
     assert.deepEqual(requests.map(([name, request]) => [name, tracker.open.has(request)]), requests.map(([name, , marked]) => [name, marked]))
-    assert.deepEqual(tracker.open.get(requests[0]?.[1] ?? sent()), { method: 'POST', path: '/api/cart', by: 'the click' }, 'the path is as the browser sent it, without its query')
+    assert.deepEqual(tracker.open.get(requests[0]?.[1] ?? sent()), cart, 'the path is as the browser sent it, without its query')
     assert.equal(tracker.inputs, 1)
   })
 
   test('the window lasts from the send to 50 ms after the verdict; a hover opens none, and an input in a frame takes its own requests', () => {
     const { tracker, at } = tracked()
-    const ended = tracker.sending('fill', false, 'http://shop.test/cart')
+    const ended = tracker.sending('fill', false, 'http://shop.test/cart', 1)
     at(500)
     const slow = sent()
     tracker.requested(slow)
@@ -382,10 +388,10 @@ describe('the requests an input sent (R2)', () => {
     at(551)
     const late = sent()
     tracker.requested(late)
-    assert.deepEqual([slow, grace, late].map((request) => tracker.open.get(request)?.by), ['filling the field', 'filling the field', undefined])
-    tracker.sending('hover', false, 'http://shop.test/cart')
-    assert.equal(tracker.inputs, 1, 'a hover is no input')
-    tracker.sending('click', true, 'http://shop.test/chat')
+    assert.deepEqual([slow, grace, late].map((request) => tracker.open.has(request)), [true, true, false])
+    tracker.sending('hover', false, 'http://shop.test/cart', 2)
+    assert.deepEqual([tracker.inputs, tracker.open.size], [1, 2], 'a hover is no input')
+    tracker.sending('click', true, 'http://shop.test/chat', 3)
     const fromFrame = sent({ frame: inner })
     const fromPage = sent()
     tracker.requested(fromFrame)
@@ -393,29 +399,77 @@ describe('the requests an input sent (R2)', () => {
     assert.deepEqual([tracker.open.has(fromFrame), tracker.open.has(fromPage), tracker.inputs], [true, false, 2])
   })
 
-  test("a redirect is the input's to its last hop, and the wait for answers ends once every request ended", async () => {
+  test("only the last input action's requests count: a new action starts afresh, and the keys of one action are one", () => {
     const { tracker } = tracked()
-    const ended = tracker.sending('click', false, 'http://shop.test/cart')
-    const first = sent()
-    const failing = sent({ method: 'DELETE' })
-    tracker.requested(first)
-    tracker.requested(failing)
-    ended()
-    let answered = false
-    void tracker.answered().then(() => (answered = true))
-    // Playwright tells of the first hop's end, then of the next hop, which began long after the window.
-    tracker.ended(first)
-    const next = sent({ url: 'http://other.test/carts/7', from: first })
-    tracker.requested(next)
-    tracker.ended(failing)
-    await new Promise(setImmediate)
-    assert.deepEqual([...tracker.open.values()], [{ method: 'POST', path: '/api/cart', by: 'the click' }])
-    assert.equal(answered, false)
-    tracker.ended(next)
-    await new Promise(setImmediate)
-    assert.deepEqual([tracker.open.size, answered], [0, true])
-    tracker.ended(sent())
-    assert.equal(await Promise.race([tracker.answered().then(() => 'at once'), new Promise((resolve) => setImmediate(resolve, 'waits'))]), 'at once')
+    tracker.sending('click', false, 'http://shop.test/cart', 1)()
+    const clicked = sent()
+    tracker.requested(clicked)
+    // A select is typed key by key, each key a guarded input of the same command.
+    tracker.sending('press', false, 'http://shop.test/cart', 2)()
+    const firstKey = sent({ method: 'PUT' })
+    tracker.requested(firstKey)
+    tracker.sending('press', false, 'http://shop.test/cart', 2)()
+    const secondKey = sent({ method: 'PATCH' })
+    tracker.requested(secondKey)
+    assert.deepEqual([clicked, firstKey, secondKey].map((request) => tracker.open.has(request)), [false, true, true])
+    tracker.sending('press', false, 'http://shop.test/cart')
+    assert.equal(tracker.open.size, 0, 'an input no command sent is an action of its own')
+  })
+
+  test('a check passes too early only while a request of the last input has had no response', () => {
+    const { tracker } = tracked()
+    tracker.sending('click', false, 'http://shop.test/cart', 1)
+    assert.equal(tracker.unanswered, false, 'nothing was sent')
+    tracker.requested(sent({ status: 200 }))
+    assert.equal(tracker.unanswered, false, 'its headers came, so a page that waits for no body may show the answer')
+    tracker.requested(sent())
+    assert.equal(tracker.unanswered, true)
+  })
+
+  test('only a response answers: a failed request gives none, a redirect waits for its last hop, and a page that closes ends the wait', async () => {
+    const { tracker, at, emit } = tracked()
+    tracker.sending('click', false, 'http://shop.test/cart', 1)()
+    const [saved, failed] = [sent({ status: 200 }), sent({ method: 'DELETE' })]
+    emit('request', saved)
+    emit('request', failed)
+    const answer = tracker.answered()
+    emit('requestfailed', failed)
+    assert.equal(await settled(answer), 'waits')
+    emit('requestfinished', saved)
+    assert.equal(tracker.open.size, 0, 'a finished request leaves at once, with no round trip to the browser')
+    assert.deepEqual(await answer, cart)
+
+    tracker.sending('click', false, 'http://shop.test/cart', 2)()
+    const [early, lost] = [sent({ status: 200 }), sent()]
+    emit('request', early)
+    emit('request', lost)
+    emit('requestfinished', early)
+    const none = tracker.answered()
+    emit('requestfailed', lost)
+    assert.equal(await settled(none), undefined, 'an answer before the wait began, then a failure, is no answer')
+
+    tracker.sending('click', false, 'http://shop.test/cart', 3)()
+    const hop = sent({ status: 302 })
+    emit('request', hop)
+    const redirected = tracker.answered()
+    // Playwright tells of the first hop's end, then of the next hop, which begins long after the window.
+    emit('requestfinished', hop)
+    at(5000)
+    const next = sent({ url: 'http://other.test/carts/7', from: hop, status: 201 })
+    emit('request', next)
+    assert.equal(await settled(redirected), 'waits')
+    assert.deepEqual([...tracker.open.values()], [cart])
+    emit('requestfinished', next)
+    assert.deepEqual(await redirected, cart)
+
+    for (const [token, end] of [[4, 'close'], [5, 'crash']] as const) {
+      tracker.sending('click', false, 'http://shop.test/cart', token)
+      emit('request', sent())
+      const waiting = tracker.answered()
+      emit(end)
+      assert.deepEqual([await settled(waiting), tracker.open.size], [undefined, 0], `a page that ends with a ${end} fires no requestfailed`)
+    }
+    assert.equal(await settled(tracker.answered()), undefined, 'nothing open is no answer, at once')
   })
 })
 
