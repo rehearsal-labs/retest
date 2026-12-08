@@ -523,10 +523,10 @@ describe('the run call', () => {
     }
     const [strict, loose] = texts
     assert.equal(strict?.exitCode, 2)
-    assert.match(strict?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 2\nrun failed: 1 test passed with a warning, and this run is strict\. Retest does not accept these tests as proof\.\n {2}rule "R2"\n {2}warned 1\nWarning opens the page and checks nothing /)
+    assert.match(strict?.text ?? '', /^retest: 1 passed with a warning \(1\) in [\d.]+ ?m?s, exit 2\nrun failed: 1 test passed with a warning, and this run is strict\. Retest does not accept these tests as proof\.\n {2}rule "R2"\n {2}warned 1\nWarning opens the page and checks nothing /)
     assert.match(strict?.text ?? '', /\n {2}screen {3}not kept: The test did not fail, so no page was kept\.$/)
     assert.equal(loose?.exitCode, 0)
-    assert.match(loose?.text ?? '', /^retest: 1 passed with a warning \(1\) in \d+ ms, exit 0\nWarning opens the page and checks nothing /)
+    assert.match(loose?.text ?? '', /^retest: 1 passed with a warning \(1\) in [\d.]+ ?m?s, exit 0\nWarning opens the page and checks nothing /)
     assert.doesNotMatch(loose?.text ?? '', /run failed/)
   })
 
@@ -821,7 +821,7 @@ describe('a run through the session client', () => {
     assert.equal(made.holders[0]?.browsers.every((browser) => browser.closed), true, 'and closed the first screen')
     const shown = answerText(keptRun, second, Date.now())
     assert.equal(shown.exitCode, 1)
-    assert.match(shown.text, /^retest: 1 failed \(1\) in \d+ ms, exit 1\nFailed saves a draft /)
+    assert.match(shown.text, /^retest: 1 failed \(1\) in [\d.]+ ?m?s, exit 1\nFailed saves a draft /)
     assert.match(shown.text, /\n {2}screen {3}kept open as session s2 +next: look s2\nRetest closed s1 to start this run in a session holder of its own\.$/)
 
     const closed = await client.call({ call: 'close', args: {} })
