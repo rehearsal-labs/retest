@@ -193,8 +193,8 @@ function listNodes(nodes: readonly AriaNode[]): Listed[] {
   return listed
 }
 
-// The nodes a look keeps: the first `limit` elements, and the first `texts` lines with an element's test id under them
-// as a line. A line a person cannot see is left out, as is one an element kept shows unless a test id is on it.
+// The nodes a look keeps: the first `limit` elements, and the first `texts` lines in document order, an element's test id
+// under one a line of its own. A line a person cannot see is left out, as is one an element kept shows unless a test id is on it.
 async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequest, call: Call): Promise<PageTree> {
   const elements = listed.filter(({ line }) => line === undefined)
   const printed = new Set(elements.slice(0, request.limit).flatMap(({ node, value }) => [node.name, value]))
@@ -203,7 +203,8 @@ async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequ
   const nodes: TreeNode[] = []
   // The depths of the lines left out around the node now, whose nodes move up one level each.
   const out: number[] = []
-  let [element, place] = [0, 0]
+  // The lines read that a look would show, test ids under them included, past the limit too.
+  let [element, place, found] = [0, 0, 0]
   for (const { node, depth: listedDepth, value, line } of listed) {
     while ((out.at(-1) ?? -1) >= listedDepth) out.pop()
     const depth = listedDepth - out.length
@@ -219,9 +220,12 @@ async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequ
       out.push(listedDepth)
       continue
     }
-    nodes.push({ role: line, name: text, depth, states: id === null ? [] : [`testId=${id}`] }, ...ids.map((each) => ({ role: 'text', name: each.text, depth: depth + 1, states: [`testId=${each.id}`] })))
+    const shown = [{ role: line, name: text, depth, states: id === null ? [] : [`testId=${id}`] }, ...ids.map((each) => ({ role: 'text', name: each.text, depth: depth + 1, states: [`testId=${each.id}`] }))].slice(0, Math.max(0, request.texts - found))
+    if (shown.length === 0) out.push(listedDepth)
+    nodes.push(...shown)
+    found += 1 + ids.length
   }
-  return { nodes, left: Math.max(0, elements.length - request.limit) + Math.max(0, lines.length - request.texts) }
+  return { nodes, left: Math.max(0, elements.length - request.limit) + Math.max(0, lines.length - request.texts) + Math.max(0, found - request.texts) }
 }
 
 const linesSchema = s.array(s.nullable(s.object({ text: s.string(), shown: s.boolean(), id: s.nullable(s.string()), ids: s.array(s.object({ id: s.string(), text: s.string() })), password: s.boolean() })))

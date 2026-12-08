@@ -102,7 +102,7 @@ const casesPage = `<!doctype html><title>Cases · Tree test</title>
 <p style="position: absolute; left: -9999px">Away ${hiddenSecret}</p>
 <p>Saved</p><button>Saved</button><p data-testid="status">Saved</p>`
 
-const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}${Array.from({ length: 50 }, (_, index) => `<p>Note ${index + 1}</p>`).join('')}`
+const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}${Array.from({ length: 50 }, (_, index) => `<p>Note <b data-testid="note-${index + 1}">${index + 1}</b></p>`).join('')}`
 
 const signUpPage = `<!doctype html><title>Sign up · Try test</title>
 <h1>Sign up</h1>
@@ -442,7 +442,9 @@ for (const engine of engines) {
       assertOk(await goto(page, '/many'))
       const cut = await page.readTree({ limit: 60, texts: 40 }, 10_000)
       assert.ok(cut.ok, cut.ok ? '' : cut.failure.message)
-      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [100, 26], 'a heading and 75 links: 60 kept, 16 counted; 50 notes: 40 kept, 10 counted')
+      // 50 notes, a test id under each: 20 kept with theirs, 20 more read and counted with theirs, 10 not read counted alone.
+      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [100, 66], 'a heading and 75 links: 60 kept, 16 counted; the notes: 40 lines kept, 50 counted')
+      assert.deepEqual(cut.tree.nodes.slice(-2).map(treeLine), ['text "Note 20"', '  text "20" [testId=note-20]'])
       assertOk(await goto(page, '/form'))
       const part = await page.readTree({ within: { by: 'role', role: 'region', name: 'Cookies' }, limit: 60, texts: 40 }, 10_000)
       assert.ok(part.ok, part.ok ? '' : part.failure.message)

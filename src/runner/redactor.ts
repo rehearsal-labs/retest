@@ -68,6 +68,7 @@ export function learnedSoFar(): number {
 export class Redactor {
   readonly #names = new Map<string, string>()
   readonly #placeholders = new Set<string>()
+  readonly #plain = new Map<string, string>()
   /** Values and their placeholders by the value's first character, longest value first. */
   #byFirst = new Map<string, Known[]>()
 
@@ -79,6 +80,7 @@ export class Redactor {
   learn(name: string, value: string): void {
     if (value === '' || this.#names.get(value) === name) return
     valuesLearned += 1
+    this.#plain.set(value, name)
     for (const form of writtenForms(value)) this.#names.set(form, name)
     this.#placeholders.add(secretPlaceholder(name))
     const known = [...this.#names].map(([each, owner]) => ({ value: each, placeholder: secretPlaceholder(owner) }))
@@ -87,7 +89,16 @@ export class Redactor {
   }
 
   redact(text: string): string {
-    return this.active ? this.#scan(text, false).text : text
+    return this.#cutStart(this.active ? this.#scan(text, false).text : text)
+  }
+
+  // A text cut inside a value keeps no start of it: three characters or more before the cut mark that start a value are its placeholder.
+  #cutStart(text: string): string {
+    if (!text.endsWith('…')) return text
+    for (const [value, name] of this.#plain) {
+      for (let length = value.length; length >= 3; length -= 1) if (text.endsWith(`${value.slice(0, length)}…`)) return `${text.slice(0, -length - 1)}${secretPlaceholder(name)}…`
+    }
+    return text
   }
 
   /**
