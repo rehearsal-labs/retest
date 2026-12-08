@@ -1,4 +1,5 @@
 import type { RunStatus } from '../../protocol/events.ts'
+import type { RunResult } from '../../protocol/result.ts'
 import type { FailureCard } from '../failure-card.ts'
 import type { EvidenceState } from './evidence-status.ts'
 import type { Markup } from './markup.ts'
@@ -10,7 +11,8 @@ import { describeFileProblem, runFailureToShow } from '../failure-card.ts'
 import { describeBaselinesWritten, describeNarrowed, failureLabel, formatDetail, formatDuration, runNotes, testsRows, testTitle } from '../format.ts'
 import { countHostChecks } from '../host-checks.ts'
 import { describeBrowser, describeNative, describeNotEnforced, firstBrowsers, targetSummaries, unenforcedTargets, variantLabel } from '../targets.ts'
-import { countRawPassed, rawPassedSentence } from '../../protocol/raw-access.ts'
+import { countRawPassed, rawPassedSentence, rawPassMark, rawPassWords } from '../../protocol/raw-access.ts'
+import { capitalize } from '../../protocol/text.ts'
 import { countRuleWarned, countWarned, proofNote } from '../../protocol/warnings.ts'
 import { codeFrameView, failureView } from './failure-view.ts'
 import { evidenceLabel } from './evidence-status.ts'
@@ -25,9 +27,14 @@ const runWords: Record<RunStatus, { mark: string; word: string; tone: string }> 
   unsteady: { mark: '~', word: 'Unsteady', tone: 'unsteady' },
 }
 
-/** How a run ended, in words, as the page title and heading say it. */
-export function runStatusWord(status: RunStatus): string {
-  return runWords[status].word
+/**
+ * How a run ended, in words, as the page title and heading say it. A run whose every passed test used raw access passed
+ * with raw access, never cleanly (D151).
+ */
+export function runStatusWords(result: RunResult): { readonly mark: string; readonly word: string; readonly tone: string } {
+  const passed = result.files.flatMap((file) => file.tests).filter((test) => test.status === 'passed')
+  if (result.status === 'passed' && passed.length > 0 && countRawPassed(passed) === passed.length) return { mark: rawPassMark, word: capitalize(rawPassWords), tone: 'raw' }
+  return runWords[result.status]
 }
 
 /**
@@ -40,7 +47,7 @@ export function runStatusWord(status: RunStatus): string {
  */
 export function runSummaryView(entries: readonly TestEntry[], context: ReportContext): Markup {
   const { result } = context.input
-  const { mark, word, tone } = runWords[result.status]
+  const { mark, word, tone } = runStatusWords(result)
   const notes = runNotes(result)
   const exit = `Exit ${result.exitCode}${notes.length === 0 ? '' : ` · ${notes.join(', ')}`}`
   const heading = html`<div class="run-head"><h1>Retest run <span class="status status-${tone}">${mark} ${word}</span></h1><span class="status status-${tone}">${exit}</span></div>`

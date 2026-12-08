@@ -503,13 +503,13 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
 /**
  * A command only a driver that declares its capability takes, through `executeAdded`, never through `execute`: moving
  * the focus onto an element (`focus`) or off it (`blur`), scrolling an element into view, waiting for a load state of
- * the page's document, and a call of `page.mouse`, `page.clock` or `page.request`. A `clear` reaches a page as the
- * `fill('')` it is.
+ * the page's document, and a call of `page.mouse`, `page.clock`, `page.request`, cookies or storage. A `clear` reaches a
+ * page as the `fill('')` it is.
  */
-export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' | 'mouse' | 'clock' | 'request' }>
+export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' | 'mouse' | 'clock' | 'request' | 'storage' }>
 
 export function isAdded(command: PageCommand): command is AddedCommand {
-  return ['focus', 'blur', 'scrollIntoView', 'observeLoadState', 'mouse', 'clock', 'request'].includes(command.kind)
+  return ['focus', 'blur', 'scrollIntoView', 'observeLoadState', 'mouse', 'clock', 'request', 'storage'].includes(command.kind)
 }
 
 /** A document a route of the test answered: the route's pattern as the record names it, and the address, origin and path. */

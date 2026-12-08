@@ -51,6 +51,7 @@ import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } 
 import { pressProblem } from '../protocol/press-keys.ts'
 import { tapRefusal } from './touch-pointer.ts'
 import { pointerOptionsOf, pointerRecordOf } from '../protocol/pointer.ts'
+import { isPlainObject, jsonOf } from '../protocol/schema.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
@@ -1988,6 +1989,17 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       return { call: { method: command.method, ...(command.time === undefined ? {} : { time: command.time }) } }
     case 'request':
       return { call: { method: command.method, url: command.url.split(/[?#]/)[0] ?? command.url } }
+    case 'storage': {
+      // The names of the cookies and items a call gave or read, so its step holds no value: an item's name where the call
+      // takes one, the cookies it added or set, and the cookies or items it read.
+      const named = (list: unknown): string[] => (Array.isArray(list) ? list.flatMap((each) => (isPlainObject(each) && typeof each['name'] === 'string' ? [each['name']] : [])) : [])
+      const given = jsonOf(command.args ?? '[]')
+      const first: unknown = Array.isArray(given) ? given[0] : undefined
+      const cookies = command.method === 'addCookies' ? first : command.method === 'setStorageState' && isPlainObject(first) ? first['cookies'] : undefined
+      const read = jsonOf(result.ok && result.kind === 'storage' ? (result.value ?? 'null') : 'null')
+      const names = [...(command.method.endsWith('Item') && typeof first === 'string' ? [first] : []), ...named(cookies), ...named(isPlainObject(read) ? read['cookies'] : read)]
+      return { call: { method: command.method, ...(names.length === 0 ? {} : { names }) } }
+    }
     default:
       return {}
   }

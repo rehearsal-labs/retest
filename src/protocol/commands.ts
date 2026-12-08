@@ -31,9 +31,10 @@ export const typedAs = ['keys', 'text'] as const
 
 export type TypedAs = (typeof typedAs)[number]
 
-/** The members of Playwright's `page.mouse` and `page.clock` a test calls, by their own names. */
+/** The members of Playwright's `page.mouse`, `page.clock`, cookies and storage a test calls, by their own names. */
 export const mouseMethods = ['move', 'down', 'up', 'click', 'dblclick', 'wheel'] as const
 export const clockMethods = ['install', 'fastForward', 'runFor', 'pauseAt', 'resume', 'setFixedTime', 'setSystemTime'] as const
+export const storageMethods = ['cookies', 'addCookies', 'clearCookies', 'storageState', 'setStorageState', 'localStorage.getItem', 'localStorage.setItem', 'localStorage.removeItem', 'localStorage.clear', 'localStorage.items', 'sessionStorage.getItem', 'sessionStorage.setItem', 'sessionStorage.removeItem', 'sessionStorage.clear', 'sessionStorage.items'] as const
 
 /** The options of `page.request`. `secrets` names each header, form field or query parameter the runner fills in. */
 type ApiRequestRecord = { data?: string; form?: Values; headers?: Values; params?: Values; secrets?: RequestSecret[]; failOnStatusCode?: boolean; maxRedirects?: number }
@@ -120,10 +121,11 @@ export type PageCommand =
   | { kind: 'focus'; locator: LocatorRecipe }
   | { kind: 'blur'; locator: LocatorRecipe }
   | { kind: 'scrollIntoView'; locator: LocatorRecipe }
-  /** `page.mouse`, `page.clock` and `page.request` as the test called them. A wheel's `x` and `y` are its distance. */
+  /** Playwright's mouse, clock, requests, cookies and storage as the test called them. A wheel's `x` and `y` are its distance. */
   | { kind: 'mouse'; method: (typeof mouseMethods)[number]; x?: number; y?: number; button?: MouseButton; clickCount?: number; delay?: number; steps?: number }
   | { kind: 'clock'; method: (typeof clockMethods)[number]; time?: number | string }
   | { kind: 'request'; method: string; url: string; options?: ApiRequestRecord }
+  | { kind: 'storage'; method: (typeof storageMethods)[number]; args?: string }
   /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts; near?: true }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
@@ -244,6 +246,7 @@ export type CommandResult =
   | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; masks?: boolean; page?: PageFacts }
   | { ok: true; kind: 'focus' | 'blur' | 'scrollIntoView' | 'mouse' | 'clock'; page?: PageFacts }
   | { ok: true; kind: 'request'; response: ApiResponseRecord; page?: PageFacts }
+  | { ok: true; kind: 'storage'; value?: string; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; values?: string[]; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -353,6 +356,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('mouse'), method: s.enum(mouseMethods), x: s.optional(s.number()), y: s.optional(s.number()), button: s.optional(mouseButtonSchema), ...mouseCounts }),
   s.object({ kind: s.literal('clock'), method: s.enum(clockMethods), time: s.optional(s.union([s.number(), s.string()])) }),
   s.object({ kind: s.literal('request'), method: s.string(), url: s.string(), options: s.optional(requestOptionsSchema) }),
+  s.object({ kind: s.literal('storage'), method: s.enum(storageMethods), args: s.optional(s.string()) }),
   s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema), near: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
   s.object({
@@ -411,6 +415,7 @@ export const actionKindSchema: Schema<ActionKind> = s.enum([
   'mouse',
   'clock',
   'request',
+  'storage',
 ])
 
 export const observationSchema: Schema<Observation> = s.object({
@@ -448,6 +453,7 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['fill', 'clear', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), field: s.optional(s.string()), masks: s.optional(s.boolean()), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['focus', 'blur', 'scrollIntoView', 'mouse', 'clock']), page }),
   s.object({ ok: s.literal(true), kind: s.literal('request'), response: apiResponseSchema, page }),
+  s.object({ ok: s.literal(true), kind: s.literal('storage'), value: s.optional(s.string()), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), values: s.optional(s.array(s.string())), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
@@ -597,6 +603,8 @@ export function describeCommand(command: PageCommand): string {
       if (requestMethods.has(method)) return `page.request.${method}(${stringLiteral(command.url)})`
       return `page.request.fetch(${stringLiteral(command.url)}, { method: ${stringLiteral(command.method)} })`
     }
+    case 'storage':
+      return `page${command.method.includes('.') ? '' : '.context()'}.${command.method}()`
     case 'observeLoadState':
       return `a wait for the page's ${command.state === 'commit' ? 'commit' : stringLiteral(command.state)} state`
   }
