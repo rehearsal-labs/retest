@@ -37,10 +37,8 @@ import { recordingRun, recordingSkip } from './recording-harness.ts'
 import { describeProbe, describeStall, framesBetween, probeFrames } from './capture-probe.ts'
 
 // Lane B5 on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
-// layout measure read where the page's own scripts cannot fake it, frames by each engine's route, a recording made in
-// Retest's own process with Playwright's ffmpeg, and the pause around a secret, proven with canary colours: the page is
-// blue, red while its field holds text, green once the field is empty. No kept frame and no frame of the video may be
-// red.
+// layout measure read where the page's own scripts cannot fake it, frames by each engine's route, and a recording made in
+// Retest's own process with Playwright's ffmpeg.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 
@@ -529,7 +527,7 @@ async function recordingOn(t: TestContext, engine: WebEngine, url: string, optio
   const recorder = new AttemptRecorder({
     media: () => media, runId: 'capture-run', runFolder, ...identity,
     settings: { ...defaultRecordingSettings, record: true, fps: 10, size: { width: 320, height: 240 } },
-    records: () => true, withheldFrom: () => undefined, clock, sequences: new ArtifactSequences(),
+    records: () => true, withheldFrom: () => undefined, marks: new Map(), clock, sequences: new ArtifactSequences(),
     timeouts: { start: setupMs, stop: closeMs, deadline: closeMs, finish: closeMs + 5000, release: closeMs },
     keepFrames: true, emit: (event) => void events.push(event),
     ...(options.runSignal === undefined ? {} : { runSignal: options.runSignal }),

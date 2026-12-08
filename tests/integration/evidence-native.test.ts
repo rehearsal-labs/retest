@@ -40,7 +40,7 @@ test('secret fill', {apps:['${app}']}, async ({${app}:page}) => {
 
 test('a timed-out native tree observation retains its original deadline and failure without another read', assertNativeObservationTimeoutDeadline)
 
-test(`recorded evidence on real ${target} and matching recording-off verdicts`, { timeout: 900000, skip: unavailable }, async t => {
+test(`recorded evidence on real ${target}, with matching recording-off verdicts`, { timeout: 900000, skip: unavailable }, async t => {
   mkdirSync(proofRoot, { recursive: true })
   if (target === 'macos') assert.deepEqual(await processesWith('/TaskDesk.app/Contents/MacOS/TaskDesk'), [], 'never adopt an existing TaskDesk')
   const before = await listSimulators(systemTools, { timeoutMs:30000 })
