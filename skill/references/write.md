@@ -16,8 +16,9 @@ Build the test one line at a time on a real screen, and keep only the lines Rete
 
 6. Close the screen: `retest session close s1`.
 7. Write the kept lines into one file, such as `tests/checkout.retest.ts`, in the shape `retest guide shape` shows, and run it: `retest run tests/checkout.retest.ts`.
+8. Prove it fails when the feature breaks: `retest verify tests/checkout.retest.ts`. For each mutant that survived, add a check of what its request or step changes, and verify again.
 
-A test is done when `retest run` passes it cleanly, with no warning.
+A test is done when `retest run` passes it cleanly, with no warning, and `retest verify` finds no mutant that survived.
 
 ## Lines that pass Retest's rules
 

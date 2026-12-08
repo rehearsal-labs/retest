@@ -1,10 +1,10 @@
 # The shape of a test
 
 A test is one file ending in `.retest.ts`. It does what a person would do, and ends with a check of
-what that person should see. It imports what it uses from `@rehearsal-labs/retest`.
+what that person should see. It imports what it uses from `retest`.
 
 ```ts
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test('pays for a cart', async ({ page }) => {
   await page.goto('/sign-in')

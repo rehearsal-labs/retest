@@ -3,33 +3,46 @@
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rehearsal-labs/retest/main/docs/assets/retest-dark.svg">
     <img alt="retest" src="https://raw.githubusercontent.com/rehearsal-labs/retest/main/docs/assets/retest-light.svg" width="600">
   </picture>
-  <br>
-  by <a href="https://rehearsal.dev"><b>Rehearsal</b></a>
 </p>
 
-<p align="center">
-  <b>One test across web, mobile and desktop.</b>
-</p>
+<p align="center"><b>The open-source deterministic verification engine for coding agents.</b></p>
 
-Retest drives browsers through Playwright and holds every test to [nine rules](docs/rules.md). Retest is built for software engineers and coding agents. Every run saves its events so you can read them without rerunning tests. Coding agents can keep a failing page open, look at it and try a line.
-
-## Install
-
-Retest runs on Node.js 24.12 or later on macOS, Linux or Windows x64.
+End-to-end tests for web, phone and desktop apps, held to rules that refuse a pass the test did not prove. Retest runs new `.retest.ts` files, and your existing Playwright `.spec.ts` files with `--playwright`.
 
 ```sh
-npx --yes @rehearsal-labs/retest init --yes --browser chromium
-npx retest install --with-deps chromium
+npx retest score http://localhost:3000
+npx retest verify --playwright
+npx retest init
 ```
 
-At an interactive terminal, run `npx @rehearsal-labs/retest init` to answer prompts (default browser: Google Chrome). Once your app runs at `http://localhost:3000` or `start` is set in `retest.config.ts`, check the setup with `npx retest doctor`.
+- `score` rates how testable a web page is, out of 100, and lists the fixes worth the most points.
+- `verify` runs each passing browser test again with its last write request failing, then with its last input step skipped, and names every test that still passes. It reads the app from `retest.config.ts`, or from `--base-url` and `--browser`.
+- `init` writes a config, an example test, and the skill that teaches Claude Code, Codex and Cursor to use Retest.
 
-## First test
+## What Retest refuses to pass
 
-Save this test as `tests/task.retest.ts`:
+When a model writes the code and a model decides the tests pass, nothing was verified. Retest's own process judges every check, on a look at the page it took itself. Each refusal or warning names its rule and says what to do, and a warning fails the run unless you turn strict runs off.
+
+- A secret leaving the run. Retest types it only on allowed origins, and every text record shows `{{name}}` (R1).
+- A test that checks nothing on the page (R2).
+- A check that passed only because it ran before the app answered (R2, `stale_check`).
+- A pass decided by a model. No model acts on the page either (R3).
+- A lost browser, an unfinished step, or an input nobody knows arrived (R4).
+- A failure, even one the test caught. A test that passes only on a retry is `unsteady` (R5).
+- A check judged by the test's own code, such as a predicate function or a script in the page (R6).
+- A forced click, or a click on a covered, hidden or disabled element (R7).
+- A dialog or file picker nobody waited for (R8).
+- In a `.retest.ts` file, a name or text that matches only part of what the page shows (R9).
+- A test that still passes when `retest verify` fails its last write request or skips its last input step (`mutant_survived`).
+
+A test that asks for Playwright's own page with `{ raw: true }` gives up R7, R8 and its secrets, and its result says so. Read [the nine rules](docs/rules.md) and their limits.
+
+## Start
+
+Retest runs on Node.js 24.12 or later on macOS, Linux or Windows x64. Save this test as `tests/task.retest.ts`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -39,35 +52,19 @@ test('saves a task', async ({ page }) => {
 })
 ```
 
-Run it:
+Set up the project, install Chromium, run the test, and check that it fails when saving breaks:
 
 ```sh
+npx --yes retest init --yes --browser chromium
+npx retest install --with-deps chromium
 npx retest run
+npx retest verify tests/task.retest.ts
 ```
 
-## What Retest refuses to pass
-
-- A test that checks nothing on the page fails the run.
-- A model never acts on the page or passes a test.
-- Nothing in a run turns a failure, unfinished step or lost browser into a pass.
-- Retest refuses forced clicks and clicks on covered, hidden or disabled elements.
-- A dialog or file picker nobody waited for fails the test.
-- Secrets stay out of test code, and every text Retest writes shows them as `{{name}}`.
-
-## Documentation
-
-- [Get started](docs/start.md): install Retest, configure apps and run your first test.
-- [Write tests](docs/write.md): locators, actions, matchers, secrets, inboxes and routes.
-- [Run tests](docs/run.md): filters, browsers, parallelism, timeouts, reporters and exit codes.
-- [Fix failures](docs/fix.md): inspect runs, open HTML reports and debug on a live screen.
-- [CI and containers](docs/ci.md): GitHub Actions, Ubuntu AppArmor and Docker.
-- [Trust rules](docs/rules.md): the nine rules (R1 to R9) and raw Playwright access.
-- [From Playwright](docs/from-playwright.md): run `.spec.ts` files with `--playwright` and key differences.
-- [Phones and desktop](docs/phones-and-desktop.md): iOS simulators, macOS apps, Electron and Android status.
-- [Coding agents](docs/coding-agents.md): `--keep`, `retest session`, skills and `retest mcp`.
-- [Reference](docs/reference/README.md): full CLI, config, API, matcher, artifact and host lists.
-- [Architecture](https://github.com/rehearsal-labs/retest/blob/main/docs/architecture.md) and [Contributing](https://github.com/rehearsal-labs/retest/blob/main/CONTRIBUTING.md).
+Documentation: [get started](docs/start.md), [write tests](docs/write.md), [run tests](docs/run.md), [fix failures](docs/fix.md), [CI and containers](docs/ci.md), [from Playwright](docs/from-playwright.md), [phones and desktop](docs/phones-and-desktop.md), [coding agents](docs/coding-agents.md) and the [reference](docs/reference/README.md). On GitHub: [architecture](https://github.com/rehearsal-labs/retest/blob/main/docs/architecture.md) and [contributing](https://github.com/rehearsal-labs/retest/blob/main/CONTRIBUTING.md).
 
 ## License
 
-[Apache-2.0](LICENSE). Built by [Rehearsal](https://rehearsal.dev). You never need Rehearsal to use Retest.
+[Apache-2.0](LICENSE). Retest runs on your own machine and needs no account. Want agents that explore your app, check each pull request, repeat every failure blind before calling it a bug, and write Retest tests from the flows you save? Request early access at [rehearsal.dev](https://rehearsal.dev).
+
+Thanks to Blake Embrey, who published the earlier `retest` package on npm and passed the name on.
