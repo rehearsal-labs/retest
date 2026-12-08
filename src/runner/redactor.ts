@@ -20,10 +20,10 @@ type Known = { value: string; placeholder: string }
 // The text a page or a person can write a secret into: failure messages and details, what an assertion expected
 // and saw, what a look observed, every address, since a page puts what it was given into its path or query, what a
 // host writes into a check, and the text a locator matches, under `writtenKeys`. A message's subject, and the subject
-// a test asked an inbox for, are free text. Page titles are free text too, under `titleKeys`. Identifiers Retest makes
-// itself (ids, names, test ids, variants, file paths) are never rewritten. A config's lock names are written by a
-// person too, and travel with every attempt that holds them.
-const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer', 'names'])
+// a test asked an inbox for, are free text, and so is a native app's element as a look describes it. Page titles are
+// free text too, under `titleKeys`. Identifiers Retest makes itself (ids, names, test ids, variants, file paths) are
+// never rewritten. A config's lock names are written by a person too, and travel with every attempt that holds them.
+const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer', 'names', 'element'])
 
 // A host writes a check's text, name and path itself, and holds the run's secrets, so each is free text wherever
 // a check is recorded. The page is still asked for the text, and the path still matched, as written. A locator's
@@ -193,7 +193,7 @@ export class Redactor {
 
   /** An observation with the page text in it redacted, as the test process receives one, a check's and a read's text facts included. */
   redactObservation(observation: Observation): Observation {
-    const { text, value, items, near, facts, textWithheld } = observation
+    const { text, value, items, near, facts } = observation
     return {
       ...observation,
       text: text === null ? null : this.redact(text),
@@ -201,7 +201,6 @@ export class Redactor {
       items: items.map((item) => ({ ...item, text: this.redact(item.text) })),
       ...(near === undefined ? {} : { near: near.map((each) => this.redact(each)) }),
       ...(facts === undefined ? {} : { facts: this.#redactFacts(facts) }),
-      ...(textWithheld === undefined ? {} : { textWithheld: { text: textWithheld.text === null ? null : this.redact(textWithheld.text), items: textWithheld.items.map((each) => this.redact(each)) } }),
     }
   }
 

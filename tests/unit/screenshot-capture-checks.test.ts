@@ -15,6 +15,7 @@ import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readScreenshotCall } from '../../src/assertions/screenshot.ts'
 import { ScreenshotLoopSource } from '../../src/media/capture.ts'
+import { decidePixels, defaultAppPixelRules } from '../../src/media/policy.ts'
 import { allowedPixels, baselineFile, maskRgb, screenshotCheck, screenshotCheckProblem, screenshotNameProblem, screenshotRequestProblem } from '../../src/protocol/screenshot.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptScreenshots, ScreenshotBaselines } from '../../src/runner/screenshot-baselines.ts'
@@ -169,11 +170,12 @@ describe('screenshot checks and baselines', () => {
     assert.ok(!broken.ok && !broken.missing && /is not a picture Retest reads: The file is not a PNG/.test(broken.problem))
   })
 
-  test('two checks of one name keep their own pictures until each is judged, settle only 100 ms apart, and an unreadable picture ends the check', async (t) => {
+  test('two checks of one name keep their own pictures until each is judged, settle only 100 ms apart, a marked session attaches none, and an unreadable picture ends the check', async (t) => {
     const folder = mkdtempSync(join(tmpdir(), 'retest-pictures-'))
     t.after(() => rmSync(folder, { recursive: true, force: true }))
     const store = RunStore.create(join(folder, 'run'))
     t.after(() => store.close())
+    let marked = false
     const context: PagesContext = {
       store,
       timeouts: defaultTimeouts,
@@ -186,6 +188,7 @@ describe('screenshot checks and baselines', () => {
       redact: (text) => text,
       testId: 'tests/a.retest.ts > a',
       attemptId: 'attempt1',
+      pixels: { decide: (identity, use) => decidePixels(defaultAppPixelRules, marked, identity.app, use) },
     }
     const browser = new FakeBrowser({}, { executablePath: '/fake/chromium', logFile: join(folder, 'browser.log'), headless: true })
     const red = { width: 2, height: 1, data: Uint8Array.of(255, 0, 0, 255, 255, 0, 0, 255) }
@@ -227,6 +230,9 @@ describe('screenshot checks and baselines', () => {
     const judgedA = screenshots.settle({ passed: false, check: { matcher: 'toHaveScreenshot', name: 'page' }, observationId: 'o4' })
     assert.deepEqual(judgedA.attachments?.map((attachment) => attachment.name), ['actual'])
     assert.deepEqual(readPng(readFileSync(join(store.directory, judgedA.attachments?.[0]?.path ?? ''))).data, red.data)
+    // The same failed check of a marked session leaves no picture for the card to name.
+    marked = true
+    assert.deepEqual(screenshots.settle({ passed: false, check: { matcher: 'toHaveScreenshot', name: 'page' }, observationId: 'o8' }), {})
     const unreadable = await look('broken', 'o7')
     assert.match(unreadable.unreadable ?? '', /^The browser's picture of broken is not a PNG Retest reads: The file is not a PNG/)
     assert.equal(screenshotCheck({ matcher: 'toHaveScreenshot', name: 'page' }).done(unreadable), true)

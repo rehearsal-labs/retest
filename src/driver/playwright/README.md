@@ -220,19 +220,6 @@ context's requests from the cache. A refusal's name goes to Playwright as it is.
 fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
 "Blocked by Web Inspector". The page's code reads each one as a failed request.
 
-`PageSession.madeUpReader(field)` names the first document that can read a secret's field and that a made-up response
-served, by a route of the page or of its context, or that Retest cannot tell from one (`network-documents.ts`): the
-field's own document, any document of the field's origin in the page's frames, and the same in each
-page along its chain of openers. Nothing is followed in a context that never has a route; from its first route on,
-every page of the context is followed from the moment Retest sets it up, and navigations are heard on the context, so a
-popup's first document is known even when it comes before Playwright tells of the popup. A document with no address of
-its own (`about:blank`, `srcdoc`) counts as made up when the document that wrote it does, a popup's first one when its
-opener's does. A document at an address a route answered with a document earlier in the context counts as made up too:
-WebKit gives such a document again from its cache after `unroute`, with an answer that looks like the server's. So does
-one Retest cannot tell, which committed before its answer or with none Retest saw. A move within a document keeps its
-standing. Retest refuses a secret where such a document can read the field (R1); a real page that runs a script a
-made-up response served is not refused.
-
 The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
 (C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
 and password are never passed, and a failure names the proxy by its address alone. A `goto` the proxy failed, rather
@@ -288,16 +275,9 @@ alone included, which is no navigation; the runner hands it, redacted, to the te
 A read of the test's (C-069) is a look like any other, through the look engine, with the facts it needs asked for in the
 same selector and read in the same task, in Playwright's own world: an attribute, `textContent`, `innerText`, a field's
 value, every match's text. Only an element's box is Playwright's own measure, `boundingBox()`, taken right after the
-look, since it is relative to the main frame's viewport whatever frame the element is in. R1: a password field's value,
-and the value or the text of a field a secret was typed into, are never read; after every secret fill the driver notes
-the field in its document's look engine (`markSecretField`), and a read of it answers `withheld` in place of the fact,
-and keeps the field's value out of its own look too. The engine also leaves out every fact of such a field or a password
-field that can hold what was typed (`withholdTyped`), and gives a look's text with `[withheld]` in place of a secret
-field's (`textWithheld`). Before each look of a page with frames, every frame notes its password fields
-(`notePasswordFieldsInFrames`), and a field that takes a password field's place, by a name it shares or by its place,
-counts as one (docs/rules.md, R1). The waits are the runner's; the driver keeps one of them, a load
-state of the page's document, with Playwright's `waitForLoadState`, which the runner sends once no other document is on
-its way.
+look, since it is relative to the main frame's viewport whatever frame the element is in. The waits are the runner's;
+the driver keeps one of them, a load state of the page's document, with Playwright's `waitForLoadState`, which the
+runner sends once no other document is on its way.
 
 `focus()` goes only where a person could put the focus (R7, C-070b): the readiness read actions use, in
 Playwright's own world, waits until the element is visible, enabled and not covered at its centre; then one more such

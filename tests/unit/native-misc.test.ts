@@ -228,15 +228,13 @@ describe('native capture', () => {
     if (!start.ok) assert.match(start.reason, /the display could not be read/)
   })
 
-  test('a native source ends when its app stops or its launch changes, including while suspended', async () => {
+  test('a native source ends when its app stops or its launch changes', async () => {
     for (const change of ['stopped', 'relaunched'] as const) {
       const session = new FakeSession()
       const frames: CapturedFrame[] = []
       const reasons: string[] = []
-      let suspended = false
       const source = sessionFrameSource(session, identity, 'executor-screen')
-      assert.equal((await source.start({ ...capture(frames, reasons), withheld: () => suspended })).ok, true)
-      suspended = true
+      assert.equal((await source.start(capture(frames, reasons))).ok, true)
       if (change === 'stopped') session.appStatus.expectedRunning = false
       else session.appStatus.generation += 1
       await until(() => reasons.length > 0, `capture to end on ${change}`)

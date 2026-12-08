@@ -589,8 +589,8 @@ describe('evaluation secret pixel policy', () => {
   const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
   const png = readFileSync(new URL('../../fixtures/evaluation-corpus/captures/screenshots/chromium-saved.png', import.meta.url))
 
-  for (const masks of [undefined, false] as const) {
-    test(`a secret typed into a field that ${masks === false ? 'shows its text gives the judge no screenshot' : 'masks its text leaves the screenshot to the judge'}`, async (t) => {
+  for (const masks of [true, false] as const) {
+    test(`a secret typed into a field that ${masks ? 'masks its text leaves the screenshot to the judge' : 'shows its text gives the judge no screenshot'}`, async (t) => {
       let screenshots = 0
       const screenshot = FakePage.prototype.screenshot
       FakePage.prototype.screenshot = async () => { screenshots++; return png.slice() }
@@ -610,18 +610,18 @@ describe('evaluation secret pixel policy', () => {
           await test.evaluate({ requirement: { pass: 'The page shows a saved state.' }, evidence: { capture: 'screenshot' } })
         })`,
       })
-      const run = await runProject(root, { files: ['tests/secret.retest.ts'], env: { RETEST_CLOSEOUT_PASSWORD: randomUUID() }, ...(masks === undefined ? {} : { fake: { fillMasks: masks } }) })
+      const run = await runProject(root, { files: ['tests/secret.retest.ts'], env: { RETEST_CLOSEOUT_PASSWORD: randomUUID() }, fake: { fillMasks: masks } })
       const result = run.result.files[0]?.tests[0]
       const evaluation = result?.evaluations?.[0]
       assert.ok(evaluation !== undefined, `${result?.failure?.class}: ${result?.failure?.message}`)
       assert.equal(eventsOfType(run.events, 'recording.started').length, 0)
-      if (masks === undefined) {
+      if (masks) {
         assert.equal(fakeCalls.filter((call) => call.tag === tag).length, 1, 'the judge was given the screenshot')
         assert.ok(screenshots >= 1)
         return
       }
       assert.equal(evaluation.verdict, 'error')
-      assert.match(evaluation.failure?.message ?? '', /a secret was typed into a field there that shows its text/)
+      assert.match(evaluation.failure?.message ?? '', /because a secret it typed may show there/)
       assert.equal(run.result.exitCode, 2)
       assert.equal(screenshots, 0, 'neither the check nor the failure screenshot reads pixels of a marked session')
       assert.equal(fakeCalls.filter((call) => call.tag === tag).length, 0)

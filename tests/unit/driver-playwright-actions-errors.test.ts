@@ -32,7 +32,6 @@ import {
   withInputSaid,
 } from '../../src/driver/playwright/errors.ts'
 import { callLog, inputAfterFailure, readInputState } from '../../src/driver/playwright/input-state.ts'
-import { sameSite } from '../../src/driver/playwright/network-documents.ts'
 import { pageTitle, withoutPlaceholder } from '../../src/driver/playwright/page-title.ts'
 import { mac2Capabilities, nativeCapabilities, webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
@@ -149,7 +148,7 @@ describe('driver capabilities contract', () => {
   test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
     assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
     assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-    assert.equal(capabilityNames.length, 61)
+    assert.equal(capabilityNames.length, 60)
   })
 
   test('a missing capability is one error: unsupported, named, with the driver, in three lines, and nothing sent', () => {
@@ -639,7 +638,7 @@ describe('Playwright error translation and withInputSaid', () => {
   })
 })
 
-describe('page title placeholders and sameSite checks', () => {
+describe('page title placeholders', () => {
   test("Playwright's word for a page on its way elsewhere reads as no title", async () => {
     assert.equal(withoutPlaceholder('Loading http://127.0.0.1:61105/popups/partner/sign-in'), '')
     assert.equal(withoutPlaceholder('Loading https://example.com/'), '')
@@ -649,19 +648,5 @@ describe('page title placeholders and sameSite checks', () => {
   test("a page's own title is read as it is, one that begins with Loading included", async () => {
     for (const title of ['Tasks', 'Loading your tasks', 'Loading…', 'Loading', 'Loading http://', '']) assert.equal(withoutPlaceholder(title), title)
     assert.equal(await pageTitle({ title: async () => 'Partner' }), 'Partner')
-  })
-
-  test('sibling hosts, a host within another, and one host are one site; another scheme, another domain and an IP are not', () => {
-    assert.equal(sameSite('https://app.test', 'https://login.app.test/x'), true)
-    assert.equal(sameSite('https://a.app.test', 'https://b.app.test'), true)
-    assert.equal(sameSite('http://localhost:4173', 'http://login.localhost:4173/x'), true)
-    assert.equal(sameSite('https://app.test:8443', 'https://app.test'), true, 'document.domain leaves the port out')
-    assert.equal(sameSite('https://app.test', 'http://app.test'), false)
-    assert.equal(sameSite('https://app.test', 'https://other.test'), false)
-    assert.equal(sameSite('http://127.0.0.1:4173', 'http://localhost:4173'), false)
-    assert.equal(sameSite('http://127.0.0.1:4173', 'http://127.0.0.1:9000/x'), true)
-    assert.equal(sameSite('http://10.0.0.1', 'http://10.0.0.2'), false)
-    assert.equal(sameSite('data:text/html,a', 'http://app.test'), false)
-    assert.equal(sameSite('https://a.example.co.uk', 'https://b.other.co.uk'), true)
   })
 })

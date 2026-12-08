@@ -950,7 +950,7 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
   innerText(options?: ReadOptions): Promise<string>
   /**
    * The value of the `<input>`, `<textarea>` or `<select>` the element is, or that its label names, once exactly one
-   * element matches. A password field's value is never read, nor a field Retest typed a secret into (R1).
+   * element matches. A secret Retest typed reads as its name, such as `{{password}}`.
    *
    * @example expect(await page.getByLabel('Email').inputValue()).toBe('ada@tasks.example')
    */

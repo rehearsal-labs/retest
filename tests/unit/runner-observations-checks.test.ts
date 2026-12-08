@@ -158,6 +158,35 @@ describe('locator observations and parent judgement', () => {
       assert.equal(answer.ok && answer.kind === 'observe' ? answer.observation.text : undefined, '{{password}}')
       assert.equal(bodies(run, 'observation')[0]?.observed.text?.text, '{{password}}')
     })
+
+    test("a check and a read through a locator that holds a secret's value run, and every failure and record names the secret", async () => {
+      const redactor = new Redactor()
+      redactor.learn('password', 'hunter2-7391')
+      const gate = Promise.withResolvers<void>()
+      const looked: string[] = []
+      const run = await scriptedTest({ redactor, fake: { onCommand: (command) => looked.push(JSON.stringify(command)), holdAnswer: (command) => (command.kind === 'click' ? gate.promise : Promise.resolve()) } })
+      const { testId, attemptId } = run
+      const secretText: LocatorRecipe = { by: 'text', text: 'hunter2-7391' }
+      const check = (id: number): void => run.process.deliver({ type: 'check', testId, attemptId, id, app: scriptedApp, check: { matcher: 'toBeVisible' }, locator: secretText, timeoutMs: 300 })
+      const read = (id: number): void => run.process.deliver({ type: 'read', testId, attemptId, id, app: scriptedApp, request: { kind: 'element', locator: secretText, read: { method: 'textContent' } }, timeoutMs: 300 })
+      const answers = (): Failure[] => run.process.sent.flatMap((message) => ((message.type === 'check-result' || message.type === 'read-result') && !message.answer.ok ? [message.answer.failure] : []))
+      // While a click holds the page, each is refused in words that name its locator; once it is done, each goes to the page.
+      const clicked = run.command(1, { kind: 'click', locator: title })
+      while (!looked.some((command) => command.includes('"click"'))) await delay(1)
+      check(2)
+      read(3)
+      gate.resolve()
+      await clicked
+      check(4)
+      read(5)
+      while (answers().length < 4) await delay(1)
+      const report = await run.finish()
+      assert.ok(looked.some((command) => command.includes('hunter2-7391')), 'the page was asked for the locator as the test wrote it')
+      const written = run.events.map(({ body }) => redactor.redactFields(retestEventSchema, { schemaVersion: 1, runId: 'run', sequence: 0, time: '', elapsedMs: 0, origin: 'parent', ...body }))
+      const heard = JSON.stringify(answers())
+      assert.ok(heard.includes('{{password}}') && !heard.includes('hunter2'), heard)
+      assert.ok(!JSON.stringify([written, report.failure]).includes('hunter2'), 'no record holds the value')
+    })
   })
 
   describe("the parent's judgement", () => {
@@ -362,35 +391,6 @@ describe('locator observations and parent judgement', () => {
       const written = await judgedAfterLearning(typed, { matcher: 'toHaveText', texts: [typed] }, value)
       assert.ok(written?.type === 'assertion.passed')
       assert.deepEqual([written.expected?.text, written.actual?.text], ['["Welcome {{password}}"]', '["Welcome {{password}}"]'])
-    })
-  })
-
-  // A locator's text is matched against the page as it is, not redacted. A locator that holds a whole value never goes
-  // to the page, and the refusal never repeats it. Part of a value is not refused: refusing it would answer, without any
-  // page, which texts are part of a secret.
-  describe('a locator whose text or name holds a secret', () => {
-    test('is refused as usage before the page is asked, and the refusal never quotes it', async () => {
-      const redactor = new Redactor()
-      redactor.learn('password', 'hunter2-7391')
-      const run = await scriptedTest({ redactor })
-      await run.command(1, { kind: 'goto', url: '/tasks' })
-      const refused = [
-        await run.command(2, { kind: 'observe', locator: { by: 'text', text: 'Signed in as hunter2-7391' } }),
-        await run.command(3, { kind: 'click', locator: { by: 'role', role: 'button', name: 'Forget HUNTER2-7391', exact: false } }),
-        await run.command(4, { kind: 'fill', locator: { by: 'label', text: ' hunter2-7391 ' }, value: 'new' }),
-      ]
-      // The fake page finds only test ids, so these fail there; what matters is that they reached it.
-      await run.command(5, { kind: 'observe', locator: { by: 'text', text: 'hunter', exact: false } })
-      await run.command(6, { kind: 'observe', locator: { by: 'role', role: 'button', name: 'HUNTER2-7391' } })
-      await run.finish()
-      for (const answer of refused) {
-        assert.ok(!answer.ok, JSON.stringify(answer))
-        assert.equal(answer.failure.class, 'usage')
-        assert.match(answer.failure.message, /holds the value of a secret/)
-        assert.ok(!answer.failure.message.includes('unter2') && !answer.failure.message.includes('Signed in'), answer.failure.message)
-      }
-      assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto', 'observe', 'observe'], 'part of a value, and an exact name in another case, still go to the page')
-      assert.deepEqual(bodies(run, 'action.failed').map((event) => [event.command, event.failure.class]), [['click', 'usage'], ['fill', 'usage']])
     })
   })
 
@@ -914,21 +914,6 @@ describe('reads and waits', () => {
       const waited = await runRead({ kind: 'waitFor', locator: status, state: 'detached' }, 300, { look: waiting.look, time: fakeTime() })
       assert.ok(!waited.ok)
       assert.equal(waited.failure.message, "getByTestId('status').waitFor({ state: 'detached' }) ran out of its 300 ms: its element is still there.")
-    })
-
-    test('R1: a withheld value fails the read by name, saying why, and gives nothing', async () => {
-      for (const [why, words] of [['password', 'a password field, which may hold a secret'], ['secret', 'a field Retest typed a secret into']] as const) {
-        const page = pageAnswering([seen(one(''), { withheld: why })])
-        const answer = await runRead({ kind: 'element', locator: status, read: { method: 'inputValue' } }, 500, { look: page.look, time: fakeTime() })
-        assert.deepEqual(answer, {
-          ok: false,
-          failure: {
-            class: 'usage',
-            message: `Refused: R1 secret-stays-out\ngetByTestId('status').inputValue() does not read ${words}.\nCheck what the page shows instead, such as a message beside the field.`,
-            details: { withheld: why, rule: 'R1' },
-          },
-        })
-      }
     })
 
     test('an element that cannot give the read fails as usage: no HTML element, no field, nothing to tick', async () => {

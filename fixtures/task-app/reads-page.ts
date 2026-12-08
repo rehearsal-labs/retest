@@ -71,133 +71,13 @@ const slowPage = `<!doctype html>
 /** How long the slow page's image is held, so its `load` comes this long after its commit. */
 export const HELD_IMAGE_MS = 1500
 
-// A secret is typed here, into a field whose own script turns it round, and into a search that puts it in the address.
+// A secret is typed here, into a password field, and into a search that puts it in the address.
 const secretsPage = `<!doctype html>
 <html><head><meta charset="utf-8"><title>Sign in</title></head>
 <body>
   <label>Password <input type="password" data-testid="password"></label>
-  <label>Card <input data-testid="card"></label>
   <form action="/reads/next" method="get"><label>Query <input name="q" data-testid="query"></label><button type="submit">Search</button></form>
-  <script>
-    const card = document.querySelector('[data-testid="card"]')
-    card.addEventListener('change', () => { card.value = card.value.split('').reverse().join('') })
-  </script>
 </body></html>`
-
-/** The value the password page puts in its password fields, which no record of a run may hold in any form (R1, D143). */
-export const PASSWORD_CANARY = 'pw-canary-4471-xj'
-
-// Two password fields the page filled itself, and a button that shows the second as text, as a "show password" button
-// does; and a web component with a filled password field and its own such button in an open shadow root. A status line
-// says when either button did.
-const passwordPage = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Password</title></head>
-<body>
-  <label>Password <input type="password" data-testid="password" value="${PASSWORD_CANARY}"></label>
-  <label>Shown <input type="password" data-testid="shown" value="${PASSWORD_CANARY}"></label>
-  <button data-testid="show">Show</button>
-  <p data-testid="status">Hidden</p>
-  <password-box></password-box>
-  <script>
-    // A web component whose password field and its own button sit in an open shadow root.
-    customElements.define('password-box', class extends HTMLElement {
-      constructor() {
-        super()
-        const root = this.attachShadow({ mode: 'open' })
-        root.innerHTML = '<label>Inner <input type="password" data-testid="inner" value="${PASSWORD_CANARY}"></label><button data-testid="reveal">Reveal</button>'
-        root.querySelector('[data-testid="reveal"]').addEventListener('click', () => {
-          root.querySelector('[data-testid="inner"]').type = 'text'
-          document.querySelector('[data-testid="status"]').textContent = 'Revealed'
-        })
-      }
-    })
-    document.querySelector('[data-testid="show"]').addEventListener('click', () => {
-      document.querySelector('[data-testid="shown"]').type = 'text'
-      document.querySelector('[data-testid="status"]').textContent = 'Shown'
-    })
-  </script>
-</body></html>`
-
-// Fields that remake what is typed into them once it is done, as checkout and sign-in pages do: the card number in
-// groups of four, kept in its value attribute as React keeps it and in a data- mirror; a code upper-cased, in the field
-// and in a data- copy, beside a data-state of its own; a key reversed into a data- copy; a PIN field whose maxlength is
-// the PIN typed; an editable note upper-cased; and a textarea whose text holds its value upper-cased, as React keeps a
-// textarea's text.
-const typedPage = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Typed</title></head>
-<body>
-  <div data-testid="box">
-    <label>Card <input data-testid="card" name="card"></label>
-    <label>Code <input data-testid="code" name="code" data-state="ready"></label>
-    <label>Reversed <input data-testid="rev" name="rev"></label>
-    <label>PIN <input data-testid="pin" name="pin" inputmode="numeric" maxlength="7391"></label>
-    <div data-testid="note" contenteditable="true"></div>
-    <label>Key <textarea data-testid="key"></textarea></label>
-    <p data-testid="saved">Saved</p>
-  </div>
-  <label>Other <input data-testid="other"></label>
-  <script>
-    const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
-    const card = byTestId('card')
-    card.addEventListener('change', () => {
-      card.value = card.value.replace(/(\\d{4})(?=\\d)/g, '$1 ')
-      card.setAttribute('value', card.value)
-      card.setAttribute('data-value', card.value)
-    })
-    const code = byTestId('code')
-    code.addEventListener('change', () => {
-      code.value = code.value.toUpperCase()
-      code.setAttribute('data-upper', code.value)
-    })
-    const rev = byTestId('rev')
-    rev.addEventListener('change', () => { rev.setAttribute('data-reversed', [...rev.value].reverse().join('')) })
-    const note = byTestId('note')
-    note.addEventListener('blur', () => { note.textContent = note.textContent.toUpperCase() })
-    const key = byTestId('key')
-    key.addEventListener('change', () => { key.textContent = key.value.toUpperCase() })
-  </script>
-</body></html>`
-
-// A password field the page filled and marks invalid, as a form's validation does, which its "show" button swaps for a
-// new text field, as Vue's v-if, Svelte's {#if} and Angular's @if do: the new field has the old one's id, name and
-// label.
-const swapPage = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Swap</title></head>
-<body>
-  <div><label for="secret">Secret</label><input id="secret" name="secret" type="password" value="${PASSWORD_CANARY}" data-state="invalid" data-invalid=""></div>
-  <button data-testid="show">Show secret</button>
-  <p data-testid="status">Hidden</p>
-  <script>
-    document.querySelector('[data-testid="show"]').addEventListener('click', () => {
-      const old = document.getElementById('secret')
-      const next = document.createElement('input')
-      next.id = 'secret'
-      next.name = 'secret'
-      next.type = 'text'
-      next.value = old.value
-      old.replaceWith(next)
-      document.querySelector('[data-testid="status"]').textContent = 'Shown'
-    })
-  </script>
-</body></html>`
-
-// A frame of the page's own origin with a password field the page filled, and a "show" button in the top page that
-// turns it to text.
-const framedPage = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Framed</title></head>
-<body>
-  <iframe data-testid="widget" src="/reads/frame-inner"></iframe>
-  <button data-testid="show">Show</button>
-  <p data-testid="status">Hidden</p>
-  <script>
-    document.querySelector('[data-testid="show"]').addEventListener('click', () => {
-      document.querySelector('iframe').contentDocument.querySelector('[data-testid="inner"]').type = 'text'
-      document.querySelector('[data-testid="status"]').textContent = 'Shown'
-    })
-  </script>
-</body></html>`
-
-const frameInnerPage = `<!doctype html><html><head><meta charset="utf-8"><title>Inner</title></head><body><label>Inner <input type="password" data-testid="inner" value="${PASSWORD_CANARY}"></label></body></html>`
 
 // How long the later page waits before it changes its address, after its button is clicked.
 const LATER_ADDRESS_MS = 1500
@@ -224,11 +104,6 @@ export function readsRoutes(): Route[] {
     ['GET /reads/slow', (_request, response) => respondWith(response, 200, HTML_TYPE, slowPage)],
     ['GET /reads/secrets', (_request, response) => respondWith(response, 200, HTML_TYPE, secretsPage)],
     ['GET /reads/missing', (_request, response) => respondWith(response, 404, HTML_TYPE, missingPage)],
-    ['GET /reads/password', (_request, response) => respondWith(response, 200, HTML_TYPE, passwordPage)],
-    ['GET /reads/typed', (_request, response) => respondWith(response, 200, HTML_TYPE, typedPage)],
-    ['GET /reads/swap', (_request, response) => respondWith(response, 200, HTML_TYPE, swapPage)],
-    ['GET /reads/framed', (_request, response) => respondWith(response, 200, HTML_TYPE, framedPage)],
-    ['GET /reads/frame-inner', (_request, response) => respondWith(response, 200, HTML_TYPE, frameInnerPage)],
     ['GET /reads/later', (_request, response) => respondWith(response, 200, HTML_TYPE, laterPage)],
     [
       'GET /reads/referer',

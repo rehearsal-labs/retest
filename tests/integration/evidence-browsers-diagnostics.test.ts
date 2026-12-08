@@ -127,7 +127,7 @@ test('bounded secret diagnostics while recording', async ({ page }) => {
 test('recording survives bounded and sanitized diagnostics, with the judge and HTML using the same images', { timeout: 180000, skip: recordingSkip }, async (t) => {
   const engine = engineUnderTest()
   const site = await servePages(t, {
-    '/': '<body style="background:#0000ff"><p data-testid="state">Before</p><input data-testid="entry" oninput="for(let n=0;n<2000;n++)console.log(n+\':\'+this.value+\':\'+\'x\'.repeat(1000));document.querySelector(\'[data-testid=state]\').textContent=\'Flooded\';document.body.style.background=\'#ff0000\'">',
+    '/': '<body style="background:#0000ff"><p data-testid="state">Before</p><input type="password" data-testid="entry" oninput="for(let n=0;n<2000;n++)console.log(n+\':\'+this.value+\':\'+\'x\'.repeat(1000));document.querySelector(\'[data-testid=state]\').textContent=\'Flooded\';document.body.style.background=\'#ff0000\'">',
     '/after': '<body style="background:#00ff00"><p data-testid="state">After</p>',
   })
   mkdirSync(proofRoot, { recursive: true })

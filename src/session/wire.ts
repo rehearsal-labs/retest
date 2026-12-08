@@ -173,9 +173,8 @@ export type TraceAnswer = { runFolder: string; exitCode: ExitCode; trace: ShortT
 export type EndAnswer = { pid: number; sessions: EndedSession[] }
 
 /**
- * One line of a look's tree: a node's role and name, how deep it sits, the value it shows, its states, and for a
- * password field or a field Retest typed a secret into `valueWithheld`, with no value at all, filled or not (R1, D143).
- * `unread` marks a field whose value was not shown, since Retest could not tell whether it was a password field.
+ * One line of a look's tree: a node's role and name, how deep it sits, the value it shows and its states.
+ * `valueWithheld` and `unread` were written by 0.6.0 and earlier and stay readable for older `steps.json` files.
  */
 export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password' | 'secret'; unread?: true }
 
@@ -200,7 +199,7 @@ export type LookSince = 'opened' | 'kept' | 'look'
 /**
  * `look`'s answer: the session, its app, and the run that kept it when a run did; the page's address, cut to its origin
  * and path, and its title; the part of the page it looked inside; the tree; the dialogs Retest answered; and the console
- * errors and failed requests, each since `since`. Every text is redacted, and no password field's value is in it.
+ * errors and failed requests, each since `since`. Every text is redacted.
  */
 export type LookAnswer = {
   session: string

@@ -389,9 +389,8 @@ const readNames = {
   ambiguous: 'a read that waits for one element fails at once on several',
   notFound: 'a read that finds no element fails when its time runs out',
   notHtml: 'innerText() of an element that is not HTML fails',
-  password: 'inputValue() of a password field is refused under R1',
-  secretField: 'inputValue() of a field a secret was typed into is refused under R1, whatever the page made of it',
-  secretCheck: 'a value check on a field a secret was typed into judges its value and writes neither form of the secret',
+  password: 'inputValue() on a password field the test filled with plain text answers that text',
+  secretField: 'a field Retest typed a secret into gives {{name}} to the test and to the records, never the value',
   waits: 'waitFor, waitForURL, waitForLoadState and waitForTimeout wait in the runner',
   waitHidden: 'waitFor hidden fails when the element stays visible',
   later: 'waitForURL waits for an address the page changes a while later, so a check of it right after passes',
@@ -500,23 +499,19 @@ test(${JSON.stringify(readNames.notHtml)}, async ({ page }) => {
 
 test(${JSON.stringify(readNames.password)}, async ({ page }) => {
   await page.goto('/reads')
-  await page.getByTestId('password').inputValue()
+  const password = page.getByTestId('password')
+  expect(await password.getAttribute('value')).toBe('typed-by-the-page')
+  await password.fill('plain-pass-1234')
+  expect(await password.inputValue()).toBe('plain-pass-1234')
+  await expect(password).toHaveValue('plain-pass-1234')
 })
 
 test(${JSON.stringify(readNames.secretField)}, async ({ page }) => {
   await page.goto('/reads/secrets')
-  await page.getByLabel('Card').fill(secret('card'))
-  await page.getByLabel('Query').focus()
-  await page.getByLabel('Card').inputValue()
-})
-
-test(${JSON.stringify(readNames.secretCheck)}, async ({ page }) => {
-  await page.goto('/reads/secrets')
-  await expect(page.getByLabel('Password')).toHaveValue('')
-  await page.getByLabel('Card').fill(secret('card'))
-  await expect(page.getByLabel('Card')).toHaveValue('{{card}}')
-  await page.getByLabel('Query').focus()
-  await expect(page.getByLabel('Card')).toHaveValue('wrong', { timeout: 500 })
+  const password = page.getByLabel('Password')
+  await password.fill(secret('card'))
+  expect(await password.inputValue()).toBe('{{card}}')
+  await expect(password).toHaveValue('{{card}}')
 })
 
 test(${JSON.stringify(readNames.waits)}, async ({ page }) => {
@@ -619,7 +614,21 @@ test('navigation and page reads on the Playwright driver', async (t) => {
   const finished = await runProject(t, root, { env: { ...engine.environment, RETEST_D6_CARD: cardSecret, RETEST_D6_QUERY: querySecret } })
   assert.equal(finished.exit.code, 1, finished.stderr)
 
-  for (const name of [readNames.address, readNames.secretAddress, readNames.title, readNames.commit, readNames.referer, readNames.missing, readNames.noEntry, readNames.reads, readNames.waits, readNames.clearFocus]) {
+  const passingReads = [
+    readNames.address,
+    readNames.secretAddress,
+    readNames.title,
+    readNames.commit,
+    readNames.referer,
+    readNames.missing,
+    readNames.noEntry,
+    readNames.reads,
+    readNames.password,
+    readNames.secretField,
+    readNames.waits,
+    readNames.clearFocus,
+  ]
+  for (const name of passingReads) {
     const ended = endingOf(finished, name)
     assert.deepEqual({ status: ended.status, class: ended.class, message: ended.message }, { status: 'passed', class: undefined, message: undefined }, name)
     assert.equal(testNamed(finished, name).warning, undefined, `${name} checked the page`)
@@ -662,27 +671,12 @@ test('navigation and page reads on the Playwright driver', async (t) => {
   assert.equal(endingOf(finished, readNames.notHtml).class, 'usage')
   assert.match(endingOf(finished, readNames.notHtml).message ?? '', /its element is not an HTML element/)
 
-  const password = endingOf(finished, readNames.password)
-  assert.deepEqual([password.class, password.details?.['rule'], password.details?.['withheld']], ['usage', 'R1', 'password'], JSON.stringify(password))
-  const secretField = endingOf(finished, readNames.secretField)
-  assert.deepEqual([secretField.class, secretField.details?.['rule'], secretField.details?.['withheld']], ['usage', 'R1', 'secret'], JSON.stringify(secretField))
-  const secretCheck = endingOf(finished, readNames.secretCheck)
-  assert.equal(secretCheck.class, 'check_failed', JSON.stringify(secretCheck))
-  assert.match(
-    secretCheck.message ?? '',
-    /^getByLabel\('Card'\) has a value Retest does not write down, since it is the value of a field Retest typed a secret into \(R1\), expected "wrong"\./,
-  )
-  const checked = eventsOf(finished.events, 'assertion.passed').filter((event) => event.testId === testIdOf(finished, readNames.secretCheck))
-  assert.deepEqual(checked.map((event) => [event.matcher, event.actual?.text]), [['toHaveValue', 'withheld: the value of a password field (R1)'], ['toHaveValue', '{{card}}']])
-  const failedCheck = eventsOf(finished.events, 'assertion.failed').find((event) => event.testId === testIdOf(finished, readNames.secretCheck))
-  assert.equal(failedCheck?.actual?.text, 'withheld: the value of a field Retest typed a secret into (R1)')
-  const withheldLooks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, readNames.secretCheck) && event.observed.valueWithheld !== undefined)
-  for (const [why, field] of [['secret', 'the turned card'], ['password', 'the empty password field']] as const) {
-    const matched = withheldLooks.filter((look) => look.observed.valueWithheld === why)
-    assert.ok(matched.length > 0 && matched.every((look) => look.observed.value === null), `each look at ${field} withheld its value`)
-  }
+  const secretLooks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, readNames.secretField))
+  assert.ok(secretLooks.some((look) => look.observed.read?.inputValue?.text === '{{card}}'), 'the secret field inputValue read records {{card}}')
+  assert.ok(secretLooks.some((look) => look.observed.value?.text === '{{card}}'), 'the secret field look records {{card}}')
+  assert.ok(secretLooks.every((look) => look.observed.valueWithheld === undefined), 'no look withholds a value')
   const written = JSON.stringify(finished.events)
-  for (const value of [cardSecret, [...cardSecret].reverse().join(''), querySecret]) {
+  for (const value of [cardSecret, querySecret]) {
     assert.equal(textHolds(written, value), false, `no event holds ${value}`)
     assert.deepEqual(filesHolding(finished.output, value), [], `no file of the run holds ${value}`)
   }
@@ -812,7 +806,6 @@ const checkNames = {
   options: "C-048: the options Playwright's checks take",
   facts: 'C-049: matchers that read one more fact of the element',
   viewport: 'C-049: toBeInViewport reads what the viewport and a scrolled container show',
-  password: 'C-049: a password field value attribute is never read',
   refusedMatcher: 'C-049: toHaveRole is refused by name',
   refusedOption: 'C-048: useInnerText is refused by name',
   predicate: 'C-048: toHaveURL with a function is refused under R6',
@@ -929,11 +922,6 @@ test(${JSON.stringify(checkNames.viewport)}, async ({ page }) => {
   await expect(page.getByTestId('far')).not.toBeInViewport()
   await expect(page.getByTestId('scrolled-away')).not.toBeInViewport()
   await expect(page.getByTestId('missing')).not.toBeInViewport()
-})
-
-test(${JSON.stringify(checkNames.password)}, async ({ page }) => {
-  await page.goto('/checks')
-  await expect(page.getByTestId('password')).not.toHaveAttribute('value', 'nothing', { timeout: 1000 })
 })
 
 test(${JSON.stringify(checkNames.refusedMatcher)}, async ({ page }) => {
@@ -1147,10 +1135,4 @@ test("Playwright's checks as Retest judges them", async (t) => {
     /^The 3 matches of getByTestId\('crooked-title'\) are out of line: their tops spread over 8 pixels, and match 3 of getByTestId\('crooked-title'\) sits \d+(\.\d)? pixels below the middle of them at \d+ pixels wide\. Looked \d+ times? in 1000 ms\.$/,
   )
   assertCheckFailed(finished, checkNames.alignOne, 'check_failed', /^getByTestId\('red'\) matched 1 element, and toBeMisaligned compares at least two\./)
-
-  assertCheckFailed(finished, checkNames.password, 'check_failed', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\. Looked \d+ times? in 1000 ms\.$/)
-  const passwordTest = testNamed(finished, checkNames.password)
-  const judged = finished.events.filter((event) => (event.type === 'assertion.passed' || event.type === 'assertion.failed') && event.attemptId === passwordTest.attemptId)
-  assert.equal(judged.length, 1, JSON.stringify(judged))
-  assert.ok(!JSON.stringify(judged).includes('typed-value-9f3a'), 'the check records no value of the password field')
 })

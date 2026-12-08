@@ -90,8 +90,8 @@ export default defineConfig({
     const plain = tempProject({ 'retest.config.ts': config(), 'tests/tasks.retest.ts': tests })
     const off = tempProject({ 'retest.config.ts': config('recording: { record: false },'), 'tests/tasks.retest.ts': tests })
     const media = fakeMediaStarter()
-    const before = await recordProject(plain, { files: ['tests/tasks.retest.ts'], startMedia: media.start })
-    const after = await recordProject(off, { files: ['tests/tasks.retest.ts'], startMedia: media.start })
+    const before = await recordProject(plain, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: true } })
+    const after = await recordProject(off, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: true } })
 
     test('starts no media and no recording', () => {
       assert.equal(media.started.length, 0)
@@ -129,7 +129,7 @@ export default defineConfig({
   describe('a run that records', async () => {
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true, size: { width: 800, height: 600 }, fps: 10 },'), 'tests/tasks.retest.ts': tests })
     const media = fakeMediaStarter()
-    const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: media.start })
+    const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: true } })
     const results = allTests(run.result)
 
     test('starts one media process for the run, and closes it', () => {
@@ -237,13 +237,13 @@ export default defineConfig({
     const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: false } })
     const results = allTests(run.result)
 
-    test('marks its session: the failure screenshot is not kept, the video keeps every frame, and the test keeps its failure', () => {
+    test('marks its session: the failure screenshot is not kept, the video keeps every frame, the evidence stays whole, and the test keeps its failure', () => {
       const secretTest = named(results, 'types a secret and fails')
       assert.equal(secretTest.failure?.class, 'check_failed')
       assert.equal(secretTest.evidence.length, 0)
       const refused = eventsOfType(run.events, 'evidence.failed').filter((event) => event.attemptId === secretTest.attemptId)
       assert.deepEqual(refused.map((event) => [event.reason, event.withheld]), [['failure', 'secret_entry']])
-      assert.deepEqual(secretTest.evidenceStatus?.gaps?.map((gap) => gap.code), ['screenshot_withheld'])
+      assert.deepEqual(secretTest.evidenceStatus, { state: 'complete' })
       assert.equal(secretTest.recordings?.[0]?.status, 'complete')
       const recording = media.started[0]?.recordings.find((each) => each.start.identity.attemptId === secretTest.attemptId)
       const fill = eventsOfType(run.events, 'action.completed').find((event) => event.attemptId === secretTest.attemptId && event.command === 'fill')

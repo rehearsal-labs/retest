@@ -1,12 +1,11 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
 import type { PictureRequest, TakenPicture } from '../screenshot.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { FrameSource } from '../../media/capture.ts'
-import type { SecretFieldWatch } from '../../media/policy.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import { describeCommand as describeTestCommand } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -42,14 +41,12 @@ import { frameSource, observeLayout, screenshot, takePicture } from './capture.t
 import { connectionEnded, failureFromPlaywright, withInputSaid } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
-import { markSecretField } from './finders-reads.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
-import { addRouteIn, collectDiagnostics, followProxy, madeUpDocumentsOf, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
+import { addRouteIn, collectDiagnostics, followProxy, madeUpDocumentsOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { waitForLoadState } from './runtime-load-states.ts'
-import { watchNextFill } from './pictures-fields.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 import { typeSequentially } from './actions-typing.ts'
 import { readTree } from './tree.ts'
@@ -128,7 +125,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
-      madeUpReader: madeUpReaderOf(opened),
     }
     followProxy(opened.context, opened.proxy)
     // A popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
@@ -301,11 +297,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return takePicture(this.#session, request, timeoutMs, signal)
   }
 
-  /** C-063, C-064: the next secret fill reads its field with `watch`, before its first key and after its last. */
-  watchSecretFill(watch: SecretFieldWatch): void {
-    watchNextFill(this.#session, watch)
-  }
-
   /** Frames of this page for the session `identity` names, for the recorder and for live frames. */
   frameSource(identity: RecordIdentity): FrameSource {
     const named = this.#named
@@ -337,7 +328,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return onRouteRefused(this.#session, listener)
   }
 
-  /** The page as a short tree of roles and names, for the door's look, with no password field's value (tree.ts). */
+  /** The page as a short tree of roles and names, for the door's look (tree.ts). */
   readTree(request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> {
     return readTree(this.#session, request, timeoutMs, signal)
   }
@@ -375,14 +366,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   dispose(timeoutMs: number): Promise<void> {
     this.#disposing ??= this.#dispose(timeoutMs)
     return this.#disposing
-  }
-
-  // The field a secret went into is noted in its document's look engine, so no read gives it to the test (R1).
-  async #fillSecret(command: ResolvedFill, call: Call): Promise<CommandResult> {
-    const result = await fillSecret(this.#session, command, call)
-    if (!result.ok) return result
-    const unmarked = await markSecretField(this.#session, command)
-    return unmarked === undefined ? result : { ok: false, failure: unmarked }
   }
 
   async #dispose(timeoutMs: number): Promise<void> {
@@ -437,7 +420,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       case 'click':
         return click(session, command, call)
       case 'fill':
-        if (isSecretFill(command)) return this.#fillSecret(command, call)
+        if (isSecretFill(command)) return fillSecret(session, command, call)
         // Typed key by key at the caret, as pressSequentially types it (C-023).
         return command.sequentially === true ? typeSequentially(session, command, call) : fill(session, command, call)
       case 'tap':

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
 import { commandCapabilities, locatorFormUndeclared } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
-import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, playwrightParts, readSelector, testIdAttributeProblem, withTestIdAttribute, xpathProblem } from '../../src/protocol/locator.ts'
+import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, newerFinder, playwrightParts, readSelector, testIdAttributeProblem, withTestIdAttribute, xpathProblem } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { fakeCapabilities } from '../support/fake-browser.ts'
 
@@ -368,28 +368,6 @@ describe("the forms Retest's own drivers do not find", () => {
     assert.deepEqual(commandCapabilities({ kind: 'observe', locator: filtered }), ['locatorForms'])
     assert.deepEqual(commandCapabilities({ kind: 'click', locator: { by: 'xpath', selector: '//a' } }), ['click', 'locatorForms'])
     assert.deepEqual(commandCapabilities({ kind: 'click', locator: { by: 'css', selector: 'a' } }), ['click'])
-  })
-})
-
-describe('locatorTexts', () => {
-  test('reads every text a locator matches, in its frames, its steps and the locators they hold, and how it matches it', () => {
-    const recipe: LocatorRecipe = {
-      by: 'filter',
-      has: [{ by: 'altText', text: 'Logo', exact: false }],
-      hasText: 'Paid',
-      hasNotText: { pattern: 'refund', flags: 'i' },
-      within: [{ by: 'role', role: 'row', name: 'Order', description: 'Shipped' }, { by: 'xpath', selector: '//td' }],
-      frame: [{ by: 'title', text: 'Receipt' }],
-    }
-    assert.deepEqual(locatorTexts(recipe), [
-      { text: 'Receipt', exact: true, named: 'text' },
-      { text: 'Order', exact: true, named: 'name' },
-      { text: 'Shipped', exact: true, named: 'description' },
-      { text: '//td', exact: true, named: 'selector' },
-      { text: 'Paid', exact: true, named: 'text' },
-      { text: 'refund', exact: false, named: 'pattern' },
-      { text: 'Logo', exact: false, named: 'text' },
-    ])
   })
 })
 
