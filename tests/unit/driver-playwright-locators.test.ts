@@ -36,7 +36,6 @@ import { guardEngineName, guardPart } from '../../src/driver/playwright/guard.ts
 import { checkJoined, checkSelector, joinedParts, orIn, ownPart, ownPartIn, partEngine } from '../../src/driver/playwright/joined-selector.ts'
 import { buildSteps, locateIn } from '../../src/driver/playwright/locators.ts'
 import { filesEngineName, filesPart } from '../../src/driver/playwright/page-events-files.ts'
-import { fieldEngineName, fieldPart } from '../../src/driver/playwright/pictures-fields.ts'
 import { maskEngineName, maskPart } from '../../src/driver/playwright/pictures-mask.ts'
 import { pageReadingEngineName, pageReadingSelector } from '../../src/driver/playwright/runtime-page-text.ts'
 import { selectorPattern, selectorSafeSource } from '../../src/driver/playwright/selector-patterns.ts'
@@ -892,7 +891,6 @@ describe('joined selector fuzzing against Playwright parser', () => {
     const command = { op: 'arm', action: 'fill', origins: [text()], texts: 2 }
     const measureId = text()
     const measured = { op: 'measure', targets: [text()], words: true, limit: 5 }
-    const field = { op: 'watch', token: text() }
     const mask = { id: text(), op: 'mark' }
     const asked = 1 + Math.floor(next() * 99)
     const isShown = chance(0.5)
@@ -911,7 +909,6 @@ describe('joined selector fuzzing against Playwright parser', () => {
       { name: 'actionPart label', engine: actionEngineName, part: actionPart({ find: 'label' }), sent: { find: 'label' }, read: fromPercent },
       { name: 'measurePart', engine: measureEngineName, part: measurePart(measureId, measured), sent: { id: measureId, ...measured }, read: fromBase64 },
       { name: 'guardPart', engine: guardEngineName, part: guardPart(command), sent: command, read: commandOf },
-      { name: 'fieldPart', engine: fieldEngineName, part: fieldPart(field), sent: field, read: fromBase64 },
       { name: 'maskPart', engine: maskEngineName, part: maskPart(mask), sent: mask, read: fromBase64 },
       { name: 'pageReadingSelector', engine: pageReadingEngineName, part: pageReadingSelector(queries), sent: { queries }, read: fromPercent },
       { name: 'filesPart', engine: filesEngineName, part: filesPart('read', asked), sent: `read:${asked}`, read: asWritten },
