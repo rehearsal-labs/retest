@@ -93,7 +93,7 @@ describe('Playwright API member coverage contract', () => {
     }
     assert.equal(
       said('page', 'evaluate'),
-      'page.evaluate() is not in Retest: a script in the page can set values (R7) or judge checks (R6). '
+      'page.evaluate() is not in Retest: a script skips real input (R7) and lets the test judge the page (R6). '
         + 'Check what the page shows with expect() instead. Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().',
     )
     assert.match(said('locator', 'innerHTML'), /^locator\.innerHTML\(\) is not in Retest: it hands the test the element's HTML, where what was typed into a field can hide\. Check what the element shows with toHaveText\(\)\. Raw Playwright access has locator\.innerHTML\(\)/)
@@ -169,8 +169,8 @@ describe('a member Retest leaves out', () => {
 
   check('reads as Playwright names it, says why where that helps, and what to use instead', () => {
     assert.equal(
-      leftOutMessage('page', { name: 'evaluate', why: 'a script in the page can set values (R7) or judge checks (R6)', instead: 'Check what the page shows with expect() instead.' }),
-      'page.evaluate() is not in Retest: a script in the page can set values (R7) or judge checks (R6). '
+      leftOutMessage('page', { name: 'evaluate', why: 'a script skips real input (R7) and lets the test judge the page (R6)', instead: 'Check what the page shows with expect() instead.' }),
+      'page.evaluate() is not in Retest: a script skips real input (R7) and lets the test judge the page (R6). '
         + 'Check what the page shows with expect() instead. Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().',
     )
     assert.equal(leftOutMessage('page', { name: 'coverage', read: true }), 'page.coverage is not in Retest. Raw Playwright access has page.coverage: give the test { raw: true } and call page.raw().')

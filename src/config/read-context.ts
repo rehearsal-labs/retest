@@ -28,13 +28,13 @@ export type ParsedContextSettings = {
 const neverWritten = 'Retest keeps its own record of every step and request in the run folder'
 const refusedKeys: Readonly<Record<string, string>> = {
   recordHar: `is refused: a HAR file keeps every request and answer, a typed secret among them, in a file Retest does not redact (R1). ${neverWritten}`,
-  recordVideo: 'is refused: Retest runs its own recorder for the run folder. Set recording: { record: true } in the config instead',
+  recordVideo: 'is refused: Retest records the run itself. Set recording: { record: true } in the config instead',
   tracesDir: `is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). ${neverWritten}`,
   tracing: `is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). ${neverWritten}`,
   trace: `is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). ${neverWritten}`,
   ignoreHTTPSErrors: 'is refused: an app with a broken certificate must not pass. Fix the certificate, or trust its authority on this machine',
   extraHTTPHeaders: 'is refused for now: Playwright sends extra headers to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Leave out extraHTTPHeaders',
-  clientCertificates: 'is refused for now: Playwright serves client certificates through a proxy that accepts broken certificates. Leave out clientCertificates',
+  clientCertificates: 'is refused for now: with it, Playwright makes the browser accept every certificate. Leave out clientCertificates',
   headlessShell: 'is no longer needed: Playwright picks the headless build of Chromium itself. Leave out headlessShell',
 }
 

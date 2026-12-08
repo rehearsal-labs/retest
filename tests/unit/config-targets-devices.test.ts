@@ -265,13 +265,13 @@ describe('browser context settings and device names', () => {
         }),
         [
           'apps.web.recordHar: is refused: a HAR file keeps every request and answer, a typed secret among them, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder',
-          'apps.web.recordVideo: is refused: Retest runs its own recorder for the run folder. Set recording: { record: true } in the config instead',
+          'apps.web.recordVideo: is refused: Retest records the run itself. Set recording: { record: true } in the config instead',
           "apps.web.tracesDir: is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder",
           "apps.web.tracing: is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder",
           "apps.web.trace: is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder",
           'apps.web.ignoreHTTPSErrors: is refused: an app with a broken certificate must not pass. Fix the certificate, or trust its authority on this machine',
           'apps.web.extraHTTPHeaders: is refused for now: Playwright sends extra headers to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Leave out extraHTTPHeaders',
-          'apps.web.clientCertificates: is refused for now: Playwright serves client certificates through a proxy that accepts broken certificates. Leave out clientCertificates',
+          'apps.web.clientCertificates: is refused for now: with it, Playwright makes the browser accept every certificate. Leave out clientCertificates',
           'apps.web.bypassCSP: bypassCSP is not in Retest.',
         ],
       )
