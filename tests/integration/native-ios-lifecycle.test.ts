@@ -11,6 +11,7 @@ import { IosSimulatorRuntime, listSimulators, simulatorAppProcesses } from '../.
 import { decodePng } from '../../src/native/png.ts'
 import { iosSimulatorResetPolicy } from '../../src/native/reset-policy.ts'
 import { selectedXcodebuild } from '../../src/native/executor-process.ts'
+import { nativePins, testedToolchains } from '../../src/native/executors.ts'
 import { commandOf, endRecorded, recordedIdentity, runCommand, systemTools } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
 import { distinctColours } from '../support/png.ts'
@@ -118,7 +119,7 @@ describe('the iOS simulator lifecycle on a real simulator', { skip }, () => {
     assert.deepEqual(await listeningOf(runnerApp ?? 0), [`127.0.0.1:${runtime.port}`])
     assert.deepEqual(runtime.execution.os, { name: 'iOS', version: '26.5', build: '23F77' })
     assert.equal(runtime.execution.app.bundleId, bundleId)
-    assert.equal(runtime.execution.xcode.build, '17F42')
+    assert.ok(testedToolchains(nativePins.toolchain, 'webdriveragent').some(({ xcode }) => xcode.build === runtime.execution.xcode.build), runtime.execution.xcode.build)
     assert.deepEqual(runtime.resetPolicy, iosSimulatorResetPolicy.contract)
     // xcodebuild runs as the selected Xcode's own tool, so the process ps shows now is still the one recorded at the start.
     const [xcodebuild] = runtime.executorProcesses

@@ -6,9 +6,9 @@ After this page you can configure and run tests for iOS simulator apps, macOS ap
 
 | Platform | Driver | Status |
 | --- | --- | --- |
-| iOS simulator apps | WebDriverAgent (default) | Checked on iOS 26.5 simulator (macOS arm64); swipe, keyboard and alert helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real simulator |
-| iOS simulator apps | `agent-device` 0.21.36 (optional peer) | Checked on iOS 26.5 simulator with Xcode 27.0; recording not built yet |
-| macOS apps | `appium-mac2-driver` macOS runner | Checked on macOS arm64; alert helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
+| iOS simulator apps | WebDriverAgent (default) | Checked on iOS 26.5 simulator with Xcode 26.5 (17F42) and 27.0 (27A266a), on macOS arm64; swipe, keyboard and alert helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real simulator |
+| iOS simulator apps | `agent-device` 0.21.36 (optional peer) | Checked on iOS 26.5 simulator with Xcode 27.0 (27A266a); recording not built yet |
+| macOS apps | `appium-mac2-driver` macOS runner | Checked on macOS arm64 with Xcode 26.5 (17F42); refuses Xcode 27.0, which is not yet checked; alert helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
 | Electron apps | Playwright Electron support | Checked with Electron 44.5.1 on macOS arm64 and Windows x64; downloads and popups on macOS only; mocked responses, frames, Linux and packaged apps not yet checked |
 | Android apps | `agent-device` 0.21.36 | Built and unit-tested against a stand-in only; **not yet checked** on an emulator or device |
 | Real iPhones, iPads, Android devices, Windows native apps | None | Not built yet |
@@ -37,7 +37,7 @@ A test can combine one macOS app, one iOS simulator app and any number of web ap
 
 ### Prerequisites and build
 
-- macOS arm64 with the pinned Xcode and iOS simulator runtime installed.
+- macOS arm64 with an Xcode build the table above names for the driver, and the iOS 26.5 simulator runtime installed. A run and `retest doctor` refuse any other Xcode and name the one to install.
 - Retest's own Mac-app tests run on GitHub's `macos-26` runner. Its own iOS simulator tests skip on Macs with fewer than 4 CPU cores: on that 3-core runner, a booting simulator made one reading of the process table take up to 80 seconds.
 - For macOS apps: Automation Mode enabled without interactive prompts, and Screen Recording permission granted to the terminal or agent running Retest (checked by `retest doctor`).
 - Build the pinned native executors locally from their checkouts with `npx retest install webdriveragent` and `npx retest install mac2`.

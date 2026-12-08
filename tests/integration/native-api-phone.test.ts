@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
 import { startTaskService } from '../fixtures/cross-platform/service/task-service.ts'
+import { nativePins, testedToolchains } from '../../src/native/executors.ts'
 import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { budgets, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, taskPhoneApp } from './native-harness.ts'
@@ -43,7 +44,7 @@ export default defineConfig({ apps: { phone: { platform: 'ios-simulator', appPat
     assert.equal(started.identity.app.bundleId, 'dev.retest.fixtures.taskphone')
     assert.equal(started.identity.os.version, '26.5')
     assert.match(started.identity.app.sha256, /^[0-9a-f]{64}$/)
-    assert.equal(started.identity.xcode?.build, '17F42')
+    assert.ok(testedToolchains(nativePins.toolchain, 'webdriveragent').some(({ xcode }) => xcode.build === started.identity.xcode?.build), started.identity.xcode?.build)
   }
   assert.equal(run.events.filter((event) => event.type === 'native.ended').length, 2)
   assert.equal(run.events.filter((event) => event.type === 'lease.expired').length, 0)

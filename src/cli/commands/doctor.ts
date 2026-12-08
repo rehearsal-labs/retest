@@ -27,8 +27,9 @@ export const doctorCommand: Command = {
   description: [
     `Loads ${defaultConfigFile}, launches each target's browser, and checks that each app answers. In each browser it clicks`,
     'a button on a blank page of its own and takes a picture, within the action timeout, then closes it.',
-    'An app with start is started and stopped again, unless it is already running. Secrets read from the environment',
-    'must be set. A target with a proxy shows its address; the proxy itself is not checked.',
+    'An app with start is started and stopped again, unless it is already running. Secrets and judges\' credentials read',
+    'from the environment must be set. An iOS simulator or macOS app needs the Xcode a run accepts.',
+    'A target with a proxy shows its address; the proxy itself is not checked.',
     'Each problem comes with its fix. No test runs.',
     'When a fix points to a log, the logs stay in .retest/doctor. Otherwise they are removed.',
   ].join('\n'),

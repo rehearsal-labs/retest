@@ -9,7 +9,7 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 | Command | Purpose |
 | --- | --- |
 | `retest init [options]` | Create config, example test, `tests/tsconfig.json`, scripts, `.gitignore`, skills and optional CI workflow |
-| `retest doctor [options]` | Verify Node, browsers, app servers, secrets, pinned builds and macOS permissions without running tests |
+| `retest doctor [options]` | Verify Node, browsers, app servers, secrets, judges' credentials, Xcode, pinned builds and macOS permissions without running tests |
 | `retest install [engine...]` | Install Playwright browsers or Retest pinned builds (`webdriveragent`, `mac2`, `supervisor`) |
 | `retest licences [engine]` | Print verified licence notices kept with installed pinned builds |
 | `retest list [files...]` | Collect and list tests from files or folders with lines, tags, apps and targets without opening a browser |

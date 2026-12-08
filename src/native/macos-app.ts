@@ -123,8 +123,8 @@ export class MacosDesktop {
 
   static async #start(options: MacosDesktopOptions, pins: NativePinSet, deadline: Deadline): Promise<{ readonly ok: true; readonly desktop: MacosDesktop } | DesktopRefusal> {
     // Both checks run short tools that hold nothing of the desktop.
-    const xcode = await checkXcode(options.tools, pins.toolchain, options.signal)
-    if (xcode !== undefined) return { ok: false, failure: xcode, idle: true }
+    const xcode = await checkXcode(options.tools, pins.toolchain, 'mac2', options.signal)
+    if (!xcode.ok) return { ok: false, failure: xcode.failure, idle: true }
     const automation = await automationModeProblem(options.tools, options.signal)
     if (automation !== undefined) return { ok: false, failure: automation, idle: true }
     const runnerPath = join(options.build.products, runnerExecutable)

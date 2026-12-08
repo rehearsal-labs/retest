@@ -1,7 +1,8 @@
-import type { ExecutorBuild, ExecutorName } from '../../native/executors.ts'
+import type { ExecutorBuild, ExecutorName, ToolchainPin } from '../../native/executors.ts'
+import { existsSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
 import { basename, isAbsolute, join, posix, relative, sep, win32 } from 'node:path'
-import { folderChecksum, nativePins, pinKey, readBuildRecord } from '../../native/executors.ts'
+import { folderChecksum, nativePins, pinKey, readBuildRecord, testedToolchains } from '../../native/executors.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { isMissingFile } from '../../shared/error-code.ts'
 import { entryKind, readFileSha256 } from '../../shared/regular-file.ts'
@@ -195,8 +196,8 @@ export function environmentVariable(env: Readonly<Record<string, string | undefi
  *
  * @example buildFolder(folders, findPin('mac2', 'mac-arm64')) // '…/retest/native-executors/mac2-4.3.6-…'
  */
-export function buildFolder(folders: CacheFolders, pin: BuildPin): string {
-  return join(folders.executors, `${pin.engine}-${pin.version}-${pinKey(nativePins.executors[pin.engine], nativePins.toolchain, 'arm64')}`)
+export function buildFolder(folders: CacheFolders, pin: BuildPin, toolchain: ToolchainPin = nativePins.toolchain): string {
+  return join(folders.executors, `${pin.engine}-${pin.version}-${pinKey(nativePins.executors[pin.engine], toolchain, 'arm64')}`)
 }
 
 /** The record of an installed build, beside its files. */
@@ -264,9 +265,10 @@ export type BuildInspection = {
 
 /**
  * Options of an inspection. `verify` reads each installed build's products again and compares them with its record,
- * and walks them for entries no build may hold.
+ * and walks them for entries no build may hold. `toolchain` is the tested Xcode whose build is read; without it, the
+ * newest tested Xcode with a build folder in the cache.
  */
-export type InspectOptions = { readonly verify?: boolean }
+export type InspectOptions = { readonly verify?: boolean; readonly toolchain?: ToolchainPin }
 
 /**
  * Reads how a pin stands in the cache, from the files on disk alone. A folder for a pin `retest install` refuses is
@@ -277,7 +279,9 @@ export type InspectOptions = { readonly verify?: boolean }
  * @example (await inspectBuild(findPin('mac2', 'mac-arm64'), folders)).state // 'missing'
  */
 export async function inspectBuild(pin: BuildPin, folders: CacheFolders, options: InspectOptions = {}): Promise<BuildInspection> {
-  const folder = buildFolder(folders, pin)
+  // `install --list` and `licences` read the cache without running Xcode, so they read the newest build that is there.
+  const toolchain = options.toolchain ?? testedToolchains(nativePins.toolchain, pin.engine).findLast((tested) => existsSync(buildFolder(folders, pin, tested))) ?? nativePins.toolchain
+  const folder = buildFolder(folders, pin, toolchain)
   const present = await lstat(folder).then((stats) => (stats.isDirectory() ? 'folder' : 'other'), (error: unknown) => (isMissingFile(error) ? 'missing' : `unreadable (${errorMessage(error)})`))
   if (present === 'missing') return { pin, folder, state: 'missing', problems: [] }
   // A record anyone could have written proves nothing about a build `retest install` refuses, since no install of
@@ -285,7 +289,7 @@ export async function inspectBuild(pin: BuildPin, folders: CacheFolders, options
   const refusal = pinRefusal(pin)
   if (refusal !== undefined) return { pin, folder, state: 'unverifiable', problems: [`Retest does not install ${describePin(pin)}, so nothing in ${folder} was installed or checked by Retest: ${refusal.message}`] }
   if (present !== 'folder') return { pin, folder, state: 'damaged', problems: [present === 'other' ? `${folder} is not a folder.` : `${folder} is ${present}.`] }
-  return inspectExecutorBuild(pin, folder, options)
+  return inspectExecutorBuild(pin, folder, { ...options, toolchain })
 }
 
 /**
@@ -299,14 +303,14 @@ export async function inspectBuilds(platform: BuildPlatform, folders: CacheFolde
   return inspections
 }
 
-async function inspectExecutorBuild(pin: BuildPin, folder: string, options: InspectOptions): Promise<BuildInspection> {
+async function inspectExecutorBuild(pin: BuildPin, folder: string, options: InspectOptions & { readonly toolchain: ToolchainPin }): Promise<BuildInspection> {
   const reading = await readBuildRecord(folder)
   if (reading.kind === 'missing') return damaged(pin, folder, [`${folder} holds no ${recordFile}, so nothing records a finished build in it.`])
   if (reading.kind === 'unreadable') return damaged(pin, folder, [`Its ${recordFile} cannot be read: ${reading.problem}.`])
   const build: ExecutorBuild = reading.build
   const problems: string[] = []
   if (build.executor !== pin.engine || build.commit !== pin.commit || build.version !== pin.version) problems.push(`Its record names ${build.executor} ${build.version} at ${build.commit}, not the pinned ${pin.commit}.`)
-  if (build.xcode.build !== pin.xcode.build) problems.push(`It was built with Xcode build ${build.xcode.build}, not the pinned ${pin.xcode.build}.`)
+  if (build.xcode.build !== options.toolchain.xcode.build) problems.push(`It was built with Xcode build ${build.xcode.build}, not the pinned ${options.toolchain.xcode.build}.`)
   const recorded = [...build.licenses, ...build.notices]
   for (const file of pin.licences.files) {
     const entry = recorded.find((candidate) => basename(candidate.path) === basename(file.path))

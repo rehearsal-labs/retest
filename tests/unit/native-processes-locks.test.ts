@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { DesktopLock, takeDesktopLock } from '../../src/native/desktop-lock.ts'
 import { freeOnLoopback, freePort, selectedXcodebuild, watchExecutor, xcodebuildShim } from '../../src/native/executor-process.ts'
-import { ensureExecutorBuild, facebookBsdHeader, folderChecksum, nativePins, pinKey, readBuildRecord } from '../../src/native/executors.ts'
+import { ensureExecutorBuild, facebookBsdHeader, folderChecksum, nativePins, pinKey, readBuildRecord, testedToolchains } from '../../src/native/executors.ts'
 import { commandOf, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, readProcessTable, runCommand, systemTools, terminationGraceMs } from '../../src/native/processes.ts'
 import { NativeError } from '../../src/native/session.ts'
 import { makeOwnedFolder, sweepOwnedFolders } from '../../src/native/temporary-folders.ts'
@@ -1535,6 +1535,24 @@ describe('native executors', { concurrency: 4 }, () => {
     assert.equal(nativePins.executors.mac2.commit, 'f38257191fa9f273a684f6a9c8c2b16d1272bd09')
     assert.equal(nativePins.executors.webdriveragent.licenses[0]?.sha256, 'd9910c6ba5e4c29ae415ee3ce875c9e18a60d8bc4d7fe2c2d104db2a718b1bb4')
     assert.equal(nativePins.executors.mac2.licenses[0]?.sha256, 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4')
+  })
+
+  test('on Xcode 27.0 WebDriverAgent builds into a folder of its own, and the macOS runner is refused with the Xcode to install', darwinOnly, async (t) => {
+    assert.deepEqual(testedToolchains(nativePins.toolchain, 'webdriveragent').map(({ xcode, sdkVersion }) => [xcode.build, sdkVersion]), [['17F42', '26.5'], ['27A266a', '27.0']])
+    assert.deepEqual(testedToolchains(nativePins.toolchain, 'mac2').map(({ xcode }) => xcode.build), ['17F42'])
+    const fake = await setUp(t, { xcodeVersion: '27.0', xcodeBuild: '27A266a' })
+    const source = await sources(fake)
+    const built = await ensure(fake, { executor: 'webdriveragent', sources: source })
+    assert.ok(built.ok, built.ok ? '' : built.failure.message)
+    if (!built.ok) return
+    const later = testedToolchains(testPins.toolchain, 'webdriveragent').at(-1)
+    assert.ok(later !== undefined)
+    assert.deepEqual([built.action, built.build.xcode, built.build.sdk], ['built', { version: '27.0', build: '27A266a' }, 'iphonesimulator27.0'])
+    assert.ok(built.folder.endsWith(`webdriveragent-16.13.6-${pinKey(testPins.executors.webdriveragent, later, 'arm64')}`))
+    assert.notEqual(pinKey(testPins.executors.webdriveragent, later, 'arm64'), pinKey(testPins.executors.webdriveragent, testPins.toolchain, 'arm64'))
+    const mac = await ensure(fake, { executor: 'mac2', sources: source })
+    assert.equal(!mac.ok && mac.failure.message, 'The macOS runner is pinned to Xcode 26.5 (17F42) and this Mac has Xcode 27.0 (27A266a). It uses XCTest internals, so only a tested Xcode build is used. Install Xcode 26.5 (17F42) and select it with xcode-select.')
+    assert.equal(await builds(fake), 1, 'nothing was built for the macOS runner')
   })
 
   test('a build key changes with anything that changes the build and with nothing else', () => {

@@ -517,6 +517,21 @@ process.exit(1)
       for (const file of filesUnder(join(checked.root, '.retest'))) assert.ok(!readFileSync(file, 'utf8').includes(key), `${file} holds the key`)
     })
 
+    test("checks the variable a judge's key is read from as a run reads it, names it when it is not set, and never shows the key", async () => {
+      const checkKey = async (environment: Record<string, string>): Promise<{ code: number; stdout: string }> => {
+        const root = tempProject({ 'retest.config.ts': '' })
+        const fake = fakeCli({ cwd: root, config: loadedConfig(root, { apps: { web: chromium() }, evaluation }), env: environment, launchBrowser: async (launch) => fakeBrowser(launch.executablePath) })
+        return { code: await fake.cli(['doctor']), stdout: fake.stdout.text }
+      }
+      const set = await checkKey({ [variable]: key })
+      assert.equal(set.code, 0)
+      assert.match(set.stdout, new RegExp(`judges\\s+visual\\.apiKey\\s+\\S+ ${variable} is set\\n`))
+      assert.ok(!set.stdout.includes(key))
+      const unset = await checkKey({})
+      assert.equal(unset.code, 2)
+      assert.match(unset.stdout, new RegExp(`visual\\.apiKey\\s+\\S+ The credential apiKey of the judge "visual" reads ${variable}, which is not set\\. Set it in the environment that runs Retest\\.\\n`))
+    })
+
     test('without a judge the server sees the variable, so the check above can tell', async () => {
       const checked = await doctor(false)
       assert.match(serverLog(checked.root), /the judge variable is present/)

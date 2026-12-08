@@ -69,7 +69,7 @@ export async function installExecutor(options: InstallExecutorOptions): Promise<
     tools: options.tools ?? systemTools,
   })
   if (!built.ok) return { ok: false, message: built.failure.message, stopped: options.signal.aborted }
-  const after = await inspectBuild(pin, folders)
+  const after = await inspectBuild(pin, folders, { toolchain: built.toolchain })
   if (after.state !== 'installed') return { ok: false, message: `${describePin(pin)} was built into ${built.folder}, then did not read as installed: ${after.problems.join(' ')}`, stopped: false }
   return { ok: true, action: 'installed', inspection: after }
 }
