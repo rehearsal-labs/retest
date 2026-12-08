@@ -54,7 +54,8 @@ export type ElementBox = { x: number; y: number; width: number; height: number }
 export type WithheldFact = 'password' | 'secret'
 
 /**
- * Why a look's value was withheld in 0.6.0 and earlier (`password`, `secret`, `secure`), kept readable for older run folders.
+ * Why a look's value was withheld in 0.6.0 and earlier (`password`, `secret`, `secure`), kept readable for older run
+ * folders.
  */
 export const withheldValues = ['password', 'secret', 'secure'] as const
 
@@ -64,12 +65,12 @@ export type WithheldValue = (typeof withheldValues)[number]
 /**
  * What a look read of the facts it was asked for. `editable`, `empty`, `focused`, `viewportRatio`, `attribute`, `css`,
  * `id`, `textContent`, `innerText`, `inputValue` and `box` are the one match's, and absent unless exactly one element
- * matched. `editable` says whether the match takes typing, or why not, `disabled` before `read-only`, and is null for an
- * element that cannot be edited or read only, as Playwright's `toBeEditable` refuses one. `attribute` is null when the
- * element has no such attribute. `innerText` is null for an element that is not an HTML element, and `inputValue` for
- * one that is neither an `<input>`, a `<textarea>` nor a `<select>`, nor the label of one. `box` is null for an element
- * the page lays out nowhere. `classes` holds the class attribute of each listed match, in order, as `items` lists them;
- * `texts` every match's `textContent`, in document order.
+ * matched. `editable` says whether the match takes typing, or why not, `disabled` before `read-only`, and is null for
+ * an element that cannot be edited or read only, as Playwright's `toBeEditable` refuses one. `attribute` is null when
+ * the element has no such attribute. `innerText` is null for an element that is not an HTML element, and `inputValue`
+ * for one that is neither an `<input>`, a `<textarea>` nor a `<select>`, nor the label of one. `box` is null for an
+ * element the page lays out nowhere. `classes` holds the class attribute of each listed match, in order, as `items`
+ * lists them; `texts` every match's `textContent`, in document order.
  */
 export type ObservedFacts = {
   editable?: 'editable' | 'disabled' | 'read-only' | null

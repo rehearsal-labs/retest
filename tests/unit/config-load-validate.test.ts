@@ -896,7 +896,7 @@ describe('recording and pixels settings', () => {
 
   describe('native withholding settings', () => {
     test('nativeWithholding is refused in one sentence, and RETEST_NATIVE_WITHHOLDING is no longer read', (t) => {
-      assert.deepEqual(readRec({ nativeWithholding: true }).issues, ['recording.nativeWithholding: is no longer read because Retest withholds no pixels now, so remove it'])
+      assert.deepEqual(readRec({ nativeWithholding: true }).issues, ['recording.nativeWithholding: is no longer read, so remove it'])
       const before = process.env['RETEST_NATIVE_WITHHOLDING']
       t.after(() => { if (before === undefined) delete process.env['RETEST_NATIVE_WITHHOLDING']; else process.env['RETEST_NATIVE_WITHHOLDING'] = before })
       process.env['RETEST_NATIVE_WITHHOLDING'] = 'on'

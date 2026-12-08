@@ -152,12 +152,12 @@ export interface FrameSource {
 export type GrabbedImage = { readonly ok: true; readonly format: FrameFormat; readonly bytes: Uint8Array } | { readonly ok: false; readonly problem: string; readonly lost?: true; readonly retryAtStart?: true; readonly retryMinimumMs?: number }
 
 /**
- * What a screenshot loop is made of. `unavailable` says at once, sending nothing, why the target cannot be captured now,
- * or undefined when it can. `grab` asks the target for one capture within `timeoutMs`, gives it up when `signal`
+ * What a screenshot loop is made of. `unavailable` says at once, sending nothing, why the target cannot be captured
+ * now, or undefined when it can. `grab` asks the target for one capture within `timeoutMs`, gives it up when `signal`
  * aborts, and never throws for the target's own problem. A completed read timeout may set `retryAtStart` to let startup
- * ask again within its original budget; `retryMinimumMs` reserves required command cleanup before another request.
- * A grab that has not settled never sets it. `onLost`, when the target
- * can say it went away, calls its listener once with the reason and returns a function that stops listening. `grabTimeoutMs` bounds each capture.
+ * ask again within its original budget; `retryMinimumMs` reserves required command cleanup before another request. A
+ * grab that has not settled never sets it. `onLost`, when the target can say it went away, calls its listener once with
+ * the reason and returns a function that stops listening. `grabTimeoutMs` bounds each capture.
  */
 export type ScreenshotLoopOptions = {
   readonly name: CaptureSourceName
@@ -172,22 +172,21 @@ type LoopState = 'idle' | 'starting' | 'running' | 'stopping' | 'ended' | 'stopp
 
 /**
  * A `screenshot-loop` source: it asks the target for one capture at a time, at most `fps` a second, and hands over each
- * image as the target encoded it, stamped with the run's clock when the capture came back. `earliestUs` is when it was requested. It is not a live stream: the
- * screen between two captures is never seen, and a capture shows the screen at some moment between when it was asked
- * for and when it came back (`captureMs` in its stats). A capture is asked for on each tick of the cadence; when one
- * takes longer than a tick, the next is asked for as soon as it comes back, and each tick that passed wholly while it
- * was out is counted in `skippedTicks`, never as a frame.
+ * image as the target encoded it, stamped with the run's clock when the capture came back. `earliestUs` is when it was
+ * requested. It is not a live stream: the screen between two captures is never seen, and a capture shows the screen at
+ * some moment between when it was asked for and when it came back (`captureMs` in its stats). A capture is asked for on
+ * each tick of the cadence; when one takes longer than a tick, the next is asked for as soon as it comes back, and each
+ * tick that passed wholly while it was out is counted in `skippedTicks`, never as a frame.
  *
- * `start` asks for the first capture and answers `ok` only once it came back with an image.
- * A completed read timeout marked `retryAtStart` may be read again until the original start deadline. Earlier
- * capture durations do not predict whether a later capture can succeed. Its dropped
- * observation, problem and failed stretch remain. A grab that has not settled ends the source without another request.
- * A target that cannot be
- * captured never starts an empty loop that looks like a working one; that first image is the first frame. A capture
- * that fails is counted in `dropped` with its failure among `problems`, and a run of failed captures is reported as a
- * `capture_failed` gap, from when the first was asked for to when the last came back. A capture that says the target
- * is lost, or the target telling `onLost`, ends capture with that reason. `stop` waits for a capture still out for at
- * most its time, hands over its image if it comes back first, then gives it up; nothing is handed over after.
+ * `start` asks for the first capture and answers `ok` only once it came back with an image. A completed read timeout
+ * marked `retryAtStart` may be read again until the original start deadline. Earlier capture durations do not predict
+ * whether a later capture can succeed. Its dropped observation, problem and failed stretch remain. A grab that has not
+ * settled ends the source without another request. A target that cannot be captured never starts an empty loop that
+ * looks like a working one; that first image is the first frame. A capture that fails is counted in `dropped` with its
+ * failure among `problems`, and a run of failed captures is reported as a `capture_failed` gap, from when the first was
+ * asked for to when the last came back. A capture that says the target is lost, or the target telling `onLost`, ends
+ * capture with that reason. `stop` waits for a capture still out for at most its time, hands over its image if it comes
+ * back first, then gives it up; nothing is handed over after.
  *
  * @example const source = new ScreenshotLoopSource({ name: 'simulator-display', identity, unavailable: () => undefined, grab, grabTimeoutMs: 5000 })
  */
@@ -579,8 +578,8 @@ export function microsecondsSince(startedAt: number, clock: Clock = monotonicClo
  * whole microseconds from 0, on the recording's clock, never earlier than the frame before, within the recording's
  * longest duration of its first frame, at most `MAX_FRAME_BYTES`, and from the source's own session. Each frame sent
  * gets a frame id, its place in the order the source delivered it, and the look id it carries. Gaps the source reports
- * reach the recording as capture gaps, checked the same way. Every wait is
- * bounded, nothing throws, whatever the source does, and a failure is in the report.
+ * reach the recording as capture gaps, checked the same way. Every wait is bounded, nothing throws, whatever the source
+ * does, and a failure is in the report.
  *
  * @example const report = await recordSource(page.frameSource(identity), media, { recordingId, runId, output, width: 1280, height: 720, fps: 10, deadlineMs: 20_000, clock, startTimeoutMs: 5000, stopTimeoutMs: 2000, finishTimeoutMs: 25_000, signal })
  */
@@ -700,10 +699,10 @@ type SenderOptions = { identity: RecordIdentity; recording: RecordingTarget; tal
 type HeldFrame = { frame: CapturedFrame; frameId: string }
 
 /**
- * Sends a source's frames and gaps to one recording, refusing what the media process would refuse or what would end
- * it, and counts each once. Frames and gaps wait until the capture's start
- * answers: `open` sends them, and `close` counts them as not sent, as it does every one after it. `endFrames` counts
- * every later frame as not sent while gaps still go. After `detach`, nothing is counted at all: the report is final.
+ * Sends a source's frames and gaps to one recording, refusing what the media process would refuse or what would end it,
+ * and counts each once. Frames and gaps wait until the capture's start answers: `open` sends them, and `close` counts
+ * them as not sent, as it does every one after it. `endFrames` counts every later frame as not sent while gaps still
+ * go. After `detach`, nothing is counted at all: the report is final.
  */
 class FrameSender {
   readonly #options: SenderOptions

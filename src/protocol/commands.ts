@@ -32,8 +32,8 @@ export const typedAs = ['keys', 'text'] as const
 export type TypedAs = (typeof typedAs)[number]
 
 /** The members of Playwright's `page.mouse`, `page.clock`, cookies and storage a test calls, by their own names. */
-export const mouseMethods = ['move', 'down', 'up', 'click', 'dblclick', 'wheel'] as const
-export const clockMethods = ['install', 'fastForward', 'runFor', 'pauseAt', 'resume', 'setFixedTime', 'setSystemTime'] as const
+const mouseMethods = ['move', 'down', 'up', 'click', 'dblclick', 'wheel'] as const
+const clockMethods = ['install', 'fastForward', 'runFor', 'pauseAt', 'resume', 'setFixedTime', 'setSystemTime'] as const
 export const storageMethods = ['cookies', 'addCookies', 'clearCookies', 'storageState', 'setStorageState', 'localStorage.getItem', 'localStorage.setItem', 'localStorage.removeItem', 'localStorage.clear', 'localStorage.items', 'sessionStorage.getItem', 'sessionStorage.setItem', 'sessionStorage.removeItem', 'sessionStorage.clear', 'sessionStorage.items'] as const
 
 /** The options of `page.request`. `secrets` names each header, form field or query parameter the runner fills in. */

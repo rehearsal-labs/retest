@@ -455,8 +455,7 @@ export interface BrowserContext extends Pick<PlaywrightContext, 'cookies' | 'add
   readonly request: ApiRequest
   /**
    * Answers every request of the context's pages whose address `pattern` matches with `answer`, from now on, after the
-   * routes of the page that made the request. A later route answers before an earlier one. A secret is never typed into
-   * a page a route served.
+   * routes of the page that made the request. A later route answers before an earlier one.
    *
    * @example await page.context().route('/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' })
    */

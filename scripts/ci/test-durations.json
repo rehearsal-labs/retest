@@ -212,11 +212,6 @@
     "linux-x64": 1,
     "linux-arm64": 1
   },
-  "tests/integration/evidence-pixels.test.ts": {
-    "macos-arm64": 281,
-    "linux-x64": 264,
-    "linux-arm64": 264
-  },
   "tests/integration/evidence-timelines.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
