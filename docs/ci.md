@@ -63,6 +63,7 @@ Retest runs in Docker with Chrome's sandbox on, as a non-root user, with zero ad
 ```dockerfile
 FROM node:24-trixie-slim
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN apt-get update && apt-get install --yes --no-install-recommends procps
 WORKDIR /home/node/app
 COPY package.json package-lock.json ./
 RUN npm ci \
@@ -79,6 +80,7 @@ node_modules
 ```
 
 - `node:24-trixie-slim` is Node.js 24 on Debian 13. It has the `node` user the tests run as.
+- `procps` gives Retest `ps`, which it uses to track the browser and server processes it starts. The slim image has no `ps`, and without it every test stops before it runs with `Could not read ownership of process`.
 - The build runs as root, because `--with-deps` installs Chromium's system libraries with `apt-get`.
 - `PLAYWRIGHT_BROWSERS_PATH` puts the browsers in `/ms-playwright`, where every user can read them. Without it they go to `/root/.cache/ms-playwright`, which the `node` user cannot open, and the run stops with `Executable doesn't exist`. The variable stays set in the image, so the run as `node` looks in the same folder.
 - `chown` gives the project folder to the `node` user, because the run writes `.retest/runs` there.
