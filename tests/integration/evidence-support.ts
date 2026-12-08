@@ -155,7 +155,7 @@ export async function verifyVideo(run: FinishedRun, recording: RecordingRecord, 
   const end = run.events.find(event => event.type === 'test.finished' && event.attemptId === recording.attemptId)
   assert.ok(start && end)
   assert.ok(video.durationUs <= (end.elapsedMs - start.elapsedMs) * 1000 + 200000)
-  writeFileSync(reportFile, JSON.stringify({ identity, probe, decodedFrames: video.outputFrames, samples: matches, captureCadencePerSecond: sent.length < 2 ? null : (sent.length - 1) * 1e6 / Math.max(1, (sent.at(-1)?.timestampUs ?? 0) - (sent[0]?.timestampUs ?? 0)), cadenceMethod: 'forwarded intervals / elapsed time between first and last forwarded capture timestamps; secret withholding remains in that elapsed span', recording }, null, 2))
+  writeFileSync(reportFile, JSON.stringify({ identity, probe, decodedFrames: video.outputFrames, samples: matches, captureCadencePerSecond: sent.length < 2 ? null : (sent.length - 1) * 1e6 / Math.max(1, (sent.at(-1)?.timestampUs ?? 0) - (sent[0]?.timestampUs ?? 0)), cadenceMethod: 'forwarded intervals / elapsed time between first and last forwarded capture timestamps', recording }, null, 2))
 }
 
 export function preserve(run: FinishedRun, name: string): string {

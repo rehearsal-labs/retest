@@ -107,12 +107,9 @@ function isPageEvent(event: TestEvent): boolean {
     case 'diagnostics.finished':
     case 'recording.started':
     case 'recording.finished':
-    case 'capture.withheld':
-    case 'capture.resumed':
     case 'dialog':
     case 'popup.opened':
     case 'popup.closed':
-    case 'capture.masked_entry':
     case 'download':
     case 'route':
       return true
@@ -210,12 +207,6 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
       return { what: `retention removed: ${event.kind} ${event.path}`, details: [`${event.reason}, ${event.moment}, ${event.bytes} bytes`] }
     case 'artifact.removal_failed':
       return { what: `retention removal failed: ${event.kind} ${event.path}`, mark: 'warning', details: [event.message] }
-    case 'capture.withheld':
-      return { what: `captures withheld by the pixel policy while ${secretPlaceholder(event.secret)} may be on screen`, mark: 'warning' }
-    case 'capture.resumed':
-      return { what: `captures resumed: ${event.reason ?? resumedWords[event.endedBy]}` }
-    case 'capture.masked_entry':
-      return { what: `${secretPlaceholder(event.secret)} typed into a field that masks it, so captures went on` }
     case 'diagnostics.started':
       return { what: 'diagnostics capture started' }
     case 'diagnostics.finished':
@@ -236,15 +227,6 @@ function describeAction(event: ActionEvent): string {
 }
 
 const causes = { goto: 'by goto', action: 'by an action', page: 'by the page' } as const
-
-const resumedWords: Record<EventOfType<'capture.resumed'>['endedBy'], string> = {
-  nothing_typed: 'nothing was typed',
-  field_gone: 'the field is gone',
-  field_empty: 'the field is empty',
-  field_masked: 'the field masks its text',
-  new_document: 'the page opened another document',
-  session_ended: 'the session ended',
-}
 
 // A run from before titles and causes has neither, and the row claims neither.
 export function describeNavigation(event: EventOfType<'navigation'>): string {

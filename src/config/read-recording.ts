@@ -11,7 +11,6 @@ import { Problems } from './problems.ts'
  * name; every other app follows `record`. `size` is the video's width and height in pixels.
  */
 export type RecordingSettings = {
-  readonly nativeWithholding: boolean
   readonly record: boolean
   readonly apps: ReadonlyMap<string, boolean>
   readonly required: boolean
@@ -21,9 +20,9 @@ export type RecordingSettings = {
 }
 
 /** Nothing recorded, nothing required, every recording kept, 10 frames a second at 1280 by 720. */
-export const defaultRecordingSettings: RecordingSettings = Object.freeze({ record: false, nativeWithholding: false, apps: new Map<string, boolean>(), required: false, keep: 'all', fps: 10, size: Object.freeze({ width: 1280, height: 720 }) })
+export const defaultRecordingSettings: RecordingSettings = Object.freeze({ record: false, apps: new Map<string, boolean>(), required: false, keep: 'all', fps: 10, size: Object.freeze({ width: 1280, height: 720 }) })
 
-const recordingKeys = new Set(['nativeWithholding', 'record', 'apps', 'required', 'keep', 'fps', 'size'])
+const recordingKeys = new Set(['record', 'apps', 'required', 'keep', 'fps', 'size'])
 const maxFps = 30
 const minSide = 16
 const maxSide = 4096
@@ -42,16 +41,15 @@ export function readRecording(value: unknown, problems: Problems, apps: readonly
     return undefined
   }
   const before = problems.issues.length
-  for (const key of Object.keys(value)) if (!recordingKeys.has(key)) problems.add([...path, key], 'unknown key')
-  const nativeWithholding = value['nativeWithholding'] === undefined ? false : problems.check(s.boolean(), value['nativeWithholding'], [...path, 'nativeWithholding'])
+  for (const key of Object.keys(value)) if (!recordingKeys.has(key)) problems.add([...path, key], key === 'nativeWithholding' ? 'is no longer read because Retest withholds no pixels now, so remove it' : 'unknown key')
   const record = value['record'] === undefined ? false : problems.check(s.boolean(), value['record'], [...path, 'record'])
   const required = value['required'] === undefined ? false : problems.check(s.boolean(), value['required'], [...path, 'required'])
   const keep = value['keep'] === undefined ? 'all' : problems.check(s.enum(['all', 'failures']), value['keep'], [...path, 'keep'])
   const fps = value['fps'] === undefined ? defaultRecordingSettings.fps : readFps(value['fps'], problems, [...path, 'fps'])
   const size = value['size'] === undefined ? defaultRecordingSettings.size : readSize(value['size'], problems, [...path, 'size'])
   const named = readApps(value['apps'], problems, [...path, 'apps'], { apps, pixels })
-  if (problems.issues.length > before || nativeWithholding === undefined || record === undefined || required === undefined || keep === undefined || fps === undefined || size === undefined || named === undefined) return undefined
-  const settings: RecordingSettings = { record, nativeWithholding, apps: named, required, keep, fps, size }
+  if (problems.issues.length > before || record === undefined || required === undefined || keep === undefined || fps === undefined || size === undefined || named === undefined) return undefined
+  const settings: RecordingSettings = { record, apps: named, required, keep, fps, size }
   if (required && !apps.some((app) => recordsApp(settings, app, pixels))) {
     problems.add([...path, 'required'], 'cannot be true while no app is recorded')
     return undefined
@@ -99,9 +97,7 @@ export function recordsApp(settings: RecordingSettings, app: string, pixels: Rea
  *
  * @example resolveRecording(undefined, undefined, ['web'], new Map()) // { ok: true, settings: defaultRecordingSettings }
  */
-export function resolveRecording(options: RecordingConfig | undefined, configured: RecordingSettings | undefined, apps: readonly string[], pixels: ReadonlyMap<string, AppPixelRules>, environment: Readonly<Record<string, string | undefined>> = process.env): { ok: true; settings: RecordingSettings } | { ok: false; failure: Failure } {
-  const override = environment['RETEST_NATIVE_WITHHOLDING']
-  if (override !== undefined && override !== 'true' && override !== 'false') return { ok: false, failure: { class: 'usage', message: 'RETEST_NATIVE_WITHHOLDING must be true or false.', details: { key: 'RETEST_NATIVE_WITHHOLDING' } } }
+export function resolveRecording(options: RecordingConfig | undefined, configured: RecordingSettings | undefined, apps: readonly string[], pixels: ReadonlyMap<string, AppPixelRules>): { ok: true; settings: RecordingSettings } | { ok: false; failure: Failure } {
   let settings = configured ?? defaultRecordingSettings
   if (options !== undefined) {
     const problems = new Problems()
@@ -113,7 +109,7 @@ export function resolveRecording(options: RecordingConfig | undefined, configure
     }
     settings = read
   }
-  return { ok: true, settings: override === undefined ? settings : { ...settings, nativeWithholding: override === 'true' } }
+  return { ok: true, settings }
 }
 
 function readFps(value: unknown, problems: Problems, path: Path): number | undefined {

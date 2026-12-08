@@ -79,13 +79,9 @@ export default defineConfig({ apps: { phone: { platform: 'ios-simulator', driver
   for (const event of ended) assert.deepEqual(event.unknownOutcomes, [], 'every input was answered')
   assert.equal(run.events.filter((event) => event.type === 'lease.expired').length, 0)
 
-  // The secret fill is recorded by the secret's name, typed into a secure field whose masked read-back matched.
+  // The secret fill is recorded by the secret's name.
   const fills = run.events.filter((event) => event.type === 'action.completed' && event.command === 'fill' && 'secret' in event && event.secret === 'password')
   assert.equal(fills.length, 2, 'each test typed the password once')
-  const entries = run.events.filter((event) => event.type === 'capture.native_entry')
-  assert.equal(entries.length, 2)
-  for (const entry of entries) assert.equal(entry.type === 'capture.native_entry' ? entry.nativeField : undefined, 'secure')
-  assert.equal(run.events.filter((event) => event.type === 'capture.masked_entry').length, 2)
 
   // Nothing the run made is left: its simulators, any process naming them, agent-device's state folders.
   const simulatorsAfter = await simulatorIds()
