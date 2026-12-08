@@ -355,7 +355,7 @@ function loadElectronTarget(name: string, target: ParsedElectronTarget, path: Pa
   problems.checkFilled([...path, 'appPath'], target.appPath, 'a path')
   const args = target.args ?? []
   for (const [index, argument] of args.entries()) {
-    const problem = reservedArgumentProblem(argument) ?? loggingArgumentProblem(argument) ?? outsideArgumentProblem(argument)
+    const problem = reservedArgumentProblem(argument) ?? outsideArgumentProblem(argument)
     if (problem !== undefined) problems.add([...path, 'args', index], problem)
   }
   if (target.userDataDir !== undefined) problems.checkFilled([...path, 'userDataDir'], target.userDataDir, 'a folder')
@@ -372,52 +372,17 @@ function reservedArgumentProblem(argument: string): string | undefined {
   return undefined
 }
 
-// Chromium's logging copies the windows' console lines, typed values among them, into the app's output, or with `=file`
-// or `--log-file` into a file Retest never redacts: what the logging variables the app never sees would do. Every form
-// is refused, since each turns it on or says where it goes. A native app's arguments are its own, so this is Electron's.
-function loggingArgumentProblem(argument: string): string | undefined {
-  const name = switchName(argument)
-  if (name === '--enable-logging' || name === '--log-file') return `Retest keeps Chromium's logging off in the app, as it keeps Electron's logging variables from it, so the app takes no ${name}`
-  return undefined
-}
-
-// Switches that make the app write a file Retest never redacts, or open a port or keep a folder Retest does not guard,
-// by family: a family's switch is its name, or any name that begins with one of its stems. The names come from Electron's
-// list of the command-line switches and Node.js flags it supports, and from Chromium's own switches that write a network
-// log, a trace, a crash dump or a cache (base, content, net, tracing and crash reporting). Retest's own inspector and
-// debugging port are set by Retest, never from these arguments.
 const outsideSwitches: readonly { readonly names: readonly string[]; readonly stems: readonly string[]; readonly reason: string }[] = [
-  { names: ['--log-net-log', '--net-log-capture-mode', '--net-log-max-size', '--ssl-key-log-file'], stems: [], reason: "Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, or the keys that open them, to a file Retest never redacts" },
-
   { names: [], stems: ['--inspect'], reason: "Retest starts the app's inspector itself and keeps its address from every other program" },
   { names: ['--remote-allow-origins'], stems: [], reason: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it' },
-  { names: ['--trace-config-file'], stems: ['--trace-startup', '--trace-shutdown', '--trace-to-file', '--enable-tracing'], reason: "Retest keeps Chromium's tracing off in the app, since a trace writes what the app does to a file Retest never redacts" },
-  { names: ['--crash-dumps-dir', '--full-memory-crash-report'], stems: ['--enable-crash-reporter'], reason: "Retest keeps the app's crash dumps off, since a dump holds the app's memory, typed text among it, in a file Retest never redacts" },
   { names: ['--disk-cache-dir'], stems: [], reason: "Retest keeps the app's cache in the data folder it removes" },
-  { names: ['--diagnostic-dir'], stems: [], reason: "Retest keeps Node's diagnostic files from the app, since a heap snapshot or a report holds the app's memory in a file Retest never redacts" },
 ]
 
-// V8's own flags that write a file, given through --js-flags: its log, its profiles, a heap snapshot and its compiler's
-// traces. A flag that turns one off, as --no-log does, writes nothing.
-const fileWritingV8Flag = /^(?:log|prof|ll-prof|perf-basic-prof|perf-prof|heap-snapshot|trace-turbo|redirect-code-traces)/
-
-// A switch Electron's Chromium or Node.js would read and that writes a file or opens a port Retest does not guard, named
-// alone, never with its value.
 function outsideArgumentProblem(argument: string): string | undefined {
   const name = switchName(argument)
   const family = outsideSwitches.find((each) => each.names.includes(name) || each.stems.some((stem) => name.startsWith(stem)))
   if (family !== undefined) return `${family.reason}, so the app takes no ${name}`
-  if (name === '--js-flags' && writesThroughV8(argument)) return "Retest keeps V8's log and profiles off in the app, since they write what the app's code handles to a file Retest never redacts, so the app takes no --js-flags that turns one on"
   return undefined
-}
-
-function writesThroughV8(argument: string): boolean {
-  const at = argument.indexOf('=')
-  if (at < 0) return false
-  return argument.slice(at + 1).split(/\s+/).some((flag) => {
-    const name = flag.replace(/^-{1,2}/, '').replaceAll('_', '-').toLowerCase()
-    return !name.startsWith('no') && fileWritingV8Flag.test(name)
-  })
 }
 
 // Chromium takes a switch written with one dash or two, and on Windows also with a slash and in any case; Node.js reads

@@ -30,7 +30,7 @@ export type LeftOutMember = {
   readonly instead?: string
 }
 
-const pageScript = 'a script in the page could read a typed secret'
+const pageScript = 'a script in the page can set values (R7) or judge checks (R6)'
 const checkInstead = 'Check what the page shows with expect() instead.'
 const scripted = 'it sends an event by script, which is not real input (R7)'
 const htmlHides = "it hands the test the element's HTML, where what was typed into a field can hide"
