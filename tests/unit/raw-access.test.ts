@@ -120,7 +120,8 @@ describe("the test's process", () => {
     assert.equal(verdict.failure?.details?.['rule'], 'R1')
     assert.equal(
       verdict.failure?.message,
-      "Refused: R1 secret-stays-out\nsecret(\"password\") is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.\nType it in a test without { raw: true }.",
+      "Refused: R1 secret-stays-out\nsecret(\"password\") is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.\n"
+        + 'Sign in once in test.setup() and start the raw test from that state with { state }. Or type it in a test without { raw: true }.',
     )
     assert.deepEqual(harness.commands, [])
   })
