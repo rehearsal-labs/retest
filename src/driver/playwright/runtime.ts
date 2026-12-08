@@ -336,7 +336,9 @@ export class PlaywrightBrowser implements WebRuntime {
     const refused = this.#opener.refusal(options, { engine: this.#engine, browser: this.#browser })
     if (refused !== undefined) throw new BrowserError(refused)
     const call = new Call({ timeoutMs })
-    const opening = this.#openContext(this.#opener.contextOptions(options))
+    // A test with raw access reaches its app by path through `page.raw()`, as a Playwright test does from its base URL.
+    const base = this.#raw === undefined || options.baseUrl === undefined ? {} : { baseURL: options.baseUrl }
+    const opening = this.#openContext({ ...this.#opener.contextOptions(options), ...base })
     let opened: { readonly context: BrowserContext; readonly page: Page }
     try {
       opened = await call.within(opening)

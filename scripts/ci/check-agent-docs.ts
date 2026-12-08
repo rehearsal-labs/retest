@@ -17,7 +17,7 @@ const IGNORED_DIRS = new Set([
   'proofs',
 ]);
 
-const LINK_PATTERN = /\[[^\]]+\]\(([^)]+)\)/g;
+const LINK_PATTERN = /\[[^\]]*\]\(([^)]+)\)/g;
 
 type Problem = {
   readonly file: string;
@@ -68,7 +68,14 @@ function checkEmDashes(root: string, rel: string, problems: Problem[]): void {
   }
 }
 
-function checkLinks(root: string, rel: string, problems: Problem[]): void {
+// Whether the package ships a file: npm always ships README.md, and `files` in package.json names the rest.
+function shippedFiles(root: string): (rel: string) => boolean {
+  const { files } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { files: string[] };
+  const patterns = files.map(pattern => new RegExp(`^${pattern.replace(/[.]/g, '\\.').replace('*', '[^/]*')}(/.*)?$`));
+  return rel => rel === 'README.md' || patterns.some(pattern => pattern.test(rel));
+}
+
+function checkLinks(root: string, rel: string, problems: Problem[], shipped: (rel: string) => boolean): void {
   const full = join(root, rel);
   const text = stripCodeBlocks(readFileSync(full, 'utf8'));
   for (const match of text.matchAll(LINK_PATTERN)) {
@@ -90,6 +97,9 @@ function checkLinks(root: string, rel: string, problems: Problem[]): void {
         file: rel,
         message: `Broken markdown link: ${rawTarget}`,
       });
+    }
+    else if (shipped(rel) && !shipped(relative(root, resolved).replace(/\\/g, '/'))) {
+      problems.push({ file: rel, message: `The package ships this page but not ${rawTarget}: link to it on https://github.com/rehearsal-labs/retest/blob/main/ instead.` });
     }
   }
 }
@@ -129,8 +139,9 @@ function main(): void {
     checkEmDashes(root, rel, problems);
   }
 
+  const shipped = shippedFiles(root);
   for (const rel of [...new Set([...agentFiles, ...docFiles, ...skillFiles, ...rootDocs])]) {
-    checkLinks(root, rel, problems);
+    checkLinks(root, rel, problems, shipped);
   }
 
   checkClaudeSymlink(root, problems);

@@ -228,7 +228,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const marks: Record<TestStatus, string> = {
     passed: style.green(style.marks.passed),
     failed: style.red(style.marks.failed),
-    error: style.yellow('!'),
+    error: style.red(style.marks.failed),
     not_run: style.dim('-'),
     inconclusive: style.yellow('?'),
     skipped: style.dim('○'),
@@ -331,7 +331,7 @@ function evidenceLines(status: EvidenceStatus | undefined, style: Style): string
 }
 
 function gapLines(gaps: readonly EvidenceGap[], style: Style): string {
-  return gaps.map(gap => `        ${style.dim(`${gap.app === undefined ? '' : `${gap.app}: `}${gap.code}: ${gap.message}`)}\n`).join('')
+  return gaps.map(gap => `        ${style.dim(`${gap.app === undefined ? '' : `${gap.app}: `}${gap.message}`)}\n`).join('')
 }
 
 // What an attempt took and, when it had to wait, who held it as it asked: a line of its own under the first.
@@ -400,7 +400,10 @@ function describeEvidence(status: RunEvidenceStatus): string {
   const { complete, partial, unavailable, notRequested } = status.attempts
   const counts = [[complete, 'complete'], [partial, 'partial'], [unavailable, 'unavailable'], [notRequested, 'not recorded']] as const
   const parts = counts.flatMap(([count, label]) => (count === 0 ? [] : [`${count} ${label}`]))
-  return [status.state === 'not_requested' ? 'nothing recorded' : status.state, ...parts, ...(status.required === true ? ['required'] : [])].join(' · ')
+  const state = status.state === 'not_requested' ? 'nothing recorded' : status.state
+  // A run whose attempts all ended in its own state says that state once, with their count.
+  const shown = parts.length === 1 && parts[0]?.endsWith(` ${state}`) === true ? parts : [state, ...parts]
+  return [...shown, ...(status.required === true ? ['required'] : [])].join(' · ')
 }
 
 // One line per target, as the columns of a table: the variant, its browser, how its tests ended and their time.

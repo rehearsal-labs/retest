@@ -1,5 +1,5 @@
 import type { Observation } from '../protocol/commands.ts'
-import type { FailureDetail } from '../protocol/failures.ts'
+import type { FailureDetail, TruncatedText } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import { suggest } from '../cli/suggest.ts'
 import { defaultTestIdAttribute } from '../protocol/locator.ts'
@@ -57,4 +57,10 @@ export function wholeTextHint(expected: string, actual: string, comparison: stri
   const wanted = fold(expected)
   const received = fold(actual)
   return wanted !== '' && received.length > wanted.length && received.includes(wanted) ? 'The received text holds the expected text inside a longer text.' : undefined
+}
+/** States, when a failed check's expected and received texts are the same once secrets are written as names, that the page holds a secret and what a test checks for instead. */
+export function secretHint(matcher: string, expected: TruncatedText, actual: TruncatedText): string | undefined {
+  const name = /\{\{([^{}]+)\}\}/.exec(expected.text)?.[1]
+  if (name === undefined || matcher.startsWith('not.') || expected.truncated || expected.text !== actual.text) return undefined
+  return `The ${matcher === 'toHaveValue' ? 'field' : 'text'} holds the secret ${quoteText(name)}, which a test reads as {{${name}}}. Check for '${expected.text}'.`
 }

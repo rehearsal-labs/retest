@@ -83,15 +83,18 @@ export function updatePackageJson(root: string, found: PackageJson | undefined, 
   const scripts = isPlainObject(found.data['scripts']) ? found.data['scripts'] : {}
   const added = names.filter((name) => !Object.hasOwn(scripts, name))
   const kept = names.filter((name) => Object.hasOwn(scripts, name))
-  if (added.length > 0 || adding) {
+  // Node reads the tests as ES modules without guessing only when the field says so; a field set otherwise stays.
+  const typed = found.data['type'] === undefined
+  if (added.length > 0 || adding || typed) {
     const additions = Object.fromEntries(added.map((name) => [name, packageScripts[name]]))
     const withScripts = added.length === 0 ? {} : { scripts: { ...scripts, ...additions } }
-    const data = { ...found.data, ...withScripts, ...withPackages(found.data['devDependencies'], packages) }
+    const data = { ...found.data, ...(typed ? { type: 'module' } : {}), ...withScripts, ...withPackages(found.data['devDependencies'], packages) }
     writeFileSync(join(root, path), `${JSON.stringify(data, null, found.indent)}${found.finalNewline ? '\n' : ''}`)
   }
   const changes: FileChange[] = []
   if (added.length > 0) changes.push({ path, change: 'updated', detail: scriptList(added) })
   if (kept.length > 0) changes.push({ path, change: 'left as is', detail: scriptList(kept) })
+  if (typed) changes.push({ path, change: 'updated', detail: '"type": "module"' })
   return [...changes, ...packageChange('updated')]
 }
 

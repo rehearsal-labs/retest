@@ -119,7 +119,7 @@ describe('human reporter', () => {
     return { stdout: stdout.text, stderr: stderr.text }
   }
 
-  test('a JSONL reconstruction names every interrupted recording gap exactly', () => {
+  test('a JSONL reconstruction keeps every interrupted recording gap, its code in the result and its reason in the terminal', () => {
     const complete = recordedRun(root)
     const stopped = complete.slice(0, complete.findIndex((event) => event.type === 'recording.finished'))
     const result = rebuildResult(stopped)
@@ -128,7 +128,7 @@ describe('human reporter', () => {
     assert.equal(recording.gaps[0]?.code, 'run_stopped')
     const { stdout } = render(stopped, { result })
     for (const gap of recording.gaps) {
-      assert.ok(stdout.includes(gap.code), 'terminal identifies the exact gap code')
+      assert.ok(!stdout.includes(gap.code), 'the result keeps the code, and the terminal says the reason in words')
       assert.ok(stdout.includes(gap.message), 'terminal preserves the exact gap reason')
     }
     assert.ok(stdout.includes('unavailable'))
@@ -148,8 +148,9 @@ describe('human reporter', () => {
     const { stdout } = render(events, { result })
     for (const gap of [...gaps, ...(result.evidenceStatus.gaps ?? [])]) {
       assert.equal(stdout.split(gap.message).length - 1, 1)
-      assert.ok(stdout.includes(`${gap.code}: ${gap.message}`))
+      assert.ok(!stdout.includes(`${gap.code}:`), 'the terminal gives the reason in words, without its code')
     }
+    assert.match(stdout, /\n {2}Evidence +1 partial\n/, 'a state every attempt shares is said once')
   })
 
   test('a passing run lists each test and a summary, with no card', () => {
@@ -288,7 +289,7 @@ describe('human reporter', () => {
 
   test('lists tests that did not run, with the reason, and marks the run incomplete', () => {
     const { stdout } = render(lostBrowserRun(root))
-    assert.match(stdout, /\n {4}! saves a task {2}90 ms\n {4}- shows the count {2}not run\n/)
+    assert.match(stdout, /\n {4}✗ saves a task {2}90 ms\n {4}- shows the count {2}not run\n/, 'an errored test has its card\'s mark in the list')
     assert.match(stdout, /\n {4}Outcome unknown {2}click\n {4}The browser closed after the click was sent\.\n/)
     assert.match(
       stdout,
@@ -692,14 +693,14 @@ describe('variants and targets in human and agent reports', () => {
     )
   })
 
-  test('prints a line for each target when there are several, and counts across them', () => {
+  test('prints a line for each target when there are several, counting setups apart as the summary does', () => {
     const stdout = human(variantRun(root))
     assert.equal(
       stdout.slice(stdout.indexOf('\n  web=chromium  Chrome 154.0.7195.41  ')),
       [
         '',
-        '  web=chromium  Chrome 154.0.7195.41                        ✓ 2 passed             1.1s',
-        '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed · 1 passed  5.9s',
+        '  web=chromium  Chrome 154.0.7195.41                        ✓ 1 passed  1.1s',
+        '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed  5.9s',
         '',
         '  Tests   1 failed · 1 passed across 2 targets',
         '  Setups  2 passed',
@@ -736,7 +737,7 @@ describe('variants and targets in human and agent reports', () => {
     assert.match(stdout, /\n {2}Not run\n {4}tests\/tasks\.retest\.ts › signs in {2}web=chromium\n/)
     assert.match(stdout, /\n {2}Run failed\n {4}Setup failed\n {4}The server for web did not answer/)
     assert.equal(stdout.split('did not answer').length, 3, 'once as it happened and once as the run failure')
-    assert.match(stdout, /\n {2}web=chromium {2}! 2 not run {2}0 ms\n/)
+    assert.match(stdout, /\n {2}web=chromium {2}! 1 not run {2}0 ms\n/)
   })
 
   test('colours the variant, with the same words', () => {
@@ -1771,6 +1772,13 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
     assert.match(checked.agent, /\n {2}hint The received text holds the expected text inside a longer text\.\n/)
     assert.doesNotMatch(checked.human + checked.agent + checked.trace, /toContainText|exact:\s*false|RegExp|these words/)
     assert.match(checked.trace, /hint: The received text holds the expected text/)
+
+    const secretValue = { ...checkAssertion, matcher: 'toHaveValue', locator: { by: 'label', text: 'Password' }, expected: truncateText('{{password}}'), actual: truncateText('{{password}}') } as const
+    const secretHint = `The field holds the secret "password", which a test reads as {{password}}. Check for '{{password}}'.`
+    const secret = renderBoth(cardEvents(secretValue))
+    assert.ok(secret.human.includes(`    Hint             ${secretHint}`), 'a check that compared a secret value says what to check for')
+    assert.ok(secret.agent.includes(`  hint ${secretHint}`) && secret.trace.includes('hint: The field holds the secret "password"'))
+    assert.doesNotMatch(renderBoth(cardEvents({ ...secretValue, matcher: 'not.toHaveValue' })).human, /Hint/)
 
     const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['Signed in as sam. Help', 'Lamp shop'] }
     assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Signed in as sam.' }, emptyLook), { longerText: 'Signed in as sam. Help' })

@@ -16,7 +16,7 @@ export type ScreenshotItem = {
   source?: CaptureSourceName
   capturedAt?: string
   observationId?: string
-} & ({ saved: true; reference: string; picture: PictureFile } | { saved: false; message: string })
+} & ({ saved: true; reference: string; picture: PictureFile } | { saved: false; message: string; withheld?: 'app_rules' | 'secret_entry' })
 
 /**
  * How much of a test's evidence is here, apart from how the test ended. `complete`: everything the run took is in the
@@ -65,7 +65,8 @@ export function testEvidence(test: TestResult, events: readonly TestEvent[], fil
   let kept = 0
   for (const item of screenshots) {
     const of = item.app === undefined ? '' : ` of ${item.app}`
-    if (!item.saved) reasons.push(`the screenshot${of} was not saved: ${item.message}`)
+    // The guard on pictures keeping one out leaves the evidence whole, as the run's own evidence status says.
+    if (!item.saved) reasons.push(...(item.withheld === 'secret_entry' ? [] : [`the screenshot${of} was not saved: ${item.message}`]))
     else if (item.picture.ok) kept += 1
     else reasons.push(`the screenshot${of} cannot be shown: ${describeProblem(item.picture)}`)
   }
@@ -155,7 +156,7 @@ function screenshotItems(test: TestResult, events: readonly TestEvent[], files: 
       const { sessionId, source, capturedAt, observationId } = event
       return [{ ...optional({ app, sessionId, source, capturedAt, observationId }), saved: true, reference: event.path, picture: files.picture(event.path) }]
     }
-    if (event.type === 'evidence.failed') return [{ ...optional({ app, sessionId: event.sessionId, source: event.source }), saved: false, message: event.message }]
+    if (event.type === 'evidence.failed') return [{ ...optional({ app, sessionId: event.sessionId, source: event.source }), saved: false, message: event.message, ...(event.withheld === undefined ? {} : { withheld: event.withheld }) }]
     return []
   })
 }

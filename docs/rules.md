@@ -137,7 +137,7 @@ Names and text in Retest locators match whole and case-sensitive unless the test
 
 ## Raw Playwright access
 
-A test can opt into Playwright's own `Page` with `{ raw: true }` and `await page.raw()` on Chromium, Firefox and WebKit (refused on Electron and native apps).
+A test can opt into Playwright's own `Page` with `{ raw: true }` and `await page.raw()` on Chromium, Firefox and WebKit (refused on Electron and native apps). Its browser context takes the app's `baseUrl` as Playwright's `baseURL`, so `(await page.raw()).goto('/login')` opens a path as `page.goto()` does.
 
 - The test gets its own dedicated browser and loses four guarantees, recorded in `rawAccess: { loses: ['R7', 'R8', 'calls', 'secrets'] }`:
   - `R7`: the input guard allows typing through Playwright after `page.raw()`.

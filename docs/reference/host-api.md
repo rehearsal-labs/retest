@@ -13,7 +13,7 @@ After this page you can run Retest programmatically from Node.js, enforce parent
 
 ## Run tests from code (`runFiles`)
 
-Build a config in memory with `defineConfig` and `validateConfig(value, label)`, resolve secrets with `resolveSecrets(config, env)`, and call `runFiles(options, reporters)`. See [examples/host/host.ts](../../examples/host/host.ts) for a complete runnable host.
+Build a config in memory with `defineConfig` and `validateConfig(value, label)`, resolve secrets with `resolveSecrets(config, env)`, and call `runFiles(options, reporters)`. See [examples/host/host.ts](https://github.com/rehearsal-labs/retest/blob/main/examples/host/host.ts) for a complete runnable host.
 
 ```ts
 import { chromium, defineConfig } from '@rehearsal-labs/retest'

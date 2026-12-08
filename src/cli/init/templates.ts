@@ -113,25 +113,25 @@ export function testTsconfigSource(projectTsconfig?: string): string {
 export const workflowFile = '.github/workflows/retest.yml'
 
 /**
- * The command that installs, with the system libraries it needs, the browser a target runs: Playwright's own build of
+ * The command that installs, with the system libraries they need, the browsers targets run: Playwright's own build of
  * an engine, or Chrome or Edge, through `retest install`, which runs the installer of the Playwright release Retest
  * drives. Without a browser, Playwright's own builds of every engine.
  *
- * @example browserInstallCommand('edge') // 'npx retest install --with-deps msedge'
+ * @example browserInstallCommand(['chrome', 'edge']) // 'npx retest install --with-deps chrome msedge'
  */
-export function browserInstallCommand(browser: BrowserName | undefined): string {
-  const named = browser === undefined ? 'chromium firefox webkit' : browser === 'edge' ? 'msedge' : browser
+export function browserInstallCommand(browsers: readonly BrowserName[]): string {
+  const named = browsers.length === 0 ? 'chromium firefox webkit' : browsers.map((browser) => (browser === 'edge' ? 'msedge' : browser)).join(' ')
   return `npx retest install --with-deps ${named}`
 }
 
 /**
- * The GitHub workflow `init` writes: it installs the packages and the browser the config's target runs, or every engine
- * of Playwright's when `init` left an existing config as it was, then type-checks and runs the tests and keeps the runs.
+ * The GitHub workflow `init` writes: it installs the packages and the browsers the config's targets run, or every engine
+ * of Playwright's when `init` could not read them, then type-checks and runs the tests and keeps the runs.
  * The run is strict without a flag. The test step shows where the variables of the config's `env()` secrets go. On
  * Ubuntu 24.04, Chrome's sandbox starts only when an AppArmor profile names the browser, so a step loads one for each
  * of Playwright's Chromium programs, as Retest's own error prints it (docs/ci.md).
  */
-export function workflowSource(browser: BrowserName | undefined, secretVariables: readonly string[] = []): string {
+export function workflowSource(browsers: readonly BrowserName[], secretVariables: readonly string[] = []): string {
   return [
     'name: Retest',
     'on: [pull_request]',
@@ -143,8 +143,8 @@ export function workflowSource(browser: BrowserName | undefined, secretVariables
     '      - uses: actions/setup-node@v4',
     "        with: { node-version: '^24.12' }",
     '      - run: npm ci',
-    `      - run: ${browserInstallCommand(browser)}`,
-    ...(browser === undefined || browser === 'chromium' ? appArmorStep : []),
+    `      - run: ${browserInstallCommand(browsers)}`,
+    ...(browsers.length === 0 || browsers.includes('chromium') ? appArmorStep : []),
     '      - run: npm run typecheck:e2e',
     '      - run: npm run test:e2e',
     ...workflowSecretLines(secretVariables),

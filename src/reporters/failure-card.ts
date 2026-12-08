@@ -16,7 +16,7 @@ import { holdsOneLabelNote } from '../protocol/locator-checks.ts'
 import { ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { countRuleWarned } from '../protocol/warnings.ts'
 import { interruptionOf } from '../runner/outcome.ts'
-import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
+import { describeNotFoundNear, secretHint, wholeTextHint } from '../shared/near-match.ts'
 import { actionNotes, describeWrittenAction } from './actions.ts'
 import { canRerun, formatRerunCommand } from './commands.ts'
 import { describeLooksCount, plural, testTitle } from './format.ts'
@@ -362,12 +362,13 @@ export function caughtNote(failure: Failure | undefined): string | undefined {
   return `${ruleTitle('R5')}: the test caught this failure. A caught failure still fails the test.`
 }
 
-/** The message and optional whole-text fact a card prints beside a failing call. A caught failure's note ends the message. */
+/** The message and optional fact about the compared texts a card prints beside a failing call. A caught failure's note ends the message. */
 export function cardText(card: FailureCard): { readonly message?: string; readonly hint?: string } {
   const { failure, call } = card
   const near = failure?.class === 'not_found' ? describeNotFoundNear(call?.locator, failure.details) : undefined
   const values = recordedValues(call)
-  const hint = failure?.class === 'check_failed' && call?.type === 'assertion.failed' && call.matcher === 'toHaveText' && values !== undefined ? wholeTextHint(values.expected.text, values.actual.text, call.comparison) : undefined
+  const checked = failure?.class === 'check_failed' && call?.type === 'assertion.failed' && values !== undefined
+  const hint = checked ? (secretHint(call.matcher, values.expected, values.actual) ?? (call.matcher === 'toHaveText' ? wholeTextHint(values.expected.text, values.actual.text, call.comparison) : undefined)) : undefined
   const message = [near ?? (failure === undefined || messageRepeatsValues(card) ? undefined : failure.message), caughtNote(failure)].filter((line) => line !== undefined).join('\n')
   return { ...(message === '' ? {} : { message }), ...(hint === undefined ? {} : { hint }) }
 }

@@ -152,7 +152,7 @@ export function overviewView(entries: readonly TestEntry[], context: ReportConte
   const rows = entries.map(({ test, id, evidence }) => {
     const label = variantLabel(test.variant, context.targets) ?? ''
     const took = test.status === 'not_run' || test.status === 'skipped' ? '' : formatDuration(test.durationMs)
-    return html`<tr><td>${testStatusView(test)}</td><td><a class="words" href="#${id}">${testTitle(test.file, test.name, test.describePath)}${test.repeat === undefined ? '' : ` (repeat ${test.repeat})`}</a></td><td class="words">${label}</td><td class="number">${took}</td><td class="evidence evidence-${evidence.status.state}">${evidenceLabel(evidence.status.state)}</td></tr>`
+    return html`<tr><td>${testStatusView(test)}</td><td><a class="words" href="#${id}">${testTitle(test.file, test.name, test.describePath)}${test.setup === true ? ' (setup)' : ''}${test.repeat === undefined ? '' : ` (repeat ${test.repeat})`}</a></td><td class="words">${label}</td><td class="number">${took}</td><td class="evidence evidence-${evidence.status.state}">${evidenceLabel(evidence.status.state)}</td></tr>`
   })
   return html`<div class="table-wrap"><table><thead><tr><th scope="col">Status</th><th scope="col">Test</th><th scope="col">Targets</th><th scope="col">Took</th><th scope="col">Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }

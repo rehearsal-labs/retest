@@ -1,3 +1,4 @@
+import type { BrowserName } from '../../config/types.ts'
 import type { ExitCode } from '../../protocol/events.ts'
 import type { CliDependencies, Command } from '../command.ts'
 import type { AnswerDefaults, AnswerFlags } from '../init/answers.ts'
@@ -80,7 +81,7 @@ export const initCommand: Command = {
       createFile(cwd, exampleTestFile, exampleTestSource),
       createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd))),
       ...(parsed.value('ci') === 'github'
-        ? [workflowChange(createFile(cwd, workflowFile, workflowSource(answers?.browser, await workflowSecretVariables(cwd, configExists, dependencies))), manager)]
+        ? [workflowChange(createFile(cwd, workflowFile, await workflow(cwd, answers?.browser, configExists, dependencies)), manager)]
         : []),
       ...updatePackageJson(cwd, packageJson, packages),
       ignoreRunFolders(cwd),
@@ -166,16 +167,20 @@ function workflowChange(change: FileChange, manager: PackageManager): FileChange
   return { ...change, detail: `uses npm; change its install step for ${manager.name}` }
 }
 
-async function workflowSecretVariables(cwd: string, configExists: boolean, dependencies: CliDependencies): Promise<string[]> {
-  if (!configExists || statIfPresent(join(cwd, workflowFile)) !== undefined) return []
+// The workflow installs the browser init chose, or those the targets of a config it left as it was run, and names the
+// variables of that config's env() secrets.
+async function workflow(cwd: string, chosen: BrowserName | undefined, configExists: boolean, dependencies: CliDependencies): Promise<string> {
+  if (!configExists || statIfPresent(join(cwd, workflowFile)) !== undefined) return workflowSource(chosen === undefined ? [] : [chosen])
   try {
     const loaded = await dependencies.loadConfig(join(cwd, defaultConfigFile))
-    if (!loaded.ok) return []
+    if (!loaded.ok) return workflowSource([])
     const judged = [...(loaded.config.evaluation?.judges.values() ?? [])].flatMap((judge) => [...judge.credentials.values()])
     const sources = [...[...loaded.config.secrets.values()].map((secret) => secret.source), ...judged]
-    return [...new Set(sources.flatMap((source) => ('env' in source ? [source.env] : [])))]
+    const targets = [...loaded.config.apps.values()].flatMap((app) => [...app.targets.values()])
+    const browsers = browserNames.filter((name) => targets.some((target) => 'browser' in target && target.browser === name))
+    return workflowSource(browsers, [...new Set(sources.flatMap((source) => ('env' in source ? [source.env] : [])))])
   } catch {
-    return []
+    return workflowSource([])
   }
 }
 

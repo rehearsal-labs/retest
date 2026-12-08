@@ -205,8 +205,8 @@ test('chromium: a strict run, the default, starts a raw test, lists its pass as 
   const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
-  await page.goto('/')
-  await page.raw()
+  const raw = await page.raw()
+  await raw.goto('/')
   await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
 })
 `)
@@ -227,8 +227,11 @@ test('finds no checkout through raw access', { raw: true }, async ({ page }) => 
 })
 `)
   const failed = await runProject(t, failing.root, { env: runEnvironment(t) })
-  assert.equal(testNamed(failed, 'finds no checkout through raw access').status, 'failed')
+  const noCheckout = testNamed(failed, 'finds no checkout through raw access')
+  assert.equal(noCheckout.status, 'failed')
   assert.equal(failed.exit.code, 1)
+  const pictured = eventsOf(failed.events, 'evidence.captured').filter((event) => event.attemptId === noCheckout.attemptId && event.kind === 'screenshot')
+  assert.equal(pictured.length, 1, "a raw test's failure is pictured from its own browser, which is still there")
 })
 
 test('chromium: a run killed outright while a raw test holds its page leaves no raw browser behind', { timeout: 120_000 }, async (t) => {

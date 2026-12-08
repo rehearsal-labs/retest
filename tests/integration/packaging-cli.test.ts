@@ -444,15 +444,22 @@ test('checks a locator like a value', async ({ page }) => {
   }
 
   describe('package smoke', () => {
-    test('the tarball holds built JavaScript, declarations, the supervisor crate and notices, and no TypeScript source', () => {
+    test('the tarball holds built JavaScript, declarations, the supervisor crate, notices, the changelog and the Linux Docker files, and no TypeScript source', () => {
       assert.ok(!consumer.startsWith(repositoryRoot), 'the consumer lives outside the repository')
       const outside = published.filter((path) => !path.startsWith('dist/'))
       assert.deepEqual(outside.sort(), [
+        'CHANGELOG.md',
         'LICENSE',
         'NOTICE',
         'README.md',
+        'docker/linux/Dockerfile',
+        'docker/linux/chromium-seccomp.json',
         'docs/ci.md',
         'docs/coding-agents.md',
+        'docs/compatibility/conformance.md',
+        'docs/compatibility/firefox.md',
+        'docs/compatibility/playwright.md',
+        'docs/compatibility/webkit.md',
         'docs/fix.md',
         'docs/from-playwright.md',
         'docs/phones-and-desktop.md',
@@ -494,7 +501,7 @@ test('checks a locator like a value', async ({ page }) => {
         assert.ok(published.includes(path), `${path} is published`)
       }
       assert.deepEqual(published.filter((path) => /^dist\/browser\/|\/(cdp|firefox|webkit)\//.test(path)), [], "no code of Retest's own browser drivers is published")
-      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES)$/.test(path)), [], 'no binary is published')
+      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES|docker\/linux\/Dockerfile)$/.test(path)), [], 'no binary is published')
       for (const path of published.filter((file) => file.endsWith('.js'))) {
         const source = join(repositoryRoot, 'src', path.slice('dist/'.length).replace(/\.js$/, '.ts'))
         assert.ok(existsSync(source), `${path} is built from a source file that still exists`)

@@ -103,12 +103,11 @@ function head({ test, evidence }: TestEntry, context: ReportContext): Markup {
     ...(warning === undefined ? [] : [html`<span>${messageLines(warning.message)[0]}</span>`]),
     ...(label === undefined ? [] : [html`<span class="words">${label}</span>`]),
     ...(test.repeat === undefined ? [] : [html`<span>repeat ${test.repeat}</span>`]),
-    ...(test.setup === true ? [html`<span>setup</span>`] : []),
     ...(test.rawAccess === undefined ? [] : [html`<span class="raw-access">${rawAccessTitle}</span>`]),
     ...(test.status === 'not_run' || test.status === 'skipped' ? [] : [html`<span>${formatDuration(test.durationMs)}</span>`]),
     html`<span class="evidence evidence-${evidence.status.state}">${evidenceLabel(evidence.status.state)}</span>`,
   ]
-  return html`<h3>${testStatusView(test)} <span class="test-title">${testTitle(test.file, test.name, test.describePath)}</span></h3><span class="test-facts">${facts}</span>`
+  return html`<h3>${testStatusView(test)} <span class="test-title">${testTitle(test.file, test.name, test.describePath)}${test.setup === true ? ' (setup)' : ''}</span></h3><span class="test-facts">${facts}</span>`
 }
 
 function body(entry: TestEntry, context: ReportContext): Markup {

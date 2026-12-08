@@ -111,6 +111,10 @@ describe('the HTML report of a failed run', async () => {
   test('lists every test, the passed one closed under its heading', async () => {
     assert.match(html, /<details class="test" id="test-2" data-test-id="examples\/task\.retest\.ts &gt; shows the count" data-status="passed"/)
     assert.match(visible(html), /✓ Passed examples\/task\.retest\.ts › shows the count/)
+    const asSetup = <T extends { name: string }>(test: T): T => (test.name === 'shows the count' ? { ...test, setup: true } : test)
+    const setup = events.map((event) => (event.type === 'test.started' ? asSetup(event) : event.type === 'collection.completed' ? { ...event, tests: event.tests.map(asSetup) } : event))
+    const labelled = visible(await reportOf(writeFolder(root, 'setup', { events: setup, result: resultOf(setup) })))
+    assert.equal(labelled.split('shows the count (setup)').length, 3, 'the All tests table and the Other tests list both call the setup a setup')
   })
 
   test('is one file that loads nothing from outside it', async () => {
@@ -172,6 +176,13 @@ describe('missing evidence is named where it would have been', async () => {
     const failing = section(html, 'examples/task.retest.ts > saves a task')
     assert.match(visible(failing), /Failure screenshot not saved\. The page closed first\./)
     assert.match(visible(failing), /Not actionable click getByTestId\('save-task'\)/)
+    assert.match(failing, /data-evidence="unavailable"/)
+
+    const guard = 'Retest took no picture of web because a secret it typed may show there.'
+    const guarded = events.map((event) => (event.type === 'evidence.failed' ? { ...event, message: guard, withheld: 'secret_entry' as const } : event))
+    const guardedTest = section(await reportOf(writeFolder(root, 'guarded', { events: guarded, result: resultOf(guarded) })), 'examples/task.retest.ts > saves a task')
+    assert.ok(visible(guardedTest).includes(`Failure screenshot not saved. ${guard}`), 'the guard says why where the picture would be')
+    assert.doesNotMatch(guardedTest, /data-evidence="(partial|unavailable)"/, 'a picture the guard kept out leaves the evidence whole, as the terminal says')
   })
 
   test('a file in the folder that is not the image its record names', async () => {
@@ -457,6 +468,7 @@ describe('retest report and --reporter html', () => {
     const html = readFileSync(join(folder, 'report.html'), 'utf8')
     assert.match(html, /^<!doctype html>/)
     assert.match(html, /data-status="failed" data-exit-code="1" data-complete="true" data-source="result\.json"/)
+    assert.ok(visible(html).includes('The code is not shown, because this report was written after the run.'))
   })
 
   test('replaces an earlier report and leaves no temporary file behind', async () => {

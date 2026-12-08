@@ -15,7 +15,7 @@ After this page you can configure and run tests for iOS simulator apps, macOS ap
 
 ## One test across platforms
 
-Declare web, phone and desktop targets in `retest.config.ts` and list `{ apps: ['phone', 'web', 'desk'] }` on a test. See [fixtures/cross-platform/tests/reference-flow.retest.ts](../fixtures/cross-platform/tests/reference-flow.retest.ts) for the full checked flow.
+Declare web, phone and desktop targets in `retest.config.ts` and list `{ apps: ['phone', 'web', 'desk'] }` on a test. See [fixtures/cross-platform/tests/reference-flow.retest.ts](https://github.com/rehearsal-labs/retest/blob/main/fixtures/cross-platform/tests/reference-flow.retest.ts) for the full checked flow.
 
 ```ts
 import { chrome, defineConfig, env } from '@rehearsal-labs/retest'
