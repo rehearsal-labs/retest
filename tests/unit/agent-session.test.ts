@@ -410,6 +410,15 @@ describe('frames', () => {
     assert.deepEqual(frame.ok ? undefined : [frame.failure.class, frame.failure.details?.['rule']], ['unsupported', 'R1'])
   })
 
+  test("an action's locator is shown with the secrets its own command taught, so a value the fill read first reads as its name", async (t) => {
+    const value = 'correct horse battery staple'
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { read: () => Promise.resolve(value) } } } } })
+    page.show([{ role: 'textbox', name: value, text: '' }])
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const filled = await session.act({ kind: 'fill', locator: { by: 'role', role: 'textbox', name: value }, value: { secret: 'password' } })
+    assert.deepEqual(filled.locator, { by: 'role', role: 'textbox', name: '{{password}}' })
+  })
+
   test('a driver with no live frame source is refused by name', async (t) => {
     const { session } = await openSession(t)
     const granted = session.frameSource()
