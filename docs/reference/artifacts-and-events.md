@@ -1,6 +1,6 @@
 # Artifacts and events reference
 
-After this page you can read Retest's run folder files, version 1 event records, diagnostics format, retention rules and pixel-withholding rules around secrets.
+After this page you can read Retest's run folder files, version 1 event records, diagnostics format, retention rules and picture rules around secrets.
 
 ## Run folder layout
 
@@ -52,13 +52,14 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 - A run exiting `0` with at least one unsteady test records `status: 'unsteady'` and `counts.unsteady` in `run.finished` and `result.json` ([Retries](../run.md#retries)).
 - When a run learns a secret mid-run (such as from a function source or inbox), Retest atomically rewrites `events.jsonl` via `events.jsonl.partial` before `run.finished` so saved files hold `{{name}}`.
 - Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `@rehearsal-labs/retest/protocol`).
+- `result.json`, `events.jsonl` and `junit.xml` count setups with tests. The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, with a `Setups` row when the run has setups.
 - Readers built from newer releases read older v1 folders; older strict readers reject folders carrying newer optional v1 fields.
 
 ## Diagnostics records
 
 Each session diagnostics artifact is JSONL (`capture.started`, records in arrival order, `capture.finished`) with record types `console` (`c1`, ...), `runtime_error` (`e1`, ...), `network.request`, `network.response`, `network.finished`, `network.failed` and `network.pending` (`n1`, ...).
 
-- Capture states: `complete`, `partial` (limits hit, unreadable event or lost page), `unavailable`, `not_captured` (such as popups) or `disabled`.
+- Capture states: `complete`, `partial` (limits hit, unreadable event or lost page), `unavailable`, `not_captured` (such as popups) or `disabled`. `not_captured` fails no strict rule and no `requireComplete` check; summaries count `"1 page not captured"`, and `report.html` does not call that evidence complete.
 - Left out by design: request/response headers and bodies, shared workers, URL credentials, query strings (`?...`), fragments (`#...`) and token-like path segments (`...`).
 - Default limits per attempt (all apps combined): 1000 console entries in 1 MiB, 1000 request hops in 2 MiB, 4096 chars per text, 20 stack frames.
 - On Chromium, console and network cover top-level document, same-site and cross-site frames, dedicated workers and service workers. Firefox and WebKit cover the same except service workers.
@@ -81,14 +82,14 @@ Each session diagnostics artifact is JSONL (`capture.started`, records in arriva
 - Recording failures never turn a passed test into a failed test; evidence completeness is tracked separately in `evidenceStatus` (`complete`, `partial`, `unavailable`, `not_requested`). When `recording.required: true`, incomplete evidence exits 2 (or 1 if a test failed).
 - Recording clocks (`clock.videoZeroUs` and `clock.shortened`) map every `elapsedMs` timeline step to the video position in `report.html`.
 
-## Pixel policy and secret withholding
+## Pictures and secrets
 
-Text redaction never reaches pixels. Retest enforces a separate pixel capture policy whenever a run declares secrets, inboxes, `pixels` rules or recordings:
+Retest writes known secrets as `{{name}}` in text files, never in pixels. Retest no longer stops recording, drops frames, or refuses step pictures or screenshot comparisons for a secret: a recording of a sign-in keeps every frame.
 
-- **Per-app rules (`pixels.<app>`):** `screenshots: 'allowed' | 'never'` and `recordings: 'allowed' | 'never'`. Refused captures are omitted and recorded; an AI check missing required pixels cannot pass.
-- **Masked browser password fields:** `<input type="password">` draws dots on Chromium, Firefox and WebKit, so its frames and screenshots are kept (`capture.masked_entry`). On Edge's channels, password fields are treated as unmasked because Edge's reveal button and Alt+F8 can show characters while `type` remains `password`.
-- **Plain-text secret fields:** typing a secret into a non-password field (or toggling a "show password" control) opens a withholding stretch (`capture.withheld`) before the first key. Retest pauses screencasts and discards overlapping captures until reads (every 40 ms) confirm the field is empty, removed or masked again (`capture.resumed`), plus a 300 ms paint wait before resuming video.
-- **Navigation and view transitions:** leaving a document does not end withholding until the next document paints (or renders plus 1 second) with no active view transition. Retest also polls visible fields across documents on allowed origins using salted SHA-256 digests inside Playwright's isolated world so browser back/reload autofill triggers withholding again.
-- **Native apps:** secure fields rely on platform masking plus masked length read-back. Plain native fields keep pixels by default; set `recording: { nativeWithholding: true }` or `RETEST_NATIVE_WITHHOLDING=true` to withhold them until guarded resume confirms the field is gone, masked, empty or unfocused (with no iOS keyboard).
-- **Step pictures:** in recorded runs, a step keeps its picture only when the pixel policy allows it and its page tree holds no secret Retest knows. The tree holds headings, alerts, status messages and controls in its first 60 lines. A secret in other text, in a `srcdoc` frame, in a cross-origin frame or past line 60 can still appear.
-- **Limits:** Retest cannot hide a secret the app itself renders as plain text outside tracked fields, inside a closed shadow root, or between 40 ms polls. Keep run folders where secrets can be stored safely.
+- **Per-app rules (`pixels.<app>`):** `screenshots: 'allowed' | 'never'` and `recordings: 'allowed' | 'never'`. Refused captures are omitted and recorded. An AI check whose picture or frames are refused ends `error`.
+- **Guard on pictures to models and failure pictures:** when a driver reports that a secret was typed into a field that shows its text, that session sends no picture and no frame after that fill to a judge, an AI check or an agent until the session ends, and Retest keeps no failure picture for it. Videos, step pictures and screenshot comparisons go on, for people. A one-time code from an inbox does not turn this guard on.
+- **AI check errors:** an AI check whose screenshot is blocked by this guard ends `error` with `Retest took no picture of <app>: a secret was typed into a field there that shows its text.` A frame check covering time from that fill onward ends `error` with `A secret was typed into a field of <app> that shows its text, so no frame after it goes to a judge.`
+- **Removed settings:** `recording.nativeWithholding` is refused (`is no longer read because Retest withholds no pixels now, so remove it`), and `RETEST_NATIVE_WITHHOLDING` is no longer read.
+- **Step pictures:** in recorded runs, a failed attempt keeps the picture and page tree for up to its last 200 steps whenever `pixels.<app>.screenshots` allows screenshots.
+- **0.6.0 records:** Retest no longer writes the events `capture.withheld`, `capture.resumed`, `capture.masked_entry` and `capture.native_entry`, the `pixels_withheld` gap reason, or `frames.withheld` and `withheld` stretch counts. Those come only from 0.6.0; a 0.6.0 run folder holding them still reads.
+- **Limits:** Retest does not hide secrets drawn on screen in videos, step pictures or comparisons. Keep run folders where secrets can be stored safely.

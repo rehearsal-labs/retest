@@ -88,6 +88,8 @@ The merged folder does not hold the shares' `logs/`.
 - Per-test timelines, console and network tables, AI check verdicts and browser/build versions.
 - Inline video playback for recorded runs, where clicking any timeline step seeks the video to that moment.
 - For an unsteady run, the page title ends with `Unsteady`, the heading reads `~ Unsteady`, and the summary adds the `Unsteady` row.
+- For a run whose every passed test used raw access, the heading reads `~ Passed with raw access`.
+- The summary counts tests and setups apart, adding a `Setups` row when the run has setups.
 - A retried test's card adds an `Attempts` line, and its timeline marks `started retry <n>` and lists each attempt's `video <path>` (when recorded) and `file <path>` (for diagnostics).
 
 ### Step viewer
@@ -145,7 +147,7 @@ diagnostics: {
 
 - Matching a `strict` rule fails a passing test with `host_check_failed` (exit 1) and points to the record ids in the diagnostics file.
 - If a capture a strict rule reads is `partial` or `unavailable`, or if `requireComplete: true` and a capture Retest takes is not `complete`, the test ends `error` (`reporting_failed`, exit 2).
-- Retest does not capture popups. Their state is `not_captured`, which fails nothing, and the summary counts each as a page not captured.
+- Retest does not capture popups. Their state is `not_captured`, which fails no strict rule and no `requireComplete` check. Summaries count each as a page not captured, and `report.html` does not call that evidence complete.
 - Set `diagnostics: { capture: false }` to turn capture off.
 
 ## Run folder layout
@@ -169,4 +171,4 @@ Default output folder: `.retest/runs/<time>/`.
 .retest/last-run.json                                  failures and unsteady tests for --last-failed
 ```
 
-Temporary `states/` (saved sign-in cookies) and `uploads/` (files staged on disk from uploaded content) exist only while the run is active and are removed when a run ends cleanly. See [Artifacts and events reference](reference/artifacts-and-events.md) for retention rules, safe artifact reading and pixel withholding around secrets.
+Temporary `states/` (saved sign-in cookies) and `uploads/` (files staged on disk from uploaded content) exist only while the run is active and are removed when a run ends cleanly. See [Artifacts and events reference](reference/artifacts-and-events.md) for retention rules, safe artifact reading and picture rules around secrets.

@@ -21,7 +21,7 @@ Retest claims a capability works only where a test in this repository exercises 
 | Emulation (viewport, pixel ratio, touch, tap) | Checked | Checked (refuses `isMobile: true`) | Checked (refuses wheel `scroll` on `isMobile: true`) |
 | Proxy (`http` proxy without auth) | Checked | Checked | Checked on Linux and Windows; refused on macOS |
 | Drag and drop (`dragTo`) | Checked | Checked | Checked |
-| Mouse, clock and API requests (`page.mouse`, `page.clock`, `page.request`) | Checked (zoomed phone pages and secret requests from a held page not yet checked) | Checked | Checked |
+| Mouse, clock, API requests, cookies and storage (`page.mouse`, `page.clock`, `page.request`, `context.cookies`, `storageState`, `localStorage`, `sessionStorage`) | Checked (zoomed phone pages and secret requests from a held page not yet checked) | Checked | Checked |
 | Block hooks and fixtures (`test.beforeAll`, `test.afterAll`, `test.extend`) | Checked | Not yet checked | Not yet checked |
 | Mocked responses (`page.route`, `context.route`) | Checked | Checked | Checked (refuses made-up 3xx redirects) |
 | Frames (cross-site route & R1 secret checks) | Checked | Checked | Checked |
@@ -36,7 +36,7 @@ Retest claims a capability works only where a test in this repository exercises 
 | Watch mode (`--watch`) | Checked on macOS and Linux (Windows and real terminal raw mode not yet checked) | Not yet checked | Not yet checked |
 | Shares, report merge and repeats (`--shard`, `report merge`, `--repeat-each`) | Checked (Electron and phones not yet checked) | Not yet checked | Not yet checked |
 | Retries (`retries`, `--retries`) | Checked (Electron and phones not yet checked) | Not yet checked | Not yet checked |
-| Test inboxes (`inbox()`) | Checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked | `latest()`, code `fill()` and pixel withholding checked; `link()` `goto()` not yet checked |
+| Test inboxes (`inbox()`) | Checked | `latest()` and code `fill()` checked; `link()` `goto()` not yet checked | `latest()` and code `fill()` checked; `link()` `goto()` not yet checked |
 
 Channel notes:
 
@@ -50,10 +50,10 @@ See [Conformance](../compatibility/conformance.md), [Firefox differences](../com
 
 | Platform | Status | Notes |
 | --- | --- | --- |
-| iOS simulator (WebDriverAgent) | Checked on iOS 26.5 simulator (macOS arm64) | `swipe`, `keyboard.*` and `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real simulator |
-| iOS simulator (`agent-device` 0.21.36) | Checked on iOS 26.5 simulator (macOS arm64) | R8 `dialog` not enforced (`notEnforced`); recording not built yet |
-| macOS apps (`appium-mac2-driver`) | Checked on macOS arm64 | `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
-| Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; `page.mouse`, `page.clock` and `page.request` refused by name; mocked responses, frames, Linux and packaged apps not yet checked |
+| iOS simulator (WebDriverAgent) | Checked on iOS 26.5 simulator (macOS arm64) | Needs a Mac with at least 4 CPU cores (skips on 3-core CI runners); `swipe`, `keyboard.*` and `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real simulator |
+| iOS simulator (`agent-device` 0.21.36) | Checked on iOS 26.5 simulator (macOS arm64) | Needs a Mac with at least 4 CPU cores (skips on 3-core CI runners); R8 `dialog` not enforced (`notEnforced`); recording not built yet |
+| macOS apps (`appium-mac2-driver`) | Checked on macOS arm64 | Runs in CI on `macos-26`; `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
+| Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; `page.mouse`, `page.clock`, `page.request`, `page.localStorage` and `page.sessionStorage` refused by name; mocked responses, frames, Linux and packaged apps not yet checked |
 | Android (`agent-device` 0.21.36) | **Not yet checked** | Built and unit-tested against a stand-in only; never run on an emulator or device in the test suite; `secret()` refused under R1 |
 | Real iPhones, iPads, Android devices, Windows native apps | Not built yet | |
 

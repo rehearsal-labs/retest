@@ -91,8 +91,9 @@ Retest stamps each frame with the run's clock and places it on constant-rate tic
 The recorder starts only when a recorded session needs it.
 Apps driven through `agent-device` are not recorded yet.
 
-A typed secret's field is read again and again while it may show the secret, and every capture that could hold it is
-withheld (R1). Text redaction never reaches a picture.
+Retest withholds no recording frames, step pictures or comparisons for a secret. Once a driver reports a secret typed
+into a field that shows its text, that session keeps no failure picture and sends no picture or frame to a judge or an
+agent until it ends (R1). Text redaction never reaches a picture.
 
 ## 6. Processes
 

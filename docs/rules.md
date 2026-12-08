@@ -28,19 +28,16 @@ A refusal outside the nine rules uses its own form: a missing driver capability 
 
 ### R1 secret-stays-out
 
-Retest types each secret itself so test code never needs its value, and keeps every known secret out of text files, logs, events and reports.
+You name a secret in your test with `secret('password')`. Retest removes `env()` secret variables from the test process, types the value itself, and writes `{{password}}` in every text record.
 
-- Name a secret in a test with `secret('password')`. Retest removes `env()` secret variables from the test process and writes `{{password}}` in every text record.
-- Retest types a secret only on allowed origins: the test apps' `baseUrl` origins and origins listed in `secretOrigins` (exact bundle ids for native apps).
-- Retest withholds password field values, secret-filled field values, matching attributes (`value`, `aria-valuetext`, `aria-valuenow` or any attribute holding the value) and editable secret text from reads and records. `inputValue()` and `getAttribute('value')` on those fields fail under R1, while `toHaveValue()` still judges the real value inside Retest's own process.
-- Retest refuses a secret where a made-up document served by a route (the page, a same-site frame, opener, popup, `by-name` window, cached routed page, or in a routed test a service-worker/`blob:`/`data:` document) could read the field, and blocks made-up documents on that site after a secret is typed.
-- In a test with a route on Chromium, a secret is refused while a service worker of the field's site is registered. Set `serviceWorkers: 'block'` on the target, or type the secret in a test with no route.
-- Retest withholds screenshots and recording frames while a secret may appear in a field that shows plain text, while keeping masked `<input type="password">` captures (except on Edge, where a browser button can reveal password text). See [Artifacts and events reference](reference/artifacts-and-events.md) for the full pixel withholding rules and limits.
-- A step keeps its picture only when its tree holds no secret Retest knows. The tree holds the headings, alerts, status messages and controls a look reads. A secret elsewhere can still show in a step's picture, as in a failure picture: in other text, in a `srcdoc` frame, in a frame of another origin, or past the tree's first 60 lines.
-- In `page.request` and `page.context().request`, secrets go only in `headers`, `form` or `params`, only to allowed origins with no redirects.
-  Responses hide known secrets and withhold `Set-Cookie` and `Set-Cookie2` (see [API requests](reference/test-api.md#api-requests)).
+- Retest types a secret only on allowed origins (`baseUrl` origins and `secretOrigins`, or exact bundle ids for native apps) and only where its guard on typing answers in the field's document.
+- Cookies and storage calls (`cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `localStorage`, `sessionStorage`) take no `secret()`. Sign in once in `test.setup()` and start tests with `{ state }`.
+- In `page.request` and `page.context().request`, secrets go only in `headers`, `form` or `params`, only to allowed origins with no redirects. Responses write known secrets as `{{name}}` ([API requests](reference/test-api.md#api-requests)).
+- Retest withholds no recordings, step pictures or screenshot comparisons for a secret. One guard stays: when a driver reports a secret typed into a field that shows its text, that session keeps no failure picture and sends no picture or frame after that fill to a judge, an AI check or an agent until it ends. A one-time code from an inbox does not turn this guard on ([Pictures and secrets](reference/artifacts-and-events.md#pictures-and-secrets)).
+- Password field values, secret-filled field values and matching attributes stay withheld from reads and records (`inputValue()` and `getAttribute('value')` fail under R1, while `toHaveValue()` judges the real value inside Retest).
+- Secrets are still refused where a route-served made-up document (or, on Chromium in a routed test, a registered service worker of the field's site) could read the field, and routes cannot serve made-up documents to that site after a secret is typed.
 
-**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user); text redaction never hides a secret the app draws onto the page in pixels; a function secret is hidden only from its first read onward (text files are redacted again when the run finishes, unless killed outright); a check of a withheld value still tells the test one fact about it (for example, `toHaveValue(/^h/)` says whether the value starts with `h`); and a closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach. `retest inspect` does not hide a secret in its code frame. The terminal card from `retest run` does.
+**What R1 cannot do:** R1 is not an OS sandbox (test code runs as your user). Retest does not hide a secret drawn in pixels in recordings, step pictures or comparisons. A value the page changes before showing it, such as a card number in groups, is not recognised; reads, records, trees and agent looks show it as the page shows it. A function secret is hidden only from its first read onward (text files are rewritten when the run finishes, unless killed outright). A check of a withheld value still tells the test one fact about it (such as `toHaveValue(/^h/)`). A closed shadow root or a cross-site frame taking focus mid-typing is outside the guard's reach. `retest inspect` does not hide a secret in its code frame; the terminal card from `retest run` does.
 
 **To do:** fill with `secret('name')` and list allowed origins in `secretOrigins`.
 
@@ -91,6 +88,7 @@ Not a retry, not a later passing check, not a `try/catch` in the test, and not a
 Only Retest's own process decides whether a check passed, on a look it took itself.
 
 - Predicate functions that let test code judge a check are refused (`toHaveURL(fn)`, `waitForURL(fn)`, `waitForEvent(..., { predicate })`).
+- Page-script calls (`page.evaluate()`, `evaluateHandle()`, `waitForFunction()`, `addInitScript()`, `addScriptTag()`, `exposeFunction()`, `exposeBinding()`, and locator `evaluate()`, `evaluateAll()`, `evaluateHandle()`) are refused because a script skips real input (R7) and lets the test judge the page (R6).
 - A forged pass from the test process, or a command sent after the test ended, is refused and ends the test with `test_error`.
 
 **To do:** pass expected values, strings, `RegExp` or `URLPattern`, not predicate functions.
@@ -107,6 +105,7 @@ Retest refuses or stops:
 - A `page.mouse` call at a point outside the viewport, and a press (`down`, `click`, `dblclick`) at a point over a frame.
   The guard does not judge `move`, `up` and `wheel`, and their steps say so ([Mouse](reference/test-api.md#mouse)).
 - Values set by script, except two named exceptions recorded with `input: 'script'`: date/time/month/week/range/colour fields (which lack a portable keyboard flow) and clearing a file input. `setInputFiles()` also sets hidden `<input type="file">` controls and dispatches real browser `input` and `change` events.
+- Page-script calls (`page.evaluate()`, `evaluateHandle()`, `waitForFunction()`, `addInitScript()`, `addScriptTag()`, `exposeFunction()`, `exposeBinding()`, and locator `evaluate()`, `evaluateAll()`, `evaluateHandle()`), because a script skips real input (R7) and lets the test judge the page (R6).
 
 A click or fill whose element stays covered, hidden, disabled, read-only, inert or moving until timeout fails as `not_actionable` (Playwright's actionability wait), without naming R7 unless the input guard stopped a press.
 
@@ -143,16 +142,16 @@ A test can opt into Playwright's own `Page` with `{ raw: true }` and `await page
   - `R7`: the input guard allows typing through Playwright after `page.raw()`.
   - `R8`: dialogs, windows and file pickers the test handles itself are not failed under R8.
   - `calls`: Retest records page effects rather than individual raw Playwright calls.
-  - `secrets`: no secret, inbox code or inbox link may be used (`R1`).
-- Reports mark raw passes with `~` ("passed with raw access"), counted separately from clean passes.
+  - `secrets`: no secret, inbox code or inbox link may be used (`R1`). Sign in once in `test.setup()` and start the raw test from that state with `{ state }`.
+- Raw tests run in a strict run too. Reports mark a raw pass with `~` ("passed with raw access"), counted apart from clean passes, and it does not fail the run. A failing raw test fails the run. In `report.html`, a run whose every passed test used raw access is headed `~ Passed with raw access`.
 
 ## Strict runs
 
 Every run is strict by default.
 
 - Any test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
-- Any test declaring `{ raw: true }` does not start.
-- Pass `--no-strict`, or set `strict: false` in `retest.config.ts` or `runFiles`, to let a warned run exit 0 and to run `{ raw: true }` tests. Warnings are still printed.
+- Pass `--no-strict`, or set `strict: false` in `retest.config.ts` or `runFiles`, to let a warned run exit 0. Warnings are still printed.
+- `{ raw: true }` tests run in a strict run and are listed apart as "passed with raw access" (`~`); `--no-strict` has nothing to do with raw tests.
 - `--strict` is still accepted and wins over `strict: false` in the config. Passing `--strict` and `--no-strict` together is a usage error.
 - Advisory AI check warnings and `unguardedSteps` do not fail a strict run.
 

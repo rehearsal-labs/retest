@@ -68,7 +68,7 @@ await expect(page.getByTestId('chart')).toHaveScreenshot('chart', {
 - Baselines live at `__screenshots__/<test-file>/<name>-<engine>-<platform>.png`. Update baselines with `retest run --update-screenshots` (waits 1 second of stability before writing).
 - Compares after pixels stay identical for 100 ms. Retest paints masks in its own process on isolated-world boxes and scrolls elements into view first.
 - Missing baselines fail rather than silently passing. Failed comparisons save `<name>-<look>-expected.png`, `-actual.png` and `-diff.png` under `artifacts/<attempt>/<app>/`.
-- Checked on Chromium, Firefox and WebKit (elements inside frames checked on Chromium; Firefox and WebKit frame screenshots not yet checked). Refused on Electron and native apps, during R1 secret pixel-withholding stretches, and when `pixels.<app>.screenshots: 'never'`. `.not`, `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are refused.
+- Checked on Chromium, Firefox and WebKit (elements inside frames checked on Chromium; Firefox and WebKit frame screenshots not yet checked). Refused on Electron and native apps, and when `pixels.<app>.screenshots: 'never'`. `.not`, `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are refused.
 
 ## Value matchers and `expect.poll`
 
@@ -97,6 +97,6 @@ await test.evaluate({
 
 - **Evidence types:** `{ capture: 'screenshot', app? }`, `{ text, label? }`, `{ recording: { step } | { lastMs }, app? }` (requires `accepts: ['frames']` and recording enabled), `{ diagnostics: 'console' | 'network' | ['console', 'network'], app? }` (requires `accepts: ['text']`).
 - **Frame criteria kinds:** `{ kind: 'state' | 'seen' | 'never', requirement }`. Partial frame capture never allows a pass (becomes `inconclusive`); `seen` without a witnessed frame is always `inconclusive`.
-- **Verdicts:** required `fail` exits 1 (`evaluation_failed`); required `inconclusive` or `error` exits 2; advisory non-pass adds a warning and never stops a run. A passed AI check never satisfies R2/R3 on its own.
+- **Verdicts:** required `fail` exits 1 (`evaluation_failed`); required `inconclusive` or `error` exits 2; advisory non-pass adds a warning and never stops a run. An AI check whose screenshot or recording frames are blocked because a secret was typed into a field that shows its text ends `error` (`Retest took no picture of <app>: a secret was typed into a field there that shows its text.`). A passed AI check never satisfies R2/R3 on its own.
 - **Built-in adapter:** `@rehearsal-labs/retest/evaluation/ai-sdk` (optional peers `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`). Options: `provider` (`'anthropic' | 'openai' | 'azure'`), `model`, `baseURL?` (or `resourceName` for Azure), `temperature?`, `topP?`. Credentials: `{ apiKey: env('...') }`. Custom adapters export a default `EvaluatorFactory`.
 - Checked against local provider stand-ins for Anthropic, OpenAI and Azure, and one live Azure AI Foundry deployment; live Anthropic and OpenAI calls are not yet checked.
