@@ -1,17 +1,18 @@
 <template>
-  <nav aria-label="Docs">
+  <!-- Every group and page, in reading order. A page that is being written is
+       listed like any other: the page itself says so. The group labels stand at
+       the column's edge and the pages sit in under them, each a rounded row
+       with its own padding, so the highlight never meets the edge. -->
+  <nav aria-label="Retest">
     <div
       v-for="section in manifest.sections"
       :key="section.group.id"
       class="mt-6 first:mt-0"
     >
-      <p
-        v-if="section.group.title"
-        class="text-xs font-medium text-muted-foreground"
-      >
+      <p class="text-xs font-medium text-muted-foreground">
         {{ section.group.title }}
       </p>
-      <ul :class="cn('flex flex-col gap-0.5', section.group.title && 'mt-1.5 pl-2')">
+      <ul class="mt-1.5 flex flex-col gap-0.5 pl-2">
         <li
           v-for="page in section.pages"
           :key="page.slug"
@@ -33,8 +34,23 @@
       </ul>
     </div>
 
+    <!-- The way back to the docs this site sits beside, as quiet as the line
+         under it. -->
+    <NuxtLink
+      class="mt-8 flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+      to="https://rehearsal.dev/docs"
+      @click="emit('navigate')"
+    >
+      <ArrowLeftIcon
+        aria-hidden="true"
+        class="size-3.5"
+      />
+      Rehearsal docs
+    </NuxtLink>
+
+    <!-- For people who hand the docs to a coding agent. -->
     <a
-      class="mt-8 flex items-center gap-2 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+      class="mt-3 flex items-center gap-2 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
       href="/llms.txt"
     >
       <FileTextIcon
@@ -47,7 +63,7 @@
 </template>
 
 <script setup lang="ts">
-import { FileTextIcon } from '@lucide/vue';
+import { ArrowLeftIcon, FileTextIcon } from '@lucide/vue';
 import { cn } from '~/lib/utils';
 
 const emit = defineEmits<{ navigate: [] }>();

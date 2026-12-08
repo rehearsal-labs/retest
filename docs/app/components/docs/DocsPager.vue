@@ -1,4 +1,5 @@
 <template>
+  <!-- The written pages either side, in its site's reading order. -->
   <nav
     v-if="previous || next"
     aria-label="Previous and next pages"

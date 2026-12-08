@@ -44,6 +44,7 @@ const USER_PAGE_ORDER = [
   'compatibility/webkit',
   'compatibility/conformance',
   'compatibility/workflow-cases',
+  'changelog',
 ] as const;
 
 const USER_PAGE_RANK = new Map<string, number>(
@@ -69,8 +70,19 @@ const LANGUAGE_LABEL: Record<DocCodeLanguage, string> = {
   shell: 'Terminal',
   typescript: 'TypeScript',
   json: 'JSON',
+  yaml: 'YAML',
   text: 'Output',
 };
+
+// Lucide's icons, drawn as the docs components draw them.
+const icon = (paths: string, extra = ''): string => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-3.5 shrink-0${extra}" aria-hidden="true">${paths}</svg>`;
+const TERMINAL_ICON = icon('<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>');
+const FILE_ICON = icon('<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>');
+const COPY_ICON = icon('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', ' docs-copy-idle');
+const CHECK_ICON = icon('<path d="M20 6 9 17l-5-5"/>', ' docs-copy-done');
+
+// Inline code this short stays on one line, as the docs components keep it.
+const UNBROKEN_CODE_LENGTH = 32;
 
 export type PackageFacts = {
   version: string;
@@ -82,6 +94,7 @@ type LoadedDoc = {
   filePath: string;
   meta: DocMeta;
   headings: DocHeading[];
+  lead: string;
   html: string;
   markdown: string;
   searchSections: SearchSection[];
@@ -232,6 +245,9 @@ function normalizeLanguage(info: string): { lang: DocCodeLanguage; label: string
   if (raw === 'json' || raw === 'jsonc') {
     return { lang: 'json', label: LANGUAGE_LABEL.json };
   }
+  if (raw === 'yaml' || raw === 'yml') {
+    return { lang: 'yaml', label: LANGUAGE_LABEL.yaml };
+  }
   if (raw && raw !== 'text' && raw !== 'txt') {
     return { lang: 'text', label: raw.toUpperCase() };
   }
@@ -256,8 +272,10 @@ function renderCodeBlock(source: string, info: string): string {
   return [
     '<figure class="docs-code-block">',
     '<figcaption class="docs-code-head">',
-    `<span class="min-w-0 truncate font-mono">${escapeHtml(label)}</span>`,
-    `<button type="button" class="docs-code-copy" data-copy-code="${copyPayload}" aria-label="Copy code">Copy</button>`,
+    lang === 'shell' ? TERMINAL_ICON : FILE_ICON,
+    `<span class="min-w-0 flex-1 truncate font-mono">${escapeHtml(label)}</span>`,
+    `<button type="button" class="docs-code-copy" data-copy-code="${copyPayload}" aria-label="${lang === 'shell' ? 'Copy the commands' : 'Copy the code'}">`,
+    `${COPY_ICON}${CHECK_ICON}<span aria-live="polite">Copy</span></button>`,
     '</figcaption>',
     `<pre class="docs-code-pre"><code>${renderedLines}</code></pre>`,
     '</figure>',
@@ -341,7 +359,9 @@ function loadSite(): LoadedSite {
   const repoRoot = REPO_ROOT;
   const pkgPath = join(repoRoot, 'package.json');
   const docsDir = join(repoRoot, 'docs');
-  const files = walkMarkdown(docsDir);
+  // The changelog sits at the repository's root and is served as a docs page.
+  const changelogPath = join(repoRoot, 'CHANGELOG.md');
+  const files = [...walkMarkdown(docsDir), changelogPath];
 
   const sigParts = [
     `${pkgPath}:${statSync(pkgPath).mtimeMs}`,
@@ -365,7 +385,7 @@ function loadSite(): LoadedSite {
 
   for (const filePath of files) {
     const rel = relative(docsDir, filePath).replace(/\\/g, '/');
-    const rawSlug = rel.replace(/\.md$/, '');
+    const rawSlug = filePath === changelogPath ? 'changelog' : rel.replace(/\.md$/, '');
     const slug = rawSlug === 'index' ? '' : rawSlug.replace(/\/index$/, '');
     const cleaned = stripHtmlComments(readFileSync(filePath, 'utf8'));
 
@@ -373,8 +393,8 @@ function loadSite(): LoadedSite {
     const { h1, rest } = extractH1AndBody(cleaned);
     const title = h1 ?? humanizeSlug(slug);
     const description = extractDescription(rest);
-    const folder = slug.includes('/') ? slug.split('/')[0] ?? '' : '';
-    const groupTitle = folder ? humanizeSlug(folder) : '';
+    const folder = slug === 'changelog' ? 'project' : slug.includes('/') ? slug.split('/')[0] ?? '' : '';
+    const groupTitle = folder ? humanizeSlug(folder) : 'Guides';
     const path = slug ? `/docs/${slug}` : '/docs';
     const mdPath = slug ? `/docs/${slug}.md` : '/docs.md';
 
@@ -400,6 +420,11 @@ function loadSite(): LoadedSite {
     const token = tokens[idx];
     if (!token) return '';
     return renderCodeBlock(token.content, token.info);
+  };
+  md.renderer.rules.code_inline = (tokens, idx) => {
+    const content = tokens[idx]?.content ?? '';
+    const unbroken = content.length <= UNBROKEN_CODE_LENGTH ? ' class="whitespace-nowrap"' : '';
+    return `<code${unbroken}>${escapeHtml(content)}</code>`;
   };
   md.renderer.rules.table_open = () => '<div class="docs-table-wrap"><table>';
   md.renderer.rules.table_close = () => '</table></div>';
@@ -497,6 +522,8 @@ function loadSite(): LoadedSite {
       }
     }
 
+    // The first paragraph is the page's summary, shown under its title.
+    const lead = tokens[0]?.type === 'paragraph_open' ? tokens.splice(0, 3)[1]?.children ?? [] : [];
     const html = md.renderer.render(tokens, md.options, {});
     const resolvedMarkdown = rewriteMarkdownLinks(entry.plainSource, entry.filePath, docsDir, repoRoot, slugByFile).trimEnd();
     const markdown = `${resolvedMarkdown}\n`;
@@ -505,6 +532,7 @@ function loadSite(): LoadedSite {
       filePath: entry.filePath,
       meta: entry.meta,
       headings,
+      lead: md.renderer.renderInline(lead, md.options, {}),
       html,
       markdown,
       searchSections,
@@ -567,7 +595,9 @@ export function getDocPage(slug: string): DocPageData | null {
   return {
     meta: page.meta,
     headings: page.headings,
+    lead: page.lead,
     html: page.html,
+    markdown: page.markdown,
     previous: listedIndex !== undefined ? site.listedPages[listedIndex - 1]?.meta : undefined,
     next: listedIndex !== undefined ? site.listedPages[listedIndex + 1]?.meta : undefined,
   };

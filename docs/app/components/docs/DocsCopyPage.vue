@@ -1,9 +1,11 @@
 <template>
+  <!-- Copies the page as Markdown, the same text as its .md twin, for pasting
+       into a chat with a coding agent. -->
   <Button
     class="shrink-0"
     size="sm"
     variant="outline"
-    @click="copyPage"
+    @click="copy(markdown)"
   >
     <CheckIcon
       v-if="copied"
@@ -20,17 +22,7 @@
 <script setup lang="ts">
 import { CheckIcon, CopyIcon } from '@lucide/vue';
 
-const props = defineProps<{ mdPath: string }>();
+defineProps<{ markdown: string }>();
 
 const { copy, copied } = useClipboard({ copiedDuring: 1600, legacy: true });
-
-async function copyPage() {
-  try {
-    const markdown = await $fetch<string>(props.mdPath, { responseType: 'text' });
-    await copy(markdown);
-  }
-  catch {
-    // Copy may fail if the markdown file or clipboard is unavailable.
-  }
-}
 </script>

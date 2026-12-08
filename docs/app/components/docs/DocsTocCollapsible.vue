@@ -1,4 +1,5 @@
 <template>
+  <!-- On this page, folded above the text where there is no room beside it. -->
   <Collapsible
     v-model:open="open"
     class="rounded-xl border border-border"
@@ -39,5 +40,6 @@ import { ChevronDownIcon } from '@lucide/vue';
 import { cn } from '~/lib/utils';
 
 defineProps<{ headings: DocHeading[] }>();
+
 const open = ref(false);
 </script>

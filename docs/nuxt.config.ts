@@ -35,10 +35,10 @@ export default defineNuxtConfig({
     compatibilityVersion: 5,
   },
 
+  // Every component is named by its file alone, the way the design system's
+  // are: Button, DocsShell, RetestNav.
   components: [
-    { path: join(currentDir, './app/components/ui'), pathPrefix: false, extensions: ['.vue'] },
-    { path: join(currentDir, './app/components/docs'), pathPrefix: false, extensions: ['.vue'] },
-    { path: join(currentDir, './app/components/retest'), pathPrefix: false, extensions: ['.vue'] },
+    { path: join(currentDir, './app/components'), pathPrefix: false, extensions: ['.vue'] },
   ],
 
   app: {
@@ -47,6 +47,12 @@ export default defineNuxtConfig({
       link: [
         { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
         { rel: 'preload', as: 'font', type: 'font/woff2', href: '/fonts/geist-latin-wght-normal.woff2', crossorigin: 'anonymous' },
+      ],
+      script: [
+        // Sections below the opening fade in as they come into view, but only
+        // where scripts run: this arms the hidden starting state before first
+        // paint, and without it the prerendered page reads settled.
+        { innerHTML: 'document.documentElement.classList.add(\'reveal-armed\')', tagPriority: 'critical' },
       ],
     },
   },
@@ -85,6 +91,7 @@ export default defineNuxtConfig({
   modules: [
     '@nuxtjs/color-mode',
     '@vueuse/nuxt',
+    'motion-v/nuxt',
   ],
 
   colorMode: {

@@ -1,4 +1,6 @@
 <template>
+  <!-- On this page, beside the text on a wide screen. It follows the reader and
+       marks the section being read, the way the legal pages mark theirs. -->
   <nav
     v-if="headings.length"
     aria-label="On this page"
@@ -36,6 +38,9 @@ import { cn } from '~/lib/utils';
 
 const props = defineProps<{ headings: DocHeading[] }>();
 
+// The section being read is the last one whose heading has passed under the
+// navigation. At the very bottom the last one wins, since a short closing
+// section may never reach the top.
 const READING_LINE = 120;
 const activeId = ref<string | undefined>(undefined);
 
@@ -57,6 +62,7 @@ watchThrottled(y, () => {
   activeId.value = findActiveHeading();
 }, { throttle: 80, trailing: true });
 
+// A new page brings new headings; they are measured once it has rendered.
 watch(() => props.headings, () => nextTick(() => {
   activeId.value = findActiveHeading();
 }));

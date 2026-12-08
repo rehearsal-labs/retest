@@ -67,6 +67,10 @@
 <script setup lang="ts">
 import { ArrowRightIcon } from '@lucide/vue';
 
+definePageMeta({
+  middleware: [() => prefetchGithubStars()],
+});
+
 const manifest = useDocsManifest();
 
 if (!manifest.value.hasIndexPage) {

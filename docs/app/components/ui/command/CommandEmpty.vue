@@ -2,8 +2,7 @@
   <Primitive
     v-if="isRender"
     v-bind="delegatedProps"
-    :class="cn('py-6 text-center text-sm', props.class)"
-    data-slot="command-empty"
+    :class="cn('py-6 text-center text-sm', props.class)" data-slot="command-empty"
   >
     <slot />
   </Primitive>
@@ -19,7 +18,10 @@ import { cn } from '~/lib/utils';
 import { useCommand } from '.';
 
 const props = defineProps<PrimitiveProps & { class?: HTMLAttributes['class'] }>();
+
 const delegatedProps = reactiveOmit(props, 'class');
+
 const { filterState } = useCommand();
-const isRender = computed(() => Boolean(filterState.search) && filterState.filtered.count === 0);
+const isRender = computed(() => !!filterState.search && filterState.filtered.count === 0,
+);
 </script>

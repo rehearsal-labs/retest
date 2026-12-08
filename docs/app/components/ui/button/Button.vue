@@ -2,7 +2,7 @@
   <Primitive
     :as="as"
     :asChild="asChild"
-    :class="cn(buttonVariants({ variant, size }), props.class)"
+    :class="cn(buttonVariants({ variant, size, shape }), props.class)"
     data-slot="button"
   >
     <slot />
@@ -20,6 +20,7 @@ import { buttonVariants } from '.';
 type Props = {
   variant?: ButtonVariants['variant'];
   size?: ButtonVariants['size'];
+  shape?: ButtonVariants['shape'];
   class?: HTMLAttributes['class'];
 } & PrimitiveProps;
 

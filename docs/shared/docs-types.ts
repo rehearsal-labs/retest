@@ -1,4 +1,4 @@
-export type DocCodeLanguage = 'shell' | 'typescript' | 'json' | 'text';
+export type DocCodeLanguage = 'shell' | 'typescript' | 'json' | 'yaml' | 'text';
 
 export type DocHeading = {
   level: 2 | 3;
@@ -36,7 +36,11 @@ export type DocsManifest = {
 export type DocPageData = {
   meta: DocMeta;
   headings: DocHeading[];
+  /** The first paragraph, shown under the title as the page's summary. */
+  lead: string;
   html: string;
+  /** The page as its .md twin has it, for the copy action. */
+  markdown: string;
   previous?: DocMeta;
   next?: DocMeta;
 };

@@ -17,6 +17,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "markdown-it": "^15.0.3",
+    "motion-v": "^2.13.0",
     "nuxt": "^4.7.0",
     "reka-ui": "^2.11.0",
     "tailwind-merge": "^3.7.1",

@@ -3,6 +3,10 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({
+  middleware: [() => prefetchGithubStars()],
+});
+
 const route = useRoute();
 
 const slug = computed(() => {

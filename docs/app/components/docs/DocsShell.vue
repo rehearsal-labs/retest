@@ -1,10 +1,16 @@
 <template>
+  <!-- The docs frame: the sidebar on the left, the page in the middle and its
+       contents on the right. Below the width that holds the sidebar, a bar
+       under the navigation opens it as a menu; below the width that holds the
+       contents, the page folds them above its text. -->
   <div class="site-container">
     <div
       class="sticky top-16 z-40 -mx-6 flex h-12 items-center gap-2 border-b border-border bg-background/90 px-6
         backdrop-blur-md md:-mx-8 md:px-8 lg:hidden"
     >
       <Sheet v-model:open="menuOpen">
+        <!-- Where the reader is, and the way to every other page: the site's
+             own menu button is just above, so this one is the location itself. -->
         <SheetTrigger
           class="-ml-2 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-13 transition-colors
             hover:bg-muted/60"
@@ -17,7 +23,10 @@
           <span class="min-w-0 truncate">
             <template v-if="groupTitle">
               <span class="text-muted-foreground">{{ groupTitle }}</span>
-              <span aria-hidden="true" class="px-1.5 text-muted-foreground">/</span>
+              <span
+                aria-hidden="true"
+                class="px-1.5 text-muted-foreground"
+              >/</span>
             </template>
             <span class="text-foreground">{{ pageTitle }}</span>
           </span>
@@ -34,7 +43,7 @@
         >
           <div class="flex h-16 items-center justify-between border-b border-border px-5">
             <SheetTitle class="text-base font-semibold text-foreground">
-              Retest docs
+              Retest
             </SheetTitle>
             <SheetDescription class="sr-only">
               Every page of the docs, by group.
@@ -51,6 +60,11 @@
             </SheetClose>
           </div>
           <div class="px-5 pt-4 pb-8">
+            <!-- The menu covers the page's own top bar, so it says what the
+                 site is under its name here. -->
+            <p class="mb-4 text-xs leading-5 text-muted-foreground">
+              The open-source test engine by Rehearsal.
+            </p>
             <DocsSearchButton @click="openSearchFromMenu" />
             <DocsSidebar
               class="mt-6"
@@ -79,11 +93,7 @@
         </div>
       </aside>
 
-      <div
-        id="content"
-        class="min-w-0 flex-1 scroll-mt-20 focus:outline-none"
-        tabindex="-1"
-      >
+      <div class="min-w-0 flex-1">
         <slot />
       </div>
 
@@ -91,6 +101,8 @@
         <DocsToc :headings="headings" />
       </aside>
     </div>
+
+    <DocsSearch v-model:open="searchOpen" />
   </div>
 </template>
 
@@ -107,14 +119,25 @@ withDefaults(defineProps<{
   headings: () => [],
 });
 
-const searchOpen = useDocsSearchOpen();
 const menuOpen = ref(false);
+const searchOpen = ref(false);
 
+// The search opens over the page, so the menu it was opened from goes first.
 function openSearchFromMenu() {
   menuOpen.value = false;
   searchOpen.value = true;
 }
 
+// Cmd+K on a Mac and Ctrl+K elsewhere, from anywhere in the docs.
+useEventListener('keydown', (event: KeyboardEvent) => {
+  // Autofill and some input methods send a keydown with no key at all.
+  if (event.key?.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return;
+  event.preventDefault();
+  searchOpen.value = !searchOpen.value;
+});
+
+// A window widened past the point where the sidebar stands beside the page has
+// no menu button left to close the menu with.
 const wide = useMediaQuery('(min-width: 64rem)');
 watch(wide, (isWide) => {
   if (isWide) menuOpen.value = false;

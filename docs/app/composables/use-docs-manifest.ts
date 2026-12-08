@@ -23,7 +23,3 @@ export function useDocsManifest() {
   const { data } = useNuxtData<DocsManifest>('docs-manifest');
   return computed(() => data.value ?? emptyManifest(version));
 }
-
-export function useDocsSearchOpen() {
-  return useState<boolean>('docs-search-open', () => false);
-}

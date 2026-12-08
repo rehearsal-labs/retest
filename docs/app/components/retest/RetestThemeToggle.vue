@@ -1,4 +1,7 @@
 <template>
+  <!-- The site's theme switch (ThemeToggle) with Retest's own labels. The
+       prerendered page cannot know the reader's theme, so until the browser
+       does, the button says what it is for rather than what it will do. -->
   <Button
     :aria-label="label"
     size="icon-sm"

@@ -23,10 +23,17 @@ import { ListboxFilter, useForwardProps } from 'reka-ui';
 import { cn } from '~/lib/utils';
 import { useCommand } from '.';
 
-defineOptions({ inheritAttrs: false });
+defineOptions({
+  inheritAttrs: false,
+});
 
-const props = defineProps<ListboxFilterProps & { class?: HTMLAttributes['class'] }>();
+const props = defineProps<ListboxFilterProps & {
+  class?: HTMLAttributes['class'];
+}>();
+
 const delegatedProps = reactiveOmit(props, 'class');
+
 const forwardedProps = useForwardProps(delegatedProps);
+
 const { filterState } = useCommand();
 </script>
