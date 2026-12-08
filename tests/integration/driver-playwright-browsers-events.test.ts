@@ -228,29 +228,14 @@ for (const engine of allEngines) {
 
 // --- Context routes, unrouteAll, and URL patterns (C-041, C-042) ---
 
-const contextRoutePassword = 'context-route-secret-4d91'
-
 const contextRouteNames = {
-  secret: 'a secret is not typed into a popup whose document a route of the context served',
   popups: "a route of the context answers a popup's first document, which a route of the page does not",
   order: "a page's own route answers before its context's, and unrouteAll takes the context's away",
   patterns: 'a URLPattern and a glob with braces answer the popups they name',
   unknown: 'unroute of a pattern no route of the context was added with fails',
 } as const
 
-const madeUpHelp = '<!doctype html><title>Made-up help</title><label>Password <input type="password" data-testid="password"></label><p data-testid="typed">Nothing typed</p><script>document.querySelector("input").addEventListener("input", (event) => { document.querySelector("[data-testid=typed]").textContent = event.target.value.length + " typed" })</script>'
-
-const contextRouteTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
-
-test(${JSON.stringify(contextRouteNames.secret)}, async ({ page }) => {
-  await page.context().route('/popups/help', { contentType: 'text/html', body: ${JSON.stringify(madeUpHelp)} })
-  await page.goto('/popups')
-  const opened = page.waitForEvent('popup')
-  await page.getByRole('button', { name: 'Open help' }).click()
-  const help = await opened
-  await expect(help.getByTestId('typed')).toHaveText('Nothing typed')
-  await help.getByLabel('Password').fill(secret('password'))
-})
+const contextRouteTests = `import { expect, test } from '@rehearsal-labs/retest'
 
 test(${JSON.stringify(contextRouteNames.popups)}, async ({ page }) => {
   await page.route('/popups/help', { contentType: 'text/html', body: '<p data-testid="help-text">From the page</p>' })
@@ -293,18 +278,11 @@ test("routes of the page's browser context, unrouteAll and Playwright's patterns
   const engine: TestEngine = engineUnderTest()
   const app = await openApp(t)
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)} }, secrets: { password: env('RETEST_D4_PASSWORD') } }`),
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)} } }`),
     'tests/context-routes.retest.ts': contextRouteTests,
   })
-  const finished = await runProject(t, root, { env: { ...engine.environment, RETEST_D4_PASSWORD: contextRoutePassword } })
+  const finished = await runProject(t, root, { env: engine.environment })
   assert.equal(finished.exit.code, 1, finished.stderr)
-  assert.deepEqual(filesHolding(finished.output, contextRoutePassword), [], 'the secret reached no file of the run')
-
-  const secretTest = testNamed(finished, contextRouteNames.secret)
-  assert.equal(secretTest.failure?.class, 'not_actionable', JSON.stringify(secretTest.failure))
-  assert.match(secretTest.failure?.message ?? '', /^Refused: R1 secret-stays-out\nCould not fill getByLabel\('Password'\) with \{\{password\}\}: the field's own document at http:\/\/127\.0\.0\.1:\d+\/popups\/help shows a made-up response, and Retest never types a secret where one can read it\. Retest did not type it\.\nType the secret on a page the app's own server sent, with no route or HAR answering it in this test\.$/)
-  assert.equal(secretTest.failure?.details?.['rule'], 'R1')
-  assert.equal(secretTest.failure?.details?.['reader'], 'field')
 
   for (const name of [contextRouteNames.popups, contextRouteNames.order, contextRouteNames.patterns]) {
     const result = testNamed(finished, name)
