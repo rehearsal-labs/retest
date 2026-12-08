@@ -61,6 +61,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 ### Fixed
 
 - **`doctor` tries a click in each browser.** It clicks a button and takes a picture on a blank page of its own, within the action timeout. A browser that starts but cannot click was `Ready`; now it is a problem, with another browser to try ([Check the setup](docs/start.md#check-the-setup-with-doctor)).
+- **Runs on Google Chrome end sooner.** Chrome on macOS sat idle for seconds before it exited, and Retest waited for it. Retest now gives Chrome, Edge and Chromium 500 ms to exit, then ends them. It removes the folder Chrome and Chromium keep in the temporary folder. On one Mac, a run of one raw test on `chrome()` took 4 s instead of 9.5 s.
 - **Mac apps on macOS 26.** Retest finds a Mac app it launched on macOS 26, where `lsappinfo` prints the pid and bundle id in another form than on macOS 27; before, the launch failed with `"the app's process was not seen within 5000 ms"` ([Phones and desktop](docs/phones-and-desktop.md#ios-simulators-and-macos-apps)).
 
 ### Not checked

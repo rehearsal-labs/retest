@@ -4,7 +4,7 @@ import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
@@ -336,6 +336,16 @@ async function contentProcesses(engine: WebEngine, browserPid: number): Promise<
   return table.filter((entry) => entry.pid !== browserPid && descendants.has(entry.pid) && content.test(entry.command.trim())).map((entry) => entry.pid)
 }
 
+// The folder of Chrome's singleton socket in the temporary folder, from the link in the profile the browser was started
+// with; Windows and a headless shell have none. Playwright puts the pipe's switch after the profile, whose path may hold
+// a space.
+function singletonOf(pid: number): string | undefined {
+  if (process.platform === 'win32') return undefined
+  const profile = /--user-data-dir=(.+?) --remote-debugging-/.exec(execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)]).toString())?.[1]
+  assert.ok(profile !== undefined, `browser ${pid} was started with a profile folder`)
+  return existsSync(join(profile, 'SingletonSocket')) ? dirname(readlinkSync(join(profile, 'SingletonSocket'))) : undefined
+}
+
 async function stopAnswering(pid: number): Promise<void> {
   if (process.platform !== 'win32') {
     process.kill(-pid, 'SIGSTOP')
@@ -393,14 +403,19 @@ for (const engine of engines) {
     const page = await openedPage(t, browser, site.url)
     assertOk(await goto(page, '/'))
     assert.equal((await observe(page, 'text')).text, 'Here')
+    const singleton = engine === 'chromium' ? singletonOf(browser.pid) : undefined
     await stopAnswering(browser.pid)
     const look = await timed(page.execute({ kind: 'observe', locator: { by: 'testId', value: 'text' } }, 1000))
     assert.equal(failureOf(look.value).class, 'timeout')
     assert.ok(look.ms < 3000, `the look answered ${look.ms} ms into its 1000 ms`)
-    const closing = await timed(browser.close(closeMs))
-    t.diagnostic(`${engine}: the close of a browser that stopped answering took ${Math.round(closing.ms)} ms of its ${closeMs} ms`)
-    assert.ok(closing.ms < closeMs + 3000, `the close took ${closing.ms} ms`)
+    // Chromium is ended after a short wait for its exit, Firefox at once, and WebKit once its close's time is up.
+    const budget = engine === 'webkit' ? 1000 : closeMs
+    const closing = await timed(browser.close(budget))
+    t.diagnostic(`${engine}: the close of a browser that stopped answering took ${Math.round(closing.ms)} ms of its ${budget} ms`)
+    assert.ok(closing.ms < 4000, `the close took ${closing.ms} ms`)
+    if (engine === 'webkit') assert.ok(closing.ms >= budget - 50, `WebKit was given its whole close to exit, ${closing.ms} ms`)
     assert.equal(groupAlive(browser.pid), false, `process group ${browser.pid} is gone once the close returned`)
+    if (singleton !== undefined) assert.equal(existsSync(singleton), false, `Chrome's singleton folder ${singleton} is gone`)
   })
 
   test(`${engine}: a page whose content process crashes fails the look waiting on it at once, and every later command, while the browser goes on`, { skip: contentProcessSkip(engine) }, async (t) => {
@@ -420,6 +435,26 @@ for (const engine of engines) {
     assert.equal(browser.connected, true, 'the browser itself is still there')
   })
 }
+
+// Where Playwright's chrome channel finds Google Chrome on macOS and Linux.
+const chromeProgram = process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/opt/google/chrome/chrome'
+
+test("chrome: a close ends Chrome soon after asking, leaves nothing of its group, and removes Chrome's folder in the temporary folder", { skip: process.platform !== 'win32' && existsSync(chromeProgram) ? false : 'Google Chrome is not installed where Playwright finds it on macOS and Linux' }, async (t) => {
+  const site = await servePages(t, { '/': hereHtml })
+  const folder = await scratchFolder(t)
+  const browser = await launchPlaywright({ engine: 'chromium', channel: 'chrome', headless: true, logFile: join(folder, 'browser.log') }, setupMs)
+  t.after(() => browser.close(closeMs))
+  const page = await browser.newPage({ baseUrl: site.url }, setupMs)
+  assertOk(await goto(page, '/'))
+  await page.dispose(closeMs)
+  const singleton = singletonOf(browser.pid)
+  assert.ok(singleton !== undefined && existsSync(singleton), 'Chrome made its folder in the temporary folder')
+  const closing = await timed(browser.close(closeMs))
+  t.diagnostic(`chrome: the close took ${Math.round(closing.ms)} ms`)
+  assert.ok(closing.ms < 3000, `the close took ${closing.ms} ms`)
+  assert.equal(groupAlive(browser.pid), false, `process group ${browser.pid} is gone once the close returned`)
+  assert.equal(existsSync(singleton), false, `Chrome's folder ${singleton} is gone`)
+})
 
 // --- 6. Outright SIGKILL cleanup (recorded runs on all 3 engines, raw run on Chromium, Electron) ---
 
