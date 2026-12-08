@@ -59,6 +59,17 @@
       "rules": {
         "unicorn/no-invalid-fetch-options": "off"
       }
+    },
+    {
+      "files": [
+        "tests/**/*.test.ts"
+      ],
+      "plugins": [
+        "jest"
+      ],
+      "rules": {
+        "jest/no-focused-tests": "error"
+      }
     }
   ],
   "ignorePatterns": [
