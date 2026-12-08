@@ -1,8 +1,11 @@
-import type { ApiResponseRecord } from '../protocol/commands.ts'
+import type { ApiResponseRecord, storageMethods } from '../protocol/commands.ts'
 import type { PageTarget } from './app-page.ts'
-import type { ApiRequest, ApiRequestOptions, ApiResponse, Clock, Mouse } from './page.ts'
+import type { ApiRequest, ApiRequestOptions, ApiResponse, BrowserContext, Clock, ContextStorage, Mouse, WebStorage } from './page.ts'
 import type { ActionCommand, TestRun } from './test-run.ts'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { pageCommandSchema } from '../protocol/commands.ts'
+import { textPatternOf } from '../protocol/locator.ts'
 import { ruleMessage } from '../protocol/rules.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { readCallOptions } from './call-options.ts'
@@ -65,6 +68,48 @@ export function pageRequest({ run, app }: PageTarget): ApiRequest {
   }
   const as = (method: string) => (url: string, options?: ApiRequestOptions | null) => send(`page.request.${method.toLowerCase()}`, url, { ...options, method })
   return { fetch: (url, options) => send('page.request.fetch', url, options), get: as('GET'), post: as('POST'), put: as('PUT'), patch: as('PATCH'), delete: as('DELETE'), head: as('HEAD') }
+}
+
+/**
+ * The context's cookies and storage, as Playwright's. A state file `path` is written and read here, in the test's
+ * process, so the file holds what the test read.
+ */
+export function contextStorage(target: PageTarget): Pick<BrowserContext, ContextStorage> {
+  const send = storageCall(target)
+  return {
+    cookies: (urls) => send('cookies', urls),
+    addCookies: (cookies) => send('addCookies', cookies),
+    clearCookies: (options) => send('clearCookies', options),
+    storageState: async ({ path, ...options } = {}) => {
+      const state = await send<Awaited<ReturnType<BrowserContext['storageState']>>>('storageState', options)
+      if (path !== undefined) await mkdir(dirname(path), { recursive: true }).then(() => writeFile(path, JSON.stringify(state, undefined, 2)))
+      return state
+    },
+    setStorageState: async (state) => send('setStorageState', typeof state === 'string' ? JSON.parse(await readFile(state, 'utf8')) : state),
+  }
+}
+
+/** The page's `localStorage` or `sessionStorage` for its current origin, as Playwright's. */
+export function pageStorage(target: PageTarget, area: 'localStorage' | 'sessionStorage'): WebStorage {
+  const send = storageCall(target)
+  return {
+    getItem: (name) => send(`${area}.getItem`, name),
+    setItem: (name, value) => send(`${area}.setItem`, name, value),
+    removeItem: (name) => send(`${area}.removeItem`, name),
+    clear: () => send(`${area}.clear`),
+    items: () => send(`${area}.items`),
+  }
+}
+
+// A call of cookies or storage goes with its arguments as JSON, a RegExp as its pattern and flags, and is answered with
+// what Playwright returned. Retest types a secret only into a field or a request, so a cookie or an item takes none.
+function storageCall({ run, app }: PageTarget) {
+  return <T>(method: (typeof storageMethods)[number], ...given: unknown[]): Promise<T> => {
+    const called = `page${method.includes('.') ? '' : '.context()'}.${method}()`
+    if (holdsSecret(given)) throw misuse(`${called} cannot take a secret(). Sign in once in test.setup(), and start the test from that state with { state }.`, run)
+    const args = JSON.stringify(given.filter((each) => each !== undefined), (_key, value: unknown) => (value instanceof RegExp ? textPatternOf(value) : value))
+    return run.actionAnswered(app, { kind: 'storage', method, args }, { location: run.location(), read: { ok: true } }, (result) => (result.kind === 'storage' && result.value !== undefined ? JSON.parse(result.value) : undefined))
+  }
 }
 
 // A response Retest's process read whole. A member of Playwright's that it leaves out fails in a sentence, not as a

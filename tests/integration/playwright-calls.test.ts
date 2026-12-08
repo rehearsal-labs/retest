@@ -20,6 +20,8 @@ import { filesHolding } from './secret-search.ts'
 
 const engine = engineUnderTest()
 const token = 'Api-Token-Q7m2Kx9w'
+const cookieValue = 'Consent-Cookie-7Qx'
+const itemValue = 'Theme-Dark-3Kd'
 
 const page = String.raw`<!doctype html><meta charset="utf-8"><title>Calls</title>
 <div data-testid="pad" style="position: absolute; left: 0; top: 0; width: 300px; height: 300px"></div>
@@ -36,6 +38,7 @@ const page = String.raw`<!doctype html><meta charset="utf-8"><title>Calls</title
   <button disabled>Save</button>
   <ul><li>Milk</li><li style="text-transform: uppercase">Bread</li></ul>
   <svg id="icon" width="10" height="10"><title>Icon</title></svg>
+  <p data-testid="stored"></p>
 </div>
 <script>
   const heard = []
@@ -44,6 +47,7 @@ const page = String.raw`<!doctype html><meta charset="utf-8"><title>Calls</title
   pad.addEventListener('wheel', () => heard.push('wheel'))
   setInterval(() => { document.querySelector('[data-testid=heard]').textContent = heard.join(' ') }, 20)
   document.querySelector('[data-testid=year]').textContent = String(new Date().getUTCFullYear())
+  document.querySelector('[data-testid=stored]').textContent = [...document.cookie.split('; ').filter(Boolean).map((pair) => pair.split('=')[0]), ...Object.keys(localStorage)].join(' ')
   setTimeout(() => { document.querySelector('[data-testid=later]').textContent = 'a minute later' }, 60_000)
   document.addEventListener('pointerdown', () => fetch('/api/heard' + location.search, { method: 'POST' }))
 </script>`
@@ -169,6 +173,32 @@ test('refuses the innerText of an element that is not HTML', async ({ page }) =>
   await page.goto('/')
   await page.locator('#icon').allInnerTexts()
 })
+
+test('reads and sets cookies and storage', async ({ page }) => {
+  await page.goto('/')
+  await page.context().addCookies([{ name: 'consent', value: '${cookieValue}', url: page.url() }])
+  await page.localStorage.setItem('theme', '${itemValue}')
+  await page.sessionStorage.setItem('tab', 'two')
+  expect(await page.localStorage.getItem('theme') === '${itemValue}').toBe(true)
+  expect(await page.sessionStorage.items()).toEqual([{ name: 'tab', value: 'two' }])
+  const state = await page.context().storageState({ path: 'states/saved.json' })
+  expect(state.cookies.map((cookie) => cookie.value === '${cookieValue}')).toEqual([true])
+  await page.context().clearCookies({ name: /^cons/ })
+  await page.localStorage.removeItem('theme')
+  await page.sessionStorage.clear()
+  expect(await page.context().cookies()).toEqual([])
+  expect(await page.localStorage.items()).toEqual([])
+  await page.context().setStorageState('states/saved.json')
+  await page.reload()
+  await expect(page.getByTestId('stored')).toHaveText('consent theme')
+  expect((await page.context().cookies()).map((cookie) => cookie.value === '${cookieValue}')).toEqual([true])
+  expect(await page.localStorage.getItem('theme') === '${itemValue}').toBe(true)
+})
+
+test('refuses a secret in a storage item', async ({ page }) => {
+  await page.goto('/')
+  await page.localStorage.setItem('token', secret('apiToken'))
+})
 `
 
 type Served = { readonly url: string; readonly posts: (path: string) => number }
@@ -221,7 +251,7 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
   })
   const run = await runProject(t, root, { env: { ...engine.environment, RETEST_E2E_API_TOKEN: token }, timeouts: budgets() })
 
-  for (const name of ['moves and presses the mouse at points and turns its wheel', 'installs the clock and runs it a minute forward', 'sends requests with a secret and the context cookies', 'reads values by selector and by locator']) {
+  for (const name of ['moves and presses the mouse at points and turns its wheel', 'installs the clock and runs it a minute forward', 'sends requests with a secret and the context cookies', 'reads values by selector and by locator', 'reads and sets cookies and storage']) {
     const result = testNamed(run, name)
     assert.equal(result.status, 'passed', `${name}: ${JSON.stringify(result.failure)}`)
     assert.equal(result.warning, undefined, `${name} checks the page`)
@@ -264,6 +294,32 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
     assert.equal(said('refuses a relative address with no base URL'), "Could not call page.request.get('/api/echo'): /api/echo is not a full URL, and no baseUrl of the app makes it one. Set baseUrl on the app, or pass a full URL.")
     assert.equal(said('says a removed response member is not in Retest'), 'response.headersArray() is not in Retest. Read the headers with headers().')
     assert.equal(said('refuses the innerText of an element that is not HTML'), "locator('#icon').allInnerTexts() cannot read locator('#icon'): a matched element is not an HTML element, so it has no innerText.")
+  })
+
+  await t.test('a cookie or storage step names its cookies and items, never a value, and a secret goes in neither', () => {
+    const steps = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'storage')
+    const lines = steps.map((event) => [describeActionCall(event), ...actionNotes(event)].join(', '))
+    assert.deepEqual(lines, [
+      'page.context().addCookies(), 1 cookie: consent',
+      'page.localStorage.setItem(), 1 item: theme',
+      'page.sessionStorage.setItem(), 1 item: tab',
+      'page.localStorage.getItem(), 1 item: theme',
+      'page.sessionStorage.items(), 1 item: tab',
+      'page.context().storageState(), 1 cookie: consent',
+      'page.context().clearCookies()',
+      'page.localStorage.removeItem(), 1 item: theme',
+      'page.sessionStorage.clear()',
+      'page.context().cookies()',
+      'page.localStorage.items()',
+      'page.context().setStorageState(), 1 cookie: consent',
+      'page.context().cookies(), 1 cookie: consent',
+      'page.localStorage.getItem(), 1 item: theme',
+    ])
+    const locked = (paths: readonly string[]) => t.diagnostic(`locked: ${paths.join(', ')}`)
+    assert.deepEqual(filesHolding(run.output, cookieValue, locked), [], 'no file of the run holds the cookie value')
+    assert.deepEqual(filesHolding(run.output, itemValue, locked), [], 'no file of the run holds the item value')
+    const refused = failureOf(run, 'refuses a secret in a storage item')
+    assert.deepEqual([refused.class, refused.message], ['usage', 'page.localStorage.setItem() cannot take a secret(). Sign in once in test.setup(), and start the test from that state with { state }.'])
   })
 
   await t.test('R1: a secret goes only to its origin and never in data, and its value reaches no file of the run', () => {

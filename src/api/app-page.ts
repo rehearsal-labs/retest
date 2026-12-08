@@ -6,7 +6,7 @@ import type { AppDialog } from './dialog.ts'
 import type { InboxLink } from './inbox.ts'
 import type { PlaywrightPage } from './raw-page.ts'
 import type { BuiltRecipe, HeldLocator } from './locator-recipes.ts'
-import type { Alert, ApiRequest, BrowserContext, Clock, Download, FileChooser, Frame, Locator, Mouse, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
+import type { Alert, ApiRequest, BrowserContext, Clock, Download, FileChooser, Frame, Locator, Mouse, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection, WebStorage } from './page.ts'
 import type { PointerOptions } from '../protocol/pointer.ts'
 import type { PointerOptionName } from './action-options.ts'
 import type { ActionCommand, TestRun } from './test-run.ts'
@@ -33,7 +33,7 @@ import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
 import { leftOutForm, leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
-import { pageClock, pageMouse, pageRequest } from './page-calls.ts'
+import { contextStorage, pageClock, pageMouse, pageRequest, pageStorage } from './page-calls.ts'
 import { route, unroute, unrouteAll } from './route.ts'
 import { Secret } from './secret.ts'
 import { waitForEvent } from './wait-for-event.ts'
@@ -69,6 +69,8 @@ export class AppPage implements Page<true> {
   readonly mouse: Mouse
   readonly clock: Clock
   readonly request: ApiRequest
+  readonly localStorage: WebStorage
+  readonly sessionStorage: WebStorage
   readonly #run: TestRun
   readonly #app: string
   readonly #dialect: LocatorDialect | undefined
@@ -87,6 +89,8 @@ export class AppPage implements Page<true> {
     this.mouse = pageMouse({ run, app })
     this.clock = pageClock({ run, app })
     this.request = pageRequest({ run, app })
+    this.localStorage = pageStorage({ run, app }, 'localStorage')
+    this.sessionStorage = pageStorage({ run, app }, 'sessionStorage')
   }
 
 
@@ -349,6 +353,11 @@ export class AppPage implements Page<true> {
  */
 export class AppContext implements BrowserContext {
   readonly request: ApiRequest
+  readonly cookies: BrowserContext['cookies']
+  readonly addCookies: BrowserContext['addCookies']
+  readonly clearCookies: BrowserContext['clearCookies']
+  readonly storageState: BrowserContext['storageState']
+  readonly setStorageState: BrowserContext['setStorageState']
   readonly #run: TestRun
   readonly #app: string
 
@@ -356,6 +365,12 @@ export class AppContext implements BrowserContext {
     this.#run = run
     this.#app = app
     this.request = pageRequest({ run, app })
+    const storage = contextStorage({ run, app })
+    this.cookies = storage.cookies
+    this.addCookies = storage.addCookies
+    this.clearCookies = storage.clearCookies
+    this.storageState = storage.storageState
+    this.setStorageState = storage.setStorageState
   }
 
   route(pattern: unknown, answer: unknown): Promise<void> {
