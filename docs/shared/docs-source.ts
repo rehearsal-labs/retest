@@ -531,7 +531,8 @@ function loadSite(): LoadedSite {
     allPages.push({
       filePath: entry.filePath,
       meta: entry.meta,
-      headings,
+      // The changelog repeats the same section names under every version, so its page list names the versions only.
+      headings: entry.filePath === changelogPath ? headings.filter(heading => heading.level === 2) : headings,
       lead: md.renderer.renderInline(lead, md.options, {}),
       html,
       markdown,
