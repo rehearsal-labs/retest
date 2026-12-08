@@ -25,8 +25,8 @@ import { pageTextHolds } from '../support/page-text.ts'
 // app; the real engines run in the integration tests.
 
 /** An element of the fake page. */
-/** An element the fake page shows; a field has a `value`, and a password field says so, as a driver's look marks it (R1). */
-export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; value?: string; password?: true }
+/** An element the fake page shows; a field has a `value`. */
+export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; value?: string }
 
 /** Faults and behaviours of the fake browser. Every switch is off by default. */
 export type AgentFakeOptions = {
@@ -263,12 +263,12 @@ export class AgentFakePage implements OwnedPage, ElementIdentity {
   }
 }
 
-// What a driver's look reports of these matches: for one field its value, marked withheld when it is a password field.
+// What a driver's look reports of these matches: for one field, its value.
 function fakeObservation(found: readonly FakeElement[]): Observation {
   const observation = observationOf(found.map((element) => ({ text: element.text, visible: element.visible !== false })))
   const [only] = found
   if (found.length !== 1 || only?.value === undefined) return observation
-  return { ...observation, value: only.value, ...(only.password === true ? { valueWithheld: 'password' as const } : {}) }
+  return { ...observation, value: only.value }
 }
 
 // How far a fake command's input got, as the fake's answers say.

@@ -56,8 +56,8 @@ import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
 import { isScriptedField } from '../protocol/real-input.ts'
-import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
-import { observedRecord, withValueWithheld } from '../protocol/observation-record.ts'
+import { describeLocator, locatorProblem } from '../protocol/locator.ts'
+import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
@@ -105,7 +105,7 @@ export type RunningTestOptions = {
   fillSecret?: (command: SecretFill, context: SecretFillContext) => Promise<FillResolution>
   /** The value of a secret a request names, once the request's address may take it (R1). Without it, such a request fails. */
   requestSecret?: (app: string, name: string, command: Extract<PageCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }) => Promise<string | Failure>
-  /** Hides secret values in everything sent to the child, and refuses a locator that holds one. */
+  /** Hides secret values in everything sent to the child. */
   redactor?: Redactor
   /** The apps whose page emulates a touch screen, where a click is sent, and recorded, as a tap. */
   touch?: ReadonlySet<string>
@@ -731,8 +731,7 @@ export class RunningTest {
 
   // A secret is read, within the command's own time, only once the page's current address, or the native app's
   // bundle id, may take it. What the test process's own checks refuse is refused again here, since it may send what
-  // those checks never saw. A locator that holds a secret's value never reaches the page, which matches it against
-  // its own unredacted text.
+  // those checks never saw.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
     // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
@@ -743,7 +742,7 @@ export class RunningTest {
     // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
     // a locator form it lacks is named by the member that needs it.
     const forms = locatorFormUndeclared(page.capabilities, commandLocators(command))
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor)
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command))
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -960,7 +959,7 @@ export class RunningTest {
     entry.answered = true
     const served = this.#serve(entry, this.#redacted(result), entry.page instanceof NativePageAdapter && result.ok && result.kind === 'observe' ? entry.page.lookFor(result.observation) : undefined)
     if (entry.respond !== undefined) return entry.respond(served)
-    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: forTestProcess(served) })
+    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: served })
   }
 
   #reply(id: number, result: CommandResult, respond: ((result: CommandResult) => void) | undefined): void {
@@ -1136,7 +1135,9 @@ export class RunningTest {
     try {
       const answer = await page.execute({ kind: 'observe', locator: target, near: true }, budget)
       const near = answer.ok && answer.kind === 'observe' && answer.observation.count === 0 ? notFoundNearDetails(locator, this.#options.redactor?.redactObservation(answer.observation) ?? answer.observation) : {}
-      return Object.keys(near).length === 0 ? problem : { ...problem, details: { ...problem.details, ...near } }
+      // A hint is found in any letter case, so one that holds a secret's value in another case is dropped, not shown.
+      const shown = Object.values(near).some((hint) => this.#options.redactor?.holdsValue(hint, false) === true) ? {} : near
+      return Object.keys(shown).length === 0 ? problem : { ...problem, details: { ...problem.details, ...shown } }
     } catch { return problem }
   }
 
@@ -1149,12 +1150,12 @@ export class RunningTest {
     const written = this.#writeAssertion(assertion, 'parent', named)
     if (written === undefined) return
     if (written.type === 'assertion.passed') return this.#answerCheck(message.id, { ok: true })
-    const shown = this.#options.redactor?.redactFailure(written.failure) ?? written.failure
-    this.#answerCheck(message.id, { ok: false, failure: shown, ...(soft && written.failure.class === problem?.class ? { soft: true as const } : {}) })
+    this.#answerCheck(message.id, { ok: false, failure: written.failure, ...(soft && written.failure.class === problem?.class ? { soft: true as const } : {}) })
   }
 
+  // Every failure the process hears is redacted here once, the refusals that name a locator or a read among them.
   #answerCheck(id: number, answer: CheckAnswer): void {
-    this.#options.process.send({ type: 'check-result', id, answer })
+    this.#options.process.send({ type: 'check-result', id, answer: answer.ok ? answer : { ...answer, failure: this.#options.redactor?.redactFailure(answer.failure) ?? answer.failure } })
   }
 
   // A read of the page or of an element, or a wait, which the parent makes itself as it makes a check. It looks
@@ -1205,7 +1206,7 @@ export class RunningTest {
   }
 
   #answerRead(id: number, answer: ReadAnswer): void {
-    this.#options.process.send({ type: 'read-result', id, answer })
+    this.#options.process.send({ type: 'read-result', id, answer: answer.ok ? answer : { ok: false, failure: this.#options.redactor?.redactFailure(answer.failure) ?? answer.failure } })
   }
 
   // An assertion the parent writes: one the test process sent (`child`), or one of the parent's own checks (`parent`), whose
@@ -1897,22 +1898,6 @@ function commandProblem(command: PageCommand): Failure | undefined {
   }
 }
 
-/**
- * A command whose locator, in any of its steps, holds a whole value the run has read in its text, name, pattern or
- * CSS selector, which the parent refuses before the page is asked: the page matches a locator against its own text
- * and attributes, unredacted, so such a locator could find a value the page shows. The refusal never quotes the text.
- * Part of a value is not refused, since refusing it would itself say which texts are part of a secret.
- *
- * @example secretLocatorProblem({ kind: 'click', locator: { by: 'role', role: 'button', name: 'hunter2' } }, redactor)?.details // { rule: 'R1' }
- */
-export function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
-  if (redactor === undefined) return undefined
-  const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
-  if (held === undefined) return undefined
-  const happened = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret.`
-  return ruleRefusal('R1', { class: 'usage', happened, todo: 'Find the element by its test id, or by text that holds no secret.' })
-}
-
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
   'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method' | 'waitUntil' | 'referer' | 'stayed' | 'call'
@@ -2094,12 +2079,6 @@ function isLook(command: PageCommand): command is Extract<PageCommand, { kind: '
 // A look a check sent while it polls, which reports an assertion once it ends; a wait for a load state is no check's.
 function isCheckLook(command: PageCommand): boolean {
   return isLook(command) && command.kind !== 'observeLoadState' && command.check === true
-}
-
-// R1 (D143): the test file's process never holds the value of a password field, nor of a field Retest typed a secret
-// into (withValueWithheld); the parent's own checks judge it as it is.
-function forTestProcess(result: CommandResult): CommandResult {
-  return result.ok && result.kind === 'observe' ? { ...result, observation: withValueWithheld(result.observation) } : result
 }
 
 // A page that declares a capability an added command needs and has no way to run it says so with the one error, for

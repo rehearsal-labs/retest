@@ -1,7 +1,7 @@
 import type { OwnedPage, RuntimeIdentity, WebSession } from '../driver/contract.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { AttemptRecording, AttemptRecordings, StepSpan } from '../evaluation/frames.ts'
-import type { CaptureStart, FrameSource, MediaRecorder, SourceRecording, StartCapture } from '../media/capture.ts'
+import type { CaptureStart, FrameSource, MediaRecorder, SourceRecording } from '../media/capture.ts'
 import type { MediaExit } from '../media/client.ts'
 import type { EncoderProbe, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, Started } from '../media/protocol.ts'
 import type { EventBody } from '../protocol/events.ts'
@@ -348,7 +348,8 @@ type Active = {
   sequence: number
   recordingId: string
   output: string
-  source: FrameSource & { readonly began: Promise<CaptureStart> }
+  source: FrameSource
+  began: Promise<CaptureStart | undefined>
   controller: AbortController
   report: Promise<SourceRecording>
   start: number
@@ -492,10 +493,9 @@ export class AttemptRecorder implements AttemptRecordings {
     const { place, acquired, output, media } = input
     const { settings, timeouts, clock, runId, keepFrames } = this.#options
     // A source answers its start once its first frame came, so no action comes before the recording shows the page.
-    const opened = input.open(), began = Promise.withResolvers<CaptureStart>()
-    const source = { name: opened.name, identity: opened.identity, began: began.promise, availability: () => opened.availability(), stop: (timeoutMs: number) => opened.stop(timeoutMs), start: (capture: StartCapture) => opened.start(capture).then((started) => { began.resolve(started); return started }) }
+    const source = input.open(), began = Promise.withResolvers<CaptureStart | undefined>()
     const controller = new AbortController()
-    const active: Omit<Active, 'report'> = { ...place, output, source, controller, start: acquired.start, media, process: acquired.process }
+    const active: Omit<Active, 'report'> = { ...place, output, source, began: began.promise, controller, start: acquired.start, media, process: acquired.process }
     const recorder: MediaRecorder = {
       record: async (start, timeoutMs) => {
         const begun = await acquired.process.record(start, timeoutMs)
@@ -520,6 +520,8 @@ export class AttemptRecorder implements AttemptRecordings {
       stopTimeoutMs: timeouts.stop,
       finishTimeoutMs: timeouts.finish,
       signal: this.#options.runSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, this.#options.runSignal]),
+      runSignal: this.#options.runSignal,
+      began: began.resolve,
     })
     this.#active.set(input.page.app, Object.assign(active, { report }))
   }
@@ -528,7 +530,7 @@ export class AttemptRecorder implements AttemptRecordings {
     const active = this.#active.get(app)
     if (active === undefined) return
     const { timeouts, clock, emit } = this.#options
-    const first = Promise.race([active.source.began, active.report.then(() => undefined)])
+    const first = Promise.race([active.began, active.report.then(() => undefined)])
     const waited = await bounded(first, timeouts.start * 2 + 1000)
     const { started } = active
     if (waited.status !== 'done' || waited.value?.ok !== true || started === undefined) return

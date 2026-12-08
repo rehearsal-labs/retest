@@ -49,9 +49,10 @@ import { defaultRecordingSettings, recordsApp, resolveRecording } from '../confi
 import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagnosticsFailure } from '../diagnostics/policy.ts'
 import { countsAsAssertion } from '../evaluation/policy.ts'
 import { unenforcedRuleParts } from '../driver/capabilities.ts'
+import { inputSaid } from '../driver/answers.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
-import { decidePixels, defaultAppPixelRules, secretShown } from '../media/policy.ts'
+import { decidePixels, defaultAppPixelRules, secretHidden } from '../media/policy.ts'
 import { discoverPlaywrightMedia, startPlaywrightMedia } from '../media/playwright-media.ts'
 import { describeCommand } from '../protocol/commands.ts'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
@@ -413,8 +414,10 @@ export class RunSession {
   readonly #pixels: ReadonlyMap<string, AppPixelRules>
   /** Whether any app of the run is recorded; only then is a media process ever started, or evidence written. */
   readonly #recordsApps: boolean
-  /** When each marked session's mark began, on the run's clock: a secret went into a field there that shows its text. */
+  /** When each marked session's mark began, on the run's clock: a secret typed there may show. */
   readonly #marks = new Map<string, number>()
+  /** Each session's latest secret fill: only that fill may take off the mark it set. */
+  readonly #lastSecretFill = new Map<string, object>()
   /** The run's one recorder, in a run that records, started when the first session is recorded. */
   readonly #media: RunMedia | undefined
   /** The run's clock in whole microseconds, the clock frames are stamped with and every event's `elapsedMs` counts. */
@@ -1974,11 +1977,12 @@ export class RunSession {
   }
 
   // What a run that records reads of its attempts' events once they are written: steps for AI checks of a step's frames,
-  // and failure screenshots that were lost or withheld, for the attempt's evidence.
+  // and failure screenshots that were lost or withheld, for the attempt's evidence. One a mark kept out leaves the
+  // evidence whole, as the video is.
   #observe(body: EventBody): void {
     if (!('attemptId' in body)) return
     this.#recorders.get(body.attemptId)?.noteEvent(body)
-    if (body.type === 'evidence.failed' && this.#recordsApps) {
+    if (body.type === 'evidence.failed' && this.#recordsApps && body.withheld !== 'secret_entry') {
       const gaps = this.#screenshotGaps.get(body.attemptId) ?? []
       gaps.push({ code: body.withheld === undefined ? 'screenshot_failed' : 'screenshot_withheld', message: body.message, ...(body.session === undefined ? {} : { app: body.session }), ...(body.sessionId === undefined ? {} : { sessionId: body.sessionId }) })
       this.#screenshotGaps.set(body.attemptId, gaps)
@@ -2012,12 +2016,16 @@ export class RunSession {
     return recorder
   }
 
-  // A secret typed into a field that shows its text, as the driver says, marks its session from just before the first
-  // key: from then no picture of it goes to a judge, and no failure picture is kept.
+  // A secret fill marks its session before the first key, from the start of that millisecond: from then no picture of it
+  // goes to a judge, and no failure picture is kept. A mark it set goes when the driver says the field masks its text,
+  // or that no input was sent, unless another secret fill of the session began meanwhile.
   #secretEntry(pages: readonly AppPage[], app: string): ReturnType<NonNullable<RunningTestOptions['secretEntry']>> {
     const sessionId = pages.find((each) => each.app === app)?.session.sessionId
-    const fromUs = this.#clockUs()
-    return (result) => { if (sessionId !== undefined && secretShown(result) && !this.#marks.has(sessionId)) this.#marks.set(sessionId, fromUs) }
+    if (sessionId === undefined) return () => undefined
+    const fill = {}, own = !this.#marks.has(sessionId)
+    this.#lastSecretFill.set(sessionId, fill)
+    if (own) this.#marks.set(sessionId, Math.floor(this.#clockUs() / 1000) * 1000)
+    return (result) => { if (own && this.#lastSecretFill.get(sessionId) === fill && secretHidden(result, result.ok ? undefined : inputSaid(result.failure))) this.#marks.delete(sessionId) }
   }
 
   // An attempt's evidence, in a run that records: from its recordings, and from its failure screenshots when it recorded
@@ -2129,7 +2137,7 @@ export class RunSession {
 
   #pagesContext(described: Described): PagesContext {
     return {
-      pixels: { decide: (request) => decidePixels(this.#pixels.get(this.#popupRoots.get(request.identity.app) ?? request.identity.app) ?? defaultAppPixelRules, this.#marks.has(request.identity.sessionId), request) },
+      pixels: { decide: (identity, use) => decidePixels(this.#pixels.get(this.#popupRoots.get(identity.app) ?? identity.app) ?? defaultAppPixelRules, this.#marks.has(identity.sessionId), identity.app, use) },
 
       store: this.#store,
       timeouts: this.#options.timeouts,

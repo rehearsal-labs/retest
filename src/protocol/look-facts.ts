@@ -50,15 +50,11 @@ export type ImageState =
 /** An element's box on the page, in CSS pixels from the top left of the main frame's viewport, as Playwright gives it. */
 export type ElementBox = { x: number; y: number; width: number; height: number }
 
-/**
- * Why a look left a fact out (R1): `password` for the value of a password field, and `secret` for the value or the text
- * of a field Retest typed a secret into, which the page may have changed into a form no redactor finds.
- */
+/** Why a look left a fact out in 0.6.0 and earlier (`password`, `secret`), kept readable for older run folders. */
 export type WithheldFact = 'password' | 'secret'
 
 /**
- * Why a look's value is withheld from every record (R1, D143): a web password field's (`password`), a field's Retest
- * typed a secret into (`secret`), or a phone's or a Mac app's secure text field's (`secure`), whatever its platform gave.
+ * Why a look's value was withheld in 0.6.0 and earlier (`password`, `secret`, `secure`), kept readable for older run folders.
  */
 export const withheldValues = ['password', 'secret', 'secure'] as const
 
@@ -73,9 +69,7 @@ export type WithheldValue = (typeof withheldValues)[number]
  * element has no such attribute. `innerText` is null for an element that is not an HTML element, and `inputValue` for
  * one that is neither an `<input>`, a `<textarea>` nor a `<select>`, nor the label of one. `box` is null for an element
  * the page lays out nowhere. `classes` holds the class attribute of each listed match, in order, as `items` lists them;
- * `texts` every match's `textContent`, in document order. `withheld` names the one fact the look did not read, and why
- * (R1); the fact itself is then left out. `holdsFieldValue` says it was left out because it holds what the field holds,
- * rather than because it is the field's value or an attribute a page keeps in step with it (D190).
+ * `texts` every match's `textContent`, in document order.
  */
 export type ObservedFacts = {
   editable?: 'editable' | 'disabled' | 'read-only' | null
@@ -83,8 +77,6 @@ export type ObservedFacts = {
   focused?: boolean
   viewportRatio?: number
   attribute?: string | null
-  withheld?: WithheldFact
-  holdsFieldValue?: true
   css?: string
   id?: string
   classes?: string[]
@@ -136,8 +128,6 @@ export const observedFactsSchema: Schema<ObservedFacts> = s.object({
   focused: s.optional(s.boolean()),
   viewportRatio: s.optional(s.number({ min: 0 })),
   attribute: s.optional(s.nullable(s.string())),
-  withheld: s.optional(s.enum(['password', 'secret'])),
-  holdsFieldValue: s.optional(s.literal(true)),
   css: s.optional(s.string()),
   id: s.optional(s.string()),
   classes: s.optional(s.array(s.string())),

@@ -30,11 +30,10 @@ import { commandLocators, describeCommand, pageCommandSchema } from '../protocol
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { dragProblem } from '../protocol/drag.ts'
-import { markMessage, secretShown } from '../media/policy.ts'
+import { markMessage, secretHidden } from '../media/policy.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { parseKey } from '../protocol/keys.ts'
-import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
-import { withValueWithheld } from '../protocol/observation-record.ts'
+import { describeLocator, locatorProblem, locatorRecipeSchema } from '../protocol/locator.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
@@ -266,7 +265,8 @@ export class AgentSession {
   readonly #hold: Deadline
   readonly #running = new Set<Running>()
   readonly #sources = new Set<FrameSource>()
-  // Whether a secret went into a field of the page that shows its text: from then no frame of the page is handed over.
+  // Whether a secret may show on the page: set before a secret fill's first key, and kept when its field shows its text.
+  // From then no frame of the page is handed over.
   #shown = false
   readonly #listeners: (() => void)[] = []
   // Every dialog Retest answered on the session's page, and those not named in an answer yet.
@@ -384,18 +384,17 @@ export class AgentSession {
   observe(locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentObserved> {
     return this.#inLane<AgentObserved>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
       const problem = this.#locatorProblem(locator)
-      if (problem !== undefined) return { ok: false, failure: problem }
+      if (problem !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(problem) }
       const timeoutMs = this.#budget(this.#host.timeouts.action, options)
       const startedOn = this.#looks.generation
       const read = await this.#readOne(locator, timeoutMs, signal)
       if (!read.ok) return { ...read, ...this.#dialogsNamed() }
       // The look keeps a copy of the locator, so a caller that changes its own object later cannot move a reference.
       const look = this.#looks.serve(structuredClone(locator), read.observation, startedOn, read.keys)
-      // R1 (D143): the door never holds a password field's value, nor a secret field's (withValueWithheld).
-      const observation = withValueWithheld(this.#host.redactor.redactObservation(look.observation))
+      const observation = this.#host.redactor.redactObservation(look.observation)
       const elements = observation.items.map((item, element) => ({ ref: { sessionId: this.sessionId, observationId: look.observationId, element }, text: item.text, visible: item.visible }))
       const page = read.page === undefined ? {} : { page: this.#redactedPage(read.page) }
-      return { ok: true, look: { sessionId: this.sessionId, observationId: look.observationId, locator: structuredClone(look.locator), observation, elements, ...page }, ...this.#dialogsNamed() }
+      return { ok: true, look: { sessionId: this.sessionId, observationId: look.observationId, locator: this.#shownLocator(look.locator), observation, elements, ...page }, ...this.#dialogsNamed() }
     })
   }
 
@@ -419,14 +418,14 @@ export class AgentSession {
   act(command: AgentCommand, options: CallOptions = {}): Promise<AgentAction> {
     return this.#inLane<AgentAction>('act', (problem) => ({ result: { ok: false, failure: problem }, input: 'not_sent' }), async (signal) => {
       const read = readCommand(command)
-      if (!read.ok) return notSent(read.failure)
+      if (!read.ok) return this.#notSent(read.failure)
       const budget = navigationKinds.has(read.command.kind) ? this.#host.timeouts.navigation : this.#host.timeouts.action
       const deadline = new Deadline(this.#budget(budget, options))
       let pageCommand = read.command
       let pin: string | undefined
       if (read.ref !== undefined) {
         const target = await this.#target(read.ref, deadline, signal)
-        if (!target.ok) return notSent(target.failure)
+        if (!target.ok) return this.#notSent(target.failure)
         pageCommand = withLocator(read.command, target.locator)
         pin = target.key
       }
@@ -434,21 +433,25 @@ export class AgentSession {
       // call holds the source alone, as a test's drag does (`pinnedKey`).
       if (read.targetRef !== undefined && pageCommand.kind === 'dragTo') {
         const target = await this.#target(read.targetRef, deadline, signal)
-        if (!target.ok) return notSent(target.failure)
+        if (!target.ok) return this.#notSent(target.failure)
         pageCommand = { ...pageCommand, target: target.locator }
       }
       const locators = commandLocators(pageCommand)
       // A click twice fast or at a point (C-024, C-025), a drag and files (C-111) each need their driver's capability,
       // refused by name without it, as a test's are: never a single click at the centre in its place.
       const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
-      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
-      if (problem !== undefined) return notSent(problem)
-      const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
+      const problem = commandProblem(pageCommand) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
+      if (problem !== undefined) return this.#notSent(problem)
+      const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: this.#shownLocator(pageCommand.locator) } : {}
       if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
-      if (!browserCommand.ok) return { ...notSent(browserCommand.failure), ...located }
+      if (!browserCommand.ok) return { ...this.#notSent(browserCommand.failure), ...located }
+      // A secret fill marks the session before its first key. A mark it set goes when the driver says the field masks
+      // its text, or that no input was sent.
+      const marks = browserCommand.command.kind === 'fill' && browserCommand.command.secret !== undefined && !this.#shown
+      this.#shown ||= marks
       const answer = pin === undefined ? await this.#call(browserCommand.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(browserCommand.command, pin, deadline.commandTimeoutMs, signal)
-      this.#shown ||= browserCommand.command.kind === 'fill' && browserCommand.command.secret !== undefined && secretShown(answer.result)
+      if (marks && secretHidden(answer.result, answer.input)) this.#shown = false
       // A picker nobody waited for is answered with the action that waits for one.
       const advised = withPickerAdvice(answer.result, pickerAdvice)
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }
@@ -462,11 +465,11 @@ export class AgentSession {
   async #chooseFiles(step: { readonly click: PageCommand; readonly pin: string | undefined; readonly chosen: ChosenFiles; readonly deadline: Deadline; readonly signal: AbortSignal }): Promise<AgentAction> {
     const { click, pin, chosen, deadline, signal } = step
     const files = this.#page.files
-    if (files === undefined) return notSent(notSupported(this.#page.capabilities, { capability: 'filePicker' }))
+    if (files === undefined) return this.#notSent(notSupported(this.#page.capabilities, { capability: 'filePicker' }))
     const staged = sessionFilePaths(chosen.files, 'chooseFiles')
-    if (!staged.ok) return notSent(staged.failure)
+    if (!staged.ok) return this.#notSent(staged.failure)
     const clicking = await this.#browserCommand(click, deadline, signal)
-    if (!clicking.ok) return notSent(clicking.failure)
+    if (!clicking.ok) return this.#notSent(clicking.failure)
     const arm = files.armFileChooser()
     const clicked = pin === undefined ? await this.#call(clicking.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(clicking.command, pin, deadline.commandTimeoutMs, signal)
     if (!clicked.result.ok) {
@@ -497,17 +500,18 @@ export class AgentSession {
    */
   recipe(ref: ElementRef, locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentRecipe> {
     return this.#inLane<AgentRecipe>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
-      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
-      if (problem !== undefined) return { ok: false, failure: problem }
+      const problem = durableRecipeProblem(locator) ?? this.#newerFinderProblem([locator])
+      if (problem !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(problem) }
       const deadline = new Deadline(this.#budget(this.#host.timeouts.action, options))
       const resolved = this.#looks.resolve(ref)
-      if (!resolved.ok) return resolved
+      if (!resolved.ok) return { ok: false, failure: this.#host.redactor.redactFailure(resolved.failure) }
       const { look, element } = resolved
       // The reference as it was resolved, so a caller that changes its own object meanwhile changes nothing here.
       const named: ElementRef = { sessionId: this.sessionId, observationId: look.observationId, element }
       const proven = await this.#keyedRecipe(named, look, element, locator, deadline, signal)
       if (proven !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(proven) }
-      return { ok: true, locator: structuredClone(locator), described: describeLocator(locator) }
+      const shown = this.#shownLocator(locator)
+      return { ok: true, locator: shown, described: describeLocator(shown) }
     })
   }
 
@@ -720,7 +724,7 @@ export class AgentSession {
       if (!whole) return { ok: false, failure: failure('test_error', 'The page answered a keyed read without a key for every element it listed.') }
       return { ok: true, reads: reading.reads, ...(reading.page === undefined ? {} : { page: reading.page }) }
     } catch (error) {
-      return { ok: false, failure: failure('session_lost', `The browser call for a keyed read failed: ${errorMessage(error)}`) }
+      return { ok: false, failure: this.#host.redactor.redactFailure(failure('session_lost', `The browser call for a keyed read failed: ${errorMessage(error)}`)) }
     }
   }
 
@@ -856,20 +860,23 @@ export class AgentSession {
     }
   }
 
+  // A locator, a refusal and a failure the caller hears name a secret by its name, as a test's records do. A copy, so a
+  // caller that changes it later changes nothing here.
+  #shownLocator(locator: LocatorRecipe): LocatorRecipe {
+    return structuredClone(this.#host.redactor.redactFields(locatorRecipeSchema, locator))
+  }
+
+  #notSent(problem: Failure): AgentAction {
+    return { result: { ok: false, failure: this.#host.redactor.redactFailure(problem) }, input: 'not_sent' }
+  }
+
   #locatorProblem(locator: LocatorRecipe): Failure | undefined {
-    return locatorProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
+    return locatorProblem(locator) ?? this.#newerFinderProblem([locator])
   }
 
   // A locator form the page's driver did not declare never reaches its page: the one error, as the runner gives it.
   #newerFinderProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
     return locatorFormUndeclared(this.#page.capabilities, locators)
-  }
-
-  // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.
-  #secretLocatorProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
-    const held = locators.flatMap(locatorTexts).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
-    if (held === undefined) return undefined
-    return ruleRefusal('R1', { class: 'usage', happened: `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret.`, todo: 'Find the element by its test id, or by text that holds no secret.' })
   }
 
   #redactedPage(page: PageFacts): PageFacts {
@@ -1019,10 +1026,6 @@ function commandProblem(command: PageCommand): Failure | undefined {
   if (command.kind === 'dragTo') return dragProblem(command)
   if (command.kind === 'setInputFiles') return inputFilesProblem(command.files, 'setInputFiles')
   return undefined
-}
-
-function notSent(problem: Failure): AgentAction {
-  return { result: { ok: false, failure: problem }, input: 'not_sent' }
 }
 
 function newDocument(ref: unknown): Failure {

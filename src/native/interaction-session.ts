@@ -6,7 +6,7 @@ import type { RecordIdentity } from '../protocol/identity.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { FieldRead, NativeSecretField } from './input.ts'
-import type { ActionTarget, InputRecordDraft, NativeInputKind, NativePort, TreeLook } from './actionability.ts'
+import type { InputRecordDraft, NativeInputKind, NativePort, TreeLook } from './actionability.ts'
 import type { AlertAnswer, AlertReading } from './alerts.ts'
 import type { NativeAssertionResult, NativeCheckRecord, NativeLook } from './assertions.ts'
 import type { KeyboardState } from './keyboard.ts'
@@ -21,13 +21,12 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { locatorSubject, waitUntilActionable } from './actionability.ts'
 import { answerAlert, readAlert } from './alerts.ts'
 import { pollNative, observeTree } from './assertions.ts'
-import { clickOnce, nativeSecretField, performAction, secureFieldPixels } from './input.ts'
-import { dismissFirstRunCard, dismissKeyboard, keyboardOf, readKeyboard, waitForKeyboard } from './keyboard.ts'
-import { identifierOf, locate, parseNativeTree, valueReading } from './locators.ts'
+import { clickOnce, nativeSecretField, performAction } from './input.ts'
+import { dismissFirstRunCard, dismissKeyboard, readKeyboard, waitForKeyboard } from './keyboard.ts'
+import { locate, parseNativeTree, valueReading } from './locators.ts'
 import { nativeCapabilities } from './capabilities.ts'
-import { automationOverlayPids, coveringWindows, readWindowsOnScreen, windowsOnScreen } from './macos-app.ts'
+import { automationOverlayPids, coveringWindows, readWindowsOnScreen } from './macos-app.ts'
 import { listProcesses, ProcessListUnread } from './processes.ts'
-import { SecureFieldMemory } from './secure-fields.ts'
 import { redactNativeFailure } from './output.ts'
 import { NativeError, SerialLane, stopFailure } from './session.ts'
 import { ExecutorElements, inputDispatch } from './webdriver-client.ts'
@@ -96,16 +95,6 @@ export type ResolvedElement = { readonly locator: LocatorRecipe; readonly refere
 /** Something told of each input request right before it goes. */
 export type InputListener = (sending: { readonly kind: NativeInputKind; readonly route: string; readonly reference: NativeReference }) => void
 
-/** Why a field that took a secret no longer shows it: it masks its text, reads empty, or is gone. */
-export type CaptureClearance = 'masked' | 'empty' | 'gone'
-type WithheldField = { readonly target: ActionTarget; readonly cleared: (change: CaptureClearance) => void; fillCompleted: boolean }
-/** Private capture facts only. A secret value never reaches these callbacks. */
-export type SecretEntryObserver = {
-  readonly begin: (field: NativeSecretField) => void
-  readonly end: (input: InputDispatch, verified: boolean) => void
-  readonly cleared?: (change: CaptureClearance) => void
-}
-
 /**
  * The interaction half of a native session as the runner holds it, whichever driver serves it: Retest's own executor
  * session, `NativeInteractionSession`, or the agent-device session. Each request is bounded by its `timeoutMs` and never
@@ -135,8 +124,6 @@ export interface NativeInteraction {
   screenshot(timeoutMs: number): Promise<Uint8Array>
   /** Why a reference cannot be used here, or undefined while it is current. */
   checkReference(reference: NativeReference): Failure | undefined
-  /** Reads the next secret fill's exact owned target before its secret keys, and reports its read-back verdict. */
-  prepareSecretEntry(observer: SecretEntryObserver): void
   cancel(reason: Failure): void
   reconcile(timeoutMs: number): Promise<readonly NativeUnknownOutcome[]>
   dispose(timeoutMs: number): Promise<void>
@@ -166,11 +153,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
   #inputCount = 0
   readonly #listeners = new Set<InputListener>()
   readonly #port: NativePort
-  #nextSecretClearance: ((change: CaptureClearance) => void) | undefined
-  #nextSecretEntry: SecretEntryObserver | undefined
-  readonly #withheldFields = new Set<WithheldField>()
-  // R1 (D143): the secure text fields this session's trees showed, so a password toggle does not let a value out.
-  readonly #secureFields = new SecureFieldMemory()
 
   constructor(options: NativeInteractionOptions) {
     const platform = options.session.execution.platform
@@ -214,16 +196,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
   onInput(listener: InputListener): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
-  }
-
-  /** The runner asks for later pixel clearance of the next secret fill, without receiving its value. */
-  withholdSecretEntry(cleared: (change: CaptureClearance) => void): void {
-    this.#nextSecretClearance = cleared
-  }
-
-  /** Reads the next secret fill's exact owned target before its secret keys, and reports its existing read-back verdict. */
-  prepareSecretEntry(observer: SecretEntryObserver): void {
-    this.#nextSecretEntry = observer
   }
 
   install(build: AppBuild, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedRequest> {
@@ -285,37 +257,11 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
       return { result, input: 'not_sent' }
     }
     const action = command.kind === 'fill' ? { kind: 'fill' as const, locator: command.locator, text: command.value, ...(command.secret === undefined ? {} : { secret: command.secret }) } : command
-    const cleared = command.kind === 'fill' && command.secret !== undefined ? this.#nextSecretClearance : undefined
-    const observer = command.kind === 'fill' && command.secret !== undefined ? this.#nextSecretEntry : undefined
-    if (cleared !== undefined) this.#nextSecretClearance = undefined
-    if (observer !== undefined) this.#nextSecretEntry = undefined
-    const done = await this.#act(timeoutMs, signal, async (deadline, combined) => {
-      let held: WithheldField | undefined
-      let field: NativeSecretField | undefined
-      let sent: DispatchedRequest | undefined
-      try {
-        sent = await performAction(this.#port, action, deadline, combined, cleared === undefined && observer === undefined ? undefined : target => {
-          field = nativeSecretField(target.element, this.platform)
-          observer?.begin(field)
-          const clearance = cleared ?? observer?.cleared
-          if (clearance !== undefined) {
-            held = { target, cleared: clearance, fillCompleted: false }
-            if (cleared !== undefined || field !== 'secure') this.#withheldFields.add(held)
-          }
-        })
-        return sent
-      } finally {
-        if (field !== undefined) {
-          const verified = sent?.result.ok === true
-          observer?.end(sent?.input ?? 'unknown', verified)
-          if (held !== undefined) {
-            held.fillCompleted = verified
-            if (!verified && field === 'secure') this.#withheldFields.add(held)
-          }
-        }
-      }
-    })
-    return { result: done.result.ok ? { ok: true, kind: command.kind } : { ok: false, failure: done.result.failure }, input: done.input }
+    // A secret's field is read once, before its first key: only a secure field masks what is typed.
+    const secret = command.kind === 'fill' && command.secret !== undefined
+    let field: NativeSecretField | undefined
+    const done = await this.#act(timeoutMs, signal, (deadline, combined) => performAction(this.#port, action, deadline, combined, secret ? (target) => { field = nativeSecretField(target.element, this.platform) } : undefined))
+    return { result: done.result.ok ? { ok: true, kind: command.kind, ...(secret ? { masks: field === 'secure' } : {}) } : { ok: false, failure: done.result.failure }, input: done.input }
   }
 
   /**
@@ -346,7 +292,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
         const stopped = this.#refusal(turn.signal)
         if (stopped !== undefined) return { ok: false, failure: { ...stopped, details: { ...stopped.details, earlierReadFailure: JSON.stringify(looked.failure) } } }
       }
-      await this.#readCaptureClearance(turn.deadline, turn.signal)
       return looked
     } finally {
       turn.release()
@@ -466,72 +411,10 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
     }
   }
 
-  // These are fresh observations within the command's existing budget. Only a completed fill can use
-  // field absence as clearance. A refused read or cancellation keeps withholding and never changes an outcome.
-  async #readCaptureClearance(deadline: Deadline, signal: AbortSignal): Promise<void> {
-    const stopped = (): boolean => deadline.reached || signal.aborted || this.#session.cancelled || this.#session.ended
-    for (const held of this.#withheldFields) {
-      if (stopped()) return
-      if (this.#session.checkReference(held.target.reference) !== undefined) continue
-      const bounds = (): RequestBounds => ({ timeoutMs: deadline.commandTimeoutMs, signal })
-      let gone = false
-      let read: TreeLook | undefined
-      if (this.platform === 'macos' && this.#options.tools !== undefined) {
-        const pids = this.#session.processIds
-        const windows = await windowsOnScreen(this.#options.tools, bounds())
-        if (typeof windows === 'string') continue
-        gone = pids.length > 0 && !windows.some(window => pids.includes(window.pid))
-      } else {
-        read = await this.#readTree(deadline.commandTimeoutMs, signal, deadline)
-        if (!read.ok) continue
-        gone = !read.tree.elements.some(element => element.type === 'Window')
-        // iOS reports false focus even while taking keys. Its software keyboard must also be absent.
-        if (!gone && keyboardOf(read.tree) !== undefined) continue
-      }
-      if (stopped()) return
-      if (gone) {
-        this.#withheldFields.delete(held)
-        held.cleared('gone')
-        continue
-      }
-      if (stopped()) return
-      read ??= await this.#readTree(deadline.commandTimeoutMs, signal, deadline)
-      if (!read.ok) continue
-      if (stopped()) return
-      const identifier = identifierOf(held.target.element, this.platform)
-      const key = this.platform === 'macos' ? 'identifier' : 'name'
-      // Match the verified identifier regardless of type or label: an unmasked or renamed field still counts as
-      // present. Without a unique identifier in the fill's tree, absence cannot establish this field's identity.
-      if (held.fillCompleted && identifier.kind === 'verified'
-        && held.target.tree.elements.filter(element => element.attributes[key] === identifier.identifier).length === 1
-        && !read.tree.elements.some(element => element.attributes[key] === identifier.identifier)) {
-        this.#withheldFields.delete(held)
-        held.cleared('gone')
-        continue
-      }
-      const element = held.target.executorElement
-      const focus = await this.#elements.elementAttribute(element, 'focused', bounds())
-      if (focus.status !== 'answered' || (focus.value !== false && focus.value !== 'false')) continue
-      if (stopped()) return
-      const type = await this.#elements.elementAttribute(element, this.platform === 'macos' ? 'elementType' : 'type', bounds())
-      if (type.status !== 'answered' || (type.value !== 'SecureTextField' && type.value !== 'XCUIElementTypeSecureTextField' && type.value !== 50 && type.value !== '50')) continue
-      if (stopped()) return
-      const value = await this.#elements.elementAttribute(element, 'value', bounds())
-      if (value.status !== 'answered' || typeof value.value !== 'string') continue
-      const pixels = secureFieldPixels(value.value)
-      if (pixels === 'unmasked') continue
-      if (stopped()) return
-      const stillUnfocused = await this.#elements.elementAttribute(element, 'focused', bounds())
-      if (stillUnfocused.status !== 'answered' || (stillUnfocused.value !== false && stillUnfocused.value !== 'false') || stopped()) continue
-      this.#withheldFields.delete(held)
-      held.cleared(pixels)
-    }
-  }
-
   async #look(locator: LocatorRecipe, timeoutMs: number, signal: AbortSignal, deadline: Deadline): Promise<{ readonly ok: true; readonly look: NativeLook } | { readonly ok: false; readonly failure: Failure }> {
     const read = await this.#readTree(timeoutMs, signal, deadline)
     if (!read.ok) return read
-    const observed = observeTree(read.tree, locator, this.#secureFields)
+    const observed = observeTree(read.tree, locator)
     if (!observed.ok) return observed
     return { ok: true, look: { observation: observed.observation, matches: observed.matches, reference: read.reference, tree: read.tree } }
   }
@@ -551,7 +434,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
     if (!turn.ok) return { result: { ok: false, failure: { ...turn.failure, details: { ...turn.failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }
     try {
       const sent = await work(turn.deadline, turn.signal)
-      await this.#readCaptureClearance(turn.deadline, turn.signal)
       return sent.result.ok ? sent : { ...sent, result: { ok: false, failure: redactNativeFailure(sent.result.failure, this.#options.redact) } }
     } finally {
       turn.release()
@@ -563,7 +445,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
     if (!turn.ok) return turn
     try {
       const read = await work(turn.deadline, turn.signal)
-      await this.#readCaptureClearance(turn.deadline, turn.signal)
       return read
     } finally {
       turn.release()
@@ -628,7 +509,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
     if (!read.ok) return read.failure.class === 'not_actionable' ? { ok: false, failure: { ...read.failure, details: { ...read.failure.details, check: 'tree' } } } : read
     const parsed = parseNativeTree(read.tree.source.xml, this.platform)
     if (!parsed.ok) return { ok: false, failure: { class: 'not_actionable', message: `Retest could not read the app's tree: ${parsed.problem}` } }
-    this.#secureFields.note(parsed.tree)
     return { ok: true, tree: parsed.tree, reference: read.tree.reference }
   }
 

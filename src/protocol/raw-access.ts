@@ -38,7 +38,8 @@ export const rawSecretRule: 'R1' = trustRules.R1.id
  */
 export function rawTestSecret(what: string): Failure {
   const happened = `${what} is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.`
-  return ruleRefusal(rawSecretRule, { class: 'usage', happened, todo: 'Type it in a test without { raw: true }.' })
+  const todo = 'Sign in once in test.setup() and start the raw test from that state with { state }. Or type it in a test without { raw: true }.'
+  return ruleRefusal(rawSecretRule, { class: 'usage', happened, todo })
 }
 
 /**

@@ -1312,7 +1312,9 @@ test(${JSON.stringify(callNames.r7FrameLocator)}, async ({ page }) => {
       }
     })
     await t.test(callNames.r1Data, () => {
-      assertRefused(run, callNames.r1Data, { rule: 'R1', title: 'secret-stays-out', class: 'usage', words: /\npage\.request\.post\(\) takes a secret only in headers, form or params, not in data\.\nMove the secret into headers, form or params\.$/ })
+      const result = testNamed(run, callNames.r1Data)
+      assert.deepEqual([result.status, result.failure?.class, result.failure?.details?.['rule']], ['failed', 'usage', undefined], result.failure?.message)
+      assert.equal(result.failure?.message, 'page.request.post() takes a secret only in headers, form or params, not in data. Move the secret into headers, form or params.')
       assert.equal(site.heard('/echo'), 1, 'the refused request never reached the server')
     })
     await t.test(callNames.r7Frame, () => {
@@ -1417,7 +1419,7 @@ test(${JSON.stringify(names.r1Steps)}, async ({ page }) => {
       assert.ok(filled !== undefined && checked !== undefined)
       for (const step of [filled, checked]) {
         const field = step.tree?.state === 'read' ? step.tree.lines.find((line) => line.role === 'textbox' && line.name === 'Token') : undefined
-        assert.deepEqual([field?.valueWithheld, field?.value], ['secret', undefined], `the tree names the field and withholds its value: ${JSON.stringify(step?.tree)}`)
+        assert.deepEqual([field?.valueWithheld, field?.value], [undefined, '{{password}}'], `the tree names the field and redacts its value: ${JSON.stringify(step?.tree)}`)
       }
       const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
       assert.equal(reported.exit.code, 0, reported.stderr)

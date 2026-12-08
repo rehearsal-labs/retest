@@ -4,13 +4,11 @@ import type { PictureRequest } from '../../src/driver/screenshot.ts'
 import type { DriverDeclaration, NamedCapability } from '../../src/driver/capabilities.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
-import type { FieldFact, FieldRead, PageLook } from '../../src/media/policy.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { BrowserError } from '../../src/driver/browser-error.ts'
 import { capabilityNames } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
@@ -208,48 +206,6 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   },
   secretFill: async ({ page, url }) => {
     await ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'hunter2-not-real', secret: 'password', allowedOrigins: [new URL(url).origin] }), 'a secret fill')
-  },
-  // Lane D7 (C-063, C-064): the page's next secret fill reads the field the secret goes into, before the first key and
-  // again after the last, and tells whether the field masks what is typed. driver-playwright-pictures-fields holds what
-  // the pixel policy does with those reads in a run that records.
-  secretFieldMask: async ({ page, url }) => {
-    assert.ok(page.watchSecretFill !== undefined, 'the page reads the field a secret goes into')
-    const found: { fact: FieldFact; readUs: number }[] = []
-    const reads: FieldRead[] = []
-    const looks: PageLook[] = []
-    let firstRead: (read: FieldRead) => void = () => undefined
-    const read = new Promise<FieldRead>((resolve) => {
-      firstRead = resolve
-    })
-    const clock = (): number => Math.round(performance.now() * 1000)
-    const before = clock()
-    page.watchSecretFill({
-      clock,
-      found: (fact, readUs) => {
-        found.push({ fact, readUs })
-      },
-      read: (answer) => {
-        reads.push(answer)
-        firstRead(answer)
-        return 'done'
-      },
-      looking: () => true,
-      look: (answer) => {
-        looks.push(answer)
-        return 'done'
-      },
-    })
-    await ok(run(page, { kind: 'fill', locator: byTestId('password'), value: 'hunter2-not-real', secret: 'password', allowedOrigins: [new URL(url).origin] }), 'a watched secret fill')
-    assert.deepEqual(found.map(({ fact }) => fact), [{ kind: 'web', engine, element: 'input', inputType: 'password' }], 'the field read before the first key')
-    assert.ok((found[0]?.readUs ?? 0) >= before, 'read on the clock it was given')
-    const bound = new AbortController()
-    const after = await Promise.race([read, delay(actionMs, undefined, { signal: bound.signal }).then(() => assert.fail('no read of the field came after the last key'))]) // a bound on the wait for the read, which comes at once
-    bound.abort()
-    // A field that holds nothing reads as empty, so masks also says the keys went in.
-    assert.deepEqual([after.state, after.changed], ['masks', false])
-    assert.ok(after.sentUs <= after.answeredUs, JSON.stringify(after))
-    assert.equal(reads.length, 1, 'a read answered done is the last')
-    assert.deepEqual(looks.map((look) => look.state), ['clear'], 'the page was looked at, and a look answered done is the last')
   },
   elementPicture: async ({ page }) => {
     assert.ok(page.takePicture !== undefined, 'the page takes pictures')

@@ -90,7 +90,7 @@ export function describeObserved(observed: ObservedRecord): string {
   if (observed.visible === false) facts.push('hidden')
   if (observed.text !== null) facts.push(`text ${quoteRecorded(observed.text)}`)
   if (observed.value !== null) facts.push(`value ${quoteRecorded(observed.value)}`)
-  // R1 (D143): the record keeps no value of a password field, nor of a field Retest typed a secret into, and says so.
+  // A look recorded by 0.6.0 or earlier kept no password field's value, nor a secret Retest typed, and said so.
   else if (observed.valueWithheld !== undefined) facts.push(withheldValues[observed.valueWithheld])
   return facts.join(', ')
 }

@@ -3,7 +3,7 @@ import { failureSchema, type Failure } from './failures.ts'
 import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileRecord, type InputFileRecord } from './files.ts'
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
-import { lookFactsSchema, observedFactsSchema, withheldValues, type LookFacts, type ObservedFacts, type WithheldValue } from './look-facts.ts'
+import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFacts } from './look-facts.ts'
 import { defaultTestIdAttribute, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, testIdStepsNamed, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
@@ -41,7 +41,7 @@ type ApiRequestRecord = { data?: string; form?: Values; headers?: Values; params
 type Values = Record<string, string>
 type RequestSecret = { part: 'form' | 'headers' | 'params'; name: string; secret: string }
 
-/** A response of `page.request`, as Playwright read it, with its body as text and no `set-cookie` header. */
+/** A response of `page.request`, as Playwright read it, with its body as text. */
 export type ApiResponseRecord = { url: string; status: number; statusText: string; headers: Record<string, string>; body: string }
 
 /**
@@ -194,22 +194,7 @@ export type Observation = {
   /** Candidate values seen on the page when nothing matched, to suggest a near match or longer text. */
   near?: string[]
   facts?: ObservedFacts
-  /**
-   * R1 (D143): the one match's `value` is a password field's, a field's Retest typed a secret into, or a native secure
-   * text field's. Retest's own process judges it as it is, and writes it down nowhere, nor hands it to the test file's
-   * process or the door, as `valueWithheldFromRecord` says.
-   */
-  valueWithheld?: WithheldValue
-  /**
-   * R1 (D143): the one match's `text` and each listed match's text as every record writes them, when a field Retest
-   * typed a secret into, or anything inside one, made up part of them: that part reads `[withheld]`. Retest's own process
-   * judges `text` and `items` as they are, and writes, and hands the test file's process and the door, only these.
-   */
-  textWithheld?: TextWithheld
 }
-
-/** A look's text and listed texts as a record writes them (R1, D143). */
-export type TextWithheld = { text: string | null; items: string[] }
 
 /** A part of a look at the page: its address or its title. */
 export type PageLookPart = 'url' | 'title'
@@ -431,8 +416,6 @@ export const observationSchema: Schema<Observation> = s.object({
   emptyStep: s.optional(emptyStepSchema),
   near: s.optional(s.array(s.string())),
   facts: s.optional(observedFactsSchema),
-  valueWithheld: s.optional(s.enum(withheldValues)),
-  textWithheld: s.optional(s.object({ text: s.nullable(s.string()), items: s.array(s.string()) })),
 })
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
@@ -619,8 +602,7 @@ function describeFillValue(value: FillValue): string {
  * Every locator a command names: the one an action or a look acts on, the other elements a layout look measures, the
  * element a drag drops on, each element a picture masks, and the element of each frame any is inside, before it. A new
  * command that carries a locator names it here: the runner and the agent session check each locator this lists, its
- * selectors (`locatorProblem`), its texts against the secrets (`locatorTexts`) and the forms its driver declares
- * (`locatorFormUndeclared`), and check no other.
+ * selectors (`locatorProblem`) and the forms its driver declares (`locatorFormUndeclared`), and check no other.
  *
  * @example commandLocators({ kind: 'observeLayout', locator: save, other: help }) // [save, help]
  */

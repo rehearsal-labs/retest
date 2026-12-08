@@ -322,7 +322,7 @@ export interface WebLocatorMatchers {
   /**
    * Waits until exactly one element matches and it has the attribute `name`, or the attribute's whole value is
    * `value`, exactly unless `ignoreCase`, or matches a `RegExp`. Negated with a value, it passes on an element that
-   * lacks the attribute. A password field's `value` attribute is never read.
+   * lacks the attribute.
    *
    * @example
    * await expect(page.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs')

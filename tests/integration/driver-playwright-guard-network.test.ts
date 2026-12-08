@@ -314,7 +314,7 @@ for (const engine of engines) {
     assert.equal(await popup.locator('#f').inputValue(), 'opened', 'a page opened after the share lets it through')
   })
 
-  test(`${engine}: a page that rewrites itself with document.open() is typed into with the guard's answer saying the page erased it, and never a secret`, async (t) => {
+  test(`${engine}: a page that rewrites itself with document.open() takes both a secret and a plain fill, with the guard saying the page erased it`, async (t) => {
     const site = await serveGuardSite(t, {
       '/': `<!doctype html><meta charset="utf-8"><title>Before</title><script>
         window.reopen = () => {
@@ -329,17 +329,40 @@ for (const engine of engines) {
     await session.page.evaluate('window.reopen()')
     await session.page.getByTestId('a').waitFor()
     const secretCall = new Call({ timeoutMs: 5000 })
-    const refused = await fillSecret(session, { kind: 'fill', locator: { by: 'testId', value: 'a' }, value: canary, secret: 'password', allowedOrigins: [site.url] }, secretCall)
-    assert.ok(!refused.ok, 'the secret was refused')
-    assert.equal(refused.failure.class, 'not_actionable', refused.failure.message)
-    assert.deepEqual([refused.failure.details?.['rule'], refused.failure.details?.['guard']], ['R1', 'erased'], refused.failure.message)
-    assert.equal(await session.page.getByTestId('a').inputValue(), '', 'the secret was not typed')
+    const filled = await fillSecret(session, { kind: 'fill', locator: { by: 'testId', value: 'a' }, value: canary, secret: 'password', allowedOrigins: [site.url] }, secretCall)
+    assert.ok(filled.ok, filled.ok ? '' : filled.failure.message)
+    assert.equal(await session.page.getByTestId('a').inputValue(), canary, 'the secret was typed into the rewritten document')
     const call = new Call({ timeoutMs: 5000 })
-    const locator = session.page.getByTestId('a')
-    const typed = await guardedInput(session, call, { recipe: { by: 'testId', value: 'a' }, locator, action: 'fill' }, () => call.handOver((limits) => locator.fill('plain words', limits)))
+    const locator = session.page.getByTestId('b')
+    const typed = await guardedInput(session, call, { recipe: { by: 'testId', value: 'b' }, locator, action: 'fill' }, () => call.handOver((limits) => locator.fill('plain words', limits)))
     assert.ok(typed.ok, typed.ok ? '' : typed.failure.message)
     assert.deepEqual([typed.guard.inPlace, typed.guard.erased], [true, true], 'the guard listened again and judged the fill, and its answer says the page had erased it')
     assert.equal(await locator.inputValue(), 'plain words')
+  })
+
+  test(`${engine}: a secret fill into another origin's frame whose sandbox turns scripts off is refused and leaves the field empty`, async (t) => {
+    const site = await serveGuardSite(t, {
+      '/': `<!doctype html><meta charset="utf-8"><title>Host</title><iframe id="frame" sandbox="allow-forms allow-same-origin" style="width:300px;height:80px"></iframe><script>
+        document.getElementById('frame').src = location.origin.replace('127.0.0.1', 'localhost') + '/login'
+      </script>`,
+      '/login': '<!doctype html><meta charset="utf-8"><title>Login</title><input id="secret" data-testid="secret">',
+    })
+    const session = await openedGuardSession(t, engine)
+    await session.page.goto(`${site.url}/`)
+    const frameInput = session.page.frameLocator('#frame').getByTestId('secret')
+    await frameInput.waitFor()
+    await frameInput.focus()
+    const locator: LocatorRecipe = { by: 'testId', value: 'secret', frame: [{ by: 'css', selector: '#frame' }] }
+    const refused = await fillSecret(session, { kind: 'fill', locator, value: canary, secret: 'password', allowedOrigins: [site.url] }, new Call({ timeoutMs: 1000 }))
+    assert.ok(!refused.ok, 'the secret was refused')
+    assert.equal(refused.failure.class, 'not_actionable', refused.failure.message)
+    assert.equal(refused.failure.details?.['rule'], 'R1', refused.failure.message)
+    // Chromium and WebKit run no script in a sandbox without allow-scripts, so no guard answers there and the fill ends in
+    // that refusal, not in a timeout. Firefox runs its guard there, and the guard refuses the other origin.
+    const details = refused.failure.details ?? {}
+    if (engine === 'firefox') assert.equal(details['origin'], new URL(site.otherSite).origin, refused.failure.message)
+    else assert.deepEqual([details['guard'], details['inputSent']], ['unreached', false], refused.failure.message)
+    assert.equal(await frameInput.inputValue(), '', 'the field in the localhost document stayed empty')
   })
 
   test(`${engine}: a disarm or a verdict that names another arming leaves the guard's own arming as it is, and one that names it ends it (review of phase B, finding 12)`, async (t) => {

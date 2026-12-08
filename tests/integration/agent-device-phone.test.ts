@@ -11,7 +11,7 @@ import { listSimulatorRuntimes, listSimulators } from '../../src/native/ios-simu
 import { runCommand, systemTools } from '../../src/native/processes.ts'
 import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { budgets, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { processesWith, taskPhoneApp } from './native-harness.ts'
+import { processesWith, simulatorCapacityProblem, taskPhoneApp } from './native-harness.ts'
 
 // TaskPhone on an iPhone simulator, driven through agent-device, through Retest's public test API and its CLI: a
 // secret sign-in, a task created and checked, and a check that fails on what the app shows. The run creates its own
@@ -104,6 +104,8 @@ async function agentDeviceSkipReason(): Promise<string | undefined> {
   if (!loaded.ok) return loaded.failure.message
   const missing = await access(taskPhoneApp).then(() => false, () => true)
   if (missing) return `${taskPhoneApp} is missing`
+  const capacity = simulatorCapacityProblem()
+  if (capacity !== undefined) return capacity
   const runtimes = await listSimulatorRuntimes(systemTools, { timeoutMs: 30_000 })
   if (!Array.isArray(runtimes)) throw new Error(`Retest could not read the installed simulator runtimes: ${runtimes.message}`)
   if (!runtimes.some((runtime) => runtime.version === '26.5' && runtime.build === '23F77')) return 'the iOS 26.5 (23F77) simulator runtime is not installed'

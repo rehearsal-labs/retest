@@ -275,16 +275,9 @@ alone included, which is no navigation; the runner hands it, redacted, to the te
 A read of the test's (C-069) is a look like any other, through the look engine, with the facts it needs asked for in the
 same selector and read in the same task, in Playwright's own world: an attribute, `textContent`, `innerText`, a field's
 value, every match's text. Only an element's box is Playwright's own measure, `boundingBox()`, taken right after the
-look, since it is relative to the main frame's viewport whatever frame the element is in. R1: a password field's value,
-and the value or the text of a field a secret was typed into, are never read; after every secret fill the driver notes
-the field in its document's look engine (`markSecretField`), and a read of it answers `withheld` in place of the fact,
-and keeps the field's value out of its own look too. The engine also leaves out every fact of such a field or a password
-field that can hold what was typed (`withholdTyped`), and gives a look's text with `[withheld]` in place of a secret
-field's (`textWithheld`). Before each look of a page with frames, every frame notes its password fields
-(`notePasswordFieldsInFrames`), and a field that takes a password field's place, by a name it shares or by its place,
-counts as one (docs/rules.md, R1). The waits are the runner's; the driver keeps one of them, a load
-state of the page's document, with Playwright's `waitForLoadState`, which the runner sends once no other document is on
-its way.
+look, since it is relative to the main frame's viewport whatever frame the element is in. The waits are the runner's;
+the driver keeps one of them, a load state of the page's document, with Playwright's `waitForLoadState`, which the
+runner sends once no other document is on its way.
 
 `focus()` goes only where a person could put the focus (R7, C-070b): the readiness read actions use, in
 Playwright's own world, waits until the element is visible, enabled and not covered at its centre; then one more such

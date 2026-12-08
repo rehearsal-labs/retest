@@ -18,7 +18,7 @@ import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../src/driver/contract.ts'
 import { defaultRecordingSettings } from '../../src/config/read-recording.ts'
-import { frameRoute, paintFloorMs, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
+import { frameRoute, paintFloorMs } from '../../src/driver/playwright/capture-frames.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { microsecondsSince } from '../../src/media/capture.ts'
 import { discoverPlaywrightMedia, startPlaywrightMedia } from '../../src/media/playwright-media.ts'
@@ -290,46 +290,6 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     t.diagnostic(`${engine}: the floor took ${probe.pictures} pictures`)
     assert.equal(await media.close(), undefined)
   })
-
-  // The same rule where the stream holds itself, as an agent session's live frames do: a stretch that begins and ends
-  // inside the hold after another moves the stream's start to 300 ms after its own end.
-  test(`${engine}: a held stream starts again ${restartHoldMs} ms after the last of two stretches 100 ms apart, not the first`, { skip: (frameRoute(engine) === 'screencast' ? false : 'this engine records here with a loop of screenshots, which asks for no picture during a stretch and has no hold'), timeout: 120_000 }, async (t) => {
-    const site = await servePages(t, { '/': `<body style="margin:0"><div id="moving" style="width:100px;height:100px;background:rgb(0,128,0)"></div><script>let x = 0; setInterval(() => { x = (x + 7) % 400; document.getElementById('moving').style.marginLeft = x + 'px' }, 16)</script>` })
-    const browser = await launchOn(engine)
-    const page = await openOn(t, browser, site.url)
-    const identity = { testId: 'hold', attemptId: 'hold1', app: 'web', sessionId: 'hold1:web' }
-    name(page, { sessionId: identity.sessionId, owner: { runId: 'hold-run', ...identity }, runtime: webRuntimeIdentity(browser, engine) })
-    await goto(page, '/')
-    assert.ok(page.frameSource !== undefined)
-    const source = page.frameSource(identity)
-    const clock = microsecondsSince(performance.now())
-    let suspended = false
-    const listeners = new Set<(held: boolean) => void>()
-    const hold = (held: boolean): void => { suspended = held; for (const listener of listeners) listener(held) }
-    const arrivals: number[] = []
-    const started = await source.start({
-      fps: 10, clock, timeoutMs: setupMs, deliver: (frame) => void arrivals.push(frame.timestampUs), ended: () => undefined,
-      withheld: () => suspended, onWithholdingChange: (listener) => { listeners.add(listener); return () => void listeners.delete(listener) },
-    })
-    assert.deepEqual(started, { ok: true, mode: 'screencast' })
-    await delay(500) // the moving page paints for half a second before the first stretch
-    hold(true)
-    await delay(50) // the first stretch lasts 50 ms
-    hold(false)
-    const firstEndedUs = clock()
-    await delay(100) // the second stretch begins 100 ms after the first ends, inside the hold that follows it
-    hold(true)
-    await delay(50) // the second stretch lasts 50 ms
-    hold(false)
-    const secondEndedUs = clock()
-    await delay(1000) // the stream starts again and the page paints on for a second
-    await source.stop(closeMs)
-    const after = arrivals.filter((us) => us > firstEndedUs)
-    assert.ok(after.length > 0, 'frames came again after the stretches')
-    const [first = 0] = after
-    assert.ok(first >= secondEndedUs + restartHoldMs * 1000, `the first frame came ${Math.round((first - secondEndedUs) / 1000)} ms after the second stretch ended, not ${restartHoldMs}`)
-    t.diagnostic(`${engine}: the first frame came ${Math.round((first - secondEndedUs) / 1000)} ms after the second stretch ended, ${Math.round((first - firstEndedUs) / 1000)} ms after the first`)
-  })
 }
 
 // The recorder's own failures: each ends the recording with the record a reader already knows, leaves no ffmpeg behind,
@@ -530,7 +490,7 @@ test('chromium: a run killed outright mid-recording leaves no encoder, and the n
   assert.equal(await next.close(), undefined)
 })
 
-type Recording = { recorder: AttemptRecorder; media: RunMedia; page: WebSession; clock: () => number; runFolder: string; identity: { testId: string; attemptId: string; app: string; sessionId: string }; encoders: number[]; probe: CaptureProbe }
+type Recording = { recorder: AttemptRecorder; media: RunMedia; page: WebSession; clock: () => number; runFolder: string; encoders: number[]; probe: CaptureProbe }
 
 /** What a recording of a test may be given beyond the run's own: limits of the recorder's start, and the run's signal. */
 type RecordingOptions = { readonly limits?: Pick<StartRecording, 'queueFrames' | 'stallMs'>; readonly runSignal?: AbortSignal }
@@ -579,7 +539,7 @@ async function recordingOn(t: TestContext, engine: WebEngine, url: string, optio
   await recorder.start([{ app: 'web', page, browser, touch: false, session }])
   const started = events.find((event) => event.type === 'recording.started')
   assert.ok(started !== undefined, `the recording began: ${JSON.stringify(events)}`)
-  return { recorder, media, page, clock, runFolder, identity, encoders, probe }
+  return { recorder, media, page, clock, runFolder, encoders, probe }
 }
 
 type Colour = readonly number[]

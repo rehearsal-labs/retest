@@ -1,11 +1,10 @@
 import type { AppPixelRules, ScreenshotUse } from '../../src/media/policy.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
-import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import assert from 'node:assert/strict'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { appPixelRules, appPixelRulesSchema, decidePixels, defaultAppPixelRules, secretShown } from '../../src/media/policy.ts'
+import { appPixelRules, appPixelRulesSchema, decidePixels, defaultAppPixelRules, secretHidden } from '../../src/media/policy.ts'
 import { failure } from '../../src/protocol/failures.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { RunMedia } from '../../src/runner/run-media.ts'
@@ -143,10 +142,9 @@ describe('media leftover sweeps', () => {
 })
 
 describe('pixel capture policy rules', () => {
-  const web: RecordIdentity = { testId: 'tests/login.retest.ts > signs in', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }
   const uses: readonly ScreenshotUse[] = ['failure', 'evaluation', 'comparison', 'step']
   const decided = (rules: AppPixelRules, marked: boolean): string[] => uses.map((use) => {
-    const decision = decidePixels(rules, marked, { identity: web, use })
+    const decision = decidePixels(rules, marked, 'web', use)
     return decision.capture ? 'capture' : decision.withheld
   })
 
@@ -163,21 +161,22 @@ describe('pixel capture policy rules', () => {
     const never: AppPixelRules = { screenshots: 'never', recordings: 'allowed' }
     assert.deepEqual(decided(never, false), ['app_rules', 'app_rules', 'app_rules', 'app_rules'])
     assert.deepEqual(decided(never, true), ['app_rules', 'app_rules', 'app_rules', 'app_rules'])
-    const decision = decidePixels(never, false, { identity: web, use: 'failure' })
+    const decision = decidePixels(never, false, 'web', 'failure')
     assert.equal(decision.capture ? '' : decision.message, 'The config does not allow screenshots of web, so Retest took none.')
   })
 
   test('a marked session gives a judge no picture and keeps no failure picture; comparisons and step pictures go on', () => {
     assert.deepEqual(decided(defaultAppPixelRules, false), ['capture', 'capture', 'capture', 'capture'])
     assert.deepEqual(decided(defaultAppPixelRules, true), ['secret_entry', 'secret_entry', 'capture', 'capture'])
-    const decision = decidePixels(defaultAppPixelRules, true, { identity: web, use: 'evaluation' })
-    assert.equal(decision.capture ? '' : decision.message, 'Retest took no picture of web: a secret was typed into a field there that shows its text.')
+    const decision = decidePixels(defaultAppPixelRules, true, 'web', 'evaluation')
+    assert.equal(decision.capture ? '' : decision.message, 'Retest took no picture of web because a secret it typed may show there.')
   })
 
-  test("a secret's fill marks its session only when the driver says the field shows its text", () => {
+  test('a secret fill takes off its mark only when the driver says the field masks its text, or that no input was sent', () => {
     const filled = (masks?: boolean): CommandResult => ({ ok: true, kind: 'fill', ...(masks === undefined ? {} : { masks }) })
-    // A driver that says nothing of the field is read as one that masks it, and a failed fill says nothing.
-    assert.deepEqual([filled(false), filled(true), filled()].map(secretShown), [true, false, false])
-    assert.equal(secretShown({ ok: false, failure: { ...failure('timeout', 'The fill did not answer.'), details: { inputSent: 'sent' } } }), false)
+    // A driver that says nothing of the field leaves the session marked, as a failed fill whose input may have gone does.
+    assert.deepEqual([filled(true), filled(false), filled()].map((result) => secretHidden(result, undefined)), [true, false, false])
+    const failed: CommandResult = { ok: false, failure: failure('timeout', 'The fill did not answer.') }
+    assert.deepEqual((['not_sent', 'sent', 'unknown', undefined] as const).map((input) => secretHidden(failed, input)), [true, false, false, false])
   })
 })

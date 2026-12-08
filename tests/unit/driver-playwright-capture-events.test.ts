@@ -6,23 +6,20 @@ import type { EncoderProbe, FrameCounts, StartRecording } from '../../src/media/
 import type { PageCommand } from '../../src/protocol/commands.ts'
 import type { RoutePattern } from '../../src/protocol/routes.ts'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { runInNewContext } from 'node:vm'
 import { commandCapabilities, notSupported } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
-import { frameRoute, pageFrameSource, paintFloorMs, PlaywrightStreamSource, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
+import { frameRoute, pageFrameSource, paintFloorMs, PlaywrightStreamSource } from '../../src/driver/playwright/capture-frames.ts'
 import { comparedAs } from '../../src/driver/playwright/capture.ts'
 import { playwrightGlobSource, playwrightPatternProblem, playwrightRouteMatches, resolveGlobBase } from '../../src/driver/playwright/network-patterns.ts'
 import { answerUnseen, PageDialogs } from '../../src/driver/playwright/page-events-dialogs.ts'
 import { filesTaken } from '../../src/driver/playwright/page-events-files.ts'
 import { blockedWindow, blockedWindowNote, sendsGesture, WindowAllowance, windowAddress, windowAllowanceMs } from '../../src/driver/playwright/page-events-windows.ts'
-import { digestSource, stateOf, textDigests } from '../../src/driver/playwright/pictures-fields.ts'
 import { paintMasks } from '../../src/driver/playwright/pictures-mask.ts'
 import { microsecondsSince } from '../../src/media/capture.ts'
 import { imageSize, looksLike, recordingArguments } from '../../src/media/playwright-ffmpeg.ts'
@@ -207,9 +204,9 @@ describe('in-process media recording and frame routing', () => {
   })
 })
 
-// Lane D7: how the Playwright driver takes the picture a screenshot check compares (C-060, C-061), what a picture's
-// options need of a driver, and how a read of a watched field is told to the policy (C-063, C-064).
-describe('compared pictures, masks and watched-field digests', () => {
+// Lane D7: how the Playwright driver takes the picture a screenshot check compares (C-060, C-061), and what a picture's
+// options need of a driver.
+describe('compared pictures and masks', () => {
   test("a compared picture is taken as Playwright's toHaveScreenshot takes it unless the check says otherwise", () => {
     assert.deepEqual(comparedAs({}), { animations: 'disabled', caret: 'hide', scale: 'css' })
     assert.deepEqual(comparedAs({ animations: 'allow', caret: 'initial', scale: 'device' }), { animations: 'allow', caret: 'initial', scale: 'device' })
@@ -244,38 +241,11 @@ describe('compared pictures, masks and watched-field digests', () => {
     for (const [command, needed] of cases) assert.deepEqual(commandCapabilities(command), needed, JSON.stringify(command))
     for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
       const declared = playwrightCapabilities(engine, 'linux').capabilities
-      for (const capability of ['maskedPicture', 'stillPicture', 'cssScalePicture', 'secretFieldMask'] as const) assert.ok(declared.has(capability), `${engine} ${capability}`)
+      for (const capability of ['maskedPicture', 'stillPicture', 'cssScalePicture'] as const) assert.ok(declared.has(capability), `${engine} ${capability}`)
     }
     const lacking = fakeCapabilities({})
     assert.equal(lacking.capabilities.has('maskedPicture'), false)
     assert.equal(notSupported(lacking, { capability: 'cssScalePicture' }).message, "Not supported: cssScalePicture\nThe fake browser cannot take a picture at CSS scale.\nLeave out scale, or set scale: 'device'.")
-  })
-
-  test('a read of a watched field tells the policy whether it masks, shows, holds nothing or left its document', () => {
-    const field = { known: true as const, kind: 'input' as const, inputType: 'password', connected: true, empty: false, changes: 0, transition: false }
-    assert.equal(stateOf(field), 'masks')
-    assert.equal(stateOf({ ...field, inputType: 'PASSWORD' }), 'masks')
-    assert.equal(stateOf({ ...field, inputType: 'text' }), 'shows')
-    assert.equal(stateOf({ ...field, kind: 'textarea', inputType: null }), 'shows')
-    assert.equal(stateOf({ ...field, kind: 'editable', inputType: null }), 'shows')
-    assert.equal(stateOf({ ...field, connected: false }), 'gone')
-    assert.equal(stateOf({ ...field, connected: false, empty: true }), 'empty')
-    assert.equal(stateOf({ known: false }), 'ended')
-    assert.equal(stateOf(field, { reveals: true }), 'shows')
-  })
-
-  test("a look's digest in the browser is SHA-256 of the text's UTF-8, as Node.js computes it, at every length a block can end at", () => {
-    const texts = ['', 'abc', 'pk-live-7Rq2x91vTpL4w8zN', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(63), 'x'.repeat(64), 'x'.repeat(65), 'y'.repeat(1000), 'pässwörd ✓ 🔑', 'half \ud800 a pair']
-    const computed: unknown = JSON.parse(runInNewContext(`${digestSource}\nJSON.stringify(texts.map(digestOf))`, { TextEncoder, texts }))
-    assert.deepEqual(computed, texts.map((text) => createHash('sha256').update(text, 'utf8').digest('hex')))
-  })
-
-  test('a secret is compared by the digest of its text, and of the text without spaces and dashes when that keeps four characters', () => {
-    assert.equal(textDigests('pkLive7Rq2').length, 1)
-    assert.equal(textDigests('4242 4242-4242 4242').length, 2)
-    assert.deepEqual(textDigests('4242 4242-4242 4242')[1], textDigests('4242424242424242')[0], 'a card number a page formats is still found')
-    assert.equal(textDigests('a - b').length, 1, 'three characters left are too few to compare')
-    assert.notEqual(textDigests('apiKey')[0], createHash('sha256').update('apiKey', 'utf8').digest('hex'), 'every digest is salted')
   })
 })
 
@@ -666,10 +636,9 @@ describe('Playwright stream floor and screenshot loop fallback', () => {
   type FakePage = {
     readonly session: PageSession
     paint(paintedAt?: number): void
-    inFlight(): () => void
     navigate(): void
+    close(): void
     readonly pictures: () => number
-    holdPictures(): () => void
     failPictures(): void
   }
 
@@ -677,7 +646,6 @@ describe('Playwright stream floor and screenshot loop fallback', () => {
     const listeners = new Map<string, Set<Listener>>()
     let onFrame: ((frame: { data: Buffer; timestamp: number }) => void) | undefined
     let asked = 0
-    let hold: Promise<void> | undefined
     let failing = false
     const emit = (event: string, value: unknown): void => {
       for (const listener of listeners.get(event) ?? []) listener(value)
@@ -701,7 +669,6 @@ describe('Playwright stream floor and screenshot loop fallback', () => {
       },
       screenshot: async () => {
         asked += 1
-        if (hold !== undefined) await hold
         if (failing) throw new Error('Timeout 5000ms exceeded.')
         return pictureBytes
       },
@@ -710,64 +677,33 @@ describe('Playwright stream floor and screenshot loop fallback', () => {
     return {
       session,
       paint: (paintedAt = Date.now()) => onFrame?.({ data: streamBytes, timestamp: paintedAt }),
-      inFlight: () => {
-        const sending = onFrame
-        const paintedAt = Date.now()
-        return () => sending?.({ data: streamBytes, timestamp: paintedAt })
-      },
       navigate: () => emit('framenavigated', { parentFrame: () => null }),
+      close: () => emit('close', undefined),
       pictures: () => asked,
       failPictures: () => {
         failing = true
       },
-      holdPictures: () => {
-        const { promise, resolve } = Promise.withResolvers<void>()
-        hold = promise
-        return () => {
-          hold = undefined
-          resolve()
-        }
-      },
     }
   }
 
-  type Started = { readonly source: PlaywrightStreamSource; readonly frames: CapturedFrame[]; readonly gaps: SourceGap[]; readonly clock: () => number; withhold(held: boolean): void }
+  type Started = { readonly source: PlaywrightStreamSource; readonly frames: CapturedFrame[] }
 
   async function started(page: FakePage): Promise<Started> {
     const identity = { testId: 'floor', attemptId: 'floor1', app: 'web', sessionId: 'floor1:web' }
-    const source = new PlaywrightStreamSource(page.session, identity, { holdMs: 0, refused: undefined })
+    const source = new PlaywrightStreamSource(page.session, identity, { refused: undefined })
     const frames: CapturedFrame[] = []
-    const gaps: SourceGap[] = []
-    const clock = microsecondsSince(performance.now())
-    let withheld = false
-    const watchers = new Set<(held: boolean) => void>()
     const capture: StartCapture = {
       fps: 10,
-      clock,
+      clock: microsecondsSince(performance.now()),
       deliver: (frame) => void frames.push(frame),
       ended: () => undefined,
       timeoutMs: 5000,
-      gap: (gap) => void gaps.push(gap),
-      withheld: () => withheld,
-      onWithholdingChange: (listener) => {
-        watchers.add(listener)
-        return () => void watchers.delete(listener)
-      },
     }
     const answer = await source.start(capture)
     assert.ok(answer.ok, JSON.stringify(answer))
     await delay(150)
     frames.splice(0)
-    return {
-      source,
-      frames,
-      gaps,
-      clock,
-      withhold: (held) => {
-        withheld = held
-        for (const watcher of watchers) watcher(held)
-      },
-    }
+    return { source, frames }
   }
 
   const pictured = (frames: readonly CapturedFrame[]): CapturedFrame[] => frames.filter((frame) => frame.bytes[0] === pictureBytes[0])
@@ -809,52 +745,6 @@ describe('Playwright stream floor and screenshot loop fallback', () => {
       await source.stop(1000)
     })
 
-    test('nothing is pictured while frames are withheld; once the stream starts again the floor waits from then', async () => {
-      const page = fakePage()
-      const { source, frames, withhold } = await started(page)
-      withhold(true)
-      page.navigate()
-      await delay(paintFloorMs + 300)
-      assert.equal(page.pictures(), 0, 'no picture is asked for inside a stretch')
-      withhold(false)
-      await delay(restartHoldMs + paintFloorMs + 300)
-      assert.equal(page.pictures(), 0, 'the frame the restart brought answered the change')
-      assert.ok(frames.length > 0)
-      await source.stop(1000)
-    })
-
-    test('a picture a stretch began during is dropped and never handed on', async () => {
-      const page = fakePage()
-      const { source, frames, withhold } = await started(page)
-      const release = page.holdPictures()
-      page.navigate()
-      await delay(paintFloorMs + 100)
-      assert.equal(page.pictures(), 1, 'the picture was asked for')
-      withhold(true)
-      release()
-      await delay(100)
-      assert.equal(pictured(frames).length, 0, 'no picture taken across the start of a stretch is handed on')
-      withhold(false)
-      const stats = await source.stop(1000)
-      assert.equal(stats.pictures, undefined)
-      assert.ok(stats.dropped >= 1)
-    })
-
-    test('a stretch that begins and ends while a picture is taken drops it, though frames flow again when it comes', async () => {
-      const page = fakePage()
-      const { source, frames, withhold } = await started(page)
-      const release = page.holdPictures()
-      page.navigate()
-      await delay(paintFloorMs + 100)
-      withhold(true)
-      withhold(false)
-      await delay(restartHoldMs + 200)
-      release()
-      await delay(100)
-      assert.equal(pictured(frames).length, 0)
-      await source.stop(1000)
-    })
-
     test('a picture that fails is not asked for again until the page changes again, and is named', async () => {
       const page = fakePage()
       const { source } = await started(page)
@@ -869,6 +759,20 @@ describe('Playwright stream floor and screenshot loop fallback', () => {
       assert.match(stats.problems.join(' '), /A picture of the page, taken because its stream sent no frame after it changed, failed/)
     })
 
+    test('a page that closes ends capture by name, with a lost target from its last frame on', async () => {
+      const page = fakePage()
+      const source = new PlaywrightStreamSource(page.session, { testId: 'lost', attemptId: 'lost1', app: 'web', sessionId: 'lost1:web' }, { refused: undefined })
+      const ended: string[] = []
+      const gaps: SourceGap[] = []
+      const answer = await source.start({ fps: 10, clock: microsecondsSince(performance.now()), deliver: () => undefined, ended: (reason) => void ended.push(reason), gap: (gap) => void gaps.push(gap), timeoutMs: 5000 })
+      assert.ok(answer.ok, JSON.stringify(answer))
+      page.close()
+      const stats = await source.stop(1000)
+      assert.deepEqual(ended, ["The page's session ended: the page closed."])
+      assert.deepEqual(gaps.map((gap) => gap.reason), ['target_lost'])
+      assert.equal(stats.endedEarly, ended[0])
+    })
+
     test('a stopped source asks for nothing more', async () => {
       const page = fakePage()
       const { source } = await started(page)
@@ -876,51 +780,6 @@ describe('Playwright stream floor and screenshot loop fallback', () => {
       await source.stop(1000)
       await delay(paintFloorMs + 200)
       assert.equal(page.pictures(), 0)
-    })
-  })
-
-  describe('the gap a frame withheld at a stretch leaves', () => {
-    test("a frame waiting for its turn when a stretch begins leaves a gap from when it came, not from the stream's start", async () => {
-      const page = fakePage()
-      const { source, frames, gaps, clock, withhold } = await started(page)
-      page.paint()
-      const [handed] = frames
-      assert.ok(handed !== undefined, 'a frame due at once is handed on')
-      await delay(10)
-      const beforeWaiting = clock()
-      page.paint()
-      assert.equal(frames.length, 1, 'the second frame waits for its turn')
-      withhold(true)
-      assert.equal(gaps.length, 1, JSON.stringify(gaps))
-      const [gap] = gaps
-      assert.equal(gap?.reason, 'pixels_withheld')
-      assert.ok((gap?.fromUs ?? 0) >= beforeWaiting, `the gap starts when the dropped frame came: ${JSON.stringify({ gap, beforeWaiting })}`)
-      assert.ok((gap?.fromUs ?? 0) > handed.timestampUs, 'the gap does not reach back over the frame handed on')
-      assert.ok((handed.earliestUs ?? 0) < handed.timestampUs, "the frames' read windows still run from the stream's start")
-      withhold(false)
-      const stats = await source.stop(1000)
-      assert.equal(frames.length, 1, 'the dropped frame is never handed on')
-      assert.ok(stats.dropped >= 1)
-      for (const each of gaps) assert.ok(each.fromUs > handed.timestampUs, `no gap reaches back over the frame handed on: ${JSON.stringify(gaps)}`)
-    })
-
-    test("a frame that comes after its stream stopped for a stretch is dropped inside the stretch's own gap", async () => {
-      const page = fakePage()
-      const { source, frames, gaps, withhold } = await started(page)
-      page.paint()
-      const [handed] = frames
-      assert.ok(handed !== undefined)
-      await delay(150)
-      const late = page.inFlight()
-      withhold(true)
-      late()
-      assert.equal(gaps.length, 0, `the stretch reports its gap when it closes: ${JSON.stringify(gaps)}`)
-      const stats = await source.stop(1000)
-      assert.equal(frames.length, 1, 'the late frame is never handed on')
-      assert.ok(stats.dropped >= 1)
-      assert.equal(gaps.length, 1, JSON.stringify(gaps))
-      assert.equal(gaps[0]?.reason, 'pixels_withheld')
-      assert.ok((gaps[0]?.fromUs ?? 0) > handed.timestampUs, `the stretch's gap starts after the frame handed on: ${JSON.stringify(gaps)}`)
     })
   })
 

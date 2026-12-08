@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import type { FinishedRun } from './cli-harness.ts'
 import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
-import { decoder, observationLoader, observations, proofRoot } from './evidence-support.ts'
+import { observationLoader, observations } from './evidence-support.ts'
 
 /** Original source calls and delivery stay intact. Retain only native read spans and image hashes before policy. */
 export function nativeObservationLoader(folder: string, awaitFilledState: boolean = false): string {
@@ -65,46 +62,3 @@ export function nativeCapturesInside(folder: string, recording: RecordingRecord,
   }).length
 }
 
-/** Check every approved native source image. Vision receives the value only through stdin and emits counts only. */
-export async function verifyNativeSourcePrivacy(run: FinishedRun, observedFolder: string, secret: string, expectedApps: readonly string[] = ['desk', 'phone']): Promise<object> {
-  const recordings = run.result?.files.flatMap(file => file.tests).flatMap(result => result.recordings ?? []).filter(record => record.app === 'phone' || record.app === 'desk') ?? []
-  assert.deepEqual(recordings.map(recording => recording.app).sort(), [...expectedApps].sort())
-  const images: string[] = []
-  const counts: { app: string; images: number }[] = []
-  for (const recording of recordings) {
-    const observed = observations(observedFolder, recording)
-    assert.equal(observed.ended.frameMapOmitted, 0, 'the whole movie map is required')
-    const sources = new Set(observed.frames.map(frame => frame.frameId))
-    assert.ok(observed.ended.frameMap.every(frame => sources.has(frame.frameId)), 'every movie source is among the images checked')
-    assert.ok(observed.frames.length > 0)
-    counts.push({ app: recording.app, images: observed.frames.length })
-    for (const frame of observed.frames) images.push(join(observed.folder, frame.image))
-  }
-  mkdirSync(proofRoot, { recursive: true })
-  const binary = join(proofRoot, 'native-privacy')
-  if (!existsSync(binary)) await decoder('/usr/bin/xcrun', ['swiftc', fileURLToPath(new URL('./evidence-native-privacy.swift', import.meta.url)), '-o', binary])
-  const raw = await new Promise<Buffer>((resolve, reject) => {
-    let identityFailure: Error | undefined
-    const child = execFile(binary, [], { encoding: 'buffer', timeout: 300000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
-      if (error !== null) reject(new Error('Native source pixel privacy check did not complete.'))
-      else if (identityFailure !== undefined) reject(identityFailure)
-      else resolve(stdout)
-    })
-    try {
-      appendFileSync(join(proofRoot, 'decoder-processes.jsonl'), JSON.stringify({ pid: child.pid, command: binary, args: [], state: 'started' }) + '\n')
-      assert.ok(child.pid !== undefined)
-      const identity = execFileSync('/bin/ps', ['-ww', '-o', 'lstart=,args=', '-p', String(child.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' } }).trim()
-      assert.ok(identity.length > 0)
-      appendFileSync(join(proofRoot, 'decoder-processes.jsonl'), JSON.stringify({ pid: child.pid, command: binary, args: [], identity }) + '\n')
-    } catch {
-      // The callback still waits for this exact child to close. Unreadable identity cannot be a passing proof.
-      identityFailure = new Error('The native privacy child identity could not be confirmed; its exit was awaited.')
-    }
-    child.stdin?.end(JSON.stringify({ secret, images }))
-  })
-  const result: { imagesChecked: number; recognizedSecretImages: number; positiveControls: number; maskedControls: number } = JSON.parse(raw.toString())
-  assert.deepEqual(result, { imagesChecked: images.length, recognizedSecretImages: 0, positiveControls: 1, maskedControls: 1 })
-  const proof = { method: 'Vision accurate text recognition on every approved native source; every whole-movie-map source included', ...result, counts }
-  writeFileSync(join(observedFolder, 'source-privacy.json'), JSON.stringify(proof, null, 2) + '\n')
-  return proof
-}

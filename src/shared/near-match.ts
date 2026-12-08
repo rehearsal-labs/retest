@@ -8,7 +8,7 @@ import { checkText, quoteText } from '../protocol/text.ts'
 /** Near-match request for a plain single-step locator: test ids or a longer text. */
 export type NearRequest = { readonly attr: string } | { readonly text: string }
 type Target = { readonly kind: 'testId' | 'text'; readonly sought: string; readonly request: NearRequest }
-const secretMarker = /\{\{[^{}]+\}\}|\[withheld\]/
+const secretMarker = /\{\{[^{}]+\}\}/
 
 function targetOf(recipe: LocatorRecipe): Target | undefined {
   if ((recipe.within?.length ?? 0) > 0 || (recipe.frame?.length ?? 0) > 0 || recipe.pick !== undefined) return undefined
@@ -52,7 +52,7 @@ export function describeNotFoundNear(recipe: LocatorRecipe | undefined, details:
 }
 /** States when a whole-text `toHaveText` received text holds the expected text inside a longer text. */
 export function wholeTextHint(expected: string, actual: string, comparison: string | undefined): string | undefined {
-  if (comparison === undefined || !comparison.startsWith('whole text') || actual.includes('[withheld]')) return undefined
+  if (comparison === undefined || !comparison.startsWith('whole text')) return undefined
   const fold = (value: string): string => (comparison.includes('in any case') ? checkText(value).toLowerCase() : checkText(value))
   const wanted = fold(expected)
   const received = fold(actual)

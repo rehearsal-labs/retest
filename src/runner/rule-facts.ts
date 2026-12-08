@@ -27,10 +27,6 @@ function secretFillWords(command: Extract<BrowserCommand, { kind: 'fill' }>, fai
   switch (details['guard']) {
     case 'unreached':
       return { happened: `${typed}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`, todo: 'Fill the field once the page has stopped replacing it.' }
-    case 'erased':
-      return { happened: `${typed}: the page rewrote its document with document.open(), which removes Retest's guard on typing from it. Retest did not type ${shown}.`, todo: `Type ${shown} on a page that does not rewrite itself with document.open().` }
-    case 'unheld':
-      return { happened: `${typed}: this browser cannot keep the page where it is while Retest types, so Retest did not type ${shown}.`, todo: 'Run this test on a browser that can, such as Chromium.' }
     default:
       return undefined
   }

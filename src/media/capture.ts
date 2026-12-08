@@ -45,10 +45,9 @@ export type CaptureStart = { readonly ok: true; readonly mode: CaptureMode } | {
 /**
  * Why capture handed over nothing of what the target showed for a stretch of the run's clock, as a code the media
  * process keeps beside the recording. `capture_failed`: the source asked for captures and the target failed them.
- * `target_lost`: the target stopped answering or went away before capture stopped. `pixels_withheld`: the pixel capture
- * policy suspended the recording, so frames that came were withheld, never sent.
+ * `target_lost`: the target stopped answering or went away before capture stopped.
  */
-export type CaptureGapReason = 'capture_failed' | 'target_lost' | 'pixels_withheld'
+export type CaptureGapReason = 'capture_failed' | 'target_lost'
 
 /** A stretch of the run's clock, in whole microseconds, in which capture handed over no frame, and why. */
 export type SourceGap = { readonly fromUs: number; readonly toUs: number; readonly reason: CaptureGapReason }
@@ -60,9 +59,6 @@ export type SourceGap = { readonly fromUs: number; readonly toUs: number; readon
  * capture stops before `stop` is asked, as when the page closes. `timeoutMs` bounds the start. `gap`, when given, is
  * told of a stretch in which the source knows it captured nothing it could hand over, such as captures the target
  * failed one after another, on the same clock as the frames; a source never reports a quiet page as a gap.
- * `withheld`, when given, says whether frames are being withheld now; a source that asks for each capture may skip
- * asking while it says so, since nothing it took would be kept. `onWithholdingChange` lets pushed sources stop
- * immediately when a stretch opens and restart only once it closes.
  */
 export type StartCapture = {
   readonly fps: number
@@ -71,8 +67,6 @@ export type StartCapture = {
   readonly ended: (reason: string) => void
   readonly timeoutMs: number
   readonly gap?: (gap: SourceGap) => void
-  readonly withheld?: () => boolean
-  readonly onWithholdingChange?: (listener: (withheld: boolean) => void) => () => void
 }
 
 /**
@@ -155,21 +149,21 @@ export interface FrameSource {
  * says the target is gone, or is no longer the session the source names, which ends capture with `problem` as its
  * reason; any other failure is one capture that failed.
  */
-export type GrabbedImage = { readonly ok: true; readonly format: FrameFormat; readonly bytes: Uint8Array } | { readonly ok: false; readonly problem: string; readonly lost?: true; readonly withheld?: true; readonly retryAtStart?: true; readonly retryMinimumMs?: number }
+export type GrabbedImage = { readonly ok: true; readonly format: FrameFormat; readonly bytes: Uint8Array } | { readonly ok: false; readonly problem: string; readonly lost?: true; readonly retryAtStart?: true; readonly retryMinimumMs?: number }
 
 /**
  * What a screenshot loop is made of. `unavailable` says at once, sending nothing, why the target cannot be captured now,
  * or undefined when it can. `grab` asks the target for one capture within `timeoutMs`, gives it up when `signal`
  * aborts, and never throws for the target's own problem. A completed read timeout may set `retryAtStart` to let startup
  * ask again within its original budget; `retryMinimumMs` reserves required command cleanup before another request.
- * A grab that has not settled or a privacy refusal never sets it. `onLost`, when the target
+ * A grab that has not settled never sets it. `onLost`, when the target
  * can say it went away, calls its listener once with the reason and returns a function that stops listening. `grabTimeoutMs` bounds each capture.
  */
 export type ScreenshotLoopOptions = {
   readonly name: CaptureSourceName
   readonly identity: RecordIdentity
   readonly unavailable: () => string | undefined
-  readonly grab: (timeoutMs: number, signal: AbortSignal, withheld: () => boolean) => Promise<GrabbedImage>
+  readonly grab: (timeoutMs: number, signal: AbortSignal) => Promise<GrabbedImage>
   readonly onLost?: (listener: (reason: string) => void) => () => void
   readonly grabTimeoutMs: number
 }
@@ -263,7 +257,7 @@ export class ScreenshotLoopSource implements FrameSource {
       first = await this.#grab(Math.min(deadline.commandTimeoutMs, this.#options.grabTimeoutMs), deadline)
     }
     if (this.#state !== 'starting') return { ok: false, reason: this.#endedEarly ?? 'The capture was stopped before it started.' }
-    if (!first.ok && first.withheld !== true) {
+    if (!first.ok) {
       // A loop that never began has no stretch to report: its failure is the start's answer.
       this.#failingSinceUs = undefined
       this.#stoppedAtUs = capture.clock()
@@ -334,7 +328,7 @@ export class ScreenshotLoopSource implements FrameSource {
     this.#giveUp.signal.addEventListener('abort', onStop, { once: true })
     if (this.#giveUp.signal.aborted) onStop()
     try {
-      const grabbing = Promise.race([this.#options.grab(timeoutMs, AbortSignal.any([this.#giveUp.signal, gaveUp.signal]), () => false), cancelled.promise])
+      const grabbing = Promise.race([this.#options.grab(timeoutMs, AbortSignal.any([this.#giveUp.signal, gaveUp.signal])), cancelled.promise])
       const answer = await within(grabbing, timeoutMs, deadline)
       if (answer === undefined) {
         gaveUp.abort()
@@ -492,6 +486,10 @@ export type RecordSourceOptions = {
   readonly stopTimeoutMs: number
   readonly finishTimeoutMs: number
   readonly signal: AbortSignal
+  /** The run's abort, which `signal` also carries: after it, no start is waited out and no frame still out is written. */
+  readonly runSignal?: AbortSignal | undefined
+  /** Told the capture's start answer, or undefined when none came in time or the run stopped first. */
+  readonly began?: (start: CaptureStart | undefined) => void
 }
 
 /**
@@ -635,12 +633,14 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   }
   const failedStart = (problem: string): CaptureStart => ({ ok: false, reason: `The ${source.name} capture failed to start: ${problem}` })
   const starting = attempt(() => source.start(capture), (problem) => Promise.resolve(failedStart(problem))).catch((error: unknown) => failedStart(errorMessage(error)))
-  const begin = await within(starting, options.startTimeoutMs)
+  // A run's abort does not wait out the start.
+  const begin = await Promise.race([within(starting, options.startTimeoutMs), stopping.promise.then(() => (options.runSignal?.aborted === true ? undefined : starting))])
+  options.began?.(begin)
   if (begin === undefined || !begin.ok) {
     // Nothing the source delivers from now on is recorded, so an unavailable capture never leaves a video behind.
     sender.close()
     options.signal.removeEventListener('abort', onAbort)
-    const reason = begin === undefined ? `The ${source.name} capture did not start within ${options.startTimeoutMs} ms.` : begin.reason
+    const reason = begin !== undefined ? begin.reason : options.runSignal?.aborted === true ? `The run stopped before the ${source.name} capture started.` : `The ${source.name} capture did not start within ${options.startTimeoutMs} ms.`
     // A start that answers late must not leave a capture running that nobody stops.
     const stats = await stopCapture(source, options.stopTimeoutMs, report.problems)
     const finished = await finishRecording(recording, options, undefined)
@@ -653,6 +653,8 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   sender.open()
   const stoppedBy = await stopping.promise
   options.signal.removeEventListener('abort', onAbort)
+  // After a run's abort, a capture still out when it came is not written.
+  if (options.runSignal?.aborted === true) sender.endFrames()
   const stats = await stopCapture(source, options.stopTimeoutMs, report.problems)
   sender.close()
   const finished = await finishRecording(recording, options, sender.endTimestamp(options.clock()))
@@ -700,8 +702,8 @@ type HeldFrame = { frame: CapturedFrame; frameId: string }
 /**
  * Sends a source's frames and gaps to one recording, refusing what the media process would refuse or what would end
  * it, and counts each once. Frames and gaps wait until the capture's start
- * answers: `open` sends them, and `close` counts them as not sent, as it does every one after it. After `detach`,
- * nothing is counted at all: the report is final.
+ * answers: `open` sends them, and `close` counts them as not sent, as it does every one after it. `endFrames` counts
+ * every later frame as not sent while gaps still go. After `detach`, nothing is counted at all: the report is final.
  */
 class FrameSender {
   readonly #options: SenderOptions
@@ -709,6 +711,8 @@ class FrameSender {
   readonly #heldGaps: CaptureGap[] = []
   readonly #noted = new Set<string>()
   #state: 'waiting' | 'open' | 'closed' | 'detached' = 'waiting'
+  // After a run's abort, frames are counted and not sent; gaps still go, so the recording knows what it misses.
+  #framesEnded = false
   #firstUs: number | undefined
   #lastUs: number | undefined
 
@@ -726,7 +730,7 @@ class FrameSender {
       tally.refused[refusal] += 1
       return
     }
-    if (this.#state === 'closed') {
+    if (this.#state === 'closed' || this.#framesEnded) {
       tally.notSent += 1
       return
     }
@@ -750,6 +754,10 @@ class FrameSender {
     this.#state = 'open'
     for (const held of this.#held.splice(0)) this.#forward(held)
     for (const gap of this.#heldGaps.splice(0)) this.#forwardGap(gap)
+  }
+
+  endFrames(): void {
+    this.#framesEnded = true
   }
 
   close(): void {
