@@ -69,6 +69,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 - **Mac apps on macOS 26.** Retest finds a Mac app it launched on macOS 26, where `lsappinfo` prints the pid and bundle id in another form than on macOS 27; before, the launch failed with `"the app's process was not seen within 5000 ms"` ([Phones and desktop](docs/phones-and-desktop.md#ios-simulators-and-macos-apps)).
 - **Failure cards print words, not field names.** The terminal card leaves out a field its sentences already say, such as `inputSent`, `rule`, `warned`, `member`, a lost server's `pid`, an app or a server's address the sentence names, and a secret check's values again. `result.json` and the events keep every field. A page that does not answer says to run `npx retest doctor` to check the browser.
 - **The terminal counts setups apart everywhere.** A file's line at the start of a run reads `1 test and 1 setup`, or `1 setup` when only its setup runs. The `Checks` row counts the tests' checks, not the setups'.
+- **`doctor` checks Xcode as a run does.** For an iOS simulator or macOS target that WebDriverAgent or the macOS runner drives, it runs the run's own Xcode check. An Xcode the run refuses was `Ready`; now it is a problem, in the run's words ([Check the setup](docs/start.md#check-the-setup-with-doctor)).
 
 ### Not checked
 

@@ -108,13 +108,16 @@ function redactChecks(checks: readonly Check[], redactor: Redactor): Check[] {
 type TargetContext = CheckContext & { launches: Map<string, Promise<Launched>>; redactor: Redactor }
 
 // A target whose driver does not exist is refused as a run refuses it, and nothing is launched for it. A native target
-// has the drivers a run gives it; its row is read from the executor builds in the cache, and nothing is started. On
-// Windows, where those drivers do not run, its row is the refusal a run gives it.
+// has the drivers a run gives it; its row reads Xcode as a run does and the executor builds in the cache, and nothing is
+// started. On Windows, where those drivers do not run, its row is the refusal a run gives it.
 async function checkTarget(app: LoadedApp, loaded: LoadedTarget, context: TargetContext): Promise<Check> {
   const subject = targetCall(loaded)
   const native = targetDriver(app.name, loaded, { native: true })
   if (!native.ok && 'platform' in loaded) return { group: app.name, subject, ok: false, text: native.failure.message }
-  if (native.ok && (native.driver === 'ios-simulator' || native.driver === 'macos' || native.driver === 'android')) return checkNativeTarget({ app: app.name, subject, target: native.target, env: context.dependencies.env })
+  if (native.ok && (native.driver === 'ios-simulator' || native.driver === 'macos' || native.driver === 'android')) {
+    const tools = { ...(context.tools ?? systemTools), ...(context.hiddenVariables === undefined ? {} : { hiddenVariables: context.hiddenVariables }) }
+    return checkNativeTarget({ app: app.name, subject, target: native.target, env: context.dependencies.env }, { tools, signal: context.dependencies.signal })
+  }
   const driver = targetDriver(app.name, loaded)
   if (!driver.ok) return { group: app.name, subject, ok: false, text: driver.failure.message }
   if (driver.driver === 'electron') return checkElectron(app, driver.target, subject)

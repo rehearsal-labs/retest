@@ -8,6 +8,7 @@ import type { Environment } from '../terminal.ts'
 import { lstat } from 'node:fs/promises'
 import { agentDeviceTarget } from '../../config/native-targets.ts'
 import { agentDeviceVersion, loadAgentDevice } from '../../native/agent-device/package.ts'
+import { checkXcode, nativePins } from '../../native/executors.ts'
 import { buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, findPin, inspectBuild, pinnedBuilds } from './builds.ts'
 import { screenRecordingAllowed, screenRecordingGrant, screenRecordingHolder } from '../../native/macos-app.ts'
 import { systemTools } from '../../native/processes.ts'
@@ -15,15 +16,17 @@ import { retestCommand } from '../../reporters/commands.ts'
 
 /**
  * What `checkNativeTarget` reads beyond the target: the pins and the platform, this machine's unless a test passes
- * others, and how agent-device is loaded for a target that runs through it.
+ * others, how agent-device is loaded for a target that runs through it, and the tools Xcode is read with, the system's
+ * unless a test passes fakes.
  */
-export type NativeRowOptions = { readonly pins?: readonly BuildPin[]; readonly platform?: BuildPlatform | undefined; readonly loadAgentDevice?: AgentDeviceLoader }
+export type NativeRowOptions = { readonly pins?: readonly BuildPin[]; readonly platform?: BuildPlatform | undefined; readonly loadAgentDevice?: AgentDeviceLoader; readonly tools?: NativeTools; readonly signal?: AbortSignal | undefined }
 
 /**
- * The row `doctor` gives a native target, read from the cache alone: the executor its runtime drives, WebDriverAgent
- * for an iOS simulator app and the macOS runner for a macOS app, as built and recorded in Retest's cache, or that it is
- * not built yet, or what in it no longer matches its record; then that the app bundle is where `appPath` says. Nothing
- * is built, started or downloaded; what the app holds, the simulator, Xcode and Automation Mode are left to a run.
+ * The row `doctor` gives a native target: the installed Xcode, checked as a run checks it before it builds or starts an
+ * executor; the executor its runtime drives, WebDriverAgent for an iOS simulator app and the macOS runner for a macOS
+ * app, as built and recorded in Retest's cache, or that it is not built yet, or what in it no longer matches its record;
+ * then that the app bundle is where `appPath` says. Nothing is built, started or downloaded; what the app holds, the
+ * simulator and Automation Mode are left to a run.
  *
  * @example await checkNativeTarget({ app: 'phone', subject: "{ platform: 'ios-simulator', … }", target, env: process.env })
  */
@@ -47,6 +50,8 @@ export async function checkNativeTarget(request: { readonly app: string; readonl
     const machine = platform === undefined ? `${process.platform} ${process.arch}` : describePlatform(platform)
     return { ...check, ok: false, text: `Retest builds the ${engine} executor only on macOS arm64, and this machine is ${machine}, so the target ${target.name} of the app ${app} cannot start.` }
   }
+  const xcode = await checkXcode(options.tools ?? systemTools, nativePins.toolchain, options.signal)
+  if (xcode !== undefined) return { ...check, ok: false, text: xcode.message }
   const inspection = await inspectBuild(pin, folders)
   const permissions = engine === 'mac2' ? '; a macOS runner built again needs its permissions granted again' : ''
   if (inspection.state === 'missing') return { ...check, ok: false, text: `${describePin(pin)} is not built in Retest's cache`, fix: `Run ${retestCommand} install ${engine} to build it from its pinned commit; otherwise the first run builds it.` }
