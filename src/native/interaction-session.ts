@@ -5,7 +5,7 @@ import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
-import type { FieldRead, NativeSecretField } from './input.ts'
+import type { FieldRead } from './input.ts'
 import type { InputRecordDraft, NativeInputKind, NativePort, TreeLook } from './actionability.ts'
 import type { AlertAnswer, AlertReading } from './alerts.ts'
 import type { NativeAssertionResult, NativeCheckRecord, NativeLook } from './assertions.ts'
@@ -21,7 +21,7 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { locatorSubject, waitUntilActionable } from './actionability.ts'
 import { answerAlert, readAlert } from './alerts.ts'
 import { pollNative, observeTree } from './assertions.ts'
-import { clickOnce, nativeSecretField, performAction } from './input.ts'
+import { clickOnce, performAction } from './input.ts'
 import { dismissFirstRunCard, dismissKeyboard, readKeyboard, waitForKeyboard } from './keyboard.ts'
 import { locate, parseNativeTree, valueReading } from './locators.ts'
 import { nativeCapabilities } from './capabilities.ts'
@@ -96,12 +96,6 @@ export type ResolvedElement = { readonly locator: LocatorRecipe; readonly refere
 /** Something told of each input request right before it goes. */
 export type InputListener = (sending: { readonly kind: NativeInputKind; readonly route: string; readonly reference: NativeReference }) => void
 
-/** Private capture facts only. A secret value never reaches these callbacks. */
-export type SecretEntryObserver = {
-  readonly begin: (field: NativeSecretField) => void
-  readonly end: (input: InputDispatch, verified: boolean) => void
-}
-
 /**
  * The interaction half of a native session as the runner holds it, whichever driver serves it: Retest's own executor
  * session, `NativeInteractionSession`, or the agent-device session. Each request is bounded by its `timeoutMs` and never
@@ -131,8 +125,6 @@ export interface NativeInteraction {
   screenshot(timeoutMs: number): Promise<Uint8Array>
   /** Why a reference cannot be used here, or undefined while it is current. */
   checkReference(reference: NativeReference): Failure | undefined
-  /** Reads the next secret fill's exact owned target before its secret keys, and reports its read-back verdict. */
-  prepareSecretEntry(observer: SecretEntryObserver): void
   cancel(reason: Failure): void
   reconcile(timeoutMs: number): Promise<readonly NativeUnknownOutcome[]>
   dispose(timeoutMs: number): Promise<void>
@@ -162,7 +154,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
   #inputCount = 0
   readonly #listeners = new Set<InputListener>()
   readonly #port: NativePort
-  #nextSecretEntry: SecretEntryObserver | undefined
   // R1 (D143): the secure text fields this session's trees showed, so a password toggle does not let a value out.
   readonly #secureFields = new SecureFieldMemory()
 
@@ -208,11 +199,6 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
   onInput(listener: InputListener): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
-  }
-
-  /** Reads the next secret fill's exact owned target before its secret keys, and reports its existing read-back verdict. */
-  prepareSecretEntry(observer: SecretEntryObserver): void {
-    this.#nextSecretEntry = observer
   }
 
   install(build: AppBuild, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedRequest> {
@@ -274,24 +260,7 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
       return { result, input: 'not_sent' }
     }
     const action = command.kind === 'fill' ? { kind: 'fill' as const, locator: command.locator, text: command.value, ...(command.secret === undefined ? {} : { secret: command.secret }) } : command
-    const observer = command.kind === 'fill' && command.secret !== undefined ? this.#nextSecretEntry : undefined
-    if (observer !== undefined) this.#nextSecretEntry = undefined
-    const done = await this.#act(timeoutMs, signal, async (deadline, combined) => {
-      let field: NativeSecretField | undefined
-      let sent: DispatchedRequest | undefined
-      try {
-        sent = await performAction(this.#port, action, deadline, combined, observer === undefined ? undefined : target => {
-          field = nativeSecretField(target.element, this.platform)
-          observer?.begin(field)
-        })
-        return sent
-      } finally {
-        if (field !== undefined) {
-          const verified = sent?.result.ok === true
-          observer?.end(sent?.input ?? 'unknown', verified)
-        }
-      }
-    })
+    const done = await this.#act(timeoutMs, signal, (deadline, combined) => performAction(this.#port, action, deadline, combined))
     return { result: done.result.ok ? { ok: true, kind: command.kind } : { ok: false, failure: done.result.failure }, input: done.input }
   }
 

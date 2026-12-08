@@ -1,10 +1,8 @@
 import type { TestContext } from 'node:test'
 import type { LoadedAgentDeviceTarget } from '../../src/config/loaded.ts'
-import type { InputDispatch } from '../../src/driver/contract.ts'
 import type { AgentDeviceInteractionOptions } from '../../src/native/agent-device/interaction.ts'
 import type { AgentDeviceAnswer, AgentDeviceHost, AgentDeviceMethod, AgentDevicePort, AgentDeviceStarter } from '../../src/native/agent-device/package.ts'
 import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'
-import type { NativeSecretField } from '../../src/native/input.ts'
 import type { NativeTree } from '../../src/native/locators.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
@@ -701,14 +699,11 @@ describe('agent-device interaction sessions', () => {
       return answered({ text: '[REDACTED]' })
     })
     const { session } = await opened(device)
-    const seen: (NativeSecretField | [InputDispatch, boolean])[] = []
-    session.prepareSecretEntry({ begin: (field) => seen.push(field), end: (input, verified) => seen.push([input, verified]) })
     const filled = await session.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value: 'hunter-2-secret', secret: 'password' }, 5000)
     assert.ok(filled.result.ok, filled.result.ok ? '' : filled.result.failure.message)
     const [fill] = device.sent('interactions.fill')
     assert.equal(fill?.options['text'], 'hunter-2-secret')
     assert.equal(fill?.options['textStdin'], true)
-    assert.deepEqual(seen, ['secure', ['sent', true]])
     assert.deepEqual(session.inputs.map((record) => [record.kind, record.readBack]), [['keys', 'length_matched']])
   })
 

@@ -523,7 +523,7 @@ describe('recordSource stops on time, whatever the source does', () => {
     await captureStarted(source)
     const gap = { captureUs: 1000, shortenedByUs: 500 }
     const stderr = ['frame=    1']
-    const captureGap = { fromUs: 10, toUs: 20, reason: 'pixels_withheld' }
+    const captureGap = { fromUs: 10, toUs: 20, reason: 'capture_failed' }
     const entry = { frameId: '1', captureUs: 10, fate: 'shown' as const, videoUs: 0, outputFrames: 1 }
     const reasons: Ended['evidence']['reasons'] = ['capture_gaps']
     const ending: Ended = { ...ended('ok'), gaps: [gap], captureGaps: [captureGap], frameMap: [entry], evidence: { status: 'partial', reasons }, encoder: { exitCode: 0, signal: null, stderr, lines: 1 } }
@@ -542,7 +542,7 @@ describe('recordSource stops on time, whatever the source does', () => {
     assert.deepEqual(report.capture?.problems, ['Chrome did not take a frame’s acknowledgement'])
     assert.deepEqual(report.ended?.gaps, [{ captureUs: 1000, shortenedByUs: 500 }])
     assert.deepEqual(report.ended?.encoder?.stderr, ['frame=    1'])
-    assert.deepEqual(report.ended?.captureGaps, [{ fromUs: 10, toUs: 20, reason: 'pixels_withheld' }])
+    assert.deepEqual(report.ended?.captureGaps, [{ fromUs: 10, toUs: 20, reason: 'capture_failed' }])
     assert.equal(report.ended?.frameMap[0]?.videoUs, 0)
     assert.deepEqual(report.ended?.evidence.reasons, ['capture_gaps'])
     assert.equal(report.ended?.frames.received, 0)

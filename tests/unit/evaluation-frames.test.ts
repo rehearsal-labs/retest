@@ -332,7 +332,7 @@ describe('frames missing from what the judge sees', () => {
 
   const incomplete: [string, Parameters<typeof frameStore>[0], RegExp][] = [
     ['kept frames the frame bound left out', { frames: heldFrames(), frameIntervalUs: 100_000 }, /3 kept frames left out by the frame bound/],
-    ['a capture gap with no frame lost', { frames: heldFrames().filter((frame) => frame.frameId !== 'f5'), captureGaps: [{ fromUs: 1_350_000, toUs: 1_450_000, reason: 'pixels_withheld' }], frameIntervalUs: 50_000 }, /1 stretch with a gap the capture reported/],
+    ['a capture gap with no frame lost', { frames: heldFrames().filter((frame) => frame.frameId !== 'f5'), captureGaps: [{ fromUs: 1_350_000, toUs: 1_450_000, reason: 'capture_failed' }], frameIntervalUs: 50_000 }, /1 stretch with a gap the capture reported/],
     ['frames not stored yet', { frames: heldFrames(), frameIntervalUs: 100_000, storedThroughUs: 1_500_000, recording: 'running' }, /frames after 1500 ms not stored yet of an interval to 1900 ms/],
     ['a process that says frames may be missing', { frames: heldFrames(), frameIntervalUs: 100_000, message: 'some kept frames could not be read back' }, /the media process says: some kept frames could not be read back/],
   ]
@@ -539,11 +539,11 @@ describe('frames that cannot be judged', () => {
   })
 
   test('a capture gap shorter than the default stretch threshold still prevents a pass', async (t) => {
-    const store = frameStore({ frames: heldFrames(), frameIntervalUs: 100_000, captureGaps: [{ fromUs: 1_020_000, toUs: 1_030_000, reason: 'pixels_withheld' }] })
+    const store = frameStore({ frames: heldFrames(), frameIntervalUs: 100_000, captureGaps: [{ fromUs: 1_020_000, toUs: 1_030_000, reason: 'capture_failed' }] })
     const { evaluations } = await harness(t, { recordings: recordingsOf({ state: 'recording', store }, { save: { fromUs: 1_000_000, toUs: 1_900_000 } }) })
     const record = await check(evaluations, [step()])
     assert.equal(record.verdict, 'inconclusive')
-    assert.ok(record.evidence[0]?.stretches?.some((stretch) => stretch.captureGaps.includes('pixels_withheld')))
+    assert.ok(record.evidence[0]?.stretches?.some((stretch) => stretch.captureGaps.includes('capture_failed')))
     assert.equal(store.asked[0]?.minGapUs, 1, 'request every nonempty stretch so a short reported gap cannot disappear')
   })
 
