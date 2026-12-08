@@ -23,6 +23,8 @@ import { guardedInput, installGuard, letStraysPass } from '../../src/driver/play
 import { guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
+import { documentsOf } from '../../src/driver/playwright/network-documents.ts'
+import { RouteTable } from '../../src/driver/playwright/network-routes.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
 import { fillSecret } from '../../src/driver/playwright/secrets.ts'
 import { abortReasons } from '../../src/protocol/routes.ts'
@@ -694,6 +696,39 @@ for (const engine of engines) {
     const object = texts[1] ?? ''
     assert.ok(object.startsWith('object '), object)
     for (let index = 0; index + 10 <= long.length; index += 1) assert.equal(object.includes(long.slice(index, index + 10)) && !object.includes(long), false, `no part of the shortened value is kept: ${object}`)
+  })
+
+  test(`${engine}: the routes name the made-up document a page or its popup shows, and no document whose script one served`, async (t) => {
+    const site = await servePages(t, { '/real': '<!doctype html><title>Real</title><p>Real</p>', '/scripted': '<!doctype html><title>Scripted</title><script src="/app.js"></script>' })
+    const context = await (await rawBrowserOf(engine)).newContext({ baseURL: site.url })
+    t.after(() => context.close())
+    const page = await context.newPage()
+    const errors: unknown[] = []
+    const onListenerError = (error: unknown): void => void errors.push(error)
+    const documents = documentsOf(context, onListenerError)
+    const routes = new RouteTable({ interceptor: context, scope: 'context', baseUrl: site.url, onListenerError, onAnswered: (request, mark) => (mark.status === undefined ? undefined : documents.served(request, mark.route)) })
+    const bound = <T>(work: Promise<T>): Promise<T> => work
+    await page.goto('/real')
+    assert.equal(documents.mainDocumentRoute(page), undefined, 'a page with no route shows no made-up document')
+    documents.routed()
+    assert.deepEqual(await routes.add('**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><p>Made up</p>' }, bound), { ok: true })
+    assert.deepEqual(await routes.add('**/app.js', { contentType: 'text/javascript', body: 'document.title = "Ran"' }, bound), { ok: true })
+    await page.goto('/made-up')
+    assert.deepEqual(documents.mainDocumentRoute(page), { route: "'**/made-up'", address: `${site.url}/made-up` })
+    // Only a popup followed from its context hears the move within its first document, so the move keeps the route.
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.evaluate("void window.open('/made-up')")])
+    await popup.waitForLoadState()
+    await popup.evaluate("history.pushState(null, '', '/made-up/moved')")
+    await popup.waitForURL('**/made-up/moved')
+    assert.deepEqual(documents.mainDocumentRoute(popup), { route: "'**/made-up'", address: `${site.url}/made-up/moved` })
+    await page.goto('/scripted')
+    assert.equal(await page.title(), 'Ran', 'the made-up script ran')
+    assert.equal(documents.mainDocumentRoute(page), undefined, 'a document from the server is not made up because one of its scripts was')
+    assert.equal((await routes.remove('**/made-up', bound)).ok, true)
+    await popup.goto('/real')
+    assert.equal(documents.mainDocumentRoute(popup), undefined, 'a real document after a made-up one is not made up')
+    assert.deepEqual([documents.servedDocuments, documents.servedResponses], [2, 3], 'two documents and one script made up')
+    assert.deepEqual(errors, [])
   })
 }
 
