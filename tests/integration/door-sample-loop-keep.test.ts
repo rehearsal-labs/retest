@@ -359,7 +359,7 @@ test(`the lamp shop door and fix loop: CLI and MCP parity (run --keep, look, try
     shown(t, 'retest session look, after the secret', after.stdout)
     assert.equal(after.code, 0, after.stderr)
     assert.match(after.stdout, /\n {2}dialogs {2}none since the last look\n/)
-    assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card" \[secret\]: value withheld\n/)
+    assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/)
     for (const [what, text] of [['the try', typed.stdout], ['the look after it', after.stdout]] as const) assert.equal(text.includes(cardholder), false, `${what} holds nothing of the secret's value`)
     assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "while the screen is open, no file of the shop's folder holds the secret's value")
     said['try secret'] = typed.stdout

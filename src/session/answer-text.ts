@@ -235,7 +235,7 @@ export function treeOfLook(look: Pick<LookAnswer, 'tree' | 'within'>, hint = ` L
 // One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
 function treeLine(line: TreeLine): string {
   const name = line.name === '' ? '' : ` ${JSON.stringify(line.name)}`
-  // A password field, and a field Retest typed a secret into, say so among their states, and nothing of their value.
+  // A tree 0.6.0 and earlier wrote names a withheld value among its states, and nothing of the value.
   const states = line.valueWithheld === undefined ? line.states : [...line.states, line.valueWithheld]
   const shownStates = states.length === 0 ? '' : ` [${states.join(', ')}]`
   const value = line.valueWithheld !== undefined ? ': value withheld' : line.unread === true ? ': not shown, since Retest could not tell whether it is a password field' : line.value === undefined ? '' : `: ${line.value}`

@@ -449,12 +449,6 @@ describe('inspect looks and timeline rendering', () => {
       assert.equal(describeObserved({ ...none, count: 2 }), '2 matches')
     })
 
-    test('R1 (D143): a withheld value is named as withheld, and none is printed', () => {
-      const field = { ...none, count: 1, visible: true, text: truncateText('') }
-      assert.equal(describeObserved({ ...field, valueWithheld: 'password' }), '1 match, text "", a password field, its value withheld')
-      assert.equal(describeObserved({ ...field, valueWithheld: 'secret' }), '1 match, text "", a field Retest typed a secret into, its value withheld')
-    })
-
     test('page text is quoted and cut, with its control characters escaped', () => {
       assert.equal(describeObserved(observed('a\nb\u001b[2J\u0085')), '1 match, text "a\\nb\\u001b[2J\\u0085"')
       assert.match(describeObserved(observed('x'.repeat(5000))), /^1 match, text "x{300}"… \(300 of 5000 characters\)$/)

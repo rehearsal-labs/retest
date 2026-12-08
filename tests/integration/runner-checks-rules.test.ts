@@ -1442,7 +1442,7 @@ test(${JSON.stringify(names.r1Pictures)}, async ({ page }) => {
       assert.ok(filled !== undefined && 'noPicture' in filled && checked !== undefined && 'noPicture' in checked, 'no picture was kept from the fill on, and each step without one says why')
       for (const step of [filled, checked]) {
         const field = step.tree?.state === 'read' ? step.tree.lines.find((line) => line.role === 'textbox' && line.name === 'Token') : undefined
-        assert.deepEqual([field?.valueWithheld, field?.value], ['secret', undefined], `the tree names the field and withholds its value: ${JSON.stringify(step?.tree)}`)
+        assert.deepEqual([field?.valueWithheld, field?.value], [undefined, '{{password}}'], `the tree names the field and redacts its value: ${JSON.stringify(step?.tree)}`)
       }
       const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
       assert.equal(reported.exit.code, 0, reported.stderr)

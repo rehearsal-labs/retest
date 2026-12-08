@@ -887,21 +887,6 @@ describe('reads and waits', () => {
       assert.equal(waited.failure.message, "getByTestId('status').waitFor({ state: 'detached' }) ran out of its 300 ms: its element is still there.")
     })
 
-    test('R1: a withheld value fails the read by name, saying why, and gives nothing', async () => {
-      for (const [why, words] of [['password', 'a password field, which may hold a secret'], ['secret', 'a field Retest typed a secret into']] as const) {
-        const page = pageAnswering([seen(one(''), { withheld: why })])
-        const answer = await runRead({ kind: 'element', locator: status, read: { method: 'inputValue' } }, 500, { look: page.look, time: fakeTime() })
-        assert.deepEqual(answer, {
-          ok: false,
-          failure: {
-            class: 'usage',
-            message: `Refused: R1 secret-stays-out\ngetByTestId('status').inputValue() does not read ${words}.\nCheck what the page shows instead, such as a message beside the field.`,
-            details: { withheld: why, rule: 'R1' },
-          },
-        })
-      }
-    })
-
     test('an element that cannot give the read fails as usage: no HTML element, no field, nothing to tick', async () => {
       const cases = [
         [{ method: 'innerText' }, { innerText: null }, /its element is not an HTML element, so it has no innerText\.$/],

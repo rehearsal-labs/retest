@@ -192,7 +192,7 @@ export class Redactor {
 
   /** An observation with the page text in it redacted, as the test process receives one, a check's and a read's text facts included. */
   redactObservation(observation: Observation): Observation {
-    const { text, value, items, near, facts, textWithheld } = observation
+    const { text, value, items, near, facts } = observation
     return {
       ...observation,
       text: text === null ? null : this.redact(text),
@@ -200,7 +200,6 @@ export class Redactor {
       items: items.map((item) => ({ ...item, text: this.redact(item.text) })),
       ...(near === undefined ? {} : { near: near.map((each) => this.redact(each)) }),
       ...(facts === undefined ? {} : { facts: this.#redactFacts(facts) }),
-      ...(textWithheld === undefined ? {} : { textWithheld: { text: textWithheld.text === null ? null : this.redact(textWithheld.text), items: textWithheld.items.map((each) => this.redact(each)) } }),
     }
   }
 

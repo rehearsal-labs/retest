@@ -52,7 +52,7 @@ export function describeNotFoundNear(recipe: LocatorRecipe | undefined, details:
 }
 /** States when a whole-text `toHaveText` received text holds the expected text inside a longer text. */
 export function wholeTextHint(expected: string, actual: string, comparison: string | undefined): string | undefined {
-  if (comparison === undefined || !comparison.startsWith('whole text') || actual.includes('[withheld]')) return undefined
+  if (comparison === undefined || !comparison.startsWith('whole text')) return undefined
   const fold = (value: string): string => (comparison.includes('in any case') ? checkText(value).toLowerCase() : checkText(value))
   const wanted = fold(expected)
   const received = fold(actual)

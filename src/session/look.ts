@@ -17,7 +17,7 @@ import { refusal } from './wire.ts'
 // The look: one read of a session's open screen, for the door. The page's address and title, the page as a short
 // tree of roles and names when its driver can give one, the dialogs Retest answered and the page's console errors and
 // failed requests since the last look. It sends no input. The tree is the Playwright driver's (`readTree` in
-// src/driver/playwright/tree.ts), which leaves every password field's value out; a page whose driver reads none, as a
+// src/driver/playwright/tree.ts); a page whose driver reads none, as a
 // stand-in browser of Retest's own tests, gets the look's records and the reason. Every text is redacted with every
 // value the session knows as a secret.
 
@@ -121,8 +121,6 @@ function lineOf(node: TreeNode): TreeLine {
     depth: node.depth,
     ...(node.value === undefined ? {} : { value: node.value }),
     states: [...node.states],
-    ...(node.valueWithheld === undefined ? {} : { valueWithheld: node.valueWithheld }),
-    ...(node.unread === undefined ? {} : { unread: node.unread }),
   }
 }
 

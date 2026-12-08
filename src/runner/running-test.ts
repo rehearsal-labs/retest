@@ -56,7 +56,7 @@ import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
 import { isScriptedField } from '../protocol/real-input.ts'
 import { describeLocator, locatorProblem } from '../protocol/locator.ts'
-import { observedRecord, withValueWithheld } from '../protocol/observation-record.ts'
+import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
@@ -966,7 +966,7 @@ export class RunningTest {
     entry.answered = true
     const served = this.#serve(entry, this.#redacted(result), entry.page instanceof NativePageAdapter && result.ok && result.kind === 'observe' ? entry.page.lookFor(result.observation) : undefined)
     if (entry.respond !== undefined) return entry.respond(served)
-    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: forTestProcess(served) })
+    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: served })
   }
 
   #reply(id: number, result: CommandResult, respond: ((result: CommandResult) => void) | undefined): void {
@@ -2073,12 +2073,6 @@ function isLook(command: PageCommand): command is Extract<PageCommand, { kind: '
 // A look a check sent while it polls, which reports an assertion once it ends; a wait for a load state is no check's.
 function isCheckLook(command: PageCommand): boolean {
   return isLook(command) && command.kind !== 'observeLoadState' && command.check === true
-}
-
-// R1 (D143): the test file's process never holds the value of a password field, nor of a field Retest typed a secret
-// into (withValueWithheld); the parent's own checks judge it as it is.
-function forTestProcess(result: CommandResult): CommandResult {
-  return result.ok && result.kind === 'observe' ? { ...result, observation: withValueWithheld(result.observation) } : result
 }
 
 // A page that declares a capability an added command needs and has no way to run it says so with the one error, for
