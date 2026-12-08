@@ -171,7 +171,9 @@ async function workflowSecretVariables(cwd: string, configExists: boolean, depen
   try {
     const loaded = await dependencies.loadConfig(join(cwd, defaultConfigFile))
     if (!loaded.ok) return []
-    return [...new Set([...loaded.config.secrets.values()].flatMap((secret) => ('env' in secret.source ? [secret.source.env] : [])))]
+    const judged = [...(loaded.config.evaluation?.judges.values() ?? [])].flatMap((judge) => [...judge.credentials.values()])
+    const sources = [...[...loaded.config.secrets.values()].map((secret) => secret.source), ...judged]
+    return [...new Set(sources.flatMap((source) => ('env' in source ? [source.env] : [])))]
   } catch {
     return []
   }

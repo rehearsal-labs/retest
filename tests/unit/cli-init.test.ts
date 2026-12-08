@@ -262,7 +262,7 @@ describe('init --ci github', () => {
     )
   })
 
-  test('names the env() secrets from an existing config, and marks the example when none can be read', async () => {
+  test("names the env() secrets and judges' credentials from an existing config, and marks the example when none can be read", async () => {
     const withSecrets = temporaryFolder()
     writeFileSync(join(withSecrets, 'retest.config.ts'), '// existing\n')
     const config = loadedConfig(withSecrets, {
@@ -273,6 +273,7 @@ describe('init --ci github', () => {
         token: env('API_TOKEN'),
         dynamic: async () => 'value',
       },
+      evaluation: { judges: { visual: { adapter: './judge.ts', credentials: { apiKey: env('JUDGE_API_KEY'), again: env('API_TOKEN') }, accepts: ['text'] } } },
     })
     await init(withSecrets, ['--yes', '--no-install', '--ci', 'github'], { config })
     const secretWorkflow = read(withSecrets, '.github/workflows/retest.yml')
@@ -283,6 +284,8 @@ describe('init --ci github', () => {
           '        # env:',
           '        #   SHOP_PASSWORD: ${{ secrets.SHOP_PASSWORD }}',
           '        #   API_TOKEN: ${{ secrets.API_TOKEN }}',
+          '        #   JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}',
+          '      - uses: actions/upload-artifact@v4',
         ].join('\n'),
       ),
       secretWorkflow,
