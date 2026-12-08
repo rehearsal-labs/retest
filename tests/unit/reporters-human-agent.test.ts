@@ -247,8 +247,6 @@ describe('human reporter', () => {
       '  Run failed',
       '    Warning in a strict run',
       '    1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.',
-      '    rule  "R2"',
-      '    warned  1',
       '',
       '  Warnings  1 test passed with a warning. Retest does not accept these tests as proof.',
       '    ! examples/task.retest.ts › shows the count  examples/task.retest.ts:10',
@@ -667,7 +665,7 @@ describe('variants and targets in human and agent reports', () => {
         '  retest 0.0.0',
         '  web  started, http://127.0.0.1:4173 answered after 2.1s',
         '',
-        '  tests/tasks.retest.ts  2 tests',
+        '  tests/tasks.retest.ts  1 test and 1 setup',
         '  started web=chromium  Chrome 154.0.7195.41',
         '    ✓ signs in (setup)  web=chromium  300 ms',
         '      saved state signed-in for web',
@@ -694,7 +692,9 @@ describe('variants and targets in human and agent reports', () => {
   })
 
   test('prints a line for each target when there are several, counting setups apart as the summary does', () => {
-    const stdout = human(variantRun(root))
+    // Each setup checks the page too; the Checks row counts the tests' checks only.
+    const checked = { matcher: 'toHaveURL', expected: truncateText('/'), actual: truncateText('/'), attempts: 1, durationMs: 4, judgedBy: 'parent' } as const
+    const stdout = human(variantRun(root).flatMap((event): RetestEvent[] => (event.type === 'state.saved' ? [{ ...event, type: 'assertion.passed', ...checked }, event] : [event])))
     assert.equal(
       stdout.slice(stdout.indexOf('\n  web=chromium  Chrome 154.0.7195.41  ')),
       [
@@ -1779,6 +1779,9 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
     assert.ok(secret.human.includes(`    Hint             ${secretHint}`), 'a check that compared a secret value says what to check for')
     assert.ok(secret.agent.includes(`  hint ${secretHint}`) && secret.trace.includes('hint: The field holds the secret "password"'))
     assert.doesNotMatch(renderBoth(cardEvents({ ...secretValue, matcher: 'not.toHaveValue' })).human, /Hint/)
+    const said = 'has value "{{password}}", expected "{{password}}".'
+    const repeated: Failure = { class: 'check_failed', message: said, details: { expected: { text: '{{password}}', truncated: false, length: 11 }, also: `check_failed: ${said}` } }
+    assert.doesNotMatch(renderBoth(cardEvents({ ...secretValue, failure: repeated })).human, /\n {4}(expected|also) /, 'the card says the values and the failure once')
 
     const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['Signed in as sam. Help', 'Lamp shop'] }
     assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Signed in as sam.' }, emptyLook), { longerText: 'Signed in as sam. Help' })

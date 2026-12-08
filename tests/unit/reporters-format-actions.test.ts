@@ -425,9 +425,9 @@ describe('a check, uncheck, select or scroll in a failure card', () => {
     const { human } = renderBoth(checkIgnoredRun(preferences))
     assert.match(
       human,
-      /\n {4}Not actionable {3}getByLabel\('Remember me'\)\.check\(\), clicked its label\n {4}Retest clicked it once, and it stayed unchecked\. Retest does not click again\.\n {4}Page {13}"Preferences" at http:\/\/127\.0\.0\.1:4173\/preferences\n {4}Waited {11}5s for check\n {4}check {12}"state"\n {4}inputSent {8}true\n/,
+      /\n {4}Not actionable {3}getByLabel\('Remember me'\)\.check\(\), clicked its label\n {4}Retest clicked it once, and it stayed unchecked\. Retest does not click again\.\n {4}Page {13}"Preferences" at http:\/\/127\.0\.0\.1:4173\/preferences\n {4}Waited {11}5s for check\n {4}check {12}"state"\n\n/,
     )
-    assert.doesNotMatch(human, /Locator/)
+    assert.doesNotMatch(human, /Locator|inputSent/)
   })
 
   test('the agent line names the call once, with how it reached the control', () => {

@@ -679,7 +679,7 @@ test('goto gives up at the page navigation default', async ({ page }) => {
       assert.equal(gaveUp.details?.['waitedMs'], 300)
     } else {
       assert.equal(gaveUp.class, 'timeout', `the click failed as ${gaveUp.class}: ${gaveUp.message}`)
-      assert.match(gaveUp.message, /^The page did not answer within 300 ms while Retest tried to click getByRole\('button', \{ name: 'Publish' \}\)\.$/)
+      assert.match(gaveUp.message, /^The page did not answer within 300 ms while Retest tried to click getByRole\('button', \{ name: 'Publish' \}\)\. Run npx retest doctor to check this browser\.$/)
       assert.equal(gaveUp.details?.['inputSent'], false)
     }
     assert.equal(gaveUp.location?.line, 6)

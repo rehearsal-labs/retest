@@ -36,15 +36,15 @@ import {
   formatDetail,
   formatDuration,
   messageLines,
-  plural,
   runNotes,
+  testsAndSetups,
   testsRows,
   testTitle,
   titleWithin,
   totalTests,
 } from './format.ts'
 import { countHostChecks } from './host-checks.ts'
-import { renderCard } from './human-card.ts'
+import { renderCard, saysAgain } from './human-card.ts'
 import { RunRecord, type EventOfType, type TestRecord } from './run-record.ts'
 import { createStyle, visibleLength, type Marks, type Style, type Writer } from './style.ts'
 import { nativePlatformWords } from './native-identity.ts'
@@ -138,7 +138,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           return
         case 'collection.completed':
           head()
-          write(`\n  ${style.bold(event.file)}  ${style.dim(plural(event.tests.length, 'test'))}\n`)
+          write(`\n  ${style.bold(event.file)}  ${style.dim(testsAndSetups(event.tests))}\n`)
           return
         case 'collection.failed':
           head()
@@ -160,9 +160,11 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           return
         }
         case 'assertion.passed':
-        case 'assertion.failed':
-          // Counted as the record keeps a test's checks: one whose test no collection or start described is not.
-          if (record.test(event.testId, event.variantKey, event.repeat) !== undefined) checks[event.type === 'assertion.passed' ? 'passed' : 'failed'] += 1
+        case 'assertion.failed': {
+          // Counted as the record keeps a test's checks: one whose test no collection or start described is not, nor a setup's.
+          const test = record.test(event.testId, event.variantKey, event.repeat)
+          if (test !== undefined && test.setup !== true) checks[event.type === 'assertion.passed' ? 'passed' : 'failed'] += 1
+        }
       }
     },
     onOutput(output) {
@@ -356,7 +358,7 @@ function notRunLines(result: RunResult, targets: RunTargets, style: Style): stri
 function runFailureLines(result: RunResult, style: Style): string {
   const failure = runFailureToShow(result)
   if (failure === undefined) return ''
-  const details = Object.entries(failure.details ?? {}).map(([key, value]) => `${key}  ${formatDetail(value)}`)
+  const details = Object.entries(failure.details ?? {}).filter(([key, value]) => !saysAgain(failure, key, value)).map(([key, value]) => `${key}  ${formatDetail(value)}`)
   // A strict run's failure for its warned tests says its first line: the Warnings block below names each test.
   const said = messageLines(failure.message).slice(0, failure.details?.['warned'] === undefined ? undefined : 1)
   const lines = [style.red(failureLabel(failure)), ...said, ...details]

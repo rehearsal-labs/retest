@@ -367,7 +367,7 @@ test('a page busy in a loop times out without input and can still be closed', as
   await awaitPosts(site, '/busy', 1)
   const read = failureOf(await page.execute({ kind: 'observe', locator: { by: 'testId', value: 'text' } }, 500))
   assert.equal(read.class, 'timeout')
-  assert.equal(read.message, "The page did not answer within 500 ms while Retest tried to read getByTestId('text').")
+  assert.equal(read.message, "The page did not answer within 500 ms while Retest tried to read getByTestId('text'). Run npx retest doctor to check this browser.")
   const press = failureOf(await click(page, 'text', 500))
   assert.deepEqual([press.class, press.details], ['timeout', { inputSent: false }])
   await assert.rejects(page.screenshot(300), (error) => error instanceof BrowserError && error.failure.class === 'timeout')

@@ -88,6 +88,13 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
+/** Tests and setups counted apart, as `retest list` and a run's file lines say them. @example testsAndSetups([{ setup: true }, {}]) // '1 test and 1 setup' */
+export function testsAndSetups(tests: readonly { readonly setup?: boolean }[]): string {
+  const setups = tests.filter((test) => test.setup === true).length
+  if (setups === 0) return plural(tests.length, 'test')
+  return setups === tests.length ? plural(setups, 'setup') : `${plural(tests.length - setups, 'test')} and ${plural(setups, 'setup')}`
+}
+
 /** How many looks a check sent, and how many got no answer when any did. */
 export const describeLooksCount = (attempts: number, unanswered = 0): string => `looked ${plural(attempts, 'time')}${unanswered > 0 ? `, ${unanswered} gave no answer` : ''}`
 

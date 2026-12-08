@@ -151,7 +151,7 @@ export function commandStopped(command: string, inputSent: boolean, reason: unkn
 /**
  * The failure for a command whose time ran out: one that may have sent input says so.
  *
- * @example timedOut({ command: "click getByTestId('save')", timeoutMs: 500, inputSent: false }).message // "The page did not answer within 500 ms while Retest tried to click getByTestId('save')."
+ * @example timedOut({ command: "click getByTestId('save')", timeoutMs: 500, inputSent: false }).message // "The page did not answer within 500 ms while Retest tried to click getByTestId('save'). Run npx retest doctor to check this browser."
  */
 export function timedOut({ command, timeoutMs, inputSent }: Attempt): Failure {
   if (inputSent) {
@@ -161,7 +161,7 @@ export function timedOut({ command, timeoutMs, inputSent }: Attempt): Failure {
       details: { inputSent: true },
     }
   }
-  return { class: 'timeout', message: `The page did not answer within ${timeoutMs} ms while Retest tried to ${command}.`, details: { inputSent: false } }
+  return { class: 'timeout', message: `The page did not answer within ${timeoutMs} ms while Retest tried to ${command}. Run npx retest doctor to check this browser.`, details: { inputSent: false } }
 }
 
 /**
