@@ -10,15 +10,13 @@ import { playwrightRouteMatches } from '../driver/playwright/network-patterns.ts
 import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeRead, readWaitsForOne } from '../protocol/reads.ts'
-import { ruleRefusal } from '../protocol/rules.ts'
 
 // C-065 to C-069: the runner's side of a read or a wait the test asked for. The runner looks itself, through
 // looks it serves and records (R6), each held while a document is on its way (C-054) and kept inside the read's time,
 // which is already cut to the test's. A read that waits for one element looks until exactly one matches: several fail
 // at once as `ambiguous`, none as `not_found` once the time is up, as before an action. What it gives the test is read
-// from the look in Playwright's own world, redacted as page text is; a password field's value, and the value of a field
-// a secret was typed into, are never read (R1). A wait for the page's address matches the address as the test may see
-// it, redacted, by Playwright's own rules for a glob, a regular expression or a URL pattern.
+// from the look in Playwright's own world, redacted as page text is. A wait for the page's address matches the address
+// as the test may see it, redacted, by Playwright's own rules for a glob, a regular expression or a URL pattern.
 
 /** One look the runner sends for a read, as it sends a check's: answered to the read alone, within `timeoutMs`. */
 export type ReadLook = (command: PageCommand, timeoutMs: number) => Promise<CommandResult>
@@ -125,7 +123,6 @@ async function readNow(request: Extract<ReadRequest, { kind: 'element' }>, read:
   if (read.method === 'count') return { ok: true, value: observation.count }
   if (read.method === 'allTextContents' || read.method === 'allInnerTexts') {
     const texts = observation.facts?.texts
-    if (observation.facts?.withheld !== undefined) return { ok: false, failure: withheld(request, observation.facts.withheld) }
     if (observation.facts?.innerText === null) return { ok: false, failure: unfit(request, noInnerText) }
     return texts === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: texts }
   }
@@ -138,7 +135,6 @@ async function readNow(request: Extract<ReadRequest, { kind: 'element' }>, read:
 // away between the look and its measure, another look.
 function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: ElementRead, observation: Observation): ReadAnswer | 'look again' {
   const facts: ObservedFacts = observation.facts ?? {}
-  if (facts.withheld !== undefined) return { ok: false, failure: withheld(request, facts.withheld) }
   switch (read.method) {
     case 'textContent':
       return facts.textContent === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: facts.textContent }
@@ -270,13 +266,6 @@ const noInnerText = 'is not an HTML element, so it has no innerText'
 function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string): Failure {
   const element = request.read.method === 'allInnerTexts' ? 'a matched element' : 'its element'
   return { class: 'usage', message: `${describeRead(request)} cannot read ${describeLocator(request.locator)}: ${element} ${why}.` }
-}
-
-// R1: a password field's value, and what a field a secret was typed into holds, never leave the page; refused in the
-// rule's form.
-function withheld(request: Extract<ReadRequest, { kind: 'element' }>, why: 'password' | 'secret'): Failure {
-  const field = why === 'password' ? 'a password field, which may hold a secret' : 'a field Retest typed a secret into'
-  return ruleRefusal('R1', { class: 'usage', happened: `${describeRead(request)} does not read ${field}.`, todo: 'Check what the page shows instead, such as a message beside the field.', details: { withheld: why } })
 }
 
 // A look on a page that reads facts always answers the facts it was asked for, so one without them is Retest's own fault.

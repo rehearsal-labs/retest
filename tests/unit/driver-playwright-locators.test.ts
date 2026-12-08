@@ -21,9 +21,7 @@ import {
   collectPart,
   lookEngineName,
   lookEngineSource,
-  markPart,
   newRequest,
-  notePasswordsPart,
   pinnedAnywherePart,
   pinPart,
   readAnswer,
@@ -41,7 +39,7 @@ import { pageReadingEngineName, pageReadingSelector } from '../../src/driver/pla
 import { selectorPattern, selectorSafeSource } from '../../src/driver/playwright/selector-patterns.ts'
 import { testIdSelector } from '../../src/driver/playwright/test-id-selector.ts'
 import { frameLocator, locatorProblem, locatorSteps } from '../../src/protocol/locator.ts'
-import { JoinedFrame, JoinedLocator, JoinedPage, parseSelector } from '../support/joined-locators.ts'
+import { JoinedLocator, JoinedPage, parseSelector } from '../support/joined-locators.ts'
 
 // The locator translation followed with no browser: a stand-in with Playwright's finders writes down each call it gets,
 // in Playwright's own spelling, so a recipe can be held to the exact Playwright locator it becomes.
@@ -569,8 +567,6 @@ describe('look engine selector parts', () => {
     ['hidden', visiblePart(false)],
     ['pin', pinPart('0f3a-2')],
     ['pinned anywhere', pinnedAnywherePart('0f3a-2')],
-    ['note of a secret field', markPart],
-    ['note of password fields', notePasswordsPart],
     ['changes', changesPart],
   ]
 
@@ -607,15 +603,6 @@ describe('look engine selector parts', () => {
       const alone = page.locator(part)
       assert.doesNotThrow(() => checkJoined(page, alone, [lookEngineName]), name)
       assert.deepEqual(parsedNames(selectorOf(alone)), [lookEngineName], name)
-    }
-  })
-
-  test('the note of password fields and of a secret field read back inside a frame, after the part that enters it', () => {
-    const frame = new JoinedFrame('internal:testid=[data-testid="widget"s]')
-    for (const part of [notePasswordsPart, markPart]) {
-      const joined = frame.locator(part)
-      assert.doesNotThrow(() => checkJoined(frame, joined, [lookEngineName]))
-      assert.deepEqual(parsedNames(selectorOf(joined)), ['internal:testid', 'internal:control', lookEngineName])
     }
   })
 })
@@ -901,8 +888,6 @@ describe('joined selector fuzzing against Playwright parser', () => {
       { name: 'visiblePart', engine: lookEngineName, part: visiblePart(isShown), sent: `v:${isShown ? 1 : 0}`, read: asWritten },
       { name: 'pinPart', engine: lookEngineName, part: pinPart(key), sent: `p:${key}`, read: asWritten },
       { name: 'pinnedAnywherePart', engine: lookEngineName, part: pinnedAnywherePart(key), sent: `q:${key}`, read: asWritten },
-      { name: 'markPart', engine: lookEngineName, part: markPart, sent: 'm', read: asWritten },
-      { name: 'notePasswordsPart', engine: lookEngineName, part: notePasswordsPart, sent: 'w', read: asWritten },
       { name: 'changesPart', engine: lookEngineName, part: changesPart, sent: 'n', read: asWritten },
       { name: 'actionPart select', engine: actionEngineName, part: actionPart({ read: 'select', choices, multiple, runs: true }), sent: { read: 'select', choices, multiple, runs: true }, read: fromPercent },
       { name: 'actionPart selection', engine: actionEngineName, part: actionPart({ read: 'selection', choices }), sent: { read: 'selection', choices }, read: fromPercent },

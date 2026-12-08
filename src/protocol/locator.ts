@@ -256,8 +256,7 @@ export function heldLocators(step: LocatorStep): InnerStep[][] {
 
 /**
  * Every step a recipe matches against a page: those of the frames it is in first, then its own, each followed by the
- * steps of the locators it holds. What a guard that reads a recipe's text, such as the refusal of a secret's value, must
- * read whole.
+ * steps of the locators it holds. What a guard that reads a recipe's text must read whole.
  *
  * @example everyStep({ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }).length // 2
  */
@@ -557,52 +556,6 @@ function newerMember(step: LocatorStep): string | undefined {
     default:
       return undefined
   }
-}
-
-/**
- * One text a locator matches against the page, and how: a name, a description, a text, a pattern's source, which may
- * ignore case, or a CSS or XPath selector, which matches attributes and text as written.
- */
-export type LocatorText = { readonly text: string; readonly exact: boolean; readonly named: 'text' | 'name' | 'description' | 'pattern' | 'selector' }
-
-/**
- * Every text a recipe matches against the page, in its frames, its steps and the locators they hold: what a guard that
- * keeps a secret's value from reaching the page as a locator reads. A string a step matches whole is exact, and one it
- * matches as any part is not.
- *
- * @example locatorTexts({ by: 'filter', hasText: 'Paid', within: [{ by: 'role', role: 'row' }] }) // [{ text: 'Paid', exact: true, named: 'text' }]
- */
-export function locatorTexts(recipe: LocatorRecipe): LocatorText[] {
-  return everyStep(recipe).flatMap(stepTexts)
-}
-
-function stepTexts(step: LocatorStep): LocatorText[] {
-  switch (step.by) {
-    case 'testId':
-    case 'pick':
-    case 'and':
-    case 'or':
-      return []
-    case 'css':
-    case 'xpath':
-      return [{ text: step.selector, exact: true, named: 'selector' }]
-    case 'role':
-      return [
-        ...(step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]),
-        ...(step.description === undefined ? [] : [textOf(step.description, step.exact, 'description')]),
-      ]
-    case 'filter':
-      return [
-        ...(step.hasText === undefined ? [] : [textOf(step.hasText, undefined, 'text')]),
-        ...(step.hasNotText === undefined ? [] : [textOf(step.hasNotText, undefined, 'text')]),
-      ]
-    default:
-      return [textOf(step.text, step.exact, 'text')]
-  }
-}
-
-function textOf(text: TextMatch, exactness: boolean | undefined, named: 'text' | 'name' | 'description'): LocatorText {
-  return typeof text === 'string' ? { text, exact: exactness !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
 }
 
 /**

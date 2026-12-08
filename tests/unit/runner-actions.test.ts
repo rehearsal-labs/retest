@@ -21,7 +21,6 @@ import { parse } from '../../src/protocol/schema.ts'
 import { describeWait } from '../../src/reporters/failure-card.ts'
 import { formatDuration } from '../../src/reporters/format.ts'
 import { actionPhrase, awaitDocument, heldElements, inWholeTime, isStale, judgeLook, lookBeforeAction, sendAction, sendLooked, stillOpening, toldInput } from '../../src/runner/before-action.ts'
-import { Redactor } from '../../src/runner/redactor.ts'
 import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { scriptedApp, scriptedTest } from '../support/scripted-process.ts'
 import { stamp } from './reporters-fixtures.ts'
@@ -1023,36 +1022,6 @@ describe('finding: locator forms, testIdAttribute, R9 and R1', () => {
       }
     })
   })
-
-  describe("a secret's value in a newer locator form", () => {
-    test('is refused as usage before the page is asked, wherever the form holds it, and never quoted', async () => {
-      const redactor = new Redactor()
-      redactor.learn('password', 'hunter2-7391')
-      const run = await scriptedTest({ redactor, fake: finds })
-      await run.command(1, { kind: 'goto', url: '/tasks' })
-      const held: LocatorRecipe[] = [
-        { by: 'filter', hasText: 'hunter2-7391', within: [listitem] },
-        { by: 'filter', hasNotText: 'hunter2-7391', within: [listitem] },
-        { by: 'altText', text: 'hunter2-7391' },
-        { by: 'title', text: ' hunter2-7391 ' },
-        { by: 'role', role: 'button', description: 'hunter2-7391' },
-        { by: 'xpath', selector: 'hunter2-7391' },
-        { by: 'filter', has: [{ by: 'text', text: 'hunter2-7391' }], within: [listitem] },
-        { by: 'and', locator: [{ by: 'title', text: 'hunter2-7391' }], within: [{ by: 'role', role: 'button' }] },
-      ]
-      let id = 2
-      const answers = []
-      for (const locator of held) answers.push(await run.command(id++, { kind: 'observe', locator }))
-      await run.finish()
-      for (const [index, answer] of answers.entries()) {
-        assert.ok(!answer.ok, JSON.stringify(held[index]))
-        assert.equal(answer.failure.class, 'usage', JSON.stringify(held[index]))
-        assert.match(answer.failure.message, /holds the value of a secret/)
-        assert.ok(!answer.failure.message.includes('unter2'), answer.failure.message)
-      }
-      assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'])
-    })
-  })
 })
 
 // ---------------------------------------------------------------------------
@@ -1258,16 +1227,6 @@ describe('layout looks', () => {
     assert.equal(look.ok ? undefined : look.failure.class, 'unsupported')
     run.event(claim(run, { check: { matcher: 'toScrollHorizontally' } }))
     await violated(run, /sent assertion\.passed for expect\(page\)\.toScrollHorizontally\(\) without naming the look it rested on/)
-  })
-
-  test("the other element's locator is held to the same rules as the first: a secret's value in it is refused before the page is asked", async () => {
-    const redactor = new Redactor()
-    redactor.learn('password', 'hunter2-7391')
-    const run = await scriptedTest({ redactor, fake: { layout: overlapping } })
-    const look = await run.command(1, { kind: 'observeLayout', locator: save, other: { by: 'text', text: 'hunter2-7391' }, check: true })
-    await run.finish()
-    assert.equal(look.ok ? undefined : look.failure.class, 'usage')
-    assert.match(look.ok ? '' : look.failure.message, /its locator's text holds the value of a secret/)
   })
 })
 

@@ -1,5 +1,5 @@
 import type { BrowserCommand } from '../../src/driver/contract.ts'
-import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
+import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { HostCheck, HostCheckRecord, HostCheckResult } from '../../src/protocol/host-check.ts'
 import type { Key } from '../../src/protocol/keys.ts'
@@ -40,9 +40,6 @@ import {
   observedRecord,
   observedRecordSchema,
   observedTextLimit,
-  textAsWritten,
-  valueWithheldFromRecord,
-  withValueWithheld,
 } from '../../src/protocol/observation-record.ts'
 import {
   describeOptionChoice,
@@ -214,55 +211,6 @@ describe('containsAnything and locator checks', () => {
     assert.equal(locatorCheck({ matcher: 'toHaveText', text: 'Your code is 481516' }).passes(shown), false)
   })
 
-  // Lane D6, R1: a password field's value, or the value of a field Retest typed a secret into, is judged as it is and
-  // written down only when it is empty or only the placeholders of secrets Retest knows.
-  test('R1: a withheld value is judged as it is, and no actual or message holds it', () => {
-    const withheld = (value: string, why: 'password' | 'secret'): Observation => ({ ...observationOf([{ text: '', visible: true }], value), valueWithheld: why })
-    const reversed = withheld('eulav-2424-drac', 'secret')
-    const pageOwn = withheld('typed-by-the-page', 'password')
-    const records: LocatorCheckRecord[] = [
-      { matcher: 'toHaveValue', value: 'wrong' },
-      { matcher: 'toHaveValue', value: 'eulav-2424-drac' },
-      { matcher: 'toHaveValue', pattern: { pattern: '2424', flags: '' } },
-      { matcher: 'toHaveValue', value: 'eulav-2424-drac', not: true },
-    ]
-    assert.deepEqual(
-      records.map((record) => locatorCheck(record).passes(reversed)),
-      [false, true, true, false],
-      'Retest judges the real value',
-    )
-    // The second check's expected is the test's own words, which Retest writes down as the test wrote them.
-    for (const record of records.filter((_, index) => index !== 1)) {
-      for (const observation of [reversed, pageOwn]) {
-        const check = locatorCheck(record)
-        const written = `${check.actual(observation)} ${check.mismatch(observation, "getByLabel('Card')")}`
-        assert.equal(written.includes(observation.value ?? ''), false, written)
-        assert.match(written, /^withheld: the value of a (password field|field Retest typed a secret into) \(R1\) /, written)
-      }
-    }
-    assert.equal(
-      locatorCheck({ matcher: 'toHaveValue', value: 'wrong' }).mismatch(reversed, "getByLabel('Card')"),
-      `getByLabel('Card') has a value Retest does not write down, since it is the value of a field Retest typed a secret into (R1), expected "wrong".`,
-    )
-    assert.equal(
-      locatorCheck({ matcher: 'toHaveValue', value: 'wrong' }).mismatch(pageOwn, "getByLabel('Password')"),
-      `getByLabel('Password') has a value Retest does not write down, since it is the value of a password field (R1), expected "wrong".`,
-    )
-  })
-
-  test("R1 (D143): a password field's value is withheld even empty or a placeholder, while a secret field's empty/placeholder value is written", () => {
-    for (const value of ['', '{{password}}', 'plain-typed']) {
-      const observation: Observation = { ...observationOf([{ text: '', visible: true }], value), valueWithheld: 'password' }
-      assert.equal(locatorCheck({ matcher: 'toHaveValue', value }).passes(observation), true, value)
-      assert.equal(locatorCheck({ matcher: 'toHaveValue', value: 'wrong' }).actual(observation), 'withheld: the value of a password field (R1)', value)
-    }
-    for (const value of ['', '{{card}}', '{{password}}{{card}}']) {
-      const observation: Observation = { ...observationOf([{ text: '', visible: true }], value), valueWithheld: 'secret' }
-      assert.equal(locatorCheck({ matcher: 'toHaveValue', value }).passes(observation), true, value)
-      assert.equal(locatorCheck({ matcher: 'toHaveValue', value: 'wrong' }).actual(observation), value)
-    }
-  })
-
   test('locatorCheckRecordSchema takes each matcher whole and refuses malformed records', () => {
     const records: LocatorCheckRecord[] = [
       { matcher: 'toBeVisible' },
@@ -354,7 +302,6 @@ describe('reads and waits', () => {
     assert.equal(record.read?.texts?.[0]?.truncated, true)
     assert.equal(record.read?.textsTruncated, true)
     assert.equal(record.read?.textContent?.text.length, 4096)
-    assert.deepEqual(observedRecord({ ...observationOf([]), facts: { withheld: 'password' } }).read, { withheld: 'password' })
     assert.equal(observedRecord(observationOf([])).read, undefined, 'a look no read asked for records no read')
   })
 })
@@ -784,55 +731,13 @@ describe('observedRecord and observation ids', () => {
     })
   })
 
-  test('R1 (D143): withholds password/secure/secret values, withheld text, and withheld read facts', () => {
-    const field = (value: string | null, valueWithheld?: 'password' | 'secret' | 'secure') => ({ ...observationOf([{ text: '', visible: true }], value), ...(valueWithheld === undefined ? {} : { valueWithheld }) })
-    const reversed = observedRecord(field('eulav-2424-drac', 'secret'))
-    assert.equal(reversed.value, null)
-    assert.equal(reversed.valueWithheld, 'secret')
-    assert.equal(JSON.stringify(reversed).includes('eulav'), false)
-    assert.deepEqual(parse(observedRecordSchema, JSON.parse(JSON.stringify(reversed))), { ok: true, value: reversed })
-    for (const value of ['pw-canary-4471-xj', 'plain-typed', '', '{{password}}']) {
-      const record = observedRecord(field(value, 'password'))
-      assert.deepEqual([record.value, record.valueWithheld], [null, 'password'], value)
+  test('observedRecordSchema still reads 0.6.0 records with valueWithheld, textWithheld and read.withheld', () => {
+    const base = observedRecord(observationOf([{ text: '', visible: true }], null))
+    for (const why of ['password', 'secret', 'secure'] as const) {
+      assert.equal(parse(observedRecordSchema, { ...base, valueWithheld: why }).ok, true, why)
     }
-    for (const value of ['', '{{card}}', '{{card}}{{password}}']) {
-      const kept = observedRecord(field(value, 'secret'))
-      assert.deepEqual([kept.value?.text, kept.valueWithheld], [value, undefined], value)
-    }
-    for (const value of ['pw-canary-4471-xj', '\u2022\u2022\u2022\u2022', '', null]) {
-      const record = observedRecord(field(value, 'secure'))
-      assert.deepEqual([record.value, record.valueWithheld], [null, 'secure'], String(value))
-    }
-    assert.deepEqual(
-      [field('Ada'), field('Ada {{card}}', 'secret'), field('{{card', 'secret'), field(null, 'password'), field('', 'password'), field(null, 'secure'), field(null, 'secret')].map(valueWithheldFromRecord),
-      [undefined, 'secret', 'secret', 'password', 'password', 'secure', undefined],
-    )
-    assert.equal(parse(observedRecordSchema, { ...reversed, valueWithheld: 'other' }).ok, false)
-
-    const look = { ...observationOf([{ text: '', visible: true }], 'pw-canary-4471-xj'), valueWithheld: 'password' as const }
-    assert.deepEqual(withValueWithheld(look), { ...look, value: null })
-    const plain = observationOf([{ text: '', visible: true }], 'Ada')
-    assert.equal(withValueWithheld(plain), plain)
-    const placeholder = { ...observationOf([{ text: '', visible: true }], '{{card}}'), valueWithheld: 'secret' as const }
-    assert.equal(withValueWithheld(placeholder), placeholder)
-
-    const typed = 'note-canary-qwer'
-    const textLook = {
-      ...observationOf([{ text: `Key ${typed.toUpperCase()} Saved`, visible: true }]),
-      textWithheld: { text: 'Key [withheld] Saved', items: ['Key [withheld] Saved'] },
-    }
-    const written = textAsWritten(textLook)
-    assert.deepEqual([written.text, written.items, 'textWithheld' in written], ['Key [withheld] Saved', [{ text: 'Key [withheld] Saved', visible: true }], false])
-    const record = observedRecord(textLook)
-    assert.deepEqual([record.text?.text, record.items.map((item) => item.text.text), record.textWithheld], ['Key [withheld] Saved', ['Key [withheld] Saved'], true])
-    assert.deepEqual(parse(observedRecordSchema, JSON.parse(JSON.stringify(record))), { ok: true, value: record })
-    assert.equal(withValueWithheld(textLook).text, 'Key [withheld] Saved')
-    for (const form of [typed, typed.toUpperCase()]) assert.equal(JSON.stringify([record, withValueWithheld(textLook)]).includes(form), false, form)
-    const plainText = observationOf([{ text: 'Saved', visible: true }])
-    assert.equal(textAsWritten(plainText), plainText)
-
-    const withheldFact = { ...observationOf([{ text: '', visible: true }], 'x'), facts: { attribute: '4242 4242', withheld: 'secret' as const } }
-    assert.deepEqual(observedRecord(withheldFact).read, { withheld: 'secret' })
+    assert.equal(parse(observedRecordSchema, { ...base, textWithheld: true, read: { withheld: 'secret' } }).ok, true)
+    assert.equal(parse(observedRecordSchema, { ...base, valueWithheld: 'other' }).ok, false)
   })
 
   test('the schema refuses malformed observation records, and observation ids validate cleanly', () => {

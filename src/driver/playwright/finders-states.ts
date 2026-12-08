@@ -313,11 +313,6 @@ export const checkStatesSource: string = String.raw`
     const content = { left: x, top: y, right: x + element.clientWidth - padding('left') - padding('right'), bottom: y + element.clientHeight - padding('top') - padding('bottom') }
     return { x, y, shown: shownPartOf(element, content) }
   }
-  const attributeOf = (element, name) => {
-    // R1 (D143): a password field, now or at any earlier look (passwordFieldsSource in finders-reads-source.ts).
-    if (isPasswordField(element) && name.toLowerCase() === 'value') return { withheld: 'password' }
-    return { attribute: element.getAttribute(name) }
-  }
   // How the one match's picture stands, read through this world's own image getters, which no script of the page reaches.
   const imageOf = (element) => {
     const target = tagOf(element) === 'PICTURE' ? element.querySelector('img') || element : element
@@ -342,7 +337,7 @@ export const checkStatesSource: string = String.raw`
     if (wanted.editable) facts.editable = editableOf(element)
     if (wanted.empty) facts.empty = emptyOf(element)
     if (wanted.focused) facts.focused = focusedOf(element)
-    if (typeof wanted.attribute === 'string') Object.assign(facts, attributeOf(element, wanted.attribute))
+    if (typeof wanted.attribute === 'string') facts.attribute = element.getAttribute(wanted.attribute)
     if (typeof wanted.css === 'string') facts.css = getComputedStyle(element).getPropertyValue(wanted.css)
     if (wanted.id) facts.id = element.id
     if (wanted.image) facts.image = imageOf(element)

@@ -400,7 +400,9 @@ export default defineConfig({
       const plain = await tried(made, `await page.getByTestId('task-title').fill('${password}')`)
       assert.equal(plain.keep, undefined, "a line that holds a secret's value is never one to keep")
       const look = await looked(made)
-      for (const text of [JSON.stringify(filled), JSON.stringify(plain), JSON.stringify(look), answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer: plain }, now).text]) {
+      const part = await ask(made, { call: 'look', args: { in: `region ${password}` } })
+      assert.ok(!part.ok && part.failure.message.includes('{{password}}'), 'a part that cannot be read is quoted with the secret named')
+      for (const text of [JSON.stringify(filled), JSON.stringify(plain), JSON.stringify(look), JSON.stringify(part), answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer: plain }, now).text]) {
         assert.equal(text.includes(password), false, `no value in ${text}`)
       }
     })

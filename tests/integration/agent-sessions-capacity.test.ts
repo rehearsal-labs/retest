@@ -195,13 +195,12 @@ test('agent sessions: state isolation, pinned references, recipes, frames and ch
     assert.ok(stillThere.ok)
     assert.match(stillThere.page.url ?? '', /\/account$/, 'the refused click opened no page')
 
-    // A look at a password field holding the typed secret gives none of its value, not even the secret's placeholder, and
-    // says the value is a password field's (R1, D143).
+    // A look at a password field holding the typed secret redacts the secret's value to its placeholder (R1).
     assertActed(await fresh.act({ kind: 'goto', url: '/login' }), 'opened the sign-in page')
     assertActed(await fresh.act({ kind: 'fill', ref: await onlyElement(fresh, { by: 'testId', value: 'password' }), value: { secret: 'password' } }), 'typed the password')
     const field = await fresh.observe({ by: 'testId', value: 'password' })
     assert.ok(field.ok)
-    assert.deepEqual([field.look.observation.value, field.look.observation.valueWithheld], [null, 'password'])
+    assert.equal(field.look.observation.value, '{{password}}')
     answers.push(saved.ok ? { savedFrom: saved.state.savedFrom } : saved, field)
     assert.equal(JSON.stringify(answers).includes(TASK_APP_PASSWORD), false, 'no answer holds the password')
     for (const session of [discovery, reproduction, fresh]) assert.ok((await session.end()).ok)

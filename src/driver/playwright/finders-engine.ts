@@ -1,4 +1,4 @@
-import type { LookFacts, ObservedFacts, WithheldFact } from '../../protocol/look-facts.ts'
+import type { LookFacts, ObservedFacts } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import type { NearRequest } from '../../shared/near-match.ts'
 import type { FrameView, InView } from './finders-viewport.ts'
@@ -7,7 +7,7 @@ import { observedItemLimit } from '../../protocol/commands.ts'
 import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
-import { passwordFieldsSource, readFactsSource } from './finders-reads-source.ts'
+import { readFactsSource } from './finders-reads-source.ts'
 import { checkStatesSource } from './finders-states.ts'
 import { frameViewSchema, inViewSchema } from './finders-viewport.ts'
 import { ownPart } from './joined-selector.ts'
@@ -35,29 +35,11 @@ import { pinGoneText } from './pin-gone.ts'
  */
 export const lookEngineName: string = `retest-look-${randomBytes(8).toString('hex')}`
 
-/** The selector that has a document's engine note its password fields, and finds nothing (R1, D143). */
-export const notePasswordsPart: string = ownPart(lookEngineName, 'w')
-
-/**
- * The selector of every field that is a password field now, or was one at any look of its document, as the look engine
- * remembers them (R1, D143): the door's tree reads it, so a field a "show password" button turned to text keeps its
- * value out of the tree as it does out of every look.
- */
-export const passwordFieldsPart: string = ownPart(lookEngineName, 't')
-
-/**
- * The selector of every field of the document Retest typed a secret into, while the page keeps it, as the look engine
- * remembers them (R1): the door's tree reads it, so such a field's value stays out of the tree whatever the page made
- * of the text, grouped or changed in case, as it stays out of every look.
- */
-export const secretFieldsPart: string = ownPart(lookEngineName, 's')
-
 /**
  * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits
  * are written into it; nothing a test or a page gives ever is.
  */
 export const lookEngineSource: string = String.raw`(() => {
-  ${passwordFieldsSource}
   ${checkStatesSource}
   ${readFactsSource}
   const limit = ${observedItemLimit}
@@ -96,18 +78,6 @@ export const lookEngineSource: string = String.raw`(() => {
     for (const child of childrenOf(element)) {
       if (child.nodeType === Node.TEXT_NODE) text += child.data
       else if (child instanceof Element && !skipped.includes(child.localName)) text += textOf(child)
-    }
-    return text
-  }
-  // R1 (D143): an element's text as a record writes it: the text of a field Retest typed a secret into, and of anything
-  // inside one, is [withheld] (finders-reads-source.ts).
-  const withheldText = '[withheld]'
-  const writtenTextOf = (element) => {
-    if ((secretFields.has(element) && holdsTypedText(element)) || insideSecretText(element)) return withheldText
-    let text = ''
-    for (const child of childrenOf(element)) {
-      if (child.nodeType === Node.TEXT_NODE) text += child.data
-      else if (child instanceof Element && !skipped.includes(child.localName)) text += secretFields.has(child) && holdsTypedText(child) ? withheldText : writtenTextOf(child)
     }
     return text
   }
@@ -156,19 +126,19 @@ export const lookEngineSource: string = String.raw`(() => {
   }
   const cleanNear = (value) => value.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
   const nearOf = (near) => {
-    const roots = [document], safe = (text, el) => !text || (el && typedFieldOf(el) !== undefined && holdsTypedValue(text, el)) ? '' : text
+    const roots = [document]
     for (let i = 0; i < roots.length; i += 1) for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot)
     if (near.attr) {
       const seen = new Set()
-      for (const root of roots) for (const el of root.querySelectorAll('[' + near.attr + ']')) { const text = isVisible(el) ? safe(cleanNear(el.getAttribute(near.attr) || ''), el) : ''; if (text && text.length <= 200 && seen.size < 100) seen.add(text) }
+      for (const root of roots) for (const el of root.querySelectorAll('[' + near.attr + ']')) { const text = isVisible(el) ? cleanNear(el.getAttribute(near.attr) || '') : ''; if (text && text.length <= 200 && seen.size < 100) seen.add(text) }
       return [...seen]
     }
     const sought = cleanNear(near.text || ''), lower = sought.toLowerCase()
     let bestExact, bestFold
     if (sought) for (const root of roots) for (const el of root.querySelectorAll('*')) {
       if (skipped.includes(el.localName) || ((el.localName === 'html' || el.localName === 'body') && el.children.length > 0)) continue
-      const text = safe(cleanNear(writtenTextOf(el)), el), exact = text.includes(sought)
-      if (!text || text.length <= sought.length || text.length > 500 || text.includes(withheldText) || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
+      const text = cleanNear(textOf(el)), exact = text.includes(sought)
+      if (!text || text.length <= sought.length || text.length > 500 || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
       if (exact) { if (bestExact === undefined || text.length < bestExact.length) bestExact = text } else if (bestFold === undefined || text.length < bestFold.length) bestFold = text
     }
     return bestExact !== undefined ? [bestExact] : bestFold !== undefined ? [bestFold] : []
@@ -177,38 +147,18 @@ export const lookEngineSource: string = String.raw`(() => {
   // The value and the enabled state are read as Playwright's checks read them (finders-states.ts), and the facts a check
   // or a read asked for in 'wanted' besides (finders-states.ts, finders-reads-source.ts).
   const readOf = (found, flags, wanted) => {
-    // R1 (D143): every password field of the document, and every element this look found, is noted before anything is
-    // read, so a field that was a password field at any look keeps its value out of every record.
-    notePasswordFields()
-    for (const element of found) isPasswordField(retarget(element))
     const hidden = flags.includes('h')
     const shown = (element) => !hidden && isVisible(element)
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: shown(element) }))
     const read = { count: found.length, items, single: null }
-    // R1 (D143): the text as every record writes it, with the text of each field Retest typed a secret into replaced by
-    // [withheld], beside the text the parent judges.
-    const secretText = anySecretText()
-    if (secretText) {
-      const shownItems = found.slice(0, limit).map(writtenTextOf)
-      if (shownItems.some((text, index) => text !== items[index].text)) read.shownItems = shownItems
-    }
     if (flags.includes('k')) read.keys = found.slice(0, limit).map(keyOf)
-    // R1 (D143): the class attributes are withheld whole when one of a password field or a secret field holds its value.
-    const classesWithheld = wanted.classes ? classesWithheldOf(found.slice(0, limit)) : undefined
-    if (wanted.classes && classesWithheld === undefined) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
+    if (wanted.classes) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
     if (wanted.texts) read.facts = textsOf(found, wanted.texts === 'inner')
-    if (classesWithheld !== undefined) read.facts = { ...read.facts, withheld: classesWithheld, holdsFieldValue: true }
     if (found.length === 0 && wanted.near) { const near = nearOf(wanted.near); if (near.length > 0) read.near = near }
     if (found.length !== 1) return read
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }
-    const valueWithheld = valueWithheldOf(element)
-    if (valueWithheld !== undefined) read.single.valueWithheld = valueWithheld
-    if (secretText) {
-      const shownText = writtenTextOf(element)
-      if (shownText !== read.single.text) read.single.shownText = shownText
-    }
-    const facts = withholdTyped({ ...factsOf(element, wanted), ...readFactsOf(element, wanted) }, wanted, element)
+    const facts = { ...factsOf(element, wanted), ...readFactsOf(element, wanted) }
     if (Object.keys(facts).length > 0) read.single.facts = facts
     if (wanted.viewport) read.single.inView = inViewOf(element)
     if (flags.includes('f')) {
@@ -264,32 +214,9 @@ export const lookEngineSource: string = String.raw`(() => {
         const pinned = keyed.get(request)?.deref()
         return pinned !== undefined && pinned.isConnected ? [pinned] : []
       }
-      if (kind === 'm') {
-        secretFields.add(root)
-        return []
-      }
       // A filter's visible: the element itself, when it is shown as a look reads it for toBeVisible, or hidden for v:0.
       if (kind === 'v') return root instanceof Element && isVisible(root) === (request === '1') ? [root] : []
       if (kind === 'n') return [answerElement({ reads: [], page: facts() })]
-      // R1 (D143): this document notes its password fields, as a look does, for a look in another frame (finders.ts).
-      if (kind === 'w') {
-        notePasswordFields()
-        return []
-      }
-      // The door's tree (tree.ts): every field under the root, open shadow roots included, that is a password field now
-      // or was one at any look of this document (R1, D143), noting the document's password fields first, as every look does.
-      if (kind === 't') {
-        notePasswordFields()
-        const fields = []
-        const roots = typeof root.querySelectorAll === 'function' ? [root] : []
-        for (let index = 0; index < roots.length; index += 1) {
-          for (const field of roots[index].querySelectorAll('input')) if (isPasswordField(field)) fields.push(field)
-          for (const element of roots[index].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
-        }
-        return fields
-      }
-      // The door's tree (tree.ts): every field of this document Retest typed a secret into that the page still holds.
-      if (kind === 's') return [...secretFields].filter((field) => field.isConnected)
       throw new Error('Retest asked its look engine for something it does not know')
     },
   }
@@ -304,12 +231,9 @@ export type FrameFacts = { isFrame: boolean; element: string; visible: boolean; 
 
 /**
  * The one match's state, as a look reads it, and the facts a check or a read asked for of it; for `toBeInViewport`, its
- * box and the part of it its own document shows, which Retest cuts by the frames on the way
- * (finders-viewport.ts). `valueWithheld` says the value is a password field's or a field's Retest typed a secret into,
- * which Retest judges and never writes down (R1); `shownText` is its text as a record writes it, when a field Retest
- * typed a secret into changed it.
+ * box and the part of it its own document shows, which Retest cuts by the frames on the way (finders-viewport.ts).
  */
-export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; valueWithheld?: WithheldFact; shownText?: string; facts?: ObservedFacts; inView?: InView }
+export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts; inView?: InView }
 
 /**
  * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
@@ -319,8 +243,6 @@ export type SingleFacts = { visible: boolean; text: string; value: string | null
 export type EngineRead = {
   count: number
   items: { text: string; visible: boolean }[]
-  /** R1 (D143): each listed element's text as a record writes it, when a field Retest typed a secret into changed one. */
-  shownItems?: string[]
   single: SingleFacts | null
   keys?: string[]
   frame?: FrameFacts
@@ -347,13 +269,10 @@ const readSchema: Schema<EngineRead> = s.object({
       value: s.nullable(s.string()),
       checked: s.nullable(s.boolean()),
       enabled: s.boolean(),
-      valueWithheld: s.optional(s.enum(['password', 'secret'])),
-      shownText: s.optional(s.string()),
       facts: s.optional(observedFactsSchema),
       inView: s.optional(inViewSchema),
     }),
   ),
-  shownItems: s.optional(s.array(s.string())),
   keys: s.optional(s.array(s.string())),
   frame: s.optional(frameFactsSchema),
   classes: s.optional(s.array(s.string())),
@@ -446,9 +365,6 @@ export function pinPart(key: string): string {
 export function pinnedAnywherePart(key: string): string {
   return ownPart(lookEngineName, `q:${key}`)
 }
-
-/** The selector part that notes each element the selector before it kept as a field Retest typed a secret into. */
-export const markPart: string = ownPart(lookEngineName, 'm')
 
 /** The selector that answers with the document's address, title and change count alone. */
 export const changesPart: string = ownPart(lookEngineName, 'n')
