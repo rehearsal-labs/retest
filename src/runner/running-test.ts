@@ -1136,7 +1136,9 @@ export class RunningTest {
     try {
       const answer = await page.execute({ kind: 'observe', locator: target, near: true }, budget)
       const near = answer.ok && answer.kind === 'observe' && answer.observation.count === 0 ? notFoundNearDetails(locator, this.#options.redactor?.redactObservation(answer.observation) ?? answer.observation) : {}
-      return Object.keys(near).length === 0 ? problem : { ...problem, details: { ...problem.details, ...near } }
+      // A hint is found in any letter case, so one that holds a secret's value in another case is dropped, not shown.
+      const shown = Object.values(near).some((hint) => this.#options.redactor?.holdsValue(hint, false) === true) ? {} : near
+      return Object.keys(shown).length === 0 ? problem : { ...problem, details: { ...problem.details, ...shown } }
     } catch { return problem }
   }
 
