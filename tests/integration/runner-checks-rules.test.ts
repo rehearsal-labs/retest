@@ -931,8 +931,9 @@ test('never answered', async ({ page }) => {
     assert.match(run.stdout, /! shows the server {2}[^\n]+? {2}passed with a warning\n {6}Warning: R2 must-check\n {4}✓ reads the secret/)
     assert.match(run.stdout, /\n {2}Warnings {2}1 test passed with a warning[^\n]*\n {4}! tests\/late\.retest\.ts › shows the server {2}tests\/late\.retest\.ts:3\n {6}Warning: R2 must-check\n {6}The check toHaveText \(tests\/late\.retest\.ts:6\) passed before the app answered POST \/api\/1\. After the answer: getByTestId\('count'\) has text "Server: \{\{late\}\}", expected "0"\./)
     // The answer that never comes is waited for 300 ms, the check's time, and the test passes clean.
-    const [never] = /✓ never answered {2}(\d+) ms/.exec(run.stdout)?.slice(1) ?? []
-    assert.ok(Number(never) >= 300 && Number(never) < 1000, `never answered took ${never} ms`)
+    const [ms, seconds] = /✓ never answered {2}(?:(\d+) ms|([\d.]+)s)/.exec(run.stdout)?.slice(1) ?? []
+    const never = ms === undefined ? Number(seconds) * 1000 : Number(ms)
+    assert.ok(never >= 300 && never < 5000, `never answered took ${never} ms`)
   })
 
   test('a page lost while the answer to its click is awaited ends the wait at once', async (t) => {

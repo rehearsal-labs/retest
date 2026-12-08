@@ -128,7 +128,7 @@ function main(): void {
   const agentFiles = walkFiles(root, root, rel => rel === 'AGENTS.md' || rel.endsWith('/AGENTS.md')).toSorted();
   const docFiles = walkFiles(join(root, 'docs'), root, rel => rel.endsWith('.md')).toSorted();
   const skillFiles = walkFiles(join(root, 'skill'), root, rel => rel.endsWith('.md')).toSorted();
-  const rootDocs = ['README.md', 'CONTRIBUTING.md'].filter(name => existsSync(join(root, name)));
+  const rootDocs = ['README.md', 'CONTRIBUTING.md', 'CHANGELOG.md'].filter(name => existsSync(join(root, name)));
 
   for (const rel of agentFiles) {
     const budget = rel === 'AGENTS.md' ? ROOT_AGENTS_MAX_BYTES : SCOPED_AGENTS_MAX_BYTES;

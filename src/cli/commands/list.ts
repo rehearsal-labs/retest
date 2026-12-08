@@ -4,7 +4,7 @@ import type { Command } from '../command.ts'
 import { formatLocation } from '../../protocol/location.ts'
 import { defaultTimeouts, mergeTimeouts } from '../../protocol/timeouts.ts'
 import { variantKey } from '../../protocol/variant.ts'
-import { plural, titleWithin } from '../../reporters/format.ts'
+import { plural, testsAndSetups, titleWithin } from '../../reporters/format.ts'
 import { createStyle, visibleLength, type Style } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { listWords } from '../../shared/list-words.ts'
@@ -59,7 +59,6 @@ export const listCommand: Command = {
 function renderList(collected: CollectResult, style: Style): string {
   const lines: string[] = []
   let tests = 0
-  let setups = 0
   let runs = 0
   for (const file of collected.files) {
     if (file.collection === 'failed') continue
@@ -75,12 +74,11 @@ function renderList(collected: CollectResult, style: Style): string {
     if (file.tests.length === 0) lines.push(style.dim('  no tests'))
     lines.push('')
     tests += file.tests.length
-    setups += file.tests.filter((test) => test.setup === true).length
     runs += file.tests.reduce((sum, test) => sum + Math.max(1, test.variants?.length ?? 0), 0)
   }
   const withTargets = runs > tests ? `, ${runs} runs with their targets` : ''
-  const setupsShown = setups === 0 ? '' : ` and ${plural(setups, 'setup')}`
-  lines.push(`${plural(tests - setups, 'test')}${setupsShown} in ${plural(collected.files.length, 'file')}${withTargets}`)
+  const counted = testsAndSetups(collected.files.flatMap((file) => (file.collection === 'failed' ? [] : file.tests)))
+  lines.push(`${counted} in ${plural(collected.files.length, 'file')}${withTargets}`)
   return `${lines.join('\n')}\n`
 }
 

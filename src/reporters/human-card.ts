@@ -1,4 +1,4 @@
-import { truncateText, type SourceLocation, type TruncatedText } from '../protocol/failures.ts'
+import { truncateText, type Failure, type FailureDetail, type SourceLocation, type TruncatedText } from '../protocol/failures.ts'
 import { formatLocation } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { ruleInMessage } from '../protocol/rules.ts'
@@ -77,7 +77,7 @@ function heading(card: FailureCard, style: Style): string {
 // The failure first, then each other host check that failed, then the host checks that never ran.
 function summary(card: FailureCard, style: Style): string[] {
   const lines = card.hostCheck === undefined ? callLines(card, style) : hostCheckLines(card.hostCheck, style)
-  for (const [key, value] of unshownDetails(card)) lines.push(field(key, formatDetail(value)))
+  for (const [key, value] of unshownDetails(card)) if (!saysAgain(card.failure, key, value, recordedValues(card.call))) lines.push(field(key, formatDetail(value)))
   const attempts = describeAttempts(card.test)
   if (attempts !== undefined) lines.push(field('Attempts', attempts))
   for (const check of card.alsoFailedChecks) lines.push('', ...hostCheckLines(check, style))
@@ -86,6 +86,20 @@ function summary(card: FailureCard, style: Style): string[] {
   if (card.evaluations.length > 0) lines.push('')
   for (const { label, value } of card.evaluations) lines.push(field(label, value))
   return lines
+}
+
+// Fields the failure's sentence or the Warnings block says in words, and a lost server's process.
+const saidAbove: ReadonlySet<string> = new Set(['inputSent', 'pid', 'member', 'warned'])
+
+/** Whether the terminal leaves out a failure's detail the lines above say already. result.json and the events keep it. */
+export function saysAgain(failure: Failure | undefined, key: string, value: FailureDetail, values?: RecordedValues): boolean {
+  if (saidAbove.has(key)) return true
+  // An app or a server's address is left out only when the sentence names it: a run can have several.
+  if (key === 'app' || key === 'server') return typeof value === 'string' && (failure?.message ?? '').includes(value)
+  if (key === 'rule') return failure?.details?.['warned'] !== undefined || ruleInMessage(failure?.message ?? '') !== undefined
+  if (key === 'also') return value === `${failure?.class}: ${failure?.message}`
+  const shown = key === 'expected' ? values?.expected : key === 'received' ? values?.actual : undefined
+  return shown !== undefined && typeof value === 'object' && value?.text === shown.text
 }
 
 function callLines(card: FailureCard, style: Style): string[] {

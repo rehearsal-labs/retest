@@ -224,7 +224,7 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 - `--output <dir>`: write the run folder to `<dir>` (must be empty or new) instead of `.retest/runs/<time>`.
 - `--update-screenshots`: rewrite baselines for every `toHaveScreenshot()` check in the run.
 
-The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, adding a `Setups` row when the run has setups. `result.json`, `events.jsonl` and `junit.xml` count setups with tests.
+The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, adding a `Setups` row when the run has setups. The terminal names each file as `1 test and 1 setup`, and its `Checks` row counts the tests' checks only. `result.json`, `events.jsonl` and `junit.xml` count setups with tests.
 
 ## Strict runs and warnings
 
@@ -299,9 +299,9 @@ npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
 | Code | Meaning |
 | --- | --- |
 | `0` | Every selected test passed or ended unsteady, and cleaned up. |
-| `1` | At least one test failed a check, host check, required AI check or strict diagnostics rule. |
-| `2` | Usage error, invalid config, missing secret, setup/collection/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). |
+| `1` | At least one test failed a check, host check, required AI check or strict diagnostics rule, or called a Retest API wrongly (a `usage` failure inside a test, such as a `secret()` where none may go). |
+| `2` | Usage error on the command line, invalid config, a test's call to an API Retest leaves out (`unsupported`, such as `page.evaluate()`), missing secret, setup/collection/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). |
 | `130` | Interrupted by Ctrl+C (SIGINT) or programmatic stop. |
 | `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
 
-Signals (`130`, `143`) take precedence over `2`, and run-level trust failures (`2`) take precedence over `1`. A dead app server in the same run as an unrelated failed test exits `1`, not `2`.
+Signals (`130`, `143`) take precedence over every other code. A failed test makes the run exit `1` beside most reasons for `2`, such as a dead app server or a rule warning in a strict run. Two problems of the run itself still exit `2` beside a failed test: output Retest could not write, and a host check required of a skipped test.

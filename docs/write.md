@@ -82,6 +82,31 @@ test('opens account signed in', { state: 'signed-in' }, async ({ page }) => {
 - Saved state files stay readable only by your user and are deleted when the run ends. `sessionStorage` is not saved.
 - For multiple accounts in one test, declare multiple apps in config and pass `state: { owner: 'owner-state', member: 'member-state' }`.
 
+### A saved sign-in shares one server session
+
+A setup signs in once, and every test that names its state in `{ state }` gets the same cookies.
+The server sees one session, so these tests share whatever the app keeps under it, such as a cart.
+Repeats (`--repeat-each`) and retries (`--retries`) share it too, and each starts where the last one left off.
+A test that adds one item finds two on its second repeat, and a wrong test can pass on its retry.
+
+There are two ways out:
+
+- Give each test its own data, such as a list with a name no other test uses, and check only that data.
+- When a test needs a clean account, sign in inside the test with a request. The server starts a new session at that sign-in, and its cookie goes into the test's own browser context.
+
+```ts
+import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test('adds one item to a new cart', async ({ page }) => {
+  await page.request.post('/login', { form: { user: 'alice', password: secret('password') } })
+  await page.goto('/cart')
+  await page.getByRole('button', { name: 'Add Milk' }).click()
+  await expect(page.getByTestId('count')).toHaveText('1')
+})
+```
+
+A new session helps only with data the app keeps under the session. Data it keeps under the account stays shared, so give that test its own data.
+
 ## Locators
 
 Retest finds a locator's element again before every action and every check. An action needs exactly one match: zero waits for the action timeout, and two or more fail immediately as `ambiguous`.
