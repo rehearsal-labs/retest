@@ -153,6 +153,16 @@ async function check(evaluations: AttemptEvaluations, evidence: EvidenceSelector
 const step = (name = 'save'): EvidenceSelector => ({ kind: 'recording', app: 'web', step: name })
 
 describe('frames of a recorded step', () => {
+  test("a step named with a secret's value reaches the judge and the record by the secret's name", async (t) => {
+    const redactor = new Redactor()
+    redactor.learn('password', 'hunter2')
+    const store = frameStore({ frames: heldFrames(), lost: [], frameIntervalUs: 100_000 })
+    const { evaluations, calls } = await harness(t, { redactor, recordings: recordingsOf({ state: 'recording', store }, { 'types hunter2': { fromUs: 1_000_000, toUs: 1_900_000 } }) })
+    const record = await check(evaluations, [step('types hunter2')])
+    const evidence = record.evidence[0]
+    assert.deepEqual([calls[0]?.frames?.[0]?.step, evidence !== undefined && 'step' in evidence ? evidence.step : undefined], ['types {{password}}', 'types {{password}}'])
+  })
+
   test('reach the judge with their ids, capture times and the stretches with no frame, and are frozen in the run folder', async (t) => {
     const frames = heldFrames().filter((frame) => frame.frameId !== 'f5' && frame.frameId !== 'f6')
     const store = frameStore({ frames, lost: [{ captureUs: 1_450_000, fate: 'dropped' }], captureGaps: [{ fromUs: 1_420_000, toUs: 1_480_000, reason: 'page_hidden' }], frameIntervalUs: 100_000 })

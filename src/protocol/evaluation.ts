@@ -490,11 +490,11 @@ export const hostEvaluationRecordSchema: Schema<HostEvaluationRecord> = s.object
 
 /**
  * The keys of an AI check's parts that hold text a person, a page or a provider wrote: a criterion's requirement, the
- * context, evidence text and labels, the judge's justification, a reason, a warning, and what the evaluator says of the
+ * context, evidence text, labels and steps, the judge's justification, a reason, a warning, and what the evaluator says of the
  * model. A host writes criteria with the run's secrets at hand, and a provider may echo a key into any string it
  * returns, so each is free text wherever a check is recorded.
  */
-export const evaluationTextKeys: ReadonlySet<string> = new Set(['requirement', 'context', 'text', 'label', 'justification', 'reason', 'warning', 'provider', 'model', 'modelRevision'])
+export const evaluationTextKeys: ReadonlySet<string> = new Set(['requirement', 'context', 'text', 'label', 'step', 'justification', 'reason', 'warning', 'provider', 'model', 'modelRevision'])
 
 /**
  * Whether an object is one of an AI check's parts, as an event, a result or `run.started` records it.

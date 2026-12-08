@@ -89,7 +89,7 @@ const mediaBytesCap = 16 * 1024 * 1024
  */
 export async function gatherFrames(options: FramesOptions): Promise<GatheredFrames> {
   const { selector, app, recordings } = options
-  const step = 'step' in selector ? selector.step : undefined
+  const step = 'step' in selector ? options.redact(selector.step) : undefined
   const recording = recordings?.recording(app)
   const unavailable = (kind: FramesProblem['kind'], reason: string, interval?: Interval): GatheredFrames => ({ ok: false, problem: { kind, reason, record: unavailableRecord(options, reason, step, interval) } })
   if (recordings === undefined || recording === undefined) return unavailable('refused', `The run does not record ${app}, so the check has no frames of it. Record ${app} to judge its frames.`)

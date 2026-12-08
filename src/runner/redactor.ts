@@ -27,12 +27,15 @@ const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected',
 
 // A host writes a check's text, name and path itself, and holds the run's secrets, so each is free text wherever
 // a check is recorded. The page is still asked for the text, and the path still matched, as written. A locator's
-// text, name, description, CSS or XPath selector and the text its filters read are matched against the page's own text
-// and attributes, so a test could have copied a value into one. Each step a locator is scoped to, and each step of a
+// text, name, description, test id, CSS or XPath selector and the text its filters read are matched against the page's
+// own text and attributes, so a test could have copied a value into one. Each step a locator is scoped to, and each step of a
 // locator it holds, is a recipe of its own.
 const writtenKeys: readonly { keys: ReadonlySet<string>; holds: (record: Record<string, unknown>) => boolean }[] = [
   { keys: new Set(['text', 'name', 'path']), holds: (record) => parse(hostCheckRecordSchema, record).ok },
-  { keys: new Set(['text', 'name', 'description', 'selector', 'hasText', 'hasNotText']), holds: (record) => parse(locatorRecipeSchema, record).ok },
+  { keys: new Set(['text', 'name', 'description', 'value', 'selector', 'hasText', 'hasNotText']), holds: (record) => parse(locatorRecipeSchema, record).ok },
+  // A step's name comes from a test, and a download's suggested name, and the file kept under it, from a page.
+  { keys: new Set(['name']), holds: (record) => record['type'] === 'step.started' },
+  { keys: new Set(['suggestedFilename', 'path']), holds: (record) => record['type'] === 'download' },
   // An AI check's criteria, context and evidence text come from a test or a host, and its justification, reasons and
   // model names from a provider: each may hold a value.
   { keys: evaluationTextKeys, holds: isEvaluationPart },
