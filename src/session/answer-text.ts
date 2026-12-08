@@ -226,7 +226,7 @@ function lookLines(look: LookAnswer): string[] {
 export function treeOfLook(look: Pick<LookAnswer, 'tree' | 'within'>, hint = ` Look inside one part with in, such as ${look.within === undefined ? "in 'navigation'" : 'a smaller part'}.`): string[] {
   const { tree } = look
   if (tree.state === 'not-read') return wrapLabelled('tree', `not read. ${tree.reason}`, 3)
-  if (tree.lines.length === 0) return [labelled('tree', look.within === undefined ? 'nothing a person can act on, and nothing that announces itself' : 'nothing a person can act on in this part')]
+  if (tree.lines.length === 0) return [labelled('tree', look.within === undefined ? 'no text a person can see, nothing a person can act on, and nothing that announces itself' : 'no text a person can see and nothing a person can act on in this part')]
   const lines = tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line, traceWidth - under.length - 2 * line.depth)}`, traceWidth))
   if (tree.left > 0) lines.push(`${under}and ${tree.left} more.${hint}`)
   return lines

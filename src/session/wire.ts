@@ -178,7 +178,7 @@ export type EndAnswer = { pid: number; sessions: EndedSession[] }
  */
 export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password' | 'secret'; unread?: true }
 
-/** The page's tree as a look read it, at most sixty lines and how many more there were; or why it was not read. */
+/** The page's tree as a look read it, at most 60 elements and 40 lines of text and rows, and how many more there were; or why it was not read. */
 export type LookTree = { state: 'read'; lines: TreeLine[]; left: number } | { state: 'not-read'; reason: string }
 
 /** A console error a look found: its text, and where the page says it came from. */

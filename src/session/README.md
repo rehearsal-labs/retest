@@ -208,8 +208,8 @@ connection closes, as a cancelled MCP request does, stops its call.
 
 - The address, cut to its origin and path with no query (`?…` stands for one), and the title.
 - The tree: Playwright's accessibility snapshot of the page, or of the one part `in` names, kept
-  to what a person can act on and what announces itself, at most sixty lines and a count of the rest
-  (`src/driver/playwright/tree.ts`). A page whose driver reads no tree, as a stand-in browser of Retest's own tests, gets a
+  to what a person can act on, what announces itself, and the text a person can see with its test ids, at most 60
+  elements and 40 lines of text and rows, and a count of the rest (`src/driver/playwright/tree.ts`). A page whose driver reads no tree, as a stand-in browser of Retest's own tests, gets a
   `not-read` tree with the reason.
 - `in` names a part as a line of the look writes it, a role and its name in quotes, such as `region "Cookies"`, or as
   the short trace writes a locator: `testId "notice"`, `label "Email"`, `text "Saved"`, `placeholder "…"`,

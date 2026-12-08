@@ -1,6 +1,7 @@
 import type { TestContext } from 'node:test'
 import type { WebEngine } from '../../src/driver/contract.ts'
 import type { TreeNode } from '../../src/driver/playwright/tree.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { LookAnswer } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -75,6 +76,31 @@ const treeForm = `<!doctype html><html><head><title>Sign in · Tree test</title>
 <section aria-label="Cookies" data-test="cookies"><button>Only necessary cookies</button> <button>Accept all cookies</button></section>
 <iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
 </main></body></html>`
+
+// The text a look lists, page by page as the review of 0.7.0 found it (A to H): a value holding a quote, a value split
+// across two elements with test ids, the closed parts of a row, text around a link or a strong word, and text no person
+// can see. Each value is made up, at least ten characters, so a part of it would be found too.
+const quoteSecret = 'qu"ote-7Rk2vX9m'
+const splitSecret = ['split-W3n', 'q8Lz-5Tc'] as const
+const rowSecret = 'row-pw-Hn4c8Qz2'
+const optionSecret = 'option-Vb7e2Kx9'
+const frameSecret = 'frame-Tq5w3Mz8'
+const hiddenSecret = 'hidden-Pz6r4Ny1'
+const casesPage = `<!doctype html><title>Cases · Tree test</title>
+<h1>Cart</h1>
+<p>Items: <span data-testid="count">2</span></p>
+<p>Total: <span data-testid="total">$12</span></p>
+<p>Read the <a href="/terms">terms</a> before paying.</p>
+<p>Cart total <strong>$46.00</strong></p>
+<p data-testid="quoted">Your code is <b data-testid="code">${quoteSecret}</b> today</p>
+<p>Key: <span data-testid="key-a">${splitSecret[0]}</span><span data-testid="key-b">${splitSecret[1]}</span></p>
+<table><tr><td>Pass</td><td><input type="password" value="${rowSecret}"></td><td><select><option>${optionSecret}</option><option selected>Small</option></select></td><td><iframe srcdoc="<p>${frameSecret}</p>"></iframe></td></tr>
+<tr aria-label="Order 1"><td>Desk lamp</td><td>$32</td></tr><tr data-testid="order-2"><td>Floor lamp</td><td data-testid="price-2">$47</td></tr></table>
+<div role="row">Prefix <span role="cell">A</span></div>
+<p style="width: 0; height: 0; overflow: hidden">Zero ${hiddenSecret}</p>
+<p style="opacity: 0">Clear ${hiddenSecret}</p>
+<p style="position: absolute; left: -9999px">Away ${hiddenSecret}</p>
+<p>Saved</p><button>Saved</button><p data-testid="status">Saved</p>`
 
 const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}${Array.from({ length: 50 }, (_, index) => `<p>Note ${index + 1}</p>`).join('')}`
 
@@ -302,7 +328,7 @@ test('an opened session gives back no check that passed on a locator nothing in 
 
 for (const engine of engines) {
   test(`the page's tree on the Playwright driver, ${engine}`, async (t) => {
-    const site = await servePages(t, { '/form': treeForm, '/many': manyPage })
+    const site = await servePages(t, { '/form': treeForm, '/many': manyPage, '/cases': casesPage })
     const folder = await browserScratchFolder(t)
     const program = engine === 'chromium' ? { executablePath: browserPath() } : {}
     const browser = await launchPlaywright({ engine, ...program, headless: true, logFile: join(folder, 'browser.log') }, setupMs)
@@ -327,10 +353,13 @@ for (const engine of engines) {
         '  link "Home"',
         'heading "Sign in" [level=1]',
         'alert: Wrong password',
-        'text "Items: 2" [testId=count "2"]',
-        `text "Signed in as ${treeEmail}" [testId=who, testId=user "${treeEmail}"]`,
+        'text "Items: 2"',
+        '  text "2" [testId=count]',
+        `text "Signed in as ${treeEmail}" [testId=who]`,
+        `  text "${treeEmail}" [testId=user]`,
         'row "Lamp Price"',
-        'row "Desk $47" [testId=row-1, testId=price "$47"]',
+        'row "Desk $47" [testId=row-1]',
+        '  text "$47" [testId=price]',
         'form "Sign in"',
         `  textbox "Email": ${treeEmail}`,
         `  textbox "Password": ${canaryPassword}`,
@@ -347,6 +376,65 @@ for (const engine of engines) {
       assert.equal(lines.some((each) => each.includes('Frame secret') || each.includes('Help"')), false, "a frame's content is not read")
       assert.equal(JSON.stringify(read).includes(framePassword), false, `no line holds ${framePassword}`)
       assert.equal(read.tree.left, 0)
+    })
+
+    await t.test("lists each text whole, as a locator finds it, with what is inside under it, and redacts it before a cut or a test id's line", async (sub) => {
+      const page = await newPage(sub)
+      const redactor = new Redactor()
+      redactor.learn('quoted', quoteSecret)
+      redactor.learn('split', splitSecret.join(''))
+      redactor.learn('rowPassword', rowSecret)
+      const watch = await ScreenWatch.start(page, (each) => redactor.redact(each), 10_000)
+      sub.after(() => watch.stop())
+      assertOk(await goto(page, '/cases'))
+      const raw = await page.readTree({ limit: 60, texts: 40 }, 10_000)
+      assert.ok(raw.ok, raw.ok ? '' : raw.failure.message)
+      const answer = await lookAt({ id: 's1', app: 'web', page, redactor, readWithinMs: 10_000, watch, looked: false }, {}, undefined)
+      assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+      const look = parse(lookAnswerSchema, answer.answer)
+      assert.ok(look.ok && look.value.tree.state === 'read')
+      const lines = look.value.tree.lines.map(treeLine)
+      const text = answerText({ call: 'look', args: {} }, answer, Date.now()).text
+      sub.diagnostic(text)
+      const expectedLines = [
+        'text "Items: 2"',
+        '  text "2" [testId=count]',
+        'text "Total: $12"',
+        '  text "$12" [testId=total]',
+        'text "Read the terms before paying."',
+        '  link "terms"',
+        'text "Cart total $46.00"',
+        'text "Your code is {{quoted}} today" [testId=quoted]',
+        '  text [testId=code]',
+        'text "Key: {{split}}"',
+        '  text [testId=key-a]',
+        '  text [testId=key-b]',
+        'row "Pass Small"',
+        'row "Order 1"',
+        'row "Floor lamp $47" [testId=order-2]',
+        '  text "$47" [testId=price-2]',
+        'row "Prefix A"',
+        'text "Saved" [testId=status]',
+      ]
+      for (const expected of expectedLines) assert.ok(lines.includes(expected), `the look holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
+      assert.equal(lines.filter((each) => each === 'text "Saved"').length, 0, 'a text a button printed shows is not listed again, unless a test id is on it')
+      for (const value of [quoteSecret, splitSecret.join(''), rowSecret, optionSecret, frameSecret, hiddenSecret]) {
+        assert.equal(textHolds(text, value) || textHolds(JSON.stringify(look.value), value), false, `the look holds nothing of ${value}`)
+      }
+      for (const part of splitSecret) assert.equal(JSON.stringify(look.value).includes(part), false, `no line holds the part ${part}`)
+      const rawLines = raw.tree.nodes.map(treeLine)
+      for (const value of [optionSecret, frameSecret, hiddenSecret]) assert.equal(rawLines.some((each) => each.includes(value)), false, `no line read holds ${value}`)
+      assert.equal(rawLines.some((each) => each.startsWith('row') && each.includes(rowSecret)), false, "a row's line holds nothing of its password field")
+      // Each line's locator finds the one element the line is: by its text, by its test id, and a row by its name.
+      const found = async (locator: LocatorRecipe): Promise<number> => {
+        const result = await page.execute({ kind: 'observe', locator }, 5000)
+        return result.ok && result.kind === 'observe' ? result.observation.count : -1
+      }
+      const texts = ['Items: 2', 'Total: $12', 'Read the terms before paying.', 'Cart total $46.00']
+      const testIds = ['count', 'total', 'order-2', 'price-2']
+      const rows = ['Order 1', 'Floor lamp $47', 'Prefix A']
+      const counts = await Promise.all([...texts.map((each) => found({ by: 'text', text: each })), ...testIds.map((each) => found({ by: 'testId', value: each })), ...rows.map((each) => found({ by: 'role', role: 'row', name: each }))])
+      assert.deepEqual(counts, [...texts, ...testIds, ...rows].map(() => 1), `each locator finds one element: ${JSON.stringify(counts)}`)
     })
 
     await t.test('is cut at its limit with a count of the rest, and narrowed to one part, which must match one element', async (sub) => {
@@ -397,7 +485,7 @@ for (const engine of engines) {
       for (const each of text.split('\n')) sub.diagnostic(each)
       assert.match(text, /\n {2}page {5}http:\/\/127\.0\.0\.1:\d+\/form {2}"Sign in · Tree test"\n/)
       assert.match(text, /\n {13}textbox "Email": \{\{email\}\}\n/)
-      assert.match(text, /\n {11}text "Signed in as \{\{email\}\}" \[testId=who, testId=user "\{\{email\}\}"\]\n/)
+      assert.match(text, /\n {11}text "Signed in as \{\{email\}\}" \[testId=who\]\n {13}text \[testId=user\]\n/, 'a line inside a line the redactor changed keeps only its test id')
       const long = look.value.tree.state === 'read' ? look.value.tree.lines.find((each) => each.name.startsWith('A long note.')) : undefined
       assert.deepEqual([[...(long?.name ?? '')].length, long?.name.endsWith('…')], [120, true], 'a text is cut at 120 characters, with a mark')
       assert.match(text, new RegExp(`\\n {13}textbox "Password": ${canaryPassword}\\n`))

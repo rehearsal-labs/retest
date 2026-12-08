@@ -765,6 +765,7 @@ describe('trust rules (R1-R9)', () => {
     r1Late: 'R1: a secret read from a function after the page showed it is in no text of any file the run wrote, its report and its trace included',
     r1Steps: 'R1: the steps of a failed test that typed a secret into a field that shows it keep no tree of the value, and no text of its report holds it',
     r1StepsLate: 'R1: a secret from a function that the page showed before its first use is in no text of any file of the run',
+    r1StepsCut: "R1: a step's long text keeps a secret whole until the run learns it, and is cut only after it is hidden",
     r1StepsApps: 'R1: a secret one app typed and a second app shows is in no text of the steps of the second app',
     stepsSideBySide: 'each action and check run side by side, on one app and on two, opens on the picture and tree of its own app',
     r2: "R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning",
@@ -1442,6 +1443,11 @@ ${body}
 
   const stepsTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
+test(${JSON.stringify(names.r1StepsCut)}, { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/key-long')
+  await expect(web.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
+})
+
 test(${JSON.stringify(names.r1StepsLate)}, { apps: ['web'] }, async ({ web }) => {
   await web.goto('/key-shown')
   await web.getByLabel('Token').fill(secret('apiKey'))
@@ -1466,6 +1472,8 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
   test(`gate C: R1, the steps a failed test keeps of a secret the page showed, on ${engine.label}`, { timeout: 240_000 }, async (t) => {
     const site = await servePages(t, {
       '/key-shown': stepsPage(`<h1>Key ${stepsKey}</h1><label>Token <input data-testid="token"></label>`),
+      // The key from the 106th character on, across where a look cuts a text, before the next test first reads it.
+      '/key-long': stepsPage(`<p>${'Lamp '.repeat(21)}${stepsKey} ${'and more words '.repeat(12)}</p>`),
       '/shown': shownPage,
       '/seen': stepsPage(`<h1>Token ${password}</h1>`),
       '/web': stepsPage('<h1>Web</h1><button>Web</button>'),
@@ -1491,6 +1499,13 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
     }
     const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
     assert.equal(reported.exit.code, 0, reported.stderr)
+
+    await t.test(names.r1StepsCut, async () => {
+      const [opened] = await stepsOf(names.r1StepsCut)
+      const long = opened?.tree?.state === 'read' ? opened.tree.lines.find((line) => line.role === 'text' && line.name.startsWith('Lamp')) : undefined
+      assert.ok(long !== undefined && long.name.includes('{{apiKey}}') && long.name.endsWith('…'), `the record hides the key whole, then cuts the text: ${JSON.stringify(long)}`)
+      assert.deepEqual(filesHolding(run.output, stepsKey, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run holds the value or a part of it')
+    })
 
     await t.test(names.r1StepsLate, async () => {
       assert.equal((await stepsOf(names.r1StepsLate)).length, 3, 'one step for the goto, one for the fill and one for the check')

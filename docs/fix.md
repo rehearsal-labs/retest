@@ -124,17 +124,19 @@ npx retest session close s1
 Session s1, web, kept by the run of tests/cart.retest.ts:25
   page     http://127.0.0.1:3000/shop  "Lamp shop"
   tree     heading "Lamp shop" [level=1]
-           text "Signed in as sam."
-           link "Help"
-           text "Desk lamp, $47"
-           button "Add Desk lamp to cart"
-           text "Floor lamp, $120"
-           button "Add Floor lamp to cart"
-           text "Bulb, $6"
-           button "Add Bulb to cart"
+           text "Signed in as sam. Help"
+             link "Help"
+           text "Desk lamp, $47 Add to cart"
+             button "Add Desk lamp to cart"
+           text "Floor lamp, $120 Add to cart"
+             button "Add Floor lamp to cart"
+           text "Bulb, $6 Add to cart"
+             button "Add Bulb to cart"
            heading "Cart" [level=2]
-           text "Items: 2" [testId=count "2"]
-           text "Total: $12" [testId=total "$12"]
+           text "Items: 2"
+             text "2" [testId=count]
+           text "Total: $12"
+             text "$12" [testId=total]
            heading "Receipt" [level=2]
            button "Upload a receipt"
   dialogs  none since the screen was kept
@@ -142,10 +144,13 @@ Session s1, web, kept by the run of tests/cart.retest.ts:25
   network  no failed requests since the screen was kept
 ```
 
-- A `text` line gives the text and its test ids. `[testId=total "$12"]` means the element with test id `total` shows `$12` of it, and `[testId=intro]` means the whole text is that element's. Write `getByTestId('total')` or `getByText('Total: $12')` from it.
-- A table row is one `row` line with its cells' text, such as `row "Desk lamp $32.00 1 $32.00"`, as `getByRole('row', { name })` reads it.
-- Text a listed element already shows, such as a button's name, a heading, or a field's label or value, is not listed again. Hidden text and a frame's content are not listed.
-- A look lists at most 60 elements and 40 texts or rows, and counts the rest. Each text is cut at 120 characters, and in the terminal to fit the line. Narrow a long page with `--in`.
+- A `text` line is an element's whole text, as `getByText('Total: $12')` finds it, with its links and bold words. What is inside it is listed under it: a link or a button, and each element with a test id, such as `text "$12" [testId=total]`, which is `getByTestId('total')`. A test id in brackets is always that line's own element's.
+- A table row is one `row` line with the row's name, as `getByRole('row', { name: 'Desk lamp $32.00 1 $32.00' })` finds it, and its cells' test ids under it.
+- A frame, a password field and a list's options other than the chosen one add nothing to a line. Playwright counts a password field's value in a row's name and every option of a list in a text, so a line with one of them is not what `getByRole` or `getByText` finds.
+- When Retest hides a secret in a line, the lines under it show only their test ids, such as `text "Code: {{password}}"` with `text [testId=code-start]` under it.
+- A look lists text a person can see. It leaves out text that is hidden, has no size, is fully transparent, lies left of or above the page, or is in a frame. It still lists text that a box around it hides, such as a closed menu with no height, and text meant for screen readers only.
+- Text a listed element already shows, such as a button's name, a heading, or a field's label or value, is not listed again, unless a test id is on it.
+- A look lists at most 60 elements and 40 texts or rows, and counts the rest. A look cuts each text at 120 characters, and the terminal cuts it to fit the line; a step's record keeps about 200 characters, cut at a space once secrets are hidden. Narrow a long page with `--in`.
 - The step viewer's trees and the MCP `look` tool list the same lines.
 
 - Put the tried line in single quotes in a shell, or pass `--from file.txt` (`--from -` for stdin), so the shell does not expand `$` values.
