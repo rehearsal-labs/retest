@@ -1,3 +1,4 @@
+import type { AppPage } from '../../src/api/app-page.ts'
 import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
@@ -110,32 +111,41 @@ describe("the test's process", () => {
     assert.equal(verdict.failure?.message, 'Nothing to share here.')
   })
 
-  check("secret(), an inbox message's code and its link are sent in a raw test", async () => {
-    const message = new ReceivedMessage({
-      id: 'm1',
-      inbox: 'owner',
-      subject: 'Your code',
-      from: 'noreply@tasks.test',
-      text: 'Code {{code}}, or {{link:1}}',
-      codes: 1,
-      links: [{ text: 'Sign in', origin: 'http://127.0.0.1:4173', path: '/magic/{{link:1}}', token: true }],
-      receivedAt: '2026-11-30T09:00:00.000Z',
-    })
-    const harness = inProcessRun(
-      file,
-      (command) => (command.kind === 'fill' ? { ok: true, kind: 'fill' } : command.kind === 'goto' ? { ok: true, kind: 'goto', url: 'http://127.0.0.1:4173/magic/{{link:1}}' } : undefined),
-      { raw: true },
-    )
+  check('secret() in a raw test fails by name, before any value is read, and sends nothing', async () => {
+    const harness = inProcessRun(file, pageWithText('Sign in'), { raw: true })
     const verdict = await harness.runPage(async ({ page }) => {
       await page.getByLabel('Password').fill(secret('password'))
-      await page.getByLabel('Code').fill(message.code)
-      await page.goto(message.link())
     })
-    assert.equal(verdict.failure, undefined)
-    assert.deepEqual(
-      harness.commands.map((command) => (command.kind === 'fill' ? command.value : command.kind === 'goto' ? command.url : undefined)),
-      [{ secret: 'password' }, { inbox: 'owner', message: 'm1', code: 1 }, { inbox: 'owner', message: 'm1', link: 1, default: true }],
+    assert.equal(verdict.failure?.class, 'usage')
+    assert.equal(verdict.failure?.details?.['rule'], 'R1')
+    assert.equal(
+      verdict.failure?.message,
+      "Refused: R1 secret-stays-out\nsecret(\"password\") is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.\nType it in a test without { raw: true }.",
     )
+    assert.deepEqual(harness.commands, [])
+  })
+
+  check('a secret named before the test, and an inbox message\'s code and link, are refused in a raw test and sent nowhere', async () => {
+    const named = secret('password')
+    const message = new ReceivedMessage({ id: 'm1', inbox: 'owner', subject: 'Your code', from: 'noreply@tasks.test', text: 'Code {{code}}, or {{link:1}}', codes: 1, links: [{ text: 'Sign in', origin: 'http://127.0.0.1:4173', path: '/magic/{{link:1}}', token: true }], receivedAt: '2026-11-30T09:00:00.000Z' })
+    const tried: { what: string; failure: Failure | undefined }[] = []
+    const acts: [string, (page: AppPage) => Promise<void>][] = [
+      ['a secret', (page) => page.getByLabel('Password').fill(named)],
+      ['a code', (page) => page.getByLabel('Code').fill(message.code)],
+      ['a link', (page) => page.goto(message.link())],
+    ]
+    for (const [what, act] of acts) {
+      const harness = inProcessRun(file, pageWithText('Sign in'), { raw: true })
+      const verdict = await harness.runPage(async ({ page }) => {
+        await act(page)
+      })
+      tried.push({ what, failure: verdict.failure })
+      assert.deepEqual(harness.commands, [], `${what} reached no page`)
+    }
+    assert.deepEqual(tried.map(({ failure }) => failure?.details?.['rule']), ['R1', 'R1', 'R1'])
+    assert.match(tried[0]?.failure?.message ?? '', /^Refused: R1 secret-stays-out\nfill\(\) of secret\("password"\) is refused: this test has raw Playwright access/)
+    assert.match(tried[1]?.failure?.message ?? '', /^Refused: R1 secret-stays-out\nfill\(\) of an inbox message's code is refused/)
+    assert.match(tried[2]?.failure?.message ?? '', /^Refused: R1 secret-stays-out\ngoto\(\) of a link from an inbox is refused/)
   })
 })
 
@@ -166,9 +176,11 @@ describe('the parent before a raw test starts', () => {
     assert.match(start(mac)?.message ?? '', /^Not supported: raw\nRetest's macOS app driver cannot hand a test its own driver object\./)
   })
 
-  check('allows a target that gives its pages HTTP credentials from a secret', () => {
+  check('refuses it on a target that gives its pages HTTP credentials from a secret', () => {
     const guarded: LoadedTarget = { ...web, context: { httpCredentials: { username: 'qa', password: { secret: 'password' } } } }
-    assert.equal(start(guarded), undefined)
+    const refused = start(guarded)
+    assert.equal(refused?.details?.['rule'], 'R1')
+    assert.match(refused?.message ?? '', /gives its pages HTTP credentials from a secret, and a test with raw Playwright access is typed no secret\./)
   })
 })
 
@@ -217,35 +229,32 @@ describe("the parent's answer to page.raw()", () => {
     await run.finish()
   })
 
-  check('types a secret in a raw test through fillSecret', async () => {
+  check("types no secret in a raw test, whatever the test's process sends, and reads no value", async () => {
     let read = 0
     const raw = new AttemptRaw(new Map([['page', shareable('/tmp/x.sock')]]), (text) => text)
     const run = await scriptedTest({ raw, fillSecret: async () => {
       read += 1
-      return { ok: true, command: { kind: 'fill', locator: { by: 'testId', value: 'password' }, value: 'secret-value' } }
+      return { ok: true, command: { kind: 'fill', locator: { by: 'testId', value: 'password' }, value: 'never' } }
     } })
     const answer = await run.command(1, { kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })
-    assert.equal(answer.ok, true)
-    assert.equal(read, 1)
-    assert.deepEqual(run.page.typed, [{ value: 'secret-value', url: undefined }])
+    assert.equal(answer.ok, false)
+    assert.equal(!answer.ok && answer.failure.details?.['rule'], 'R1')
+    assert.equal(read, 0)
+    assert.deepEqual(run.page.typed, [])
     await run.finish()
   })
 })
 
 describe('the stamp a result carries', () => {
-  check('names what a test that used raw access loses, and still reads the 0.6.0 secrets entry', () => {
+  check('names what a test that used raw access loses, and reads as one sentence in a report', () => {
     const stamp = rawAccessStamp()
-    assert.deepEqual(stamp, { loses: ['R7', 'R8', 'calls'] })
+    assert.deepEqual(stamp, { loses: ['R7', 'R8', 'calls', 'secrets'] })
     assert.deepEqual(parse(rawAccessRecordSchema, stamp), { ok: true, value: stamp })
-    assert.deepEqual(parse(rawAccessRecordSchema, { loses: ['R7', 'R8', 'calls', 'secrets'] }), { ok: true, value: { loses: ['R7', 'R8', 'calls', 'secrets'] } })
     assert.equal(parse(rawAccessRecordSchema, { loses: ['R9'] }).ok, false)
-    const expected = [
-      "R7's guard let the test's own typing through Playwright reach the page",
-      'R8 is not enforced for the dialogs, windows and file pickers the test took itself',
-      'Retest recorded what the page did, not each call the test made through Playwright',
-    ]
-    assert.equal(describeRawAccess(stamp), `${expected[0]}; ${expected[1]}; and ${expected[2]}.`)
-    assert.equal(describeRawAccess({ loses: ['R7', 'R8', 'calls', 'secrets'] }), `${expected.join('; ')}; and the test was typed no secret.`)
+    assert.equal(
+      describeRawAccess(stamp),
+      "R7's guard let the test's own typing through Playwright reach the page; R8 is not enforced for the dialogs, windows and file pickers the test took itself; Retest recorded what the page did, not each call the test made through Playwright; and the test was typed no secret.",
+    )
   })
 
   check('rides on a result and its test.finished as an optional key of its own', () => {

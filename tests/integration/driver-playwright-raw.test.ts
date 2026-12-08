@@ -15,8 +15,8 @@ import { browserPath } from '../support/test-browser.ts'
 // Lane D9: raw Playwright access through a real `retest run`, on Chromium, Firefox and WebKit, by probe A5's route. A test
 // with { raw: true } takes Playwright's own page with page.raw(), in a browser launched for it alone, and evaluates a
 // script there; its result says raw access was used. Retest still hears the page's dialogs: one the test answers itself
-// is let through, one nobody answers fails the test as any dialog nothing waited for does. A raw test may type a secret
-// while its value reaches no file of the run, and a test without raw access in the same run types the secret in the shared
+// is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
+// the value reaches no file of the run, while a test without raw access in the same run types the secret in the shared
 // browser. A test with two apps gets a browser for each, and a window and a file picker are a raw test's own to take. A
 // run refuses a raw test before any browser starts unless --no-strict lets it run, and a run killed outright leaves no
 // raw browser behind.
@@ -132,10 +132,7 @@ test('never calls page.raw()', { raw: true }, async ({ page }) => {
 
 test('types a secret with raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
-  const playwrightPage = await page.raw()
-  expect(await playwrightPage.evaluate(() => document.title)).toBe('Shop')
   await page.getByLabel('Password').fill(secret('password'))
-  await expect(page.getByTestId('typed')).toHaveText('typed')
 })
 
 test('types the secret without raw access', async ({ page }) => {
@@ -145,7 +142,7 @@ test('types the secret without raw access', async ({ page }) => {
 })
 `
 
-test('chromium: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and both raw and plain tests type a secret cleanly', { timeout: 180_000 }, async (t) => {
+test('chromium: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one', { timeout: 180_000 }, async (t) => {
   const { root } = await project(t, 'chromium', tests)
   const run = await runProject(t, root, { env: runEnvironment(t), args: ['--no-strict'] })
   for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
@@ -183,9 +180,10 @@ test('chromium: a raw test evaluates a script on its own browser and passes stam
   assert.equal(kept.status, 'passed', kept.failure?.message)
   assert.equal(rawAccessUsed(kept), false, 'a raw test that never took the page loses nothing, and its result says nothing of raw access')
 
-  const rawSecret = testNamed(run, 'types a secret with raw access')
-  assert.equal(rawSecret.status, 'passed', rawSecret.failure?.message)
-  assert.deepEqual(rawSecret.rawAccess, rawAccessStamp())
+  const refused = testNamed(run, 'types a secret with raw access')
+  assert.equal(refused.status, 'failed')
+  assert.equal(refused.failure?.details?.['rule'], 'R1')
+  assert.match(refused.failure?.message ?? '', /^Refused: R1 secret-stays-out\nsecret\("password"\) is refused: this test has raw Playwright access/)
 
   const plain = testNamed(run, 'types the secret without raw access')
   assert.equal(plain.status, 'passed', plain.failure?.message)
@@ -195,7 +193,7 @@ test('chromium: a raw test evaluates a script on its own browser and passes stam
   // process ids are not counted, since Windows hands an ended process's id to the next one soon.
   const started = eventsOf(run.events, 'browser.started')
   assert.equal(started.length, 8, `eight browsers started: ${started.map((event) => event.pid).join(', ')}`)
-  assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 6, 'six browsers were shared, the ones whose tests called page.raw()')
+  assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 5, 'five browsers were shared, the ones whose tests called page.raw()')
   // Condition 4: the file bind writes, which names the endpoint and holds the launch options, was found and removed.
   assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
   assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
@@ -304,7 +302,7 @@ test('asks for the raw page of a window', { apps: ['owner'], raw: true }, async 
   assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
 })
 
-// Cross-engine smoke: verifies shared socket, guard handoff, stamp, bind cleanup, and secrets on Firefox & WebKit.
+// Cross-engine smoke: verifies shared socket, guard handoff, stamp, bind cleanup, and R1 secret refusal on Firefox & WebKit.
 const crossEngineRawTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
 test('evaluates and types through raw access', { raw: true }, async ({ page }) => {
@@ -319,19 +317,20 @@ test('evaluates and types through raw access', { raw: true }, async ({ page }) =
 test('types a secret with raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Password').fill(secret('password'))
-  await expect(page.getByTestId('typed')).toHaveText('typed')
 })
 `
 
 for (const engine of ['firefox', 'webkit'] as const) {
-  test(`${engine}: raw access shares its browser cleanly, passes stamped, and types secrets without leaking them`, { timeout: 180_000 }, async (t) => {
+  test(`${engine}: raw access shares its browser cleanly, passes stamped, and refuses secrets under R1`, { timeout: 180_000 }, async (t) => {
     const { root } = await project(t, engine, crossEngineRawTests)
     const run = await runProject(t, root, { env: runEnvironment(t), args: ['--no-strict'] })
     const raw = testNamed(run, 'evaluates and types through raw access')
     assert.equal(raw.status, 'passed', raw.failure?.message)
     assert.deepEqual(raw.rawAccess, rawAccessStamp())
-    const secretTest = testNamed(run, 'types a secret with raw access')
-    assert.equal(secretTest.status, 'passed', secretTest.failure?.message)
+    const refused = testNamed(run, 'types a secret with raw access')
+    assert.equal(refused.status, 'failed')
+    assert.equal(refused.failure?.details?.['rule'], 'R1')
+    assert.match(refused.failure?.message ?? '', /^Refused: R1 secret-stays-out\nsecret\("password"\) is refused: this test has raw Playwright access/)
     assert.equal(eventsOf(run.events, 'browser.started').length, 2)
     assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 1)
     assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)

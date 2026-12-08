@@ -1,6 +1,9 @@
 import type { SecretName } from '../config/register.ts'
 import { inspect } from 'node:util'
+import { withLocation } from '../protocol/failures.ts'
+import { rawTestSecret } from '../protocol/raw-access.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
+import { currentScope } from './context.ts'
 import { formatValue } from './format-value.ts'
 import { misuse } from './misuse.ts'
 
@@ -48,5 +51,9 @@ export function secret(name: SecretName): Secret {
   // Read as JavaScript passed it: a registered config narrows the type, not what arrives.
   const given: unknown = name
   if (typeof given !== 'string' || given === '') throw misuse(`secret() takes the name of a secret from the config, received ${formatValue(given)}.`)
+  // A test that holds Playwright's page can read every field, so it is typed no secret (R1), and is told so here,
+  // before any value is read.
+  const run = currentScope()?.run
+  if (run?.raw === true) throw run.fail(withLocation(rawTestSecret(`secret(${JSON.stringify(given)})`), run.location()))
   return new Secret(given)
 }
