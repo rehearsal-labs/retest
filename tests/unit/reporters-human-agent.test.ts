@@ -692,14 +692,14 @@ describe('variants and targets in human and agent reports', () => {
     )
   })
 
-  test('prints a line for each target when there are several, and counts across them', () => {
+  test('prints a line for each target when there are several, counting setups apart as the summary does', () => {
     const stdout = human(variantRun(root))
     assert.equal(
       stdout.slice(stdout.indexOf('\n  web=chromium  Chrome 154.0.7195.41  ')),
       [
         '',
-        '  web=chromium  Chrome 154.0.7195.41                        ✓ 2 passed             1.1s',
-        '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed · 1 passed  5.9s',
+        '  web=chromium  Chrome 154.0.7195.41                        ✓ 1 passed  1.1s',
+        '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed  5.9s',
         '',
         '  Tests   1 failed · 1 passed across 2 targets',
         '  Setups  2 passed',
@@ -736,7 +736,7 @@ describe('variants and targets in human and agent reports', () => {
     assert.match(stdout, /\n {2}Not run\n {4}tests\/tasks\.retest\.ts › signs in {2}web=chromium\n/)
     assert.match(stdout, /\n {2}Run failed\n {4}Setup failed\n {4}The server for web did not answer/)
     assert.equal(stdout.split('did not answer').length, 3, 'once as it happened and once as the run failure')
-    assert.match(stdout, /\n {2}web=chromium {2}! 2 not run {2}0 ms\n/)
+    assert.match(stdout, /\n {2}web=chromium {2}! 1 not run {2}0 ms\n/)
   })
 
   test('colours the variant, with the same words', () => {

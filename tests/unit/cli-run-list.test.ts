@@ -885,7 +885,7 @@ describe('list with a config', () => {
         '    apps    web, admin',
         '    targets admin=chromium,web=chromium · admin=chromium,web=pixel',
         '',
-        '2 tests in 1 file, 4 runs with their targets',
+        '1 test and 1 setup in 1 file, 4 runs with their targets',
         '',
       ].join('\n'),
     )

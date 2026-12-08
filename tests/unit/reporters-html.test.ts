@@ -111,6 +111,10 @@ describe('the HTML report of a failed run', async () => {
   test('lists every test, the passed one closed under its heading', async () => {
     assert.match(html, /<details class="test" id="test-2" data-test-id="examples\/task\.retest\.ts &gt; shows the count" data-status="passed"/)
     assert.match(visible(html), /✓ Passed examples\/task\.retest\.ts › shows the count/)
+    const asSetup = <T extends { name: string }>(test: T): T => (test.name === 'shows the count' ? { ...test, setup: true } : test)
+    const setup = events.map((event) => (event.type === 'test.started' ? asSetup(event) : event.type === 'collection.completed' ? { ...event, tests: event.tests.map(asSetup) } : event))
+    const labelled = visible(await reportOf(writeFolder(root, 'setup', { events: setup, result: resultOf(setup) })))
+    assert.equal(labelled.split('shows the count (setup)').length, 3, 'the All tests table and the Other tests list both call the setup a setup')
   })
 
   test('is one file that loads nothing from outside it', async () => {

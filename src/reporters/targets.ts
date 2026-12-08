@@ -156,11 +156,13 @@ export function targetSummaries(result: RunResult, targets: RunTargets): TargetS
     if (test.variant === undefined || Object.keys(test.variant).length === 0) continue
     const key = variantKey(test.variant)
     const summary = summaries.get(key) ?? { label: key, browser: variantBrowser(test.variant, targets), counts: noCounts(), warned: 0, raw: 0, durationMs: 0 }
+    summary.durationMs += test.durationMs
+    summaries.set(key, summary)
+    // A setup is counted apart from the tests, as the summary counts it.
+    if (test.setup === true) continue
     addToCounts(summary.counts, test.status)
     if (isWarned(test)) summary.warned += 1
     if (passedWithRawAccess(test)) summary.raw += 1
-    summary.durationMs += test.durationMs
-    summaries.set(key, summary)
   }
   return [...summaries.values()]
 }
