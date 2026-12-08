@@ -52,7 +52,7 @@ jobs:
 
 Retest never disables Chrome's sandbox. Ubuntu 23.10 and later (including GitHub's `ubuntu-24.04` runners) restrict unprivileged user namespaces with AppArmor. Ubuntu ships a profile for Google Chrome at `/opt/google/chrome/chrome`, but not for Playwright's Chromium under `~/.cache/ms-playwright`.
 
-Outside a container, a run of Playwright's Chromium stops with Chrome's sandbox error and prints the two AppArmor commands that write and load a profile for the exact Playwright Chromium binary (or headless shell). `retest init --ci github` includes an AppArmor step after installing Chromium (not yet run on GitHub). [`.github/workflows/ubuntu-sandbox.yml`](../.github/workflows/ubuntu-sandbox.yml) verifies those commands on `ubuntu-24.04`.
+Outside a container, a run of Playwright's Chromium stops with Chrome's sandbox error and prints the two AppArmor commands that write and load a profile for the exact Playwright Chromium binary (or headless shell). `retest init --ci github` includes an AppArmor step after installing Chromium (not yet run on GitHub). [`.github/workflows/ubuntu-sandbox.yml`](https://github.com/rehearsal-labs/retest/blob/main/.github/workflows/ubuntu-sandbox.yml) verifies those commands on `ubuntu-24.04`.
 
 You can also run Retest in Docker with the seccomp profile below. `chrome()` outside a container on Ubuntu is not yet checked.
 
@@ -71,7 +71,7 @@ docker run --rm --init --cap-drop ALL \
   <image> npx retest run
 ```
 
-Docker gives `/dev/shm` 64 MB by default; pass `--shm-size` for large pages on Google Chrome. Retest's own Linux CI runs through [`docker/linux/Dockerfile`](../docker/linux/Dockerfile) and [`docker/linux/run.sh`](../docker/linux/run.sh).
+Docker gives `/dev/shm` 64 MB by default; pass `--shm-size` for large pages on Google Chrome. Retest's own Linux CI runs through [`docker/linux/Dockerfile`](../docker/linux/Dockerfile) and [`docker/linux/run.sh`](https://github.com/rehearsal-labs/retest/blob/main/docker/linux/run.sh).
 
 ## Reports and GitHub Actions
 

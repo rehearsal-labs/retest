@@ -66,7 +66,7 @@ npx retest run
 - [Phones and desktop](docs/phones-and-desktop.md): iOS simulators, macOS apps, Electron and Android status.
 - [Coding agents](docs/coding-agents.md): `--keep`, `retest session`, skills and `retest mcp`.
 - [Reference](docs/reference/README.md): full CLI, config, API, matcher, artifact and host lists.
-- [Architecture](docs/architecture.md) and [Contributing](CONTRIBUTING.md).
+- [Architecture](https://github.com/rehearsal-labs/retest/blob/main/docs/architecture.md) and [Contributing](https://github.com/rehearsal-labs/retest/blob/main/CONTRIBUTING.md).
 
 ## License
 
