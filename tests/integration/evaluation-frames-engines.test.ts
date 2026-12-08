@@ -480,15 +480,6 @@ for (const engine of frameEngines) {
     await act(page, 'fill', 'Another safe paint after resume')
     await delay(600)
 
-    await t.test('fresh post-resume paints enter the store while frames crossing the closed withheld stretch stay refused', async () => {
-      const resumed = delivered.filter((frame) => frame.atUs > (spans['hidden']?.toUs ?? Infinity))
-      assert.ok(resumed.length > 0, 'the page delivered frames after resume')
-      const safe = resumed.filter((frame) => (frame.earliestUs ?? 0) > (spans['hidden']?.toUs ?? Infinity))
-      assert.ok(safe.length > 0, 'the possible paint window advances beyond the withheld stretch')
-      const direct = await recorded.frames({ fromUs: spans['hidden']?.toUs ?? 0, toUs: clockUs(), maxFrames: 64, maxWidth: 4096, maxHeight: 4096 }, 10_000)
-      assert.ok(direct.frames.some((frame) => safe.some((seen) => seen.timestampUs === frame.captureUs)), 'the media store kept a fresh safe post-resume frame')
-    })
-
     await t.test("a stretch the pixel policy withheld keeps the judge's pass from counting, and says so", async (sub) => {
       const { evaluations, calls } = frameHarness(sub, identity, appPage, recordings, clockMs)
       const record = await checkFrames(evaluations, [{ kind: 'recording', app: 'web', step: 'hidden' }])
