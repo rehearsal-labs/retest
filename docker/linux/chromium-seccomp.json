@@ -1,5 +1,5 @@
 {
-	"comment": "Docker's default seccomp profile, from github.com/moby/profiles seccomp v0.2.3 (Apache-2.0), as Docker 29 uses it. Changed for Retest: the five rules whose comments begin \"Added for Chromium\" let Chromium's sandbox create the user, PID and network namespaces it makes and chroot inside them, and nothing else. See docs/guide.md, \"Run in a container\".",
+	"comment": "Docker's default seccomp profile, from github.com/moby/profiles seccomp v0.2.3 (Apache-2.0), as Docker 29 uses it. Changed for Retest: the five rules whose comments begin \"Added for Chromium\" let Chromium's sandbox create the user, PID and network namespaces it makes and chroot inside them, and nothing else. See docs/ci.md, \"Run in a Docker container\".",
 	"defaultAction": "SCMP_ACT_ERRNO",
 	"defaultErrnoRet": 1,
 	"archMap": [

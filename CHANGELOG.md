@@ -69,6 +69,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 - **Mac apps on macOS 26.** Retest finds a Mac app it launched on macOS 26, where `lsappinfo` prints the pid and bundle id in another form than on macOS 27; before, the launch failed with `"the app's process was not seen within 5000 ms"` ([Phones and desktop](docs/phones-and-desktop.md#ios-simulators-and-macos-apps)).
 - **Failure cards print words, not field names.** The terminal card leaves out a field its sentences already say, such as `inputSent`, `rule`, `warned`, `member`, a lost server's `pid`, an app or a server's address the sentence names, and a secret check's values again. `result.json` and the events keep every field. A page that does not answer says to run `npx retest doctor` to check the browser.
 - **The terminal counts setups apart everywhere.** A file's line at the start of a run reads `1 test and 1 setup`, or `1 setup` when only its setup runs. The `Checks` row counts the tests' checks, not the setups'.
+- **A Dockerfile for your tests.** The Docker section gives a whole `Dockerfile` on `node:24-trixie-slim`. It installs the browsers as root into `/ms-playwright`, where the `node` user that runs the tests finds them, and names the seccomp profile's path in `node_modules`. The shipped `docker/linux/Dockerfile` and seccomp profile point at that section, not at a `docs/guide.md` that does not exist ([Run in a Docker container](docs/ci.md#run-in-a-docker-container)).
 
 ### Not checked
 
