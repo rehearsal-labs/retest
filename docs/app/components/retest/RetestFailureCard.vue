@@ -5,17 +5,18 @@
 <script setup lang="ts">
 import { colourCardLine } from './RetestTerminalLines.vue';
 
-// What `retest run` prints for the README's failing task run: the app drops
-// the last letter of the saved title. Retest's own human reporter printed it
-// from that run's events, which the inspect view beside it reads too, so the
-// three views of the failure are one run. Its text and spacing are Retest's,
-// unchanged except where 0.7.0 prints differently: the longer Compared line
-// and no Scope line. The page only colours it (colourCardLine).
-const CARD = `  ✗ examples/task.retest.ts › saves a task  5.4s
+// What `npx retest run examples/task.retest.ts` printed for the README's task
+// test with Retest 0.7.0, the quick start's config (`web: chrome()`) and
+// headless Google Chrome, against fixtures/task-app in its broken mode, which
+// drops the last letter of the saved title. The inspect view beside it reads
+// this run's folder. The header and the test's line above the card are left
+// out; the rest is Retest's text and spacing, unchanged. The page only colours
+// it (colourCardLine).
+const CARD = `  ✗ examples/task.retest.ts › saves a task  5.3s
 
     Check failed     toHaveText
     Locator          getByTestId('saved-task')
-    Page             "Tasks" at http://127.0.0.1:50535/
+    Page             "Tasks" at http://127.0.0.1:64042/
     - Expected       "Release checklist"
     + Received       "Release checklis"
     Compared         whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space
@@ -27,15 +28,15 @@ const CARD = `  ✗ examples/task.retest.ts › saves a task  5.4s
     › 7 │   await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
       8 │ })
 
-    Screenshot       .retest/runs/2026-10-15T09-15-00.000Z/artifacts/saves-a-task-failure.png
-    Diagnostics      page: console empty · network 2 requests · .retest/runs/2026-10-15T09-15-00.000Z/diagnostics/m4t8k2q9vx-page.jsonl
-    Rerun            npx retest run examples/task.retest.ts:3 --browser "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --base-url http://127.0.0.1:50535
-    Inspect          npx retest inspect .retest/runs/2026-10-15T09-15-00.000Z --test "examples/task.retest.ts > saves a task"
+    Screenshot       .retest/runs/2026-12-08T21-05-37.624Z/artifacts/examples-task-retest-ts-sa-2i509v6rzrjac-pupjyt7d4j-web-1fszmh3anyupd-failure.png
+    Diagnostics      web: console empty · network 2 requests · .retest/runs/2026-12-08T21-05-37.624Z/diagnostics/examples-task-retest-ts-sa-2i509v6rzrjac-pupjyt7d4j-web-1fszmh3anyupd.jsonl
+    Rerun            npx retest run examples/task.retest.ts:3
+    Inspect          npx retest inspect .retest/runs/2026-12-08T21-05-37.624Z --test "examples/task.retest.ts > saves a task"
 
   Tests   1 failed
   Checks  1 failed
-  Time    7.4s
-  Output  .retest/runs/2026-10-15T09-15-00.000Z
+  Time    6.4s
+  Output  .retest/runs/2026-12-08T21-05-37.624Z
   Exit    1`;
 
 const lines = CARD.split('\n').map(colourCardLine);

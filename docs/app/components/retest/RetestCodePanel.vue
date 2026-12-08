@@ -120,23 +120,22 @@ test('saves a task', async ({ page }) => {
   await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
 })`;
 
-// What `retest run` prints when the browser test passes, as Retest's own
-// human reporter (src/reporters/human.ts) printed it from the events of a
-// passing run with the quick start's config (`web: chrome()`), validated
-// against Retest's event schema. Its text and spacing are the reporter's,
-// unchanged. The time is the example's own illustration, not a measured
-// benchmark figure, and the run folder is shortened where the README shortens
-// it. The blank line Retest prints before the header and the two after the
-// summary are left out.
-const WEB_OUTPUT = `  retest 0.2.0
+// What `npx retest run tests/task.retest.ts` printed when the browser test
+// passed: Retest 0.7.0, the quick start's config (`web: chrome()`), headless
+// Google Chrome and the task app from fixtures/task-app, on 9 December 2026.
+// Its text and spacing are the reporter's, unchanged. The times are that one
+// run's, not a benchmark figure, and the run folder is shortened where the
+// README shortens it. The blank line Retest prints before the header and the
+// one after the summary are left out.
+const WEB_OUTPUT = `  retest 0.7.0
 
   tests/task.retest.ts  1 test
-  started web=chrome  Chrome 154.0.7195.41
-    ✓ saves a task  812 ms
+  started web=chrome  Chrome 158.0.8127.108
+    ✓ saves a task  257 ms
 
   Tests   1 passed
   Checks  1 passed
-  Time    2.4s
+  Time    1.5s
   Output  .retest/runs/…
   Exit    0`;
 

@@ -20,10 +20,10 @@ export const RETEST_BENCHMARK_URL = `${RETEST_REPOSITORY_URL}/tree/main/benchmar
  * page is taken from it.
  */
 export const RETEST_SPEED = {
-  oneTest: '1.2 s',
-  twentyTests: '6.2 s',
-  twentyTestsWaiting: '12.8 s',
-  measuredOn: '15 October 2026',
+  oneTest: '1.5 s',
+  twentyTests: '5.2 s',
+  twentyTestsWaiting: '13.4 s',
+  measuredOn: '9 December 2026',
   machine: 'Apple M4 Max',
 } as const;
 

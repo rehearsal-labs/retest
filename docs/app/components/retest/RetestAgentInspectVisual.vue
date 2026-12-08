@@ -61,13 +61,13 @@ import { colourAgentLine, toneClass } from './RetestTerminalLines.vue';
 type ReportLine = { text: string; at: number; failed?: boolean; next?: boolean };
 type AnswerLine = { text: string; at: number };
 
-// The report's first lines and its last, the command it hands over, as Retest's
-// agent reporter printed them for the run.
+// The report's first lines and its first next command, the one that reads the
+// run, as Retest 0.7.0's agent reporter printed them for the run.
 const REPORT: ReportLine[] = [
-  { text: 'retest: 1 failed (1) in 7.4s, exit 1', at: 0, failed: true },
+  { text: 'retest: 1 failed (1) in 6.4s, exit 1', at: 0, failed: true },
   { text: 'fail examples/task.retest.ts:7 saves a task', at: 120 },
   { text: '  check_failed toHaveText getByTestId(\'saved-task\')', at: 240 },
-  { text: 'next: npx retest inspect .retest/runs/2026-10-15T09-15-00.000Z --test "examples/task.retest.ts > saves a task" --json', at: 600, next: true },
+  { text: 'next: npx retest inspect .retest/runs/2026-12-08T21-05-56.418Z --test "examples/task.retest.ts > saves a task" --json', at: 600, next: true },
 ];
 
 /** Lines of the answer left out between the ones shown. */
@@ -77,12 +77,11 @@ const SKIPPED = '…';
 // record in the run's events, word for word, set back to the answer's edge.
 const ANSWER: AnswerLine[] = [
   { text: '"matcher": "toHaveText",', at: 1300 },
-  { text: SKIPPED, at: 1380 },
-  { text: '"expected": {', at: 1460 },
-  { text: '  "text": "Release checklist",', at: 1540 },
-  { text: SKIPPED, at: 1620 },
-  { text: '"actual": {', at: 1700 },
-  { text: '  "text": "Release checklis",', at: 1780 },
+  { text: '"expected": {', at: 1380 },
+  { text: '  "text": "Release checklist",', at: 1460 },
+  { text: SKIPPED, at: 1540 },
+  { text: '"actual": {', at: 1620 },
+  { text: '  "text": "Release checklis",', at: 1700 },
 ];
 
 const DURATION = 2000;

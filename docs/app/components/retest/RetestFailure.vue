@@ -2,7 +2,8 @@
   <!-- One failed run, three ways to read it: the card a person reads in the
        terminal, the report a coding agent is given, and the saved run read
        back with inspect, behind one switch in the window's strip, drawn like
-       the code window's tabs. All three come from the same run. Each is in the
+       the code window's tabs. The card and inspect read one run; the agent's
+       report is the same test run again with --agent. Each is in the
        prerendered page, and the window grows or shrinks to the one chosen. -->
   <Tabs
     v-model="reader"
