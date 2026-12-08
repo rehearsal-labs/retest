@@ -220,7 +220,7 @@ test('drives a popup window', async ({ page }) => {
 
 - File inputs: `setInputFiles(path | { name, mimeType?, content | buffer } | list)`. Pass `[]` to clear.
 - File pickers: `const chooser = await page.fileChooser(() => trigger.click()); await chooser.setFiles(...)`.
-- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are removed and not kept.
+- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are removed and not kept. An `expect()` that runs after the download arrives, such as one on the file's name or text, counts as a check under rule R2.
 - Event waits: `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download')` works before an action. For a dialog, start the click without awaiting it, accept or dismiss the dialog, then await the click.
 
 ## Matchers

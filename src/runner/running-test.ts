@@ -372,6 +372,8 @@ export class RunningTest {
   readonly #passedElements: PassedElementCheck[] = []
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0, hooks: 0 }
+  /** Whether a download reached the test, after which a check of a value checks what the page gave it (R2). */
+  #downloaded = false
   /** The steps hooks and fixtures ran, and the steps inside them, by hook: their passed checks do not count for the test (R2). */
   readonly #hookSteps = new Map<string, StepHook>()
   #graceExpired = false
@@ -1258,7 +1260,8 @@ export class RunningTest {
     if (recorded.type === 'assertion.failed' && hook !== 'afterAll' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
     this.#assertionsSeen++
     const owned = hook === undefined
-    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy !== 'parent' ? 'value' : owned ? 'page' : 'hooks']++
+    // A check of a value once a download reached the test checks the file the page gave, as a check of the page does.
+    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy !== 'parent' && !this.#downloaded ? 'value' : owned ? 'page' : 'hooks']++
     if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
@@ -1480,7 +1483,9 @@ export class RunningTest {
       const placed: FilesAnswer = settled.ok ? settled : { ok: false, failure: withLocation(settled.failure, location) }
       const ignored = this.#releasedRequests.delete(id)
       if (!placed.ok && !ignored && this.#revocation === undefined && this.#report === undefined) this.#observed.push(placed.failure)
-      if (this.#report === undefined && this.#revocation === undefined && !ignored) answer(placed)
+      if (this.#report !== undefined || this.#revocation !== undefined || ignored) return
+      if (placed.ok && placed.kind === 'download') this.#downloaded = true
+      answer(placed)
     })
   }
 

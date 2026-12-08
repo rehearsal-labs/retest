@@ -70,6 +70,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 - **Failure cards print words, not field names.** The terminal card leaves out a field its sentences already say, such as `inputSent`, `rule`, `warned`, `member`, a lost server's `pid`, an app or a server's address the sentence names, and a secret check's values again. `result.json` and the events keep every field. A page that does not answer says to run `npx retest doctor` to check the browser.
 - **The terminal counts setups apart everywhere.** A file's line at the start of a run reads `1 test and 1 setup`, or `1 setup` when only its setup runs. The `Checks` row counts the tests' checks, not the setups'.
 - **Tab into and out of a frame.** A key on `page.keyboard` pressed while the focus was in a frame ended the test as `outcome_unknown`, and text typed there was refused. Retest now checks the frame's document for the key, so Tab moves into a frame and out again, also in a frame of another site or a frame inside a frame. Checked on Chromium, Firefox and WebKit ([Actions](docs/write.md#actions)).
+- **A check of a downloaded file counts.** A test whose only checks were on a file from `page.download()` passed with `Warning: R2 must-check`, and a strict run exited 2. An `expect()` that runs after the download arrives now counts as a check ([Files, dialogs and popups](docs/write.md#files-dialogs-and-popups)).
 
 ### Not checked
 

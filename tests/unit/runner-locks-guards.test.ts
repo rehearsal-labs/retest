@@ -890,6 +890,20 @@ describe('a run whose passes the runner did not all judge', async () => {
   })
 })
 
+describe('a check of a value after a download reached the test checks the file the page gave', async () => {
+  const record = await runSupportFiles(['must-check-download.retest.ts'], { fake: { receipt: 'Total: 12.00' }, strict: false })
+
+  test('checks of the downloaded file make a clean pass', () => {
+    const checked = testNamed(record.result, 'checks the downloaded file')
+    assert.deepEqual([checked.status, checked.failure, checked.warning, checked.assertionCount], ['passed', undefined, undefined, 2])
+  })
+
+  test('a download with no check after it, or a check only before it, still checked nothing on the page', () => {
+    assert.equal(testNamed(record.result, 'downloads a file and checks nothing after it').warning?.message, noChecksWarning)
+    assert.equal(testNamed(record.result, 'checks a value only before the download').warning?.message, pageNotCheckedWarning)
+  })
+})
+
 describe("a rule's warning and an advisory AI check's, in one place", () => {
   const advisory = 'The advisory AI check evaluation-1 failed: the judge found "dark" not met.'
   const tests = [
