@@ -452,13 +452,13 @@ describe('build records, cache inspection, and doctor checks', () => {
         const { home, folders } = temporaryCache()
         const fake = await fakeTools(t)
         await fake.configure({ xcodeBuild: '28A100' })
-        const refusal = await checkXcode(fake.tools, nativePins.toolchain)
-        assert.match(refusal?.message ?? '', /this Mac has Xcode 26\.5 \(28A100\)/)
         for (const [engine, target] of [['webdriveragent', iphone], ['mac2', mac]] as const) {
+          const refusal = await checkXcode(fake.tools, nativePins.toolchain, engine)
+          assert.match(refusal.ok ? '' : refusal.failure.message, /this Mac has Xcode 26\.5 \(28A100\)\..+ Install Xcode .+ and select it with xcode-select\.$/)
           const pin = standInExecutorPin(engine)
           await writeExecutorStandIn(folders, pin)
           const request = { app: 'app', subject: 'app', target, env: homeEnvironment(home) }
-          assert.deepEqual(await checkNativeTarget(request, { platform: 'mac-arm64', pins: [pin], tools: fake.tools }), { group: 'app', subject: 'app', ok: false, text: refusal?.message })
+          assert.deepEqual(await checkNativeTarget(request, { platform: 'mac-arm64', pins: [pin], tools: fake.tools }), { group: 'app', subject: 'app', ok: false, text: refusal.ok ? '' : refusal.failure.message })
         }
       })
     })

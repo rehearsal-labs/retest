@@ -275,8 +275,8 @@ export class IosSimulatorRuntime implements NativeRuntime {
     if (process.platform !== 'darwin') return idle(refused('iOS simulator apps need macOS with Xcode.'))
     if (options.build.executor !== 'webdriveragent') return idle(refused(`An iOS simulator runtime needs a WebDriverAgent build, not ${options.build.executor}.`))
     // Until a simulator is created, every step runs short tools that hold no device.
-    const xcode = await checkXcode(options.tools, pins.toolchain, options.signal)
-    if (xcode !== undefined) return idle({ ok: false, failure: xcode })
+    const xcode = await checkXcode(options.tools, pins.toolchain, 'webdriveragent', options.signal)
+    if (!xcode.ok) return idle(xcode)
     const resolved = await resolveSimulatorTarget(options.target, pins, options.tools, bounds())
     if (!resolved.ok) return idle(resolved)
     const bundle = await readAppBundle(options.target.appPath, 'ios-simulator', options.tools, options.signal)

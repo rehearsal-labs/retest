@@ -45,8 +45,8 @@ export async function nativeSkipReason(platform: 'ios-simulator' | 'macos'): Pro
   const version = await runCommand(systemTools.xcodebuild, ['-version'], { timeoutMs: 30_000 })
   if (!version.started) return 'Xcode is not installed'
   if (version.timedOut) throw new Error('xcodebuild -version did not answer within 30 s, so Retest could not read which Xcode this Mac has.')
-  const xcode = await checkXcode(systemTools, nativePins.toolchain)
-  if (xcode !== undefined) return xcode.message
+  const xcode = await checkXcode(systemTools, nativePins.toolchain, platform === 'ios-simulator' ? 'webdriveragent' : 'mac2')
+  if (!xcode.ok) return xcode.failure.message
   const executor = platform === 'ios-simulator' ? 'webdriveragent' : 'mac2'
   for (const path of [executorSources[executor], executorSources.webdriveragent, platform === 'ios-simulator' ? taskPhoneApp : taskDeskApp]) {
     const missing = await access(path).then(() => false, (error: unknown) => {

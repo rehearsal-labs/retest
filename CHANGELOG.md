@@ -71,6 +71,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 - **The terminal counts setups apart everywhere.** A file's line at the start of a run reads `1 test and 1 setup`, or `1 setup` when only its setup runs. The `Checks` row counts the tests' checks, not the setups'.
 - **`doctor` checks Xcode as a run does.** For an iOS simulator or macOS target that WebDriverAgent or the macOS runner drives, it runs the run's own Xcode check. An Xcode the run refuses was `Ready`; now it is a problem, in the run's words ([Check the setup](docs/start.md#check-the-setup-with-doctor)).
 - **`doctor` checks each judge's key.** For every judge in `evaluation.judges`, it checks each `env()` credential as a run reads it, and names the variable when it is not set. It never shows the value and never calls the model. A missing key was `Ready`, then the run exited 2 ([Check the setup](docs/start.md#check-the-setup-with-doctor)).
+- **WebDriverAgent runs on Xcode 27.0.** The default iOS simulator driver accepts Xcode 27.0 (27A266a) beside 26.5 (17F42), and keeps a build for each. The macOS runner was not run on 27.0 and still needs 26.5. Its refusal now names the Xcode to install ([Platform status](docs/phones-and-desktop.md#platform-status)).
 
 ### Not checked
 

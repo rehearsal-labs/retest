@@ -50,9 +50,9 @@ export async function checkNativeTarget(request: { readonly app: string; readonl
     const machine = platform === undefined ? `${process.platform} ${process.arch}` : describePlatform(platform)
     return { ...check, ok: false, text: `Retest builds the ${engine} executor only on macOS arm64, and this machine is ${machine}, so the target ${target.name} of the app ${app} cannot start.` }
   }
-  const xcode = await checkXcode(options.tools ?? systemTools, nativePins.toolchain, options.signal)
-  if (xcode !== undefined) return { ...check, ok: false, text: xcode.message }
-  const inspection = await inspectBuild(pin, folders)
+  const xcode = await checkXcode(options.tools ?? systemTools, nativePins.toolchain, engine, options.signal)
+  if (!xcode.ok) return { ...check, ok: false, text: xcode.failure.message }
+  const inspection = await inspectBuild(pin, folders, { toolchain: xcode.toolchain })
   const permissions = engine === 'mac2' ? '; a macOS runner built again needs its permissions granted again' : ''
   if (inspection.state === 'missing') return { ...check, ok: false, text: `${describePin(pin)} is not built in Retest's cache`, fix: `Run ${retestCommand} install ${engine} to build it from its pinned commit; otherwise the first run builds it.` }
   if (inspection.state !== 'installed') return { ...check, ok: false, text: `${describePin(pin)} in ${inspection.folder} does not match its record: ${inspection.problems.join(' ')}`, fix: `Remove ${inspection.folder} and run ${retestCommand} install ${engine} again${permissions}.` }
