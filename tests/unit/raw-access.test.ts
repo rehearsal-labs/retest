@@ -152,21 +152,12 @@ describe("the test's process", () => {
 describe('the parent before a raw test starts', () => {
   const web: LoadedTarget = { name: 'chromium', browser: 'chromium', headless: true }
   const app = (name: string, target: LoadedTarget): LoadedApp => ({ name, targets: new Map([[target.name, target]]) })
-  const start = (target: LoadedTarget, overrides: { strict?: boolean; raw?: boolean } = {}): Failure | undefined =>
-    rawRefusal({ raw: overrides.raw ?? true, strict: overrides.strict ?? false, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
+  const start = (target: LoadedTarget, overrides: { raw?: boolean } = {}): Failure | undefined =>
+    rawRefusal({ raw: overrides.raw ?? true, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
 
   check('lets a raw test on a browser of the Playwright driver start, and has nothing to say of a test without it', () => {
     assert.equal(start(web), undefined)
-    assert.equal(start(web, { raw: false, strict: true }), undefined)
-  })
-
-  check('refuses it in a strict run, before anything else, since it is never a clean pass', () => {
-    const refused = start(web, { strict: true })
-    assert.equal(refused?.class, 'unsupported')
-    assert.equal(
-      refused?.message,
-      'Not run: this test uses raw Playwright access, and this run is strict. Raw access is never a clean pass. Pass --no-strict, set strict: false, or remove { raw: true }.',
-    )
+    assert.equal(start(web, { raw: false }), undefined)
   })
 
   check('refuses it with the one error where the driver does not declare raw: an Electron app, a native app', () => {

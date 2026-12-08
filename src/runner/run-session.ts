@@ -708,7 +708,7 @@ export class RunSession {
       attempts: attempts.filter((attempt) => {
         const refusal =
           attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true }) ??
-          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), targets: attempt.targets, apps: planned.config.apps })
+          rawRefusal({ raw: attempt.test.registered.raw === true, targets: attempt.targets, apps: planned.config.apps })
         if (refusal === undefined) return true
         refused = true
         this.#record(file).tests.push(this.#notRun(this.#describe(attempt, planned), refusal))

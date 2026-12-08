@@ -18,8 +18,8 @@ import { browserPath } from '../support/test-browser.ts'
 // is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
 // the value reaches no file of the run, while a test without raw access in the same run types the secret in the shared
 // browser. A test with two apps gets a browser for each, and a window and a file picker are a raw test's own to take. A
-// run refuses a raw test before any browser starts unless --no-strict lets it run, and a run killed outright leaves no
-// raw browser behind.
+// strict run starts a raw test and lists its pass as one with raw access, and a run killed outright leaves no raw
+// browser behind.
 
 const password = 'Raw-Canary 93f1-Qx7w'
 const secrets = { RETEST_RAW_PASSWORD: password }
@@ -201,20 +201,22 @@ test('chromium: a raw test evaluates a script on its own browser and passes stam
   assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
 })
 
-test('chromium: a run refuses a raw test by name before any browser starts, as every run is strict by default', { timeout: 120_000 }, async (t) => {
-  const { root } = await project(t, 'chromium', `import { test } from '@rehearsal-labs/retest'
+test('chromium: a strict run, the default, starts a raw test and lists its pass as one with raw access', { timeout: 120_000 }, async (t) => {
+  const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
   await page.raw()
+  await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
 })
 `)
-  const run = await runProject(t, root, { env: runEnvironment(t) })
-  const refused = testNamed(run, 'reads the page through raw access')
-  assert.equal(refused.status, 'not_run')
-  assert.match(refused.failure?.message ?? '', /^Not run: this test uses raw Playwright access, and this run is strict\. Raw access is never a clean pass\./)
-  assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
-  assert.notEqual(run.exit.code, 0)
+  const run = await runProject(t, root, { env: runEnvironment(t), reporter: 'human', args: ['--no-agent'] })
+  const passed = testNamed(run, 'reads the page through raw access')
+  assert.equal(passed.status, 'passed', passed.failure?.message)
+  assert.deepEqual(passed.rawAccess, rawAccessStamp())
+  assert.match(run.stdout, /~ reads the page through raw access {2}.+ {2}passed with raw access\n/)
+  assert.match(run.stdout, /Raw access {2}1 test passed with raw access\.\n/)
+  assert.equal(run.exit.code, 0, run.stdout)
 })
 
 test('chromium: a run killed outright while a raw test holds its page leaves no raw browser behind', { timeout: 120_000 }, async (t) => {
