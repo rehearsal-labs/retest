@@ -10,11 +10,12 @@ import { originAndPath } from '../../shared/page-url.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { reachAdviceFor, unreachedFailure, unreachedReasons } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
-import { secretPlaceholder } from '../../protocol/secret.ts'
+import { secretPlaceholder, unreachedGuardWords } from '../../protocol/secret.ts'
 import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-by-key.ts'
 import { untakenText } from './actions-text-held.ts'
 import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
+import { isTimeout } from './errors.ts'
 import { armingFailure, runGuarded } from './guard.ts'
 import { locate } from './locators.ts'
 
@@ -59,12 +60,12 @@ const longestPauseMs = 200
  */
 export async function fillSecret(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   let unreached: CommandResult | undefined
-  // The time can run out while a field whose guard was not reached is looked for again. With nothing typed, the fill
-  // then ends in that refusal, which says why, and not in a bare timeout.
+  // The time can run out while a field whose guard was not reached is looked for again, at Retest's bound or at a
+  // Playwright read's own. With nothing typed, the fill then ends in that refusal, which says why, and not in a bare timeout.
   return typeSecret(session, command, call, (refused) => {
     unreached = refused
   }).catch((error: unknown) => {
-    if (error instanceof DeadlineReached && unreached !== undefined && !call.inputSent) return unreached
+    if (isTimeout(error) && unreached !== undefined && !call.inputSent) return unreached
     throw error
   })
 }
@@ -85,11 +86,14 @@ async function typeSecret(session: PageSession, command: ResolvedFill, call: Cal
     // A document the page began to open meanwhile decides where the text may go, so the field is looked for there.
     if (session.navigation.opening() !== undefined) continue
     let masks = false
+    // Whether the field is one password input; a failed read counts as a field that shows its text. Edge draws a button
+    // in a password field that shows its text.
+    const masking = async (): Promise<boolean> => session.channel?.startsWith('msedge') !== true && (await call.within(located.locator.and(session.page.locator('input[type="password" i]')).count()).catch(() => 0)) === 1
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async (between) => {
-      // The one read of whether the field hides its text; a failed read counts as a field that shows it. Edge draws a
-      // button in a password field that shows its text.
-      masks = session.channel?.startsWith('msedge') !== true && (await call.within(located.locator.and(session.page.locator('input[type="password" i]')).count()).catch(() => 0)) === 1
-      return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
+      // Read before the keys and again after them, so a field the page switches on focus or on a key shows its text.
+      masks = await masking()
+      await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
+      masks &&= await masking()
     }).catch((error: unknown) => {
       // A secret typed key by key that the field could take no more of, named by its placeholder alone.
       if (error instanceof StoppedBetweenKeys) return { ok: false as const, failure: stoppedTyping(error, { into: describeLocator(recipe), text: { secret: shownOf(command.secret) } }) }
@@ -147,7 +151,7 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
     case 'absent':
       return {
         class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`,
+        message: unreachedGuardWords(field, shown),
         details: { rule: 'R1', guard: 'unreached', inputSent: false },
       }
     case 'one-line': {

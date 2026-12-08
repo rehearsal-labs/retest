@@ -13,3 +13,12 @@ export const secretRefSchema: Schema<SecretRef> = s.object({ secret: s.string() 
 export function secretPlaceholder(name: string): string {
   return `{{${name}}}`
 }
+
+/**
+ * Why a fill typed nothing when its guard on typing could not be reached. `shown` is the text, a secret by its placeholder.
+ *
+ * @example unreachedGuardWords("getByTestId('pin')", '{{pin}}').startsWith("Could not fill getByTestId('pin') with {{pin}}") // true
+ */
+export function unreachedGuardWords(field: string, shown: string): string {
+  return `Could not fill ${field} with ${shown}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`
+}

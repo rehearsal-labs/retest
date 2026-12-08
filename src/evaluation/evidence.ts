@@ -195,7 +195,8 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
   return { ok: true, value: { judged, record } }
 }
 
-// Text redaction cannot make pixels safe, so the policy is asked before the capture and again once it is back.
+// Text redaction cannot make pixels safe, so the app's picture rules and the guard on pictures are asked before the
+// capture and again once it is back.
 function pixelRefusal(context: PagesContext, identity: RecordIdentity): string | undefined {
   const { pixels } = context
   if (pixels === undefined) return undefined

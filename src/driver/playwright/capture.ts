@@ -39,8 +39,8 @@ import { locate } from './locators.ts'
 // unless the check asks otherwise; an element is scrolled into view first (C-059), and masks are painted over it in
 // Retest's own process (C-061, pictures-mask.ts). The layout measure, the clip of an element's picture and the boxes of
 // its masks are read in Playwright's utility world, where the page's own scripts cannot change them (capture-measure.ts).
-// Nothing here takes a picture on its own: the runner asks for each one through the pixel policy, and no trace, video
-// or action decoration of Playwright's own is ever started.
+// Nothing here takes a picture on its own: the runner asks for each one, once the app's picture rules and the guard on
+// pictures allow it, and no trace, video or action decoration of Playwright's own is ever started.
 
 const retryPauseMs = 20
 

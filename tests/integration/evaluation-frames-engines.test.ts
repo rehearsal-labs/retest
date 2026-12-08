@@ -238,11 +238,14 @@ if (pinnedEngine === undefined) {
     })
   }
 
-  // The driver reads the field once at the fill: a plain field marks the session, a password field marks nothing.
-  test('a secret typed into a plain field marks the session on every engine, and one typed into a password field marks nothing', async (t) => {
+  // The driver reads the field before and after the keys: a plain field, or a password field the page switches to text,
+  // marks the session, and a password field marks nothing.
+  test('a secret typed into a plain field, or a password field that turns into text on focus or a key, marks the session on every engine, and one typed into a password field marks nothing', async (t) => {
     const site = await servePages(t, {
       '/plain': '<!doctype html><title>Plain</title><input data-testid="entry"><p data-testid="ready">Ready</p>',
       '/password': '<!doctype html><title>Password</title><input type="password" data-testid="entry"><p data-testid="ready">Ready</p>',
+      '/focus': '<!doctype html><title>Focus</title><input type="password" data-testid="entry" onfocus="this.type=\'text\'"><p data-testid="ready">Ready</p>',
+      '/key': '<!doctype html><title>Key</title><input type="password" data-testid="entry" oninput="this.type=\'text\'"><p data-testid="ready">Ready</p>',
     })
     for (const engine of allEngines) {
       const log = join(await scratchFolder(t, 'retest-mark-'), 'judge.jsonl')
@@ -254,7 +257,7 @@ if (pinnedEngine === undefined) {
   evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { log: ${JSON.stringify(log)} }, accepts: ['images'] } } },
 }`),
         'tests/mark.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
-for (const field of ['plain', 'password']) {
+for (const field of ['plain', 'password', 'focus', 'key']) {
   test(field, async ({ page }) => {
     await page.goto('/' + field)
     await page.getByTestId('entry').fill(secret('password'))
@@ -274,6 +277,7 @@ for (const field of ['plain', 'password']) {
       const [video] = plain.recordings ?? []
       assert.ok(video?.status === 'complete' && (video.media?.shown ?? 0) > 0, `${engine.name}: the video keeps its frames`)
       assert.deepEqual([password.evaluations?.[0]?.verdict, password.failure?.class, password.evidence.length], ['pass', 'check_failed', 1], engine.name)
+      assert.deepEqual(['focus', 'key'].map((name) => testNamed(run, name).evaluations?.[0]?.verdict), ['error', 'error'], `${engine.name}: a field switched to text keeps the mark`)
       assert.equal(readFileSync(log, 'utf8').split('\n').filter((line) => line.includes('"call"')).length, 1, `${engine.name}: the judge got the password page's picture alone`)
       assert.deepEqual(filesHolding(run.output, value), [], engine.name)
     }

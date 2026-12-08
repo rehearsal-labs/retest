@@ -256,7 +256,8 @@ export function heldLocators(step: LocatorStep): InnerStep[][] {
 
 /**
  * Every step a recipe matches against a page: those of the frames it is in first, then its own, each followed by the
- * steps of the locators it holds. What a guard that reads a recipe's text must read whole.
+ * steps of the locators it holds. `newerFinder` reads them for a form only some drivers find with, and the look reads
+ * them for a CSS or XPath step the page cannot read.
  *
  * @example everyStep({ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }).length // 2
  */

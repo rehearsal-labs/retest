@@ -56,7 +56,7 @@ export type PageSession = {
   readonly baseUrl: string | undefined
   /** The proxy the page's browser context goes through, as the page was opened with it, or undefined for none. */
   readonly proxy?: ProxyOptions | undefined
-  /** The channel the browser was started from, such as `msedge`, when one was named. */
+  /** The channel the browser was started from, such as `msedge`, when one was named, and `msedge` for Edge started by its path. */
   readonly channel?: string | undefined
   readonly navigation: NavigationState
   /** Why the page is gone, once it is: it crashed, it closed, or its browser went. Undefined while it is there. */

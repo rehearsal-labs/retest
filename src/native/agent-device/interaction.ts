@@ -26,7 +26,7 @@ import { maxTimeout } from '../../protocol/timeouts.ts'
 import { describeFrame, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
 import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
-import { nativeSecretField, notSent, secureFieldPixels, worst } from '../input.ts'
+import { nativeSecretField, notSent, secureReadBack, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
 import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
@@ -430,7 +430,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
       if (secret !== undefined && ready.target.appBundleId !== this.bundleId) {
         return notSent({ class: 'not_actionable', message: this.#redact(`Retest typed no secret into ${subject}: agent-device ${ready.target.appBundleId === undefined ? 'did not say which app the screen it read belongs to' : `read a screen of ${ready.target.appBundleId}`}, and a secret goes only into ${this.bundleId}.`), details: { check: 'destination' } })
       }
-      // The field is read once, before its keys: only a secure field masks what is typed.
+      // The field is read before its keys and again after them: only a secure field masks what is typed.
       read(nativeSecretField(element, this.platform))
       const options = { ref: pinned(ready.target), text, ...(secret === undefined ? {} : { textStdin: true }) }
       const sent = await this.#sendOnce('keys', 'interactions.fill', options, ready.target.reference, `Typing ${shown} into ${subject}`, deadline, signal)
@@ -438,7 +438,8 @@ export class AgentDeviceInteraction implements NativeInteraction {
         if (sent.retry && !deadline.reached) continue
         return { result: { ok: false, failure: sent.failure }, input: sent.input }
       }
-      const checked = await this.#readBack(locator, text, shown, secret !== undefined, deadline, signal)
+      // A field that is no longer a secure field after the keys shows them, as one the page switched would.
+      const checked = await this.#readBack(locator, text, shown, secret !== undefined, deadline, signal, (after) => { if (after !== 'secure') read(after) })
       if (checked !== undefined) return { result: { ok: false, failure: { ...checked, details: { ...checked.details, inputSent: 'sent' } } }, input: 'sent' }
       return { result: { ok: true }, input: 'sent' }
     }
@@ -446,7 +447,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
 
   // The read-back is the fill's only evidence of what the field holds: a plain field must hold the text, and a secure
   // field one masking character for each character typed. The value is read privately and never reaches a message.
-  async #readBack(locator: LocatorRecipe, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal): Promise<Failure | undefined> {
+  async #readBack(locator: LocatorRecipe, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<Failure | undefined> {
     const subject = describeLocator(locator)
     const unverified = (why: string): Failure => ({ class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and ${why}, so Retest could not verify what it holds. The input was sent; Retest typed nothing more.`, details: { check: 'read-back' } })
     for (;;) {
@@ -460,8 +461,9 @@ export class AgentDeviceInteraction implements NativeInteraction {
         if (reading.kind === 'placeholder') return unverified('the field reads back as its placeholder, which an empty field shows too')
         if (reading.kind !== 'read') return unverified('agent-device reported no value for the field')
         const value = looked.read.rawValues.get(element) ?? ''
+        read(nativeSecretField(element, this.platform))
         if (element.type === 'SecureTextField') {
-          if (secureFieldPixels(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
+          if (secureReadBack(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
           const read = [...value].length
           const expected = [...text].length
           if (read !== expected) return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field shows ${read} character(s) where ${expected} were typed. Retest typed nothing more.`, details: { check: 'read-back' } }

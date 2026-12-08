@@ -6,7 +6,7 @@ import type { Redactor } from '../runner/redactor.ts'
 
 /** What a door hides a screen's text with: every value its holder knows, what a run kept learned among them. */
 export type Hiding = Pick<Redactor, 'redact' | 'redactFailure'>
-import type { ScreenWatch } from './screen-watch.ts'
+import type { ScreenWatch, WatchedRecords } from './screen-watch.ts'
 import type { CallAnswer, KeptFrom, LookAnswer, LookArgs, LookTree, TreeLine } from './wire.ts'
 import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { ariaRoles } from '../protocol/aria-role.ts'
@@ -69,7 +69,7 @@ export async function lookAt(screen: LookScreen, args: LookArgs, signal: AbortSi
   const { url, title } = read.observation
   const tree = await treeOf(screen, within, signal)
   if (!tree.ok) return { ok: false, failure: screen.redactor.redactFailure(tree.failure) }
-  const records = screen.watch.take()
+  const records = cleaned(screen.watch.take(), redact)
   const answer: LookAnswer = {
     session: screen.id,
     app: screen.app,
@@ -84,6 +84,16 @@ export async function lookAt(screen: LookScreen, args: LookArgs, signal: AbortSi
     since: screen.looked ? 'look' : screen.kept === undefined ? 'opened' : 'kept',
   }
   return { ok: true, answer }
+}
+
+// The watch's records were cleaned as they came; they are cleaned again as they are handed out, so a value learned since is
+// hidden too.
+function cleaned({ dialogs, console: logged, network }: WatchedRecords, redact: (text: string) => string): WatchedRecords {
+  return {
+    dialogs: dialogs.map(redact),
+    console: logged.state === 'captured' ? { ...logged, errors: logged.errors.map(({ text, place }) => ({ text: redact(text), ...(place === undefined ? {} : { place: redact(place) }) })) } : { ...logged, reason: redact(logged.reason) },
+    network: network.state === 'captured' ? { ...network, failed: network.failed.map(({ failed, ...request }) => ({ ...request, path: redact(request.path), ...(failed === undefined ? {} : { failed: redact(failed) }) })) } : { ...network, reason: redact(network.reason) },
+  }
 }
 
 // The tree of the page, or of the part `recipe` names; on a page whose driver reads none, why. A part that matches

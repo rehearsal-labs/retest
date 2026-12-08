@@ -15,7 +15,7 @@ import type { OwnedProcessGroup } from '../../shared/process-ownership.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../browser-error.ts'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../contract.ts'
@@ -288,7 +288,7 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#opener = parts.opener
     this.#folder = parts.folder
     this.#held = parts.held
-    this.#channel = parts.channel
+    this.#channel = startedChannel(parts.engine, parts.channel, parts.executablePath)
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
     const state: RawState | undefined = parts.shareWith === undefined ? undefined : { shared: false, graceMs: rawDialogGraceMs, note: parts.note }
     this.#raw = state === undefined || parts.shareWith === undefined ? undefined : { state, share: new RawShare({ browser: parts.browser, type: parts.shareWith, engine: parts.engine, state }) }
@@ -536,6 +536,15 @@ async function explainLaunch(error: unknown, executablePath: string | undefined)
   const text = error instanceof Error ? error.message : String(error)
   const program = executablePath ?? launchedProgram(text)
   return program === undefined ? undefined : explainStartFailure(text, await readStartAttempt(program))
+}
+
+/**
+ * The channel a browser counts as: the one it was started from, or `msedge` for Edge started by its path.
+ *
+ * @example startedChannel('chromium', undefined, '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge') // 'msedge'
+ */
+export function startedChannel(engine: WebEngine, channel: string | undefined, executablePath: string): string | undefined {
+  return channel ?? (engine === 'chromium' && /edge/i.test(basename(executablePath)) ? 'msedge' : undefined)
 }
 
 /**

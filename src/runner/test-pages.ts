@@ -127,8 +127,8 @@ export function screenshotSource(runtime: RuntimeIdentity): CaptureSourceName | 
 }
 
 /**
- * A picture of a web page as a step ends, kept in memory, or why there is none. The pixel capture policy is asked before
- * it is taken, as for a failure screenshot.
+ * A picture of a web page as a step ends, kept in memory, or why there is none. The app's picture rules are asked before
+ * it is taken; the guard on pictures does not stop it, as it does not stop a video.
  *
  * @example await stepPicture(context, page, 1000) // { picture: <png bytes> }
  */

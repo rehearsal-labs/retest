@@ -442,10 +442,11 @@ export class AgentSession {
       const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
       const problem = commandProblem(pageCommand) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
       if (problem !== undefined) return this.#notSent(problem)
-      const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: this.#shownLocator(pageCommand.locator) } : {}
-      if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
+      // Worked out once the command returned, which may have taught the redactor a value.
+      const located = (): { locator?: LocatorRecipe } => ('locator' in pageCommand && pageCommand.locator !== undefined ? { locator: this.#shownLocator(pageCommand.locator) } : {})
+      if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located(), ...this.#dialogsNamed() }
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
-      if (!browserCommand.ok) return { ...this.#notSent(browserCommand.failure), ...located }
+      if (!browserCommand.ok) return { ...this.#notSent(browserCommand.failure), ...located() }
       // A secret fill marks the session before its first key. A mark it set goes when the driver says the field masks
       // its text, or that no input was sent.
       const marks = browserCommand.command.kind === 'fill' && browserCommand.command.secret !== undefined && !this.#shown
@@ -455,7 +456,7 @@ export class AgentSession {
       // A picker nobody waited for is answered with the action that waits for one.
       const advised = withPickerAdvice(answer.result, pickerAdvice)
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }
-      return { result, input: answer.input, ...located, ...this.#dialogsNamed() }
+      return { result, input: answer.input, ...located(), ...this.#dialogsNamed() }
     })
   }
 
@@ -556,14 +557,15 @@ export class AgentSession {
     const asked = frameOptionsProblem(options)
     if (asked !== undefined) return { ok: false, failure: asked }
     const refusal = this.#refusal()
-    if (refusal !== undefined) return { ok: false, failure: refusal }
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
-    if (this.#shown) return { ok: false, failure: failure('unsupported', markMessage(this.app)) }
+    const marked = { ok: false as const, failure: { ...failure('unsupported', markMessage(this.app)), details: { rule: 'R1' } } }
+    if (this.#shown) return marked
     const timeoutMs = this.#budget(this.#host.timeouts.action, options)
     const shot = await bounded(this.#page.screenshot(timeoutMs), timerMs(timeoutMs + answerGraceMs))
     this.#renewLease()
     if (shot.status === 'done') {
-      if (this.#shown) return { ok: false, failure: failure('unsupported', markMessage(this.app)) }
+      if (this.#shown) return marked
       return { ok: true, frame: { bytes: shot.value, format: 'png', sessionId: this.sessionId, capturedAt: new Date().toISOString() } }
     }
     if (shot.status === 'failed') return { ok: false, failure: this.#host.redactor.redactFailure(thrownFailure(shot.error, `Session ${this.sessionId} could not capture its page`)) }
@@ -577,7 +579,7 @@ export class AgentSession {
    */
   frameSource(): AgentFrameSource {
     const refusal = this.#refusal()
-    if (refusal !== undefined) return { ok: false, failure: refusal }
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
     const page = this.#page
     if (!hasFrameSource(page)) {
@@ -807,7 +809,9 @@ export class AgentSession {
   #dialogsNamed(): { dialogs?: readonly AgentDialog[] } {
     const named = this.#dialogsSince
     this.#dialogsSince = []
-    return named.length === 0 ? {} : { dialogs: named }
+    // Cleaned again as they are handed out: a value learned since a dialog showed is hidden too.
+    const redact = (text: string): string => this.#host.redactor.redact(text)
+    return named.length === 0 ? {} : { dialogs: named.map((dialog) => ({ ...dialog, message: redact(dialog.message), words: redact(dialog.words) })) }
   }
 
   // An action on a look's element goes after the runner's look before an action, as an action by locator does (`#call`)
@@ -1054,6 +1058,5 @@ function inputOf(command: BrowserCommand, result: CommandResult): InputDispatch 
   if (result.ok) return 'sent'
   const sent = result.failure.details?.['inputSent']
   if (typeof sent === 'boolean') return sent ? 'sent' : 'not_sent'
-  if (['not_found', 'ambiguous', 'usage', 'unsupported', 'not_actionable', 'session_lost'].includes(result.failure.class)) return 'not_sent'
   return 'unknown'
 }

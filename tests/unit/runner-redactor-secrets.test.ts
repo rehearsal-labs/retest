@@ -118,6 +118,7 @@ describe('redaction', () => {
       const redacted = redactor.redactFields(retestEventSchema, event)
       assert.deepEqual(redacted, {
         ...event,
+        locator: { by: 'testId', value: '{{password}}-field' },
         pageUrl: 'http://{{password}}.test/{{password}}',
         failure: {
           ...event.failure,
@@ -305,8 +306,8 @@ describe('redaction', () => {
       assert.deepEqual(redactor.redactFields(retestEventSchema, named), named, "a test's name is an identifier")
     })
 
-    // A locator's text and name are matched against the page's own text, so a test could have copied a value into one.
-    test("redacts a locator's text and name wherever a locator is recorded, and leaves a test id and every other name alone", () => {
+    // A locator's text, name and test id are matched against the page's own text, so a test could have copied a value into one.
+    test("redacts a locator's text, name and test id wherever a locator is recorded, a step's name and a download's names, and leaves every other name alone", () => {
       const redactor = taught({ password: 'hunter2' })
       const stamp = { schemaVersion: 1, runId: 'run', sequence: 0, time: '', elapsedMs: 0, origin: 'parent' } as const
       const scope = { testId: 'tests/a.retest.ts > hunter2', attemptId: 'a', session: 'page' }
@@ -314,7 +315,7 @@ describe('redaction', () => {
         [{ by: 'text', text: 'Signed in as hunter2' }, { by: 'text', text: 'Signed in as {{password}}' }],
         [{ by: 'label', text: 'hunter2', exact: false }, { by: 'label', text: '{{password}}', exact: false }],
         [{ by: 'role', role: 'button', name: 'Forget hunter2' }, { by: 'role', role: 'button', name: 'Forget {{password}}' }],
-        [{ by: 'testId', value: 'hunter2' }, { by: 'testId', value: 'hunter2' }],
+        [{ by: 'testId', value: 'hunter2' }, { by: 'testId', value: '{{password}}' }],
       ] as const
       for (const [locator, hidden] of locators) {
         const failed: RetestEvent = { ...stamp, ...scope, type: 'action.failed', command: 'click', locator, durationMs: 1, failure: { class: 'usage', message: 'refused' } }
@@ -325,7 +326,9 @@ describe('redaction', () => {
         assert.deepEqual(judged.type === 'assertion.failed' ? judged.locator : undefined, hidden)
       }
       const step: RetestEvent = { ...stamp, ...scope, type: 'step.started', stepId: 'step-1', name: 'types hunter2' }
-      assert.deepEqual(redactor.redactFields(retestEventSchema, step), step, "a step's name is an identifier")
+      assert.deepEqual(redactor.redactFields(retestEventSchema, step), { ...step, name: 'types {{password}}' }, "a step's name is written by a test")
+      const download: RetestEvent = { ...stamp, ...scope, type: 'download', sessionId: 'a:page', suggestedFilename: 'hunter2.csv', url: 'http://127.0.0.1/file', state: 'completed', path: 'downloads/hunter2.csv', size: 1 }
+      assert.deepEqual(redactor.redactFields(retestEventSchema, download), { ...download, suggestedFilename: '{{password}}.csv', path: 'downloads/{{password}}.csv' })
     })
 
     test('says whether text holds a whole value it knows, as a locator compares text: whitespace read as one space, and in any case when not exact', () => {
@@ -563,7 +566,7 @@ describe('redaction', () => {
       assert.deepEqual(unread.ok && unread.kind === 'observePage' ? unread.observation.title : undefined, null, 'a title not read stays unread')
     })
 
-    test("a locator's CSS selector and pattern are free text in every step, and a test id is not", () => {
+    test("a locator's CSS selector, pattern and test id are free text in every step", () => {
       const redactor = taught({ password: 'hunter2' })
       const locator: LocatorRecipe = {
         by: 'css',
@@ -580,7 +583,7 @@ describe('redaction', () => {
         selector: 'input[value="{{password}}"]',
         within: [
           { by: 'role', role: 'dialog', name: { pattern: 'for {{password}}', flags: 'i' } },
-          { by: 'testId', value: 'hunter2' },
+          { by: 'testId', value: '{{password}}' },
         ],
       })
     })
@@ -607,7 +610,7 @@ describe('redaction', () => {
           { by: 'xpath', selector: '//li[text()="{{password}}"]' },
           {
             by: 'filter',
-            has: [{ by: 'altText', text: '{{password}} logo' }, { by: 'testId', value: 'hunter2' }],
+            has: [{ by: 'altText', text: '{{password}} logo' }, { by: 'testId', value: '{{password}}' }],
             hasText: '{{password}}',
             hasNotText: { pattern: '{{password}}$', flags: '' },
           },
