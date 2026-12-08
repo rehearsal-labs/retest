@@ -65,7 +65,6 @@ import {
 import { testId } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { describeScrollDelta, scrollProblem } from '../../src/protocol/scroll-delta.ts'
-import { madeUpReaders } from '../../src/protocol/secret.ts'
 import { maxTimeout } from '../../src/protocol/timeouts.ts'
 import { mustCheckRule, mustCheckWarning } from '../../src/protocol/warnings.ts'
 import { wordedAnswer } from '../../src/runner/rule-facts.ts'
@@ -385,34 +384,13 @@ describe('trust rules and refusals', () => {
     assert.deepEqual(removed, { class: 'not_actionable', message: 'Could not click x within 50 ms: it was removed from the page while Retest checked it.', details: { check: 'attached' } })
   })
 
-  test("wordedAnswer formats R1's made-up reader and guard facts without leaking values", () => {
+  test("wordedAnswer formats R1's guard facts without leaking values", () => {
     const fill: BrowserCommand = { kind: 'fill', locator: { by: 'label', text: 'Password' }, value: 'never-shown', secret: 'password' }
     const refused = (details: Record<string, string | boolean>): CommandResult => ({ ok: false, failure: { class: 'not_actionable', message: "the driver's plain sentence", details: { rule: 'R1', inputSent: false, ...details } } })
 
-    const worded = wordedAnswer(fill, refused({ check: 'made-up-reader', reader: 'popup', address: 'http://127.0.0.1:4173/helper' }))
-    assert.deepEqual(worded, {
-      ok: false,
-      failure: {
-        class: 'not_actionable',
-        message:
-          "Refused: R1 secret-stays-out\nCould not fill getByLabel('Password') with {{password}}: a page this one opened at http://127.0.0.1:4173/helper shows a made-up response, and Retest never types a secret where one can read it. Retest did not type it.\nType the secret on a page the app's own server sent, with no route or HAR answering it in this test.",
-        details: { rule: 'R1', inputSent: false, check: 'made-up-reader', reader: 'popup', address: 'http://127.0.0.1:4173/helper' },
-      },
-    })
-
-    for (const reader of madeUpReaders) {
-      const answer = wordedAnswer(fill, refused({ check: 'made-up-reader', reader, address: 'http://127.0.0.1:4173/a' }))
-      const message = answer.ok ? '' : answer.failure.message
-      assert.match(message, /^Refused: R1 secret-stays-out\nCould not fill getByLabel\('Password'\) with \{\{password\}\}: .+\n.+$/, reader)
-      assert.doesNotMatch(message, /never-shown/, reader)
-    }
-    const cached = wordedAnswer(fill, refused({ check: 'made-up-reader', reader: 'served-before', address: 'http://127.0.0.1:4173/a' }))
-    assert.equal(cached.ok ? '' : cached.failure.message.split('\n')[2], 'Type the secret in a test that does not make up http://127.0.0.1:4173/a.')
-    const named = wordedAnswer(fill, refused({ check: 'made-up-reader', reader: 'by-name', address: 'http://127.0.0.1:4173/maker' }))
-    assert.match(named.ok ? '' : named.failure.message, /another page opened from the same pages at http:\/\/127\.0\.0\.1:4173\/maker, which can reach this one by name, shows a made-up response/)
-
     const todo = (guard: string): string => {
       const answer = wordedAnswer(fill, refused({ guard }))
+      assert.doesNotMatch(answer.ok ? '' : answer.failure.message, /never-shown/, guard)
       return answer.ok ? '' : (answer.failure.message.split('\n')[2] ?? '')
     }
     assert.equal(todo('unreached'), 'Fill the field once the page has stopped replacing it.')

@@ -385,8 +385,8 @@ for (const reason of ['the field reads back masked', 'the field that received th
   })
 }
 
-// A request a route answered whose answer was refused names who refused it: the engine the session ran on, from the
-// attempt's execution record, or Retest itself, under R1, after a secret was typed.
+// A request a route answered whose answer was refused names the engine the session ran on, from the attempt's
+// execution record.
 describe('a route answer the report says was refused', () => {
   const refusedBy = async (name: string, routeRefused: string): Promise<string> => {
     const lines = diagnosticsLines().map((line) => (line.type === 'network.failed' ? { ...line, mocked: true as const, route: "'**/api/tasks'", routeRefused } : line))
@@ -399,11 +399,6 @@ describe('a route answer the report says was refused', () => {
     const text = await refusedBy('route-refused', 'Invalid http status code or phrase')
     assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Chromium refused: Invalid http status code or phrase"), text)
     assert.ok(!text.includes('Chrome refused'))
-  })
-
-  test('says Retest withheld an answer it refused under R1', async () => {
-    const text = await refusedBy('route-withheld', 'R1')
-    assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Retest withheld under R1, so the page saw a network error"), text)
   })
 
   test('omits the long scope reason paragraph in HTML diagnostics, and keeps the Electron main-process sentence', async () => {

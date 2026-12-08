@@ -26,8 +26,7 @@ import { playwrightPatternProblem, playwrightRouteMatches } from './network-patt
 // of the context, the first document of a popup included.
 //
 // The documents of a context are followed apart from its routes (network-documents.ts), since a document may come from a
-// route of the page or of its context: each table tells them of every request a route answered (`onAnswered`), and a
-// secret is never typed where a document a route served can read the field (R1, D117).
+// route of the page or of its context: each table tells them of every request a route answered (`onAnswered`).
 
 /** What one of the routes did to a request, for its records: its pattern, its status, and why the browser refused it. */
 export type RouteMark = { readonly route: string; readonly status?: number; readonly refused?: string; readonly scope?: 'context' }
@@ -51,11 +50,6 @@ export type RouteTableOptions = {
   readonly baseUrl: string | undefined
   readonly onListenerError: (error: unknown) => void
   readonly onAnswered?: (request: Request, mark: RouteMark) => void
-  /**
-   * The name of the secret whose typing refuses a made-up answer to `request` (D150), or undefined when none does.
-   * `asDocument` says the answer is one a browser could show as a document.
-   */
-  readonly refusedBySecret?: (request: Request, asDocument: boolean) => Promise<string | undefined>
 }
 
 /**
@@ -143,9 +137,6 @@ export class RouteTable {
     if (held === undefined) return void (await route.fallback().catch(ignore))
     const { answer } = held
     const scope = this.#options.scope === 'context' ? { scope: 'context' as const } : {}
-    // R1, D150: once a secret is typed into a page, no made-up document that could read its fields is served there.
-    const secret = 'abort' in answer ? undefined : await this.#options.refusedBySecret?.(request, answersDocument(answer))
-    if (secret !== undefined) return this.#withheld(route, request, held, secret)
     const mark: RouteMark = 'abort' in answer ? { route: held.described, ...scope } : { route: held.described, status: answer.status ?? 200, ...scope }
     this.#marks.set(request, mark)
     this.#options.onAnswered?.(request, mark)
@@ -155,18 +146,6 @@ export class RouteTable {
     } catch (error) {
       await this.#refused(route, request, held, error)
     }
-  }
-
-  // A made-up answer a typed secret refuses: the request fails, and the refusal names the secret, for the runner to word.
-  async #withheld(route: Route, request: Request, held: HeldRoute, secret: string): Promise<void> {
-    try {
-      await route.abort('blockedbyclient')
-    } catch {
-      return
-    }
-    const scope = this.#options.scope === 'context' ? { scope: 'context' as const } : {}
-    this.#marks.set(request, { route: held.described, refused: 'R1', ...scope })
-    this.#refusals.emit({ refusal: { pattern: held.described, url: request.url(), reason: 'R1', secret, ...scope }, request })
   }
 
   async #refused(route: Route, request: Request, held: HeldRoute, error: unknown): Promise<void> {
@@ -192,17 +171,6 @@ export class RouteTable {
 export function fulfilment(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): { status: number; headers: Record<string, string>; contentType?: string; body: string | Buffer } {
   const body = answer.base64 === undefined ? (answer.body ?? '') : Buffer.from(answer.base64, 'base64')
   return { status: answer.status ?? 200, headers: { ...(answer.headers ?? {}) }, ...(answer.contentType === undefined ? {} : { contentType: answer.contentType }), body }
-}
-
-/**
- * Whether a browser could show a route's answer as a document: one whose content type names HTML or XML, as SVG's does,
- * or that names none, which the browser then sniffs.
- *
- * @example answersDocument({ contentType: 'application/json', body: '{}' }) // false
- */
-export function answersDocument(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): boolean {
-  const named = answer.contentType ?? Object.entries(answer.headers ?? {}).find(([name]) => name.toLowerCase() === 'content-type')?.[1]
-  return named === undefined || /html|xml/i.test(named)
 }
 
 function ignore(): void {
