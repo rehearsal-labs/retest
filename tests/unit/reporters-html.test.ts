@@ -172,6 +172,13 @@ describe('missing evidence is named where it would have been', async () => {
     const failing = section(html, 'examples/task.retest.ts > saves a task')
     assert.match(visible(failing), /Failure screenshot not saved\. The page closed first\./)
     assert.match(visible(failing), /Not actionable click getByTestId\('save-task'\)/)
+    assert.match(failing, /data-evidence="unavailable"/)
+
+    const guard = 'Retest took no picture of web because a secret it typed may show there.'
+    const guarded = events.map((event) => (event.type === 'evidence.failed' ? { ...event, message: guard, withheld: 'secret_entry' as const } : event))
+    const guardedTest = section(await reportOf(writeFolder(root, 'guarded', { events: guarded, result: resultOf(guarded) })), 'examples/task.retest.ts > saves a task')
+    assert.ok(visible(guardedTest).includes(`Failure screenshot not saved. ${guard}`), 'the guard says why where the picture would be')
+    assert.doesNotMatch(guardedTest, /data-evidence="(partial|unavailable)"/, 'a picture the guard kept out leaves the evidence whole, as the terminal says')
   })
 
   test('a file in the folder that is not the image its record names', async () => {
