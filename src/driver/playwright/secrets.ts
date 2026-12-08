@@ -10,7 +10,7 @@ import { originAndPath } from '../../shared/page-url.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { reachAdviceFor, unreachedFailure, unreachedReasons } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
-import { secretPlaceholder } from '../../protocol/secret.ts'
+import { secretPlaceholder, unreachedGuardWords } from '../../protocol/secret.ts'
 import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-by-key.ts'
 import { untakenText } from './actions-text-held.ts'
 import { stillOneMatch } from './actions.ts'
@@ -151,7 +151,7 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
     case 'absent':
       return {
         class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`,
+        message: unreachedGuardWords(field, shown),
         details: { rule: 'R1', guard: 'unreached', inputSent: false },
       }
     case 'one-line': {

@@ -226,7 +226,7 @@ export type CommandResult =
    * week, range or colour field, which the step's record then says, and `field` the input's type, as the page names it,
    * which the runner judges against the exception. The runner refuses a script on any other field,
    * on a fill that names none, and on any other action, as no real input. `masks` says whether the field a secret was
-   * typed into masks its text; the runner reads an answer without it as one that masks.
+   * typed into masks its text; the runner reads an answer without it as one that shows the text.
    */
   | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; masks?: boolean; page?: PageFacts }
   | { ok: true; kind: 'focus' | 'blur' | 'scrollIntoView' | 'mouse' | 'clock'; page?: PageFacts }

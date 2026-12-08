@@ -23,8 +23,8 @@ import { readPng, writePng } from '../shared/png.ts'
 import { sha256Hex } from '../shared/sha256.ts'
 import { artifactPath } from '../store/artifacts.ts'
 
-// Screenshot baselines, and the pictures a test's screenshot checks take. The parent takes every picture through the
-// pixel policy, keeps its pixels, tells the test process only sizes and counts, and once an assertion names a look,
+// Screenshot baselines, and the pictures a test's screenshot checks take. The parent takes every picture the app's
+// picture rules and the guard on pictures allow, keeps its pixels, tells the test process only sizes and counts, and once an assertion names a look,
 // writes what that look's verdict needs: the picture, its baseline and their difference for a failure, or the baseline
 // itself in a run that updates them.
 
@@ -162,8 +162,8 @@ type Served = { app: string; key: string; command: PictureCommand; picture: Kept
 type Chain = { settled: boolean; first: boolean; steady?: { forMs: number; neededMs: number } }
 
 /**
- * The pictures one attempt's screenshot checks take. A look takes a picture through the page, asks the pixel policy
- * before and again once it is back, and keeps it under the look's id until its assertion is judged or the attempt
+ * The pictures one attempt's screenshot checks take. A look takes a picture through the page, asks the app's picture
+ * rules and the guard on pictures before and again once it is back, and keeps it under the look's id until its assertion is judged or the attempt
  * ends. A look names the look before it in its check; that earlier look is followed once, by one later look, so two
  * checks of one name each keep their own chain, and its pixels then go, since only the newest of a chain is judged.
  * The new picture has settled when the check's pictures have been the same pixels at the same place and scale for

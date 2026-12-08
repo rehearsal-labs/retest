@@ -2,9 +2,10 @@ import type { InputDispatch } from '../driver/contract.ts'
 import type { CommandResult } from '../protocol/commands.ts'
 import { s, type Schema } from '../protocol/schema.ts'
 
-// The pixel capture policy. Text redaction hides a secret's value in every text Retest writes, but never in pixels: a
-// screenshot or a frame shows whatever the screen showed. So whether pixels of an app may be taken, and kept from
-// judges, is decided here, from the config's rules and from what the driver says of the field a secret is typed into.
+// What decides a picture: the app's picture rules and the guard on pictures. Text redaction hides a secret's value in
+// every text Retest writes, but never in pixels: a screenshot or a frame shows whatever the screen showed. So whether
+// pixels of an app may be taken, and kept from judges, is decided here, from the config's rules and from what the driver
+// says of the field a secret is typed into.
 
 /** Whether an app's pixels may be taken at all. */
 export type PixelPermission = 'allowed' | 'never'
@@ -39,8 +40,8 @@ export function appPixelRules(input: AppPixelRulesInput | undefined): AppPixelRu
 }
 
 /**
- * A single capture: when a test failed, for an AI check's judge, a screenshot comparison, or
- * a step's picture in a run that records.
+ * What a picture is for: a failed test, an AI check's judge, a screenshot comparison, or a step in a run that records.
+ * The guard on pictures refuses the first two while it is on.
  */
 export type ScreenshotUse = 'failure' | 'evaluation' | 'comparison' | 'step'
 

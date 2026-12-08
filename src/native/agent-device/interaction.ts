@@ -26,7 +26,7 @@ import { maxTimeout } from '../../protocol/timeouts.ts'
 import { describeFrame, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
 import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
-import { nativeSecretField, notSent, secureFieldPixels, worst } from '../input.ts'
+import { nativeSecretField, notSent, secureReadBack, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
 import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
@@ -463,7 +463,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
         const value = looked.read.rawValues.get(element) ?? ''
         read(nativeSecretField(element, this.platform))
         if (element.type === 'SecureTextField') {
-          if (secureFieldPixels(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
+          if (secureReadBack(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
           const read = [...value].length
           const expected = [...text].length
           if (read !== expected) return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field shows ${read} character(s) where ${expected} were typed. Retest typed nothing more.`, details: { check: 'read-back' } }

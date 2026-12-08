@@ -2138,7 +2138,6 @@ export class RunSession {
   #pagesContext(described: Described): PagesContext {
     return {
       pixels: { decide: (identity, use) => decidePixels(this.#pixels.get(this.#popupRoots.get(identity.app) ?? identity.app) ?? defaultAppPixelRules, this.#marks.has(identity.sessionId), identity.app, use) },
-
       store: this.#store,
       timeouts: this.#options.timeouts,
       stopped: this.#stopped.promise,

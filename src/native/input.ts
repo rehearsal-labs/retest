@@ -86,7 +86,7 @@ export function nativeSecretField(element: NativeElement, platform: NativeKind):
  * What a secure field reads back as after a fill: masking characters, nothing, or anything else. No value leaves this
  * helper's caller.
  */
-export function secureFieldPixels(value: string): 'masked' | 'empty' | 'unmasked' {
+export function secureReadBack(value: string): 'masked' | 'empty' | 'unmasked' {
   return value === '' ? 'empty' : bullet.test(value) ? 'masked' : 'unmasked'
 }
 
@@ -265,7 +265,7 @@ function readBackProblem(after: Extract<FieldRead, { readonly ok: true }>, text:
     const read = [...value].length
     // An empty AppKit read-back does not verify how many characters were typed.
     if (value === '' && platform === 'macos') return unverified('the secure field read back no masking characters')
-    if (secureFieldPixels(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${locator} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
+    if (secureReadBack(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${locator} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
     if (read === expected) return undefined
     return { class: 'not_actionable', message: `Filled ${locator} with ${shown} once, and the secure field shows ${read} character(s) where ${expected} were typed. Retest typed nothing more.`, details: { check: 'read-back' } }
   }
