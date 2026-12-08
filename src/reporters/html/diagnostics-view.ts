@@ -219,10 +219,10 @@ function requestRow(row: RequestRow, clock: TimelineClock, browser: string): Mar
 }
 
 // A hop one of the routes answered or refused is the test's own, and says which route, of the page or of its context,
-// and who refused the route's answer when one did: Retest, under R1, after a secret was typed, or the browser, why.
+// and why the browser refused the route's answer when it did.
 function mockedBy(route: string | undefined, scope: 'context' | undefined, refused: string | undefined, browser: string): string[] {
   if (route === undefined) return []
-  const why = refused === undefined ? '' : refused === 'R1' ? ', whose answer Retest withheld under R1, so the page saw a network error' : `, whose answer ${browser} refused: ${refused}`
+  const why = refused === undefined ? '' : `, whose answer ${browser} refused: ${refused}`
   return [`mocked by ${scope === 'context' ? 'context' : 'page'}.route(${route})${why}`]
 }
 

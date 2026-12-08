@@ -220,19 +220,6 @@ context's requests from the cache. A refusal's name goes to Playwright as it is.
 fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
 "Blocked by Web Inspector". The page's code reads each one as a failed request.
 
-`PageSession.madeUpReader(field)` names the first document that can read a secret's field and that a made-up response
-served, by a route of the page or of its context, or that Retest cannot tell from one (`network-documents.ts`): the
-field's own document, any document of the field's origin in the page's frames, and the same in each
-page along its chain of openers. Nothing is followed in a context that never has a route; from its first route on,
-every page of the context is followed from the moment Retest sets it up, and navigations are heard on the context, so a
-popup's first document is known even when it comes before Playwright tells of the popup. A document with no address of
-its own (`about:blank`, `srcdoc`) counts as made up when the document that wrote it does, a popup's first one when its
-opener's does. A document at an address a route answered with a document earlier in the context counts as made up too:
-WebKit gives such a document again from its cache after `unroute`, with an answer that looks like the server's. So does
-one Retest cannot tell, which committed before its answer or with none Retest saw. A move within a document keeps its
-standing. Retest refuses a secret where such a document can read the field (R1); a real page that runs a script a
-made-up response served is not refused.
-
 The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
 (C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
 and password are never passed, and a failure names the proxy by its address alone. A `goto` the proxy failed, rather
