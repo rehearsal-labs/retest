@@ -393,12 +393,10 @@ const engineSource = String.raw`(() => {
   }
   const pageView = () => {
     const view = viewport()
-    const active = focusedElement()
-    const inFrame = active !== null && (named(active, 'iframe') || named(active, 'frame'))
     // Playwright's Firefox and WebKit emulate a touch screen with no touch points, but every engine then reports a
     // coarse pointer (measured on Playwright 1.65.1).
     const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches
-    return { centre: { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 }, scale: visualViewport.scale, touch, frameFocus: inFrame ? describe(active) : null }
+    return { centre: { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 }, scale: visualViewport.scale, touch }
   }
   // The viewport's size, and the frame element a press at a point of it would reach, through open shadow roots.
   const pointView = (x, y) => {

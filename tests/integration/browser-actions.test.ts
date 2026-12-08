@@ -3,7 +3,7 @@ import type { DragMove } from '../../fixtures/task-app/drag-page.ts'
 import type { TaskApp, TaskAppOptions } from '../../fixtures/task-app/server.ts'
 import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
-import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { DeclaredValue } from './engine-expectations.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -19,6 +19,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import {
   assertOk,
+  awaitFirstLook,
   byLabel,
   byRole,
   byTestId,
@@ -714,24 +715,54 @@ test('a key is not pressed on an element that is hidden, disabled or cannot take
   }
 })
 
-test("a key for the page's keyboard while the focus is inside a frame never reaches the page's document, so its outcome is unknown", async (t) => {
-  const { page } = await customPage(
-    t,
-    `<iframe data-testid="frame" srcdoc="<input>"></iframe><p data-testid="status"></p><script>
-      const frame = document.querySelector('[data-testid="frame"]')
-      frame.addEventListener('load', () => {
-        frame.contentDocument.querySelector('input').focus()
-        document.querySelector('[data-testid="status"]').textContent = 'focused'
-      })
-    </script>`,
-  )
-  await observeUntil(page, 'status', (seen) => seen.text === 'focused')
-  const result = await press(page, undefined, 'a')
-  assert.deepEqual(failureOf(result), {
-    class: 'outcome_unknown',
-    message: `Retest pressed a, but the key never reached the page's document, and the keyboard focus is on <iframe data-testid="frame">. Retest cannot tell what received the key.`,
-    details: { focus: '<iframe data-testid="frame">' },
-  })
+// The keyboard walks: a field, a frame and a field after it. Each document notes every key it hears, with the field
+// that had the focus, so a test reads where each key went.
+const keysNoted = `<p data-testid="keys"></p><script>
+  const keys = []
+  addEventListener('keydown', (event) => {
+    keys.push(event.key + '@' + document.activeElement.dataset.testid)
+    document.querySelector('[data-testid="keys"]').textContent = keys.join(' ')
+  }, true)
+</script>`
+const walkFrames = {
+  '/frame': `<!doctype html><meta charset="utf-8"><input data-testid="code" aria-label="Code"><input data-testid="note" aria-label="Note">${keysNoted}`,
+  '/outer': `<!doctype html><meta charset="utf-8"><iframe title="Inner" src="/frame"></iframe>`,
+}
+const couponFrame: FrameRecipe[] = [{ by: 'css', selector: 'iframe[title="Coupon"]' }]
+
+async function walkPage(t: TestContext, frameSource: string): Promise<OwnedPage> {
+  const fields = `<input data-testid="before" aria-label="Before"><iframe title="Coupon" src="${frameSource}"></iframe><input data-testid="after" aria-label="After">`
+  const site = await servePages(t, { ...walkFrames, '/': `<!doctype html><meta charset="utf-8">${fields}${keysNoted}` })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  return page
+}
+
+// By keys alone: Tab into the frame's first field, type there, Tab to its second field, Tab out to the field after the
+// frame, and type there.
+async function walkThroughFrame(page: OwnedPage, frame: FrameRecipe[]): Promise<void> {
+  await awaitFirstLook(page, { ...byTestId('code'), frame })
+  assertOk(await click(page, 'before'))
+  for (const key of ['Tab', 'Ada', 'Tab', 'Tab', 'Bo']) {
+    assertOk(key === 'Tab' ? await press(page, undefined, key) : await sendAction(page, { kind: 'press', key, typed: 'keys' }, defaultTimeouts.action))
+  }
+  assert.equal((await observe(page, { ...byTestId('code'), frame })).value, 'Ada')
+  assert.equal((await observe(page, 'after')).value, 'Bo')
+  assert.equal((await observe(page, { ...byTestId('keys'), frame })).text, 'A@code d@code a@code Tab@code Tab@note')
+  assert.equal((await observe(page, 'keys')).text, 'Tab@before B@after o@after')
+}
+
+test("Tab on the page's keyboard moves into a frame of the page's own origin and out again, and the frame's field takes the typing", async (t) => {
+  await walkThroughFrame(await walkPage(t, '/frame'), couponFrame)
+})
+
+test("Tab on the page's keyboard moves into a frame of another site and out again, and the frame's field takes the typing", async (t) => {
+  const other = await servePages(t, walkFrames)
+  await walkThroughFrame(await walkPage(t, `${other.url.replace('127.0.0.1', 'localhost')}/frame`), couponFrame)
+})
+
+test("Tab on the page's keyboard moves into a frame inside a frame and out again, and the inner frame's field takes the typing", async (t) => {
+  await walkThroughFrame(await walkPage(t, '/outer'), [...couponFrame, { by: 'css', selector: 'iframe[title="Inner"]' }])
 })
 
 test("a key for the page's keyboard waits while the page opens another document, and fails naming it when that document never arrives", async (t) => {

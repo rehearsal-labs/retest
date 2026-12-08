@@ -500,11 +500,11 @@ class GuardedRun {
         if (ready.status === 'armed') throw new Error("Retest's guard answered a check as an arming")
         return { ok: false, failure: arming.refusal(ready, arming) }
       }
-      // A key for the page's keyboard goes wherever a person left the focus, a field in a frame among them, so every
-      // frame of the page is armed for it too and lets it through, instead of stopping it as typing nothing armed. So
-      // are the modifiers a pointer action on an element of the page holds, which Playwright presses where the focus
+      // A key or text for the page's keyboard goes wherever a person left the focus, a field in a frame among them, so
+      // every frame of the page is armed for it too and lets it through, instead of stopping it as typing nothing armed.
+      // So are the modifiers a pointer action on an element of the page holds, which Playwright presses where the focus
       // is.
-      const pageKeys = arming.action === 'press' && arming.locator === undefined
+      const pageKeys = (arming.action === 'press' || arming.action === 'type') && arming.locator === undefined
       const heldOnPage = (arming.heldKeys ?? []).length > 0 && (arming.recipe?.frame ?? []).length === 0
       const frames = pageKeys || heldOnPage ? await this.#armFrames() : []
       const around = await this.#armAroundFrame()
@@ -526,12 +526,13 @@ class GuardedRun {
         }
         throw error
       }
-      letFramesGo(frames)
+      if (!pageKeys) letFramesGo(frames)
       // The window in which a navigation request is the command's lasts until the guard has said what reached the page:
       // Playwright can tell of the request after its call returned, and the guard's word of a page that has already
       // moved on (`replaced`) holds no address to credit it by (browser-navigation and conformance F9.3 on macOS).
-      const seen = await this.#session.navigation.delivering(this.#call.commandToken, () => this.#verdict(armed.documentId))
+      const inPage = await this.#session.navigation.delivering(this.#call.commandToken, () => this.#verdict(armed.documentId))
       sent()
+      const seen = pageKeys ? await heardInFrames(inPage, frames, this.#graceMs()) : inPage
       const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around.documentId, arming: around.arming }, this.#graceMs())
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
       const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside, arming.action)
@@ -627,13 +628,13 @@ class GuardedRun {
   async #armFrames(): Promise<readonly ArmedFrame[]> {
     const main = this.#session.page.mainFrame()
     const frames = this.#session.page.frames().filter((frame) => frame !== main)
-    const command = { op: 'arm', action: 'press', whole: true, focus: false, origins: null, secret: false, multiline: false }
+    const command = { op: 'arm', action: 'press', whole: true, focus: false, origins: null, secret: false, multiline: false, keyEvent: this.#arming.keyEvent ?? 'keydown' }
     const budget = this.#beforeInputMs()
     const armed = await Promise.all(frames.map(async (frame) => {
       const asked = guardRead(frame, command)
       try {
         const answer = readArmAnswer(await asked.textContent({ timeout: Math.max(1, Math.ceil(budget)) }))
-        return answer.status === 'armed' ? { frame, arming: answer.arming } : undefined
+        return answer.status === 'armed' ? { frame, documentId: answer.documentId, arming: answer.arming } : undefined
       } catch {
         return undefined
       }
@@ -725,8 +726,8 @@ async function ask(scope: Scope, command: Record<string, unknown>, timeoutMs: nu
   }
 }
 
-// A frame armed for a key of the page's keyboard, and its arming's id.
-type ArmedFrame = { readonly frame: Frame; readonly arming: string }
+// A frame armed for a key of the page's keyboard: its document's id and the arming's own.
+type ArmedFrame = { readonly frame: Frame; readonly documentId: string; readonly arming: string }
 
 // The page's arming around a framed target: its document's id and the arming's own.
 type ArmedAround = { readonly documentId: string; readonly arming: string }
@@ -735,6 +736,20 @@ type ArmedAround = { readonly documentId: string; readonly arming: string }
 // arming.
 function letFramesGo(frames: readonly ArmedFrame[]): void {
   for (const { frame, arming } of frames) ask(frame, { op: 'disarm', arming }, verdictGraceMs).catch(() => undefined)
+}
+
+// A key or text for the page's keyboard that the page's own document did not hear went where the focus was: into a
+// frame, of another site or inside another frame. The guard armed in each frame says whether the key or the text
+// arrived there, and answering lets it go. A frame whose document was replaced, with nothing stopped in the new one,
+// let its document go for the key, as `judge` reads the armed document.
+async function heardInFrames(seen: Verdict, frames: readonly ArmedFrame[], timeoutMs: number): Promise<Verdict> {
+  if (seen.status !== 'seen' || seen.keyReached || seen.textReached) {
+    letFramesGo(frames)
+    return seen
+  }
+  const answers = await Promise.all(frames.map(({ frame, documentId, arming }) => ask(frame, { op: 'verdict', documentId, arming }, timeoutMs)))
+  const heard = answers.some((answer) => (answer.status === 'seen' && (answer.keyReached || answer.textReached)) || (answer.status === 'replaced' && answer.strays.stray === null))
+  return heard ? { ...seen, keyReached: true } : seen
 }
 
 const unloadsSchema = s.object({ status: s.literal('unloads'), count: count() })
