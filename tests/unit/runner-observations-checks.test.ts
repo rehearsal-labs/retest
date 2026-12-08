@@ -158,6 +158,35 @@ describe('locator observations and parent judgement', () => {
       assert.equal(answer.ok && answer.kind === 'observe' ? answer.observation.text : undefined, '{{password}}')
       assert.equal(bodies(run, 'observation')[0]?.observed.text?.text, '{{password}}')
     })
+
+    test("a check and a read through a locator that holds a secret's value run, and every failure and record names the secret", async () => {
+      const redactor = new Redactor()
+      redactor.learn('password', 'hunter2-7391')
+      const gate = Promise.withResolvers<void>()
+      const looked: string[] = []
+      const run = await scriptedTest({ redactor, fake: { onCommand: (command) => looked.push(JSON.stringify(command)), holdAnswer: (command) => (command.kind === 'click' ? gate.promise : Promise.resolve()) } })
+      const { testId, attemptId } = run
+      const secretText: LocatorRecipe = { by: 'text', text: 'hunter2-7391' }
+      const check = (id: number): void => run.process.deliver({ type: 'check', testId, attemptId, id, app: scriptedApp, check: { matcher: 'toBeVisible' }, locator: secretText, timeoutMs: 300 })
+      const read = (id: number): void => run.process.deliver({ type: 'read', testId, attemptId, id, app: scriptedApp, request: { kind: 'element', locator: secretText, read: { method: 'textContent' } }, timeoutMs: 300 })
+      const answers = (): Failure[] => run.process.sent.flatMap((message) => ((message.type === 'check-result' || message.type === 'read-result') && !message.answer.ok ? [message.answer.failure] : []))
+      // While a click holds the page, each is refused in words that name its locator; once it is done, each goes to the page.
+      const clicked = run.command(1, { kind: 'click', locator: title })
+      while (!looked.some((command) => command.includes('"click"'))) await delay(1)
+      check(2)
+      read(3)
+      gate.resolve()
+      await clicked
+      check(4)
+      read(5)
+      while (answers().length < 4) await delay(1)
+      const report = await run.finish()
+      assert.ok(looked.some((command) => command.includes('hunter2-7391')), 'the page was asked for the locator as the test wrote it')
+      const written = run.events.map(({ body }) => redactor.redactFields(retestEventSchema, { schemaVersion: 1, runId: 'run', sequence: 0, time: '', elapsedMs: 0, origin: 'parent', ...body }))
+      const heard = JSON.stringify(answers())
+      assert.ok(heard.includes('{{password}}') && !heard.includes('hunter2'), heard)
+      assert.ok(!JSON.stringify([written, report.failure]).includes('hunter2'), 'no record holds the value')
+    })
   })
 
   describe("the parent's judgement", () => {

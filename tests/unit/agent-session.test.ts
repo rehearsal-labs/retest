@@ -310,6 +310,29 @@ describe('secrets', () => {
     assert.deepEqual(page.commands, [])
   })
 
+  test("a look, an action and a recipe through a locator that holds a secret's value answer with the secret's name", async (t) => {
+    const value = 'correct horse battery staple'
+    const { session, page } = await openSession(t, { host: { secrets } })
+    page.show([{ role: 'button', name: 'Copy', text: value }])
+    const held = { by: 'text', text: value } as const
+    const named = { by: 'text', text: '{{password}}' }
+    const observed = await session.observe(held)
+    assert.ok(observed.ok)
+    const ref = observed.look.elements[0]?.ref
+    assert.ok(ref !== undefined)
+    const clicked = await session.act({ kind: 'click', locator: held })
+    const recipe = await session.recipe(ref, held)
+    assert.deepEqual([observed.look.locator, clicked.result.ok, clicked.locator, recipe], [named, true, named, { ok: true, locator: named, described: "getByText('{{password}}')" }])
+    const refused = [
+      await session.observe({ by: 'css', selector: `_react=${value}` }),
+      (await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: `_react=${value}` }] } })).result,
+      await session.recipe(ref, { ...held, pick: 0 }),
+    ].map((answer) => (answer.ok ? undefined : answer.failure.message))
+    assert.ok(refused.every((message) => message?.includes('{{password}}') === true), JSON.stringify(refused))
+    assert.equal(JSON.stringify([observed, clicked, recipe, refused]).includes('correct horse'), false)
+    assert.ok(page.commands.some((command) => JSON.stringify(command).includes(value)), 'the page is asked for the locator as it was written')
+  })
+
   test('a session without secrets refuses a secret fill by name', async (t) => {
     const { session } = await openSession(t)
     const action = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })

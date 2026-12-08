@@ -1149,12 +1149,12 @@ export class RunningTest {
     const written = this.#writeAssertion(assertion, 'parent', named)
     if (written === undefined) return
     if (written.type === 'assertion.passed') return this.#answerCheck(message.id, { ok: true })
-    const shown = this.#options.redactor?.redactFailure(written.failure) ?? written.failure
-    this.#answerCheck(message.id, { ok: false, failure: shown, ...(soft && written.failure.class === problem?.class ? { soft: true as const } : {}) })
+    this.#answerCheck(message.id, { ok: false, failure: written.failure, ...(soft && written.failure.class === problem?.class ? { soft: true as const } : {}) })
   }
 
+  // Every failure the process hears is redacted here once, the refusals that name a locator or a read among them.
   #answerCheck(id: number, answer: CheckAnswer): void {
-    this.#options.process.send({ type: 'check-result', id, answer })
+    this.#options.process.send({ type: 'check-result', id, answer: answer.ok ? answer : { ...answer, failure: this.#options.redactor?.redactFailure(answer.failure) ?? answer.failure } })
   }
 
   // A read of the page or of an element, or a wait, which the parent makes itself as it makes a check. It looks
@@ -1205,7 +1205,7 @@ export class RunningTest {
   }
 
   #answerRead(id: number, answer: ReadAnswer): void {
-    this.#options.process.send({ type: 'read-result', id, answer })
+    this.#options.process.send({ type: 'read-result', id, answer: answer.ok ? answer : { ok: false, failure: this.#options.redactor?.redactFailure(answer.failure) ?? answer.failure } })
   }
 
   // An assertion the parent writes: one the test process sent (`child`), or one of the parent's own checks (`parent`), whose
