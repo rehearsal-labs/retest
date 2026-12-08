@@ -46,7 +46,7 @@ describe('--record and --watch options', () => {
     const optionalConfig = loadedConfig(configRoot, {
       apps: { web: chromium({ executablePath: browserPath }), admin: chromium({ executablePath: browserPath }) },
       defaultApp: 'web',
-      recording: { record: true, apps: { admin: false }, required: false, nativeWithholding: true, keep: 'all', fps: 15, size: { width: 640, height: 480 } },
+      recording: { record: true, apps: { admin: false }, required: false, keep: 'all', fps: 15, size: { width: 640, height: 480 } },
     })
     const runWith = async (config: typeof optionalConfig, extra: string[]) => {
       const fake = fakeCli({ cwd: configRoot, config, runFiles: playing(passingRun(configRoot)) })
@@ -55,14 +55,14 @@ describe('--record and --watch options', () => {
     }
 
     assert.deepEqual((await runWith(optionalConfig, [])).recording, undefined)
-    assert.deepEqual((await runWith(optionalConfig, ['--record', 'off'])).recording, { nativeWithholding: true, record: false })
-    assert.deepEqual((await runWith(optionalConfig, ['--record', 'on'])).recording, { nativeWithholding: true, fps: 15, size: { width: 640, height: 480 }, required: false, apps: { admin: false }, record: true, keep: 'all' })
-    assert.deepEqual((await runWith(optionalConfig, ['--record', 'on-failure'])).recording, { nativeWithholding: true, fps: 15, size: { width: 640, height: 480 }, required: false, apps: { admin: false }, record: true, keep: 'failures' })
+    assert.deepEqual((await runWith(optionalConfig, ['--record', 'off'])).recording, { record: false })
+    assert.deepEqual((await runWith(optionalConfig, ['--record', 'on'])).recording, { fps: 15, size: { width: 640, height: 480 }, required: false, apps: { admin: false }, record: true, keep: 'all' })
+    assert.deepEqual((await runWith(optionalConfig, ['--record', 'on-failure'])).recording, { fps: 15, size: { width: 640, height: 480 }, required: false, apps: { admin: false }, record: true, keep: 'failures' })
 
     const requiredConfig = loadedConfig(configRoot, {
       apps: { web: chromium({ executablePath: browserPath }), admin: chromium({ executablePath: browserPath }) },
       defaultApp: 'web',
-      recording: { record: true, apps: { admin: false }, required: true, nativeWithholding: true, keep: 'all', fps: 15, size: { width: 640, height: 480 } },
+      recording: { record: true, apps: { admin: false }, required: true, keep: 'all', fps: 15, size: { width: 640, height: 480 } },
     })
     const refused = await runWith(requiredConfig, ['--record', 'off'])
     assert.equal(refused.code, 2)
