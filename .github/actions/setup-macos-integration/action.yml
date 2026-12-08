@@ -77,14 +77,15 @@ runs:
       run: |
         ls -d /Applications/Xcode*.app
         if [ -d /Applications/Xcode_26.5.app ]; then sudo xcode-select -s /Applications/Xcode_26.5.app; fi
-    # The phone and Mac-app tests build both executors from their pinned commits, as `retest install` does on a
-    # developer's Mac, from clones in the folders a native run builds from. The builds are cached under a key made of
-    # the pins, so a new commit, Xcode build or iOS runtime in src/native/executors.ts builds them again.
-    - name: Clone the native executors at their pinned commits
+    # The phone and Mac-app tests need the pinned iOS simulator runtime, and build both executors from their pinned
+    # commits, as `retest install` does on a developer's Mac, from clones in the folders a native run builds from. The
+    # builds are cached under a key made of the pins, so a new commit, Xcode build or iOS runtime in
+    # src/native/executors.ts builds them again.
+    - name: Check the iOS runtime and clone the native executors at their pinned commits
       id: native-sources
       if: ${{ inputs.native == 'true' }}
       shell: bash
-      run: node scripts/ci/prepare-native-executors.ts
+      run: node scripts/ci/prepare-native-integration.ts
     - name: Restore the native executor builds
       id: native-cache
       if: ${{ inputs.native == 'true' }}

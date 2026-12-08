@@ -4,16 +4,31 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
 import { buildFolder, buildPlatform, cacheFolders, pinnedBuilds } from '../../src/cli/install/builds.ts'
 import { executorSources } from '../../src/cli/install/install-executor.ts'
+import { nativePins } from '../../src/native/executors.ts'
 
-// Clones each native executor's repository at its pinned commit into the folder a native run and `retest install`
-// build it from, then names, as GITHUB_OUTPUT lines, Retest's executor cache and a cache key made of the pinned build
-// folders' names, which change with any pin: an executor's commit, the Xcode build, the SDK or the iOS runtime.
-// `retest install webdriveragent mac2` builds the executors afterwards, or finds them restored from that cache.
+// Checks that the simulator runtimes the native executors are pinned to are installed, and clones each executor's
+// repository at its pinned commit into the folder a native run and `retest install` build it from. Then names, as
+// GITHUB_OUTPUT lines, Retest's executor cache and a cache key made of the pinned build folders' names, which change
+// with any pin: an executor's commit, the Xcode build, the SDK or the iOS runtime. `retest install webdriveragent mac2`
+// builds the executors afterwards, or finds them restored from that cache.
 //
-//   node scripts/ci/prepare-native-executors.ts
+//   node scripts/ci/prepare-native-integration.ts
+
+// The first listing on a new machine starts the simulator service and mounts the runtimes, which takes longer than a
+// test's own reading of the runtimes allows, so it is done here with time to spare.
+function checkRuntimes(): void {
+  const listed: unknown = JSON.parse(execFileSync('xcrun', ['simctl', 'list', 'runtimes', '-j'], { encoding: 'utf8', timeout: 300_000 }))
+  const runtimes = typeof listed === 'object' && listed !== null && 'runtimes' in listed && Array.isArray(listed.runtimes) ? listed.runtimes : []
+  for (const pinned of nativePins.toolchain.iosRuntimes) {
+    const found = runtimes.some((runtime: unknown) => typeof runtime === 'object' && runtime !== null && 'version' in runtime && runtime.version === pinned.version && 'buildversion' in runtime && runtime.buildversion === pinned.build && 'isAvailable' in runtime && runtime.isAvailable === true)
+    if (!found) throw new Error(`The iOS ${pinned.version} (${pinned.build}) simulator runtime the native executors are pinned to is not installed.`)
+    process.stdout.write(`iOS ${pinned.version} (${pinned.build}) simulator runtime: installed.\n`)
+  }
+}
 
 async function prepare(outputFile: string): Promise<void> {
   if (buildPlatform() !== 'mac-arm64') throw new Error('The native executors are built on macOS arm64 only.')
+  checkRuntimes()
   const folders = cacheFolders(process.env)
   if (folders === undefined) throw new Error('HOME is not an absolute folder, so Retest has no cache folder.')
   const sources = executorSources(homedir())
@@ -39,7 +54,7 @@ async function prepare(outputFile: string): Promise<void> {
 
 const outputFile = process.env['GITHUB_OUTPUT']
 if (process.argv.length !== 2 || outputFile === undefined || !isAbsolute(outputFile)) {
-  process.stderr.write('Usage: node scripts/ci/prepare-native-executors.ts, with GITHUB_OUTPUT set.\n')
+  process.stderr.write('Usage: node scripts/ci/prepare-native-integration.ts, with GITHUB_OUTPUT set.\n')
   process.exit(2)
 }
 try {
