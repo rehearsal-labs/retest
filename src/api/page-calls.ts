@@ -2,7 +2,7 @@ import type { ApiResponseRecord, storageMethods } from '../protocol/commands.ts'
 import type { PageTarget } from './app-page.ts'
 import type { ApiRequest, ApiRequestOptions, ApiResponse, BrowserContext, Clock, Mouse, WebStorage } from './page.ts'
 import type { ActionCommand, TestRun } from './test-run.ts'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { errorMessage } from '../protocol/failures.ts'
@@ -92,7 +92,9 @@ export async function storageState(target: PageTarget, options?: Parameters<Brow
   if (options?.path === undefined || options.path === '') return state
   const file = resolve(target.run.callerFolder(target.run.location()), options.path)
   await mkdir(dirname(file), { recursive: true })
-    .then(() => writeFile(file, JSON.stringify(state, undefined, 2)))
+    // The state holds the session's cookies, so the file is its owner's alone to read, a file written before too.
+    .then(() => writeFile(file, JSON.stringify(state, undefined, 2), { mode: 0o600 }))
+    .then(() => chmod(file, 0o600))
     .catch((error: unknown) => {
       throw misuse(`page.context().storageState() could not write ${options.path}: ${errorMessage(error)}.`, target.run)
     })

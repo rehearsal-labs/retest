@@ -1,7 +1,7 @@
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -288,6 +288,7 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
     assert.equal(result.status, 'passed', `${name}: ${JSON.stringify(result.failure)}`)
     assert.equal(result.warning, undefined, `${name} checks the page`)
   }
+  if (process.platform !== 'win32') assert.equal(statSync(join(root, 'tests/states/saved.json')).mode & 0o777, 0o600, "a saved state is its owner's alone to read")
 
   await t.test('R7: a point outside the viewport and a press on a frame are refused before any input', () => {
     const outside = failureOf(run, 'refuses a point outside the viewport')

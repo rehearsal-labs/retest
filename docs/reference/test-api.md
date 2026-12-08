@@ -229,6 +229,7 @@ await page.context().setStorageState('states/saved.json')
 - Any known secret returned by a read is written as `{{name}}`.
 - A step names each cookie or item it gave or read, never its value: `page.context().addCookies(), 1 cookie: consent`.
 - A state file `path` is read and written in the test's process, relative to the test file's folder, as `setInputFiles()` and `download.saveAs()` read theirs. An empty `path` writes no file.
+- `storageState({ path })` writes the file readable by its owner alone (mode `600`), since it holds the session's cookies. Keep the file out of git.
 - State file failures:
   - Missing file: `page.context().setStorageState() could not read <path>: the file is not there.`
   - Invalid JSON: `page.context().setStorageState() could not read <path>: the file is not JSON.`
