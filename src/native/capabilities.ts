@@ -34,7 +34,7 @@ const notWeb: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
 /** Retest's iOS simulator driver, on WebDriverAgent: taps, swipes, the software keyboard and the system's alerts. */
 export const webDriverAgentCapabilities: DriverDeclaration = declareDriver({ driver: 'webdriveragent', drives: 'ios-simulator', who: "Retest's iOS simulator driver", advice: { ...notWeb, click: { instead: 'An iOS app takes taps. Use tap().' } } }, [
   'tap', 'fill', 'press', 'scroll', 'swipe',
-  'secretFill', 'secretFieldMask',
+  'secretFill',
   'liveFrames',
   'install', 'launch', 'alerts', 'keyboard',
 ])
@@ -51,7 +51,7 @@ const macAdvice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
 /** Retest's macOS app driver, on the mac2 runner: clicks and alerts, no touch screen, no software keyboard, no install. */
 export const mac2Capabilities: DriverDeclaration = declareDriver({ driver: 'mac2', drives: 'macos', who: "Retest's macOS app driver", advice: macAdvice }, [
   'click', 'fill', 'press', 'scroll',
-  'secretFill', 'secretFieldMask',
+  'secretFill',
   'liveFrames',
   'launch', 'alerts',
 ])
@@ -81,7 +81,7 @@ const agentDeviceOnAndroid: DriverDeclaration = declareDriver({ driver: 'agent-d
 // Android adb would make it.
 const agentDeviceOnIos: DriverDeclaration = declareDriver({ driver: 'agent-device', drives: 'ios-simulator', who: 'agent-device on an iOS simulator', advice: agentDeviceAdvice('iOS') }, [
   'tap', 'fill', 'press', 'scroll',
-  'secretFill', 'secretFieldMask',
+  'secretFill',
   'install', 'launch',
 ])
 

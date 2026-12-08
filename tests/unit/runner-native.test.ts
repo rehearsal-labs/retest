@@ -1276,218 +1276,104 @@ describe('native runner wiring', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Native secure-field pixel branches and read-back failure handling
+// Native secret fields of every kind and read-back failure handling
 // ---------------------------------------------------------------------------
 
-describe('native secure-field capture branches', nativeApps, () => {
+describe('native secret fields keep their pictures', nativeApps, () => {
   const fields = ['secure', 'plain', 'unreadable'] as const
 
-  for (const nativeWithholding of [undefined, false, true]) {
-    test(`native secure/plain/unreadable entries with withholding ${nativeWithholding ?? 'default'} record their pixel branches and preserve required failures`, async (t) => {
-      const value = randomBytes(18).toString('hex')
-      let launchIndex = 0
-      const requestStarts: number[] = []
-      const run = await standInRun(t, {
-        configFields: `${nativeWithholding === undefined ? '' : `recording: { nativeWithholding: ${nativeWithholding} }, `}secrets: { password: env('RETEST_UNIT_PRIVATE') }, secretOrigins: { password: ['dev.retest.fixtures.taskphone'] }`,
-        secretEnvironment: { RETEST_UNIT_PRIVATE: value },
-        screen: (app) => {
-          app.behaviours.clear()
-          app.windowHidden = false
-          const field = fields[launchIndex++]
-          assert.ok(field !== undefined)
-          requestStarts.push(app.requests.length)
-          return phoneSignIn().map((element) => element.identifier !== 'password-field' ? element : {
-            ...element,
-            ...(field === 'plain' ? { type: 'TextField' } : {}),
-            ...(field === 'unreadable' ? { omit: ['type'] } : {}),
-          })
-        },
-        tests: `import { expect, secret, test } from '@rehearsal-labs/retest'\n${fields.map((field) => `
-          test('required wrong state ${field}', { apps: ['phone'] }, async ({ phone }) => {
-            await phone.getByTestId('password-field').fill(secret('password'))
-            expect(1).toBe(2)
-          })`).join('\n')}`,
-      })
-      const results = run.result.files.flatMap((file) => file.tests)
-      assert.equal(run.result.exitCode, 1)
-      assert.equal(results.length, fields.length)
-      for (const [index, field] of fields.entries()) {
-        const result = results[index]
-        assert.ok(result !== undefined, field)
-        assert.equal(result.status, 'failed', field)
-        assert.equal(result.failure?.class, 'check_failed', field)
-        const events = run.events.filter((event) => 'attemptId' in event && event.attemptId === result.attemptId)
-        const withheld = nativeWithholding === true && field !== 'secure'
-        const entries = events.filter((event) => event.type === 'capture.native_entry')
-        assert.equal(entries.length, 1, field)
-        const entry = entries[0]
-        assert.ok(entry?.type === 'capture.native_entry', field)
-        assert.equal(entry.nativeField, field, field)
-        assert.equal(entry.branch, field === 'secure' ? 'typed into a secure field' : field === 'plain' ? `typed into a plain field, pixels ${withheld ? 'withheld' : 'kept'}` : `field type unreadable, pixels ${withheld ? 'withheld' : 'kept'}`, field)
-        assert.equal(events.filter((event) => event.type === 'capture.withheld').length, withheld ? 1 : 0, field)
-        const masked = events.filter((event) => event.type === 'capture.masked_entry')
-        assert.equal(masked.length, field === 'secure' ? 1 : 0, field)
-        if (field === 'secure') assert.equal(masked[0]?.readBack, 'length_matched')
-        assert.equal(events.filter((event) => event.type === 'evidence.captured').length, withheld ? 0 : 1, field)
-        assert.equal(events.filter((event) => event.type === 'capture.resumed').length, withheld ? 1 : 0, field)
-        const completed = events.find((event) => event.type === 'action.completed' && event.command === 'fill')
-        assert.ok(completed?.type === 'action.completed', field)
-        const slice = run.app.requests.slice(requestStarts[index], requestStarts[index + 1])
-        assert.equal(slice.filter((request) => request.route === 'POST /session/:session/wda/keys' && request.body.includes(value)).length, 1, `${field}: the secret was typed once`)
-      }
-      assert.equal(JSON.stringify(run.result).includes(value), false)
-      assert.equal(JSON.stringify(run.events).includes(value), false)
-    })
-  }
-
-  const problems = ['type-changed', 'missing-value', 'unknown-input'] as const
-
-  for (const nativeWithholding of [undefined, true]) {
-    test(`native secure read-back failures with withholding ${nativeWithholding ?? 'default'} preserve failures and keep selected pixels`, async (t) => {
-      const value = randomBytes(18).toString('hex')
-      let launchIndex = 0
-      const requestStarts: number[] = []
-      const run = await standInRun(t, {
-        configFields: `${nativeWithholding === undefined ? '' : 'recording: { nativeWithholding: true }, '}secrets: { password: env('RETEST_UNIT_PRIVATE') }, secretOrigins: { password: ['dev.retest.fixtures.taskphone'] }`,
-        secretEnvironment: { RETEST_UNIT_PRIVATE: value },
-        screen: (app) => {
-          app.behaviours.clear()
-          app.windowHidden = false
-          const problem = problems[launchIndex++]
-          assert.ok(problem !== undefined)
-          requestStarts.push(app.requests.length)
-          const route = problem === 'unknown-input' ? 'POST /session/:session/wda/keys' : 'GET /session/:session/source'
-          const react = (): void => {
-            if (problem === 'unknown-input' && app.requests.at(-1)?.body.includes(value)) app.behaviours.set(route, { drop: true })
-            else if (problem !== 'unknown-input' && app.find('password-field').text) {
-              if (problem === 'type-changed') app.find('password-field').type = 'TextField'
-              else app.find('password-field').omit = ['value']
-            } else app.once(route, react)
-          }
-          app.once(route, react)
-          return phoneSignIn()
-        },
-        tests: `import { secret, test } from '@rehearsal-labs/retest'\n${problems.map((problem) => `
-          test('requires confirmed secret input ${problem}', { apps: ['phone'] }, async ({ phone }) => {
-            await phone.getByTestId('password-field').fill(secret('password'))
-            throw new Error('failed input must stop the body')
-          })`).join('\n')}`,
-      })
-      assert.notEqual(run.result.exitCode, 0)
-      const results = run.result.files.flatMap((file) => file.tests)
-      assert.equal(results.length, problems.length)
-      for (const [index, problem] of problems.entries()) {
-        const result = results[index]
-        assert.ok(result !== undefined, problem)
-        const events = run.events.filter((event) => 'attemptId' in event && event.attemptId === result.attemptId)
-        const failed = events.find((event) => event.type === 'action.failed' && event.command === 'fill')
-        assert.ok(failed?.type === 'action.failed', problem)
-        assert.equal(failed.failure.class, problem === 'unknown-input' ? 'outcome_unknown' : 'not_actionable', problem)
-        assert.equal(events.filter((event) => event.type === 'capture.masked_entry').length, 0, `${problem}: failed input supplies no masked read-back proof`)
-        assert.equal(events.filter((event) => event.type === 'capture.withheld').length, 0, problem)
-        const entry = events.find((event) => event.type === 'capture.native_entry')
-        assert.ok(entry?.type === 'capture.native_entry', problem)
-        assert.equal(entry.branch, 'typed into a secure field', problem)
-        assert.equal(events.filter((event) => event.type === 'evidence.captured').length, problem === 'unknown-input' ? 0 : 1, problem)
-        assert.equal(events.some((event) => event.type === 'evidence.failed' && event.message.includes('withheld')), false, problem)
-        assert.equal(events.filter((event) => event.type === 'capture.resumed').length, 0, problem)
-        const slice = run.app.requests.slice(requestStarts[index], requestStarts[index + 1])
-        assert.equal(slice.filter((request) => request.route === 'POST /session/:session/wda/keys' && request.body.includes(value)).length, 1, problem)
-      }
-      assert.equal(JSON.stringify(run.result).includes(value), false)
-      assert.equal(JSON.stringify(run.events).includes(value), false)
-    })
-  }
-})
-
-// ---------------------------------------------------------------------------
-// Native withholding & clearance resume conditions
-// ---------------------------------------------------------------------------
-
-describe('native secret capture withholding and resume', nativeApps, () => {
-  type WithholdState = 'focused' | 'unmasked' | 'secure-unmasked' | 'masked' | 'empty' | 'unread' | 'tree-unread' | 'window-gone' | 'field-gone' | 'disabled'
-
-  async function runStates(t: TestContext, states: readonly WithholdState[], nativeWithholding: boolean): Promise<void> {
-    const secretValue = randomBytes(18).toString('hex')
+  test('a secret typed into a secure, plain or unreadable field keeps its picture and the required failure', async (t) => {
+    const value = randomBytes(18).toString('hex')
     let launchIndex = 0
+    const requestStarts: number[] = []
     const run = await standInRun(t, {
-      configFields: `recording: { nativeWithholding: ${nativeWithholding} }, secrets: { password: env('RETEST_UNIT_PRIVATE') }, secretOrigins: { password: ['dev.retest.fixtures.taskphone'] }`,
-      secretEnvironment: { RETEST_UNIT_PRIVATE: secretValue },
+      configFields: `secrets: { password: env('RETEST_UNIT_PRIVATE') }, secretOrigins: { password: ['dev.retest.fixtures.taskphone'] }`,
+      secretEnvironment: { RETEST_UNIT_PRIVATE: value },
       screen: (app) => {
         app.behaviours.clear()
         app.windowHidden = false
-        const state = states[launchIndex++]
-        assert.ok(state !== undefined)
-        const fields = phoneSignIn()
-        const password = fields.find((field) => field.identifier === 'password-field')
-        assert.ok(password)
-        password.type = 'TextField'
-        const button = fields.find((field) => field.identifier === 'sign-in-button')
-        assert.ok(button)
-        button.onClick = (current) => {
-          if (!current.find('password-field').text) return
-          if (state === 'focused') return
-          current.focused = undefined
-          current.keyboardShown = false
-          if (state !== 'unmasked') current.find('password-field').type = 'SecureTextField'
-          if (state === 'unread') current.behaviours.set('GET /session/:session/element/:element/attribute/:name', { error: 'unknown error' })
-          if (state === 'tree-unread') current.behaviours.set('GET /session/:session/source', { error: 'unknown error' })
-          if (state === 'unmasked') current.find('password-field').type = 'TextField'
-          if (state === 'secure-unmasked') {
-            const route = 'GET /session/:session/element/:element/attribute/:name'
-            const exposeValue = (): void => {
-              if (current.requests.at(-1)?.path.endsWith('/attribute/value')) current.behaviours.set(route, { answer: 'visible field text' })
-              else current.once(route, exposeValue)
-            }
-            current.once(route, exposeValue)
-          }
-          if (state === 'empty') current.find('password-field').text = ''
-          if (state === 'field-gone' || state === 'tree-unread' || state === 'disabled') current.elements = current.elements.filter((field) => field.identifier !== 'password-field')
-          if (state === 'window-gone') current.windowHidden = true
-        }
-        return fields
+        const field = fields[launchIndex++]
+        assert.ok(field !== undefined)
+        requestStarts.push(app.requests.length)
+        return phoneSignIn().map((element) => element.identifier !== 'password-field' ? element : {
+          ...element,
+          ...(field === 'plain' ? { type: 'TextField' } : {}),
+          ...(field === 'unreadable' ? { omit: ['type'] } : {}),
+        })
       },
-      tests: `import { expect, secret, test } from '@rehearsal-labs/retest'\n${states.map((state) => `
-        test('keeps the application failure ${state}', { apps: ['phone'] }, async ({ phone }) => {
+      tests: `import { expect, secret, test } from '@rehearsal-labs/retest'\n${fields.map((field) => `
+        test('required wrong state ${field}', { apps: ['phone'] }, async ({ phone }) => {
           await phone.getByTestId('password-field').fill(secret('password'))
-          await phone.getByTestId('sign-in-button').tap()
           expect(1).toBe(2)
         })`).join('\n')}`,
     })
-    assert.equal(run.result.exitCode, 1, JSON.stringify(run.result.files.flatMap((file) => file.tests).map((result) => result.failure)))
     const results = run.result.files.flatMap((file) => file.tests)
-    assert.equal(results.length, states.length)
-    for (const [index, state] of states.entries()) {
+    assert.equal(run.result.exitCode, 1)
+    assert.equal(results.length, fields.length)
+    for (const [index, field] of fields.entries()) {
       const result = results[index]
-      assert.ok(result !== undefined, state)
-      assert.equal(result.status, 'failed', state)
-      assert.equal(result.failure?.class, 'check_failed', state)
+      assert.ok(result !== undefined, field)
+      assert.equal(result.status, 'failed', field)
+      assert.equal(result.failure?.class, 'check_failed', field)
       const events = run.events.filter((event) => 'attemptId' in event && event.attemptId === result.attemptId)
-      const early = events.filter((event) => event.type === 'capture.resumed' && event.endedBy !== 'session_ended')
-      const allowed = ['masked', 'empty', 'window-gone', 'field-gone'].includes(state)
-      assert.equal(early.length, allowed ? 1 : 0, state)
-      assert.equal(events.filter((event) => event.type === 'evidence.captured').length, allowed || state === 'disabled' ? 1 : 0, state)
-      assert.equal(events.filter((event) => event.type === 'capture.withheld').length, state === 'disabled' ? 0 : 1, state)
-      if (allowed) {
-        const end = early[0]
-        assert.ok(end?.type === 'capture.resumed', state)
-        const gone = state === 'window-gone' || state === 'field-gone'
-        assert.equal(end.endedBy, gone ? 'field_gone' : state === 'empty' ? 'field_empty' : 'field_masked', state)
-        assert.equal(end.reason, gone ? 'the field that received the secret is gone' : 'the field reads back masked', state)
-        const fill = events.find((event) => event.type === 'action.completed' && event.command === 'fill')
-        assert.ok(fill, state)
-        assert.ok(end.elapsedMs >= fill.elapsedMs, state)
-      }
+      assert.equal(events.filter((event) => event.type === 'evidence.captured').length, 1, field)
+      const completed = events.find((event) => event.type === 'action.completed' && event.command === 'fill')
+      assert.ok(completed?.type === 'action.completed', field)
+      const slice = run.app.requests.slice(requestStarts[index], requestStarts[index + 1])
+      assert.equal(slice.filter((request) => request.route === 'POST /session/:session/wda/keys' && request.body.includes(value)).length, 1, `${field}: the secret was typed once`)
     }
-    assert.equal(JSON.stringify(run.result).includes(secretValue), false)
-    assert.equal(JSON.stringify(run.events).includes(secretValue), false)
-  }
-
-  test('withholding enabled clears only proved safe pixels across all clearance states', async (t) => {
-    await runStates(t, ['focused', 'unmasked', 'masked', 'empty', 'unread', 'tree-unread', 'window-gone', 'field-gone', 'secure-unmasked'], true)
+    assert.equal(JSON.stringify(run.result).includes(value), false)
+    assert.equal(JSON.stringify(run.events).includes(value), false)
   })
 
-  test('withholding disabled keeps pixels without withholding', async (t) => {
-    await runStates(t, ['disabled'], false)
+  const problems = ['type-changed', 'missing-value', 'unknown-input'] as const
+
+  test('a secure field whose read-back fails keeps the failure, and the picture where the input was sent', async (t) => {
+    const value = randomBytes(18).toString('hex')
+    let launchIndex = 0
+    const requestStarts: number[] = []
+    const run = await standInRun(t, {
+      configFields: `secrets: { password: env('RETEST_UNIT_PRIVATE') }, secretOrigins: { password: ['dev.retest.fixtures.taskphone'] }`,
+      secretEnvironment: { RETEST_UNIT_PRIVATE: value },
+      screen: (app) => {
+        app.behaviours.clear()
+        app.windowHidden = false
+        const problem = problems[launchIndex++]
+        assert.ok(problem !== undefined)
+        requestStarts.push(app.requests.length)
+        const route = problem === 'unknown-input' ? 'POST /session/:session/wda/keys' : 'GET /session/:session/source'
+        const react = (): void => {
+          if (problem === 'unknown-input' && app.requests.at(-1)?.body.includes(value)) app.behaviours.set(route, { drop: true })
+          else if (problem !== 'unknown-input' && app.find('password-field').text) {
+            if (problem === 'type-changed') app.find('password-field').type = 'TextField'
+            else app.find('password-field').omit = ['value']
+          } else app.once(route, react)
+        }
+        app.once(route, react)
+        return phoneSignIn()
+      },
+      tests: `import { secret, test } from '@rehearsal-labs/retest'\n${problems.map((problem) => `
+        test('requires confirmed secret input ${problem}', { apps: ['phone'] }, async ({ phone }) => {
+          await phone.getByTestId('password-field').fill(secret('password'))
+          throw new Error('failed input must stop the body')
+        })`).join('\n')}`,
+    })
+    assert.notEqual(run.result.exitCode, 0)
+    const results = run.result.files.flatMap((file) => file.tests)
+    assert.equal(results.length, problems.length)
+    for (const [index, problem] of problems.entries()) {
+      const result = results[index]
+      assert.ok(result !== undefined, problem)
+      const events = run.events.filter((event) => 'attemptId' in event && event.attemptId === result.attemptId)
+      const failed = events.find((event) => event.type === 'action.failed' && event.command === 'fill')
+      assert.ok(failed?.type === 'action.failed', problem)
+      assert.equal(failed.failure.class, problem === 'unknown-input' ? 'outcome_unknown' : 'not_actionable', problem)
+      assert.equal(events.filter((event) => event.type === 'evidence.captured').length, problem === 'unknown-input' ? 0 : 1, problem)
+      const slice = run.app.requests.slice(requestStarts[index], requestStarts[index + 1])
+      assert.equal(slice.filter((request) => request.route === 'POST /session/:session/wda/keys' && request.body.includes(value)).length, 1, problem)
+    }
+    assert.equal(JSON.stringify(run.result).includes(value), false)
+    assert.equal(JSON.stringify(run.events).includes(value), false)
   })
 })
+

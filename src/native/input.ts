@@ -72,7 +72,6 @@ export const iosClearPair = '\b\u007f'
 // The masking characters a secure field reads back as: iOS writes U+2022, and AppKit, while the field is being edited,
 // U+F79A from its private use area. AppKit can read back masking characters or an empty value after focus moves.
 const bullet = /^[\u2022\uf79a]*$/u
-/** The exact owned field's type for native secret capture. Missing or inconsistent type facts withhold pixels. */
 export type NativeSecretField = 'secure' | 'plain' | 'unreadable'
 
 export function nativeSecretField(element: NativeElement, platform: NativeKind): NativeSecretField {

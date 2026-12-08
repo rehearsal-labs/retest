@@ -650,42 +650,6 @@ describe('native input', { concurrency: 4 }, () => {
       assert.equal(JSON.stringify(fill).includes(value), false)
       noRepeatingRoute(app)
     })
-
-    test(`${platform} field disappearance after an unverified fill keeps capture withheld`, macDriver, async t => {
-      const secretValue = randomBytes(18).toString('hex')
-      const { app, interaction } = await openFake(t, { platform, screen: platform === 'macos' ? deskSignIn : phoneSignIn, redact: text => text.replaceAll(secretValue, '{{password}}') })
-      const field = app.find('password-field')
-      field.showsNothing = true
-      if (platform === 'ios-simulator') app.behaviours.set(keysRoute, { answer: null })
-      const cleared: string[] = []
-      interaction.withholdSecretEntry(change => cleared.push(change))
-      const fill = await interaction.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value: secretValue, secret: 'password' }, 3000)
-      assert.equal(fill.result.ok, false)
-      assert.equal(fill.input, 'sent')
-      app.elements = app.elements.filter(element => element !== field)
-      app.focused = undefined
-      app.keyboardShown = false
-      const next = await interaction.dispatch({ kind: platform === 'macos' ? 'click' : 'tap', locator: { by: 'testId', value: 'sign-in-button' } }, 2000)
-      assert.equal(next.result.ok, true)
-      assert.deepEqual(cleared, [])
-    })
-
-    test(`${platform} field disappearance without a verified identifier keeps capture withheld`, macDriver, async t => {
-      const secretValue = randomBytes(18).toString('hex')
-      const { app, interaction } = await openFake(t, { platform, screen: platform === 'macos' ? deskSignIn : phoneSignIn, redact: text => text.replaceAll(secretValue, '{{password}}') })
-      const field = app.find('password-field')
-      field.identifier = ''
-      field.label = 'Password'
-      const cleared: string[] = []
-      interaction.withholdSecretEntry(change => cleared.push(change))
-      const fill = await interaction.dispatch({ kind: 'fill', locator: { by: 'label', text: 'Password' }, value: secretValue, secret: 'password' }, 3000)
-      assert.equal(fill.result.ok, true)
-      app.elements = app.elements.filter(element => element !== field)
-      app.focused = undefined
-      app.keyboardShown = false
-      await interaction.dispatch({ kind: platform === 'macos' ? 'click' : 'tap', locator: { by: 'testId', value: 'sign-in-button' } }, 2000)
-      assert.deepEqual(cleared, [])
-    })
   }
 })
 

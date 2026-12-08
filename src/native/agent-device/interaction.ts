@@ -8,7 +8,7 @@ import type { NativeInputKind } from '../actionability.ts'
 import type { AlertAnswer } from '../alerts.ts'
 import type { NativeLook } from '../assertions.ts'
 import type { NativeSecretField } from '../input.ts'
-import type { CaptureClearance, InputRecord, NativeCommand, NativeInteraction, NativeUnknownOutcome, SecretEntryObserver, UnknownInput } from '../interaction-session.ts'
+import type { InputRecord, NativeCommand, NativeInteraction, NativeUnknownOutcome, SecretEntryObserver, UnknownInput } from '../interaction-session.ts'
 import type { KeyboardState } from '../keyboard.ts'
 import type { NativeElement, NativeTree } from '../locators.ts'
 import type { CaptureSource, NativeCapture, NativeReference, ProcessReading, UnknownOutcome } from '../session.ts'
@@ -85,7 +85,6 @@ type Target = { readonly element: NativeElement; readonly tree: NativeTree; read
 type Look = { readonly ok: true; readonly read: ReadTree; readonly reference: NativeReference; readonly generation: number | undefined; readonly appBundleId: string | undefined } | { readonly ok: false; readonly failure: Failure }
 type Unready = { readonly kind: 'missing'; readonly detail: string } | { readonly kind: 'blocked'; readonly check: string; readonly detail: string } | { readonly kind: 'timeout'; readonly failure: Failure }
 type Sent = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly failure: Failure; readonly input: InputDispatch; readonly retry: boolean }
-type HeldField = { readonly testId: string | undefined; readonly cleared: (change: CaptureClearance) => void }
 
 // agent-device refuses an action, sending nothing, when the screen moved on since the snapshot whose ref it was given, or
 // the element is not where a tap can land yet. Each of these is a reason to look again within the action's time.
@@ -112,7 +111,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
   readonly #inputs: InputRecord[] = []
   readonly #unknown: UnknownInput[] = []
   readonly #lifecycle: UnknownOutcome[] = []
-  readonly #held = new Set<HeldField>()
   #pending: InputRecord | undefined
   #inputCount = 0
   #lifecycleCount = 0
@@ -337,7 +335,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
     if (snapshot.appBundleId !== undefined && snapshot.appBundleId !== this.bundleId) return { ok: false, failure: { class: 'not_actionable', message: this.#redact(`The screen agent-device read belongs to ${snapshot.appBundleId}, not ${this.bundleId}.`), details: { check: 'tree' } } }
     const tree = buildTree(snapshot, this.platform, this.#options.redact)
     this.#secureFields.note(tree.tree)
-    this.#clearHeldFields(tree)
     return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId }
   }
 
@@ -464,7 +461,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
         end(sent.input, false)
         return { result: { ok: false, failure: sent.failure }, input: sent.input }
       }
-      if (secret !== undefined && observer?.cleared !== undefined && field !== 'secure') this.#held.add({ testId: element.testIds?.verified[0], cleared: observer.cleared })
       const checked = await this.#readBack(locator, text, shown, secret !== undefined, deadline, signal)
       end('sent', checked === undefined)
       if (checked !== undefined) return { result: { ok: false, failure: { ...checked, details: { ...checked.details, inputSent: 'sent' } } }, input: 'sent' }
@@ -617,28 +613,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
     const index = this.#inputs.findLastIndex((record) => record.kind === 'keys')
     const record = this.#inputs[index]
     if (record !== undefined) this.#inputs[index] = { ...record, readBack }
-  }
-
-  // A field that took a secret while capture was withheld for it clears once it is gone from the screen, or masks or
-  // holds nothing while it no longer has the focus. A field with no test id of its own cannot be told gone.
-  #clearHeldFields(read: ReadTree): void {
-    for (const held of this.#held) {
-      const matches = held.testId === undefined ? undefined : read.tree.elements.filter((element) => element.testIds?.verified.includes(held.testId ?? '') === true)
-      if (matches === undefined) continue
-      const [field, ...others] = matches
-      if (field === undefined) {
-        this.#held.delete(held)
-        held.cleared('gone')
-        continue
-      }
-      if (others.length > 0 || read.focused.has(field)) continue
-      const value = read.rawValues.get(field)
-      if (value === undefined) continue
-      const pixels = field.type === 'SecureTextField' ? secureFieldPixels(value) : value === '' ? 'empty' : 'unmasked'
-      if (pixels === 'unmasked') continue
-      this.#held.delete(held)
-      held.cleared(pixels)
-    }
   }
 
   // ---- Turns and calls ----
