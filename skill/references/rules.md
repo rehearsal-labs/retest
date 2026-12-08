@@ -5,8 +5,8 @@ A refusal or a warning starts with the rule's id, such as `Refused: R1 secret-st
 happened, and ends with what to do.
 
 **R1 secret-stays-out.** The test names a secret and never holds its value. Retest types it.
-- Retest says: `Retest did not send this command to the page: its locator's name holds the value of a secret.`
-- Instead: find the field by its label or role, and fill it with `secret('password')`.
+- Retest says: `Retest did not type the secret "password": the page is on http://localhost:4173, and it may be typed only on http://127.0.0.1:4173.`
+- Instead: add the origin to `secretOrigins` in `retest.config.ts` if it belongs there, and fill the field with `secret('password')`.
 
 **R2 must-check.** A test that proved nothing is never a clean pass. A forgotten `await` fails.
 - Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.` Or: `Only a hook or a fixture checked the page.`

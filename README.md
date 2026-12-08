@@ -52,7 +52,7 @@ npx retest run
 - Nothing in a run turns a failure, unfinished step or lost browser into a pass.
 - Retest refuses forced clicks and clicks on covered, hidden or disabled elements.
 - A dialog or file picker nobody waited for fails the test.
-- Secrets stay out of test code, events, logs and reports.
+- Secrets stay out of test code, and every text Retest writes shows them as `{{name}}`.
 
 ## Documentation
 

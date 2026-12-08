@@ -50,7 +50,7 @@ Key `RunOptions` fields:
 - `signal`: `AbortSignal` to stop a run cleanly (`'SIGTERM'` exits 143; `'SIGINT'` or a `Failure` object exits 130).
 - `testEnvironment`: explicit environment passed to test processes (`env()` secret variables are always removed).
 - `forbidOnly`: message string that refuses `test.only` before any test starts.
-- `strict`: defaults to `true` (or the config's `strict` when omitted). Exits 2 on rule warnings (class `no_assertions`, labelled `Warning in a strict run`) and refuses `{ raw: true }` tests. Set `false` to let warned runs exit 0 and run `{ raw: true }` tests.
+- `strict`: defaults to `true` (or the config's `strict` when omitted). Exits 2 on rule warnings (class `no_assertions`, labelled `Warning in a strict run`). Set `false` to let warned runs exit 0. `{ raw: true }` tests run in strict runs too.
 - `shard`: `{ current, total }` (from 1) to run one share of the test files and write a selection fingerprint into `result.json`.
 - `repeatEach`: whole number from 1 to run each chosen test that many times (setups run once per target).
 - `retries`: whole number from `0` to `100` (default: config `retries`, or `0`). Overrides the config. A wrong value fails as `usage` with exit `2`. Ignored when `keep` is set ([Retries](../run.md#retries)).

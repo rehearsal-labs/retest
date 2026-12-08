@@ -129,7 +129,7 @@ test('acts inside an iframe', async ({ page }) => {
 })
 ```
 
-On Chromium, full frame interactions, screenshots and layout checks are verified. On Firefox and WebKit, cross-site frame routing and secret checks are verified; full frame actions and frame screenshots on Firefox and WebKit are not yet checked in the current suite.
+On Chromium, full frame interactions, screenshots and layout checks are verified. On Firefox and WebKit, cross-site frame routing is verified; full frame actions and frame screenshots on Firefox and WebKit are not yet checked in the current suite.
 
 ## Actions
 
@@ -139,7 +139,7 @@ Actions send real browser input once and never retry after input goes out. `forc
 - Pointer: `click(options?)`, `dblclick(options?)`, `hover(options?)`, `tap(options?)` (touch targets only), `dragTo(target, { steps?, timeout? })`, plus viewport pointer calls on `page.mouse` ([Mouse](reference/test-api.md#mouse)).
 - Typing and keys: `fill(value)`, `clear()`, `press(key, { delay? })`, `pressSequentially(value, { delay? })`, `focus()`, `blur()`, `page.keyboard.press/down/up/type/insertText`.
 - Forms and scrolling: `select(choice)` / `selectOption(choice)`, `check()`, `uncheck()`, `setChecked(boolean)`, `scroll({ x, y })`, `scrollIntoViewIfNeeded()`.
-- Clock and API requests: `page.clock` fakes page timers ([Fake clock](reference/test-api.md#fake-clock)), and `page.request` / `page.context().request` send HTTP requests with context cookies ([API requests](reference/test-api.md#api-requests)).
+- Clock, API requests, cookies and storage: `page.clock` fakes page timers ([Fake clock](reference/test-api.md#fake-clock)), `page.request` / `page.context().request` send HTTP requests with context cookies ([API requests](reference/test-api.md#api-requests)), and `page.context().cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `page.localStorage` and `page.sessionStorage` read and write browser state ([Cookies and storage](reference/test-api.md#cookies-and-storage)).
 - Reads and waits: `page.url()`, `page.title()`, `page.waitForURL()`, `page.waitForLoadState()`, `page.waitForTimeout()`, `locator.waitFor()`, element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `boundingBox`, `all`, `allTextContents`, `allInnerTexts`), and page reads by selector (`page.textContent(selector)` and the others).
 
 Checks on values returned from element reads run in the test process and do not count as page checks under rule R2. Assert directly on the locator with `expect(locator)` so Retest retries the look.
@@ -195,7 +195,7 @@ test('drives a popup window', async ({ page }) => {
 
 - File inputs: `setInputFiles(path | { name, mimeType?, content | buffer } | list)`. Pass `[]` to clear.
 - File pickers: `const chooser = await page.fileChooser(() => trigger.click()); await chooser.setFiles(...)`.
-- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are deleted and withheld.
+- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are removed and not kept.
 - Event waits: `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download')` works before an action. For a dialog, start the click without awaiting it, accept or dismiss the dialog, then await the click.
 
 ## Matchers
@@ -230,10 +230,11 @@ await page.getByLabel('Password').fill(secret('password'))
 
 - The test process never receives the secret value. Retest types it only on allowed origins (`baseUrl` origins and `secretOrigins`) and writes `{{password}}` in events, logs and reports.
 - An `env()` secret that is missing, empty or shorter than 4 characters stops the run with exit 2 before any test.
-- Secrets are refused on pages served by a mocked route (R1).
-- Text redaction never hides pixels in screenshots or video if the app prints a secret in plain text.
+- Secrets work alongside `page.route()` and `context.route()` wherever Retest's guard on typing reaches the field's document.
+- Retest keeps full recordings and step pictures during sign-in. Writing a secret as `{{name}}` covers text only, not a secret the app draws on screen.
+- After a secret is typed into a field that shows its text, AI checks and agents get no picture of that session ([the guard on pictures](rules.md#r1-secret-stays-out)).
 
-For email verification flows, declare `inboxes` in config and read messages with `inbox('name').latest({ subject? })`, then pass `message.code` to `fill()` and `message.link()` to `goto()`. Hold a lock (`{ locks: ['inbox'] }`) so parallel tests do not consume each other's messages. Reading messages, typing `message.code` and pixel withholding are checked on Chromium, Firefox and WebKit. Opening `message.link()` with `goto()` is checked on Chromium; Firefox and WebKit are not yet checked.
+For email verification flows, declare `inboxes` in config and read messages with `inbox('name').latest({ subject? })`, then pass `message.code` to `fill()` and `message.link()` to `goto()`. Hold a lock (`{ locks: ['inbox'] }`) so parallel tests do not consume each other's messages. Reading messages and typing `message.code` are checked on Chromium, Firefox and WebKit. Typing a one-time code leaves the guard on pictures off. Opening `message.link()` with `goto()` is checked on Chromium; Firefox and WebKit are not yet checked.
 
 ## Mocked responses
 

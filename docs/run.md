@@ -15,6 +15,8 @@ npx retest run tests/tasks.retest.ts:22#2   # row 2 of a test.for (counted from 
 npx retest list                             # list collected tests without launching a browser
 ```
 
+Both `retest run` and `retest list` accept folders as arguments. A folder stands for every test file in it and below it. A folder with no test file is a usage error, a file inside a named folder runs once, and a path that does not exist says `<path> does not exist.`
+
 Without a config file, pass `--browser` (`chromium`, `firefox`, `webkit` or an executable path) and `--base-url`:
 
 ```sh
@@ -71,7 +73,6 @@ A file whose tests each have one target stays in one process.
 Module state in a test file is not shared between targets.
 A run takes about as long as its slowest browser.
 Measured on one Mac with a shop app's five tests: one browser took 8.7 s and three browsers took 12.1 s.
-Before 0.7 the three browsers took about 28 s.
 
 ```ts
 // retest.config.ts
@@ -223,6 +224,8 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 - `--output <dir>`: write the run folder to `<dir>` (must be empty or new) instead of `.retest/runs/<time>`.
 - `--update-screenshots`: rewrite baselines for every `toHaveScreenshot()` check in the run.
 
+The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, adding a `Setups` row when the run has setups. `result.json`, `events.jsonl` and `junit.xml` count setups with tests.
+
 ## Strict runs and warnings
 
 Every run is strict by default.
@@ -231,8 +234,8 @@ A test that proves nothing about the page (no checks, only value or AI checks, c
 
 - In a strict run, a test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
 - A test that fails and passes a retry only with a rule warning ends failed with exit `1`, not `unsteady` ([Retries](#retries)).
-- A test declaring `{ raw: true }` does not start in a strict run.
-- Pass `--no-strict`, or set `strict: false` in `retest.config.ts`, for the old behaviour: warned runs exit 0 and `{ raw: true }` tests run. Warnings are still printed.
+- `{ raw: true }` tests run in a strict run too. Their passes are listed apart as "passed with raw access" (`~`) and do not fail the run; a failing raw test fails the run.
+- Pass `--no-strict`, or set `strict: false` in `retest.config.ts`, to let warned runs exit 0. Warnings are still printed. `--no-strict` has nothing to do with raw tests.
 - `--strict` is still accepted and wins over `strict: false` in the config. Passing `--strict` and `--no-strict` together is a usage error.
 - Advisory AI warnings never stop a run.
 
@@ -245,7 +248,7 @@ npx retest run --record on-failure
 ```
 
 - `--record <off|on|on-failure>` replaces the config's `record` and `keep` (`on` keeps all recordings; `on-failure` keeps failures only).
-- `--record` keeps `apps`, `fps`, `size`, `required` and `nativeWithholding` from `retest.config.ts`.
+- `--record` keeps `apps`, `fps`, `size` and `required` from `retest.config.ts`.
 - `--record` cannot go with `--keep`. `--record off` exits 2 when `recording.required: true` is set in the config.
 
 ```ts
@@ -296,7 +299,7 @@ npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
 | --- | --- |
 | `0` | Every selected test passed or ended unsteady, and cleaned up. |
 | `1` | At least one test failed a check, host check, required AI check or strict diagnostics rule. |
-| `2` | Usage error, invalid config, missing secret, setup/collection/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning or `{ raw: true }` test in a strict run (the default). |
+| `2` | Usage error, invalid config, missing secret, setup/collection/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). |
 | `130` | Interrupted by Ctrl+C (SIGINT) or programmatic stop. |
 | `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
 

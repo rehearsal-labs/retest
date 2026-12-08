@@ -10,12 +10,12 @@ Generate a starter workflow with `init`:
 npx @rehearsal-labs/retest init --ci github
 ```
 
-This writes `.github/workflows/retest.yml`. It checks out the repository, sets up Node `^24.12`, runs `npm ci`, and installs the browser with `npx retest install --with-deps <browser>`. For Chromium, it adds an AppArmor step after the install. Then it runs `npm run typecheck:e2e` and `npm run test:e2e`, and uploads `.retest/runs`. The generated file has not yet been run on GitHub.
+This writes `.github/workflows/retest.yml`. It checks out the repository, sets up Node `^24.12`, runs `npm ci`, and installs the browser with `npx retest install --with-deps <browser>`. For Chromium, it adds an AppArmor step after the install. Then it runs `npm run typecheck:e2e` and `npm run test:e2e`, naming each `env()` variable `retest.config.ts` reads (for secrets and judges' credentials) as commented `env:` lines, or writing one example line when no readable config exists. Finally it uploads `.retest/runs`. The generated file has not yet been run on GitHub.
 
 Before pushing that workflow to GitHub:
 
-1. **Pass secrets in `env:`** for every `env('VAR')` secret declared in `retest.config.ts`. Missing secret variables stop the run with exit 2 before any test starts.
-2. **Strict mode is on by default.** Any test that passed with a rule warning exits 2, and `{ raw: true }` tests do not start. Pass `--no-strict` or set `strict: false` in `retest.config.ts` only if you want the old behaviour.
+1. **Pass secrets in `env:`** for every `env('VAR')` secret and judge credential declared in `retest.config.ts`. Missing secret variables stop the run with exit 2 before any test starts.
+2. **Strict mode is on by default.** Any test that passed with a rule warning exits 2. `{ raw: true }` tests run too, and are listed apart as "passed with raw access". Pass `--no-strict` or set `strict: false` in `retest.config.ts` only if you want warned runs to exit 0.
 3. **Keep the AppArmor step on Ubuntu 24.04** when running `chromium()` outside Docker (added by `init --ci github`), or run inside Docker with the seccomp profile below.
 
 Example workflow with secrets:
@@ -95,7 +95,7 @@ When a test repeats under `--repeat-each`, JUnit test case names and GitHub anno
 Retest also reads GitHub Actions environment variables automatically:
 
 - When `GITHUB_ACTIONS` is set and the reporter is not `jsonl`, Retest prints a `::error file=...,line=...::...` annotation for each failed check, and a `::warning` annotation for an unsteady test's first failure. Paths are relative to `GITHUB_WORKSPACE` when it is set.
-- When `GITHUB_STEP_SUMMARY` is set, Retest appends a summary table to that file. The table lists `Tests`, `Unsteady` (when any test is unsteady), `Files` (only when a file failed), `Time` and `Exit`, then one row per failed or unsteady test.
+- When `GITHUB_STEP_SUMMARY` is set, Retest appends a summary table to that file. The table lists `Tests`, `Unsteady` (when any test is unsteady), `Setups` (when the run has setups), `Files` (only when a file failed), `Time` and `Exit`, then one row per failed or unsteady test. `junit.xml` still counts setups with tests.
 - How the annotations and summary table display on GitHub itself has not yet been checked.
 
 Upload `.retest/runs` (or your `--output` folder) on `if: always()` so screenshots, diagnostics, `events.jsonl`, `result.json`, `report.html` and `junit.xml` are kept on failure.

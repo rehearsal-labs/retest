@@ -37,7 +37,7 @@ src/
   reporters/    terminal, agent, JSONL, HTML, JUnit and GitHub Actions reports
   diagnostics/  console, runtime errors and network records of a page
   evaluation/   AI checks: judges, budgets, frames and screenshots as evidence
-  media/        the recorder over Playwright's ffmpeg, capture sources and the pixel policy
+  media/        the recorder over Playwright's ffmpeg, capture sources and picture rules
   config/       reading and checking `retest.config.ts`
   loader/       loading TypeScript test files with Node's own transformer
   store/        the run folder
@@ -91,8 +91,10 @@ Retest stamps each frame with the run's clock and places it on constant-rate tic
 The recorder starts only when a recorded session needs it.
 Apps driven through `agent-device` are not recorded yet.
 
-A typed secret's field is read again and again while it may show the secret, and every capture that could hold it is
-withheld (R1). Text redaction never reaches a picture.
+Retest keeps recordings and step pictures during sign-in. A secret fill turns the guard on pictures on before the first
+key, and takes it off only when the driver proves the field hides its text or no input went out (R1). While on, that
+session keeps no failure picture, attaches no picture on a failed comparison, and sends no picture or frame to a judge
+or an agent until it ends. Writing secrets as `{{name}}` covers text records only, never pictures or video.
 
 ## 6. Processes
 

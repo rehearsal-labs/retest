@@ -38,6 +38,7 @@ A test can combine one macOS app, one iOS simulator app and any number of web ap
 ### Prerequisites and build
 
 - macOS arm64 with the pinned Xcode and iOS simulator runtime installed.
+- Retest's own Mac-app tests run on GitHub's `macos-26` runner. Its own iOS simulator tests skip on Macs with fewer than 4 CPU cores: on that 3-core runner, a booting simulator made one reading of the process table take up to 80 seconds.
 - For macOS apps: Automation Mode enabled without interactive prompts, and Screen Recording permission granted to the terminal or agent running Retest (checked by `retest doctor`).
 - Build the pinned native executors locally from their checkouts with `npx retest install webdriveragent` and `npx retest install mac2`.
 - On Windows, iOS and macOS targets are refused at setup by name while web targets continue.
@@ -63,7 +64,7 @@ desk: {
 - **Finders:** `getByTestId` (accessibility identifier), `getByRole`, `getByLabel`, `getByText`, chaining, `first`, `last`, `nth`. CSS, placeholders, frames and web navigation are refused.
 - **Actions:** `tap` (iOS), `click` (macOS), `fill`, `press`, `scroll`. iOS also exposes `swipe`, `keyboard.wait()`, `keyboard.dismiss()`, `keyboard.dismissFirstRunCard()`, and both expose `alert.accept(label)` and `alert.dismiss(label)` (these helpers are tested against a stand-in only, not yet checked on real targets).
 - **Matchers:** `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toHaveText`, `toHaveValue`, `toBeSelected`, `toHaveCount` (with `.not`). Text checks on editable fields are refused; use `toHaveValue`.
-- **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values are withheld from native tools and app environments.
+- **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values stay out of native tools and app environments. An iPhone secure field shows the last typed character for a moment; Retest treats the field as hidden.
 - **Isolation:** each iOS test creates and deletes its own fresh simulator. macOS apps keep their app data and keychain; pass `-reset` if your app supports it.
 
 ## Phones through `agent-device`
@@ -111,8 +112,8 @@ export default defineConfig({
 - The app's first window is the test's `page`. `page.goto()` is refused by name. Additional windows opened via `window.open`, target links or `BrowserWindow` are obtained with `page.popup()` (checked on macOS only; Windows not yet checked).
 - Downloads in the first window work with `page.download()` (checked on macOS only; Windows not yet checked).
 - Secrets require an `http` or `https` origin explicitly listed in `secretOrigins` (`file://` windows and web apps' `baseUrl` origins do not qualify).
-- Electron `args` may not carry a secret. They are recorded only as a count and a SHA-256 hash.
-- Refused by name on Electron: `page.goto()`, `page.raw()`, `page.mouse`, `page.clock`, `page.request`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
+- Electron `args` may not carry a secret. They are recorded only as a count and a SHA-256 hash. Switches for logs, net logs, tracing, crash dumps, the diagnostic folder and file-writing `--js-flags` are accepted; any file they write is the app's own, and Retest does not read or change it.
+- Refused by name on Electron: `page.goto()`, `page.raw()`, `page.mouse`, `page.clock`, `page.request`, `page.localStorage`, `page.sessionStorage`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and the five reserved `args` switch families (`--user-data-dir`, `--remote-debugging-*`, `--inspect*`, `--remote-allow-origins`, `--disk-cache-dir`).
 - Mocked responses (`page.route`) and locators inside frames on Electron are **not yet checked**.
 
 ## Native recording and diagnostics

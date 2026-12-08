@@ -196,14 +196,13 @@ const created = await page.request.post('/api/tasks', {
 - Each response exposes `ok()`, `status()`, `statusText()`, `url()`, `headers()`, `text()`, `json()` and `dispose()`.
 - `response.body()` fails with `response.body() is not in Retest. Read the body with text() or json().`
 - `response.headersArray()` fails with `response.headersArray() is not in Retest. Read the headers with headers().`
-- Rule R1: pass `secret()` only in `headers`, `form` or `params`.
-- A secret in `data` fails with `Refused: R1 secret-stays-out` and asks to move the secret into `headers`, `form` or `params`.
+- Pass `secret()` only in `headers`, `form` or `params`.
+- A secret in `data` fails as a plain `usage` error with no rule name: `page.request.post() takes a secret only in headers, form or params, not in data. Move the secret into headers, form or params.`
 - Retest sends a secret only to an allowed origin, follows no redirect, and refuses secret requests in `{ raw: true }` tests.
-- In responses, Retest hides a secret in header names (any letter case) and values, the body, the URL and the status text.
-- Retest hides the secret as typed, URL-encoded, and in base64 or base64url.
-- Retest does not hide a copy in another letter case outside header names, or split into parts.
-- Requests share the browser context's cookies.
-- Retest withholds `Set-Cookie` and `Set-Cookie2` headers; a cookie copied into the body still reaches the test.
+- In responses, Retest writes a secret as `{{name}}` in header names (any letter case) and values, the body, the URL and the status text.
+- Retest recognises the secret as typed, URL-encoded, and in base64 or base64url.
+- Retest does not recognise a copy in another letter case outside header names, or split into parts.
+- Requests share the browser context's cookies, and responses return `set-cookie` and `set-cookie2` in `headers()`.
 - Failures:
   - `failOnStatusCode: true` on a non-2xx response fails as `not_actionable`, naming the URL (without query or fragment), status and status text.
   - No server at the address fails as `not_actionable`, naming the origin and stating Retest sent nothing.
@@ -212,9 +211,41 @@ const created = await page.request.post('/api/tasks', {
 - Step lines print as `page.request.post('/api/tasks')`, leaving out the URL's query and fragment.
 - On Electron, `page.request` is refused (`Retest does not support page.request in an Electron app yet. Use page.request on a browser's page.` in TypeScript; `Not supported: requests` at run time).
 
+### Cookies and storage
+
+On Chromium, Firefox and WebKit, read and write cookies and web storage directly (refused on Electron pages and native apps):
+
+- Context: `page.context().cookies(urls?)`, `addCookies(cookies)`, `clearCookies(options?)`, `storageState(options?)` and `setStorageState(state)`.
+- Page (current origin): `page.localStorage` and `page.sessionStorage`, each with `getItem(name)`, `setItem(name, value)`, `removeItem(name)`, `clear()` and `items()`.
+
+```ts
+await page.context().addCookies([{ name: 'consent', value: 'accepted', url: 'http://127.0.0.1:4173' }])
+await page.localStorage.setItem('theme', 'dark')
+const state = await page.context().storageState({ path: 'states/saved.json' })
+await page.context().setStorageState('states/saved.json')
+```
+
+- None of these calls takes a `secret()`, in any cookie, item, state or `storageState()` path: `<call> cannot take a secret(). Sign in once in test.setup(), and start the test from that state with { state }.`
+- Any known secret returned by a read is written as `{{name}}`.
+- A step names each cookie or item it gave or read, never its value: `page.context().addCookies(), 1 cookie: consent`.
+- A state file `path` is read and written in the test's process, relative to the test file's folder, as `setInputFiles()` and `download.saveAs()` read theirs. An empty `path` writes no file.
+- State file failures:
+  - Missing file: `page.context().setStorageState() could not read <path>: the file is not there.`
+  - Invalid JSON: `page.context().setStorageState() could not read <path>: the file is not JSON.`
+  - Non-object JSON: `page.context().setStorageState() could not read <path>: the file does not hold a state object.`
+  - Write failure: `page.context().storageState() could not write <path>: <reason>.`
+- To start a test signed in, save a state with `test.setup()` and pass `{ state }` ([Sign-in state](../write.md#sign-in-state)).
+
 ## Reads and waits
 
-All run in Retest's own process, redact known secrets, wait out in-flight navigations, and refuse reading password or secret-filled fields under R1:
+All run in Retest's own process, write known secrets as `{{name}}`, wait out in-flight navigations, and answer on password fields and fields Retest typed a secret into:
+
+```ts
+await page.getByLabel('Password').fill(secret('password'))
+expect(await page.getByLabel('Password').inputValue()).toBe('{{password}}')
+```
+
+A plain password typed without `secret()` reads as itself. A locator may hold a secret's value, and Retest writes it as `{{name}}` in every record.
 
 - Page: `page.url()` (sync, whole redacted URL), `await page.title()`, `page.waitForURL(glob | RegExp | URLPattern, { waitUntil?, timeout? })`, `page.waitForLoadState('domcontentloaded' | 'load' | 'networkidle', { timeout? })`, `page.waitForTimeout(ms)`.
 - Page by selector: `getAttribute(selector, name, options?)`, `textContent(selector, options?)`, `innerText(selector, options?)`, `inputValue(selector, options?)`, `isVisible(selector, options?)`, `isHidden(selector, options?)`, `isEnabled(selector, options?)`, `isDisabled(selector, options?)`, `isEditable(selector, options?)`, `isChecked(selector, options?)`.
@@ -227,7 +258,7 @@ All run in Retest's own process, redact known secrets, wait out in-flight naviga
 
 - `locator.setInputFiles(files)`: path (relative to calling test file), `{ name, mimeType?, content | buffer }`, array, or `[]` to clear. Content uploads capped at 50 MiB total per call; folders refused.
 - `page.fileChooser(action, { timeout? })` returns `{ multiple, setFiles(files) }`.
-- `page.download(action, { timeout? })` returns `{ suggestedFilename, path({ timeout? }), saveAs(path) }`. Downloads containing a known secret are deleted and withheld.
+- `page.download(action, { timeout? })` returns `{ suggestedFilename, path({ timeout? }), saveAs(path) }`. Downloads containing a known secret are removed and not kept.
 - `page.dialog(action, { timeout? })` returns `{ type, message, defaultValue, accept(text?), dismiss() }`.
 - `page.popup(action, { timeout? })` returns a new `Page` handle (`popup.close()` closes it).
 - `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download', { timeout? })`: arm before the triggering action; predicates refused under R6.
@@ -248,9 +279,9 @@ Each names why when helpful, names the Retest alternative, and ends with `Raw Pl
 Refusals on `test`, `test.describe` and `test.step` read `<owner>.<member>() is not in Retest` with any alternative and no raw-access line.
 Refusals on `page.on()`, `page.once()` and `page.off()` use `Refused: R8 nothing-unasked` and point to `page.waitForEvent()` and raw access.
 
-- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest`, `waitForResponse`, `routeWebSocket`, `routeFromHAR`, `setContent`, `setExtraHTTPHeaders`, `touchscreen` (taps without naming an element; use `locator.tap()`), `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `pdf`, `screenshot`, `opener`, `content`, `innerHTML` (HTML can hide typed secrets; use `toHaveText()`), `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `localStorage`, `sessionStorage`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.; selector-string reads work).
+- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest`, `waitForResponse`, `routeWebSocket`, `routeFromHAR`, `setContent`, `setExtraHTTPHeaders`, `touchscreen` (taps without naming an element; use `locator.tap()`), `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `pdf`, `screenshot`, `opener`, `content`, `innerHTML` (HTML can hide typed secrets; use `toHaveText()`), `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.; selector-string reads work).
 - **Locator:** `evaluate`, `evaluateAll`, `evaluateHandle`, `elementHandle`, `elementHandles`, `highlight`, `screenshot`, `type`, `innerHTML` (use `toHaveText()`), `dispatchEvent`, `drop`, `contentFrame`, `page`.
 - **Frame locator:** `first`, `last`, `nth`, `owner`.
-- **Context:** `pages`, `clock` (not in Retest; use `page.clock` or raw access), `cookies`, `addCookies`, `clearCookies`, `setExtraHTTPHeaders`, `grantPermissions`, `clearPermissions`, `routeFromHAR`, `routeWebSocket`, `addInitScript`, `exposeFunction`, `exposeBinding`, `on`/`once`/`off`, `newPage`, `storageState`, `setStorageState`, `close`, `tracing`.
+- **Context:** `pages`, `clock` (not in Retest; use `page.clock` or raw access), `setExtraHTTPHeaders`, `grantPermissions`, `clearPermissions`, `routeFromHAR`, `routeWebSocket`, `addInitScript`, `exposeFunction`, `exposeBinding`, `on`/`once`/`off`, `newPage`, `close`, `tracing`.
 - **Test, download, chooser and response:** `test.use`, `fixme`, `fail`, `slow`, `info`, `test.describe.configure`, `test.step.skip`; `download.url/failure/cancel/createReadStream/delete/page`; `chooser.element/page/isMultiple`; `response.body` (use `text()` or `json()`) and `response.headersArray` (use `headers()`).
-- **Electron:** `page.mouse`, `page.clock` and `page.request` are refused by name (beside `page.goto()`, `page.raw()`, `route()` and `context()`).
+- **Electron:** `page.mouse`, `page.clock`, `page.request`, `page.localStorage` and `page.sessionStorage` are refused by name (beside `page.goto()`, `page.raw()`, `route()` and `context()`).
