@@ -55,7 +55,31 @@ A test that checked nothing on the page is never a clean pass.
   - read a page whose main document came from the test's own `page.route()` or `context.route()`.
 - One real page check that avoids both keeps the test clean. Mocking API data or scripts with routes keeps the test clean (`madeUpResponses` and `madeUpDocuments` record the counts).
 
-**To do:** add an `expect()` on what a person sees on the page, check that an element appeared before checking it disappeared, and `await` every call.
+**A check that passed before the app answered.** A click can send a request, and a check right after it can read the page before the answer changes it.
+
+- Retest notes the requests each input sends: a click, tap, key press, typing, fill, check, select or drag.
+  It notes a fetch or XHR from the element's frame to that frame's own origin, with a method other than `GET`, `HEAD` or `OPTIONS`.
+  The request must start between the input and 50 ms after Retest's guard has judged it. A redirect is followed to its last hop.
+- When a test passes with no other warning, Retest looks for such a request that is still open on an app.
+  It also needs an element check on that app that passed after the app's last input. Otherwise nothing is waited for.
+- With both, Retest waits for the answer, up to the assertion timeout and at most 2 seconds.
+- Then it looks again at each element check on that app that passed after the last input, letting the page change for 100 ms.
+  A check that holds stays clean. One that still fails after about 150 ms gives the warning (`stale_check`).
+- Page, layout and screenshot checks, popups, phone and Mac apps and raw tests are not looked at again.
+
+```text
+Warning: R2 must-check
+The check toHaveText (cart.retest.ts:8) passed before the app answered POST /api/cart, sent by the click. After the answer: getByTestId('count') has text "1", expected "0". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.
+Check for what the answer changes.
+```
+
+What it does not see:
+
+- A request the input starts more than 50 ms after the guard judged it, such as a save that waits for typing to stop.
+- A check made before the app's last input. It is never looked at again.
+- A request with no answer in 2 seconds. It is left alone, and the test passes clean.
+
+**To do:** add an `expect()` on what a person sees on the page, check that an element appeared before checking it disappeared, check for what an action's answer changes, and `await` every call.
 
 ### R3 no-model-decides
 

@@ -231,6 +231,7 @@ The terminal summary, the agent's first line, the GitHub summary and `report.htm
 Every run is strict by default.
 
 A test that proves nothing about the page (no checks, only value or AI checks, checks only in hooks or fixtures, checks only on locators that never matched, or checks only on a route-mocked main document) gets a `Warning: R2 must-check`.
+So does a test whose check passed before the app answered its input ([Rule R2](rules.md#r2-must-check)).
 
 - In a strict run, a test that passed with a rule warning fails the run with exit 2 (class `no_assertions`, labelled `Warning in a strict run`).
 - A test that fails and passes a retry only with a rule warning ends failed with exit `1`, not `unsteady` ([Retries](#retries)).
