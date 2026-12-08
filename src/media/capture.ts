@@ -486,6 +486,8 @@ export type RecordSourceOptions = {
   readonly stopTimeoutMs: number
   readonly finishTimeoutMs: number
   readonly signal: AbortSignal
+  /** The run's abort, which `signal` also carries: after it, no start is waited out and no frame still out is written. */
+  readonly runSignal?: AbortSignal | undefined
   /** Told the capture's start answer, or undefined when none came in time or the run stopped first. */
   readonly began?: (start: CaptureStart | undefined) => void
 }
@@ -632,13 +634,13 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   const failedStart = (problem: string): CaptureStart => ({ ok: false, reason: `The ${source.name} capture failed to start: ${problem}` })
   const starting = attempt(() => source.start(capture), (problem) => Promise.resolve(failedStart(problem))).catch((error: unknown) => failedStart(errorMessage(error)))
   // A run's abort does not wait out the start.
-  const begin = await Promise.race([within(starting, options.startTimeoutMs), stopping.promise.then((by) => (by === 'signal' ? undefined : starting))])
+  const begin = await Promise.race([within(starting, options.startTimeoutMs), stopping.promise.then(() => (options.runSignal?.aborted === true ? undefined : starting))])
   options.began?.(begin)
   if (begin === undefined || !begin.ok) {
     // Nothing the source delivers from now on is recorded, so an unavailable capture never leaves a video behind.
     sender.close()
     options.signal.removeEventListener('abort', onAbort)
-    const reason = begin !== undefined ? begin.reason : options.signal.aborted ? `The run stopped before the ${source.name} capture started.` : `The ${source.name} capture did not start within ${options.startTimeoutMs} ms.`
+    const reason = begin !== undefined ? begin.reason : options.runSignal?.aborted === true ? `The run stopped before the ${source.name} capture started.` : `The ${source.name} capture did not start within ${options.startTimeoutMs} ms.`
     // A start that answers late must not leave a capture running that nobody stops.
     const stats = await stopCapture(source, options.stopTimeoutMs, report.problems)
     const finished = await finishRecording(recording, options, undefined)
@@ -652,7 +654,7 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   const stoppedBy = await stopping.promise
   options.signal.removeEventListener('abort', onAbort)
   // After a run's abort, a capture still out when it came is not written.
-  if (stoppedBy === 'signal') sender.endFrames()
+  if (options.runSignal?.aborted === true) sender.endFrames()
   const stats = await stopCapture(source, options.stopTimeoutMs, report.problems)
   sender.close()
   const finished = await finishRecording(recording, options, sender.endTimestamp(options.clock()))

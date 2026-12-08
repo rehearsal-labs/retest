@@ -520,6 +520,7 @@ export class AttemptRecorder implements AttemptRecordings {
       stopTimeoutMs: timeouts.stop,
       finishTimeoutMs: timeouts.finish,
       signal: this.#options.runSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, this.#options.runSignal]),
+      runSignal: this.#options.runSignal,
       began: began.resolve,
     })
     this.#active.set(input.page.app, Object.assign(active, { report }))

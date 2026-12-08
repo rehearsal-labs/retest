@@ -488,7 +488,7 @@ describe('recordSource stops on time, whatever the source does', () => {
     const grabs = [0, 0]
     const loops = grabs.map((_, index) => loop(async () => { grabs[index] = (grabs[index] ?? 0) + 1; return { ok: true, format: 'png', bytes: Uint8Array.of(1) } }, `session-${index}`))
     const starting = new FakeSource({ start: () => new Promise<CaptureStart>(() => undefined) })
-    const running = [...loops, starting].map((source) => recordSource(source, FakeMedia.starting(new FakeRecording()), options(stop.signal, { fps: 50, clock: realClock, startTimeoutMs: 60_000 })))
+    const running = [...loops, starting].map((source) => recordSource(source, FakeMedia.starting(new FakeRecording()), options(stop.signal, { fps: 50, clock: realClock, startTimeoutMs: 60_000, runSignal: stop.signal })))
     while (grabs.some((count) => count < 2)) await new Promise((resolve) => setTimeout(resolve, 5))
     const atAbort = [...grabs]
     stop.abort()
@@ -498,18 +498,20 @@ describe('recordSource stops on time, whatever the source does', () => {
     assert.deepEqual([stillStarting?.status, stillStarting?.reason], ['unavailable', 'The run stopped before the chromium capture started.'])
   })
 
-  test('a screenshot already out at a run abort is not written', async () => {
-    const stop = new AbortController()
-    const out = Promise.withResolvers<void>()
-    const arrived = Promise.withResolvers<GrabbedImage>()
-    let grabs = 0
-    const recording = new FakeRecording()
-    const running = recordSource(loop(() => { if (++grabs === 1) return Promise.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(1) }); out.resolve(); return arrived.promise }), FakeMedia.starting(recording), options(stop.signal, { fps: 50, clock: realClock, stopTimeoutMs: 1000 }))
-    await out.promise
-    stop.abort()
-    setTimeout(() => arrived.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(2) }), 20)
-    const report = await running
-    assert.deepEqual([recording.sent.length, report.frames.notSent], [1, 1], 'the capture that came back after the abort was counted, not written')
+  test('a screenshot already out at a run abort is not written, and one out when a test ends is', async () => {
+    for (const runAborts of [true, false]) {
+      const stop = new AbortController()
+      const out = Promise.withResolvers<void>()
+      const arrived = Promise.withResolvers<GrabbedImage>()
+      let grabs = 0
+      const recording = new FakeRecording()
+      const running = recordSource(loop(() => { if (++grabs === 1) return Promise.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(1) }); out.resolve(); return arrived.promise }), FakeMedia.starting(recording), options(stop.signal, { fps: 50, clock: realClock, stopTimeoutMs: 1000, ...(runAborts ? { runSignal: stop.signal } : {}) }))
+      await out.promise
+      stop.abort()
+      setTimeout(() => arrived.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(2) }), 20)
+      const report = await running
+      assert.deepEqual([recording.sent.length, report.frames.notSent], runAborts ? [1, 1] : [2, 0], runAborts ? 'the capture that came back after the abort was counted, not written' : 'the capture that came back as the test ended was written')
+    }
   })
 
   test('aborting stops the capture, then finishes the recording with its last frame held until the capture stopped', async () => {
