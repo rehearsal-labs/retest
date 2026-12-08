@@ -115,6 +115,10 @@ runs:
           -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived/taskphone" COMPILER_INDEX_STORE_ENABLE=NO
         xcodebuild build -quiet -project fixtures/cross-platform/macos/TaskDesk/TaskDesk.xcodeproj -scheme TaskDesk -configuration Debug \
           -destination 'platform=macOS' -derivedDataPath "$derived/taskdesk" COMPILER_INDEX_STORE_ENABLE=NO
+    - name: Install ripgrep, with which the native secret tests search the files a run kept
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: '[ -x /opt/homebrew/bin/rg ] || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ripgrep'
     - name: Verify integration prerequisites
       shell: bash
       run: |
