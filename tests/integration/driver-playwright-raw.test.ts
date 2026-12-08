@@ -227,8 +227,11 @@ test('finds no checkout through raw access', { raw: true }, async ({ page }) => 
 })
 `)
   const failed = await runProject(t, failing.root, { env: runEnvironment(t) })
-  assert.equal(testNamed(failed, 'finds no checkout through raw access').status, 'failed')
+  const noCheckout = testNamed(failed, 'finds no checkout through raw access')
+  assert.equal(noCheckout.status, 'failed')
   assert.equal(failed.exit.code, 1)
+  const pictured = eventsOf(failed.events, 'evidence.captured').filter((event) => event.attemptId === noCheckout.attemptId && event.kind === 'screenshot')
+  assert.equal(pictured.length, 1, "a raw test's failure is pictured from its own browser, which is still there")
 })
 
 test('chromium: a run killed outright while a raw test holds its page leaves no raw browser behind', { timeout: 120_000 }, async (t) => {

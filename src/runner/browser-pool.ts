@@ -200,10 +200,10 @@ export class BrowserPool {
     return this.#folders.get(folder) ?? Promise.resolve()
   }
 
-  /** Whether a browser or an Electron app from this pool is still there. */
+  /** Whether a browser or an Electron app from this pool, a raw test's own browser among them, is still there. */
   connected(browser: OwnedBrowser): boolean {
     if (this.#closing !== undefined || !browser.connected) return false
-    return this.#apps.has(browser) || [...this.#launched.values()].some((entry) => entry.kind === 'ready' && entry.browser === browser)
+    return this.#apps.has(browser) || this.#own.has(browser) || [...this.#launched.values()].some((entry) => entry.kind === 'ready' && entry.browser === browser)
   }
 
   /**
