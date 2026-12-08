@@ -23,6 +23,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { formatKeepCommand, shellQuote } from '../../src/reporters/commands.ts'
 import { formatDuration } from '../../src/reporters/format.ts'
+import { formatGitHubSummary } from '../../src/reporters/github.ts'
 import {
   countHostChecks,
   describeHostCheck,
@@ -748,7 +749,7 @@ describe('variants and targets in human and agent reports', () => {
     assert.equal(
       agent(variantRun(root)),
       [
-        'retest: 1 failed, 1 passed (2) across 2 targets; setups: 2 passed in 7.2s, exit 1',
+        'retest: 1 failed, 1 passed (2) across 2 targets, setups: 2 passed, in 7.2s, exit 1',
         'fail tests/tasks.retest.ts:10 tasks › saves a task [web=pixel (emulated)]',
         "  check_failed toHaveText getByTestId('saved-task')",
         '  expected "Release checklist" received "Saving…" waited 5003ms for toHaveText, looked 14 times, limit 5000ms',
@@ -759,7 +760,7 @@ describe('variants and targets in human and agent reports', () => {
     )
   })
 
-  test('counts tests and setups apart in the human summary and agent first line, and omits setups when none ran', () => {
+  test('counts tests and setups apart in the human summary, the agent first line and the GitHub summary, and omits setups when the run has none', () => {
     const withSetup = structuredClone(resultOf(passingRun(root)))
     const template = withSetup.files[0]?.tests[0]
     assert.ok(template !== undefined)
@@ -780,7 +781,8 @@ describe('variants and targets in human and agent reports', () => {
     assert.match(humanOut.text, /\n {2}Tests {3}5 passed\n {2}Setups {2}1 passed\n/)
     const agentOut = capture()
     createAgentReporter({ stdout: agentOut, runFolder }).onRunEnd(fiveAndSetup)
-    assert.equal(agentOut.text.split('\n')[0], 'retest: 5 passed (5); setups: 1 passed in 1.9s, exit 0')
+    assert.equal(agentOut.text.split('\n')[0], 'retest: 5 passed (5), setups: 1 passed, in 1.9s, exit 0')
+    assert.match(formatGitHubSummary(fiveAndSetup, { record: recordEvents([]), runFolder }), /\| Tests \| Setups \| Time \| Exit \|\n\| --- \| --- \| --- \| --- \|\n\| 5 passed \| 1 passed \|/)
     assert.equal(fiveAndSetup.counts.passed, 6, 'result.counts itself is unchanged')
 
     const noSetupHuman = human(passingRun(root))
@@ -805,14 +807,14 @@ describe('variants and targets in human and agent reports', () => {
     assert.match(unsteadyHuman.text, /\n {2}Tests {5}0 passed\n {2}Unsteady {2}1 test did not pass at first, then passed on a retry\n {2}Setups {4}1 passed\n/)
     const unsteadyAgent = capture()
     createAgentReporter({ stdout: unsteadyAgent, runFolder }).onRunEnd(unsteadyAndSetup)
-    assert.equal(unsteadyAgent.text.split('\n')[0], 'retest: 1 unsteady (1); setups: 1 passed in 1.9s, exit 0')
+    assert.equal(unsteadyAgent.text.split('\n')[0], 'retest: 1 unsteady (1), setups: 1 passed, in 1.9s, exit 0')
   })
 
   test('agent reporter lists tests kept from running with their variant, and prints the run failure once', () => {
     assert.equal(
       agent(serverFailureRun(root)),
       [
-        'retest: 2 not run (2) across 2 targets; setups: 2 not run in 1m 0s, exit 2, incomplete',
+        'retest: 2 not run (2) across 2 targets, setups: 2 not run, in 1m 0s, exit 2, incomplete',
         'run failed: setup_failed The server for web did not answer at http://127.0.0.1:4173 within 60000 ms. Its output is in logs/app-web.log.',
         'not run tests/tasks.retest.ts:3 signs in [web=chromium]',
         'not run tests/tasks.retest.ts:3 signs in [web=pixel]',

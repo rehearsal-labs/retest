@@ -143,7 +143,7 @@ function firstLine(result: RunResult, targets: RunTargets): string {
   const across = acrossTargets(targetSummaries(result, targets).length)
   const empty = result.shard !== undefined && result.exitCode === 0 ? `share ${result.shard.current}/${result.shard.total} has no tests to run` : 'no tests ran'
   const counted = tests.total === 0 ? empty : `${countParts(tests.counts, tests.apart).join(', ')} (${tests.total})${across}`
-  const setupNote = setups.total === 0 ? '' : `; setups: ${countParts(setups.counts, setups.apart).join(', ')}`
+  const setupNote = setups.total === 0 ? '' : `, setups: ${countParts(setups.counts, setups.apart).join(', ')},`
   const notes = runNotes(result).map((note) => `, ${note}`)
   return `retest: ${counted}${setupNote} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
 }

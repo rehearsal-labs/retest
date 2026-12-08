@@ -1,6 +1,6 @@
 import type { Counts, LeasePart, RetestEvent, RunStatus, TestStatus } from '../protocol/events.ts'
 import type { CleanupRecord, PreparationRecord } from '../protocol/execution.ts'
-import type { Narrowed, RunResult, TestResult } from '../protocol/result.ts'
+import type { Narrowed, RunResult } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
 import { truncateText, type Failure, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
@@ -123,30 +123,33 @@ export function describeStart(event: { retry?: number | undefined }): string {
   return event.retry === undefined ? 'started' : `started retry ${event.retry}`
 }
 
-/**
- * The summary's Tests row, and the Unsteady row apart from it when a test passed only on a retry, as every report
- * gives them. `across` follows the counts, such as ' across 2 targets'.
- *
- * @example testsRows({ passed: 0, failed: 0, error: 0, notRun: 0, inconclusive: 0, unsteady: 1 }, {}, '') // [['Tests', '0 passed'], ['Unsteady', '1 test did not pass at first, then passed on a retry']]
- */
-export type CountGroup = { readonly counts: Counts; readonly apart: PassedApart; readonly total: number }
+type CountGroup = { readonly counts: Counts; readonly apart: PassedApart; readonly total: number }
 
-/** Counts tests and setups apart for terminal summaries, keeping `result.counts` when no setup ran. */
-export function splitCounts(result: Pick<RunResult, 'counts' | 'files'>): { readonly tests: CountGroup; readonly setups: CountGroup } {
-  const all = result.files.flatMap((file) => file.tests)
-  const setups = all.filter((test) => test.setup === true)
-  const plain = setups.length === 0 ? all : all.filter((test) => test.setup !== true)
-  const group = (items: readonly TestResult[], counts = countTests([{ file: '', collection: 'ok', tests: [...items] }])): CountGroup =>
-    ({ counts, apart: { warned: countWarned(items), raw: countRawPassed(items) }, total: totalTests(counts) })
-  return { tests: group(plain, setups.length === 0 ? result.counts : undefined), setups: group(setups) }
+/** The run's tests and its setups, counted apart. `result.counts` counts them together. */
+export function splitCounts(result: Pick<RunResult, 'files'>): { readonly tests: CountGroup; readonly setups: CountGroup } {
+  const group = (setup: boolean): CountGroup => {
+    const files = result.files.map((file) => ({ ...file, tests: file.tests.filter((test) => (test.setup === true) === setup) }))
+    const tests = files.flatMap((file) => file.tests)
+    const counts = countTests(files)
+    return { counts, apart: { warned: countWarned(tests), raw: countRawPassed(tests) }, total: totalTests(counts) }
+  }
+  return { tests: group(false), setups: group(true) }
 }
 
-export function testsRows(counts: Counts, apart: PassedApart, across: string, setups?: CountGroup): [string, string][] {
-  const unsteady = counts.unsteady ?? 0
-  const counted = countParts({ ...counts, unsteady: 0 }, apart).join(' · ') || (unsteady > 0 ? '0 passed' : 'none')
+/**
+ * The summary's Tests row, the Unsteady row apart from it when a test passed only on a retry, and the Setups row when
+ * the run has setups, whether they ran or not, as the terminal, the HTML report and the GitHub summary give them.
+ * `across` follows the tests' counts, such as ' across 2 targets'.
+ *
+ * @example testsRows(result, '') // [['Tests', '5 passed'], ['Setups', '1 passed']]
+ */
+export function testsRows(result: Pick<RunResult, 'files'>, across: string): [string, string][] {
+  const { tests, setups } = splitCounts(result)
+  const unsteady = tests.counts.unsteady ?? 0
+  const counted = countParts({ ...tests.counts, unsteady: 0 }, tests.apart).join(' · ') || (unsteady > 0 ? '0 passed' : 'none')
   const rows: [string, string][] = [['Tests', `${counted}${across}`]]
   if (unsteady > 0) rows.push(['Unsteady', `${plural(unsteady, 'test')} did not pass at first, then passed on a retry`])
-  if (setups !== undefined && setups.total > 0) rows.push(['Setups', countParts(setups.counts, setups.apart).join(' · ')])
+  if (setups.total > 0) rows.push(['Setups', countParts(setups.counts, setups.apart).join(' · ')])
   return rows
 }
 

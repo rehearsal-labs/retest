@@ -38,7 +38,6 @@ import {
   messageLines,
   plural,
   runNotes,
-  splitCounts,
   testsRows,
   testTitle,
   titleWithin,
@@ -371,8 +370,7 @@ type SummaryContext = { checks: CheckCounts; targets: RunTargets; runFolder: str
 function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
   const summaries = targetSummaries(result, context.targets)
-  const { tests, setups } = splitCounts(result)
-  const rows = testsRows(tests.counts, tests.apart, acrossTargets(summaries.length), setups)
+  const rows = testsRows(result, acrossTargets(summaries.length))
   const checks = countChecks(context.checks)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   if (result.neverMatchedChecks !== undefined) rows.push(['No match', describeNeverMatched(result.neverMatchedChecks)])
