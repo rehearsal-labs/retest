@@ -10,12 +10,12 @@ import { nativeCapabilities } from '../native/capabilities.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 
-// Lane D9, the runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
+// The runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
 // with `{ raw: true }`. Before anything starts, the runner refuses such a test where raw access cannot keep its
-// conditions: in a strict run, on a driver that does not declare `raw` (an Electron app, a native app), with the one
-// error, and on a target that gives its pages a secret. A test it lets run gets a browser launched for it alone, which the test's process joins
-// through `page.raw()`, and which ends with the test. The test is typed no secret, and its result says raw access was
-// used once the browser was shared.
+// conditions: on a driver that does not declare `raw` (an Electron app, a native app), with the one error, and on a
+// target that gives its pages a secret. A test it lets run gets a browser launched for it alone, which the test's
+// process joins through `page.raw()`, and which ends with the test. The test is typed no secret, and its result says
+// raw access was used once the browser was shared.
 
 /** What the test's process is told to join: where the browser listens, and which of Playwright's engines it is. */
 export type SharedBrowser = { readonly endpoint: string; readonly engine: RawEngine }
@@ -39,26 +39,20 @@ export function isShareable(browser: OwnedBrowser): browser is ShareableBrowser 
 export type RawStart = {
   /** The test asked for raw access. */
   readonly raw: boolean
-  /** The run is strict, and counts only clean proof, which a test with raw access never is. */
-  readonly strict: boolean
   readonly targets: Variant
   readonly apps: ReadonlyMap<string, LoadedApp>
 }
 
 /**
  * Why a test that asked for raw access does not start, or undefined when it may, or did not ask. Said before any
- * browser starts for it: in a strict run, since such a test is never a clean pass; with the one error,
- * on a target whose driver does not declare `raw`; and on a target whose pages get HTTP credentials from a secret, since
- * the test is typed no secret.
+ * browser starts for it: with the one error, on a target whose driver does not declare `raw`; and on a target whose
+ * pages get HTTP credentials from a secret, since the test is typed no secret. A strict run starts it too: its reports
+ * list its pass apart, as one with raw access.
  *
- * @example rawRefusal({ raw: true, strict: true, targets, apps })?.class // 'unsupported'
+ * @example rawRefusal({ raw: true, targets, apps })?.class // 'unsupported' on an Electron app
  */
 export function rawRefusal(start: RawStart): Failure | undefined {
   if (!start.raw) return undefined
-  if (start.strict) {
-    const message = 'Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --strict, or take { raw: true } out of the test.'
-    return { class: 'unsupported', message, details: { capability: 'raw' } }
-  }
   for (const [app, name] of Object.entries(start.targets)) {
     const target = start.apps.get(app)?.targets.get(name)
     if (target === undefined) continue

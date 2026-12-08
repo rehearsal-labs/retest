@@ -400,7 +400,9 @@ export default defineConfig({
       const plain = await tried(made, `await page.getByTestId('task-title').fill('${password}')`)
       assert.equal(plain.keep, undefined, "a line that holds a secret's value is never one to keep")
       const look = await looked(made)
-      for (const text of [JSON.stringify(filled), JSON.stringify(plain), JSON.stringify(look), answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer: plain }, now).text]) {
+      const part = await ask(made, { call: 'look', args: { in: `region ${password}` } })
+      assert.ok(!part.ok && part.failure.message.includes('{{password}}'), 'a part that cannot be read is quoted with the secret named')
+      for (const text of [JSON.stringify(filled), JSON.stringify(plain), JSON.stringify(look), JSON.stringify(part), answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer: plain }, now).text]) {
         assert.equal(text.includes(password), false, `no value in ${text}`)
       }
     })
@@ -504,11 +506,28 @@ describe('the run call', () => {
     const holder = made(t)
     const answer = await run(holder, 'shows the save button')
     assert.deepEqual([answer.exitCode, answer.trace, answer.session], [0, null, null])
-    assert.deepEqual(answer.screen, { kind: 'not-kept', reason: 'The test passed, so no page was kept.' })
+    assert.deepEqual(answer.screen, { kind: 'not-kept', reason: 'The test did not fail, so no page was kept.' })
     assert.match(answer.report, /^retest: 1 passed \(1\)/)
     const ending = await endedWithin(holder.holder, 5000)
     assert.equal(ending.why, 'empty')
     assert.equal(holder.browsers.every((browser) => browser.closed), true, 'the run closed its browser')
+  })
+
+  // What retest run --keep prints and the MCP run tool answers, for a test that checked nothing.
+  test("a strict run's text says the run failed and its exit, and a run with strict: false reads as a pass", async (t) => {
+    const texts = []
+    for (const strict of [undefined, false]) {
+      const args = { ...runArgs('opens the page and checks nothing'), ...(strict === undefined ? {} : { strict }) }
+      const answer = await ask(made(t), { call: 'run', args })
+      texts.push(answerText({ call: 'run', args }, answer.ok ? { ok: true, answer: answer.answer } : { ok: false, failure: answer.failure }, Date.now()))
+    }
+    const [strict, loose] = texts
+    assert.equal(strict?.exitCode, 2)
+    assert.match(strict?.text ?? '', /^retest: 1 passed with a warning \(1\) in [\d.]+ ?m?s, exit 2\nrun failed: 1 test passed with a warning, and this run is strict\. Retest does not accept these tests as proof\.\n {2}rule "R2"\n {2}warned 1\nWarning opens the page and checks nothing /)
+    assert.match(strict?.text ?? '', /\n {2}screen {3}not kept: The test did not fail, so no page was kept\.$/)
+    assert.equal(loose?.exitCode, 0)
+    assert.match(loose?.text ?? '', /^retest: 1 passed with a warning \(1\) in [\d.]+ ?m?s, exit 0\nWarning opens the page and checks nothing /)
+    assert.doesNotMatch(loose?.text ?? '', /run failed/)
   })
 
   test('a run that did not ask to keep its screen ends with the run call that keeps the first failed screen', async (t) => {
@@ -583,7 +602,7 @@ describe('the run call', () => {
     assert.deepEqual([read.value.trace, read.value.screen], [ran.trace, { kind: 'kept', session: 's1' }])
     const words = answerText({ call: 'look', args: { trace: true } }, again, Date.now())
     assert.ok(words.ok)
-    assert.match(words.text, /^FAIL saves a draft /)
+    assert.match(words.text, /^Failed saves a draft /)
     assert.match(words.text, /\n {2}screen {3}kept open as session s1 +next: look s1$/)
     assert.ok((await ask(holder, { call: 'open', args: {} })).ok)
     const none = refused(await ask(holder, { call: 'look', args: { session: 's2', trace: true } }))
@@ -682,7 +701,7 @@ describe('retest run --keep', () => {
     assert.deepEqual(made.calls, [keptCall])
     assert.equal(code, 1)
     assert.equal(stdout.text, `${answerText(keptCall, { ok: true, answer: keptRunAnswer }, Date.now()).text}\n`)
-    assert.match(stdout.text, /^FAIL pays for a cart {21}tests\/checkout\.retest\.ts:42 {3}0:07\n/)
+    assert.match(stdout.text, /^retest: 1 failed \(1\) in 7\.2s, exit 1\nFailed pays for a cart {19}tests\/checkout\.retest\.ts:42 {3}0:07\n/)
     assert.match(stdout.text, /\n {2}screen {3}kept open as session s1 {7}next: look s1\n$/)
   })
 
@@ -706,10 +725,19 @@ describe('retest run --keep', () => {
     assert.deepEqual(made.calls, [{ call: 'run', args: { file: 'tests/checkout.retest.ts', line: 3, strict: true, keep: 'on-failure' } }])
   })
 
+  test('--no-strict goes to the holder too, and cannot go with --strict', async () => {
+    const made = door({ ok: true, answer: keptRunAnswer })
+    await runKept(['tests/checkout.retest.ts:3', '--keep', '--no-strict'], sessionDependencies(shop(), capture()), made.connect)
+    assert.deepEqual(made.calls, [{ call: 'run', args: { file: 'tests/checkout.retest.ts', line: 3, strict: false, keep: 'on-failure' } }])
+    const both = door({ ok: true, answer: keptRunAnswer })
+    await assert.rejects(runKept(['tests/checkout.retest.ts:3', '--keep', '--strict', '--no-strict'], sessionDependencies(shop(), capture()), both.connect), (error: unknown) => error instanceof UsageError && error.message === 'Use --strict or --no-strict, not both.')
+    assert.deepEqual(both.connects, [])
+  })
+
   test('refuses what cannot go with it, by name, before it calls anything', async () => {
     const root = shop()
     for (const [args, words] of [
-      [['tests/checkout.retest.ts:3', '--keep', '--workers', '2', '--headed'], /--keep runs one test in the session holder, and goes only with --config, --target and --strict, so it cannot go with --workers or --headed\./],
+      [['tests/checkout.retest.ts:3', '--keep', '--workers', '2', '--headed'], /--keep runs one test in the session holder, and goes only with --config, --target, --strict and --no-strict, so it cannot go with --workers or --headed\./],
       [['tests/checkout.retest.ts:3', '--keep', '--browser', 'firefox'], /so it cannot go with --browser\./],
       [['--keep'], /--keep runs one test\. Name its file and the line its test\( starts on/],
       [['tests/checkout.retest.ts:3', 'tests/checkout.retest.ts:9', '--keep'], /--keep runs one test\./],
@@ -793,7 +821,7 @@ describe('a run through the session client', () => {
     assert.equal(made.holders[0]?.browsers.every((browser) => browser.closed), true, 'and closed the first screen')
     const shown = answerText(keptRun, second, Date.now())
     assert.equal(shown.exitCode, 1)
-    assert.match(shown.text, /^FAIL saves a draft /)
+    assert.match(shown.text, /^retest: 1 failed \(1\) in [\d.]+ ?m?s, exit 1\nFailed saves a draft /)
     assert.match(shown.text, /\n {2}screen {3}kept open as session s2 +next: look s2\nRetest closed s1 to start this run in a session holder of its own\.$/)
 
     const closed = await client.call({ call: 'close', args: {} })
@@ -834,7 +862,7 @@ describe('the same run through both doors', () => {
     },
     { name: 'a red test whose screen was not kept', answer: { ok: true, answer: { ...keptRunAnswer, screen: { kind: 'not-kept', reason: 'The browser of shop was gone when the test ended, so no page was kept.' }, session: null } }, exitCode: 1 },
     { name: 'a holder that could not start', answer: { ok: false, failure: refusal('setup_failed', 'The session holder could not start. It exited with code 1 before it was ready.', 'holder-start') } },
-    { name: 'an answer of a shape nobody reads', answer: { ok: true, answer: { trace: 'FAIL pays for a cart', session: 's1' } } },
+    { name: 'an answer of a shape nobody reads', answer: { ok: true, answer: { trace: 'Failed pays for a cart', session: 's1' } } },
   ]
 
   async function commandText(each: Case): Promise<{ text: string; failed: boolean; code: number | undefined; calls: SessionCall[] }> {

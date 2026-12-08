@@ -51,6 +51,7 @@ const platforms: readonly CheckJob[] = [
 
 // These files use the desktop or simulator. Separate machines split them; each machine still runs one file at a time.
 export const nativeIntegrationFiles: readonly string[] = [
+  'tests/integration/agent-device-phone.test.ts',
   'tests/integration/capture-ios.test.ts',
   'tests/integration/capture-macos.test.ts',
   'tests/integration/evidence-flows.test.ts',
@@ -65,7 +66,6 @@ export const nativeIntegrationFiles: readonly string[] = [
   'tests/integration/native-ios-lifecycle.test.ts',
   'tests/integration/native-macos-lifecycle.test.ts',
   'tests/integration/native-secrets.test.ts',
-  'tests/integration/native-withhold-resume.test.ts',
   'tests/integration/reference-flow-engines.test.ts',
   'tests/integration/reference-flow.test.ts',
 ]

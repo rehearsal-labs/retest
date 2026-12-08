@@ -11,8 +11,6 @@ import {
   capabilityNames,
   commandCapabilities,
   declareDriver,
-  isCapability,
-  isNotSupported,
   notSupported,
   undeclared,
   unenforcedRuleParts,
@@ -34,7 +32,6 @@ import {
   withInputSaid,
 } from '../../src/driver/playwright/errors.ts'
 import { callLog, inputAfterFailure, readInputState } from '../../src/driver/playwright/input-state.ts'
-import { sameSite } from '../../src/driver/playwright/network-documents.ts'
 import { pageTitle, withoutPlaceholder } from '../../src/driver/playwright/page-title.ts'
 import { mac2Capabilities, nativeCapabilities, webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
@@ -151,11 +148,7 @@ describe('driver capabilities contract', () => {
   test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
     assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
     assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-    assert.equal(capabilityNames.length, 59)
-    assert.ok(isCapability('swipe'))
-    assert.ok(isCapability('extra.biometrics'))
-    assert.equal(isCapability('Swipe'), false)
-    assert.equal(isCapability('extra.'), false)
+    assert.equal(capabilityNames.length, 60)
   })
 
   test('a missing capability is one error: unsupported, named, with the driver, in three lines, and nothing sent', () => {
@@ -164,7 +157,6 @@ describe('driver capabilities contract', () => {
     assert.equal(failure.message, 'Not supported: swipe\nThe Playwright driver on Firefox cannot swipe.\nUse scroll(), or run this test on a phone target.')
     assert.deepEqual(failure.details, { capability: 'swipe', driver: 'playwright', drives: 'firefox', inputSent: false })
     assert.ok(parse(failureSchema, failure).ok)
-    assert.ok(isNotSupported(failure))
   })
 
   test('the one error for one case says what the driver cannot do and what to do instead, keeping its own facts', () => {
@@ -227,14 +219,17 @@ describe('driver capabilities contract', () => {
       [{ kind: 'scrollIntoView', locator: button }, ['scroll']],
       [{ kind: 'observeLoadState', state: 'domcontentloaded' }, ['loadStates']],
       [{ kind: 'observe', locator: button, facts: { textContent: true } }, ['elementReads']],
+      [{ kind: 'mouse', method: 'click', x: 4, y: 2 }, ['mouse']],
+      [{ kind: 'clock', method: 'install' }, ['clock']],
+      [{ kind: 'request', method: 'GET', url: '/api/tasks' }, ['requests']],
     ]
     for (const [command, needed] of cases) assert.deepEqual(commandCapabilities(command), needed, command.kind)
   })
 
   test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
-    const unreachable: readonly Capability[] = ['longPress', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
+    const unreachable: readonly Capability[] = ['longPress', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
     for (const [name, declaration] of Object.entries(declarations)) {
-      for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
+      for (const capability of declaration.capabilities) assert.ok(capabilityNames.some((known) => known === capability) || /^extra\.[A-Za-z][A-Za-z0-9]*$/.test(capability), `${name} declares ${capability}`)
       for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)
     }
   })
@@ -643,7 +638,7 @@ describe('Playwright error translation and withInputSaid', () => {
   })
 })
 
-describe('page title placeholders and sameSite checks', () => {
+describe('page title placeholders', () => {
   test("Playwright's word for a page on its way elsewhere reads as no title", async () => {
     assert.equal(withoutPlaceholder('Loading http://127.0.0.1:61105/popups/partner/sign-in'), '')
     assert.equal(withoutPlaceholder('Loading https://example.com/'), '')
@@ -653,19 +648,5 @@ describe('page title placeholders and sameSite checks', () => {
   test("a page's own title is read as it is, one that begins with Loading included", async () => {
     for (const title of ['Tasks', 'Loading your tasks', 'Loading…', 'Loading', 'Loading http://', '']) assert.equal(withoutPlaceholder(title), title)
     assert.equal(await pageTitle({ title: async () => 'Partner' }), 'Partner')
-  })
-
-  test('sibling hosts, a host within another, and one host are one site; another scheme, another domain and an IP are not', () => {
-    assert.equal(sameSite('https://app.test', 'https://login.app.test/x'), true)
-    assert.equal(sameSite('https://a.app.test', 'https://b.app.test'), true)
-    assert.equal(sameSite('http://localhost:4173', 'http://login.localhost:4173/x'), true)
-    assert.equal(sameSite('https://app.test:8443', 'https://app.test'), true, 'document.domain leaves the port out')
-    assert.equal(sameSite('https://app.test', 'http://app.test'), false)
-    assert.equal(sameSite('https://app.test', 'https://other.test'), false)
-    assert.equal(sameSite('http://127.0.0.1:4173', 'http://localhost:4173'), false)
-    assert.equal(sameSite('http://127.0.0.1:4173', 'http://127.0.0.1:9000/x'), true)
-    assert.equal(sameSite('http://10.0.0.1', 'http://10.0.0.2'), false)
-    assert.equal(sameSite('data:text/html,a', 'http://app.test'), false)
-    assert.equal(sameSite('https://a.example.co.uk', 'https://b.other.co.uk'), true)
   })
 })

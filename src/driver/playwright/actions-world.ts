@@ -2,7 +2,7 @@ import type { Schema } from '../../protocol/schema.ts'
 import type { Locator, Page, Playwright } from './library.ts'
 import { randomBytes } from 'node:crypto'
 import { parse } from '../../protocol/schema.ts'
-import { ownPart, ownPartIn } from './joined-selector.ts'
+import { orIn, ownPart, ownPartIn } from './joined-selector.ts'
 
 // What the actions read of the page before and after their input, read where the page's own scripts cannot reach.
 // Playwright runs a selector engine registered with `contentScript: true` in its own utility world on Chromium, Firefox
@@ -130,7 +130,7 @@ const engineSource = String.raw`(() => {
     if ((ask.hit || ask.focus) && isInert(element)) return blocked('inert')
     let point = null
     if (ask.hit && ask.at) {
-      // Lane D3: the point of the element the test named, from the top left corner of its padding box, as Playwright reads it.
+      // The point of the element the test named, from the top left corner of its padding box, as Playwright reads it.
       const box = element.getBoundingClientRect()
       const at = { x: box.left + element.clientLeft + ask.at.x, y: box.top + element.clientTop + ask.at.y }
       const hit = elementAt(at.x, at.y)
@@ -155,7 +155,7 @@ const engineSource = String.raw`(() => {
   const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }
     if (named(control, 'input')) {
-      // Lane D3 (C-014): a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
+      // C-014: a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
       // one-line field goes in as the browser takes it, as Playwright's fill puts it in.
       if (scriptedTypes.includes(control.type)) return { status: 'script', type: control.type }
       if (!fieldTypes.includes(control.type)) return { status: 'unsupported', reason: 'field', element: describeField(control) }
@@ -179,7 +179,7 @@ const engineSource = String.raw`(() => {
   // When the last key reached each element Retest focused for keys, kept in this world for the document's life. A
   // select forgets the keys typed into it a second after the last one, so its next type-ahead waits until that second is
   // up, counted from the last key that arrived: a key a busy page took late is counted when it landed, not from the
-  // focus before it (lane C2's reading of Firefox's select case under load).
+  // focus before it, as Firefox's select case under load needs.
   const typing = () => {
     if (globalThis.retestTyped === undefined) globalThis.retestTyped = new WeakMap()
     return globalThis.retestTyped
@@ -197,7 +197,7 @@ const engineSource = String.raw`(() => {
     return at === undefined ? 0 : Math.max(0, Math.ceil(1100 - (performance.now() - at)))
   }
   // An option matches a choice when every key the choice names matches: its label, its value, its index, and for
-  // selectOption's bare string (lane D3, C-020) its value or its label.
+  // selectOption's bare string (C-020) its value or its label.
   const matchesChoice = (option, choice) =>
     (choice.label === undefined || normalize(option.label) === normalize(choice.label)) &&
     (choice.value === undefined || option.value === choice.value) &&
@@ -396,11 +396,48 @@ const engineSource = String.raw`(() => {
     const active = focusedElement()
     const inFrame = active !== null && (named(active, 'iframe') || named(active, 'frame'))
     // Playwright's Firefox and WebKit emulate a touch screen with no touch points, but every engine then reports a
-    // coarse pointer (measured by lane B9 on Playwright 1.65.1).
+    // coarse pointer (measured on Playwright 1.65.1).
     const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches
     return { centre: { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 }, scale: visualViewport.scale, touch, frameFocus: inFrame ? describe(active) : null }
   }
+  // The viewport's size, and the frame element a press at a point of it would reach, through open shadow roots.
+  const pointView = (x, y) => {
+    let found = document.elementFromPoint(x, y)
+    for (let inner = found?.shadowRoot?.elementFromPoint(x, y); inner && inner !== found; inner = found.shadowRoot?.elementFromPoint(x, y)) found = inner
+    const frame = found !== null && (named(found, 'iframe') || named(found, 'frame'))
+    return { width: innerWidth, height: innerHeight, frame: frame ? describe(found) : null }
+  }
   const element = (root) => (root.nodeType === 9 ? root.documentElement : root)
+  // A look's lines: each one's element noted under the look's query, then all read in the same call (tree.ts).
+  const noted = new Map()
+  // A box a person can see, one with display: contents as the element around it shows. Clipped text still counts.
+  const seen = (each) => {
+    const style = getComputedStyle(each)
+    if (style.display === 'contents') return each.parentElement !== null && seen(each.parentElement)
+    const box = each.getBoundingClientRect()
+    return style.visibility === 'visible' && each.checkVisibility?.({ opacityProperty: true }) !== false && box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0
+  }
+  // A role and a text as Playwright reads them: a role's first word; a list's chosen options only; no frame's text.
+  const roleOf = (each) => (each.getAttribute('role') || '').trim().split(/\s+/)[0]
+  const lineText = (node) => {
+    if (node.nodeType === 3) return node.nodeValue
+    if (node.nodeType === 1 && ['script', 'style', 'noscript', 'template', 'datalist', 'iframe'].includes(node.localName)) return ''
+    if (node.nodeType === 1 && (named(node, 'select') || ['listbox', 'combobox'].includes(roleOf(node)))) return [...node.querySelectorAll('option:checked, [aria-selected="true"]')].map((option) => option.textContent).join(', ')
+    return [...node.childNodes].map(lineText).join('') + (node.shadowRoot ? lineText(node.shadowRoot) : '')
+  }
+  const lines = (request) => {
+    const roots = noted.get(request.query) ?? []
+    const lined = new Set(roots)
+    noted.clear()
+    const idOf = (each) => (request.attribute === null ? null : each.getAttribute(request.attribute) || null)
+    // The test ids inside a line's element, but for another line's, and what has a line of its own and what it holds.
+    const idsIn = (node) => [...node.children, ...(node.shadowRoot?.children ?? [])].flatMap((child) => {
+      if (lined.has(child) || child.matches('a[href], button, input, select, textarea, output, iframe') || ['listbox', 'combobox', 'status', 'alert', 'button', 'link'].includes(roleOf(child))) return []
+      return [...(idOf(child) !== null && seen(child) ? [{ id: idOf(child), text: normalize(lineText(child)) }] : []), ...idsIn(child)]
+    })
+    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root) })
+    return Array.from({ length: request.count }, (_, index) => (roots[index] === undefined ? null : lineOf(roots[index])))
+  }
   const read = (root, request) => {
     switch (request.read) {
       case 'fit-fill':
@@ -430,6 +467,10 @@ const engineSource = String.raw`(() => {
         return textHeld(withLabel(element(root)))
       case 'page':
         return pageView()
+      case 'point':
+        return pointView(request.x, request.y)
+      case 'lines':
+        return lines(request)
     }
     throw new Error('Retest asked its selector engine for a read it does not know: ' + String(request.read))
   }
@@ -443,6 +484,10 @@ const engineSource = String.raw`(() => {
     if (request.find === 'label') {
       const label = root.nodeType === 1 ? visibleLabel(root) : null
       return label === null ? [] : [label]
+    }
+    if (request.note === 'line') {
+      noted.set(request.query, Object.assign(noted.get(request.query) ?? [], { [request.index]: element(root) }))
+      return []
     }
     return [answer(read(root, request))]
   }
@@ -480,10 +525,12 @@ export type ActionRead =
   | { readonly read: 'select-text' }
   | { readonly read: 'text-held' }
   | { readonly read: 'page' }
+  | { readonly read: 'point'; readonly x: number; readonly y: number }
+  | { readonly read: 'lines'; readonly query: string; readonly count: number; readonly attribute: string | null }
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled
- * into view when its centre is not, and nothing else at its visible centre, or at the point `at` of it, lane D3), and
+ * into view when its centre is not, and nothing else at its visible centre, or at the point `at` of it), and
  * `focus` (focused, and keeping the focus in the same task).
  */
 export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean; readonly at?: { readonly x: number; readonly y: number } }
@@ -494,12 +541,13 @@ export type ReadScope = { readonly locator: Locator } | { readonly page: Page }
 /**
  * Asks the engine one read on `scope` and checks its answer against `schema`. Playwright's `textContent()` waits until
  * the scope's locator matches, so the read takes `timeoutMs`, at least one millisecond. A locator that matches several
- * elements fails as Playwright's strict mode fails it.
+ * elements fails as Playwright's strict mode fails it. `notes` are the `note` parts a `lines` read reads.
  *
  * @example const fit = await readInPlaywrightWorld({ locator }, { read: 'fit-fill' }, fitFillSchema, 500)
  */
-export async function readInPlaywrightWorld<T>(scope: ReadScope, request: ActionRead, schema: Schema<T>, timeoutMs: number): Promise<T> {
-  const target = ownPartIn('locator' in scope ? scope.locator : scope.page, actionEngineName, actionPart(request))
+export async function readInPlaywrightWorld<T>(scope: ReadScope, request: ActionRead, schema: Schema<T>, timeoutMs: number, notes: readonly Locator[] = []): Promise<T> {
+  // Playwright evaluates `a.or(b)` as a's parts, then b from the document, in one call: so each note is taken first.
+  const target = [...notes, ownPartIn('locator' in scope ? scope.locator : scope.page, actionEngineName, actionPart(request))].reduce((left, right) => orIn(left, right))
   const text = await target.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })
   if (text === null) throw new Error(`Retest's selector engine gave no answer to the read ${request.read}.`)
   const answer = parse(schema, JSON.parse(text))
@@ -524,7 +572,7 @@ export function labelOf(control: Locator): Locator {
  *
  * @example actionPart({ read: 'selection', choices: ["Ada's"] }) // 'retest-action-3f9c…=%7B%22read%22…Ada%27s…'
  */
-export function actionPart(request: ActionRead | { readonly find: 'label' }): string {
+export function actionPart(request: ActionRead | { readonly find: 'label' } | { readonly note: 'line'; readonly query: string; readonly index: number }): string {
   const body = encodeURIComponent(JSON.stringify(request)).replace(/[!'()*~]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
   return ownPart(actionEngineName, body)
 }

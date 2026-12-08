@@ -4,17 +4,15 @@ import type { LoadedContextSettings, LoadedTarget } from '../config/loaded.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { DiagnosticsPolicy } from '../diagnostics/policy.ts'
 import type { AttemptEvaluations, AttemptHostCheck } from '../evaluation/attempt.ts'
-import type { AppPixelRules, PixelPolicyRecord, PixelRequest, SecretEntry } from '../media/policy.ts'
-import type { NativeSecretField } from '../native/input.ts'
+import type { AppPixelRules } from '../media/policy.ts'
 import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { DiagnosticsSummary } from '../protocol/diagnostics.ts'
 import type { EvaluationRecord } from '../protocol/evaluation.ts'
 import type { TestWarning } from '../protocol/warnings.ts'
-import type { EventBody, EventOrigin, LeasePart, TestStatus } from '../protocol/events.ts'
+import type { EventBody, EventOrigin, LeasePart, Shard, TestStatus } from '../protocol/events.ts'
 import type { BundleRecord, CleanupRecord, ExecutionRecord, ModuleRecord, PreparationRecord, RequirementCheck } from '../protocol/execution.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheckResult } from '../protocol/host-check.ts'
-import type { RecordIdentity } from '../protocol/identity.ts'
 import type { EvidenceGap, EvidenceStatus, RecordingRecord } from '../protocol/recording.ts'
 import type { Evidence, FileResult, Narrowed, RunResult, TestResult } from '../protocol/result.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
@@ -31,12 +29,11 @@ import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import type { CheckedPages } from './run-host-checks.ts'
 import type { BodyReport, InboxAccess, RunningTestOptions } from './running-test.ts'
-import type { Attempt, Visit } from './schedule.ts'
+import type { Attempt, Phases, Schedule, Visit } from './schedule.ts'
 import type { RunJudges } from './fingerprint.ts'
 import type { HostPreparations, TestPreparation } from './preparation.ts'
 import type { AcquiredStage, HeldApp, ResourceLease, ResourceNeed } from './resources.ts'
 import type { DiscoverMedia, StartMedia } from './run-media.ts'
-import type { SecretEntryEnd } from './running-test.ts'
 import type { SessionLease } from './sessions.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
 import type { FilesPage } from './files.ts'
@@ -52,10 +49,12 @@ import { defaultRecordingSettings, recordsApp, resolveRecording } from '../confi
 import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagnosticsFailure } from '../diagnostics/policy.ts'
 import { countsAsAssertion } from '../evaluation/policy.ts'
 import { unenforcedRuleParts } from '../driver/capabilities.ts'
+import { inputSaid } from '../driver/answers.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
-import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
-import { discoverPlaywrightMedia, sessionRecorder, startPlaywrightMedia } from '../media/playwright-media.ts'
+import { decidePixels, defaultAppPixelRules, secretHidden } from '../media/policy.ts'
+import { discoverPlaywrightMedia, startPlaywrightMedia } from '../media/playwright-media.ts'
+import { describeCommand } from '../protocol/commands.ts'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { retestEventSchema } from '../protocol/events.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
@@ -64,9 +63,11 @@ import { sha256Hex } from '../shared/sha256.ts'
 import { attemptEnding, canonicalJson, withFinalBundle } from '../protocol/execution.ts'
 import { errorMessage, failure, withAlso } from '../protocol/failures.ts'
 import { runResultSchema } from '../protocol/result.ts'
+import { retriesProblem } from '../protocol/retries.ts'
 import { appLogFile, browserLogFile, childLogFile, stateFile, targetBrowserLogFile, testId, testTitle } from '../protocol/run-folder.ts'
 import { originOf, withoutCredentials } from '../protocol/url.ts'
 import { variantKey } from '../protocol/variant.ts'
+import { firstBrowsers } from '../reporters/targets.ts'
 import { relativePosixPath } from '../shared/posix-path.ts'
 import { runnerStrayProblems } from '../shared/process-system.ts'
 import { applyRetention, recordingArtifactReferences, ArtifactSequences, downloadsFolder, inventoryArtifacts, planRetention } from '../store/artifacts.ts'
@@ -74,7 +75,7 @@ import { retestVersion } from '../version.ts'
 import { AppServers } from './app-servers.ts'
 import { newAttemptId } from './attempt-id.ts'
 import { bounded } from './bounded.ts'
-import { NativeBrowserAdapter, NativePageAdapter, NativePool } from './native-pool.ts'
+import { NativeBrowserAdapter, NativePool } from './native-pool.ts'
 import type { LaunchWithLogs, ReadyNativeTarget, StartNative } from './native-pool.ts'
 import { BrowserPool } from './browser-pool.ts'
 import { collectionWorkers, defaultBrowsers, defaultWorkers, mapInWorkers, runInWorkers } from './workers.ts'
@@ -100,11 +101,12 @@ import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
 import { runConfig } from './run-config.ts'
 import { runHostChecks } from './run-host-checks.ts'
-import { AttemptRecorder, discoverMediaLocation, LeftoverSweep, RunMedia, startMediaProcess } from './run-media.ts'
+import { AttemptRecorder, RunMedia } from './run-media.ts'
 import { abortGraceMs, RunningTest } from './running-test.ts'
-import { attemptKey, phasesOf, scheduleRun } from './schedule.ts'
+import { attemptKey, phasesOf, scheduleRun, selectionFingerprint, shardFiles, shardPlan, shardRepeatProblems } from './schedule.ts'
 import { AttemptScreenshots, pictureApp, ScreenshotBaselines } from './screenshot-baselines.ts'
 import { SecretFiller, secretValuesProblem, secretVariables } from './secrets.ts'
+import { AttemptSteps } from './step-pictures.ts'
 import { emptySelectionFailure, selectionProblem, testSelected, variantSelected } from './selection.ts'
 import { acquireResources, hostResources, leasePart, partFree, recordedPart, resourceNeeds, sessionResource } from './resources.ts'
 import { sessionOptionsProblem } from './sessions.ts'
@@ -127,7 +129,7 @@ export type RunSessionOptions = {
   launchElectron?: LaunchElectron
   /** Starts a native runtime, and launches a native app with its standard output kept: Retest's own when absent; tests pass stand-ins. */
   native?: { readonly start?: StartNative; readonly launchWithLogs?: LaunchWithLogs }
-  /** Starts the media process of a run that records: Retest's own `retest-media` when absent; tests pass a stand-in. */
+  /** Starts the recorder of a run that records: Retest's own over Playwright's ffmpeg when absent; tests pass a stand-in. */
   startMedia?: StartMedia
   discoverMedia?: DiscoverMedia
   /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
@@ -145,9 +147,18 @@ const finishMarginMs = 5000
 // run.
 const lossHearingMs = 1000
 
+// Whether an attempt runs again: it failed or ended in an error a retry can change, with nothing left to clean up, or
+// it passed a retry with a warning. A refusal of the test's code fails again, and an action whose outcome is unknown may
+// already have reached the app (R4).
+function retryable({ status, failure: ended, cleanupFailures, warning }: { status: TestStatus; failure?: Failure | undefined; cleanupFailures?: readonly Failure[] | undefined; warning?: TestWarning | undefined }): boolean {
+  if (status === 'unsteady') return warning !== undefined
+  const fixed = ['usage', 'unsupported', 'outcome_unknown'].includes(ended?.class ?? '')
+  return (status === 'failed' || status === 'error') && (cleanupFailures ?? []).length === 0 && !fixed
+}
+
 // Whether an attempt's verdict is its page answering that it was lost, in the words every web driver shares
 // (`connectionEnded`): lost before its input, or after it with the outcome unknown, marked `lost` in its details. An
-// outcome the guard could not tell carries a reason too, with the browser alive, and is no loss (review 3, finding 8).
+// outcome the guard could not tell carries a reason too, with the browser alive, and is no loss.
 function pageLost(verdict: Failure | undefined): boolean {
   if (verdict === undefined || (verdict.class !== 'session_lost' && verdict.class !== 'outcome_unknown')) return false
   return verdict.details?.['lost'] === true
@@ -170,15 +181,19 @@ type Described = {
   test: PlannedTest
   targets: Variant
   variant?: Variant
+  repeat?: number
   hostChecks: TestHostCheck[]
   hostEvaluations: AttemptHostCheck[]
   hostPreparations: TestPreparation[]
+  /** Which retry of the test the attempt is, from 1. Absent on its first attempt. */
+  retry?: number
 }
 /**
  * `paths` names every module the file's process said it had loaded when the attempt ended. `leftOpen` holds the browsers
- * whose contexts the attempt could not close, which keep its sessions until they close.
+ * whose contexts the attempt could not close, which keep its sessions until they close. `blockFailed` marks a test that
+ * failed by its block's `beforeAll` in the file's process.
  */
-type TestOutcome = { result: TestResult; laterTests?: Failure; paths?: string[]; leftOpen?: readonly OwnedBrowser[] }
+type TestOutcome = { result: TestResult; laterTests?: Failure; paths?: string[]; leftOpen?: readonly OwnedBrowser[]; blockFailed?: true }
 /**
  * The modules of the file's process, by path: those it loaded with the file, those known before this attempt, and the
  * parent's own hash of each.
@@ -207,6 +222,8 @@ type Finished = Described & {
   evaluated?: EvaluationRecord[]
   /** The file's process ended on its own during the body. */
   crashed?: boolean
+  /** The file's process ended during the attempt, or Retest ended it, so no later attempt runs in it. */
+  processEnded?: true
   /** Every failure the parent saw for itself during the attempt, which an ending that names a check, a crash or an unknown outcome needs. */
   seen?: readonly Failure[]
   /** A browser of the attempt was gone when its checks were over. */
@@ -217,7 +234,7 @@ type Finished = Described & {
   diagnostics?: DiagnosticsSummary[]
   /** Each recorded session's recording, once it ended, in a run that records. */
   recordings?: RecordingRecord[]
-  /** Lane D9: the test's process was given its browser to join through raw access, which its result says. */
+  /** The test's process was given its browser to join through raw access, which its result says. */
   rawAccess?: true
   /** How many steps went with no guard on input answering, which its result and its `test.finished` say. */
   unguardedSteps?: number
@@ -228,7 +245,7 @@ type Finished = Described & {
 } & AttemptRecords
 /** An attempt that ran to its end, or one whose body never started, with why. */
 type Ran =
-  | { kind: 'finished'; finished: Finished; laterTests?: Failure; paths?: string[]; leftOpen?: readonly OwnedBrowser[] }
+  | { kind: 'finished'; finished: Finished; laterTests?: Failure; paths?: string[]; leftOpen?: readonly OwnedBrowser[]; blockFailed?: true }
   | { kind: 'not_run'; reason: Failure; cleanupFailures: Failure[]; leftOpen?: readonly OwnedBrowser[]; recordings?: RecordingRecord[] }
 /** What a file's visits added up to: its results in the order they ran, and its process failures. */
 type FileRecord = { tests: TestResult[]; failures: Failure[] }
@@ -236,10 +253,10 @@ type Output = { write: (stream: ChildOutput['stream'], text: string) => void; en
 /** What a visit's attempts came to in its file's process, and whether the file loaded. */
 type VisitRun = { loaded: boolean; tests: TestResult[]; exitRecorded: boolean }
 /**
- * One phase's visits, in the order workers take them, and how many have been taken. With `overlap`, the processes of
- * the next files load their files before a worker takes them, and a worker goes on to its next file while the last
- * one's process closes. Without it, one file's code runs at a time: the next file's process is started ahead, but is
- * sent its file only once the file before it has closed.
+ * Visits that workers take in order, a setup lane's or the tests', and how many have been taken. With `overlap`, the
+ * processes of the next files load their files before a worker takes them, and a worker goes on to its next file while
+ * the last one's process closes. Without it, the next visit's process is started ahead, but is sent its file only in its
+ * turn.
  */
 type Phase = { visits: readonly Visit[]; overlap: boolean; taken: number }
 /**
@@ -297,11 +314,12 @@ type ResultFacts = Omit<RunResult, keyof RunOutcome>
 /**
  * One run of selected files: the parent's whole lifecycle. Every file is collected first, each in a process of its
  * own and several at once, so the run knows every test before any starts. Then each visit runs its attempts in a new
- * process for its file: setups first, once per target and one after another, then the rest in file order on the
- * workers, up to `workers` files at once. On two workers or more the next files' processes load them while other files
- * run, and a worker goes on while its last file's process closes; on one, and for setups, one file's code runs at a
- * time. A browser launches the first time a test that holds its lease needs it; app servers start the first time a test
- * needs them, and every test gets a new page for each of its apps.
+ * process for its file: setups first, once per target, each target's one after another and the targets side by side,
+ * then the rest in file order on the workers, a file whose tests run on several targets in a visit for each, repeats
+ * together, up to `workers` visits at once. On two workers or more the next files' processes load them while other
+ * files run, and a worker goes on while its last file's process closes; on one, one file's code runs at a time. A
+ * browser launches the first time a test that holds its lease needs it; app servers start the first time a test needs
+ * them, and every test gets a new page for each of its apps.
  */
 export class RunSession {
   readonly #options: RunOptions
@@ -312,7 +330,11 @@ export class RunSession {
   readonly #rootDir: string
   /** Where each screenshot's baseline is, and, in a run that updates them, what the run wrote. */
   readonly #baselines: ScreenshotBaselines
+  readonly #allFiles: string[]
   readonly #files: string[]
+  readonly #shard: Shard | undefined
+  readonly #repeatEach: number | undefined
+  #shardState: { fingerprint: string; allowEmptyShare: boolean } | undefined
   readonly #runId = randomUUID()
   readonly #startedAt = new Date()
   readonly #start = monotonicClock()
@@ -333,7 +355,7 @@ export class RunSession {
   readonly #nativeScopes = new Map<string, Described>()
   readonly #native: NativePool
   readonly #browsers: BrowserPool
-  /** Lane D9: whether the run's web targets run on the Playwright driver, the only one that shares a browser with a raw test. */
+  /** Whether the run's web targets run on the Playwright driver, the only one that shares a browser with a raw test. */
   readonly #servers: AppServers
   readonly #secrets: SecretFiller
   readonly #hiddenVariables: string[]
@@ -359,6 +381,10 @@ export class RunSession {
    */
   readonly #locks = new SharedLocks()
   readonly #lockOrder = new Map<string, number>()
+  /** Each app target's workers, numbered in the order they first warmed or asked for its browser. */
+  readonly #browserTurns = new Map<string, Map<number, number>>()
+  /** For each file's process whose last attempt left `afterAll` hooks due, what gives that attempt's locks back. */
+  readonly #lockHolds = new Map<TestFileProcess, () => void>()
   /** Every lease the run's attempts took, and those being given back, which the run waits for before it ends. */
   readonly #leases = new Set<ResourceLease>()
   readonly #letting = new Set<Promise<void>>()
@@ -384,19 +410,20 @@ export class RunSession {
   readonly #recording: RecordingSettings
   /** Keeps a page open past the run's end, in a run of one test that asks. */
   readonly #keeper: PageKeeper | undefined
+  readonly #retries: number
   readonly #pixels: ReadonlyMap<string, AppPixelRules>
   /** Whether any app of the run is recorded; only then is a media process ever started, or evidence written. */
   readonly #recordsApps: boolean
-  /** The pixel capture policy, once the run records anything or an app states its pixel rules. */
-  readonly #policy: PixelCapturePolicy | undefined
-  /** The run's one media process, in a run that records. */
-  // The run's two recorders, each started only when a session of its kind is recorded.
-  readonly #media: { readonly web: RunMedia; readonly native: RunMedia } | undefined
+  /** When each marked session's mark began, on the run's clock: a secret typed there may show. */
+  readonly #marks = new Map<string, number>()
+  /** Each session's latest secret fill: only that fill may take off the mark it set. */
+  readonly #lastSecretFill = new Map<string, object>()
+  /** The run's one recorder, in a run that records, started when the first session is recorded. */
+  readonly #media: RunMedia | undefined
   /** The run's clock in whole microseconds, the clock frames are stamped with and every event's `elapsedMs` counts. */
   readonly #clockUs: () => number
-  /** Each running attempt's recordings, by attempt id, and each attempt by its id for the policy's records. */
+  /** Each running attempt's recordings, by attempt id. */
   readonly #recorders = new Map<string, AttemptRecorder>()
-  readonly #attempts = new Map<string, Described>()
   /** When each running attempt started, in milliseconds since 1970: a message its inboxes received before then is not its. */
   readonly #attemptStarts = new Map<string, number>()
   readonly #sequences = new ArtifactSequences()
@@ -408,10 +435,6 @@ export class RunSession {
   readonly #recordingReferences: ArtifactReference[] = []
   /** Recordings retention removed, by path, and why. */
   readonly #partialReferences: ArtifactReference[] = []
-  #secretEntries = 0
-  /** The native fact accompanying the policy's synchronous stretch-close record. */
-  #nativeResumeReason: { sessionId: string; secret: string; reason: NonNullable<Extract<EventBody, { type: 'capture.resumed' }>['reason']> } | undefined
-  #nativeEntryField: { sessionId: string; secret: string; field: NativeSecretField; exposedFromUs?: number } | undefined
   #mediaReleased = false
 
   constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
@@ -423,7 +446,12 @@ export class RunSession {
     this.#store = store
     this.#rootDir = resolve(options.rootDir)
     this.#baselines = new ScreenshotBaselines({ rootDir: this.#rootDir, update: options.updateScreenshots === true })
-    this.#files = options.files.map((file) => relativePosixPath(this.#rootDir, resolve(this.#rootDir, file)))
+    this.#allFiles = options.files.map((file) => relativePosixPath(this.#rootDir, resolve(this.#rootDir, file)))
+    const shardProblems = shardRepeatProblems(options.shard, options.repeatEach)
+    const valid = shardProblems.length === 0
+    this.#shard = valid ? options.shard : undefined
+    this.#repeatEach = valid && options.repeatEach !== undefined && options.repeatEach > 1 ? options.repeatEach : undefined
+    this.#files = this.#shard === undefined ? this.#allFiles : shardFiles(this.#allFiles, this.#shard)
     this.#reporterNames = describeReporters(reporters)
     this.#events = new EventLog({
       runId: this.#runId,
@@ -503,16 +531,19 @@ export class RunSession {
     this.#hostProblems = [sessionOptionsProblem(options.sessions), preparationsProblem, requirementProblem, appBuildsProblem(options.appBuilds, appNames)]
     const keepProblem = keep === undefined ? undefined : keepOptionProblem(keep)
     if (keepProblem !== undefined) this.#hostProblems.push(keepProblem)
+    const retriesIssue = options.retries === undefined ? undefined : retriesProblem(options.retries)
+    if (retriesIssue !== undefined) this.#hostProblems.push(failure('usage', `retries: ${retriesIssue}.`))
+    for (const message of shardProblems) this.#hostProblems.push(failure('usage', message))
     const environment = options.testEnvironment === undefined ? {} : { environment: options.testEnvironment }
     const secretNames = apps.kind === 'config' ? [...apps.secrets.keys()] : []
     this.#keeper = keep === undefined || keepProblem !== undefined ? undefined : new PageKeeper({ when: keep, redactor: this.#redactor, store, secrets: secretNames, hiddenVariables: this.#hiddenVariables, ...environment, ...this.#testIdAttribute() })
+    // A run that keeps a page keeps the first failure's, so it runs no retry, whatever the config says.
+    this.#retries = keep === undefined ? (options.retries ?? (apps.kind === 'config' ? apps.config.retries : undefined) ?? 0) : 0
     // The host's block replaces the config's; one that cannot be read refuses the run before it loads anything.
     const diagnostics = resolveDiagnostics(options.diagnostics, apps.kind === 'config' ? apps.config.diagnostics : undefined)
     this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
     if (!diagnostics.ok) this.#hostProblems.push(diagnostics.failure)
-    // Recording is off unless asked. Secret entry still needs the pixel policy for screenshot checks, even when no
-    // app records or states pixel rules, and so does an inbox, whose code is typed as a secret is (C-162). A run that
-    // records nothing starts no media process and writes no evidence status.
+    // Recording is off unless asked. A run that records nothing starts no media process and writes no evidence status.
     const pixels = apps.kind === 'config' ? (apps.config.pixels ?? new Map<string, AppPixelRules>()) : new Map<string, AppPixelRules>()
     const recording = resolveRecording(options.recording, apps.kind === 'config' ? apps.config.recording : undefined, appNames, pixels)
     if (!recording.ok) this.#hostProblems.push(recording.failure)
@@ -520,23 +551,17 @@ export class RunSession {
     this.#recording = recording.ok ? recording.settings : defaultRecordingSettings
     this.#recordsApps = appNames.some((app) => recordsApp(this.#recording, app, pixels))
     this.#clockUs = microsecondsSince(this.#start)
-    const inboxes = apps.kind === 'config' ? (apps.config.inboxes?.size ?? 0) : 0
-    this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 || inboxes > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
-    // A web page records in Retest's own process over Playwright's ffmpeg; a phone's or a Mac app's screen records in
-    // retest-media. Either starts only when a session of its kind is recorded, and the first to start sweeps.
+    // A web page, a simulator's display or a Mac app records in Retest's own process over Playwright's ffmpeg.
     if (this.#recordsApps) {
-      const sweep = new LeftoverSweep()
-      const recorder = (discover: DiscoverMedia, start: StartMedia): RunMedia => new RunMedia({
-        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? discover)(options.media, process.env, timeouts.setup, signal),
-        start: startMedia ?? start,
+      this.#media = new RunMedia({
+        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => discoverMedia === undefined ? discoverPlaywrightMedia(process.env) : discoverMedia(options.media, process.env, timeouts.setup, signal),
+        start: startMedia ?? startPlaywrightMedia,
         env: withoutVariables(process.env, this.#hiddenVariables),
         signal: options.signal,
         emit: (body) => void this.#events.emit(body),
         timeouts: { start: timeouts.setup, close: timeouts.cleanup, leftovers: timeouts.cleanup },
         runFolder: store.directory,
-        sweep,
       })
-      this.#media = { web: recorder(discoverPlaywrightMedia, startPlaywrightMedia), native: recorder(discoverMediaLocation, startMediaProcess) }
     }
   }
 
@@ -586,7 +611,18 @@ export class RunSession {
       platform: `${process.platform}-${process.arch}`,
       rootDir: this.#rootDir,
       files: this.#files,
-      options: { ...recorded, timeouts, ...(commandLineTimeouts === undefined ? {} : { commandLineTimeouts }), workers: this.#workers, browsers: this.#browserCount, ...(this.#options.playwright === true ? { playwright: true as const } : {}), reporter: this.#reporterNames, ...checks },
+      options: {
+        ...recorded,
+        timeouts,
+        ...(commandLineTimeouts === undefined ? {} : { commandLineTimeouts }),
+        workers: this.#workers,
+        browsers: this.#browserCount,
+        ...(this.#shard === undefined ? {} : { shard: this.#shard }),
+        ...(this.#repeatEach === undefined ? {} : { repeatEach: this.#repeatEach }),
+        ...(this.#options.playwright === true ? { playwright: true as const } : {}),
+        reporter: this.#reporterNames,
+        ...checks,
+      },
     })
   }
 
@@ -614,35 +650,37 @@ export class RunSession {
     const { apps } = this.#options
     const configured = runConfig(apps)
     const selection = this.#options.selection ?? {}
-    const problem = configured.ok ? selectionProblem(selection, this.#files, configured.config) : configured.failure
+    const problem = configured.ok ? selectionProblem(selection, this.#allFiles, configured.config) : configured.failure
     const secrets = apps.kind === 'config' ? secretValuesProblem(apps.secrets) : undefined
     for (const found of [problem, secrets, this.#hostChecksProblem, this.#evaluations.shapeProblem, ...this.#hostProblems]) if (found !== undefined) this.#failRun(found)
     if (!configured.ok) return this.#files.map((file) => this.#collectionFailed(file, this.#notLoaded()))
-    const planned: Planned = { config: configured.config, plan: await this.#plan(configured.config) }
-    const focus = focusOf(planned.plan)
-    if (focus !== undefined && this.#stopReason === undefined) this.#narrow(focus.narrowed)
-    // Only a run that may narrow does: one that refused test.only, or stopped before, lists every test as not run.
-    const schedule = scheduleRun(planned.plan, selection, planned.config.variants, this.#narrowed === undefined ? undefined : focus)
-    const collected = planned.plan.files.some((file) => file.ok && file.tests.length > 0)
-    if (this.#stopReason === undefined && schedule.selected === 0 && collected) this.#failRun(emptySelectionFailure(selection, this.#narrowed))
+    const { wholePlan, wholeSchedule, plan, schedule } = await this.#plan(configured.config, selection)
+    const planned: Planned = { config: configured.config, plan }
+    if (this.#shard !== undefined) this.#shardState = { fingerprint: selectionFingerprint(wholePlan, wholeSchedule, { total: this.#shard.total, strict: this.#isStrict(), repeatEach: this.#repeatEach }), allowEmptyShare: wholeSchedule.visits.length > 0 }
+    const collected = wholePlan.files.some((file) => file.ok && file.tests.length > 0)
+    if (this.#stopReason === undefined && wholeSchedule.selected === 0 && collected) this.#failRun(emptySelectionFailure(selection, this.#narrowed))
+    if (this.#stopReason === undefined && this.#shard !== undefined && wholeSchedule.visits.length === 0 && wholeSchedule.skipped.length > 0) this.#failRun(failure('usage', 'Every selected test is skipped, so no test ran.'))
     const keepProblem = this.#keeper?.scheduleProblem(schedule.visits)
     if (this.#stopReason === undefined && keepProblem !== undefined) this.#failRun(keepProblem)
     // A skipped test is part of the selection, so host checks may name it, but nothing starts for it.
-    const skipped = schedule.skipped.map((attempt) => ({ file: attempt.test.file, attempts: [attempt] }))
-    const checks = this.#stopReason === undefined ? this.#hostChecksScope(planned.plan, [...schedule.visits, ...skipped]) : undefined
+    const wholeSkipped = wholeSchedule.skipped.map((attempt) => ({ file: attempt.test.file, attempts: [attempt] }))
+    const checks = this.#stopReason === undefined ? this.#hostChecksScope(wholePlan, [...wholeSchedule.visits, ...wholeSkipped]) : undefined
     if (checks !== undefined) this.#failRun(checks)
     for (const attempt of schedule.skipped) this.#skip(attempt, planned)
     // An attempt that needs a target with no driver ends here, before any server starts or browser launches, and
-    // takes no share of the browsers. Setups run first, one after another, so every state is saved before a test
-    // starts from it. Then the test visits run on the workers, each file in a process of its own, each worker keeping
-    // to one of the browsers its targets are spread over.
+    // takes no share of the browsers. Setups run first, so every state is saved before a test starts from it: each
+    // target's setups one after another, and the targets side by side on the workers. Then the test visits run on the
+    // workers, a file whose tests run on several targets in a process for each, each worker keeping to one of the
+    // browsers its targets are spread over.
     const visits = this.#stopReason === undefined ? this.#refuseUndriven(schedule.visits, planned, selection) : schedule.visits
     const phases = phasesOf(visits)
     for (const [position, attempt] of phases.tests.flatMap((visit) => visit.attempts).entries()) this.#lockOrder.set(attemptKey(attempt), position)
-    this.#spreadBrowsers(planned.config, phases.tests)
+    this.#spreadBrowsers(planned.config, phases)
     try {
-      const setups: Phase = { visits: phases.setups, overlap: false, taken: 0 }
-      for (const visit of phases.setups) await this.#runVisit(visit, planned, 0, setups)
+      await runInWorkers(phases.setups, this.#workers, async (lane, worker) => {
+        const setups: Phase = { visits: lane, overlap: false, taken: 0 }
+        for (const visit of lane) await this.#runVisit(visit, planned, worker, setups)
+      })
       const tests: Phase = { visits: phases.tests, overlap: this.#workers > 1, taken: 0 }
       await runInWorkers(phases.tests, this.#workers, (visit, worker) => this.#runVisit(visit, planned, worker, tests))
     } finally {
@@ -661,7 +699,7 @@ export class RunSession {
       attempts: attempts.filter((attempt) => {
         const refusal =
           attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true }) ??
-          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), targets: attempt.targets, apps: planned.config.apps })
+          rawRefusal({ raw: attempt.test.registered.raw === true, targets: attempt.targets, apps: planned.config.apps })
         if (refusal === undefined) return true
         refused = true
         this.#record(file).tests.push(this.#notRun(this.#describe(attempt, planned), refusal))
@@ -722,19 +760,23 @@ export class RunSession {
   // browser each, or what the run asked for; a target that carries a share of the run's tests gets that share of them,
   // at least one, and never more than the files that use it. So a run of one target gives each worker its own browser,
   // and the targets of a matrix divide the workers' browsers by their share of the tests. Then the browsers the workers'
-  // first visits ask for start launching, while the files' processes start. Only a run whose plan holds a test to run
-  // warms any, so a run with nothing to run launches none; a warmed browser no test asks for after all, as when the run
-  // stops first, is closed with the others and never told.
-  #spreadBrowsers(config: RunConfig, tests: readonly Visit[]): void {
+  // first visits ask for start launching, the setup lanes' first and the tests' first, while the files' processes
+  // start. Only a run whose plan holds a test to run warms any, so a run with nothing to run launches none; a warmed
+  // browser no test asks for after all, as when the run stops first, is closed with the others and never told.
+  #spreadBrowsers(config: RunConfig, { setups, tests }: Phases): void {
     const workers = Math.min(this.#workers, tests.length)
-    if (workers >= 2) this.#spreadOver(config, tests, workers)
-    if (this.#stopReason === undefined) this.#warmFirstVisits(config, tests.slice(0, workers))
+    // Browsers are counted by files, so splitting a file into a visit for each target launches no more of them.
+    const files = Math.min(workers, new Set(tests.map((visit) => visit.file)).size)
+    if (files >= 2) this.#spreadOver(config, tests, files)
+    if (this.#stopReason !== undefined) return
+    this.#warmFirstVisits(config, setups.slice(0, this.#workers).flatMap((lane) => lane.slice(0, 1)))
+    this.#warmFirstVisits(config, tests.slice(0, workers))
   }
 
   // Each worker takes the next visit as it starts, so the first visits go to the workers in order, and each target of a
   // visit warms the browser its worker will be given.
   #warmFirstVisits(config: RunConfig, first: readonly Visit[]): void {
-    // Lane D9: a test with raw access gets a browser of its own as it starts, so it warms none of the shared ones.
+    // A test with raw access gets a browser of its own as it starts, so it warms none of the shared ones.
     const asks = first.flatMap((visit, worker) => visit.attempts.filter((attempt) => attempt.test.registered.raw !== true).flatMap((attempt) => Object.entries(attempt.targets).map(([app, target]) => ({ app, target, worker }))))
     const warmed = new Set<string>()
     for (const ask of asks) {
@@ -743,24 +785,34 @@ export class RunSession {
       const target = app?.targets.get(ask.target)
       if (warmed.has(id) || app === undefined || target === undefined) continue
       warmed.add(id)
-      this.#browsers.warm(app, target, ask.worker)
+      this.#browsers.warm(app, target, this.#browserTurn(ask.app, ask.target, ask.worker))
     }
+  }
+
+  // A worker's place among the workers that warmed or asked for an app target. The pool keeps each place to one of the
+  // target's browsers. A target can run on a few workers only, since each of a file's targets is a visit of its own.
+  // Counted so, a target's workers use its first browsers, whichever workers they are.
+  #browserTurn(app: string, target: string, worker: number): number {
+    const id = JSON.stringify([app, target])
+    const turns = this.#browserTurns.get(id) ?? new Map<number, number>()
+    this.#browserTurns.set(id, turns)
+    const turn = turns.get(worker) ?? turns.size
+    turns.set(worker, turn)
+    return turn
   }
 
   #spreadOver(config: RunConfig, tests: readonly Visit[], workers: number): void {
     const base = this.#options.browsers ?? defaultBrowsers(workers)
     const total = tests.reduce((count, visit) => count + visit.attempts.length, 0)
-    const uses = new Map<string, { app: string; target: string; attempts: number; visits: number }>()
+    const uses = new Map<string, { app: string; target: string; attempts: number; files: Set<string> }>()
     for (const visit of tests) {
-      const seen = new Set<string>()
-      // Lane D9: a test with raw access uses no shared browser.
+      // A test with raw access uses no shared browser.
       for (const attempt of visit.attempts.filter((each) => each.test.registered.raw !== true)) {
         for (const [app, target] of Object.entries(attempt.targets)) {
           const id = JSON.stringify([app, target])
-          const use = uses.get(id) ?? { app, target, attempts: 0, visits: 0 }
+          const use = uses.get(id) ?? { app, target, attempts: 0, files: new Set<string>() }
           use.attempts += 1
-          if (!seen.has(id)) use.visits += 1
-          seen.add(id)
+          use.files.add(visit.file)
           uses.set(id, use)
         }
       }
@@ -770,7 +822,7 @@ export class RunSession {
       const target = app?.targets.get(use.target)
       if (app === undefined || target === undefined) continue
       const share = Math.ceil((base * use.attempts) / total)
-      this.#browsers.spread(app, target, Math.max(1, Math.min(share, workers, use.visits)))
+      this.#browsers.spread(app, target, Math.max(1, Math.min(share, workers, use.files.size)))
     }
   }
 
@@ -782,22 +834,27 @@ export class RunSession {
     return pageChecks ?? this.#evaluations.scopeProblem(tests, unloaded) ?? preparations
   }
 
-  async #plan(config: RunConfig): Promise<Plan> {
+  async #plan(config: RunConfig, selection: Selection): Promise<{ wholePlan: Plan; wholeSchedule: Schedule; plan: Plan; schedule: Schedule }> {
     const collected = await this.#collectAll()
     const search = this.#options.apps.kind === 'config' ? await searchSetups({ rootDir: this.#rootDir, collected, collect: (file) => this.#look(file) }) : undefined
-    const plan = planTests(collected, config, search)
-    for (const file of plan.files) {
+    const wholePlan = planTests(collected, config, search)
+    const focus = focusOf(wholePlan)
+    const activeFocus = focus !== undefined && this.#stopReason === undefined && this.#options.forbidOnly === undefined ? focus : undefined
+    const wholeSchedule = scheduleRun(wholePlan, selection, config.variants, activeFocus, this.#repeatEach)
+    const sliced = this.#shard === undefined ? { plan: wholePlan, schedule: wholeSchedule } : shardPlan(wholePlan, new Set(this.#files), selection, config.variants, activeFocus, this.#repeatEach)
+    for (const file of sliced.plan.files) {
       if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.map((test) => collectedTest(test, config)) })
       else this.#events.emit({ type: 'collection.failed', file: file.file, failure: file.failure })
     }
-    return plan
+    if (focus !== undefined && this.#stopReason === undefined) this.#narrow(focus.narrowed)
+    return { wholePlan, wholeSchedule, ...sliced }
   }
 
   // Files load up to `#collectionWorkers` at once, each in a process of its own. What each collected, and the output a
   // failed load kept, come back in the order the files were given, whichever load ends first.
   async #collectAll(): Promise<CollectedTests[]> {
-    const loads = await mapInWorkers(this.#files, this.#collectionWorkers, (file) => this.#collect(file))
-    for (const { collected, held } of loads) if (held !== undefined) this.#writeHeld(collected.file, held)
+    const loads = await mapInWorkers(this.#allFiles, this.#collectionWorkers, (file) => this.#collect(file))
+    for (const { collected, held } of loads) if (held !== undefined && this.#files.includes(collected.file)) this.#writeHeld(collected.file, held)
     return loads.map(({ collected }) => collected)
   }
 
@@ -863,7 +920,7 @@ export class RunSession {
       output.end()
       throw error
     }
-    const closing = this.#closeVisit(child, file, ran, output)
+    const closing = this.#closeVisit(child, visit, ran, output)
     if (!phase.overlap) return closing
     // The worker goes on to its next file while this one's process closes; the file's results are complete once it has.
     this.#behind(closing.catch((error: unknown) => this.#events.reportFailure(failure('cleanup_failed', `Retest could not finish with the process for ${file}: ${errorMessage(error)}`))))
@@ -871,19 +928,22 @@ export class RunSession {
 
   // The process is closed before the visit's results are final, so an error it reports after its last test, or
   // an ending no test explains before it said it had finished, fails the file. The event keeps that failure for a run
-  // that stops before it finishes.
-  async #closeVisit(child: TestFileProcess, file: string, ran: VisitRun, output: Output): Promise<void> {
+  // that stops before it finishes. A process with `afterAll` hooks due runs them as it closes, in a test's time, and
+  // its last attempt's locks go once it has closed. The failure of a file with a process for each target names it.
+  async #closeVisit(child: TestFileProcess, { file, target }: Visit, ran: VisitRun, output: Output): Promise<void> {
     const record = this.#record(file)
     try {
-      const closed = await child.close(abortGraceMs)
+      const graceMs = child.afterAllDue.length > 0 ? this.#options.timeouts.test : abortGraceMs
+      const closed = await child.close(graceMs)
       record.tests.push(...ran.tests)
       if (!ran.loaded) return
-      const end = { file, closed, errors: child.errors, killed: child.killed, exitRecorded: ran.exitRecorded }
+      const end = { file, closed, errors: child.errors, killed: child.killed, exitRecorded: ran.exitRecorded, graceMs, afterAllDue: child.afterAllDue }
       // An ending that fails nothing is still written down, beside whatever the process printed as it ended.
       const note = endedAfterFinishing(end)
       if (note !== undefined) output.write('stderr', `${note}\n`)
-      const problem = fileProcessFailure(end)
-      if (problem === undefined) return
+      const found = fileProcessFailure(end)
+      if (found === undefined) return
+      const problem = target === undefined ? found : { ...found, message: `On ${target}: ${found.message}` }
       this.#events.emit({ type: 'file.failed', file, failure: problem })
       record.failures.push(problem)
     } finally {
@@ -967,7 +1027,7 @@ export class RunSession {
       const described = this.#describe(attempt, planned)
       const modules: AttemptModules = { collected: loaded.modules, known, hashes }
       const outcome: TestOutcome = declared.has(described.testId)
-        ? await this.#runAttempt(child, described, planned, { notRunReason: laterTests, worker, modules })
+        ? await this.#runRetried(child, attempt, described, planned, { notRunReason: laterTests, worker, modules })
         : { result: this.#notRun(described, failure('collection_failed', 'Not run: its file no longer declared it when it loaded again to run it.')) }
       tests.push(outcome.result)
       laterTests ??= outcome.laterTests
@@ -977,11 +1037,34 @@ export class RunSession {
     return { loaded: true, tests, exitRecorded: laterTests !== undefined }
   }
 
+  // A test that failed or ended in an error runs again in the same process, up to the run's retries, while the process
+  // lives and the run goes on. Its result stays its first attempt's, failure included (R5). It is unsteady only when a
+  // retry passed with no warning: a retry that passed with one proves nothing, so the next retry runs. A server of the
+  // test's apps that is gone stays gone, so no retry runs against it and the attempt that lost it stands (R4). A block's
+  // `beforeAll` runs once in the process, so a test that failed by its failure fails again on any retry, and is not retried.
+  async #runRetried(child: TestFileProcess, attempt: Attempt, described: Described, planned: Planned, place: { notRunReason: Failure | undefined; worker: number; modules: AttemptModules }): Promise<TestOutcome> {
+    const first = await this.#runAttempt(child, described, planned, place)
+    let last = first
+    let attempts = 1
+    while (retryable(last.result) && attempts <= this.#retries) {
+      const noRetry = last.laterTests !== undefined || child.exit !== undefined || this.#stopReason !== undefined || last.blockFailed !== undefined
+      if (noRetry || (await this.#servers.lost(described.test.apps)) !== undefined) break
+      const modules = { ...place.modules, known: last.paths ?? place.modules.known }
+      last = await this.#runAttempt(child, { ...this.#describe(attempt, planned), retry: attempts }, planned, { ...place, modules })
+      attempts += 1
+    }
+    if (attempts === 1) return first
+    const status = last.result.status === 'unsteady' && last.result.warning === undefined ? 'unsteady' : first.result.status
+    // A setup that ends failed keeps its state from its dependents, whatever a retry saved.
+    return { ...last, result: this.#settled(described, { ...first.result, status, attempts }) }
+  }
+
   // An attempt acquires everything it needs before anything is launched for it, in the acquisition order of
   // resources.ts: its locks, then the desktop, devices and data folders, then its sessions. Then its apps' servers and
   // browsers are made ready, an Electron app launched for it alone among them, and it runs. An Electron app launched for
   // it is quit before its result is written, and what it holds is given back in reverse order once it is really free.
   async #runAttempt(child: TestFileProcess, described: Described, planned: Planned, place: { notRunReason: Failure | undefined; worker: number; modules: AttemptModules }): Promise<TestOutcome> {
+    this.#freeLocks(child)
     const skip = this.#stopReason ?? place.notRunReason ?? this.#missingState(described, planned.plan)
     if (skip !== undefined) return { result: this.#notRun(described, skip) }
     if (child.exit !== undefined) return { result: this.#notRun(described, endedBeforeTest(child.exit)) }
@@ -999,7 +1082,7 @@ export class RunSession {
       leftOpen = outcome.leftOpen ?? []
       return outcome
     } finally {
-      this.#letGo(described, held.lease, launched, leftOpen)
+      this.#letGo(described, held.lease, launched, leftOpen, this.#holdLocks(child))
     }
   }
 
@@ -1110,7 +1193,7 @@ export class RunSession {
         if (problem !== undefined) failures.push(failure('cleanup_failed', `Closing the native app ${app}: ${problem}`))
         continue
       }
-      // Lane D9: a browser launched for a test with raw access alone ends with it, as an Electron app does.
+      // A browser launched for a test with raw access alone ends with it, as an Electron app does.
       if (isShareable(browser)) {
         const closed = await bounded(this.#browsers.closeOwn(browser), timerMs(cleanup + closeGraceMs + abortGraceMs))
         if (closed.status !== 'done') failures.push(failure('cleanup_failed', `Closing the browser launched for this test alone ${closed.status === 'failed' ? `failed: ${errorMessage(closed.error)}` : `did not finish within the ${cleanup} ms cleanup budget.`}`))
@@ -1130,7 +1213,7 @@ export class RunSession {
   // Gives the lease back, in reverse order, in the background: the next attempt need not wait for it, and the run waits
   // for every release before it ends. A release that fails is the run's own problem, said as one, never a rejection
   // nothing hears.
-  #letGo(described: Described, lease: ResourceLease, launched: ReadonlyMap<string, ReadyTarget>, leftOpen: readonly OwnedBrowser[]): void {
+  #letGo(described: Described, lease: ResourceLease, launched: ReadonlyMap<string, ReadyTarget>, leftOpen: readonly OwnedBrowser[], locksUntil: Promise<void> | undefined): void {
     if (lease.empty) return
     const apps = this.#heldApps(described, launched)
     const releasing = lease
@@ -1138,10 +1221,25 @@ export class RunSession {
         whenFree: (need) => partFree(need, apps),
         giveBackSessions: (sessions) => this.#releaseSessions(described, sessions, described.test.apps.length, leftOpen),
         ending: this.#interruption !== undefined,
+        locksUntil,
       })
       .catch((error: unknown) => this.#events.reportFailure(failure('cleanup_failed', `Retest could not give back what ${described.testId} held: ${errorMessage(error)}`)))
     this.#letting.add(releasing)
     void releasing.finally(() => this.#letting.delete(releasing))
+  }
+
+  // An attempt that leaves `afterAll` hooks due keeps its locks while they may run: until the next attempt in its
+  // process starts, or the process has closed. Its sessions and other parts go as usual, as those hooks take no page.
+  #holdLocks(child: TestFileProcess): Promise<void> | undefined {
+    if (child.afterAllDue.length === 0) return undefined
+    const held = Promise.withResolvers<void>()
+    this.#lockHolds.set(child, held.resolve)
+    return held.promise
+  }
+
+  #freeLocks(child: TestFileProcess): void {
+    this.#lockHolds.get(child)?.()
+    this.#lockHolds.delete(child)
   }
 
   // What each of the attempt's apps says about when it is free. An Electron app on a named data folder answers with the
@@ -1209,7 +1307,8 @@ export class RunSession {
     const shown = { name: test.registered.name, file: test.file, location: test.registered.location, ...describePath(test), ...setupMark(test) }
     // A host's preparation can send mail the test then reads, so the attempt's inboxes count from here.
     this.#attemptStarts.set(described.attemptId, Date.now())
-    this.#emitFor(described, { type: 'test.started', testId: described.testId, attemptId: described.attemptId, ...shown, execution })
+    const retry = described.retry === undefined ? {} : { retry: described.retry }
+    this.#emitFor(described, { type: 'test.started', testId: described.testId, attemptId: described.attemptId, ...shown, execution, ...retry })
     const finished: Finished = { ...described, startedAt, failure: undefined, assertionCount: 0, evidence: [], cleanupFailures: [], execution }
     const { variant } = described
     const owner = this.#options.sessions?.owner
@@ -1235,8 +1334,10 @@ export class RunSession {
     const recorded = ran.kind === 'not_run' && ran.recordings !== undefined ? { recordings: ran.recordings } : {}
     if (ran.kind === 'not_run') return { result: this.#notRun(described, ran.reason, [...ran.cleanupFailures, ...quitFailures, ...cleaned.failures], { ...records, ...recorded }), ...leftOpen }
     const grown = this.#finalBundle(modules, ran.paths, execution)
-    const result = this.#finishTest({ ...ran.finished, ...records, ...grown, cleanupFailures: [...ran.finished.cleanupFailures, ...quitFailures, ...cleaned.failures] })
-    return { result, ...(ran.laterTests === undefined ? {} : { laterTests: ran.laterTests }), ...(ran.paths === undefined ? {} : { paths: ran.paths }), ...leftOpen }
+    const ended = ran.laterTests === undefined ? {} : { processEnded: true as const }
+    const result = this.#finishTest({ ...ran.finished, ...records, ...grown, ...ended, cleanupFailures: [...ran.finished.cleanupFailures, ...quitFailures, ...cleaned.failures] })
+    const blockFailed = ran.blockFailed === undefined ? {} : { blockFailed: ran.blockFailed }
+    return { result, ...(ran.laterTests === undefined ? {} : { laterTests: ran.laterTests }), ...(ran.paths === undefined ? {} : { paths: ran.paths }), ...blockFailed, ...leftOpen }
   }
 
   // The modules the attempt loaded for the first time join the bundle the file loaded with it; none, and the bundle it
@@ -1311,9 +1412,7 @@ export class RunSession {
     } finally {
       await recorder?.finish()
       this.#recorders.delete(described.attemptId)
-      for (const { session } of pages) this.#policy?.pageLeft(recordIdentity(described, session.owner.app, session.sessionId), 'session_ended')
-      // The policy records nothing more of an attempt whose pages are gone.
-      this.#attempts.delete(described.attemptId)
+      for (const { session } of pages) this.#marks.delete(session.sessionId)
     }
   }
 
@@ -1322,7 +1421,9 @@ export class RunSession {
   async #runRecorded(child: TestFileProcess, described: Described, planned: Planned, finished: Finished, opened: { context: PagesContext; pages: readonly AppPage[]; diagnostics: AttemptDiagnostics; recorder: AttemptRecorder | undefined }): Promise<Ran> {
     const { context, pages, diagnostics, recorder } = opened
     const evaluations = this.#evaluations.attempt({ context, pages, hostChecks: described.hostEvaluations, runSignal: this.#options.signal, diagnostics: Object.freeze({ snapshot: (app: string) => diagnostics.snapshot(app) }), ...(recorder === undefined ? {} : { recordings: recorder }) })
-    const { report, running, popups } = await this.#runBody(child, pages, described, planned.config, evaluations)
+    // A run that records keeps a picture and the tree of each step of the pages it records, for a test that fails.
+    const steps = recorder === undefined ? undefined : new AttemptSteps(context, pages, new Set(pages.flatMap(({ app }) => (recordsApp(this.#recording, app, this.#pixels) ? [app] : []))), this.#testIdAttribute().testIdAttribute)
+    const { report, running, popups } = await this.#runBody(child, pages, described, planned.config, evaluations, steps)
     let checked: CheckedPages | undefined
     try {
       if (report.endedBeforeStart !== undefined) return await this.#bodyNotRun(context, pages, report.endedBeforeStart, diagnostics, recorder)
@@ -1352,10 +1453,15 @@ export class RunSession {
     const diagnosed = await diagnostics.finishNative(this.#interruption === undefined ? 'attempt_ended' : 'run_interrupted')
     // Recordings end after the last check and before the screenshot, so their frames stop before anything is closed.
     const recordings = recorder === undefined ? {} : { recordings: await recorder.finish() }
-    const verdict = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
+    const ended = withDiagnosticsFailure(withEvaluationFailures({ reported: report.failure ?? checked?.failure, recorded: await evaluations.failures(), observed }), diagnosed.failure)
+    // A server of the test's apps that is gone leaves the test unfinished (R4). It leads, and what failed stays under it.
+    const lost = this.#interruption === undefined ? await this.#servers.lost(described.test.apps) : undefined
+    const verdict = lost === undefined || ended === undefined ? (lost ?? ended) : { ...lost, details: { ...lost.details, also: [`${ended.class}: ${ended.message}`, ended.details?.['also']].filter((line) => typeof line === 'string').join('\n') } }
     // The popups still open are pictured and closed with the pages, each before the page that opened it.
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()])
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
+    const unproven = attemptWarning({ body: report.checks, hostChecks: checked?.results ?? [], evaluations: [...evaluations.records] }, described.test.registered.location)
+    const stale = (verdict ?? unsaved ?? unproven) === undefined && this.#interruption === undefined && described.test.registered.raw !== true ? await running.staleCheck(this.#stopped.promise) : undefined
     if (pageLost(verdict)) await this.#hearLoss(pages)
     const browserLost = pages.some((page) => !this.#connected(page.browser))
     // A run that keeps a page leaves the one it chose open; its sessions stay held with it (`#releaseSessions`).
@@ -1371,8 +1477,9 @@ export class RunSession {
       raw: described.test.registered.raw === true,
     })
     const { cleanupFailures, leftOpen } = await this.#closePages(context, [...popups.open(), ...pages].filter((page) => page !== kept))
-    for (const { session } of popups.all()) this.#policy?.pageLeft(recordIdentity(described, session.owner.app, session.sessionId), 'session_ended')
+    for (const { session } of popups.all()) this.#marks.delete(session.sessionId)
     const problem = verdict ?? unsaved
+    if (problem !== undefined || cleanupFailures.length > 0) this.#writeSteps(steps)
     const hostChecks = checked === undefined ? {} : { checked: checked.results }
     const crashed = report.crashed === true ? { crashed: true } : {}
     const seen = [...observed, ...(diagnosed.failure === undefined ? [] : [diagnosed.failure]), ...(unsaved === undefined ? [] : [unsaved])]
@@ -1380,8 +1487,7 @@ export class RunSession {
     const evaluated = [...evaluations.records]
     // Whether a pass proved anything is decided from the parent's own records alone: the body's checks it wrote, its host
     // checks and its AI checks. A test that failed, or whose cleanup failed, gets no warning on top.
-    const checks = { body: report.checks, hostChecks: checked?.results ?? [], evaluations: evaluated }
-    const warning = problem === undefined && cleanupFailures.length === 0 ? attemptWarning(checks, described.test.registered.location) : undefined
+    const warning = problem === undefined && cleanupFailures.length === 0 ? (unproven ?? stale) : undefined
     // The test's own AI checks the parent recorded count as assertions, as they did in the test's process.
     const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {
@@ -1389,7 +1495,18 @@ export class RunSession {
       finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}), ...(running.unguardedSteps === 0 ? {} : { unguardedSteps: running.unguardedSteps }), ...madeUpOf(running.madeUpDocuments, running.madeUpResponses) },
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
+      ...(report.blockFailed === undefined ? {} : { blockFailed: report.blockFailed }),
       leftOpen,
+    }
+  }
+
+  // A failed attempt's steps are written once it has ended. Steps that could not be written leave the report with none,
+  // which it says, and never change how the test ended.
+  #writeSteps(steps: AttemptSteps | undefined): void {
+    try {
+      steps?.write((text) => this.#redactor.redactCut(text))
+    } catch {
+      // The report reads no steps file, and says the test kept no steps.
     }
   }
 
@@ -1482,8 +1599,8 @@ export class RunSession {
         browser = await this.#native.ensure(name, driver.target, { runId: this.#runId, testId, attemptId, app: name }, lease)
       } else {
         // Both start inside this attempt's complete lease, preserving concurrent browser and server setup. A test with raw
-        // access gets a browser launched for it alone (lane D9), which ends with it.
-        const browsing = test.registered.raw === true ? this.#browsers.ensureOwn(app, driver.target) : this.#browsers.ensure(app, driver.target, worker)
+        // access gets a browser launched for it alone, which ends with it.
+        const browsing = test.registered.raw === true ? this.#browsers.ensureOwn(app, driver.target) : this.#browsers.ensure(app, driver.target, this.#browserTurn(name, driver.target.name, worker))
         const [unready, opened] = await Promise.all([this.#servers.ensure(app), browsing])
         browser = opened
         if (opened.ok) launched.set(name, opened.value)
@@ -1506,7 +1623,7 @@ export class RunSession {
       }
       const baseUrl = runtime.kind === 'web' ? config.apps.get(app)?.baseUrl : undefined
       const downloads = this.#downloadsOf(described, app, runtime)
-      // Lane D5: the context's other settings, each secret read here for this page alone (R1).
+      // The context's other settings, each secret read here for this page alone (R1).
       const settings = loadedSettings === undefined ? undefined : await this.#contextSettings(context, described, app, loadedSettings, config)
       if (settings !== undefined && !settings.ok) {
         await disposePages(context, pages)
@@ -1544,7 +1661,7 @@ export class RunSession {
     return { ok: true, value: pages }
   }
 
-  // Lane D5: a target's context settings with each secret read within the setup budget, for the origin it goes to, which
+  // A target's context settings with each secret read within the setup budget, for the origin it goes to, which
   // the secret's own rule must allow as it must for a fill: the test's apps' base URLs and its secretOrigins.
   async #contextSettings(context: PagesContext, described: Described, app: string, loaded: LoadedContextSettings, config: RunConfig): Promise<Opened<ContextSettings>> {
     const stop = new AbortController()
@@ -1586,7 +1703,7 @@ export class RunSession {
     const target = app === undefined ? undefined : targets[app]
     if (test.registered.setup !== true || target === undefined) return result
     const key = stateKey(test.registered.name, target)
-    if (result.failure === undefined) this.#states.set(key, { ok: true })
+    if (result.failure === undefined || result.status === 'unsteady') this.#states.set(key, { ok: true })
     else this.#states.set(key, { ok: false, failure: result.failure, target })
     return result
   }
@@ -1608,7 +1725,7 @@ export class RunSession {
 
   // The body, settled: every command answered or reported as unknown. The test keeps hearing its pages' navigations
   // until the caller closes it, after the host checks.
-  async #runBody(child: TestFileProcess, pages: readonly AppPage[], described: Described, config: RunConfig, evaluations: AttemptEvaluations): Promise<{ report: BodyReport; running: RunningTest; popups: AttemptPopups }> {
+  async #runBody(child: TestFileProcess, pages: readonly AppPage[], described: Described, config: RunConfig, evaluations: AttemptEvaluations, steps: AttemptSteps | undefined): Promise<{ report: BodyReport; running: RunningTest; popups: AttemptPopups }> {
     const { test, testId: id, attemptId, variant } = described
     const timeouts = { ...this.#options.timeouts, ...(test.registered.timeout === undefined ? {} : { test: test.registered.timeout }) }
     const appOrigins = test.apps.flatMap((app) => originOf(config.apps.get(app)?.baseUrl) ?? [])
@@ -1616,6 +1733,13 @@ export class RunSession {
     // A window the app opened later, which page.popup() gave the test, is the app's as much as its first.
     const electron = new Set(test.apps.filter((app) => isElectronTarget(targetOf(config, app, described.targets[app]))))
     const fillSecret: RunningTestOptions['fillSecret'] = (command, context) => this.#secrets.resolve(command, { ...context, appOrigins, ...(this.#inElectron(electron, context.app) ? { target: 'electron' as const } : {}) })
+    // A secret a request may not carry fails the step, as a refused fill does; a secret Retest cannot read stays a setup failure.
+    // A popup's relative address goes to its opener app's base URL.
+    const requestSecret: RunningTestOptions['requestSecret'] = async (app, name, command, call) => {
+      const origin = URL.parse(command.url, config.apps.get(this.#popupRoots.get(app) ?? app)?.baseUrl)?.origin ?? command.url
+      const value = await this.#secrets.settingValue(name, { origin, appOrigins, setting: describeCommand(command) }, call)
+      return typeof value === 'string' || value.details?.['rule'] !== 'R1' ? value : { ...value, class: 'not_actionable' }
+    }
     const inbox = this.#inboxAccess(described, appOrigins, electron)
     const popups = new AttemptPopups({ pages, runId: this.#runId, rooted: (popup, app) => this.#popupRoots.set(popup, app) })
     const files = new AttemptFiles({
@@ -1636,7 +1760,7 @@ export class RunSession {
       },
       testFile: test.file,
     })
-    this.#keeper?.prepare(attemptId, { timeouts, targets: described.targets, baseUrl: (app) => config.apps.get(app)?.baseUrl, ...(config.variants ? { fillSecret } : {}), ...(inbox === undefined ? {} : { inbox }) })
+    this.#keeper?.prepare(attemptId, { timeouts, targets: described.targets, baseUrl: (app) => config.apps.get(app)?.baseUrl, ...(config.variants ? { fillSecret, requestSecret } : {}), ...(inbox === undefined ? {} : { inbox }) })
     const running = new RunningTest({
       process: child,
       pages: new Map(pages.map(({ app, page }) => [app, page])),
@@ -1644,8 +1768,11 @@ export class RunSession {
       attemptId,
       ...(variant === undefined ? {} : { variant }),
       timeouts,
-      emit: (body, origin) => this.#emitFor(described, body, origin),
-      ...(config.variants ? { fillSecret } : {}),
+      emit: (body, origin, named) => {
+        const sequence = this.#emitFor(described, body, origin)
+        named?.(sequence)
+      },
+      ...(config.variants ? { fillSecret, requestSecret } : {}),
       redactor: this.#redactor,
       touch: new Set(pages.filter((page) => page.touch).map(({ app }) => app)),
       evaluations,
@@ -1653,11 +1780,12 @@ export class RunSession {
       ...(inbox === undefined ? {} : { inbox }),
       files,
       ...(this.#options.playwright === true ? { playwright: true as const } : {}),
-      ...(this.#policy === undefined ? {} : { secretEntry: (app: string, secret: string) => this.#secretEntry(described, [...pages, ...popups.open()], app, secret) }),
+      secretEntry: (app: string) => this.#secretEntry([...pages, ...popups.open()], app),
       screenshots,
-      // Lane D9: only a test that asked for raw access has a browser of its own to share, and is typed no secret.
+      // Only a test that asked for raw access has a browser of its own to share, and is typed no secret.
       ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
       ...this.#testIdAttribute(),
+      ...(steps === undefined ? {} : { stepPictures: (app: string, skipped: string | undefined) => steps.take(app, skipped) }),
     })
     // The test is known as running only while its body runs, as before: a browser lost while it settles is the
     // next test's problem, not this one's.
@@ -1729,13 +1857,17 @@ export class RunSession {
   }
 
   // A passed attempt that proved nothing keeps its status, carries no failure and says why in its own `warning`; its
-  // ending is a pass too.
+  // ending is a pass too. A retry that passed is unsteady, never passed, in its event, its ending and its result, its
+  // warning kept.
   #finishTest(finished: Finished): TestResult {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
     const warning = status === 'passed' ? finished.warning : undefined
-    // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
+    const shown = finished.retry !== undefined && status === 'passed' ? 'unsteady' : status
+    // A test whose file's process ended runs no retry it had left, and its last attempt says so.
+    const stopped = finished.processEnded === true && this.#stopReason === undefined && (finished.retry ?? 0) < this.#retries && retryable({ status: shown, failure: problem, cleanupFailures, warning })
+    // A test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
     const unguarded = {
       ...(finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }),
@@ -1751,7 +1883,7 @@ export class RunSession {
     const checks = hostCheckResults(finished.checked ?? notRunHostChecks(finished.hostChecks))
     const evaluated = evaluationResults(finished.evaluated ?? this.#notRunEvaluations(finished))
     const ending = attemptEnding({
-      status,
+      status: shown,
       failure: problem,
       cleanupFailures,
       hostChecks: checks.hostChecks,
@@ -1764,12 +1896,12 @@ export class RunSession {
     const { finalBundle } = finished
     const bundle = finalBundle === undefined ? {} : { bundle: finalBundle }
     const evidenceStatus = this.#evidenceOf(attemptId, finished.recordings)
-    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
-    const recordings = this.#retain(attemptId, status, finished.recordings)
+    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status: shown, durationMs, assertionCount, ...outcome, ending, ...(stopped ? { retriesStopped: true } : {}), ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw, ...unguarded })
+    const recordings = this.#retain(attemptId, shown, finished.recordings)
     const execution = finished.execution === undefined ? undefined : withFinalBundle(finished.execution, finalBundle)
     const records = attemptRecords({ ...finished, ...(execution === undefined ? {} : { execution }) })
     const diagnostics = finished.diagnostics === undefined || finished.diagnostics.length === 0 ? {} : { diagnostics: finished.diagnostics }
-    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, ...unguarded, evidence: finished.evidence })
+    return this.#settled(finished, { ...this.#resultHead(finished), status: shown, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, ...unguarded, evidence: finished.evidence })
   }
 
   // A check the host required of a skipped test is never made, and test code cannot waive it, so it fails the run.
@@ -1812,18 +1944,19 @@ export class RunSession {
     return records
   }
 
-  #resultHead({ test, testId: id, attemptId, variant }: Described): Pick<TestResult, 'testId' | 'name' | 'file' | 'location' | 'describePath' | 'variant' | 'variantKey' | 'setup' | 'attemptId'> {
+  #resultHead({ test, testId: id, attemptId, variant, repeat }: Described): Pick<TestResult, 'testId' | 'name' | 'file' | 'location' | 'describePath' | 'variant' | 'variantKey' | 'repeat' | 'setup' | 'attemptId'> {
     const variantFields = variant === undefined ? {} : { variant, variantKey: variantKey(variant) }
     const { name, location } = test.registered
-    return { testId: id, name, file: test.file, location, ...describePath(test), ...variantFields, ...setupMark(test), attemptId }
+    return { testId: id, name, file: test.file, location, ...describePath(test), ...variantFields, ...(repeat === undefined ? {} : { repeat }), ...setupMark(test), attemptId }
   }
 
-  #describe({ test, targets }: Attempt, planned: Planned): Described {
+  #describe({ test, targets, repeat }: Attempt, planned: Planned): Described {
     const described = {
       testId: test.testId,
       attemptId: newAttemptId(),
       test,
       targets,
+      ...(repeat === undefined ? {} : { repeat }),
       hostChecks: testHostChecks(this.#hostChecks, test),
       hostEvaluations: this.#evaluations.hostChecksFor(test),
       hostPreparations: testPreparations(this.#preparations, test),
@@ -1831,41 +1964,39 @@ export class RunSession {
     return planned.config.variants ? { ...described, variant: targets } : described
   }
 
-  // Every event of an attempt carries its variant, which the child never sends.
-  #emitFor({ variant }: Pick<Described, 'variant'>, body: EventBody, origin?: EventOrigin): void {
+  // Every event of an attempt carries its variant and repeat, which the child never sends. Answers the sequence it was written with.
+  #emitFor({ variant, repeat }: Pick<Described, 'variant' | 'repeat'>, body: EventBody, origin?: EventOrigin): number {
     if (body.type === 'native.ended') this.#nativeEnded.add(body.sessionId)
     this.#keeper?.note(body)
     if (body.type === 'assertion.passed' && body.neverMatched === true) this.#neverMatchedChecks += 1
-    if (variant === undefined || !('attemptId' in body)) this.#events.emit(body, origin)
-    else this.#events.emit({ ...body, variant, variantKey: variantKey(variant) }, origin)
+    const plain = !('attemptId' in body) || (variant === undefined && repeat === undefined)
+    const { sequence } = plain
+      ? this.#events.emit(body, origin)
+      : this.#events.emit({ ...body, ...(variant === undefined ? {} : { variant, variantKey: variantKey(variant) }), ...(repeat === undefined ? {} : { repeat }) }, origin)
     this.#observe(body)
+    return sequence
   }
 
-  // What a run that records, or has a capture policy, reads of its attempts' events once they are written: steps for AI
-  // checks of a step's frames, a page that opened another document, which the policy hears of, and failure screenshots
-  // that were lost or withheld, for the attempt's evidence.
+  // What a run that records reads of its attempts' events once they are written: steps for AI checks of a step's frames,
+  // and failure screenshots that were lost or withheld, for the attempt's evidence. One a mark kept out leaves the
+  // evidence whole, as the video is.
   #observe(body: EventBody): void {
-    if (this.#policy === undefined || !('attemptId' in body)) return
+    if (!('attemptId' in body)) return
     this.#recorders.get(body.attemptId)?.noteEvent(body)
-    if (body.type === 'navigation' && body.document === 'new' && body.sessionId !== undefined && body.session !== undefined) {
-      this.#policy.newDocument({ testId: body.testId, attemptId: body.attemptId, app: body.session, sessionId: body.sessionId })
-    }
-    if (body.type === 'evidence.failed' && this.#recordsApps) {
+    if (body.type === 'evidence.failed' && this.#recordsApps && body.withheld !== 'secret_entry') {
       const gaps = this.#screenshotGaps.get(body.attemptId) ?? []
       gaps.push({ code: body.withheld === undefined ? 'screenshot_failed' : 'screenshot_withheld', message: body.message, ...(body.session === undefined ? {} : { app: body.session }), ...(body.sessionId === undefined ? {} : { sessionId: body.sessionId }) })
       this.#screenshotGaps.set(body.attemptId, gaps)
     }
   }
 
-  // The attempt's recorder, in a run that records. The attempt is known by its id from now on, so the capture policy's
-  // records name its variant.
+  // The attempt's recorder, in a run that records.
   #recorderFor(described: Described): AttemptRecorder | undefined {
-    this.#attempts.set(described.attemptId, described)
     const media = this.#media
     if (media === undefined) return undefined
     const { cleanup, setup } = this.#options.timeouts
     const recorder = new AttemptRecorder({
-      media: (runtime) => (sessionRecorder(runtime) === 'playwright' ? media.web : media.native),
+      media: () => media,
       runId: this.#runId,
       runFolder: this.#store.directory,
       testId: described.testId,
@@ -1873,7 +2004,7 @@ export class RunSession {
       settings: this.#recording,
       records: (app) => recordsApp(this.#recording, app, this.#pixels),
       withheldFrom: (app) => (this.#pixels.get(app)?.recordings === 'never' ? `The config does not allow recordings of ${app}, so Retest recorded none.` : undefined),
-      judge: this.#policy,
+      marks: this.#marks,
       runSignal: this.#options.signal,
       clock: this.#clockUs,
       sequences: this.#sequences,
@@ -1886,100 +2017,16 @@ export class RunSession {
     return recorder
   }
 
-  // The pixel policy's records, as events of the attempt they belong to, and the stretch's start and end, applied to the
-  // session's recording: a stretch withholds its frames; its end starts the capture afresh.
-  #policyRecord(record: PixelPolicyRecord): void {
-    const described = this.#attempts.get(record.attemptId)
-    const scope = { testId: record.testId, attemptId: record.attemptId, session: record.session, sessionId: record.sessionId }
-    const recorder = this.#recorders.get(record.attemptId)
-    if (record.type === 'capture.withheld') {
-      recorder?.withhold(record.sessionId, record.fromUs)
-      const native = this.#nativeEntryField
-      const field = native?.sessionId === record.sessionId && native.secret === record.secret ? { nativeField: native.field } : {}
-      const from = field.nativeField === 'secure' ? native?.exposedFromUs : record.exposedFromUs
-      const exposed = from === undefined ? {} : { exposedFromUs: from }
-      this.#emitFor(described ?? {}, { type: 'capture.withheld', ...scope, secret: record.secret, cause: from === undefined ? record.cause : 'unmasked_while_typed', fromUs: record.fromUs, ...exposed, ...field })
-      return
-    }
-    if (record.type === 'capture.resumed') {
-      const native = this.#nativeResumeReason
-      const reason = native?.sessionId === record.sessionId && native.secret === record.secret ? { reason: native.reason } : {}
-      this.#emitFor(described ?? {}, { type: 'capture.resumed', ...scope, secret: record.secret, endedBy: record.endedBy, ...reason, fromUs: record.fromUs, untilUs: record.untilUs })
-      void recorder?.resume(record.sessionId)
-      return
-    }
-    this.#emitFor(described ?? {}, { type: 'capture.masked_entry', ...scope, secret: record.secret, atUs: record.atUs })
-  }
-
-  // Native secret entry keeps pixels by default. The opt-in withholds plain or unreadable fields and uses guarded
-  // clearance. Secure fields always keep pixels, and their required masked read-back still judges the fill.
-  #secretEntry(described: Described, pages: readonly AppPage[], app: string, secret: string): SecretEntryEnd {
-    const policy = this.#policy
-    const page = pages.find((each) => each.app === app)
-    if (policy === undefined || page === undefined) return () => undefined
-    this.#secretEntries += 1
-    const fact = { kind: 'unread', reason: 'the driver does not report yet which field a secret is typed into' } as const
-    const identity = recordIdentity(described, app, page.session.sessionId)
-    const field = `fill-${this.#secretEntries}`
-    if (page.page instanceof NativePageAdapter) {
-      let entry: SecretEntry | undefined
-      let nativeField: NativeSecretField = 'unreadable'
-      let beganUs: number | undefined
-      const beginWithheld = (): SecretEntry => {
-        const previous = this.#nativeEntryField
-        const exposed = nativeField === 'secure' && beganUs !== undefined ? { exposedFromUs: beganUs } : {}
-        this.#nativeEntryField = { sessionId: page.session.sessionId, secret, field: nativeField, ...exposed }
-        try {
-          return policy.beginSecretEntry({ identity, secret, field, fact: { kind: 'unread', reason: nativeField === 'plain' ? 'the native field shows its text' : 'native secure masking could not be verified' } })
-        } finally {
-          this.#nativeEntryField = previous
-        }
-      }
-      const cleared = (change: 'gone' | 'empty' | 'masked'): void => {
-        const previous = this.#nativeResumeReason
-        this.#nativeResumeReason = { sessionId: page.session.sessionId, secret, reason: change === 'gone' ? 'the field that received the secret is gone' : 'the field reads back masked' }
-        try {
-          policy.fieldChanged(identity, field, change)
-        } finally {
-          this.#nativeResumeReason = previous
-        }
-      }
-      page.page.native.prepareSecretEntry({
-        begin: type => {
-          nativeField = type
-          beganUs = this.#clockUs()
-          const withheld = this.#recording.nativeWithholding && type !== 'secure'
-          const branch = type === 'secure' ? 'typed into a secure field' : type === 'plain' ? withheld ? 'typed into a plain field, pixels withheld' : 'typed into a plain field, pixels kept' : withheld ? 'field type unreadable, pixels withheld' : 'field type unreadable, pixels kept'
-          this.#emitFor(described, { type: 'capture.native_entry', testId: described.testId, attemptId: described.attemptId, session: app, sessionId: page.session.sessionId, secret, nativeField: type, branch, atUs: beganUs })
-          if (withheld) entry = beginWithheld()
-        },
-        end: (input, verified) => {
-          if (nativeField === 'secure' && verified && beganUs !== undefined) this.#emitFor(described, { type: 'capture.masked_entry', testId: described.testId, attemptId: described.attemptId, session: app, sessionId: page.session.sessionId, secret, nativeField, readBack: 'length_matched', atUs: beganUs })
-          // Failed read-back and unknown input remain failures; they do not change the selected pixel mode.
-          if (entry !== undefined) policy.endSecretEntry(entry, { fact, input })
-        },
-        ...(this.#recording.nativeWithholding ? { cleared } : {}),
-      })
-      return () => undefined
-    }
-    // A driver that reads the field a secret goes into says what it is just before the first key and reads it again
-    // after the last, so a password field's pictures are kept and a stretch ends when the field is gone, empty or masked.
-    // It also looks at the whole page from then on, for a field the browser puts back with a secret in it. Until the
-    // driver has read the field, and from then until it has looked at the page again, every capture of the session waits.
-    const watched = page.page.watchSecretFill
-    if (watched !== undefined && page.page.capabilities.capabilities.has('secretFieldMask')) {
-      const entry = policy.watchSecretEntry({ identity, secret, field })
-      watched.call(page.page, {
-        clock: this.#clockUs,
-        found: (found, readUs) => policy.fieldFound(entry, found, readUs),
-        read: (read) => policy.fieldRead(entry, read),
-        looking: () => policy.looksWanted(identity),
-        look: (look) => policy.pageLooked(identity, look),
-      })
-      return (input) => policy.endSecretEntry(entry, { fact, input })
-    }
-    const entry = policy.beginSecretEntry({ identity, secret, field, fact })
-    return (input) => policy.endSecretEntry(entry, { fact, input })
+  // A secret fill marks its session before the first key, from the start of that millisecond: from then no picture of it
+  // goes to a judge, and no failure picture is kept. A mark it set goes when the driver says the field masks its text,
+  // or that no input was sent, unless another secret fill of the session began meanwhile.
+  #secretEntry(pages: readonly AppPage[], app: string): ReturnType<NonNullable<RunningTestOptions['secretEntry']>> {
+    const sessionId = pages.find((each) => each.app === app)?.session.sessionId
+    if (sessionId === undefined) return () => undefined
+    const fill = {}, own = !this.#marks.has(sessionId)
+    this.#lastSecretFill.set(sessionId, fill)
+    if (own) this.#marks.set(sessionId, Math.floor(this.#clockUs() / 1000) * 1000)
+    return (result) => { if (own && this.#lastSecretFill.get(sessionId) === fill && secretHidden(result, result.ok ? undefined : inputSaid(result.failure))) this.#marks.delete(sessionId) }
   }
 
   // An attempt's evidence, in a run that records: from its recordings, and from its failure screenshots when it recorded
@@ -2090,10 +2137,8 @@ export class RunSession {
   }
 
   #pagesContext(described: Described): PagesContext {
-    const policy = this.#policy
     return {
-      ...(policy === undefined ? {} : { pixels: { decide: (request: PixelRequest) => policy.decide(request), settle: (request: PixelRequest, timeoutMs: number) => policy.settle(request, timeoutMs), awaitClear: (request: PixelRequest, timeoutMs: number) => policy.awaitClear(request, timeoutMs), clock: this.#clockUs } }),
-
+      pixels: { decide: (identity, use) => decidePixels(this.#pixels.get(this.#popupRoots.get(identity.app) ?? identity.app) ?? defaultAppPixelRules, this.#marks.has(identity.sessionId), identity.app, use) },
       store: this.#store,
       timeouts: this.#options.timeouts,
       stopped: this.#stopped.promise,
@@ -2146,6 +2191,7 @@ export class RunSession {
   async #forget(child: TestFileProcess): Promise<void> {
     await child.kill()
     this.#processes.delete(child)
+    this.#freeLocks(child)
   }
 
   // Each stream is redacted as it arrives; a tail that may be part of a secret waits for the next chunk.
@@ -2222,17 +2268,16 @@ export class RunSession {
     }
   }
 
-  // Every recording is finished, and both recorders closed and their processes confirmed gone, before any browser, app
+  // Every recording is finished, and the recorder closed and each encoder's end seen, before any browser, app
   // or executor is asked to close, so evidence is saved first; then the partial files lost recordings left and no record
   // names go. A run that records nothing has nothing here, and closes as it always has.
   async #releaseMedia(): Promise<void> {
     if (this.#media === undefined || this.#mediaReleased) return
     this.#mediaReleased = true
     await Promise.all([...this.#recorders.values()].map((recorder) => recorder.finish()))
-    const recorders = [this.#media.web, this.#media.native]
-    const problems = await Promise.all(recorders.map((recorder) => recorder.close()))
-    for (const problem of problems) if (problem !== undefined) this.#events.reportFailure(problem)
-    if (recorders.some((recorder) => recorder.started)) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
+    const problem = await this.#media.close()
+    if (problem !== undefined) this.#events.reportFailure(problem)
+    if (this.#media.started) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
   }
 
   // The events and the JSON evidence were redacted with what was known as each was written. What was written before a
@@ -2242,7 +2287,7 @@ export class RunSession {
     if (!this.#redactor.active) return
     try {
       this.#store.redactEvents((event) => this.#redactor.redactFields(retestEventSchema, event), (text) => this.#redactor.redact(text))
-      this.#store.redactJsonArtifacts((text) => this.#redactor.redact(text))
+      this.#store.redactJsonArtifacts((text) => this.#redactor.redactCut(text))
     } catch (error) {
       this.#events.reportFailure(failure('reporting_failed', `Retest could not redact the run's events and evidence again: ${errorMessage(error)}`))
     }
@@ -2266,7 +2311,7 @@ export class RunSession {
     await this.#events.flush()
     // On Windows, what Retest's own job still holds that no launch's job does, by pid and name; empty elsewhere.
     for (const problem of await runnerStrayProblems()) this.#events.reportFailure(failure('cleanup_failed', problem))
-    const browsers = this.#browsers.started.map((started) => started.info)
+    const browsers = firstBrowsers(this.#browsers.started.map((started) => started.info))
     const evidence = this.#recordsApps ? { evidenceStatus: runEvidence(files.flatMap((file) => file.tests), [], this.#recording.required) } : {}
     const facts: ResultFacts = {
       schemaVersion: 1,
@@ -2281,13 +2326,21 @@ export class RunSession {
       ...(this.#narrowed === undefined ? {} : { narrowed: this.#narrowed }),
       ...(this.#baselines.written === 0 ? {} : { baselinesWritten: this.#baselines.written }),
       ...(this.#neverMatchedChecks === 0 ? {} : { neverMatchedChecks: this.#neverMatchedChecks }),
+      ...(this.#shard === undefined ? {} : { shard: { ...this.#shard, ...(this.#shardState === undefined ? {} : { fingerprint: this.#shardState.fingerprint }) } }),
+      ...(this.#repeatEach === undefined ? {} : { repeatEach: this.#repeatEach }),
       ...evidence,
       files,
     }
     this.#writeLastRun(facts)
     const finished = this.#result(facts)
     const { status, exitCode, complete, counts, durationMs, failure: problem } = finished
-    this.#events.emit({ type: 'run.finished', resultFacts: { startedAt: facts.startedAt, finishedAt: facts.finishedAt, ...(this.#options.apps.kind === 'config' ? { namedApps: true as const } : {}) }, status, exitCode, complete, counts, durationMs, ...(problem === undefined ? {} : { failure: problem }), ...evidence })
+    const resultFacts = {
+      startedAt: facts.startedAt,
+      finishedAt: facts.finishedAt,
+      ...(this.#options.apps.kind === 'config' ? { namedApps: true as const } : {}),
+      ...(this.#shardState === undefined ? {} : { shardFingerprint: this.#shardState.fingerprint }),
+    }
+    this.#events.emit({ type: 'run.finished', resultFacts, status, exitCode, complete, counts, durationMs, ...(problem === undefined ? {} : { failure: problem }), ...evidence })
     await this.#events.end(finished)
     const settled = this.#result(facts)
     if (!isDeepStrictEqual(settled, finished)) this.#events.recordOutcome(settled)
@@ -2314,9 +2367,9 @@ export class RunSession {
     }
   }
 
-  // Whether a test that passed with a warning stops the run: the caller's word, else the config's.
+  // Whether a test that passed with a warning stops the run: the caller's word, else the config's, else it does.
   #isStrict(): boolean {
-    return this.#options.strict ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.strict === true)
+    return this.#options.strict ?? !(this.#options.apps.kind === 'config' && this.#options.apps.config.strict === false)
   }
 
   // The config's attribute for test ids, when it names one other than data-testid (C-004).
@@ -2328,7 +2381,16 @@ export class RunSession {
   #result(facts: ResultFacts): RunResult {
     const lacking = facts.evidenceStatus === undefined ? undefined : evidenceFailure(facts.evidenceStatus)
     const strict = this.#isStrict()
-    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(strict ? { strict } : {}), files: facts.files })
+    const outcome = runOutcome({
+      stoppedBy: this.#stoppedBy,
+      runFailures: this.#runFailures,
+      hostFailures: this.#hostFailures,
+      outputFailures: this.#events.failures,
+      ...(lacking === undefined ? {} : { evidenceFailure: lacking }),
+      ...(strict ? { strict } : {}),
+      ...(this.#shardState?.allowEmptyShare === true ? { allowEmptyShare: true as const } : {}),
+      files: facts.files,
+    })
     return this.#redactor.redactFields(runResultSchema, withOutcome(facts, outcome))
   }
 }
@@ -2423,9 +2485,4 @@ function describeReporters(reporters: readonly Reporter[]): string {
 }
 
 function targetsName(targets: Variant, app: string): string { return targets[app] ?? app }
-
-// A session's record identity: the attempt that holds it, its app and its id.
-function recordIdentity({ testId, attemptId }: Pick<Described, 'testId' | 'attemptId'>, app: string, sessionId: string): RecordIdentity {
-  return { testId, attemptId, app, sessionId }
-}
 

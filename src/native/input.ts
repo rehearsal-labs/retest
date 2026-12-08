@@ -72,7 +72,6 @@ export const iosClearPair = '\b\u007f'
 // The masking characters a secure field reads back as: iOS writes U+2022, and AppKit, while the field is being edited,
 // U+F79A from its private use area. AppKit can read back masking characters or an empty value after focus moves.
 const bullet = /^[\u2022\uf79a]*$/u
-/** The exact owned field's type for native secret capture. Missing or inconsistent type facts withhold pixels. */
 export type NativeSecretField = 'secure' | 'plain' | 'unreadable'
 
 export function nativeSecretField(element: NativeElement, platform: NativeKind): NativeSecretField {
@@ -83,8 +82,11 @@ export function nativeSecretField(element: NativeElement, platform: NativeKind):
   return (platform === 'macos' ? type === '50' : type === 'XCUIElementTypeSecureTextField') ? 'secure' : 'unreadable'
 }
 
-/** The private secure read-back's pixel fact. No value leaves this helper's caller. */
-export function secureFieldPixels(value: string): 'masked' | 'empty' | 'unmasked' {
+/**
+ * What a secure field reads back as after a fill: masking characters, nothing, or anything else. No value leaves this
+ * helper's caller.
+ */
+export function secureReadBack(value: string): 'masked' | 'empty' | 'unmasked' {
   return value === '' ? 'empty' : bullet.test(value) ? 'masked' : 'unmasked'
 }
 
@@ -263,7 +265,7 @@ function readBackProblem(after: Extract<FieldRead, { readonly ok: true }>, text:
     const read = [...value].length
     // An empty AppKit read-back does not verify how many characters were typed.
     if (value === '' && platform === 'macos') return unverified('the secure field read back no masking characters')
-    if (secureFieldPixels(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${locator} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
+    if (secureReadBack(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${locator} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
     if (read === expected) return undefined
     return { class: 'not_actionable', message: `Filled ${locator} with ${shown} once, and the secure field shows ${read} character(s) where ${expected} were typed. Retest typed nothing more.`, details: { check: 'read-back' } }
   }
@@ -472,7 +474,7 @@ function bounds(deadline: Deadline, signal: AbortSignal): RequestBounds {
   return { timeoutMs: deadline.commandTimeoutMs, signal }
 }
 
-function notSent(failure: Failure): DispatchedRequest {
+export function notSent(failure: Failure): DispatchedRequest {
   return { result: { ok: false, failure: { ...failure, details: { ...failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }
 }
 
@@ -481,7 +483,7 @@ function sentFailure(failure: Failure): DispatchedRequest {
 }
 
 // The furthest of two dispatch states: unknown over sent over not sent.
-function worst(first: InputDispatch, second: InputDispatch): InputDispatch {
+export function worst(first: InputDispatch, second: InputDispatch): InputDispatch {
   if (first === 'unknown' || second === 'unknown') return 'unknown'
   return first === 'sent' || second === 'sent' ? 'sent' : 'not_sent'
 }

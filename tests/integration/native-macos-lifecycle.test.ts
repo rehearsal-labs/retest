@@ -8,11 +8,13 @@ import { join } from 'node:path'
 import { after, afterEach, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
+import { defaultExecutorCache, nativePins, pinKey, readBuildRecord } from '../../src/native/executors.ts'
 import { automationOverlayPids, coveringWindows, MacosDesktop, macosAppProcesses, windowsOnScreen } from '../../src/native/macos-app.ts'
-import { decodePng, distinctColours } from '../../src/native/png.ts'
+import { decodePng } from '../../src/native/png.ts'
 import { macosResetPolicy } from '../../src/native/reset-policy.ts'
 import { endRecorded, runCommand, systemTools } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
+import { distinctColours } from '../support/png.ts'
 import { executorBuild, listeningAddresses, mainScreen, nativeSkipReason, prepareFixtureService, processesWith, taskDeskApp, within } from './native-harness.ts'
 
 // The macOS app lifecycle on the real macOS runner and the TaskDesk fixture. It takes the desktop: run it only under the
@@ -37,6 +39,7 @@ describe('the macOS app lifecycle on the real macOS runner', { skip }, () => {
   let service: TaskService
   let logs: string
   let executable: string
+  let knownHash: string | undefined
   // Every session a test opens is disposed after it, even when the test failed part way, so the next test can open one.
   const sessions: NativeAppSession[] = []
   afterEach(async () => {
@@ -54,6 +57,9 @@ describe('the macOS app lifecycle on the real macOS runner', { skip }, () => {
     logs = await mkdtemp(join(tmpdir(), 'retest-native-macos-'))
     executable = join(await realpath(taskDeskApp), 'Contents', 'MacOS', 'TaskDesk')
     service = await startTaskService({ port: 0, syncDelayMs: 100 })
+    // The runner macOS already knows: the build the cache held before this test, which the test must use, not rebuild.
+    const known = await readBuildRecord(join(defaultExecutorCache(), `mac2-${nativePins.executors.mac2.version}-${pinKey(nativePins.executors.mac2, nativePins.toolchain, process.arch)}`))
+    knownHash = known.kind === 'found' ? known.build.codeDirectoryHash : undefined
     const build = await executorBuild('mac2', logs)
     const started = await MacosDesktop.start({ build, tools: systemTools, logFolder: logs, timeoutMs: 180_000 })
     if (!started.ok) throw new Error(started.failure.message)
@@ -83,7 +89,8 @@ describe('the macOS app lifecycle on the real macOS runner', { skip }, () => {
     assert.equal(desktop.processIds.length, 2, 'xcodebuild and the runner app')
     assert.equal(desktop.os.name, 'macOS')
     assert.equal(app.execution.app.bundleId, bundleId)
-    assert.equal(app.execution.executor.codeDirectoryHash, '06e22851aab6c648f81dcfa546eaeeffab753404', 'the runner macOS knows, never rebuilt')
+    assert.match(knownHash ?? '', /^[0-9a-f]{40}$/, 'a build with its code hash was there before the test')
+    assert.equal(app.execution.executor.codeDirectoryHash, knownHash, 'the runner macOS knows, never rebuilt')
     assert.deepEqual(app.resetPolicy, macosResetPolicy.contract)
     const second = await MacosDesktop.start({ build: desktop.build, tools: systemTools, logFolder: logs, timeoutMs: 30_000 })
     assert.equal(second.ok, false)

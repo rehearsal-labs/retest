@@ -426,9 +426,25 @@ async function groupsLeft(groups: ReadonlyMap<number, string>, timeoutMs: number
 
 function environment(tmp: string, extra: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
   // Node's tmpdir() reads TMPDIR on macOS and Linux and TEMP and TMP on Windows; the command gets its folder as each.
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), ...supervisorNamed() }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), ...supervisorNamed() }
   for (const name of agentVariables) delete env[name]
   return { ...env, ...extra }
+}
+
+// The variables a GitHub Actions job sets that make `retest run` print annotations and add a table to the job's
+// summary. A check that tests that output names them itself, with a summary file of its own.
+const jobVariables = ['GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'GITHUB_WORKSPACE']
+
+/**
+ * This process's environment without the variables of the GitHub Actions job running the checks, for each Retest
+ * command a check starts. A run in a CI job then prints no annotation and writes nothing into the job's summary.
+ *
+ * @example spawn(executable, args, { env: { ...environmentOutsideJob(), TMPDIR: tmp } })
+ */
+export function environmentOutsideJob(): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  for (const name of jobVariables) delete env[name]
+  return env
 }
 
 // On Windows every process Retest starts goes through retest-supervisor, which the CLI finds from
@@ -455,8 +471,8 @@ export type RunRequest = {
   timeouts?: string | false
   /** Default: the test browser. `false` runs from the config in `cwd`, without `--browser`. */
   browser?: string | false
-  /** Default: jsonl, so stdout can be read as events. `html` prints the human report and writes `report.html`. */
-  reporter?: 'jsonl' | 'human' | 'agent' | 'html'
+  /** Default: jsonl, so stdout can be read as events. `html` writes `report.html`, `junit` writes `junit.xml`. */
+  reporter?: 'jsonl' | 'human' | 'agent' | 'html' | 'junit'
   args?: readonly string[]
 } & Omit<StartOptions, 'args'>
 

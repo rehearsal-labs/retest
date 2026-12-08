@@ -11,7 +11,7 @@ import { shorten } from '../protocol/text.ts'
 import { wordedAnswer } from './rule-facts.ts'
 import { tapOf } from './touch-pointer.ts'
 
-// Lane C2: what the runner does before every action, once for every driver that leaves it the look (SURFACE part 5,
+// What the runner does before every action, once for every driver that leaves it the look (SURFACE part 5,
 // "Who does what"). It looks through the driver's own look, the one a check uses, until each element the action names
 // matches exactly one element: several fail at once as `ambiguous`, none fails as `not_found` once the time is up, and
 // nothing is sent meanwhile. While a document is on its way, it does not look (C-054). It judges, from the same look,
@@ -19,7 +19,7 @@ import { tapOf } from './touch-pointer.ts'
 // driver with what is left of its time, and Playwright's own wait runs inside it (V5). Every refusal here is worded
 // here, once; the words are those the drivers gave before the look moved up, so a test reads the same failure. On a page
 // that offers element identity, the look at the action's own element is keyed and the action is pinned to that key, so
-// the input reaches the element the runner judged or nothing (review finding 7).
+// the input reaches the element the runner judged or nothing.
 
 /**
  * What the runner needs of a page to look before an action: its look, whether a document is on its way, whether it
@@ -106,7 +106,7 @@ export async function sendAction(page: LookingPage, command: BrowserCommand, tim
 
 /**
  * How an action is sent outside a running test: the signal that stops it, and its token. Whether its page emulates a
- * touch screen is asked of the page, every time (review finding 2), so a caller such as the door's session passes
+ * touch screen is asked of the page, every time, so a caller such as the door's session passes
  * nothing for it; `touch` only says so for a page that cannot.
  */
 export type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
@@ -137,14 +137,14 @@ async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutM
   const looked = await lookBeforeAction({ page, command, deadline, signal, touch })
   if (!looked.ok) return { ok: false, failure: looked.failure }
   const told = toldInput(page, command, touch)
-  // A refusal the driver answered as facts is worded in its rule's form, as a run words it (lane C4).
+  // A refusal the driver answered as facts is worded in its rule's form, as a run words it.
   const worded = async (handedMs: number, key: string | undefined): Promise<CommandResult> => wordedAnswer(told, await send(told, handedMs, key))
   if (!looked.looked) return worded(timeoutMs, undefined)
   return sendLooked({ page, command, deadline, signal, touch, ...(looked.key === undefined ? {} : { key: looked.key }) }, worded)
 }
 
 /**
- * The action as the runner tells the page to send it (R7, lane C2): on a page whose driver leaves the look to the
+ * The action as the runner tells the page to send it (R7): on a page whose driver leaves the look to the
  * runner, a click on an app whose target emulates a touch screen is a tap, and a check or an uncheck taps. Any other
  * page or action goes as it is.
  *
@@ -152,7 +152,7 @@ async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutM
  */
 export function toldInput(page: Pick<OwnedPage, 'runnerLooks'>, command: BrowserCommand, touch: boolean): BrowserCommand {
   if (page.runnerLooks !== true || !touch) return command
-  // Lane D3: the tap keeps the click's point and the keys it holds (touch-pointer.ts).
+  // The tap keeps the click's point and the keys it holds (touch-pointer.ts).
   if (command.kind === 'click') return tapOf(command)
   if (command.kind === 'check' || command.kind === 'uncheck') return { ...command, tap: true }
   return command
@@ -192,7 +192,7 @@ export async function sendLooked({ page, command, deadline, signal, touch, key }
  * Whether a page's answer says the element changed since the runner's look, with nothing sent, so the runner may look
  * and send again: `stale` (part 5), or an action pinned to the element the look found that now finds another
  * (`refused: 'moved'`). An answer given after the page heard Retest focus the element (`focusSent`) is final, so a
- * second try never focuses it again (review finding 7).
+ * second try never focuses it again.
  *
  * @example isStale({ ok: false, failure: { class: 'not_actionable', message: '…', details: { stale: true, inputSent: false } } }) // true
  */
@@ -304,7 +304,7 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
     case 'scroll':
       return command.locator === undefined ? { verb: command.kind, described: `${command.kind} the page` } : on(command.kind, command.locator)
     case 'press': {
-      // Lane D3: text typed on the page's keyboard is named by its length, never by its text (C-023).
+      // Text typed on the page's keyboard is named by its length, never by its text (C-023).
       const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
       return command.locator === undefined ? { verb, described: verb } : on(`${verb} on`, command.locator)
     }
@@ -359,7 +359,7 @@ export function judgeLook({ command, phrase, held, observations, waitedMs }: Jud
   const missing = held.findIndex((_element, index) => (observations[index]?.count ?? 0) === 0)
   if (missing !== -1) return { kind: 'waiting', failure: notFound({ phrase, element: held[missing], observation: observations[missing], drag, waitedMs }) }
   const [first] = observations
-  // R7: the focus goes, as a key does, only to an element a person could reach (lane D6, C-070b).
+  // R7: the focus goes, as a key does, only to an element a person could reach (C-070b).
   if ((command.kind === 'press' || command.kind === 'focus') && first !== undefined) {
     const unreachable = first.visible !== true ? 'visible' : first.enabled !== true ? 'enabled' : undefined
     if (unreachable !== undefined) return { kind: 'waiting', failure: keyUnreachable(phrase, unreachable, waitedMs) }
@@ -375,7 +375,7 @@ function notFound({ phrase, element, observation, drag, waitedMs }: { readonly p
   return { class: 'not_found', message: `Could not ${phrase.described}: no element matched within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs } }
 }
 
-// R7: a key goes only to an element a person could reach, in the words and form every web driver shares (lane C4).
+// R7: a key goes only to an element a person could reach, in the words and form every web driver shares.
 function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', waitedMs: number): Failure {
   return unreachedFailure({ action: phrase.described, check, said: unreachedReasons[check], covered: false, key: true, waitedMs, details: { check, covering: null, waitedMs } })
 }

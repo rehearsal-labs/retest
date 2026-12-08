@@ -50,7 +50,7 @@ function readSource(name: string, source: unknown, path: Path, problems: Problem
 }
 
 // A value written where its source belongs may be the secret itself, so only its kind is named.
-function kindOf(value: unknown): string {
+export function kindOf(value: unknown): string {
   if (value === null) return 'null'
   return Array.isArray(value) ? 'array' : typeof value
 }

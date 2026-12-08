@@ -16,7 +16,7 @@ Every refusal starts with the rule's id and ends with what to do:
 
 ## Warnings
 
-A warning keeps the run green and says Retest does not accept that test as proof:
+A warning keeps the test green. Retest does not accept that test as proof, so the run fails:
 
     Warning: R2 must-check
     There are no checks in this test.
@@ -24,8 +24,9 @@ A warning keeps the run green and says Retest does not accept that test as proof
 
 - "There are no checks": the test checks nothing. Add an `expect` on the page.
 - "Nothing in this test checked the page": its checks only compared values, such as `expect(1).toBe(1)`, or only an AI check passed. Add a check of the page.
+- "Only a hook or a fixture checked the page": only a hook or a fixture ran an `expect` on the page. Add an `expect()` in the test itself.
 
-A test with a warning is not done: it passes, but Retest does not accept it as proof. The short trace names it `WARNING`. A strict run counts only clean proof, so a warning makes it exit 2: `retest run --strict`, `strict: true` in the config, or the `run` tool's `strict: true`.
+A test with a warning is not done. The test passes, but Retest does not accept it as proof. The short trace names the test `Warning`. Every run is strict by default and counts only clean proof. So a warning makes the run exit 2. Fix the test. `retest run --no-strict`, `strict: false` in the config, or the `run` tool's `strict: false` lets the run exit 0, and the warning stays.
 
 `retest session try` gives no R2 warning: one line that only clicks is not a test. The test you write still needs its checks.
 

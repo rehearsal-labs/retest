@@ -18,7 +18,7 @@ import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { closeAnswerSchema, lastHolderSchema, listAnswerSchema, openAnswerSchema } from '../../src/session/wire.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 import { awaitPosts, browserPath, byTestId, closeMs, groupExists, openApp, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { answersAt, configSource, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { answersAt, configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 
 // Posts to /pressed with a synchronous request, so the server knows the press arrived, then never returns.
 const FREEZE_ON_PRESS = `<!doctype html><button data-testid="freeze" style="width: 200px; height: 60px">Freeze</button><script>
@@ -84,7 +84,7 @@ async function sessionProject(t: TestContext, extra: Readonly<Record<string, str
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), ...extra }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), ...extra }
   return { folder, env }
 }
 
@@ -100,7 +100,7 @@ async function shopProject(t: TestContext): Promise<Shop> {
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const port = await freePort()
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), SHOP_PORT: String(port) }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), SHOP_PORT: String(port) }
   const place = holderPlace(realpathSync.native(folder), { ...thisSystem(), tmpdir: tmp })
   return { folder, env, port, record: place.record }
 }
@@ -345,12 +345,12 @@ test('a raw test keeps no screen and says why, and a session line that calls pag
   // socket's path holds at most 104 bytes, which a folder inside the scratch folder passes.
   const tmp = await mkdtemp(join(tmpdir(), 'rt-'))
   t.after(() => rm(tmp, { recursive: true, force: true }))
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) }
 
-  const ran = await retest(folder, env, ['run', 'tests/raw.retest.ts:3', '--keep'])
+  const ran = await retest(folder, env, ['run', 'tests/raw.retest.ts:3', '--keep', '--no-strict'])
   shown(t, 'retest run --keep of a raw test', ran)
   assert.equal(ran.code, 1, `the test is red. stderr:\n${ran.stderr}`)
-  assert.match(ran.stdout, /^FAIL reads the heading through Playwright /)
+  assert.match(ran.stdout, /^retest: 1 failed \(1\) in .+, exit 1\nFailed reads the heading through Playwright /)
   assert.match(ran.stdout.replace(/\s+/g, ' '), /screen not kept: This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove\./)
   const listed = await retest(folder, env, ['session', 'list'])
   assert.match(listed.stdout, /\bNo session is open\./, 'nothing was kept')

@@ -22,13 +22,12 @@ import { systemTools } from '../../src/native/processes.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
-import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp, within } from './native-harness.ts'
 import { nativeCapturesInside, nativeObservationLoader } from './evidence-native-privacy.ts'
-import { assertFreshNativeScreenshotPolicy } from './native-pixel-policy-fixture.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { binary, ffmpeg, observations, preserveReport, proofRoot, secretAbsent, verifyVideo } from './evidence-support.ts'
+import { ffmpeg, observations, preserveReport, proofRoot, secretAbsent, verifyVideo } from './evidence-support.ts'
 
 // The reference flow of the cross-platform fixture once per web engine: TaskPhone on an iOS 26.5 simulator, the web
 // front end in Chrome, then Firefox, then WebKit, and TaskDesk on this Mac, one test on all three against one fixture
@@ -38,7 +37,6 @@ import { binary, ffmpeg, observations, preserveReport, proofRoot, secretAbsent, 
 // Each run records the engine that drove the web, its product, version and build, and the test checks them. Every run
 // takes the simulator and the desktop, so the file runs only under the heavy-gate lock.
 
-test('fresh native screenshot spans survive an ended foreign privacy stretch while overlapping and unstamped frames remain withheld', assertFreshNativeScreenshotPolicy)
 
 const unverified = (await nativeSkipReason('ios-simulator')) ?? (await nativeSkipReason('macos'))
 const serverScript = join(repositoryRoot, 'fixtures/cross-platform/service/server.ts')
@@ -230,37 +228,23 @@ async function awaitFilledNativeFrame(app: 'phone' | 'desk'): Promise<void> {
 }
 `
   const root = await writeProject(t, { 'retest.config.ts': configSource(service.url, engine), 'reference-flow.retest.ts': flowSource })
-  const run = await runProject(t, root, { env: { RETEST_REFERENCE_FLOW_PASSWORD: password, RETEST_MEDIA_BINARY: binary, RETEST_FFMPEG: ffmpeg, NODE_OPTIONS: `--import=${loader}`, ...engine.environment() }, timeouts, args: ['--workers', '1'] })
+  const run = await runProject(t, root, { env: { RETEST_REFERENCE_FLOW_PASSWORD: password, NODE_OPTIONS: `--import=${loader}`, ...engine.environment() }, timeouts, args: ['--workers', '1'] })
   const saved = await preserveReport(run, folder + '-recorded')
   secretAbsent(run, password)
   t.diagnostic(`recorded flow ${saved}; approved frames ${observed}`)
-  await t.test('native default keeps sign-in pixels; secure fields prove masked read-back and plain fields may show characters', async () => {
+  await t.test('native sign-in keeps its pixels: the video shows the field before and after the secret, and goes on after sign-in', async () => {
     const { decoder } = await import('./evidence-support.ts')
-    const intervals = eventsOf(run.events, 'capture.withheld').filter(event => event.session === 'phone' || event.session === 'desk')
-    const entries = eventsOf(run.events, 'capture.native_entry').filter(event => event.session === 'phone' || event.session === 'desk')
-    assert.equal(entries.length, 2, 'one declared secret is filled in each native app')
-    assert.equal(intervals.length, 0, 'default native secret input opens no withheld stretch')
-    const proof: { app: string | undefined; branch: string; maskedReadBack: boolean; imagesChecked: number }[] = []
-    for (const entry of entries) {
-      const secure = entry.nativeField === 'secure'
-      assert.equal(entry.branch, secure ? 'typed into a secure field' : entry.nativeField === 'plain' ? 'typed into a plain field, pixels kept' : 'field type unreadable, pixels kept')
-      const masked = eventsOf(run.events, 'capture.masked_entry').filter(event => event.sessionId === entry.sessionId && event.secret === entry.secret)
-      assert.equal(masked.length, secure ? 1 : 0, 'plain pixels are kept without a masking claim')
-      if (secure) {
-        assert.equal(masked[0]?.nativeField, 'secure')
-        assert.equal(masked[0]?.readBack, 'length_matched', 'the platform secure field must read back only masking characters with the required length')
-      }
-      const recording = run.result?.files.flatMap(file => file.tests).flatMap(result => result.recordings ?? []).find(record => record.sessionId === entry.sessionId)
+    const proof: { app: string; imagesChecked: number }[] = []
+    for (const app of ['phone', 'desk']) {
+      const recording = run.result?.files.flatMap(file => file.tests).flatMap(result => result.recordings ?? []).find(record => record.app === app)
       assert.ok(recording)
-      const fill = eventsOf(run.events, 'action.completed').find(event => event.sessionId === entry.sessionId && event.command === 'fill' && event.secret === 'password')
-      const signIn = eventsOf(run.events, 'action.completed').find(event => event.sessionId === entry.sessionId && event.locator?.by === 'testId' && event.locator.value === 'sign-in-button')
+      const fill = eventsOf(run.events, 'action.completed').find(event => event.sessionId === recording.sessionId && event.command === 'fill' && event.secret === 'password')
+      const signIn = eventsOf(run.events, 'action.completed').find(event => event.sessionId === recording.sessionId && event.locator?.by === 'testId' && event.locator.value === 'sign-in-button')
       assert.ok(fill && signIn, 'the original secret fill and sign-in action complete')
-      const applicable = eventsOf(run.events, 'capture.withheld').filter(interval => interval.sessionId === entry.sessionId || recording.source === 'window-crop')
-      assert.ok(applicable.every(interval => interval.fromUs >= signIn.elapsedMs * 1000 || eventsOf(run.events, 'capture.resumed').some(end => end.sessionId === interval.sessionId && end.fromUs === interval.fromUs && end.untilUs <= entry.atUs)), 'no privacy stretch overlaps native sign-in, including shared-display stretches')
       const approved = observations(observed, recording)
       const frames = approved.frames
-      assert.ok(frames.some(frame => frame.timestampUs < entry.atUs), 'video includes the pre-entry state')
-      assert.ok(frames.some(frame => frame.timestampUs >= fill.elapsedMs * 1000 && frame.timestampUs < (signIn.elapsedMs - signIn.durationMs) * 1000), 'video includes the filled field with the selected native pixel policy')
+      assert.ok(frames.some(frame => frame.timestampUs < (fill.elapsedMs - fill.durationMs) * 1000), 'video includes the state before the fill')
+      assert.ok(frames.some(frame => frame.timestampUs >= fill.elapsedMs * 1000 && frame.timestampUs < (signIn.elapsedMs - signIn.durationMs) * 1000), 'video includes the filled field')
       // Events and action durations round to whole milliseconds; stay inside both rounded boundaries.
       assert.ok(nativeCapturesInside(observed, recording, (fill.elapsedMs + 1) * 1000, (signIn.elapsedMs - signIn.durationMs - 1) * 1000) > 0, 'an approved native image was requested after the fill and arrived before sign-in input')
       assert.ok(frames.some(frame => frame.timestampUs > signIn.elapsedMs * 1000), 'video continues after sign-in')
@@ -268,12 +252,11 @@ async function awaitFilledNativeFrame(app: 'phone' | 'desk'): Promise<void> {
       const sources = new Set(frames.map(frame => frame.frameId))
       assert.ok(approved.ended.frameMap.every(frame => sources.has(frame.frameId)), 'every whole-movie source is among the checked images')
       assert.ok(frames.length > 0)
-      // Decode every approved source. Plain-field characters and app echoes are permitted by the founder's rule;
-      // secure masking is proved by the actual field's private read-back, not a whole-image absence claim.
+      // Decode every approved source: a video shows what the screen showed, the field included.
       for (const frame of frames) await decoder(ffmpeg, ['-v', 'error', '-xerror', '-i', join(approved.folder, frame.image), '-f', 'null', '-'])
-      proof.push({ app: entry.session, branch: entry.branch, maskedReadBack: secure, imagesChecked: frames.length })
+      proof.push({ app, imagesChecked: frames.length })
     }
-    writeFileSync(join(observed, 'secrecy.json'), JSON.stringify({ policy: 'native pixels kept by default; secure platform masking required; plain characters and app echoes permitted', entries: proof, withheldIntervals: intervals.length, wholeSourcesChecked: true }, null, 2) + '\n')
+    writeFileSync(join(observed, 'secrecy.json'), JSON.stringify({ policy: 'native pixels kept', apps: proof, wholeSourcesChecked: true }, null, 2) + '\n')
   })
   await t.test('each app has independently decoded recording with attempt and session identity', async appTest => {
     const result = testNamed(run, flowName)
@@ -289,9 +272,6 @@ async function awaitFilledNativeFrame(app: 'phone' | 'desk'): Promise<void> {
     assert.ok(desk?.clock)
     const lastDeskCheck = eventsOf(run.events, flags.length === 0 ? 'assertion.passed' : 'assertion.failed').filter(event => event.session === 'desk').at(-1)
     assert.ok(lastDeskCheck)
-    const withheld = eventsOf(run.events, 'capture.withheld').filter(event => event.sessionId === desk.sessionId)
-    const resumed = eventsOf(run.events, 'capture.resumed').filter(event => event.sessionId === desk.sessionId)
-    assert.equal(withheld.some(event => event.fromUs <= lastDeskCheck.elapsedMs * 1000 && !resumed.some(end => end.untilUs <= lastDeskCheck.elapsedMs * 1000 && end.untilUs >= event.fromUs)), false, 'the final desk state must have pixel evidence; withholding cannot establish it')
   })
 
   const artifacts = join(homedir(), 'Library/Caches/retest-proofs/artifacts/evidence-flow-engines', folder)

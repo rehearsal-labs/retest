@@ -1,5 +1,10 @@
 name: Set up macOS integration
-description: Prepare the checked source, Playwright's browsers and the same pinned Electron and media prerequisites for each isolated shard.
+description: Prepare the checked source, Playwright's browsers, Electron and ffmpeg for each isolated shard, and for the native lane the executors and the fixture apps.
+inputs:
+  native:
+    description: Whether this shard runs the phone and Mac-app tests, which need the native executors and the fixture apps built.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -11,76 +16,109 @@ runs:
       shell: bash
     - run: npm run build
       shell: bash
-    # The Rust version and the archive cache key come from the product's own pins. The key names every archive's address,
-    # size and SHA-256, so a changed pin starts a new cache, and an archive is reused only when its size and SHA-256
-    # match the pin. The archive cache is saved as soon as it is made, so a shard whose tests fail still leaves it;
-    # setup-node saves npm's cache only when the job succeeds.
-    - name: Read the pinned versions and the archive cache key
-      id: pins
-      shell: bash
-      run: node scripts/ci/macos-cache-keys.ts
-    - name: Install recording tools
+    # The recording tests decode videos with the machine's ffmpeg and ffprobe, apart from Playwright's ffmpeg, which records.
+    - name: Install ffmpeg
       shell: bash
       env:
         HOMEBREW_NO_AUTO_UPDATE: '1'
-        RETEST_CI_RUST: ${{ steps.pins.outputs.rust }}
-      run: |
-        set -euo pipefail
-        brew install ffmpeg
-        rustup toolchain install "$RETEST_CI_RUST" --profile minimal
-        rust_tools="$(dirname "$(rustup which --toolchain "$RETEST_CI_RUST" cargo)")"
-        echo "$rust_tools" >> "$GITHUB_PATH"
-        "$rust_tools/rustc" --version
-        "$rust_tools/cargo" --version
-    - name: Restore the pinned Electron archive
-      id: archive-cache
+      run: brew install ffmpeg
+    - name: Name ffmpeg and ffprobe to the tests
+      shell: bash
+      run: node scripts/ci/prepare-macos-integration.ts
+    # The Electron tests run Electron 44.5.1 from Electron's own release, outside the checkout. The zip is checked
+    # against the SHA-256 below, from the release's SHASUMS256.txt, before it is unpacked.
+    - name: Restore the Electron zip
+      id: electron-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/retest-archive-cache
-        key: ${{ steps.pins.outputs.archives-key }}
-    - name: Prepare the pinned Electron archive and paths
+        path: ${{ runner.temp }}/electron-zip
+        key: electron-44.5.1-darwin-arm64
+    - name: Install Electron for the Electron tests
       shell: bash
-      run: node scripts/ci/prepare-macos-integration.ts "$RUNNER_TEMP/retest-integration" "$RUNNER_TEMP/retest-archive-cache"
-    - name: Save the pinned Electron archive
-      if: ${{ steps.archive-cache.outputs.cache-hit != 'true' }}
+      env:
+        RETEST_CI_ELECTRON_SHA256: 1d75703019bb16461ae65f3081d7e6f5c0b11e901d0ccb5c343bcf7bcdd6435c
+      run: |
+        set -euo pipefail
+        zip="$RUNNER_TEMP/electron-zip/electron-v44.5.1-darwin-arm64.zip"
+        mkdir -p "$RUNNER_TEMP/electron-zip" "$RUNNER_TEMP/electron"
+        if [ ! -f "$zip" ]; then
+          curl --fail --location --retry 5 --retry-all-errors --output "$zip" https://github.com/electron/electron/releases/download/v44.5.1/electron-v44.5.1-darwin-arm64.zip
+        fi
+        echo "$RETEST_CI_ELECTRON_SHA256  $zip" | shasum -a 256 --check
+        ditto -x -k "$zip" "$RUNNER_TEMP/electron"
+        echo "RETEST_TEST_ELECTRON=$RUNNER_TEMP/electron/Electron.app/Contents/MacOS/Electron" >> "$GITHUB_ENV"
+    - name: Save the Electron zip
+      if: ${{ steps.electron-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/retest-archive-cache
-        key: ${{ steps.archive-cache.outputs.cache-primary-key }}
+        path: ${{ runner.temp }}/electron-zip
+        key: ${{ steps.electron-cache.outputs.cache-primary-key }}
     - name: Restore Playwright browser cache
       id: playwright-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/Library/Caches/ms-playwright
         key: retest-playwright-macos-arm64-${{ hashFiles('package-lock.json') }}
-    - name: Restore retest-media cache
-      id: media-cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/Library/Caches/retest/media
-          ~/.cargo/registry
-        key: retest-media-macos-arm64-v2-${{ steps.pins.outputs.rust }}-${{ hashFiles('media/Cargo.toml', 'media/Cargo.lock', 'media/build.rs', 'media/src/**') }}
-    - name: Install Playwright's browsers, the pinned Electron and media
+    - name: Install Playwright's browsers
       shell: bash
-      run: node dist/cli/main.js install chromium firefox webkit electron media
+      run: node dist/cli/main.js install chromium firefox webkit
     - name: Save Playwright browser cache
       if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/Library/Caches/ms-playwright
         key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
-    - name: Save retest-media cache
-      if: ${{ steps.media-cache.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/Library/Caches/retest/media
-          ~/.cargo/registry
-        key: ${{ steps.media-cache.outputs.cache-primary-key }}
     - name: Name Playwright's Chromium and its headless shell to the tests
       shell: bash
       run: node scripts/ci/playwright-paths.ts
+    # The phone and Mac-app tests run only on the Xcode their executors were tested with, and skip on any other.
+    - name: Select Xcode 26.5 when the machine has it
+      shell: bash
+      run: |
+        ls -d /Applications/Xcode*.app
+        if [ -d /Applications/Xcode_26.5.app ]; then sudo xcode-select -s /Applications/Xcode_26.5.app; fi
+    # The phone and Mac-app tests need the pinned iOS simulator runtime, and build both executors from their pinned
+    # commits, as `retest install` does on a developer's Mac, from clones in the folders a native run builds from. The
+    # builds are cached under a key made of the pins, so a new commit, Xcode build or iOS runtime in
+    # src/native/executors.ts builds them again.
+    - name: Check the iOS runtime and clone the native executors at their pinned commits
+      id: native-sources
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: node scripts/ci/prepare-native-integration.ts
+    - name: Restore the native executor builds
+      id: native-cache
+      if: ${{ inputs.native == 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.native-sources.outputs.cache }}
+        key: ${{ steps.native-sources.outputs.key }}
+    - name: Build the native executors
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: node dist/cli/main.js install webdriveragent mac2
+    - name: Save the native executor builds
+      if: ${{ inputs.native == 'true' && steps.native-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.native-sources.outputs.cache }}
+        key: ${{ steps.native-cache.outputs.cache-primary-key }}
+    # TaskPhone and TaskDesk, the fixture apps the native tests drive, built where the tests look for them, as
+    # fixtures/cross-platform/README.md builds them.
+    - name: Build TaskPhone and TaskDesk
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        derived="$HOME/Library/Caches/retest-proofs/derived"
+        xcodebuild build -quiet -project fixtures/cross-platform/ios/TaskPhone/TaskPhone.xcodeproj -scheme TaskPhone -configuration Debug \
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived/taskphone" COMPILER_INDEX_STORE_ENABLE=NO
+        xcodebuild build -quiet -project fixtures/cross-platform/macos/TaskDesk/TaskDesk.xcodeproj -scheme TaskDesk -configuration Debug \
+          -destination 'platform=macOS' -derivedDataPath "$derived/taskdesk" COMPILER_INDEX_STORE_ENABLE=NO
+    - name: Install ripgrep, with which the native secret tests search the files a run kept
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: '[ -x /opt/homebrew/bin/rg ] || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ripgrep'
     - name: Verify integration prerequisites
       shell: bash
       run: |
@@ -93,6 +131,5 @@ runs:
         "$RETEST_TEST_SECOND_BROWSER" --version
         "$RETEST_TEST_HEADLESS_SHELL" --version
         "$RETEST_TEST_ELECTRON" --version
-        "$RETEST_TEST_MEDIA_BINARY" --version
         "$RETEST_TEST_FFMPEG" -version
         "$RETEST_TEST_FFPROBE" -version

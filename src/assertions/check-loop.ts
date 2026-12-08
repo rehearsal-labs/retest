@@ -126,7 +126,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
     passes: (observed) => plan.settled(observed) || plan.ambiguous(observed),
     ...(plan.delays === undefined ? {} : { delays: plan.delays }),
   })
-  const { stopped, attempts } = looked
+  const { stopped, attempts, unanswered } = looked
   const last = looked.last?.observation
   const passed = stopped === undefined && last !== undefined && plan.passes(last)
   const fields = {
@@ -136,6 +136,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
     session: request.app,
     ...plan.described(last),
     attempts,
+    ...(unanswered > 0 ? { unanswered } : {}),
     timeoutMs,
     durationMs: elapsedMs(looked.startedAt, time.now),
     ...(location === undefined ? {} : { location }),
@@ -299,6 +300,6 @@ function withPlace(problem: Failure, location: SourceLocation | undefined): Fail
   return location === undefined ? problem : { ...problem, location }
 }
 
-function nullableText(text: string | null): TruncatedText | null {
+export function nullableText(text: string | null): TruncatedText | null {
   return text === null ? null : truncateText(text)
 }

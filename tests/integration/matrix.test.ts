@@ -223,11 +223,11 @@ test('broken application: the same test fails its check on the wrong text, with 
   assert.equal(app.submissions(), 1)
 })
 
-test('zero assertions: a test that only acts passes with a warning, which fails the run only when asked', async (t) => {
+test('zero assertions: a test that only acts passes with a warning, which fails the run unless --no-strict lets it pass', async (t) => {
   const app = await openApp(t)
-  const run = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url })
+  const run = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url, args: ['--no-strict'] })
 
-  assert.equal(run.exit.code, 0, 'a run with warnings and no failure stays green')
+  assert.equal(run.exit.code, 0, 'a run that is not strict, with warnings and no failure, stays green')
   const acted = onlyTest(run)
   assert.deepEqual([acted.status, acted.assertionCount, acted.failure], ['passed', 0, undefined])
   assert.deepEqual(acted.warning, {
@@ -243,12 +243,13 @@ test('zero assertions: a test that only acts passes with a warning, which fails 
   assert.equal(eventsOf(run.events, 'action.completed').length, 3, 'every action still ran')
   assert.equal(app.submissions(), 1)
 
-  const strict = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url, args: ['--strict'] })
+  const strict = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url })
   assert.equal(strict.exit.code, 2)
   const result = resultOf(strict)
   assert.deepEqual([result.status, result.complete, onlyTest(strict).status], ['error', true, 'passed'])
   assert.deepEqual([result.failure?.class, result.failure?.details], ['no_assertions', { rule: 'R2', warned: 1 }])
-  assert.equal(result.failure?.message, '1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.')
+  const { file, line } = onlyTest(strict).location
+  assert.equal(result.failure?.message, `1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.\n${file}:${line} saves without checking the result: R2 must-check`)
 })
 
 test('unawaited work: an assertion still looking when the test returns fails the test', async (t) => {

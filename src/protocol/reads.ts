@@ -9,7 +9,7 @@ import { describeRoutePattern, routePatternSchema } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { maxTimeout } from './timeouts.ts'
 
-// Lane D6 (C-066 to C-070b): what a test reads of its page and of an element, and what it waits for, as data the test
+// C-066 to C-070b: what a test reads of its page and of an element, and what it waits for, as data the test
 // file's process sends the runner. The runner looks itself, through the looks it serves and records (R6), holds every
 // look while a document is on its way (C-054), keeps the read inside the test's time, and answers with the value alone,
 // redacted as page text is. No function of the test's crosses: a predicate is refused before anything is sent.
@@ -32,11 +32,14 @@ export const elementStates = ['attached', 'detached', 'visible', 'hidden'] as co
 /** What `locator.waitFor()` waits for: one element there, none, one shown, or none shown. */
 export type ElementState = (typeof elementStates)[number]
 
-/** The reads of a locator's elements, by the method a test calls. */
-export const elementReadMethods = ['textContent', 'innerText', 'inputValue', 'getAttribute', 'boundingBox', 'count', 'isVisible', 'isEnabled', 'isChecked', 'allTextContents'] as const
+// The reads that take nothing besides their locator.
+const plainReadMethods = [
+  'textContent', 'innerText', 'inputValue', 'boundingBox', 'count', 'isVisible', 'isHidden',
+  'isEnabled', 'isDisabled', 'isEditable', 'isChecked', 'allTextContents', 'allInnerTexts',
+] as const
 
 /** A read of a locator's elements, by the method a test calls. */
-export type ElementReadMethod = (typeof elementReadMethods)[number]
+export type ElementReadMethod = (typeof plainReadMethods)[number] | 'getAttribute'
 
 /** What a test reads of a locator's elements: the method it called, and for `getAttribute` the attribute's name. */
 export type ElementRead = { method: Exclude<ElementReadMethod, 'getAttribute'> } | { method: 'getAttribute'; name: string }
@@ -62,7 +65,7 @@ export type ReadValue = string | number | boolean | null | ElementBox | string[]
 export type ReadAnswer = { ok: true; value: ReadValue } | { ok: false; failure: Failure }
 
 const elementReadSchema: Schema<ElementRead> = s.union([
-  s.object({ method: s.enum(['textContent', 'innerText', 'inputValue', 'boundingBox', 'count', 'isVisible', 'isEnabled', 'isChecked', 'allTextContents']) }),
+  s.object({ method: s.enum(plainReadMethods) }),
   s.object({ method: s.literal('getAttribute'), name: s.string() }),
 ])
 
@@ -117,5 +120,5 @@ export function readRequestProblem(request: ReadRequest): string | undefined {
 
 /** Whether a read waits for exactly one element first, as Playwright's do, rather than reading the page as it is now. */
 export function readWaitsForOne(read: ElementRead): boolean {
-  return read.method !== 'count' && read.method !== 'isVisible' && read.method !== 'allTextContents'
+  return !['count', 'isVisible', 'isHidden', 'allTextContents', 'allInnerTexts'].includes(read.method)
 }

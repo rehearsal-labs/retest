@@ -3,6 +3,7 @@ import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { FileResult } from '../protocol/result.ts'
 import type { StopReason, StopSignal } from './contract.ts'
 import { failure, failureSchema, withAlso } from '../protocol/failures.ts'
+import { isRuleId, ruleTitle } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { warnedTestsNote } from '../protocol/warnings.ts'
 
@@ -65,6 +66,8 @@ export type RunFacts = {
    * Absent: a run with warnings and no failure passes.
    */
   strict?: true
+  /** The run is one share of a run whose selection has tests, so a share that drew none of them may pass. */
+  allowEmptyShare?: true
   files: readonly FileResult[]
 }
 
@@ -76,7 +79,8 @@ export type RunOutcome = { status: RunStatus; exitCode: ExitCode; complete: bool
  * caller stopped it with; 2 when nothing trustworthy came out, a host's check among it; 1 when a test failed its checks; 2 when anything
  * else did not finish cleanly, including a file whose process failed outside its tests, evidence the run required
  * that is missing or incomplete, and a test that passed with a rule's warning in a strict run; otherwise 0.
- * A test that passed with a warning counts as passed.
+ * A test that passed with a warning counts as passed. An unsteady test, which passed only on a retry, fails nothing, and
+ * a run that exits 0 with one is unsteady.
  *
  * @example runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files }).exitCode
  */
@@ -84,11 +88,11 @@ export function runOutcome(facts: RunFacts): RunOutcome {
   const counts = countTests(facts.files)
   const exitCode = decideExitCode(facts, counts)
   const problem = runFailure(facts, counts)
-  const outcome = { status: runStatus(exitCode), exitCode, complete: isComplete(facts), counts }
+  const outcome = { status: runStatus(exitCode, counts), exitCode, complete: isComplete(facts), counts }
   return problem === undefined ? outcome : { ...outcome, failure: problem }
 }
 
-/** How many tests ended each way. `skipped` is counted only when a test was skipped. */
+/** How many tests ended each way. `skipped` and `unsteady` are counted only when a test ended so. */
 export function countTests(files: readonly FileResult[]): Counts {
   const counts: Counts = { passed: 0, failed: 0, error: 0, notRun: 0, inconclusive: 0 }
   for (const test of files.flatMap((file) => file.tests)) addToCounts(counts, test.status)
@@ -103,6 +107,7 @@ export function countTests(files: readonly FileResult[]): Counts {
 export function addToCounts(counts: Counts, status: TestStatus): void {
   if (status === 'not_run') counts.notRun++
   else if (status === 'skipped') counts.skipped = (counts.skipped ?? 0) + 1
+  else if (status === 'unsteady') counts.unsteady = (counts.unsteady ?? 0) + 1
   else counts[status]++
 }
 
@@ -149,23 +154,28 @@ export function interruptedExitCode(signal: AbortSignal): 130 | 143 {
 
 function decideExitCode(facts: RunFacts, counts: Counts): ExitCode {
   if (facts.stoppedBy !== undefined) return stoppedExitCode(facts.stoppedBy)
-  if (testsRan(counts) === 0 || facts.outputFailures.length > 0 || facts.runFailures.length > 0 || (facts.hostFailures?.length ?? 0) > 0) return 2
+  if (facts.outputFailures.length > 0 || facts.runFailures.length > 0 || (facts.hostFailures?.length ?? 0) > 0) return 2
+  if (testsRan(counts) === 0) return isEmptyShare(facts, counts) ? 0 : 2
   if (counts.failed > 0) return 1
   if (counts.error > 0 || counts.notRun > 0 || counts.inconclusive > 0 || hasUnfinishedWork(facts.files) || facts.evidenceFailure !== undefined) return 2
   return warningsFailure(facts) === undefined ? 0 : 2
 }
 
+const isEmptyShare = (facts: RunFacts, counts: Counts): boolean => facts.allowEmptyShare === true && counts.notRun === 0 && !hasUnfinishedWork(facts.files) && facts.evidenceFailure === undefined
+
 // The run's own failure when a test passed with a rule's warning and the run is strict. It keeps the class a test with
-// no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass.
+// no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass. Its message names each
+// such test by its line, once, with the rule it did not meet.
 function warningsFailure(facts: RunFacts): Failure | undefined {
   if (facts.strict !== true) return undefined
-  const warnings = facts.files.flatMap((file) => file.tests).flatMap((test) => (test.status === 'passed' && test.warning !== undefined ? [test.warning] : []))
-  const warned = warnings.length
+  const warnedTests = facts.files.flatMap((file) => file.tests).flatMap((test) => (test.status === 'passed' && test.warning !== undefined ? [{ test, warning: test.warning }] : []))
+  const warned = warnedTests.length
   if (warned === 0) return undefined
   const tests = warned === 1 ? '1 test passed with a warning' : `${warned} tests passed with a warning`
   // The rules the warned tests did not meet, each once: R2 alone while it is the only rule that warns.
-  const rule = [...new Set(warnings.map((warning) => warning.rule))].sort().join(', ')
-  return { ...failure('no_assertions', `${tests}, and this run is strict. ${warnedTestsNote}`), details: { rule, warned } }
+  const rule = [...new Set(warnedTests.map(({ warning }) => warning.rule))].sort().join(', ')
+  const named = new Set(warnedTests.map(({ test, warning }) => `${test.location.file}:${test.location.line} ${[...(test.describePath ?? []), test.name].join(' › ')}: ${isRuleId(warning.rule) ? ruleTitle(warning.rule) : warning.rule}`))
+  return { ...failure('no_assertions', [`${tests}, and this run is strict. ${warnedTestsNote}`, ...named].join('\n')), details: { rule, warned } }
 }
 
 // The Failure the run was stopped with, what stopped the run before its tests, lost output, a file's process that
@@ -177,7 +187,7 @@ function runFailure(facts: RunFacts, counts: Counts): Failure | undefined {
   const warnings = warningsFailure(facts)
   const [first, ...rest] = [...stopped, ...facts.runFailures, ...(facts.hostFailures ?? []), ...facts.outputFailures, ...processFailures(facts.files), ...evidence, ...(warnings === undefined ? [] : [warnings])]
   if (first !== undefined) return withAlso(first, rest)
-  if (facts.stoppedBy !== undefined || testsRan(counts) > 0) return undefined
+  if (facts.stoppedBy !== undefined || testsRan(counts) > 0 || isEmptyShare(facts, counts)) return undefined
   return whyNothingRan(facts.files)
 }
 
@@ -196,7 +206,7 @@ function whyNothingRan(files: readonly FileResult[]): Failure {
 }
 
 function testsRan(counts: Counts): number {
-  return counts.passed + counts.failed + counts.error + counts.inconclusive
+  return counts.passed + counts.failed + counts.error + counts.inconclusive + (counts.unsteady ?? 0)
 }
 
 // A file that failed collection has a failure too.
@@ -204,10 +214,10 @@ function hasUnfinishedWork(files: readonly FileResult[]): boolean {
   return files.some((file) => file.failure !== undefined || file.tests.some((test) => (test.cleanupFailures?.length ?? 0) > 0))
 }
 
-function runStatus(exitCode: ExitCode): RunStatus {
+export function runStatus(exitCode: ExitCode, counts: Counts): RunStatus {
   switch (exitCode) {
     case 0:
-      return 'passed'
+      return (counts.unsteady ?? 0) > 0 ? 'unsteady' : 'passed'
     case 1:
       return 'failed'
     case 2:
@@ -222,6 +232,6 @@ function runStatus(exitCode: ExitCode): RunStatus {
 // ended cleanly and every output was kept.
 function isComplete(facts: RunFacts): boolean {
   if (facts.stoppedBy !== undefined || facts.outputFailures.length > 0 || facts.runFailures.length > 0 || (facts.hostFailures?.length ?? 0) > 0 || facts.evidenceFailure !== undefined) return false
-  const settled: readonly TestStatus[] = ['passed', 'failed', 'skipped']
+  const settled: readonly TestStatus[] = ['passed', 'failed', 'skipped', 'unsteady']
   return facts.files.every((file) => file.failure === undefined && file.tests.every((test) => settled.includes(test.status)))
 }

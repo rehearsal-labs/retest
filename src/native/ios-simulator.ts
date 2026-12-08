@@ -1,4 +1,5 @@
 import type { AppBuild, NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../driver/contract.ts'
+import type { FrameFormat } from '../media/protocol.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ExecutorBuild, NativePinSet } from './executors.ts'
 import type { AppBundle, PinnedExecutionIdentity, SimulatorDevice } from './identity.ts'
@@ -8,15 +9,15 @@ import type { ScopedSource } from './source-scope.ts'
 import type { ExecutorAppState, ExecutorSession, RequestBounds } from './webdriver-client.ts'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { imageSize } from '../media/playwright-ffmpeg.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { freePort, holdPort, isListening, screenStreamRefused, startExecutor, watchExecutor } from './executor-process.ts'
-import { checkXcode, nativePins } from './executors.ts'
+import { checkXcode, nativePins, refused } from './executors.ts'
 import { appNames, nativeExecutionIdentity, readAppBundle, runtimeIdentity } from './identity.ts'
 import { childEnvironment, commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, recordedIdentity, runCommand } from './processes.ts'
 import { iosSimulatorResetPolicy } from './reset-policy.ts'
@@ -159,17 +160,6 @@ export async function installOnSimulator(tools: NativeTools, udid: string, appPa
   return simctl(tools, ['install', udid, appPath], bounds)
 }
 
-/** Launches an installed app with simctl, outside XCTest, with its arguments and its environment through simctl's prefix. */
-export async function launchOnSimulator(tools: NativeTools, udid: string, bundleId: string, launch: LaunchSpec, bounds: RequestBounds): Promise<CommandResult> {
-  const environment = Object.fromEntries(Object.entries(launch.environment).map(([name, value]) => [`SIMCTL_CHILD_${name}`, value]))
-  return runCommand(tools.xcrun, ['simctl', 'launch', udid, bundleId, ...launch.arguments], { ...bounds, environment, hiddenVariables: tools.hiddenVariables })
-}
-
-/** Terminates an app on a simulator with simctl. */
-export async function terminateOnSimulator(tools: NativeTools, udid: string, bundleId: string, bounds: RequestBounds): Promise<CommandResult> {
-  return simctl(tools, ['terminate', udid, bundleId], bounds)
-}
-
 /**
  * Whether an app's process runs on a simulator, from the simulator's own launchd: a running app is listed as
  * `UIKitApplication:<bundle id>[…]` with its pid. A simulator's processes are the Mac's own, so each comes with its
@@ -191,11 +181,6 @@ export async function simulatorAppProcesses(tools: NativeTools, udid: string, bu
   return { ok: true, running: processes.length > 0, pids: processes.map((entry) => entry.pid), processes }
 }
 
-/** Erases a shut-down simulator's contents and settings. */
-export async function eraseSimulator(tools: NativeTools, udid: string, bounds: RequestBounds): Promise<CommandResult> {
-  return simctl(tools, ['erase', udid], bounds)
-}
-
 /** Shuts a simulator down; one already shut down counts as done. */
 export async function shutdownSimulator(tools: NativeTools, udid: string, bounds: RequestBounds): Promise<Failure | undefined> {
   const result = await simctl(tools, ['shutdown', udid], bounds)
@@ -209,19 +194,20 @@ export async function deleteSimulator(tools: NativeTools, udid: string, bounds: 
 }
 
 /**
- * A PNG of the simulator's display, read by simctl: a capture source of its own, apart from WebDriverAgent's.
+ * A PNG or JPEG of the simulator's display, read by simctl through a file in `folder`: a capture source of its own.
  *
- * @example await simulatorScreenshot(systemTools, udid, { timeoutMs: 15_000 })
+ * @example await simulatorScreenshot(systemTools, udid, folder, { timeoutMs: 15_000 })
  */
-export async function simulatorScreenshot(tools: NativeTools, udid: string, bounds: RequestBounds): Promise<{ readonly ok: true; readonly png: Uint8Array } | { readonly ok: false; readonly result: CommandResult }> {
-  const folder = await mkdtemp(join(tmpdir(), 'retest-simctl-io-'))
+export async function simulatorScreenshot(tools: NativeTools, udid: string, folder: string, bounds: RequestBounds, format: FrameFormat = 'png'): Promise<{ readonly ok: true; readonly image: Uint8Array } | { readonly ok: false; readonly result: CommandResult }> {
+  const path = join(folder, `display-${randomBytes(6).toString('hex')}.${format === 'png' ? 'png' : 'jpg'}`)
   try {
-    const path = join(folder, 'display.png')
-    const result = await simctl(tools, ['io', udid, 'screenshot', '--type=png', path], bounds)
+    const result = await simctl(tools, ['io', udid, 'screenshot', `--type=${format}`, path], bounds)
     if (result.code !== 0) return { ok: false, result }
-    return { ok: true, png: new Uint8Array(await readFile(path)) }
+    const image = new Uint8Array(await readFile(path).catch(() => Buffer.alloc(0)))
+    if (imageSize(format, image) === undefined) return { ok: false, result: { ...result, stderr: `It wrote no ${format === 'png' ? 'PNG' : 'JPEG'} image at ${path}.` } }
+    return { ok: true, image }
   } finally {
-    await rm(folder, { recursive: true, force: true })
+    await rm(path, { force: true })
   }
 }
 
@@ -268,7 +254,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
   readonly #sessions = new SerialLane()
   readonly #open = new Set<NativeAppSession>()
   readonly #listeners = new Set<(reason: string) => void>()
-  readonly #folder: string
+  readonly folder: string
   readonly #lastResort: () => void
   readonly #stopWatch: () => void
   #lost: string | undefined
@@ -368,7 +354,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
     this.#executorProcesses = [parts.xcodebuild, ...parts.runnerApps]
     this.#processIds = this.#executorProcesses.map((entry) => entry.pid)
     this.#runner = parts.runner
-    this.#folder = parts.folder
+    this.folder = parts.folder
     this.#lastResort = parts.lastResort
     this.#client = new ExecutorClient({ executor: 'webdriveragent', host: '127.0.0.1', port: parts.port })
     this.#stopWatch = watchExecutor(parts.runnerApps.map((entry) => entry.pid), (pid, problem) => {
@@ -465,7 +451,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
     problems.push(...(await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses)))
     problems.push(...(await this.#runner.finishOutput(deadline.commandTimeoutMs)))
     process.off('exit', this.#lastResort)
-    await rm(this.#folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.#folder}: ${errorMessage(error)}`))
+    await rm(this.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.folder}: ${errorMessage(error)}`))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
   }
 
@@ -659,10 +645,10 @@ class IosAppDriver implements NativeAppDriver {
     return simulatorAppProcesses(this.#tools, this.#runtime.udid, this.bundle.bundleId, bounds)
   }
 
-  async capture(source: CaptureSource, bounds: RequestBounds): Promise<DriverAnswer<Uint8Array>> {
+  async capture(source: CaptureSource, bounds: RequestBounds, format?: FrameFormat): Promise<DriverAnswer<Uint8Array>> {
     if (source === 'executor-screen') return this.#executor.screenshot(bounds)
-    const taken = await simulatorScreenshot(this.#tools, this.#runtime.udid, bounds)
-    if (taken.ok) return { status: 'answered', value: taken.png, durationMs: 0 }
+    const taken = await simulatorScreenshot(this.#tools, this.#runtime.udid, this.#runtime.folder, bounds, format)
+    if (taken.ok) return { status: 'answered', value: taken.image, durationMs: 0 }
     return { status: 'failed', failure: simctlFailure('xcrun simctl io screenshot', taken.result), input: 'not_sent' }
   }
 
@@ -718,10 +704,6 @@ async function simctlJson(tools: NativeTools, args: readonly string[], bounds: R
 
 function simctlFailure(name: string, result: CommandResult): Failure {
   return { class: result.cleanupProblems.length > 0 ? 'cleanup_failed' : result.timedOut ? 'timeout' : 'setup_failed', message: describeCommand(name, result) }
-}
-
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
-  return { ok: false, failure: { class: 'setup_failed', message } }
 }
 
 // Marks a refusal that came before any simulator could exist and left nothing running.

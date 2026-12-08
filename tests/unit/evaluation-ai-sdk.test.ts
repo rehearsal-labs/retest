@@ -179,7 +179,7 @@ test('judged', async () => {
 })
 `,
   })
-  const ordinary = await runProject(root, { files: ['tests/sdk.retest.ts'], selection: { grep: 'ordinary' } })
+  const ordinary = await runProject(root, { files: ['tests/sdk.retest.ts'], selection: { grep: 'ordinary' }, strict: false })
   const judged = await runProject(root, { files: ['tests/sdk.retest.ts'] })
 
   test('runs ordinary tests without the packages: the adapter is not loaded until a check names the judge', () => {

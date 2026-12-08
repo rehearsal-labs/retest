@@ -15,6 +15,7 @@ import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readScreenshotCall } from '../../src/assertions/screenshot.ts'
 import { ScreenshotLoopSource } from '../../src/media/capture.ts'
+import { decidePixels, defaultAppPixelRules } from '../../src/media/policy.ts'
 import { allowedPixels, baselineFile, maskRgb, screenshotCheck, screenshotCheckProblem, screenshotNameProblem, screenshotRequestProblem } from '../../src/protocol/screenshot.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptScreenshots, ScreenshotBaselines } from '../../src/runner/screenshot-baselines.ts'
@@ -169,11 +170,12 @@ describe('screenshot checks and baselines', () => {
     assert.ok(!broken.ok && !broken.missing && /is not a picture Retest reads: The file is not a PNG/.test(broken.problem))
   })
 
-  test('two checks of one name keep their own pictures until each is judged, settle only 100 ms apart, and an unreadable picture ends the check', async (t) => {
+  test('two checks of one name keep their own pictures until each is judged, settle only 100 ms apart, a marked session attaches none, and an unreadable picture ends the check', async (t) => {
     const folder = mkdtempSync(join(tmpdir(), 'retest-pictures-'))
     t.after(() => rmSync(folder, { recursive: true, force: true }))
     const store = RunStore.create(join(folder, 'run'))
     t.after(() => store.close())
+    let marked = false
     const context: PagesContext = {
       store,
       timeouts: defaultTimeouts,
@@ -186,6 +188,7 @@ describe('screenshot checks and baselines', () => {
       redact: (text) => text,
       testId: 'tests/a.retest.ts > a',
       attemptId: 'attempt1',
+      pixels: { decide: (identity, use) => decidePixels(defaultAppPixelRules, marked, identity.app, use) },
     }
     const browser = new FakeBrowser({}, { executablePath: '/fake/chromium', logFile: join(folder, 'browser.log'), headless: true })
     const red = { width: 2, height: 1, data: Uint8Array.of(255, 0, 0, 255, 255, 0, 0, 255) }
@@ -227,6 +230,9 @@ describe('screenshot checks and baselines', () => {
     const judgedA = screenshots.settle({ passed: false, check: { matcher: 'toHaveScreenshot', name: 'page' }, observationId: 'o4' })
     assert.deepEqual(judgedA.attachments?.map((attachment) => attachment.name), ['actual'])
     assert.deepEqual(readPng(readFileSync(join(store.directory, judgedA.attachments?.[0]?.path ?? ''))).data, red.data)
+    // The same failed check of a marked session leaves no picture for the card to name.
+    marked = true
+    assert.deepEqual(screenshots.settle({ passed: false, check: { matcher: 'toHaveScreenshot', name: 'page' }, observationId: 'o8' }), {})
     const unreadable = await look('broken', 'o7')
     assert.match(unreadable.unreadable ?? '', /^The browser's picture of broken is not a PNG Retest reads: The file is not a PNG/)
     assert.equal(screenshotCheck({ matcher: 'toHaveScreenshot', name: 'page' }).done(unreadable), true)
@@ -353,16 +359,15 @@ describe('screenshot loop capture', () => {
     }
   }
 
-  type Run = { start: StartCapture; frames: CapturedFrame[]; gaps: SourceGap[]; ended: string[]; clock: { now: number }; withheld: { now: boolean } }
+  type Run = { start: StartCapture; frames: CapturedFrame[]; gaps: SourceGap[]; ended: string[]; clock: { now: number } }
 
   function run(fps = 10): Run {
     const frames: CapturedFrame[] = []
     const gaps: SourceGap[] = []
     const ended: string[] = []
     const clock = { now: 0 }
-    const withheld = { now: false }
-    const start: StartCapture = { fps, clock: () => clock.now, deliver: (frame) => frames.push(frame), ended: (reason) => ended.push(reason), timeoutMs: 1000, gap: (gap) => gaps.push(gap), withheld: () => withheld.now }
-    return { start, frames, gaps, ended, clock, withheld }
+    const start: StartCapture = { fps, clock: () => clock.now, deliver: (frame) => frames.push(frame), ended: (reason) => ended.push(reason), timeoutMs: 1000, gap: (gap) => gaps.push(gap) }
+    return { start, frames, gaps, ended, clock }
   }
 
   // Lets the loop's promises settle.
@@ -491,23 +496,6 @@ describe('screenshot loop capture', () => {
       const stats = await source.stop(100)
       assert.equal(stats.skippedTicks, 2, 'ticks at 200 and 300 ms passed wholly while the capture was out; 400 ms was served late')
       assert.equal(stats.delivered, 3)
-    })
-
-    test('while frames are withheld no capture is asked for, and the ticks are counted apart', async (t) => {
-      const target = new FakeTarget()
-      const capture = run(10)
-      const source = await started(t, target, capture)
-      capture.withheld.now = true
-      await advance(t, capture, 100)
-      await advance(t, capture, 100)
-      assert.equal(target.waiting, 0)
-      capture.withheld.now = false
-      await advance(t, capture, 100)
-      assert.equal(target.waiting, 1)
-      target.answer()
-      await settle()
-      const stats = await source.stop(100)
-      assert.deepEqual([stats.withheldTicks, stats.skippedTicks, stats.delivered], [2, 0, 2])
     })
   })
 

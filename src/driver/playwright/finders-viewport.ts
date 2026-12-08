@@ -1,7 +1,7 @@
 import type { Schema } from '../../protocol/schema.ts'
 import { s } from '../../protocol/schema.ts'
 
-// Lane D2, `toBeInViewport`: what a person could see of an element, as Playwright's check reads it through an
+// `toBeInViewport`: what a person could see of an element, as Playwright's check reads it through an
 // IntersectionObserver with no root, whose root is the top page's viewport. Each document on the way reads its own part
 // in Playwright's own world (finders-states.ts): the element's box and the part of it its document shows, and, for each
 // frame on the path, where the frame's document starts and the part of the frame its parent shows. Here, in Retest's own

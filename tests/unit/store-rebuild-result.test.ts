@@ -13,7 +13,8 @@ import { runResultSchema } from '../../src/protocol/result.ts'
 import { eventsFile, resultFile, testId } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { readEvents, readRunFolder, RunFolderReadError } from '../../src/store/read-run-folder.ts'
-import { rebuildRecordedResult, rebuildResult } from '../../src/store/rebuild-result.ts'
+import { rebuildResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
@@ -156,6 +157,21 @@ describe('reading run folders and rebuilding results', () => {
       assert.equal(saves?.failure?.class, 'check_failed')
       assert.deepEqual(saves?.evidence, [{ kind: 'screenshot', path: 'artifacts/saves-a-task-failure.png' }])
       assert.equal(saves?.assertionCount, 1)
+    })
+
+    test('a run cut off during a retry keeps the first attempt as it finished, and counts the retry', () => {
+      const events = failingRun(root)
+      const ended = events.findIndex((event) => event.type === 'test.finished')
+      const started = events.find((event) => event.type === 'test.started')
+      assert.ok(started?.type === 'test.started')
+      const retry: RetestEvent[] = [
+        { ...started, attemptId: 'attempt-2', retry: 1 },
+        ...stamp([{ type: 'evidence.captured', testId: started.testId, attemptId: 'attempt-2', session: 'page', kind: 'screenshot', path: 'artifacts/retry.png', reason: 'failure' }]),
+      ]
+      const cut = [...events.slice(0, ended + 1), ...retry].map((event, sequence) => ({ ...event, sequence }))
+      const saves = rebuildResult(cut).files[0]?.tests[0]
+      assert.deepEqual(saves?.evidence, [{ kind: 'screenshot', path: 'artifacts/saves-a-task-failure.png' }])
+      assert.deepEqual([saves?.attemptId, saves?.status, saves?.failure?.class, saves?.attempts], ['attempt-1', 'failed', 'check_failed', 2])
     })
 
     test('a file whose process failed keeps that failure, even when the run stopped before it finished', () => {

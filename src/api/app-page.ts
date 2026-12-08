@@ -6,7 +6,7 @@ import type { AppDialog } from './dialog.ts'
 import type { InboxLink } from './inbox.ts'
 import type { PlaywrightPage } from './raw-page.ts'
 import type { BuiltRecipe, HeldLocator } from './locator-recipes.ts'
-import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
+import type { Alert, ApiRequest, BrowserContext, Clock, Download, FileChooser, Frame, Locator, Mouse, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection, WebStorage } from './page.ts'
 import type { PointerOptions } from '../protocol/pointer.ts'
 import type { PointerOptionName } from './action-options.ts'
 import type { ActionCommand, TestRun } from './test-run.ts'
@@ -33,6 +33,7 @@ import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
 import { leftOutForm, leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
+import { pageClock, pageMouse, pageRequest, pageStorage, setStorageState, storageCall, storageState } from './page-calls.ts'
 import { route, unroute, unrouteAll } from './route.ts'
 import { Secret } from './secret.ts'
 import { waitForEvent } from './wait-for-event.ts'
@@ -65,6 +66,11 @@ const swipeDirections: ReadonlySet<unknown> = new Set<SwipeDirection>(['up', 'do
 export class AppPage implements Page<true> {
   readonly keyboard: AppKeyboard
   readonly alert: AppAlert
+  readonly mouse: Mouse
+  readonly clock: Clock
+  readonly request: ApiRequest
+  readonly localStorage: WebStorage
+  readonly sessionStorage: WebStorage
   readonly #run: TestRun
   readonly #app: string
   readonly #dialect: LocatorDialect | undefined
@@ -80,6 +86,11 @@ export class AppPage implements Page<true> {
     this.#dialect = dialect
     this.keyboard = new AppKeyboard({ run, app })
     this.alert = new AppAlert({ run, app })
+    this.mouse = pageMouse({ run, app })
+    this.clock = pageClock({ run, app })
+    this.request = pageRequest({ run, app })
+    this.localStorage = pageStorage({ run, app }, 'localStorage')
+    this.sessionStorage = pageStorage({ run, app }, 'sessionStorage')
   }
 
 
@@ -88,7 +99,7 @@ export class AppPage implements Page<true> {
     const location = this.#run.location()
     const { command, call } = navigationOptions(this.#run, 'goto', options)
     const link = inboxLinkReference(url)
-    // Lane D9: a link from an inbox can carry a token, and a test with raw access could read it from the page's address.
+    // A link from an inbox can carry a token, and a test with raw access could read it from the page's address.
     if (link !== undefined && this.#run.raw) throw this.#run.fail(withLocation(rawTestSecret('goto() of a link from an inbox'), location))
     if (link !== undefined) return this.#run.action(this.#app, { kind: 'goto', url: link, ...command }, location, call)
     if (typeof url !== 'string') throw misuse(`goto() takes a URL string, received ${formatValue(url)}.`, this.#run)
@@ -126,6 +137,18 @@ export class AppPage implements Page<true> {
   locator(selector: string | NativeLocatorStep, options?: unknown): AppLocator {
     return withOptions(this.#locator(locatorArgumentRecipe(selector)), options)
   }
+
+  // Playwright's page reads by selector: each is the same read of page.locator(selector).
+  readonly getAttribute = (selector: string, name: string, options?: unknown): Promise<string | null> => this.locator(selector).getAttribute(name, options)
+  readonly textContent = (selector: string, options?: unknown): Promise<string> => this.locator(selector).textContent(options)
+  readonly innerText = (selector: string, options?: unknown): Promise<string> => this.locator(selector).innerText(options)
+  readonly inputValue = (selector: string, options?: unknown): Promise<string> => this.locator(selector).inputValue(options)
+  readonly isVisible = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isVisible(options)
+  readonly isHidden = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isHidden(options)
+  readonly isEnabled = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isEnabled(options)
+  readonly isDisabled = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isDisabled(options)
+  readonly isEditable = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isEditable(options)
+  readonly isChecked = (selector: string, options?: unknown): Promise<boolean> => this.locator(selector).isChecked(options)
 
   frameLocator(selector: string): AppFrame {
     return this.frame(this.#locator(selectorRecipe(selector)))
@@ -281,7 +304,7 @@ export class AppPage implements Page<true> {
     return swipe({ run: this.#run, app: this.#app }, direction, options)
   }
 
-  // Lane D9: Playwright's own page for this app's page, which the test's process joins; refused by name in a test that
+  // Playwright's own page for this app's page, which the test's process joins; refused by name in a test that
   // did not ask for raw access.
   raw(): Promise<PlaywrightPage> {
     return this.#run.rawPage(this.#app, this.#run.location())
@@ -329,13 +352,21 @@ export class AppPage implements Page<true> {
  * them. It is reached through the app's page, and the parent finds the context by that page.
  */
 export class AppContext implements BrowserContext {
+  readonly request: ApiRequest
   readonly #run: TestRun
   readonly #app: string
 
   constructor(run: TestRun, app: string) {
     this.#run = run
     this.#app = app
+    this.request = pageRequest({ run, app })
   }
+
+  readonly cookies: BrowserContext['cookies'] = (urls) => storageCall({ run: this.#run, app: this.#app }, 'cookies', urls)
+  readonly addCookies: BrowserContext['addCookies'] = (cookies) => storageCall({ run: this.#run, app: this.#app }, 'addCookies', cookies)
+  readonly clearCookies: BrowserContext['clearCookies'] = (options) => storageCall({ run: this.#run, app: this.#app }, 'clearCookies', options)
+  readonly storageState: BrowserContext['storageState'] = (options) => storageState({ run: this.#run, app: this.#app }, options)
+  readonly setStorageState: BrowserContext['setStorageState'] = (state) => setStorageState({ run: this.#run, app: this.#app }, state)
 
   route(pattern: unknown, answer: unknown): Promise<void> {
     return route({ run: this.#run, app: this.#app, scope: 'context' }, pattern, answer)
@@ -435,7 +466,7 @@ export class AppLocator implements Locator<true> {
     const location = run.location()
     // A code from an inbox is a secret too, so it is told apart first.
     const code = inboxCodeReference(value)
-    // Lane D9: a test with raw access holds Playwright's page and could read the field, so it is typed no secret (R1).
+    // A test with raw access holds Playwright's page and could read the field, so it is typed no secret (R1).
     if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("fill() of an inbox message's code"), location))
     if (code !== undefined) return run.action(app, { kind: 'fill', locator: recipe, value: code }, location, options)
     if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`fill() of secret(${JSON.stringify(value.name)})`), location))
@@ -630,6 +661,22 @@ export class AppLocator implements Locator<true> {
 
   isEnabled(options?: unknown): Promise<boolean> {
     return readElement(this.#target, { method: 'isEnabled' }, options, asYesNo)
+  }
+
+  isHidden(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isHidden' }, options, asYesNo)
+  }
+
+  isDisabled(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isDisabled' }, options, asYesNo)
+  }
+
+  isEditable(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isEditable' }, options, asYesNo)
+  }
+
+  allInnerTexts(): Promise<string[]> {
+    return readElement(this.#target, { method: 'allInnerTexts' }, undefined, asTexts)
   }
 
   isChecked(options?: unknown): Promise<boolean> {

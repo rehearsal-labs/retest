@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { retestEventSchema } from '../../src/protocol/events.ts'
 import { failure } from '../../src/protocol/failures.ts'
+import { locatorCheck } from '../../src/protocol/locator-checks.ts'
 import { pageTitleLimit, titleReadLimit } from '../../src/protocol/page-facts.ts'
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { learnedSoFar, Redactor } from '../../src/runner/redactor.ts'
@@ -118,6 +119,7 @@ describe('redaction', () => {
       const redacted = redactor.redactFields(retestEventSchema, event)
       assert.deepEqual(redacted, {
         ...event,
+        locator: { by: 'testId', value: '{{password}}-field' },
         pageUrl: 'http://{{password}}.test/{{password}}',
         failure: {
           ...event.failure,
@@ -305,8 +307,8 @@ describe('redaction', () => {
       assert.deepEqual(redactor.redactFields(retestEventSchema, named), named, "a test's name is an identifier")
     })
 
-    // A locator's text and name are matched against the page's own text, so a test could have copied a value into one.
-    test("redacts a locator's text and name wherever a locator is recorded, and leaves a test id and every other name alone", () => {
+    // A locator's text, name and test id are matched against the page's own text, so a test could have copied a value into one.
+    test("redacts a locator's text, name and test id wherever a locator is recorded, a step's name and a download's names, and leaves every other name alone", () => {
       const redactor = taught({ password: 'hunter2' })
       const stamp = { schemaVersion: 1, runId: 'run', sequence: 0, time: '', elapsedMs: 0, origin: 'parent' } as const
       const scope = { testId: 'tests/a.retest.ts > hunter2', attemptId: 'a', session: 'page' }
@@ -314,7 +316,7 @@ describe('redaction', () => {
         [{ by: 'text', text: 'Signed in as hunter2' }, { by: 'text', text: 'Signed in as {{password}}' }],
         [{ by: 'label', text: 'hunter2', exact: false }, { by: 'label', text: '{{password}}', exact: false }],
         [{ by: 'role', role: 'button', name: 'Forget hunter2' }, { by: 'role', role: 'button', name: 'Forget {{password}}' }],
-        [{ by: 'testId', value: 'hunter2' }, { by: 'testId', value: 'hunter2' }],
+        [{ by: 'testId', value: 'hunter2' }, { by: 'testId', value: '{{password}}' }],
       ] as const
       for (const [locator, hidden] of locators) {
         const failed: RetestEvent = { ...stamp, ...scope, type: 'action.failed', command: 'click', locator, durationMs: 1, failure: { class: 'usage', message: 'refused' } }
@@ -325,7 +327,9 @@ describe('redaction', () => {
         assert.deepEqual(judged.type === 'assertion.failed' ? judged.locator : undefined, hidden)
       }
       const step: RetestEvent = { ...stamp, ...scope, type: 'step.started', stepId: 'step-1', name: 'types hunter2' }
-      assert.deepEqual(redactor.redactFields(retestEventSchema, step), step, "a step's name is an identifier")
+      assert.deepEqual(redactor.redactFields(retestEventSchema, step), { ...step, name: 'types {{password}}' }, "a step's name is written by a test")
+      const download: RetestEvent = { ...stamp, ...scope, type: 'download', sessionId: 'a:page', suggestedFilename: 'hunter2.csv', url: 'http://127.0.0.1/file', state: 'completed', path: 'downloads/hunter2.csv', size: 1 }
+      assert.deepEqual(redactor.redactFields(retestEventSchema, download), { ...download, suggestedFilename: '{{password}}.csv', path: 'downloads/{{password}}.csv' })
     })
 
     test('says whether text holds a whole value it knows, as a locator compares text: whitespace read as one space, and in any case when not exact', () => {
@@ -534,6 +538,13 @@ describe('redaction', () => {
       })
     })
 
+    test("a response's header names hide each value once, the longest first, in any letter case", () => {
+      const redactor = taught({ tok: 'longsecret', other: 'tok' })
+      const response = { url: 'http://127.0.0.1:4173/api', status: 200, statusText: 'OK', headers: { 'X-LongSecret': 'tok', 'x-tok': '1' }, body: '' }
+      const redacted = redactor.redactCommandResult({ ok: true, kind: 'request', response })
+      assert.deepEqual(redacted.ok && redacted.kind === 'request' ? redacted.response.headers : undefined, { 'x-{{tok}}': '{{other}}', 'x-{{other}}': '1' })
+    })
+
     test('a look at the page has its address, title and base URL redacted, and a title that cleans to nothing reads as empty', () => {
       const redactor = taught({ password: 'hunter2' })
       const look: CommandResult = {
@@ -556,7 +567,7 @@ describe('redaction', () => {
       assert.deepEqual(unread.ok && unread.kind === 'observePage' ? unread.observation.title : undefined, null, 'a title not read stays unread')
     })
 
-    test("a locator's CSS selector and pattern are free text in every step, and a test id is not", () => {
+    test("a locator's CSS selector, pattern and test id are free text in every step", () => {
       const redactor = taught({ password: 'hunter2' })
       const locator: LocatorRecipe = {
         by: 'css',
@@ -573,7 +584,7 @@ describe('redaction', () => {
         selector: 'input[value="{{password}}"]',
         within: [
           { by: 'role', role: 'dialog', name: { pattern: 'for {{password}}', flags: 'i' } },
-          { by: 'testId', value: 'hunter2' },
+          { by: 'testId', value: '{{password}}' },
         ],
       })
     })
@@ -600,7 +611,7 @@ describe('redaction', () => {
           { by: 'xpath', selector: '//li[text()="{{password}}"]' },
           {
             by: 'filter',
-            has: [{ by: 'altText', text: '{{password}} logo' }, { by: 'testId', value: 'hunter2' }],
+            has: [{ by: 'altText', text: '{{password}} logo' }, { by: 'testId', value: '{{password}}' }],
             hasText: '{{password}}',
             hasNotText: { pattern: '{{password}}$', flags: '' },
           },
@@ -680,6 +691,36 @@ describe('redaction', () => {
         kind: 'click',
         page: { url: 'http://127.0.0.1:4173/', title: 'x'.repeat(pageTitleLimit) },
       })
+    })
+
+    test("leaves a page's text that ends with the cut mark as it is, so a check judges what the page showed", () => {
+      const redactor = taught({ password: 'password123' })
+      const shown = 'Enter your password…'
+      assert.equal(redactor.redact(shown), shown)
+      const observed = redactor.redactCommandResult({ ok: true, kind: 'observe', observation: { count: 1, visible: true, text: shown, value: null, checked: null, enabled: true, items: [], itemsTruncated: false } })
+      assert.ok(observed.ok && observed.kind === 'observe')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: shown }).passes(observed.observation), true, 'the right check passes')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: shown, not: true }).passes(observed.observation), false, 'its negation fails')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: 'Enter your {{password}}…' }).passes(observed.observation), false, 'a check of the placeholder fails')
+    })
+
+    test("hides in a step record's text cut past 200 characters the longest start of a value its end keeps, and nothing in a shorter one", () => {
+      const redactor = taught({ s1: 'bor-999999', s2: 'harbor-777777', password: 'password123', tricky: '{{password}}!' })
+      const long = (end: string): string => `${'Lamp '.repeat(40)}${end}…`
+      assert.equal(redactor.redactCut(long('Token harbor')), long('Token {{s2}}'), 'the longest start wins')
+      assert.equal(redactor.redactCut(long('Token har')), long('Token {{s2}}'), 'three characters are a start')
+      assert.equal(redactor.redactCut(long('Token ha')), long('Token ha'), 'two are not')
+      assert.equal(redactor.redactCut(long('Signed in as password123')), long('Signed in as {{password}}'), 'a whole value is hidden as everywhere')
+      assert.equal(redactor.redactCut(long('Enter your {{password}}')), long('Enter your {{password}}'), 'an end that is a placeholder is left as it is')
+      for (const short of ['Token harbor…', 'Enter your password…', 'pass…']) assert.equal(redactor.redactCut(short), short, `${short} is under 200 characters`)
+    })
+
+    test('hides the start of a value at the end of a cut text a placeholder made shorter, or that a placeholder sits inside', () => {
+      const redactor = taught({ k1: 'alpha-long-key-0123456789', k2: 'bravo-cut-val-9876543210', knownA: 'known-a-value-11', fp: 'fp3mid-{{knownA}}-8833' })
+      const shortened = `P {{k1}} ${'m'.repeat(170)} bravo-cut-…`
+      assert.ok(shortened.length < 200)
+      assert.equal(redactor.redactCut(shortened), `P {{k1}} ${'m'.repeat(170)} {{k2}}…`)
+      assert.equal(redactor.redactCut(`${'Lamp '.repeat(40)}fp3mid-{{knownA}}…`), `${'Lamp '.repeat(40)}{{fp}}…`)
     })
 
     test('returns the same value while it knows no secret', () => {

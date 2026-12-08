@@ -4,7 +4,7 @@ import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { app, chrome, chromium, defineConfig, electron, env, firefox, webkit } from '../../src/config/define.ts'
-import { deviceNames, emulationFor, isDeviceName } from '../../src/config/devices.ts'
+import { deviceNames, emulationFor } from '../../src/config/devices.ts'
 import { agentDeviceTarget, describeAndroidDevice, nativeRuntimeKey } from '../../src/config/native-targets.ts'
 import { playwrightDeviceNames } from '../../src/config/playwright-devices.ts'
 import { validateConfig } from '../../src/config/validate.ts'
@@ -265,13 +265,13 @@ describe('browser context settings and device names', () => {
         }),
         [
           'apps.web.recordHar: is refused: a HAR file keeps every request and answer, a typed secret among them, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder',
-          'apps.web.recordVideo: is refused: Playwright would record the page with nothing held back, a typed secret among it (R1). Set recording: { record: true } in the config, and Retest records the run with secrets held back',
+          'apps.web.recordVideo: is refused: Retest records the run itself. Set recording: { record: true } in the config instead',
           "apps.web.tracesDir: is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder",
           "apps.web.tracing: is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder",
           "apps.web.trace: is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). Retest keeps its own record of every step and request in the run folder",
-          'apps.web.ignoreHTTPSErrors: is refused: Retest never ignores certificate errors (R1), since an app with a broken certificate would pass and a secret could reach a server nobody checked. Fix the certificate, or trust its authority on this machine',
+          'apps.web.ignoreHTTPSErrors: is refused: an app with a broken certificate must not pass. Fix the certificate, or trust its authority on this machine',
           'apps.web.extraHTTPHeaders: is refused for now: Playwright sends extra headers to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Leave out extraHTTPHeaders',
-          "apps.web.clientCertificates: is refused for now: Playwright answers with a client certificate through a proxy of its own that makes the browser accept every site's certificate, and Retest never ignores certificate errors (R1). Leave out clientCertificates",
+          'apps.web.clientCertificates: is refused for now: with it, Playwright makes the browser accept every certificate. Leave out clientCertificates',
           'apps.web.bypassCSP: bypassCSP is not in Retest.',
         ],
       )
@@ -344,10 +344,6 @@ describe('devices', () => {
     assert.equal(emulationFor('Pixel 9', '154').viewport.width, 412)
   })
 
-  test('isDeviceName knows the table and nothing else', () => {
-    assert.equal(isDeviceName('Pixel 9'), true)
-    for (const name of ['pixel 9', 'Pixel 99', 'iPhone', '', 'constructor']) assert.equal(isDeviceName(name), false, name)
-  })
 })
 
 // Lane D5 (C-076): the typed list of Playwright's devices is the table of the Playwright release Retest runs, so a
@@ -500,36 +496,13 @@ describe('Electron targets', () => {
       assert.equal(lines.join('\n').includes('/home/someone'), false, 'no message quotes the value an argument carries')
     })
 
-    test("Chromium's logging switches in any form, which would copy the windows' console lines out, naming the switch alone", () => {
-      const args = ['--enable-logging', '--enable-logging=file', '--enable-logging=stderr', '-enable-logging=/home/someone/app.log', '--log-file=/home/someone/app.log', '-log-file', '--tasks=3', 'enable-logging']
-      const lines = problems({ apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args }) } })
-      const message = (name: string): string => `Retest keeps Chromium's logging off in the app, as it keeps Electron's logging variables from it, so the app takes no ${name}`
-      assert.deepEqual(lines, [
-        `apps.desktop.args[0]: ${message('--enable-logging')}`,
-        `apps.desktop.args[1]: ${message('--enable-logging')}`,
-        `apps.desktop.args[2]: ${message('--enable-logging')}`,
-        `apps.desktop.args[3]: ${message('--enable-logging')}`,
-        `apps.desktop.args[4]: ${message('--log-file')}`,
-        `apps.desktop.args[5]: ${message('--log-file')}`,
-      ])
-      assert.equal(lines.join('\n').includes('/home/someone'), false, 'no message quotes the value an argument carries')
-    })
-
-    test('switches that write a file Retest never redacts or open a port it does not guard, by family, naming the switch alone', () => {
+    test('switches that open a port or keep a cache folder Retest does not guard, while logging, net log, tracing, crash dump, diagnostic and V8 log switches are allowed', () => {
       const families = {
-        netLog: "Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, or the keys that open them, to a file Retest never redacts",
         inspector: "Retest starts the app's inspector itself and keeps its address from every other program",
         origins: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it',
-        tracing: "Retest keeps Chromium's tracing off in the app, since a trace writes what the app does to a file Retest never redacts",
-        crashes: "Retest keeps the app's crash dumps off, since a dump holds the app's memory, typed text among it, in a file Retest never redacts",
         cache: "Retest keeps the app's cache in the data folder it removes",
-        diagnostics: "Retest keeps Node's diagnostic files from the app, since a heap snapshot or a report holds the app's memory in a file Retest never redacts",
       }
       const refused: readonly (readonly [string, keyof typeof families, string])[] = [
-        ['--log-net-log=/home/someone/net.json', 'netLog', '--log-net-log'],
-        ['--net-log-capture-mode=Everything', 'netLog', '--net-log-capture-mode'],
-        ['-net-log-max-size=100', 'netLog', '--net-log-max-size'],
-        ['--ssl-key-log-file=/home/someone/keys.log', 'netLog', '--ssl-key-log-file'],
         ['--inspect', 'inspector', '--inspect'],
         ['--inspect=9229', 'inspector', '--inspect'],
         ['--inspect-brk=0.0.0.0:9229', 'inspector', '--inspect-brk'],
@@ -537,38 +510,37 @@ describe('Electron targets', () => {
         ['--inspect-publish-uid=http', 'inspector', '--inspect-publish-uid'],
         ['--inspect_brk', 'inspector', '--inspect-brk'],
         ['--remote-allow-origins=*', 'origins', '--remote-allow-origins'],
-        ['--trace-startup', 'tracing', '--trace-startup'],
-        ['--trace-startup-file=/home/someone/trace.json', 'tracing', '--trace-startup-file'],
-        ['--trace-shutdown-file=/home/someone/trace.json', 'tracing', '--trace-shutdown-file'],
-        ['--trace-to-file', 'tracing', '--trace-to-file'],
-        ['--enable-tracing=*', 'tracing', '--enable-tracing'],
-        ['--trace-config-file=/home/someone/config.json', 'tracing', '--trace-config-file'],
-        ['--crash-dumps-dir=/home/someone/dumps', 'crashes', '--crash-dumps-dir'],
-        ['--enable-crash-reporter', 'crashes', '--enable-crash-reporter'],
-        ['--full-memory-crash-report', 'crashes', '--full-memory-crash-report'],
         ['--disk-cache-dir=/home/someone/cache', 'cache', '--disk-cache-dir'],
-        ['--diagnostic-dir=/home/someone/reports', 'diagnostics', '--diagnostic-dir'],
       ]
-      const v8 = "Retest keeps V8's log and profiles off in the app, since they write what the app's code handles to a file Retest never redacts, so the app takes no --js-flags that turns one on"
-      const writesThroughV8 = ['--js-flags=--logfile=/home/someone/v8.log --log-api', '--js-flags=--expose-gc --prof', '--js-flags=--perf_basic_prof', '--js-flags=--heap-snapshot-on-oom']
-      const allowed = ['--tasks=3', '--js-flags=--expose-gc --max-old-space-size=512', '--js-flags=--no-log', '--trace-warnings', '--trace-deprecation', '--proxy-server=http://127.0.0.1:8080', '/home/someone/inspector-notes.txt', 'inspect']
-      const args = [...refused.map(([argument]) => argument), ...writesThroughV8, ...allowed]
+      const allowed = [
+        '--enable-logging',
+        '--enable-logging=file',
+        '--log-file=/home/someone/app.log',
+        '--log-net-log=/home/someone/net.json',
+        '--ssl-key-log-file=/home/someone/keys.log',
+        '--trace-startup',
+        '--crash-dumps-dir=/home/someone/dumps',
+        '--diagnostic-dir=/home/someone/reports',
+        '--js-flags=--logfile=/home/someone/v8.log --prof',
+        '--tasks=3',
+        '--proxy-server=http://127.0.0.1:8080',
+        '/home/someone/inspector-notes.txt',
+        'inspect',
+      ]
+      const args = [...refused.map(([argument]) => argument), ...allowed]
       const lines = problems({ apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args }) } })
-      assert.deepEqual(lines, [
-        ...refused.map(([, family, name], index) => `apps.desktop.args[${index}]: ${families[family]}, so the app takes no ${name}`),
-        ...writesThroughV8.map((_, index) => `apps.desktop.args[${refused.length + index}]: ${v8}`),
-      ])
+      assert.deepEqual(lines, refused.map(([, family, name], index) => `apps.desktop.args[${index}]: ${families[family]}, so the app takes no ${name}`))
       assert.equal(lines.join('\n').includes('/home/someone'), false, 'no message quotes the value an argument carries')
     })
 
     test('a switch written with a slash, which only Chromium on Windows reads as one, is refused there and is a path elsewhere', () => {
-      const config = { apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args: ['/log-net-log=C:\\net.json', '/Inspect'] }) } }
+      const config = { apps: { desktop: electron({ executablePath: binary, appPath: 'desktop', args: ['/disk-cache-dir=C:\\cache', '/Inspect'] }) } }
       if (process.platform !== 'win32') {
         assert.ok(validateConfig(config, configPath).ok, 'a slash begins a path outside Windows')
         return
       }
       assert.deepEqual(problems(config), [
-        "apps.desktop.args[0]: Retest keeps the app's network log off, since it writes every request, the forms the app posts among them, or the keys that open them, to a file Retest never redacts, so the app takes no --log-net-log",
+        "apps.desktop.args[0]: Retest keeps the app's cache in the data folder it removes, so the app takes no --disk-cache-dir",
         "apps.desktop.args[1]: Retest starts the app's inspector itself and keeps its address from every other program, so the app takes no --inspect",
       ])
     })

@@ -6,7 +6,7 @@ import { shorten } from './text.ts'
 /**
  * An option a `select` names: by its label, as a person reads it, or by its `value` attribute. A label matches
  * the option's `label` property with whitespace normalised, whole and case-sensitive; a value matches exactly.
- * `selectOption` (lane D3, C-020) names one as Playwright's does: by `text`, its bare string, which matches an option
+ * `selectOption` (C-020) names one as Playwright's does: by `text`, its bare string, which matches an option
  * whose value or label it is, or by any of `label`, `value` and `index`, each of which must match.
  */
 export type OptionChoiceRecord = { label: string; value?: string; index?: number } | { value: string; index?: number } | { index: number } | { text: string }

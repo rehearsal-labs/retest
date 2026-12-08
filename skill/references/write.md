@@ -3,7 +3,7 @@
 Build the test one line at a time on a real screen, and keep only the lines Retest gives back. Read `retest.config.ts` first: it names the apps, their addresses and the secrets a test may use.
 
 1. Open a screen on the app: `retest session open`, or `retest session open --app admin` for one of several apps. It prints the session's id, such as `s1`.
-2. Look at it: `retest session look s1`. It lists what a person can act on, by role and name, as `getByRole` names them.
+2. Look at it: `retest session look s1`. It lists what a person can act on, by role and name, as `getByRole` names them, and the page's text with its test ids.
 3. Try the next step as one line of test code:
 
        retest session try s1 'await page.getByLabel("Password").fill(secret("password"))'

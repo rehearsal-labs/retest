@@ -82,6 +82,7 @@
     "media/**",
     "supervisor/**",
     "coverage/**",
-    "tests/types/fixtures/**"
+    "tests/types/fixtures/**",
+    "site/**"
   ]
 }

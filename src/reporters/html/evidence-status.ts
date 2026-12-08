@@ -16,7 +16,7 @@ export type ScreenshotItem = {
   source?: CaptureSourceName
   capturedAt?: string
   observationId?: string
-} & ({ saved: true; reference: string; picture: PictureFile } | { saved: false; message: string })
+} & ({ saved: true; reference: string; picture: PictureFile } | { saved: false; message: string; withheld?: 'app_rules' | 'secret_entry' })
 
 /**
  * How much of a test's evidence is here, apart from how the test ended. `complete`: everything the run took is in the
@@ -49,9 +49,9 @@ export function evidenceLabel(state: EvidenceState): string {
 /**
  * A test's evidence: each screenshot its record names, read from the run folder, and what its diagnostics captures, AI
  * check evidence and recordings kept and lost. A loss is never left out: a screenshot the run could not save, a file
- * that is not where its record says, a capture or a recording that is partial or unavailable with each gap the run
- * named, any other gap in the run's own evidence status of the attempt, and an artifact that cannot be read are each a
- * reason.
+ * that is not where its record says, a capture or a recording that is partial, unavailable or not captured with each
+ * gap the run named, any other gap in the run's own evidence status of the attempt, and an artifact that cannot be
+ * read are each a reason.
  *
  * @example testEvidence(test, record.events, files).status.state // 'partial'
  */
@@ -65,7 +65,8 @@ export function testEvidence(test: TestResult, events: readonly TestEvent[], fil
   let kept = 0
   for (const item of screenshots) {
     const of = item.app === undefined ? '' : ` of ${item.app}`
-    if (!item.saved) reasons.push(`the screenshot${of} was not saved: ${item.message}`)
+    // The guard on pictures keeping one out leaves the evidence whole, as the run's own evidence status says.
+    if (!item.saved) reasons.push(...(item.withheld === 'secret_entry' ? [] : [`the screenshot${of} was not saved: ${item.message}`]))
     else if (item.picture.ok) kept += 1
     else reasons.push(`the screenshot${of} cannot be shown: ${describeProblem(item.picture)}`)
   }
@@ -75,7 +76,7 @@ export function testEvidence(test: TestResult, events: readonly TestEvent[], fil
     const kinds: [string, { state: CaptureState; reason?: string }][] = [['console', summary.console], ['network', summary.network]]
     for (const [kind, capture] of kinds) {
       if (capture.state === 'complete' || capture.state === 'partial') kept += 1
-      if (capture.state === 'partial' || capture.state === 'unavailable') reasons.push(`the ${kind} capture${of} is ${capture.state}: ${capture.reason ?? 'no reason was recorded'}`)
+      if (capture.state !== 'complete' && capture.state !== 'disabled') reasons.push(`the ${kind} capture${of} is ${capture.state.replaceAll('_', ' ')}: ${capture.reason ?? 'no reason was recorded'}`)
     }
     if (summary.path === undefined) continue
     const file = files.diagnostics(summary.path)
@@ -155,7 +156,7 @@ function screenshotItems(test: TestResult, events: readonly TestEvent[], files: 
       const { sessionId, source, capturedAt, observationId } = event
       return [{ ...optional({ app, sessionId, source, capturedAt, observationId }), saved: true, reference: event.path, picture: files.picture(event.path) }]
     }
-    if (event.type === 'evidence.failed') return [{ ...optional({ app, sessionId: event.sessionId, source: event.source }), saved: false, message: event.message }]
+    if (event.type === 'evidence.failed') return [{ ...optional({ app, sessionId: event.sessionId, source: event.source }), saved: false, message: event.message, ...(event.withheld === undefined ? {} : { withheld: event.withheld }) }]
     return []
   })
 }
@@ -200,7 +201,7 @@ export function evaluationEvidenceReasons(evidence: EvidenceRecord, subject: str
   if ((evidence.recordsOmitted ?? 0) > 0) reasons.push(`${subject}: ${evidence.recordsOmitted} records omitted`)
   for (const kind of ['console', 'network'] as const) {
     const part = evidence[kind]
-    if (part !== undefined && part.state !== 'complete') reasons.push(`${subject}: ${kind} is ${part.state}, ${part.reason ?? 'no reason was recorded'}`)
+    if (part !== undefined && part.state !== 'complete') reasons.push(`${subject}: ${kind} is ${part.state.replaceAll('_', ' ')}, ${part.reason ?? 'no reason was recorded'}`)
   }
   return reasons
 }

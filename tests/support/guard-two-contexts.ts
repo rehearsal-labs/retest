@@ -11,6 +11,7 @@ import { guardedInput, installGuard } from '../../src/driver/playwright/guard.ts
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
+import { InputRequestTracker } from '../../src/driver/playwright/input-requests.ts'
 
 // Run as a process of its own by tests/integration/driver-playwright-guard.test.ts, since Playwright registers a finder
 // once per process and only a process's first contexts can miss it. The process starts as Retest's does, with a launch
@@ -70,7 +71,7 @@ async function opened(engine: WebEngine, making: Promise<PageSession['context']>
   await installGuard(context)
   const created = await context.newPage()
   const navigation = new NavigationTracker(created, () => undefined)
-  return { engine, page: created, context, baseUrl: undefined, navigation, lost: () => undefined, onListenerError: () => undefined }
+  return { engine, page: created, context, baseUrl: undefined, navigation, inputs: new InputRequestTracker(created), lost: () => undefined, onListenerError: () => undefined }
 }
 
 async function outcomeIn(session: PageSession, url: string): Promise<Outcome> {

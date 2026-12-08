@@ -69,7 +69,7 @@ export function readTestScope(request: ScopeRequest): TestScope {
     throw new UsageError(`Name at least one test file, such as examples/task${testFileSuffix}.`)
   }
   const { files, locations } = named
-    ? readFileArguments(cwd, request.positionals, playwright ? playwrightFileSuffixes : undefined)
+    ? readFileArguments(cwd, request.positionals, playwright ? playwrightFileSuffixes : undefined, playwright ? playwrightSpecSuffixes : undefined)
     : { files: everyTestFile(cwd, playwright ? playwrightSpecSuffixes : undefined), locations: [] }
   const lastFailed = flags.lastFailed ? readLastFailed(cwd) : undefined
   const selection: Selection = {

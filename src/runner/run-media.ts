@@ -1,7 +1,7 @@
 import type { OwnedPage, RuntimeIdentity, WebSession } from '../driver/contract.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { AttemptRecording, AttemptRecordings, StepSpan } from '../evaluation/frames.ts'
-import type { FrameSource, MediaRecorder, SourceRecording } from '../media/capture.ts'
+import type { CaptureStart, FrameSource, MediaRecorder, SourceRecording } from '../media/capture.ts'
 import type { MediaExit } from '../media/client.ts'
 import type { EncoderProbe, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, Started } from '../media/protocol.ts'
 import type { EventBody } from '../protocol/events.ts'
@@ -11,13 +11,9 @@ import type { EvidenceGapCode, LeftoverRecord, RecordingRecord } from '../protoc
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactSequences } from '../store/artifacts.ts'
 import type { MediaLocation } from './contract.ts'
-import type { FrameJudge } from './policed-source.ts'
 import type { AppPage } from './test-pages.ts'
 import { join } from 'node:path'
-import { CaptureSuspension, recordSource } from '../media/capture.ts'
-import { mediaGreetingProblem } from '../media/build-identity.ts'
-import { locateMedia } from '../media/locate.ts'
-import { MediaProcess, mediaArguments } from '../media/client.ts'
+import { recordSource } from '../media/capture.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { eventsFile } from '../protocol/run-folder.ts'
@@ -25,9 +21,8 @@ import { checkArtifact, createArtifactFolder, portableReference, recordingOutput
 import { bounded } from './bounded.ts'
 import { endedRecording, unstartedRecording } from './evidence-status.ts'
 import { outputPath, ownStartTime, processRuns, unfinishedRuns } from './media-leftovers.ts'
-import { PolicedSource } from './policed-source.ts'
 
-/** What a run needs of its media process. `MediaProcess` is one; tests pass a stand-in. */
+/** What a run needs of its recorder. `PlaywrightMedia` is one; tests pass a stand-in. */
 export type RunMediaProcess = MediaRecorder & {
   readonly hello: Hello
   readonly pid: number
@@ -42,17 +37,8 @@ export type RunMediaProcess = MediaRecorder & {
 /** Starts the media process from where it is, within `timeoutMs`; throws when it cannot. */
 export type StartMedia = (location: MediaLocation, timeoutMs: number, env?: Readonly<Record<string, string | undefined>>, signal?: AbortSignal) => Promise<RunMediaProcess>
 
-/** Retest's own start of `retest-media`, as `MediaProcess` does it. */
-export const startMediaProcess: StartMedia = (location, timeoutMs, env, signal) =>
-  MediaProcess.start({ executable: location.executable, args: mediaArguments(location.ffmpeg === undefined ? {} : { ffmpeg: location.ffmpeg }), startTimeoutMs: timeoutMs, installHint: 'npx retest install media', ...(env === undefined ? {} : { env }), ...(signal === undefined ? {} : { signal }) })
-
 /** Resolves recording tools without starting a second media process. */
 export type DiscoverMedia = (given: MediaLocation | undefined, env: Readonly<Record<string, string | undefined>>, timeoutMs: number, signal?: AbortSignal) => Promise<MediaLocation | string>
-
-export const discoverMediaLocation: DiscoverMedia = async (given, env, timeoutMs, signal) => {
-  const found = await locateMedia({ ...given, env, timeoutMs, mode: 'discover', ...(signal === undefined ? {} : { signal }) })
-  return found.ok ? { executable: found.executable, ffmpeg: found.ffmpeg } : found.message
-}
 
 /** The media process for a recording, which of the run's starts it is, or why the run has none. */
 export type AcquiredMedia = { ok: true; process: RunMediaProcess; start: number } | { ok: false; code: EvidenceGapCode; message: string }
@@ -69,23 +55,6 @@ export type RunMediaOptions = {
   readonly timeouts: RunMediaTimeouts
   /** The run's folder, whose siblings the first start looks through for what killed runs left. */
   readonly runFolder: string
-  /** The run's one look for what killed runs left, shared by its recorders. Without it, this recorder takes its own. */
-  readonly sweep?: LeftoverSweep
-}
-
-/**
- * The one look a run takes for what killed runs beside it left. A run that records web pages and a phone's or a Mac
- * app's screen has two recorders, and either can remove what the other's kind left, so the first to start looks, once.
- */
-export class LeftoverSweep {
-  #taken = false
-
-  /** True for the first recorder to ask, which then looks; false for every later one. */
-  take(): boolean {
-    if (this.#taken) return false
-    this.#taken = true
-    return true
-  }
 }
 
 type Live = { process: RunMediaProcess; start: number; lost: boolean; closing: boolean; closeProblem?: string | undefined; closingWork?: Promise<string | undefined>; recordings: Set<string> }
@@ -94,12 +63,12 @@ type Live = { process: RunMediaProcess; start: number; lost: boolean; closing: b
 const maxStarts = 2
 
 /**
- * One recorder of a run that records: Retest's own over Playwright's ffmpeg for web pages, or `retest-media` for a
- * phone's or a Mac app's screen. Its process is started the first time a recording needs it, never before. Its greeting
+ * The recorder of a run that records: Retest's own over Playwright's ffmpeg, for web pages, simulators and Mac apps.
+ * Its process is started the first time a recording needs it, never before. Its greeting
  * and encoder probe are waited for; an encoder that cannot record ends it, and every recording after says so. When it
  * ends while the run needs it, `media.lost` names how many recordings it took with it, and the next recording starts it
  * once more; after a second loss nothing more is started. Its first start also looks for what killed runs beside this
- * one left, and has it removed, unless the run's other recorder looked first. `close` ends every process the run started, confirmed gone through the ownership layer,
+ * one left, and has it removed. `close` ends every encoder the run started, each one's end seen by Retest,
  * within its budget, and says what could not be confirmed.
  */
 export class RunMedia {
@@ -201,12 +170,10 @@ export class RunMedia {
   async #startWithin(start: number, deadline: Deadline, signal: AbortSignal): Promise<AcquiredMedia> {
     const { location, timeouts, emit } = this.#options
     let started: RunMediaProcess
-    let executable: string
     try {
       const resolved = typeof location === 'function' ? await this.#locate(location, deadline, signal) : location
       if (typeof resolved === 'string') return this.#refuse(start, 'media_unavailable', resolved)
       if (this.#closed || signal.aborted || deadline.reached) return { ok: false, code: 'media_unavailable', message: 'The run stopped before media discovery finished.' }
-      executable = resolved.executable
       started = await this.#options.start(resolved, deadline.remainingMs, this.#options.env, signal)
     } catch (error) {
       return this.#refuse(start, 'media_unavailable', `The media process could not be started: ${errorMessage(error)}`)
@@ -218,14 +185,6 @@ export class RunMedia {
       live.closing = true
       live.closeProblem = await this.#closeOne(live)
       return { ok: false, code: 'media_unavailable', message: 'Media startup finished after setup stopped; its process was closed.' }
-    }
-    const identityProblem = mediaGreetingProblem(executable, started.hello)
-    if (identityProblem !== undefined) {
-      live.closing = true
-      const refused = this.#refuse(start, 'media_unavailable', identityProblem)
-      const closeProblem = await this.#closeOne(live)
-      if (closeProblem !== undefined) live.closeProblem = closeProblem
-      return refused
     }
     let probe: EncoderProbe
     try {
@@ -271,7 +230,7 @@ export class RunMedia {
       if (!restart) this.#refusal = { code: 'media_process_lost', message: `The media process ended ${maxStarts} times in this run, so Retest started it no more.` }
       emit({ type: 'media.lost', pid: started.pid, start, exit: { code: exit.code, signal: exit.signal }, recordings: live.recordings.size, restart })
     })
-    if (start === 1 && (this.#options.sweep?.take() ?? true)) this.#sweeping = this.#sweep(started)
+    if (start === 1) this.#sweeping = this.#sweep(started)
     return { ok: true, process: started, start }
   }
 
@@ -371,8 +330,9 @@ export type AttemptRecorderOptions = {
   readonly records: (app: string) => boolean
   /** Why the app's frames are kept from AI checks, when its pixel rules forbid recordings. */
   readonly withheldFrom: (app: string) => string | undefined
-  readonly judge?: FrameJudge | undefined
-  /** Stops every running source after run cancellation; a dispatched grab is reconciled and its image discarded. */
+  /** When each marked session's mark began, on the run's clock: its frames from then go to no judge. */
+  readonly marks: ReadonlyMap<string, number>
+  /** Stops every running source after run cancellation. */
   readonly runSignal?: AbortSignal | undefined
   /** The run's clock in whole microseconds, the clock every event's `elapsedMs` counts. */
   readonly clock: () => number
@@ -388,7 +348,8 @@ type Active = {
   sequence: number
   recordingId: string
   output: string
-  source: PolicedSource
+  source: FrameSource
+  began: Promise<CaptureStart | undefined>
   controller: AbortController
   report: Promise<SourceRecording>
   start: number
@@ -457,7 +418,7 @@ export class AttemptRecorder implements AttemptRecordings {
     if (active.started === undefined) return { state: 'failed', reason: 'The recording had not begun.' }
     if (!this.#options.keepFrames) return { state: 'failed', reason: 'This run keeps no frames of its recordings: it has no judge to give them to.' }
     const { process: media, recordingId } = active
-    return { state: 'recording', store: { frames: (request, timeoutMs) => media.frames(recordingId, request, timeoutMs) }, source: active.source.name }
+    return { state: 'recording', store: { frames: (request, timeoutMs) => media.frames(recordingId, request, timeoutMs) }, source: active.source.name, markedFromUs: this.#options.marks.get(active.identity.sessionId) }
   }
 
   step(name: string): StepSpan | undefined {
@@ -476,16 +437,6 @@ export class AttemptRecorder implements AttemptRecordings {
       const span = this.#steps.get(body.stepId)
       if (span !== undefined) span.toUs = this.#options.clock()
     }
-  }
-
-  /** Withholds the session's frames, as a stretch of the pixel policy begins. */
-  withhold(sessionId: string, fromUs: number): void {
-    for (const active of this.#active.values()) if (active.identity.sessionId === sessionId) active.source.withhold(fromUs)
-  }
-
-  /** Lets the session's frames through again and starts its capture afresh, once its stretch has ended. */
-  resume(sessionId: string): Promise<unknown> {
-    return Promise.all([...this.#active.values()].filter((active) => active.identity.sessionId === sessionId).map((active) => active.source.resume()))
   }
 
   /**
@@ -540,11 +491,11 @@ export class AttemptRecorder implements AttemptRecordings {
 
   #begin(input: { page: AppPage; place: { identity: RecordIdentity; sequence: number; recordingId: string }; open: () => FrameSource; output: string; absolute: string; media: RunMedia; acquired: Extract<AcquiredMedia, { ok: true }> }): void {
     const { place, acquired, output, media } = input
-    const { settings, timeouts, clock, judge, runId, keepFrames } = this.#options
-    const suspension = new CaptureSuspension()
-    const source = new PolicedSource({ open: input.open, judge, suspension, clock, stopTimeoutMs: timeouts.stop, runSignal: this.#options.runSignal })
+    const { settings, timeouts, clock, runId, keepFrames } = this.#options
+    // A source answers its start once its first frame came, so no action comes before the recording shows the page.
+    const source = input.open(), began = Promise.withResolvers<CaptureStart | undefined>()
     const controller = new AbortController()
-    const active: Omit<Active, 'report'> = { ...place, output, source, controller, start: acquired.start, media, process: acquired.process }
+    const active: Omit<Active, 'report'> = { ...place, output, source, began: began.promise, controller, start: acquired.start, media, process: acquired.process }
     const recorder: MediaRecorder = {
       record: async (start, timeoutMs) => {
         const begun = await acquired.process.record(start, timeoutMs)
@@ -569,17 +520,17 @@ export class AttemptRecorder implements AttemptRecordings {
       stopTimeoutMs: timeouts.stop,
       finishTimeoutMs: timeouts.finish,
       signal: this.#options.runSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, this.#options.runSignal]),
-      suspension,
+      runSignal: this.#options.runSignal,
+      began: began.resolve,
     })
     this.#active.set(input.page.app, Object.assign(active, { report }))
   }
 
-  // Waits for a permitted frame and capture's start reply, or an earlier report that it could not begin.
   async #began(app: string): Promise<void> {
     const active = this.#active.get(app)
     if (active === undefined) return
     const { timeouts, clock, emit } = this.#options
-    const first = Promise.race([active.source.began, active.report.then(() => undefined)])
+    const first = Promise.race([active.began, active.report.then(() => undefined)])
     const waited = await bounded(first, timeouts.start * 2 + 1000)
     const { started } = active
     if (waited.status !== 'done' || waited.value?.ok !== true || started === undefined) return
@@ -640,7 +591,6 @@ export class AttemptRecorder implements AttemptRecordings {
     return endedRecording(place, report, {
       path: video?.ok === true && checked?.ok === true && checked.artifact.size > 0 ? video.reference : undefined,
       partialPath: partial,
-      withheldBeforeSending: active.source.withheld,
       mediaLost: media.wasLost(active.start),
     })
   }
@@ -662,7 +612,7 @@ function frameSourceOf(page: OwnedPage): ((identity: RecordIdentity) => FrameSou
   return (identity) => page.frameSource(identity)
 }
 
-function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
+export function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
   return 'frameSource' in page && typeof page.frameSource === 'function'
 }
 

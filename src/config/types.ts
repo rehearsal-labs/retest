@@ -337,8 +337,8 @@ export type StrictDiagnostics = {
 /**
  * Console, runtime error and network capture. `capture` is true by default; false records nothing, and every result
  * says so. Console errors and HTTP error responses are recorded and fail nothing unless `strict` names them.
- * `requireComplete` keeps a test from passing when any of its capture is not complete. `limits` bound each attempt; see
- * `DiagnosticLimits` for each limit and its default.
+ * `requireComplete` keeps a test from passing when a capture Retest takes is not complete; a popup, which it does not
+ * capture, fails nothing. `limits` bound each attempt; see `DiagnosticLimits` for each limit and its default.
  */
 export type DiagnosticsConfig = {
   readonly capture?: boolean | undefined
@@ -359,12 +359,9 @@ export type DiagnosticsConfig = {
  * - `keep`: `all` keeps every recording (the default); `failures` removes the recordings of an attempt that passed once it
  *   has finished.
  * - `fps`: the frames a second asked of the capture and given to the video, 1 to 30, 10 by default.
- * - `nativeWithholding`: withhold plain native secret fields and resume only after verified clearance; false by default.
- *   Secure native fields always keep pixels. Applies to screenshots too, even when recording is off.
  * - `size`: the video's width and height, even numbers from 16 to 4096, 1280 by 720 by default; frames are fitted inside.
  */
 export type RecordingConfig = {
-  readonly nativeWithholding?: boolean | undefined
   readonly record?: boolean | undefined
   readonly apps?: Readonly<Record<string, boolean>> | undefined
   readonly required?: boolean | undefined
@@ -375,8 +372,8 @@ export type RecordingConfig = {
 
 /**
  * What may be captured as pixels, by app: `screenshots` covers every single capture (a failure screenshot, an AI check's
- * screenshot, an agent's frame) and `recordings` every frame of a recording or a live view, each `allowed` (the default)
- * or `never`. The capture policy applies once a run records anything or an app states its rules here.
+ * screenshot, a screenshot comparison, a step's picture) and `recordings` every frame of a recording or a live view,
+ * each `allowed` (the default) or `never`.
  */
 export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'allowed' | 'never' | undefined; readonly recordings?: 'allowed' | 'never' | undefined }>>
 
@@ -402,9 +399,11 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  * - `recording` records each app session as a video, and can require that evidence. Without it, nothing is recorded.
  * - `pixels` says, by app, whether screenshots and recordings may be taken at all.
  * - `strict`: the run counts only clean proof. A test that passed with a rule's warning, as one that checked nothing on
- *   the page does, stops the run with exit code 2, and a test that asks for raw Playwright access is refused before it
- *   starts; an advisory AI check's warning stays advisory. False by default: a warned run passes, its warnings printed
- *   under each test and at the end. It is not the diagnostics block's `strict`, which names what fails a test.
+ *   the page does, stops the run with exit code 2; an advisory AI check's warning stays advisory. True by default.
+ *   False lets a warned run pass, its warnings printed under each test and at the end. It is not the diagnostics
+ *   block's `strict`, which names what fails a test.
+ * - `retries`: how many times a test that failed or ended in an error runs again; 0 by default. A test that passes on a
+ *   retry is unsteady, never passed: it keeps its first failure and does not fail the run.
  */
 export type RetestConfig = {
   readonly apps: Readonly<Record<string, AppConfig | (WebTargetConfig & AppSettings) | ElectronApp | NativeApp>>
@@ -424,4 +423,5 @@ export type RetestConfig = {
   readonly recording?: RecordingConfig | undefined
   readonly pixels?: PixelsConfig | undefined
   readonly strict?: boolean | undefined
+  readonly retries?: number | undefined
 }

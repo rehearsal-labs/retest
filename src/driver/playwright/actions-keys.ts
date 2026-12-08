@@ -29,7 +29,7 @@ import { playwrightCapabilities } from './capabilities.ts'
 // with those keys too, never by Playwright's `selectOption`, which sets the option by script (R7, C-019, decision
 // D14): a select that takes one option is typed into, as a person types the start of an option's label, and one that
 // takes several moves its focus with a modifier held and toggles each option with Space. Every key goes through the
-// guard on input (guard.ts, lane B6), which stops a key the focus would take to another element.
+// guard on input (guard.ts), which stops a key the focus would take to another element.
 
 // The modifier a select that takes several options moves and toggles with, which leaves the rest of its selection alone.
 const listModifier: ModifierName = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -63,11 +63,11 @@ const usLayout = /^[\x20-\x7e]$/
 export async function press(session: PageSession, command: Extract<BrowserCommand, { kind: 'press' }>, call: Call): Promise<CommandResult> {
   const problem = pressProblem(command)
   if (problem !== undefined) return { ok: false, failure: problem }
-  // Lane D3: a key held down or let up, and text typed, on the page's keyboard (C-023).
+  // A key held down or let up, and text typed, on the page's keyboard (C-023).
   if (command.stroke !== undefined || command.typed !== undefined) return keysOnPage(session, pageKeysOf(command), call)
   const parsed = readPressKey(command.key)
   if (!parsed.ok) return parsed
-  // Lane D3: every key Playwright names, and a delay before the release (C-022).
+  // Every key Playwright names, and a delay before the release (C-022).
   const key: Pressing = { key: parsed.key, ...(command.delay === undefined ? {} : { delay: command.delay }) }
   const verb = `press ${shorten(command.key)}`
   if (command.locator === undefined) {
@@ -78,9 +78,9 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   const action = `${verb} on ${describeLocator(command.locator)}`
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
-  // R7: the runner's look found the element visible and enabled (lane C2), and the element it found is the one this
+  // R7: the runner's look found the element visible and enabled, and the element it found is the one this
   // command is pinned to. Visible and enabled are judged again here, in the task that focuses it, just before the key
-  // goes, since a page can disable or hide the element after the look (review finding 7); whether it keeps the focus is
+  // goes, since a page can disable or hide the element after the look; whether it keeps the focus is
   // known only here.
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call, { key: true, recipe: command.locator })
   if (!ready.ok) return ready
@@ -111,7 +111,7 @@ function sendPressing(keyboard: Keyboard, { key, delay }: Pressing): Promise<voi
 /**
  * What goes to the page's keyboard: how a failure names it before and after it went, how the guard on input is armed
  * for it, the phrases of the guard's failures it renames, and its parts with the call to Playwright's keyboard for each:
- * one part for a key or text put in at once, one a character for text typed key by key (lane R3).
+ * one part for a key or text put in at once, one a character for text typed key by key.
  */
 type PageKeys = {
   readonly verb: string
@@ -122,7 +122,7 @@ type PageKeys = {
   readonly send: (keyboard: Keyboard, part: string) => Promise<void>
 }
 
-// Lane D3 (C-023): keyboard.down() and keyboard.up() hold one key down or let it up, judged by the key's own event;
+// C-023: keyboard.down() and keyboard.up() hold one key down or let it up, judged by the key's own event;
 // keyboard.type() types text key by key and keyboard.insertText() puts it in at once, each judged as text. Text is named
 // by its length alone, as a fill's record names it.
 function pageKeysOf(command: Extract<BrowserCommand, { kind: 'press' }>): PageKeys {
@@ -140,7 +140,7 @@ function pageKeysOf(command: Extract<BrowserCommand, { kind: 'press' }>): PageKe
   const verb = command.typed === 'keys' ? `type ${characters}` : `put ${characters} in`
   const past = command.typed === 'keys' ? `typed ${characters}` : `put ${characters} in`
   const renamed: readonly (readonly [string, string])[] = [['fill the page with the text', verb], ['typed into the page', past], ['fill the page', verb]]
-  // Typed key by key, each character goes on its own, so the typing stops at the character where the page left (lane R3).
+  // Typed key by key, each character goes on its own, so the typing stops at the character where the page left.
   if (command.typed === 'keys') return { verb, past, arming: { action: 'type' }, renamed, parts: [...command.key], send: (keyboard, part) => keyboard.type(part, delay) }
   return { verb, past, arming: { action: 'type' }, renamed, parts: [command.key], send: (keyboard) => keyboard.insertText(command.key) }
 }
@@ -220,7 +220,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   if (!found.ok) return found
   const prepared = await awaitPlan(session, { locator: found.locator, recipe: command.locator }, command.choices, multiple, action, call)
   if (!prepared.ok) return prepared
-  // Lane D3: the values of the options chosen, which selectOption alone answers with (C-020); select() answers as before.
+  // The values of the options chosen, which selectOption alone answers with (C-020); select() answers as before.
   const values = [...prepared.values]
   const told = command.method === 'selectOption' ? { values } : {}
   if (prepared.ready === undefined) return { ok: true, kind: 'select', changed: false, ...told, page: found.page }
@@ -392,7 +392,7 @@ async function awaitPlan(session: PageSession, { locator, recipe }: { readonly l
     const opening = session.navigation.opening() !== undefined
     const read = opening ? undefined : await readSelect(locator, choices, multiple, call, session.engine === 'webkit')
     // A plan read that came as far as the focus focused the select, and the page heard it, whether it kept the focus or
-    // not: a select replaced after it is not looked for and focused again (review 3, finding 5), as a field is not.
+    // not: a select replaced after it is not looked for and focused again, as a field is not.
     if (read?.status === 'ready' || (read?.status === 'blocked' && read.check === 'focused')) call.noteFocus()
     // A pinned select the read no longer finds at its place may have been moved or replaced: the wait ends at once.
     const gone = read === undefined && !opening ? await pinnedGone(session, recipe, call) : undefined
@@ -400,8 +400,8 @@ async function awaitPlan(session: PageSession, { locator, recipe }: { readonly l
     if (read !== undefined) {
       switch (read.status) {
         case 'ready':
-          // The plan read focused the select, so a select the page replaces now is not looked for and focused again
-          // (review 3, finding 5): one focus, as a fill's.
+          // The plan read focused the select, so a select the page replaces now is not looked for and focused again:
+          // one focus, as a fill's.
           call.noteFocus()
           return { ok: true, ready: read, values: read.values }
         case 'unchanged':
@@ -476,7 +476,7 @@ async function awaitSelection(target: () => Promise<AfterInput>, choices: readon
     const heard = changed()
     const arrived = finalRead || heard.arrived
     // Asked at each read: the select the keys went to while it is there, else the test's own locator (`afterInput`). A
-    // round with no answer whether it is there reads nothing (review 3, finding 1).
+    // round with no answer whether it is there reads nothing.
     const at = await target()
     if (!('locator' in at)) {
       if (finalRead) return 'unanswered'

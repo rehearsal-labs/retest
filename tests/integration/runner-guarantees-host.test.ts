@@ -240,9 +240,9 @@ for (const { signal, exitCode, message } of [
   { signal: 'SIGINT', exitCode: 130, message: 'The run was interrupted.' },
   { signal: 'SIGTERM', exitCode: 143, message: 'The run was stopped by SIGTERM.' },
 ] satisfies SignalCase[]) {
-  test(`${signal} during a run from a config writes the result, stops the app server and browser, removes saved state, and exits ${exitCode}`, async (t) => {
+  test(`${signal} during a run from a config writes the result, stops the app server and browser, removes saved state, runs no retry, and exits ${exitCode}`, async (t) => {
     const { root, port } = await waitingProject(t)
-    const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ assertion: 30_000, test: 40_000 }) })
+    const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ assertion: 30_000, test: 40_000 }), args: ['--retries', '1'] })
     await started.retest.waitForEvent('state.restored')
     await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto' && event.testId.endsWith('never comes'))
     assert.equal(existsSync(join(started.output, 'states')), true)
@@ -256,7 +256,9 @@ for (const { signal, exitCode, message } of [
     assert.equal(onlyEvent(run.events, 'run.finished').exitCode, exitCode)
     if (signal === 'SIGINT') assert.match(run.stderr, /Stopping/)
     const stopped = testNamed(run, 'waits for text that never comes')
-    assert.deepEqual([stopped.status, stopped.failure?.message], ['error', message])
+    assert.deepEqual([stopped.status, stopped.failure?.message, stopped.attempts], ['error', message, undefined])
+    const ended = eventsOf(run.events, 'test.finished').filter((event) => event.testId === stopped.testId)
+    assert.deepEqual(ended.map((event) => event.retriesStopped), [undefined], 'an interrupted test does not say its process ended before a retry')
     assert.equal(testNamed(run, 'visited').status, 'passed')
     assert.deepEqual(await appServersOn(port), [])
   })
@@ -311,9 +313,13 @@ test('waits for text that never comes', async ({ page }) => {
 })
 `,
   })
-  const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ assertion: 30_000, test: 40_000 }) })
-  const waiting = await started.retest.waitForEvent('test.started', (event) => event.name === 'waits for text that never comes')
+  // Two workers, whatever the machine has: the file's two web targets then run side by side. The run is killed once the
+  // first target waits and the second has saved its task.
+  const started = await startRun(t, { files: [], cwd: root, browser: false, args: ['--workers', '2'], timeouts: budgets({ assertion: 30_000, test: 40_000 }) })
+  const waiting = await started.retest.waitForEvent('test.started', (event) => event.name === 'waits for text that never comes' && event.variantKey === 'web=chrome')
   await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto' && event.attemptId === waiting.attemptId)
+  const saving = await started.retest.waitForEvent('test.started', (event) => event.name === 'saves a task' && event.variantKey === 'web=testing')
+  await started.retest.waitForEvent('test.finished', (event) => event.attemptId === saving.attemptId)
   started.retest.signal('SIGKILL')
   const run = await readFinishedRun(started)
 

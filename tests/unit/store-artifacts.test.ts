@@ -36,7 +36,6 @@ import {
   checkArtifact,
   CheckedArtifact,
   createArtifactFolder,
-  defaultRetentionRules,
   eventArtifactReferences,
   inventoryArtifacts,
   planRetention,
@@ -531,7 +530,7 @@ describe('artifacts: paths, references, safe reads and inventory', () => {
       const run = folder('inventory')
       const outside = folder('inventory-outside')
       writeFileSync(join(outside, 'secret.txt'), 'outside')
-      for (const own of ['events.jsonl', 'result.json', 'result.json.partial', 'report.html', 'logs/a.log', 'states/s.json']) put(run, own, 'run file')
+      for (const own of ['events.jsonl', 'result.json', 'result.json.partial', 'report.html', 'junit.xml', 'logs/a.log', 'states/s.json']) put(run, own, 'run file')
       put(run, 'artifacts/k3v9q0x2mb/web/screenshot-failure-1.png', 'png')
       put(run, 'diagnostics/k3v9q0x2mb.web.jsonl', '{}\n')
       put(run, 'artifacts/k3v9q0x2mb/web/recording-1.mp4.partial', 'partial video')
@@ -736,7 +735,7 @@ describe('artifact retention', () => {
       for (const status of ['failed', 'error', 'inconclusive', 'not_run', 'skipped'] as const) {
         assert.deepEqual(planRetention({ moment: { kind: 'attempt_finished', attemptId: failed, status }, rules: { recordings: 'failures' }, references, inventory }).removals, [], status)
       }
-      assert.deepEqual(planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: defaultRetentionRules, references, inventory }).removals, [])
+      assert.deepEqual(planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: { recordings: 'all' }, references, inventory }).removals, [])
     })
 
     test('a recording another attempt or another kind of record names is kept, and so is one that is not there', () => {
@@ -772,8 +771,8 @@ describe('artifact retention', () => {
       const inventory = inventoryArtifacts(run, references)
       const named = new Set(references.map((reference) => reference.path))
       const plans: RetentionPlan[] = [
-        planRetention({ moment: { kind: 'run_finished' }, rules: defaultRetentionRules, references, inventory }),
-        planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: defaultRetentionRules, references, inventory }),
+        planRetention({ moment: { kind: 'run_finished' }, rules: { recordings: 'all' }, references, inventory }),
+        planRetention({ moment: { kind: 'attempt_finished', attemptId: passed, status: 'passed' }, rules: { recordings: 'all' }, references, inventory }),
         planRetention({ moment: { kind: 'attempt_finished', attemptId: failed, status: 'failed' }, rules: { recordings: 'failures' }, references, inventory }),
       ]
       for (const plan of plans) for (const removal of plan.removals) assert.equal(named.has(removal.reference), false, removal.reference)
@@ -819,7 +818,7 @@ describe('artifact retention', () => {
 
     test('at the end of the run the unnamed partial goes and the named one stays', () => {
       const { run, references } = runFolder()
-      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: defaultRetentionRules, references, inventory: inventoryArtifacts(run, references) })
+      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: { recordings: 'all' }, references, inventory: inventoryArtifacts(run, references) })
       const log = recorder()
       const outcome = applyRetention(run, plan, log)
       assert.deepEqual(outcome.removed.map((record) => [record.path, record.kind, record.reason, record.moment]), [[recordingOf(passed, 'recording-3.mp4.partial'), 'partial', 'lost_recording_partial', 'run_finished']])
@@ -905,7 +904,7 @@ describe('artifact retention', () => {
 
     test('a removal whose record cannot be written keeps its file', () => {
       const { run, references } = runFolder()
-      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: defaultRetentionRules, references, inventory: inventoryArtifacts(run, references) })
+      const plan = planRetention({ moment: { kind: 'run_finished' }, rules: { recordings: 'all' }, references, inventory: inventoryArtifacts(run, references) })
       const outcome = applyRetention(run, plan, {
         removing: () => {
           throw new Error('the event log is closed')
@@ -1401,10 +1400,12 @@ describe('RunStore and saved states', () => {
       const late = 'late"K3y\\9w2Qx'
       store.appendEvent(redact(failed(0, `the page showed ${late}`)))
       store.appendEvent(redact(failed(1, 'nothing secret')))
-      store.writeJsonArtifact('artifacts/check-diagnostics.json', JSON.stringify({ app: 'web', console: { records: [{ text: `printed ${late}` }] } }))
+      // A record's text cut at 200 characters inside the value keeps the start of it until the value is learned.
+      const cut = `${'Lamp '.repeat(39)}cut ${late.slice(0, 6)}…`
+      store.writeJsonArtifact('artifacts/check-diagnostics.json', JSON.stringify({ app: 'web', console: { records: [{ text: `printed ${late}` }, { text: cut }] } }))
       redactor.learn('apiKey', late)
       store.redactEvents(redact, (text) => redactor.redact(text))
-      store.redactJsonArtifacts((text) => redactor.redact(text))
+      store.redactJsonArtifacts((text) => redactor.redactCut(text))
       store.appendEvent(redact(failed(2, `after ${late}`)))
       store.close()
       const written = readFileSync(join(folder, 'events.jsonl'), 'utf8')
@@ -1414,7 +1415,7 @@ describe('RunStore and saved states', () => {
       assert.deepEqual(read.events.map((each) => (each.type === 'app.failed' ? each.failure.message : '')), ['the page showed {{apiKey}}', 'nothing secret', 'after {{apiKey}}'])
       assert.equal(written.split('\n').filter((line) => line !== '').length, 3, 'every event is a whole line, the one added after the pass included')
       assert.ok(!existsSync(join(folder, 'events.jsonl.partial')), 'the new file was moved into place')
-      assert.deepEqual(JSON.parse(readFileSync(join(folder, 'artifacts/check-diagnostics.json'), 'utf8')), { app: 'web', console: { records: [{ text: 'printed {{apiKey}}' }] } })
+      assert.deepEqual(JSON.parse(readFileSync(join(folder, 'artifacts/check-diagnostics.json'), 'utf8')), { app: 'web', console: { records: [{ text: 'printed {{apiKey}}' }, { text: `${'Lamp '.repeat(39)}cut {{apiKey}}…` }] } })
     })
 
     test('are not read again when nothing was learned since they were written', (t) => {

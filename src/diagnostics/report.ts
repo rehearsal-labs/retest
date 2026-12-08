@@ -1,4 +1,4 @@
-import type { ConsoleCapture, DiagnosticScope, DiagnosticsSummary, KindScope, NetworkCapture } from '../protocol/diagnostics.ts'
+import type { ConsoleCapture, DiagnosticScope, DiagnosticsSummary, NetworkCapture } from '../protocol/diagnostics.ts'
 import type { TestResult } from '../protocol/result.ts'
 import { join } from 'node:path'
 import { capturedCounts } from '../protocol/diagnostics.ts'
@@ -13,6 +13,12 @@ export type DiagnosticsLine = { label: string; value: string }
 // A state's reason comes from Retest, and sometimes quotes the browser; a report shows this much of it.
 const reasonLength = 160
 
+/** The one scope fact kept on a card and in the HTML report: an Electron window does not capture its main process. */
+export const scopeNote = (scope: DiagnosticScope | undefined): string | undefined =>
+  scope !== undefined && (scope.console.notCovered.includes('main_process') || scope.network.notCovered.includes('main_process'))
+    ? "Retest does not capture the console or the requests of an Electron app's main process. Each window's capture covers that window only."
+    : undefined
+
 /**
  * Card lines for each session of a test: each kind's counts or state, a partial or unavailable capture with its reason,
  * and the artifact; then, beside the artifact, what the capture covers.
@@ -25,39 +31,28 @@ export function diagnosticsCardLines(summaries: readonly DiagnosticsSummary[], r
     const app = summary.app === undefined ? '' : `${summary.app}: `
     const parts = bothDisabled(summary) ? ['capture disabled'] : [describeConsole(summary.console, summary.scope?.source === 'owned_app' ? 'app log' : 'console'), describeNetwork(summary.network)]
     const line = { label: 'Diagnostics', value: `${app}${[...parts, ...where].join(' · ')}` }
-    return summary.scope === undefined || summary.path === undefined ? [line] : [line, { label: 'Scope', value: `${app}${describeScope(summary.scope)}` }]
+    const note = bothDisabled(summary) ? undefined : scopeNote(summary.scope)
+    return note === undefined ? [line] : [line, { label: 'Scope', value: `${app}${note}` }]
   })
 }
 
 /**
- * What a capture covers, as reports say it.
- *
- * @example describeScope(chromiumScope) // 'console covers top level document, same process frames, dedicated workers; network covers top level document, same process frames'
- */
-export function describeScope(scope: DiagnosticScope): string {
-  const covers = `${scope.source === 'owned_app' ? 'app log' : 'console'} covers ${coveredAreas(scope.console)}; network covers ${coveredAreas(scope.network)}`
-  return scope.reason === undefined ? covers : `${covers}. ${scope.reason}`
-}
-
-function coveredAreas(scope: KindScope): string {
-  return scope.covered.length === 0 ? 'nothing' : scope.covered.map((area) => area.replaceAll('_', ' ')).join(', ')
-}
-
-/**
  * The run's diagnostics in a few counts, across every test: what the pages did that is worth a look (runtime errors,
- * console errors, HTTP error responses, failed requests), the sessions whose capture was partial or unavailable, and
- * the records cut to their limit. Undefined when there is nothing to tell, so a run whose every capture is complete and
- * quiet prints nothing here, and one whose driver collects nothing says so.
+ * console errors, HTTP error responses, failed requests), the sessions whose capture was partial or unavailable, the
+ * pages Retest does not capture, such as popups, and the records cut to their limit. Undefined when there is nothing to
+ * tell, so a run whose every capture is complete and quiet prints nothing here, and one whose driver collects nothing
+ * says so.
  *
  * @example diagnosticsTotals(tests) // ['1 runtime error', '2 HTTP errors', '1 partial capture']
  */
 export function diagnosticsTotals(tests: readonly TestResult[]): string[] | undefined {
-  const totals = { runtimeErrors: 0, errors: 0, httpErrors: 0, failed: 0, partial: 0, unavailable: 0, cut: 0 }
+  const totals = { runtimeErrors: 0, errors: 0, httpErrors: 0, failed: 0, partial: 0, unavailable: 0, notCaptured: 0, cut: 0 }
   for (const summary of tests.flatMap((test) => test.diagnostics ?? [])) {
     // A session counts once for each state either of its kinds is in.
     const states = new Set([summary.console.state, summary.network.state])
     if (states.has('partial')) totals.partial += 1
     if (states.has('unavailable')) totals.unavailable += 1
+    if (states.has('not_captured')) totals.notCaptured += 1
     const consoleCounts = capturedCounts(summary.console)
     const networkCounts = capturedCounts(summary.network)
     totals.runtimeErrors += consoleCounts?.runtimeErrors ?? 0
@@ -73,6 +68,7 @@ export function diagnosticsTotals(tests: readonly TestResult[]): string[] | unde
     counted(totals.failed, 'failed request', 'failed requests'),
     counted(totals.partial, 'partial capture', 'partial captures'),
     counted(totals.unavailable, 'unavailable capture', 'unavailable captures'),
+    counted(totals.notCaptured, 'page not captured', 'pages not captured'),
     counted(totals.cut, 'record cut', 'records cut'),
   ].flat()
   return parts.length === 0 ? undefined : parts
@@ -133,7 +129,7 @@ function withState(kind: string, body: string, capture: ConsoleCapture | Network
 }
 
 function stateOnly(kind: string, capture: ConsoleCapture | NetworkCapture): string {
-  if (capture.state === 'unavailable') return `${kind} unavailable: ${shortReason(capture.reason)}`
+  if (capture.state === 'unavailable' || capture.state === 'not_captured') return `${kind} ${capture.state.replaceAll('_', ' ')}: ${shortReason(capture.reason)}`
   return `${kind} ${capture.state}`
 }
 

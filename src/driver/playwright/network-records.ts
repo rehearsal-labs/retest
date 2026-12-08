@@ -5,9 +5,9 @@ import type { BrowserContext, ConsoleMessage, JSHandle, Page, Request, Response 
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { isGuardReport } from './guard.ts'
-import { frameOf } from './network-documents.ts'
+import { frameOf, withoutFragment } from './network-documents.ts'
 
-// Lane B4, the console and network records on the Playwright driver, from the page's own events: `console`,
+// The console and network records on the Playwright driver, from the page's own events: `console`,
 // `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`, and on Chromium the context's events of a
 // service worker. The collector hands the parent what Playwright told, read but not cleaned, redacted, cut or numbered:
 // the parent's session capture does that, so a page's text is redacted before it is cleaned and cut (R1). It never asks
@@ -446,11 +446,6 @@ function frameNamed(page: Page, url: string): FrameRole | undefined {
   return matching.every((frame) => frame !== main) ? 'child' : undefined
 }
 
-function withoutFragment(url: string): string {
-  const hash = url.indexOf('#')
-  return hash === -1 ? url : url.slice(0, hash)
-}
-
 /**
  * A resource type as today's records name it, from Playwright's name for it.
  *
@@ -466,7 +461,7 @@ function durationOf(request: Request): { durationMs?: number } {
   return end >= 0 ? { durationMs: Math.round(end * 1000) / 1000 } : {}
 }
 
-// A route of the page's browser context is named as such in the records (lane D4, C-042).
+// A route of the page's browser context is named as such in the records (C-042).
 function scopeOf(mark: RouteMark): { routeScope?: 'context' } {
   return mark.scope === 'context' ? { routeScope: 'context' } : {}
 }

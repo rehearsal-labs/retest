@@ -1,13 +1,12 @@
 import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../driver/contract.ts'
 import type { UnwaitedDialog } from '../driver/dialogs.ts'
-import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../media/capture.ts'
-import type { PixelDecision, PixelPolicyRecord } from '../media/policy.ts'
+import type { FrameSource } from '../media/capture.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { InputFileRecord } from '../protocol/files.ts'
 import type { HostCheck, HostCheckRecord } from '../protocol/host-check.ts'
-import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
+import type { RecordIdentity } from '../protocol/identity.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
@@ -25,18 +24,16 @@ import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
 import { withPickerAdvice } from '../driver/file-chooser.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
+import { isAdded } from '../driver/contract.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
 import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { dragProblem } from '../protocol/drag.ts'
-import { CaptureSuspension, microsecondsSince } from '../media/capture.ts'
-import { defaultAppPixelRules, PixelCapturePolicy, refusedNow } from '../media/policy.ts'
-import { PolicedSource } from '../runner/policed-source.ts'
+import { markMessage, secretHidden } from '../media/policy.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { parseKey } from '../protocol/keys.ts'
-import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
-import { withValueWithheld } from '../protocol/observation-record.ts'
+import { describeLocator, locatorProblem, locatorRecipeSchema } from '../protocol/locator.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
@@ -52,6 +49,7 @@ import { hasElementIdentity } from './identity.ts'
 import { frameOptionsProblem, refuseLeftOutSessionMembers } from './left-out.ts'
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
 import { durableRecipeProblem, keyedRecipeProblem } from './recipes.ts'
+import { hasFrameSource } from '../runner/run-media.ts'
 
 // One agent session: an isolated browser context and its page, held for one owner on one named target and engine, with
 // a lease through the same resources table and session budget a test attempt draws on. It takes the commands a test's
@@ -267,12 +265,9 @@ export class AgentSession {
   readonly #hold: Deadline
   readonly #running = new Set<Running>()
   readonly #sources = new Set<FrameSource>()
-  // The pixel policy of the session's frames, on a clock of its own, and the policed sources it starts and stops as a
-  // stretch around a secret begins and ends.
-  readonly #clock = microsecondsSince(performance.now())
-  readonly #pixels: PixelCapturePolicy
-  readonly #policed = new Set<PolicedSource>()
-  #secretFills = 0
+  // Whether a secret may show on the page: set before a secret fill's first key, and kept when its field shows its text.
+  // From then no frame of the page is handed over.
+  #shown = false
   readonly #listeners: (() => void)[] = []
   // Every dialog Retest answered on the session's page, and those not named in an answer yet.
   readonly #answeredDialogs: AgentDialog[] = []
@@ -305,12 +300,10 @@ export class AgentSession {
     this.#secrets = parts.secrets === undefined ? undefined : new Set(parts.secrets)
     this.#leaseMs = parts.leaseMs
     this.#hold = new Deadline(Math.min(parts.holdMs, maxTimeout))
-    this.#pixels = new PixelCapturePolicy({ rules: () => defaultAppPixelRules, clock: this.#clock, record: (record) => this.#pixelRecord(record) })
     this.#listeners.push(
       parts.page.onNavigation((navigation) => {
         if (navigation.document !== 'new') return
         this.#looks.nextDocument()
-        this.#pixels.newDocument(this.#recordIdentity)
       }),
       parts.browser.onDisconnect((reason) => void this.#finish({ kind: 'lost', reason: failure('session_lost', `The browser of session ${parts.identity.sessionId} was lost: ${reason}`) })),
       parts.page.onUnwaitedDialog?.((dialog) => this.#heardDialog(dialog)) ?? (() => undefined),
@@ -391,18 +384,17 @@ export class AgentSession {
   observe(locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentObserved> {
     return this.#inLane<AgentObserved>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
       const problem = this.#locatorProblem(locator)
-      if (problem !== undefined) return { ok: false, failure: problem }
+      if (problem !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(problem) }
       const timeoutMs = this.#budget(this.#host.timeouts.action, options)
       const startedOn = this.#looks.generation
       const read = await this.#readOne(locator, timeoutMs, signal)
       if (!read.ok) return { ...read, ...this.#dialogsNamed() }
       // The look keeps a copy of the locator, so a caller that changes its own object later cannot move a reference.
       const look = this.#looks.serve(structuredClone(locator), read.observation, startedOn, read.keys)
-      // R1 (D143): the door never holds a password field's value, nor a secret field's (withValueWithheld).
-      const observation = withValueWithheld(this.#host.redactor.redactObservation(look.observation))
+      const observation = this.#host.redactor.redactObservation(look.observation)
       const elements = observation.items.map((item, element) => ({ ref: { sessionId: this.sessionId, observationId: look.observationId, element }, text: item.text, visible: item.visible }))
       const page = read.page === undefined ? {} : { page: this.#redactedPage(read.page) }
-      return { ok: true, look: { sessionId: this.sessionId, observationId: look.observationId, locator: structuredClone(look.locator), observation, elements, ...page }, ...this.#dialogsNamed() }
+      return { ok: true, look: { sessionId: this.sessionId, observationId: look.observationId, locator: this.#shownLocator(look.locator), observation, elements, ...page }, ...this.#dialogsNamed() }
     })
   }
 
@@ -426,14 +418,14 @@ export class AgentSession {
   act(command: AgentCommand, options: CallOptions = {}): Promise<AgentAction> {
     return this.#inLane<AgentAction>('act', (problem) => ({ result: { ok: false, failure: problem }, input: 'not_sent' }), async (signal) => {
       const read = readCommand(command)
-      if (!read.ok) return notSent(read.failure)
+      if (!read.ok) return this.#notSent(read.failure)
       const budget = navigationKinds.has(read.command.kind) ? this.#host.timeouts.navigation : this.#host.timeouts.action
       const deadline = new Deadline(this.#budget(budget, options))
       let pageCommand = read.command
       let pin: string | undefined
       if (read.ref !== undefined) {
         const target = await this.#target(read.ref, deadline, signal)
-        if (!target.ok) return notSent(target.failure)
+        if (!target.ok) return this.#notSent(target.failure)
         pageCommand = withLocator(read.command, target.locator)
         pin = target.key
       }
@@ -441,26 +433,30 @@ export class AgentSession {
       // call holds the source alone, as a test's drag does (`pinnedKey`).
       if (read.targetRef !== undefined && pageCommand.kind === 'dragTo') {
         const target = await this.#target(read.targetRef, deadline, signal)
-        if (!target.ok) return notSent(target.failure)
+        if (!target.ok) return this.#notSent(target.failure)
         pageCommand = { ...pageCommand, target: target.locator }
       }
       const locators = commandLocators(pageCommand)
       // A click twice fast or at a point (C-024, C-025), a drag and files (C-111) each need their driver's capability,
       // refused by name without it, as a test's are: never a single click at the centre in its place.
       const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
-      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
-      if (problem !== undefined) return notSent(problem)
-      const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
-      if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
+      const problem = commandProblem(pageCommand) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
+      if (problem !== undefined) return this.#notSent(problem)
+      // Worked out once the command returned, which may have taught the redactor a value.
+      const located = (): { locator?: LocatorRecipe } => ('locator' in pageCommand && pageCommand.locator !== undefined ? { locator: this.#shownLocator(pageCommand.locator) } : {})
+      if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located(), ...this.#dialogsNamed() }
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
-      if (!browserCommand.ok) return { ...notSent(browserCommand.failure), ...located }
-      const typed = this.#watchSecretFill(browserCommand.command)
+      if (!browserCommand.ok) return { ...this.#notSent(browserCommand.failure), ...located() }
+      // A secret fill marks the session before its first key. A mark it set goes when the driver says the field masks
+      // its text, or that no input was sent.
+      const marks = browserCommand.command.kind === 'fill' && browserCommand.command.secret !== undefined && !this.#shown
+      this.#shown ||= marks
       const answer = pin === undefined ? await this.#call(browserCommand.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(browserCommand.command, pin, deadline.commandTimeoutMs, signal)
-      typed(answer.input)
+      if (marks && secretHidden(answer.result, answer.input)) this.#shown = false
       // A picker nobody waited for is answered with the action that waits for one.
       const advised = withPickerAdvice(answer.result, pickerAdvice)
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }
-      return { result, input: answer.input, ...located, ...this.#dialogsNamed() }
+      return { result, input: answer.input, ...located(), ...this.#dialogsNamed() }
     })
   }
 
@@ -470,11 +466,11 @@ export class AgentSession {
   async #chooseFiles(step: { readonly click: PageCommand; readonly pin: string | undefined; readonly chosen: ChosenFiles; readonly deadline: Deadline; readonly signal: AbortSignal }): Promise<AgentAction> {
     const { click, pin, chosen, deadline, signal } = step
     const files = this.#page.files
-    if (files === undefined) return notSent(notSupported(this.#page.capabilities, { capability: 'filePicker' }))
+    if (files === undefined) return this.#notSent(notSupported(this.#page.capabilities, { capability: 'filePicker' }))
     const staged = sessionFilePaths(chosen.files, 'chooseFiles')
-    if (!staged.ok) return notSent(staged.failure)
+    if (!staged.ok) return this.#notSent(staged.failure)
     const clicking = await this.#browserCommand(click, deadline, signal)
-    if (!clicking.ok) return notSent(clicking.failure)
+    if (!clicking.ok) return this.#notSent(clicking.failure)
     const arm = files.armFileChooser()
     const clicked = pin === undefined ? await this.#call(clicking.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(clicking.command, pin, deadline.commandTimeoutMs, signal)
     if (!clicked.result.ok) {
@@ -505,17 +501,18 @@ export class AgentSession {
    */
   recipe(ref: ElementRef, locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentRecipe> {
     return this.#inLane<AgentRecipe>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
-      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
-      if (problem !== undefined) return { ok: false, failure: problem }
+      const problem = durableRecipeProblem(locator) ?? this.#newerFinderProblem([locator])
+      if (problem !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(problem) }
       const deadline = new Deadline(this.#budget(this.#host.timeouts.action, options))
       const resolved = this.#looks.resolve(ref)
-      if (!resolved.ok) return resolved
+      if (!resolved.ok) return { ok: false, failure: this.#host.redactor.redactFailure(resolved.failure) }
       const { look, element } = resolved
       // The reference as it was resolved, so a caller that changes its own object meanwhile changes nothing here.
       const named: ElementRef = { sessionId: this.sessionId, observationId: look.observationId, element }
       const proven = await this.#keyedRecipe(named, look, element, locator, deadline, signal)
       if (proven !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(proven) }
-      return { ok: true, locator: structuredClone(locator), described: describeLocator(locator) }
+      const shown = this.#shownLocator(locator)
+      return { ok: true, locator: shown, described: describeLocator(shown) }
     })
   }
 
@@ -554,26 +551,21 @@ export class AgentSession {
 
   /**
    * One frame of the page, a PNG exactly as the driver encoded it, taken beside any other call. Sends no input. A frame
-   * the page may show a typed secret in is refused under R1 and never handed over, as a test's picture is.
+   * is refused once a secret went into a field of the page that shows its text.
    */
   async frame(options: CallOptions = {}): Promise<AgentFramed> {
     const asked = frameOptionsProblem(options)
     if (asked !== undefined) return { ok: false, failure: asked }
     const refusal = this.#refusal()
-    if (refusal !== undefined) return { ok: false, failure: refusal }
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
-    const request = { identity: this.#recordIdentity, use: 'agent' as const, source: this.engine }
-    const before = this.#pixels.decide(request)
-    if (refusedNow(before)) return { ok: false, failure: withheldFrame(before, (text) => this.#host.redactor.redact(text)) }
+    const marked = { ok: false as const, failure: { ...failure('unsupported', markMessage(this.app)), details: { rule: 'R1' } } }
+    if (this.#shown) return marked
     const timeoutMs = this.#budget(this.#host.timeouts.action, options)
-    const askedUs = this.#clock()
     const shot = await bounded(this.#page.screenshot(timeoutMs), timerMs(timeoutMs + answerGraceMs))
     this.#renewLease()
     if (shot.status === 'done') {
-      // A frame asked for before a stretch began and back after it may show the secret, so it is asked about again.
-      const after = await this.#pixels.settle({ ...request, span: { earliestUs: askedUs, arrivedUs: this.#clock() } })
-      this.#renewLease()
-      if (!after.capture) return { ok: false, failure: withheldFrame(after, (text) => this.#host.redactor.redact(text)) }
+      if (this.#shown) return marked
       return { ok: true, frame: { bytes: shot.value, format: 'png', sessionId: this.sessionId, capturedAt: new Date().toISOString() } }
     }
     if (shot.status === 'failed') return { ok: false, failure: this.#host.redactor.redactFailure(thrownFailure(shot.error, `Session ${this.sessionId} could not capture its page`)) }
@@ -583,24 +575,22 @@ export class AgentSession {
   /**
    * The driver's own live frame source of this page, for the media process: frames as the driver encoded them, each
    * with this session's identity. Refused by name on a driver that gives none. The session stops it as it ends. Each
-   * frame passes the session's pixel policy first, as a recording's does: a frame the page may show a typed secret in
-   * is withheld and never handed on, and the source starts again once the secret is off the page.
+   * frame after a secret went into a field of the page that shows its text is dropped, never handed on.
    */
   frameSource(): AgentFrameSource {
     const refusal = this.#refusal()
-    if (refusal !== undefined) return { ok: false, failure: refusal }
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
     const page = this.#page
     if (!hasFrameSource(page)) {
       return { ok: false, failure: { ...failure('unsupported', `The ${this.engine} driver gives no live frame source of a page. Take frames one at a time with frame().`), details: { engine: this.engine } } }
     }
     const identity = this.#recordIdentity
-    const policed = new PolicedSource({ open: () => page.frameSource(identity), judge: this.#pixels, suspension: new CaptureSuspension(), clock: this.#clock, stopTimeoutMs: answerGraceMs, use: 'live' })
-    const availability = policed.availability()
+    const opened = page.frameSource(identity)
+    const availability = opened.availability()
     if (!availability.available) return { ok: false, failure: { ...failure('unsupported', availability.reason), details: { engine: this.engine } } }
-    const source = new OnCallerClock(policed, this.#clock)
+    const source: FrameSource = { name: opened.name, identity: opened.identity, availability: () => opened.availability(), stop: (timeoutMs) => opened.stop(timeoutMs), start: (capture) => opened.start({ ...capture, deliver: (frame) => this.#shown || capture.deliver(frame) }) }
     this.#sources.add(source)
-    this.#policed.add(policed)
     return { ok: true, source }
   }
 
@@ -608,36 +598,6 @@ export class AgentSession {
   get #recordIdentity(): RecordIdentity {
     const { owner, sessionId } = this.identity
     return { testId: owner.testId, attemptId: owner.attemptId, app: owner.app, sessionId }
-  }
-
-  // A stretch around a secret stops each live source as it begins, and starts it again as it ends.
-  #pixelRecord(record: PixelPolicyRecord): void {
-    if (record.type === 'capture.withheld') for (const source of this.#policed) source.withhold(record.fromUs)
-    if (record.type === 'capture.resumed') for (const source of this.#policed) void source.resume()
-  }
-
-  // A fill of a secret has its field read and the page looked at for the pixel policy, as a test's fill has, so a frame
-  // taken while the field may show the secret is withheld. Answers what to call with how far the keys got.
-  #watchSecretFill(command: BrowserCommand): (input: InputDispatch) => void {
-    if (command.kind !== 'fill' || command.secret === undefined) return () => undefined
-    this.#secretFills += 1
-    const identity = this.#recordIdentity
-    const field = `fill-${this.#secretFills}`
-    const fact = { kind: 'unread', reason: 'the driver reads the field itself' } as const
-    const watched = this.#page.watchSecretFill
-    if (watched === undefined || !this.#page.capabilities.capabilities.has('secretFieldMask')) {
-      const entry = this.#pixels.beginSecretEntry({ identity, secret: command.secret, field, fact })
-      return (input) => this.#pixels.endSecretEntry(entry, { fact, input })
-    }
-    const entry = this.#pixels.watchSecretEntry({ identity, secret: command.secret, field })
-    watched.call(this.#page, {
-      clock: this.#clock,
-      found: (found, readUs) => this.#pixels.fieldFound(entry, found, readUs),
-      read: (read) => this.#pixels.fieldRead(entry, read),
-      looking: () => this.#pixels.looksWanted(identity),
-      look: (look) => this.#pixels.pageLooked(identity, look),
-    })
-    return (input) => this.#pixels.endSecretEntry(entry, { fact, input })
   }
 
   /** Ends the session: stops what runs, closes the context and gives the lease back. A second call waits for the first. */
@@ -766,7 +726,7 @@ export class AgentSession {
       if (!whole) return { ok: false, failure: failure('test_error', 'The page answered a keyed read without a key for every element it listed.') }
       return { ok: true, reads: reading.reads, ...(reading.page === undefined ? {} : { page: reading.page }) }
     } catch (error) {
-      return { ok: false, failure: failure('session_lost', `The browser call for a keyed read failed: ${errorMessage(error)}`) }
+      return { ok: false, failure: this.#host.redactor.redactFailure(failure('session_lost', `The browser call for a keyed read failed: ${errorMessage(error)}`)) }
     }
   }
 
@@ -786,10 +746,9 @@ export class AgentSession {
     if (command.kind === 'observeScreenshot') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     // An agent session's page keeps the screen it opened with.
     if (command.kind === 'setViewportSize') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
-    // Lane D6: the commands a test's page gained in step 2 are a test's; the door's session has its own actions.
-    if (command.kind === 'clear' || command.kind === 'focus' || command.kind === 'blur' || command.kind === 'scrollIntoView' || command.kind === 'observeLoadState') {
-      return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
-    }
+    // A clear and the commands only a capable driver takes belong to a test's page. An agent session has its own
+    // actions.
+    if (command.kind === 'clear' || isAdded(command)) return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     // An agent session holds no inbox, so it has no message whose code or link a command could name.
     if (command.kind === 'goto') return typeof command.url === 'string' ? { ok: true, command: { kind: 'goto', url: command.url } } : { ok: false, failure: failure('unsupported', 'An agent session holds no inbox, so Retest opened no link from one.') }
     if (command.kind !== 'fill') return { ok: true, command }
@@ -816,7 +775,7 @@ export class AgentSession {
     const token = this.#tokens
     this.#onPage = describeCommand(command)
     try {
-      // Lane C2: an action goes after the runner's look, as a test's does; a look or a read goes as it is.
+      // An action goes after the runner's look, as a test's does; a look or a read goes as it is.
       if (hasDispatch(page)) return await dispatchAction(page, command, timeoutMs, { signal, commandToken: token })
       const result = await page.execute(command, timeoutMs, signal, token)
       return { result, input: inputOf(command, result) }
@@ -850,7 +809,9 @@ export class AgentSession {
   #dialogsNamed(): { dialogs?: readonly AgentDialog[] } {
     const named = this.#dialogsSince
     this.#dialogsSince = []
-    return named.length === 0 ? {} : { dialogs: named }
+    // Cleaned again as they are handed out: a value learned since a dialog showed is hidden too.
+    const redact = (text: string): string => this.#host.redactor.redact(text)
+    return named.length === 0 ? {} : { dialogs: named.map((dialog) => ({ ...dialog, message: redact(dialog.message), words: redact(dialog.words) })) }
   }
 
   // An action on a look's element goes after the runner's look before an action, as an action by locator does (`#call`)
@@ -903,20 +864,23 @@ export class AgentSession {
     }
   }
 
+  // A locator, a refusal and a failure the caller hears name a secret by its name, as a test's records do. A copy, so a
+  // caller that changes it later changes nothing here.
+  #shownLocator(locator: LocatorRecipe): LocatorRecipe {
+    return structuredClone(this.#host.redactor.redactFields(locatorRecipeSchema, locator))
+  }
+
+  #notSent(problem: Failure): AgentAction {
+    return { result: { ok: false, failure: this.#host.redactor.redactFailure(problem) }, input: 'not_sent' }
+  }
+
   #locatorProblem(locator: LocatorRecipe): Failure | undefined {
-    return locatorProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
+    return locatorProblem(locator) ?? this.#newerFinderProblem([locator])
   }
 
   // A locator form the page's driver did not declare never reaches its page: the one error, as the runner gives it.
   #newerFinderProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
     return locatorFormUndeclared(this.#page.capabilities, locators)
-  }
-
-  // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.
-  #secretLocatorProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
-    const held = locators.flatMap(locatorTexts).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
-    if (held === undefined) return undefined
-    return ruleRefusal('R1', { class: 'usage', happened: `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret.`, todo: 'Find the element by its test id, or by text that holds no secret.' })
   }
 
   #redactedPage(page: PageFacts): PageFacts {
@@ -939,7 +903,6 @@ export class AgentSession {
     if (stats.status !== 'done') problems.push(`A frame source of session ${this.sessionId} did not stop within ${answerGraceMs} ms.`)
     await bounded(Promise.all([...this.#running].map((running) => running.done.promise)), answerGraceMs)
     for (const stop of this.#listeners) stop()
-    this.#pixels.pageLeft(this.#recordIdentity, 'session_ended')
     const lost = ending.kind === 'lost' || !this.#browser.connected
     const disposed = lost ? undefined : await bounded(this.#page.dispose(cleanup), timerMs(cleanup + answerGraceMs))
     const closed = lost || disposed?.status === 'done'
@@ -968,63 +931,6 @@ export class AgentSession {
     this.#ended.resolve(answer)
     return answer
   }
-}
-
-// A session's policed source as its caller starts it. The source stamps frames, and the pixel policy judges them, on the
-// session's own clock; every frame, gap and time handed to the caller is moved onto the clock the caller started it with.
-class OnCallerClock implements FrameSource {
-  readonly name: CaptureSourceName
-  readonly identity: RecordIdentity
-  readonly #source: PolicedSource
-  readonly #clock: () => number
-  #offsetUs = 0
-
-  constructor(source: PolicedSource, clock: () => number) {
-    this.#source = source
-    this.#clock = clock
-    this.name = source.name
-    this.identity = source.identity
-  }
-
-  availability(): CaptureAvailability {
-    return this.#source.availability()
-  }
-
-  start(capture: StartCapture): Promise<CaptureStart> {
-    this.#offsetUs = capture.clock() - this.#clock()
-    const shift = (us: number): number => us + this.#offsetUs
-    const { gap } = capture
-    return this.#source.start({
-      ...capture,
-      clock: this.#clock,
-      deliver: (frame) => capture.deliver({ ...frame, timestampUs: shift(frame.timestampUs), ...(frame.earliestUs === undefined ? {} : { earliestUs: shift(frame.earliestUs) }) }),
-      ...(gap === undefined ? {} : { gap: (withheld) => gap({ ...withheld, fromUs: shift(withheld.fromUs), toUs: shift(withheld.toUs) }) }),
-    })
-  }
-
-  async stop(timeoutMs: number): Promise<CaptureStats> {
-    const stats = await this.#source.stop(timeoutMs)
-    const offset = this.#offsetUs
-    const { startedAtUs, stoppedAtUs, firstTimestampUs, lastTimestampUs } = stats
-    return {
-      ...stats,
-      ...(startedAtUs === undefined ? {} : { startedAtUs: startedAtUs + offset }),
-      ...(stoppedAtUs === undefined ? {} : { stoppedAtUs: stoppedAtUs + offset }),
-      ...(firstTimestampUs === undefined ? {} : { firstTimestampUs: firstTimestampUs + offset }),
-      ...(lastTimestampUs === undefined ? {} : { lastTimestampUs: lastTimestampUs + offset }),
-    }
-  }
-}
-
-// A frame the pixel policy withheld. One withheld because a secret may be on screen is R1's, in its form; one the rules
-// leave out keeps its plain words.
-function withheldFrame(decision: Extract<PixelDecision, { capture: false }>, redact: (text: string) => string): Failure {
-  const happened = redact(decision.message)
-  if (decision.withheld !== 'secret_entry') return failure('unsupported', happened)
-  // A frame that waited for a read or a look that did not come in time may show nothing secret at all.
-  const todo = decision.pending === true ? 'Take the frame again: Retest had not yet looked at the page since this one was taken.' : 'Take the frame once no field of the page shows the secret.'
-  return ruleRefusal('R1', { class: 'unsupported', happened, todo, details: { withheld: decision.withheld } })
-
 }
 
 // C-118 and C-119: a session's downloads() and diagnostics() answer a refusal by name, never a TypeError.
@@ -1126,10 +1032,6 @@ function commandProblem(command: PageCommand): Failure | undefined {
   return undefined
 }
 
-function notSent(problem: Failure): AgentAction {
-  return { result: { ok: false, failure: problem }, input: 'not_sent' }
-}
-
 function newDocument(ref: unknown): Failure {
   const named = isElementRef(ref) ? describeElementRef(ref) : 'The reference'
   return { ...failure('usage', `${named} is stale: the page opened another document while Retest read it. Look again.`), details: { refused: 'new-document' } }
@@ -1150,16 +1052,11 @@ function hasDispatch(page: OwnedPage): page is WebSession {
   return 'dispatch' in page && typeof page.dispatch === 'function'
 }
 
-function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
-  return 'frameSource' in page && typeof page.frameSource === 'function'
-}
-
 // How far a command's input got on a page that does not say: what its answer shows, and unknown where it shows nothing.
 function inputOf(command: BrowserCommand, result: CommandResult): InputDispatch {
   if (command.kind === 'observe' || command.kind === 'observePage') return 'not_sent'
   if (result.ok) return 'sent'
   const sent = result.failure.details?.['inputSent']
   if (typeof sent === 'boolean') return sent ? 'sent' : 'not_sent'
-  if (['not_found', 'ambiguous', 'usage', 'unsupported', 'not_actionable', 'session_lost'].includes(result.failure.class)) return 'not_sent'
   return 'unknown'
 }

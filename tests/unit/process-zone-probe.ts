@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import { readMetadataProcess, readMetadataProcessAsync } from '../../src/shared/metadata-process.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { commandOf, listProcesses, readOwnStart, readProcessTable, systemTools } from '../../src/native/processes.ts'
-import { mediaOwnershipSystem } from '../../src/media/client.ts'
 import { ownStartTime } from '../../src/runner/media-leftovers.ts'
 import { startReader } from '../../src/cli/install/process-start.ts'
 
@@ -38,11 +37,6 @@ add('native command', presence.state === 'present' ? presence.startedAt : undefi
 add('native list', (await listProcesses(systemTools, 5000)).find((entry) => entry.pid === pid)?.startedAt)
 add('native table', (await readProcessTable()).find((entry) => entry.pid === pid)?.startedAt)
 add('native own', await readOwnStart(), ownExpected)
-const media = mediaOwnershipSystem(pid)
-add('media table', media.read().find((entry) => entry.pid === pid)?.startedAt)
-add('media async table', (await media.readAsync?.())?.find((entry) => entry.pid === pid)?.startedAt)
-add('media individual', media.readProcess?.(pid)?.startedAt)
-add('media async individual', (await media.readProcessAsync?.(pid))?.startedAt)
 add('media owner start', await ownStartTime(), ownExpected)
 const installed = await startReader({ platform: process.platform, tools: systemTools })(pid)
 if (installed.state !== 'present') throw new Error('The install process reading failed.')

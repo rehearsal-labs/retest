@@ -22,7 +22,7 @@ export type MaskReader = (value: unknown) => LocatorRecipe | string
 
 const optionNames = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'timeout', 'mask', 'maskColor', 'animations', 'caret', 'scale']
 
-// Playwright's options Retest leaves out (phase D, V13), each with what raw Playwright access has in its place.
+// Playwright's options Retest leaves out (V13), each with what raw Playwright access has in its place.
 const leftOut: Readonly<Record<string, string>> = {
   fullPage: 'page.screenshot({ fullPage })',
   clip: 'page.screenshot({ clip })',

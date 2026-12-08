@@ -28,7 +28,7 @@ const unverified =
   process.platform !== 'darwin' && givenBinary === undefined
     ? `unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build on ${process.platform}, so no Electron app was run`
     : false
-const missingBinary = `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary, such as the one retest install electron prints.`
+const missingBinary = `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary.`
 
 const count = s.number({ integer: true, min: 0 })
 const windowsSchema = s.object({
@@ -213,7 +213,7 @@ test('page.popup() gives a test the windows an Electron app opens, from its docu
     ],
   )
   assert.deepEqual(scoped(eventsOf(run.events, 'popup.closed'), opened.name), [])
-  const notCaptured = { state: 'unavailable', reason: 'popups are not captured' }
+  const notCaptured = { state: 'not_captured', reason: 'popups are not captured' }
   const popupDiagnostics = (opened.diagnostics ?? []).filter((summary) => !summary.sessionId.endsWith(':desktop'))
   assert.deepEqual(
     popupDiagnostics.map((summary) => [summary.sessionId.slice(summary.sessionId.indexOf(':') + 1), summary.console, summary.network]),

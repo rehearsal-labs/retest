@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { withoutVariables } from '../../shared/environment.ts'
 import { quietPlaywright } from './library.ts'
 
-// Lane B8: what Retest adds to Playwright's Electron launch, which adds none of it when it is given the app's own
+// What Retest adds to Playwright's Electron launch, which adds none of it when it is given the app's own
 // binary. Playwright hands the app the whole of this process's environment, makes no data folder, adds Chromium's fake
 // keychain only through a loader it uses for its own Electron build, turns the sandbox off on Linux, and lists the
 // address of the app's Node inspector to any program that asks its port. Each function here is one of Retest's
@@ -14,7 +14,8 @@ import { quietPlaywright } from './library.ts'
 
 // With it set, the Electron binary runs as plain Node and never opens the app.
 const runAsNode = 'ELECTRON_RUN_AS_NODE'
-// Electron's own logging, which would print the windows' console lines and more into the app's output unredacted.
+// Electron's own logging, set in the shell: it would add the windows' console lines to the app's output, and
+// ELECTRON_LOG_FILE would write them to a file Retest's redactor never reads.
 const loggingVariables = ['ELECTRON_ENABLE_LOGGING', 'ELECTRON_LOG_FILE', 'ELECTRON_DEBUG_NOTIFICATIONS', 'ELECTRON_LOG_ASAR_READS', 'ELECTRON_ENABLE_STACK_DUMPING']
 // Playwright takes it out of the app's environment itself; Retest names it too, so the list says everything left out.
 const nodeOptions = 'NODE_OPTIONS'

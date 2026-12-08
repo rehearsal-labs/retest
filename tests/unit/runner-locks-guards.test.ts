@@ -24,7 +24,8 @@ import { MatchedLocators } from '../../src/runner/matched-locators.ts'
 import { attemptWarning, unprovenReason } from '../../src/runner/must-check.ts'
 import { runOutcome } from '../../src/runner/outcome.ts'
 import { RunningTest } from '../../src/runner/running-test.ts'
-import { rebuildRecordedResult, rebuildResult } from '../../src/store/rebuild-result.ts'
+import { rebuildResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { FakeBrowser } from '../support/fake-browser.ts'
 import { eventsOfType, quickTimeouts, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
 import { ScriptedProcess, scriptedTest } from '../support/scripted-process.ts'
@@ -796,7 +797,7 @@ describe("the run's outcome with warnings", () => {
     assert.deepEqual([outcome.status, outcome.exitCode, outcome.complete, outcome.counts.passed], ['error', 2, true, 1])
     assert.deepEqual(outcome.failure, {
       class: 'no_assertions',
-      message: '1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.',
+      message: '1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.\na.retest.ts:3 acts: R2 must-check',
       details: { rule: 'R2', warned: 1 },
     })
   })
@@ -813,8 +814,8 @@ describe('a run whose passes the runner did not all judge', async () => {
   const human = writer()
   const agent = writer()
   const reporters = [createHumanReporter({ stdout: human, stderr: human, color: false, runFolder: 'run' }), createAgentReporter({ stdout: agent, runFolder: 'run' })]
-  const record = await runSupportFiles(['must-check.retest.ts', 'claims-unjudged-pass.retest.ts'], { reporters })
-  const strict = await runSupportFiles(['must-check.retest.ts'], { strict: true })
+  const record = await runSupportFiles(['must-check.retest.ts', 'claims-unjudged-pass.retest.ts'], { reporters, strict: false })
+  const strict = await runSupportFiles(['must-check.retest.ts'])
 
   test('a test that only acts passes with the warning that it has no checks, at its own line', () => {
     const acted = testNamed(record.result, 'acts and checks nothing')
@@ -847,20 +848,21 @@ describe('a run whose passes the runner did not all judge', async () => {
     }
   })
 
-  test('a run with warnings and no failure stays green, and counts its warned tests apart', () => {
+  test('with strict: false, a run with warnings and no failure stays green, and counts its warned tests apart', () => {
     assert.deepEqual([record.result.exitCode, record.result.status, record.result.failure], [0, 'passed', undefined])
     assert.deepEqual(record.result.counts, { passed: 4, failed: 0, error: 0, notRun: 0, inconclusive: 0 })
     assert.match(human.text, /\n {2}Tests +1 passed · 3 passed with a warning\n/)
     assert.match(agent.text, /^retest: 1 passed, 3 passed with a warning \(4\) in .*, exit 0\n/)
   })
 
-  test('the human report prints each warning under its test, and again in one block at the end', () => {
-    assert.match(human.text, /\n {4}! acts and checks nothing {2}[^\n]+ {2}passed with a warning\n {6}Warning: R2 must-check\n {6}There are no checks in this test\.\n {6}Add an expect\(\) on the page for what the person should see at the end\.\n/)
+  test('the human report names each warning under its test, and words it once, in one block at the end', () => {
+    assert.match(human.text, /\n {4}! acts and checks nothing {2}[^\n]+ {2}passed with a warning\n {6}Warning: R2 must-check\n {4}! checks only a value /)
     assert.match(human.text, /\n {4}✓ checks the page {2}[^\n]+\n/)
     assert.doesNotMatch(human.text, /checks the page {2}[^\n]*\n {6}Warning/, 'a clean pass has no warning under it')
     const end = human.text.slice(human.text.indexOf('\n  Warnings  '))
     assert.match(end, /^\n {2}Warnings {2}3 tests passed with a warning\. Retest does not accept these tests as proof\.\n/)
     assert.match(end, /\n {4}! tests\/support\/files\/must-check\.retest\.ts › checks only a value {2}tests\/support\/files\/must-check\.retest\.ts:8\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n/)
+    assert.equal(human.text.slice(0, human.text.indexOf('\n  Warnings  ')).includes('There are no checks in this test.'), false, 'the words come only at the end')
     assert.equal(end.includes('checks the page '), false, 'a clean pass is not listed')
   })
 
@@ -881,7 +883,7 @@ describe('a run whose passes the runner did not all judge', async () => {
     assert.match(outcome, /"warned":true,"warning":\{"rule":"R2","reason":"no_checks"\}/)
   })
 
-  test('with the setting, the same tests stop the run with exit 2, and each keeps its pass', () => {
+  test('by default, the same tests stop the run with exit 2, and each keeps its pass', () => {
     assert.deepEqual([strict.result.exitCode, strict.result.status, strict.result.complete], [2, 'error', true])
     assert.deepEqual([strict.result.failure?.class, strict.result.failure?.details], ['no_assertions', { rule: 'R2', warned: 2 }])
     assert.deepEqual(strict.result.files.flatMap((file) => file.tests).map((each) => each.status), ['passed', 'passed', 'passed'])
@@ -1013,7 +1015,7 @@ describe('what an attempt found on its pages', () => {
 })
 
 describe('checks on a locator that matched nothing', async () => {
-  const record = await runSupportFiles(['never-matched.retest.ts'])
+  const record = await runSupportFiles(['never-matched.retest.ts'], { strict: false })
 
   test('each pass on a locator no look of its attempt found is marked, and a pass on an element that is there is not', () => {
     assert.equal(record.result.status, 'passed')

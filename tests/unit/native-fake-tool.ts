@@ -505,7 +505,9 @@ async function main(): Promise<never> {
       const scale = typeof screen['scale'] === 'number' ? screen['scale'] : 2
       const size = config().screencaptureSize ?? { width: (window[4] ?? 0) * scale, height: (window[5] ?? 0) * scale }
       const { solidPng } = await import('./native-fake-executor.ts')
-      writeFileSync(file, solidPng(size.width, size.height))
+      // `-t jpg` gets a JPEG's start of image and frame header, which is all a size reading needs.
+      const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, size.height >> 8, size.height & 0xff, size.width >> 8, size.width & 0xff, 0x03, 0xff, 0xd9)
+      writeFileSync(file, option('-t') === 'jpg' ? jpeg : solidPng(size.width, size.height))
       if (config().screencaptureHangsAfterImage === true) {
         process.on('SIGTERM', () => undefined)
         setInterval(() => undefined, 1000)

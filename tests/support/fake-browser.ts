@@ -24,11 +24,11 @@ import { LaunchError } from '../../src/driver/contract.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { describeCommand } from '../../src/protocol/commands.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
-import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
 import { describeOptionChoice } from '../../src/protocol/option-choices.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { observationOf } from './observation.ts'
+import { pageTextHolds } from './page-text.ts'
 
 /**
  * How the page answers a command during which the browser is lost: it had sent the command's input, it
@@ -44,6 +44,8 @@ export type FakeOptions = {
   guard?: InputGuardFacts
   /** The answer a page gives a command in place of its own, when this gives one, as a driver at fault might. */
   answer?: (command: BrowserCommand) => CommandResult | undefined
+  /** What a fill's answer says of whether its field masks its text; absent, the answer says nothing. */
+  fillMasks?: boolean
   /** How long the task app takes to show a saved task. */
   saveDelayMs?: number
   /** Commands of this kind never answer before their timeout, unless they are stopped. */
@@ -323,7 +325,8 @@ export class FakePage implements OwnedPage {
     const facts = this.#facts()
     if (action.kind === 'fill') this.#fill(action)
     else this.#click(testId, commandToken)
-    return { ok: true, kind: action.kind, ...facts }
+    const { fillMasks } = this.#browser.options
+    return { ok: true, kind: action.kind, ...facts, ...(action.kind === 'fill' && fillMasks !== undefined ? { masks: fillMasks } : {}) }
   }
 
   /**

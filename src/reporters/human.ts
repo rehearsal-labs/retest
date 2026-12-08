@@ -6,19 +6,18 @@ import type { Reporter } from './reporter.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { countEvaluations } from '../evaluation/report.ts'
 import { formatLine } from '../protocol/location.ts'
-import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassedSentence, rawPassMark, rawPassWords, type RawAccessRecord } from '../protocol/raw-access.ts'
+import { describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassedSentence, rawPassMark, rawPassWords, type RawAccessRecord } from '../protocol/raw-access.ts'
 import { variantKey } from '../protocol/variant.ts'
-import { countRuleWarned, countWarned, isWarned, proofNote, testWarning, type TestWarning } from '../protocol/warnings.ts'
+import { countRuleWarned, isWarned, proofNote, testWarning, type TestWarning } from '../protocol/warnings.ts'
 import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
 import { createChildEcho } from './child-output.ts'
 import {
   describeFileProblem,
   failureCards,
-  fileProblemOf,
+  fileProblemCounts,
   notRunReason,
   runFailureToShow,
   testsNotRun,
-  type FileProblem,
 } from './failure-card.ts'
 import {
   countParts,
@@ -37,13 +36,15 @@ import {
   formatDetail,
   formatDuration,
   messageLines,
-  plural,
   runNotes,
+  testsAndSetups,
+  testsRows,
   testTitle,
   titleWithin,
+  totalTests,
 } from './format.ts'
 import { countHostChecks } from './host-checks.ts'
-import { renderCard } from './human-card.ts'
+import { renderCard, saysAgain } from './human-card.ts'
 import { RunRecord, type EventOfType, type TestRecord } from './run-record.ts'
 import { createStyle, visibleLength, type Marks, type Style, type Writer } from './style.ts'
 import { nativePlatformWords } from './native-identity.ts'
@@ -137,7 +138,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           return
         case 'collection.completed':
           head()
-          write(`\n  ${style.bold(event.file)}  ${style.dim(plural(event.tests.length, 'test'))}\n`)
+          write(`\n  ${style.bold(event.file)}  ${style.dim(testsAndSetups(event.tests))}\n`)
           return
         case 'collection.failed':
           head()
@@ -149,7 +150,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           return
         case 'test.finished': {
           head()
-          const test = record.test(event.testId, event.variantKey)
+          const test = record.test(event.testId, event.variantKey, event.repeat)
           write(testLines(event, test, { style, targets: currentTargets() }))
           if (event.evidenceStatus?.state === 'partial' || event.evidenceStatus?.state === 'unavailable') {
             for (const gap of event.evidenceStatus.gaps ?? []) shownGaps.add(gapKey(event.attemptId, gap))
@@ -159,9 +160,11 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           return
         }
         case 'assertion.passed':
-        case 'assertion.failed':
-          // Counted as the record keeps a test's checks: one whose test no collection or start described is not.
-          if (record.test(event.testId, event.variantKey) !== undefined) checks[event.type === 'assertion.passed' ? 'passed' : 'failed'] += 1
+        case 'assertion.failed': {
+          // Counted as the record keeps a test's checks: one whose test no collection or start described is not, nor a setup's.
+          const test = record.test(event.testId, event.variantKey, event.repeat)
+          if (test !== undefined && test.setup !== true) checks[event.type === 'assertion.passed' ? 'passed' : 'failed'] += 1
+        }
       }
     },
     onOutput(output) {
@@ -175,7 +178,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       const rootDir = record.started?.rootDir
       const targets = runTargets(record, result)
       for (const card of failureCards(result, { record, runFolder, targets })) {
-        write(`\n${renderCard(card, { style, runFolder, rootDir })}`)
+        write(`\n${renderCard(card, { style, runFolder, rootDir, redact: context?.redactText })}`)
       }
       write(notRunLines(result, targets, style))
       write(runFailureLines(result, style))
@@ -202,6 +205,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       write(notEnforcedBlock(result, style))
       write(warningBlock(result, targets, style))
       write(rawPassBlock(result, targets, style))
+      if (result.shard !== undefined && totalTests(result.counts) === 0 && result.exitCode === 0) write(`\n  Share ${result.shard.current}/${result.shard.total} has no tests to run.\n`)
       write(summaryLines(result, { checks, targets, runFolder, style }))
     },
   }
@@ -226,13 +230,15 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const marks: Record<TestStatus, string> = {
     passed: style.green(style.marks.passed),
     failed: style.red(style.marks.failed),
-    error: style.yellow('!'),
+    error: style.red(style.marks.failed),
     not_run: style.dim('-'),
     inconclusive: style.yellow('?'),
     skipped: style.dim('○'),
+    unsteady: style.yellow('~'),
   }
   const name = test === undefined ? event.testId : titleWithin(test.name, test.describePath)
   const setup = test?.setup === true ? ` ${style.dim('(setup)')}` : ''
+  const repeat = event.repeat === undefined ? '' : ` ${style.dim(`(repeat ${event.repeat})`)}`
   const label = variantLabel(test?.variant, context.targets)
   const variant = label === undefined ? '' : `  ${style.cyan(label)}`
   // An advisory AI check that did not pass is a warning, shown whatever the test's status, beside its rule's warning.
@@ -241,23 +247,27 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   // A test that passed with a warning of either kind never reads as a clean pass: its mark is a warning's, and the
   // warnings follow, in one place.
   const warned = event.status === 'passed' && (ruleWarning !== undefined || advisory.length > 0)
-  // Lane D9 (D151): a test that passed with raw access and no warning has a mark of its own, never a clean pass's tick.
+  // D151: a test that passed with raw access and no warning has a mark of its own, never a clean pass's tick.
   const rawPassed = event.status === 'passed' && event.rawAccess !== undefined && !warned
   const mark = warned ? style.yellow('!') : rawPassed ? style.yellow(rawPassMark) : marks[event.status]
   const warnedWord = warned ? `  ${style.yellow('passed with a warning')}` : rawPassed ? `  ${style.yellow(rawPassWords)}` : ''
-  const after = event.status === 'not_run' ? 'not run' : event.status === 'skipped' ? 'skipped' : formatDuration(event.durationMs)
+  const ran = event.status === 'not_run' ? 'not run' : event.status === 'skipped' ? 'skipped' : formatDuration(event.durationMs)
+  const retry = test?.started?.attemptId === event.attemptId ? test.started.retry : undefined
+  const after = retry === undefined ? ran : `retry ${retry} · ${ran}`
+  const unsteady = event.status === 'unsteady' ? `  ${style.yellow('unsteady')}` : ''
   const borrowed = test?.setupFor === undefined || event.status === 'not_run' ? [] : [describeBorrowedSetup(test.name, test.file, test.setupFor)]
   const states = (test?.events ?? []).flatMap((noted) => {
-    if (noted.type === 'state.saved' || noted.type === 'state.restored') return [describeStateEvent(noted)]
+    if ((noted.type === 'state.saved' || noted.type === 'state.restored') && noted.attemptId === event.attemptId) return [describeStateEvent(noted)]
     if (noted.type === 'session.reserved' && noted.attemptId === event.attemptId) return [describeSessions(noted)]
     if (noted.type === 'lease.expired' && noted.attemptId === event.attemptId) return [describeLeaseExpired(noted)]
     if (noted.type === 'resource.acquired' && noted.attemptId === event.attemptId) return waitNotes(describeResources(noted), noted)
     return noted.type === 'lock.acquired' && noted.attemptId === event.attemptId ? waitNotes(describeLocks(noted), noted) : []
   })
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
-  // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
+  // A test that used raw Playwright access says so under its line, whatever its status, with what it lost.
   const raw = rawLine(event.rawAccess, style)
-  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
+  // A rule's warning is named by its first line: the rest, which can hold page text, waits for the last redaction (R1).
+  return `    ${mark} ${name}${setup}${repeat}${variant}  ${style.dim(after)}${warnedWord}${unsteady}\n${notes.join('')}${warningsUnder(ruleWarning && { ...ruleWarning, message: messageLines(ruleWarning.message)[0] ?? '' }, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
 }
 
 // What a test that used raw access lost, in one line under it, marked as its pass is: no rule's warning.
@@ -266,11 +276,11 @@ function rawLine(record: RawAccessRecord | undefined, style: Style): string {
 }
 
 // Each action of the attempt that went unguarded, under its test whatever the test's status (D28): R7's guard on input
-// was not in place in the page, as after the page rewrote itself with document.open(), so nobody reads the action as
-// one the guard held.
+// was not in place in the page, as after the page rewrote itself with document.open(), or does not judge the action, as
+// a mouse move. So nobody reads the action as one the guard held.
 function unguardedLines(test: TestRecord | undefined, attemptId: string, style: Style): string {
   const actions = (test?.events ?? []).filter((noted): noted is ActionEvent => (noted.type === 'action.completed' || noted.type === 'action.failed') && noted.attemptId === attemptId && noted.unguarded === true)
-  return actions.map((action) => `      ${style.yellow('!')} ${style.yellow(`${describeActionCall(action)} ${unguardedNote}`)}${action.location === undefined ? '' : `  ${style.dim(formatLine(action.location))}`}\n`).join('')
+  return actions.map((action) => `      ${style.yellow('!')} ${style.yellow(`${describeActionCall(action)} ${unguardedNote(action)}`)}${action.location === undefined ? '' : `  ${style.dim(formatLine(action.location))}`}\n`).join('')
 }
 
 // A test's warnings, in one place under it: its rule's, one line each with the rule first in bold, then each advisory AI
@@ -302,7 +312,7 @@ function warningBlock(result: RunResult, targets: RunTargets, style: Style): str
   return `\n  ${style.bold(style.yellow('Warnings'))}  ${style.yellow(note === undefined ? count : `${count} ${note}`)}\n${listed.join('')}`
 }
 
-// Lane D9 (D151): every test that passed with raw access and no warning, again at the end beside the warned ones, under a
+// D151: every test that passed with raw access and no warning, again at the end beside the warned ones, under a
 // heading of its own, each with what it lost. It is no rule's warning, and says nothing of proof.
 function rawPassBlock(result: RunResult, targets: RunTargets, style: Style): string {
   const tests = result.files.flatMap((file) => file.tests).filter(passedWithRawAccess)
@@ -324,7 +334,7 @@ function evidenceLines(status: EvidenceStatus | undefined, style: Style): string
 }
 
 function gapLines(gaps: readonly EvidenceGap[], style: Style): string {
-  return gaps.map(gap => `        ${style.dim(`${gap.app === undefined ? '' : `${gap.app}: `}${gap.code}: ${gap.message}`)}\n`).join('')
+  return gaps.map(gap => `        ${style.dim(`${gap.app === undefined ? '' : `${gap.app}: `}${gap.message}`)}\n`).join('')
 }
 
 // What an attempt took and, when it had to wait, who held it as it asked: a line of its own under the first.
@@ -348,8 +358,10 @@ function notRunLines(result: RunResult, targets: RunTargets, style: Style): stri
 function runFailureLines(result: RunResult, style: Style): string {
   const failure = runFailureToShow(result)
   if (failure === undefined) return ''
-  const details = Object.entries(failure.details ?? {}).map(([key, value]) => `${key}  ${formatDetail(value)}`)
-  const lines = [style.red(failureLabel(failure.class)), ...messageLines(failure.message), ...details]
+  const details = Object.entries(failure.details ?? {}).filter(([key, value]) => !saysAgain(failure, key, value)).map(([key, value]) => `${key}  ${formatDetail(value)}`)
+  // A strict run's failure for its warned tests says its first line: the Warnings block below names each test.
+  const said = messageLines(failure.message).slice(0, failure.details?.['warned'] === undefined ? undefined : 1)
+  const lines = [style.red(failureLabel(failure)), ...said, ...details]
   return `\n  ${style.bold('Run failed')}\n${lines.map((line) => `    ${line}`).join('\n')}\n`
 }
 
@@ -361,8 +373,7 @@ type SummaryContext = { checks: CheckCounts; targets: RunTargets; runFolder: str
 function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
   const summaries = targetSummaries(result, context.targets)
-  const tests = result.files.flatMap((file) => file.tests)
-  const rows: [string, string][] = [['Tests', `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || 'none'}${acrossTargets(summaries.length)}`]]
+  const rows = testsRows(result, acrossTargets(summaries.length))
   const checks = countChecks(context.checks)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   if (result.neverMatchedChecks !== undefined) rows.push(['No match', describeNeverMatched(result.neverMatchedChecks)])
@@ -376,6 +387,7 @@ function summaryLines(result: RunResult, context: SummaryContext): string {
   if (files.length > 0) rows.push(['Files', files.join(' · ')])
   if (result.evidenceStatus !== undefined) rows.push(['Evidence', describeEvidence(result.evidenceStatus)])
   if (result.baselinesWritten !== undefined) rows.push(['Baselines', describeBaselinesWritten(result.baselinesWritten)])
+  if (result.shard !== undefined) rows.push(['Share', `${result.shard.current}/${result.shard.total}`])
   rows.push(['Time', formatDuration(result.durationMs)], ['Output', context.runFolder])
   const notes = runNotes(result)
   const exit = `${result.exitCode}${notes.length === 0 ? '' : ` · ${notes.join(', ')}`}`
@@ -391,7 +403,10 @@ function describeEvidence(status: RunEvidenceStatus): string {
   const { complete, partial, unavailable, notRequested } = status.attempts
   const counts = [[complete, 'complete'], [partial, 'partial'], [unavailable, 'unavailable'], [notRequested, 'not recorded']] as const
   const parts = counts.flatMap(([count, label]) => (count === 0 ? [] : [`${count} ${label}`]))
-  return [status.state === 'not_requested' ? 'nothing recorded' : status.state, ...parts, ...(status.required === true ? ['required'] : [])].join(' · ')
+  const state = status.state === 'not_requested' ? 'nothing recorded' : status.state
+  // A run whose attempts all ended in its own state says that state once, with their count.
+  const shown = parts.length === 1 && parts[0]?.endsWith(` ${state}`) === true ? parts : [state, ...parts]
+  return [...shown, ...(status.required === true ? ['required'] : [])].join(' · ')
 }
 
 // One line per target, as the columns of a table: the variant, its browser, how its tests ended and their time.
@@ -421,18 +436,10 @@ function targetMark(summary: TargetSummary, style: Style): string {
   if (counts.failed > 0) return style.red(style.marks.failed)
   if (counts.error > 0 || counts.notRun > 0) return style.yellow('!')
   if (counts.inconclusive > 0) return style.yellow('?')
+  if ((counts.unsteady ?? 0) > 0) return style.yellow('~')
   if (summary.warned > 0) return style.yellow('!')
   if (summary.raw > 0) return style.yellow(rawPassMark)
   return style.green(style.marks.passed)
-}
-
-function fileProblemCounts(result: RunResult): string[] {
-  const problems = result.files.map(fileProblemOf)
-  const counted = (problem: FileProblem): string[] => {
-    const count = problems.filter((found) => found === problem).length
-    return count === 0 ? [] : [`${plural(count, 'file')} ${describeFileProblem(problem)}`]
-  }
-  return [...counted('collection'), ...counted('process')]
 }
 
 function countChecks({ passed, failed }: CheckCounts): string[] {

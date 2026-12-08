@@ -1,8 +1,8 @@
 import { s, type Schema } from './schema.ts'
 
 // Facts a look reads of the elements it found only when something asks for them. Every look reads the count, each
-// match's text and visibility, and the one match's visibility, text, value, checked and enabled state. A check of lane
-// D2 (C-049), such as `toBeFocused()` or `toHaveAttribute('href', …)`, and a read of the test's own of lane D6 (C-069),
+// match's text and visibility, and the one match's visibility, text, value, checked and enabled state. A check
+// (C-049), such as `toBeFocused()` or `toHaveAttribute('href', …)`, and a read of the test's own (C-069),
 // such as `textContent()`, need one fact more, and the look asks for that fact alone. Only the Playwright driver reads
 // them, in Playwright's own world. A page that does not is refused such a check by name before any look
 // (`lookFactsRefusal`), and such a read through the capability `elementReads`. An `observation` event carries none of a
@@ -14,7 +14,8 @@ import { s, type Schema } from './schema.ts'
  * computed style (`css`, by name); its id (`id`); the class attribute of each match (`classes`); and how its picture
  * stands (`image`). For a check or a read: the value of one of the one match's attributes (`attribute`, by name). For a
  * read: the one match's `textContent`, its `innerText`, the value of the field it is or that its label names
- * (`inputValue`) and its box on the page (`box`); and the `textContent` of every match (`texts`).
+ * (`inputValue`) and its box on the page (`box`); and the `textContent` of every match (`texts`), or its `innerText`
+ * (`texts: 'inner'`).
  */
 export type LookFacts = {
   editable?: true
@@ -30,7 +31,7 @@ export type LookFacts = {
   innerText?: true
   inputValue?: true
   box?: true
-  texts?: true
+  texts?: true | 'inner'
 }
 
 /**
@@ -49,15 +50,12 @@ export type ImageState =
 /** An element's box on the page, in CSS pixels from the top left of the main frame's viewport, as Playwright gives it. */
 export type ElementBox = { x: number; y: number; width: number; height: number }
 
-/**
- * Why a look left a fact out (R1): `password` for the value of a password field, and `secret` for the value or the text
- * of a field Retest typed a secret into, which the page may have changed into a form no redactor finds.
- */
+/** Why a look left a fact out in 0.6.0 and earlier (`password`, `secret`), kept readable for older run folders. */
 export type WithheldFact = 'password' | 'secret'
 
 /**
- * Why a look's value is withheld from every record (R1, D143): a web password field's (`password`), a field's Retest
- * typed a secret into (`secret`), or a phone's or a Mac app's secure text field's (`secure`), whatever its platform gave.
+ * Why a look's value was withheld in 0.6.0 and earlier (`password`, `secret`, `secure`), kept readable for older run
+ * folders.
  */
 export const withheldValues = ['password', 'secret', 'secure'] as const
 
@@ -67,14 +65,12 @@ export type WithheldValue = (typeof withheldValues)[number]
 /**
  * What a look read of the facts it was asked for. `editable`, `empty`, `focused`, `viewportRatio`, `attribute`, `css`,
  * `id`, `textContent`, `innerText`, `inputValue` and `box` are the one match's, and absent unless exactly one element
- * matched. `editable` says whether the match takes typing, or why not, `disabled` before `read-only`, and is null for an
- * element that cannot be edited or read only, as Playwright's `toBeEditable` refuses one. `attribute` is null when the
- * element has no such attribute. `innerText` is null for an element that is not an HTML element, and `inputValue` for
- * one that is neither an `<input>`, a `<textarea>` nor a `<select>`, nor the label of one. `box` is null for an element
- * the page lays out nowhere. `classes` holds the class attribute of each listed match, in order, as `items` lists them;
- * `texts` every match's `textContent`, in document order. `withheld` names the one fact the look did not read, and why
- * (R1); the fact itself is then left out. `holdsFieldValue` says it was left out because it holds what the field holds,
- * rather than because it is the field's value or an attribute a page keeps in step with it (D190).
+ * matched. `editable` says whether the match takes typing, or why not, `disabled` before `read-only`, and is null for
+ * an element that cannot be edited or read only, as Playwright's `toBeEditable` refuses one. `attribute` is null when
+ * the element has no such attribute. `innerText` is null for an element that is not an HTML element, and `inputValue`
+ * for one that is neither an `<input>`, a `<textarea>` nor a `<select>`, nor the label of one. `box` is null for an
+ * element the page lays out nowhere. `classes` holds the class attribute of each listed match, in order, as `items`
+ * lists them; `texts` every match's `textContent`, in document order.
  */
 export type ObservedFacts = {
   editable?: 'editable' | 'disabled' | 'read-only' | null
@@ -82,8 +78,6 @@ export type ObservedFacts = {
   focused?: boolean
   viewportRatio?: number
   attribute?: string | null
-  withheld?: WithheldFact
-  holdsFieldValue?: true
   css?: string
   id?: string
   classes?: string[]
@@ -109,7 +103,7 @@ export const lookFactsSchema: Schema<LookFacts> = s.object({
   innerText: s.optional(s.literal(true)),
   inputValue: s.optional(s.literal(true)),
   box: s.optional(s.literal(true)),
-  texts: s.optional(s.literal(true)),
+  texts: s.optional(s.union([s.literal(true), s.literal('inner')])),
 })
 
 const imageStateSchema: Schema<ImageState> = s.union([
@@ -135,8 +129,6 @@ export const observedFactsSchema: Schema<ObservedFacts> = s.object({
   focused: s.optional(s.boolean()),
   viewportRatio: s.optional(s.number({ min: 0 })),
   attribute: s.optional(s.nullable(s.string())),
-  withheld: s.optional(s.enum(['password', 'secret'])),
-  holdsFieldValue: s.optional(s.literal(true)),
   css: s.optional(s.string()),
   id: s.optional(s.string()),
   classes: s.optional(s.array(s.string())),

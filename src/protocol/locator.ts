@@ -256,8 +256,8 @@ export function heldLocators(step: LocatorStep): InnerStep[][] {
 
 /**
  * Every step a recipe matches against a page: those of the frames it is in first, then its own, each followed by the
- * steps of the locators it holds. What a guard that reads a recipe's text, such as the refusal of a secret's value, must
- * read whole.
+ * steps of the locators it holds. `newerFinder` reads them for a form only some drivers find with, and the look reads
+ * them for a CSS or XPath step the page cannot read.
  *
  * @example everyStep({ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }).length // 2
  */
@@ -560,52 +560,6 @@ function newerMember(step: LocatorStep): string | undefined {
 }
 
 /**
- * One text a locator matches against the page, and how: a name, a description, a text, a pattern's source, which may
- * ignore case, or a CSS or XPath selector, which matches attributes and text as written.
- */
-export type LocatorText = { readonly text: string; readonly exact: boolean; readonly named: 'text' | 'name' | 'description' | 'pattern' | 'selector' }
-
-/**
- * Every text a recipe matches against the page, in its frames, its steps and the locators they hold: what a guard that
- * keeps a secret's value from reaching the page as a locator reads. A string a step matches whole is exact, and one it
- * matches as any part is not.
- *
- * @example locatorTexts({ by: 'filter', hasText: 'Paid', within: [{ by: 'role', role: 'row' }] }) // [{ text: 'Paid', exact: true, named: 'text' }]
- */
-export function locatorTexts(recipe: LocatorRecipe): LocatorText[] {
-  return everyStep(recipe).flatMap(stepTexts)
-}
-
-function stepTexts(step: LocatorStep): LocatorText[] {
-  switch (step.by) {
-    case 'testId':
-    case 'pick':
-    case 'and':
-    case 'or':
-      return []
-    case 'css':
-    case 'xpath':
-      return [{ text: step.selector, exact: true, named: 'selector' }]
-    case 'role':
-      return [
-        ...(step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]),
-        ...(step.description === undefined ? [] : [textOf(step.description, step.exact, 'description')]),
-      ]
-    case 'filter':
-      return [
-        ...(step.hasText === undefined ? [] : [textOf(step.hasText, undefined, 'text')]),
-        ...(step.hasNotText === undefined ? [] : [textOf(step.hasNotText, undefined, 'text')]),
-      ]
-    default:
-      return [textOf(step.text, step.exact, 'text')]
-  }
-}
-
-function textOf(text: TextMatch, exactness: boolean | undefined, named: 'text' | 'name' | 'description'): LocatorText {
-  return typeof text === 'string' ? { text, exact: exactness !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
-}
-
-/**
  * What the test process and the parent both refuse, as `usage`, in a recipe before it reaches the page, in its own
  * steps, in those of its frames and in the locators they hold: a recipe or held locator that does not start with a
  * finder, a held locator with no steps, a pattern that is not a regular expression, `exact` beside nothing but
@@ -693,7 +647,7 @@ function textMatchProblem(call: string, text: TextMatch, exactness: boolean | un
 // (`css-tokens.ts`), and `parseCSS` (lines 2475 to 2655) reads each name after a colon, decoded and lower-cased, as a
 // pseudo-class of its own when `customCSSNames` (line 3052) lists it. Retest takes a test's string only as one CSS part
 // with no pseudo-class of Playwright's own, or as one XPath part, so no string a test writes reaches any other engine,
-// Retest's own included (phase review, finding 1; second review, finding 1).
+// Retest's own included.
 const engineName = /^[a-zA-Z_0-9-+:*]+$/
 const xpathStart = /^\(*\/\//
 // Playwright's own pseudo-classes: `customCSSNames` less the CSS ones it evaluates itself (`not`, `is`, `where`, `has`,
@@ -777,7 +731,7 @@ export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; 
     const problem = xpathProblem(expression)
     return problem === undefined ? { by: 'xpath', selector: expression } : { problem }
   }
-  // R9: Playwright's text engine matches part of a text in any case, so it is refused in the rule's form (lane C4).
+  // R9: Playwright's text engine matches part of a text in any case, so it is refused in the rule's form.
   if (engine !== undefined && engine.name.toLowerCase() === 'text') return { problem: partialText(`${received} text= is Playwright's text engine`, "Playwright's text engine") }
   if (engine !== undefined) {
     return { problem: `${received} ${engine.name}= is one of Playwright's selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. ${rawAccessHas(`the ${engine.name}= engine`)}` }

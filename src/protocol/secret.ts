@@ -15,24 +15,10 @@ export function secretPlaceholder(name: string): string {
 }
 
 /**
- * Which document a made-up response served, or one Retest cannot tell from such a document, can read a secret's field
- * (R1; D117, D136), as a refused fill's `details.reader` names it: the field's own document, a frame of the page, a
- * page along its chain of openers, a page it opened, a page opened beside it that can reach it by name, a document at an
- * address a route served earlier in the test, a document Retest saw no answer for, a document a service worker answered
- * in a test with routes, or a `blob:` or `data:` document a script made (lane D7, review findings 3 and 7); or, in a test
- * with routes, a service worker of the field's site, which may serve what a route put in its cache (D186).
+ * Why a fill typed nothing when its guard on typing could not be reached. `shown` is the text, a secret by its placeholder.
+ *
+ * @example unreachedGuardWords("getByTestId('pin')", '{{pin}}').startsWith("Could not fill getByTestId('pin') with {{pin}}") // true
  */
-export const madeUpReaders = ['field', 'frame', 'opener', 'popup', 'by-name', 'served-before', 'untold', 'service-worker', 'created', 'site-worker'] as const
-
-export type MadeUpReaderKind = (typeof madeUpReaders)[number]
-
-/** Whether a value names one of `madeUpReaders`. */
-export function isMadeUpReaderKind(value: unknown): value is MadeUpReaderKind {
-  return typeof value === 'string' && (madeUpReaders as readonly string[]).includes(value)
+export function unreachedGuardWords(field: string, shown: string): string {
+  return `Could not fill ${field} with ${shown}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`
 }
-
-/** `details.check` of a secret refused because a made-up document can read its field (R1). */
-export const madeUpReaderCheck = 'made-up-reader'
-
-/** `details.check` of a route's made-up answer refused because a secret was typed where it could read the fields (R1, D150). */
-export const madeUpAfterSecretCheck = 'made-up-after-secret'

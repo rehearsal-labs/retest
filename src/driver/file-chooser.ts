@@ -37,7 +37,7 @@ export function withPickerAdvice(result: CommandResult, advice: string): Command
 }
 
 /**
- * R8's refusal of a file picker nobody waited for, in the rule's form (lane C4): what the page opened and what Retest did,
+ * R8's refusal of a file picker nobody waited for, in the rule's form: what the page opened and what Retest did,
  * then `advice`, what the caller can do about such a picker. The class and the facts stay as the page gave them.
  *
  * @example pickerRefusal(pickerDuring("click getByTestId('upload')"), 'Wrap the action in page.fileChooser().').details?.['rule'] // 'R8'

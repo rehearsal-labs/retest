@@ -151,7 +151,7 @@ export function commandStopped(command: string, inputSent: boolean, reason: unkn
 /**
  * The failure for a command whose time ran out: one that may have sent input says so.
  *
- * @example timedOut({ command: "click getByTestId('save')", timeoutMs: 500, inputSent: false }).message // "The page did not answer within 500 ms while Retest tried to click getByTestId('save')."
+ * @example timedOut({ command: "click getByTestId('save')", timeoutMs: 500, inputSent: false }).message // "The page did not answer within 500 ms while Retest tried to click getByTestId('save'). Run npx retest doctor to check this browser."
  */
 export function timedOut({ command, timeoutMs, inputSent }: Attempt): Failure {
   if (inputSent) {
@@ -161,7 +161,7 @@ export function timedOut({ command, timeoutMs, inputSent }: Attempt): Failure {
       details: { inputSent: true },
     }
   }
-  return { class: 'timeout', message: `The page did not answer within ${timeoutMs} ms while Retest tried to ${command}.`, details: { inputSent: false } }
+  return { class: 'timeout', message: `The page did not answer within ${timeoutMs} ms while Retest tried to ${command}. Run npx retest doctor to check this browser.`, details: { inputSent: false } }
 }
 
 /**
@@ -201,10 +201,11 @@ export function failureFromPlaywright(error: unknown, context: ErrorContext): Fa
 }
 
 /**
- * The answer for an action its caller stopped, with how far its input got, `details.inputSent`, which every answer for a
- * cut action carries (lane C1's closed list), taken from the call when the failure's own words left it out. Any other
- * answer is as it is: a refusal before input or at a point says what it says. Conformance X1 on WebKit on macOS recorded
- * a click the run stopped after its press with none, so the field is made certain where every answer leaves the page.
+ * The answer for an action its caller stopped, with how far its input got, `details.inputSent`, which every answer for
+ * a cut action carries (the closed list in driver/answers.ts), taken from the call when the failure's own words left it
+ * out. Any other answer is as it is: a refusal before input or at a point says what it says. Conformance X1 on WebKit
+ * on macOS recorded a click the run stopped after its press with none, so the field is made certain where every answer
+ * leaves the page.
  *
  * @example withInputSaid('click', { ok: false, failure: { class: 'interrupted', message: '…' } }, { input: 'unknown', stopped: true }).failure.details // { inputSent: true }
  */

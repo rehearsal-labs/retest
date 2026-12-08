@@ -3,11 +3,11 @@ import { failureSchema, type Failure } from './failures.ts'
 import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileRecord, type InputFileRecord } from './files.ts'
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
-import { lookFactsSchema, observedFactsSchema, withheldValues, type LookFacts, type ObservedFacts, type WithheldValue } from './look-facts.ts'
+import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFacts } from './look-facts.ts'
 import { defaultTestIdAttribute, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, testIdStepsNamed, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
-import { clickCountSchema, delaySchema, describePointerOptions, elementPointSchema, modifiersSchema, mouseButtonSchema, type PointerOptions } from './pointer.ts'
+import { clickCountSchema, delaySchema, describePointerOptions, elementPointSchema, modifiersSchema, mouseButtonSchema, type MouseButton, type PointerOptions } from './pointer.ts'
 import { loadStates, type LoadState } from './reads.ts'
 import { parse, s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
@@ -30,6 +30,19 @@ export type KeyStroke = (typeof keyStrokes)[number]
 export const typedAs = ['keys', 'text'] as const
 
 export type TypedAs = (typeof typedAs)[number]
+
+/** The members of Playwright's `page.mouse`, `page.clock`, cookies and storage a test calls, by their own names. */
+const mouseMethods = ['move', 'down', 'up', 'click', 'dblclick', 'wheel'] as const
+const clockMethods = ['install', 'fastForward', 'runFor', 'pauseAt', 'resume', 'setFixedTime', 'setSystemTime'] as const
+export const storageMethods = ['cookies', 'addCookies', 'clearCookies', 'storageState', 'setStorageState', 'localStorage.getItem', 'localStorage.setItem', 'localStorage.removeItem', 'localStorage.clear', 'localStorage.items', 'sessionStorage.getItem', 'sessionStorage.setItem', 'sessionStorage.removeItem', 'sessionStorage.clear', 'sessionStorage.items'] as const
+
+/** The options of `page.request`. `secrets` names each header, form field or query parameter the runner fills in. */
+type ApiRequestRecord = { data?: string; form?: Values; headers?: Values; params?: Values; secrets?: RequestSecret[]; failOnStatusCode?: boolean; maxRedirects?: number }
+type Values = Record<string, string>
+type RequestSecret = { part: 'form' | 'headers' | 'params'; name: string; secret: string }
+
+/** A response of `page.request`, as Playwright read it, with its body as text. */
+export type ApiResponseRecord = { url: string; status: number; statusText: string; headers: Record<string, string>; body: string }
 
 /**
  * A page command from the child. `goto.url` is what the test passed, an address the parent resolves against the
@@ -108,8 +121,13 @@ export type PageCommand =
   | { kind: 'focus'; locator: LocatorRecipe }
   | { kind: 'blur'; locator: LocatorRecipe }
   | { kind: 'scrollIntoView'; locator: LocatorRecipe }
+  /** Playwright's mouse, clock, requests, cookies and storage as the test called them. A wheel's `x` and `y` are its distance. */
+  | { kind: 'mouse'; method: (typeof mouseMethods)[number]; x?: number; y?: number; button?: MouseButton; clickCount?: number; delay?: number; steps?: number }
+  | { kind: 'clock'; method: (typeof clockMethods)[number]; time?: number | string }
+  | { kind: 'request'; method: string; url: string; options?: ApiRequestRecord }
+  | { kind: 'storage'; method: (typeof storageMethods)[number]; args?: string }
   /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
-  | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts }
+  | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts; near?: true }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
   /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
   | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[]; after?: ObserveAfter; check?: true }
@@ -173,23 +191,10 @@ export type Observation = {
   items: ObservedItem[]
   itemsTruncated: boolean
   emptyStep?: EmptyStep
+  /** Candidate values seen on the page when nothing matched, to suggest a near match or longer text. */
+  near?: string[]
   facts?: ObservedFacts
-  /**
-   * R1 (D143): the one match's `value` is a password field's, a field's Retest typed a secret into, or a native secure
-   * text field's. Retest's own process judges it as it is, and writes it down nowhere, nor hands it to the test file's
-   * process or the door, as `valueWithheldFromRecord` says.
-   */
-  valueWithheld?: WithheldValue
-  /**
-   * R1 (D143): the one match's `text` and each listed match's text as every record writes them, when a field Retest
-   * typed a secret into, or anything inside one, made up part of them: that part reads `[withheld]`. Retest's own process
-   * judges `text` and `items` as they are, and writes, and hands the test file's process and the door, only these.
-   */
-  textWithheld?: TextWithheld
 }
-
-/** A look's text and listed texts as a record writes them (R1, D143). */
-export type TextWithheld = { text: string | null; items: string[] }
 
 /** A part of a look at the page: its address or its title. */
 export type PageLookPart = 'url' | 'title'
@@ -219,11 +224,14 @@ export type CommandResult =
   /**
    * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, month,
    * week, range or colour field, which the step's record then says, and `field` the input's type, as the page names it,
-   * which the runner judges against the exception (review finding 10). The runner refuses a script on any other field,
-   * on a fill that names none, and on any other action, as no real input.
+   * which the runner judges against the exception. The runner refuses a script on any other field,
+   * on a fill that names none, and on any other action, as no real input. `masks` says whether the field a secret was
+   * typed into masks its text; the runner reads an answer without it as one that shows the text.
    */
-  | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; page?: PageFacts }
-  | { ok: true; kind: 'focus' | 'blur' | 'scrollIntoView'; page?: PageFacts }
+  | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; masks?: boolean; page?: PageFacts }
+  | { ok: true; kind: 'focus' | 'blur' | 'scrollIntoView' | 'mouse' | 'clock'; page?: PageFacts }
+  | { ok: true; kind: 'request'; response: ApiResponseRecord; page?: PageFacts }
+  | { ok: true; kind: 'storage'; value?: string; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; values?: string[]; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -277,6 +285,11 @@ const after = s.optional(s.object({ changes: s.number({ integer: true, min: 0 })
 
 const waitUntil = s.optional(s.enum(loadStates))
 
+const mouseCounts = { clickCount: s.optional(clickCountSchema), delay: s.optional(delaySchema), steps: s.optional(s.number({ integer: true, min: 1 })) }
+const values = s.optional(s.record(s.string()))
+const requestSecretSchema = s.object({ part: s.enum(['form', 'headers', 'params']), name: s.string(), secret: s.string() })
+const requestOptionsSchema: Schema<ApiRequestRecord> = s.object({ data: s.optional(s.string()), form: values, headers: values, params: values, secrets: s.optional(s.array(requestSecretSchema)), failOnStatusCode: s.optional(s.boolean()), maxRedirects: s.optional(s.number({ integer: true, min: 0 })) })
+
 export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('goto'), url: s.union([s.string(), inboxLinkRefSchema]), waitUntil, referer: s.optional(s.string()) }),
   s.object({ kind: s.literal('reload'), waitUntil }),
@@ -325,7 +338,11 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('focus'), locator: locatorRecipeSchema }),
   s.object({ kind: s.literal('blur'), locator: locatorRecipeSchema }),
   s.object({ kind: s.literal('scrollIntoView'), locator: locatorRecipeSchema }),
-  s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema) }),
+  s.object({ kind: s.literal('mouse'), method: s.enum(mouseMethods), x: s.optional(s.number()), y: s.optional(s.number()), button: s.optional(mouseButtonSchema), ...mouseCounts }),
+  s.object({ kind: s.literal('clock'), method: s.enum(clockMethods), time: s.optional(s.union([s.number(), s.string()])) }),
+  s.object({ kind: s.literal('request'), method: s.string(), url: s.string(), options: s.optional(requestOptionsSchema) }),
+  s.object({ kind: s.literal('storage'), method: s.enum(storageMethods), args: s.optional(s.string()) }),
+  s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema), near: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
   s.object({
     kind: s.literal('observeLayout'),
@@ -344,7 +361,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     threshold: s.optional(s.number({ min: 0 })),
     previous: s.optional(s.string()),
     check: s.optional(s.literal(true)),
-    // Lane D7: how the picture is taken, as `PictureOptions` names it.
+    // How the picture is taken, as `PictureOptions` names it.
     mask: s.optional(s.array(locatorRecipeSchema)),
     maskColor: s.optional(s.string()),
     animations: s.optional(s.enum(['disabled', 'allow'])),
@@ -380,6 +397,10 @@ export const actionKindSchema: Schema<ActionKind> = s.enum([
   'focus',
   'blur',
   'scrollIntoView',
+  'mouse',
+  'clock',
+  'request',
+  'storage',
 ])
 
 export const observationSchema: Schema<Observation> = s.object({
@@ -393,9 +414,8 @@ export const observationSchema: Schema<Observation> = s.object({
   items: s.array(s.object({ text: s.string(), visible: s.boolean() })),
   itemsTruncated: s.boolean(),
   emptyStep: s.optional(emptyStepSchema),
+  near: s.optional(s.array(s.string())),
   facts: s.optional(observedFactsSchema),
-  valueWithheld: s.optional(s.enum(withheldValues)),
-  textWithheld: s.optional(s.object({ text: s.nullable(s.string()), items: s.array(s.string()) })),
 })
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
@@ -409,10 +429,14 @@ export const pageObservationSchema: Schema<PageObservation> = s.object({
 
 const page = s.optional(pageFactsSchema)
 
+const apiResponseSchema = s.object({ url: s.string(), status: s.number({ integer: true }), statusText: s.string(), headers: s.record(s.string()), body: s.string() })
+
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page, stayed: s.optional(s.literal(true)) }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'clear', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), field: s.optional(s.string()), page }),
-  s.object({ ok: s.literal(true), kind: s.enum(['focus', 'blur', 'scrollIntoView']), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'clear', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), field: s.optional(s.string()), masks: s.optional(s.boolean()), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['focus', 'blur', 'scrollIntoView', 'mouse', 'clock']), page }),
+  s.object({ ok: s.literal(true), kind: s.literal('request'), response: apiResponseSchema, page }),
+  s.object({ ok: s.literal(true), kind: s.literal('storage'), value: s.optional(s.string()), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), values: s.optional(s.array(s.string())), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
@@ -461,6 +485,9 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(false), failure: failureSchema }),
 ])
 
+// The methods `page.request` has a call of its own for. Any other goes through `fetch`.
+const requestMethods: ReadonlySet<string> = new Set(['get', 'post', 'put', 'patch', 'delete', 'head'])
+
 /**
  * Names a page command the way a test writes it. A `fill` value is never shown; a secret shows its name, and a code
  * or a link from an inbox its placeholder. Text typed on the page's keyboard shows only its length, as its record does.
@@ -500,7 +527,7 @@ export function describeCommand(command: PageCommand): string {
       const key = stringLiteral(shorten(command.key)) + delay
       if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
       // Text typed on the page's keyboard is named by its length, as the step's record names it, never by its text, which
-      // every failure that names the command would otherwise carry (review 3, finding 9).
+      // every failure that names the command would otherwise carry.
       if (command.typed !== undefined) {
         const characters = [...command.key].length
         return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(text of ${characters} ${characters === 1 ? 'character' : 'characters'}${delay})`
@@ -550,6 +577,17 @@ export function describeCommand(command: PageCommand): string {
       return `${describeLocator(command.locator)}.${command.kind}()`
     case 'scrollIntoView':
       return `${describeLocator(command.locator)}.scrollIntoViewIfNeeded()`
+    case 'mouse':
+      return `page.mouse.${command.method}(${[command.x, command.y].filter((value) => value !== undefined).join(', ')})`
+    case 'clock':
+      return `page.clock.${command.method}(${command.time === undefined ? '' : JSON.stringify(command.time)})`
+    case 'request': {
+      const method = command.method.toLowerCase()
+      if (requestMethods.has(method)) return `page.request.${method}(${stringLiteral(command.url)})`
+      return `page.request.fetch(${stringLiteral(command.url)}, { method: ${stringLiteral(command.method)} })`
+    }
+    case 'storage':
+      return `page${command.method.includes('.') ? '' : '.context()'}.${command.method}()`
     case 'observeLoadState':
       return `a wait for the page's ${command.state === 'commit' ? 'commit' : stringLiteral(command.state)} state`
   }
@@ -564,8 +602,7 @@ function describeFillValue(value: FillValue): string {
  * Every locator a command names: the one an action or a look acts on, the other elements a layout look measures, the
  * element a drag drops on, each element a picture masks, and the element of each frame any is inside, before it. A new
  * command that carries a locator names it here: the runner and the agent session check each locator this lists, its
- * selectors (`locatorProblem`), its texts against the secrets (`locatorTexts`) and the forms its driver declares
- * (`locatorFormUndeclared`), and check no other.
+ * selectors (`locatorProblem`) and the forms its driver declares (`locatorFormUndeclared`), and check no other.
  *
  * @example commandLocators({ kind: 'observeLayout', locator: save, other: help }) // [save, help]
  */

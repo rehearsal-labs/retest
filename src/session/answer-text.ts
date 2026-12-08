@@ -8,7 +8,7 @@ import { ruleInMessage } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { failureLabel } from '../reporters/format.ts'
 import { keepWords } from '../reporters/keep-offer.ts'
-import { traceLines, traceWidth } from '../reporters/trace.ts'
+import { seconds, traceLines, traceWidth } from '../reporters/trace.ts'
 import { listWords } from '../shared/list-words.ts'
 import { endingWords, holderEndWords } from './endings.ts'
 import { closeAnswerSchema, endAnswerSchema, helloAnswerSchema, listAnswerSchema, lookAnswerSchema, openAnswerSchema, refusedAs, runAnswerSchema, traceAnswerSchema, tryAnswerSchema } from './wire.ts'
@@ -43,14 +43,14 @@ export function answerText(call: SessionCall, answer: ClientAnswer, now: number)
   return { ok: true, text: [...said, ...words.lines].join('\n') }
 }
 
-// A run's answer: the short trace when a test did not pass, with where its screen is; otherwise the run's report, as
-// `retest run` prints it. Its first line is the trace's or the report's own. The sessions the holder before held, which
-// the run's own holder replaced, are named last.
+// A run's answer: the short trace when a test did not pass, with where its screen is, after the report's lines about
+// the run; otherwise the run's report, as `retest run` prints it. Its first line is the report's own. The sessions the
+// holder before held, which the run's own holder replaced, are named last.
 function runText(answer: unknown, last: LastHolder | undefined): AnswerText {
   const parsed = parse(runAnswerSchema, answer)
   if (!parsed.ok) return { ok: false, text: shapeProblem(parsed.issues) }
   const { trace, screen, report, exitCode, keepRun } = parsed.value
-  const body = trace === null ? report.trimEnd().split('\n') : traceLines(trace, screen)
+  const body = trace === null ? report.trimEnd().split('\n') : [...runLines(report), ...traceLines(trace, screen)]
   // The holder before remembers every session it ever ended; those its end closed ended as stopped.
   const closed = last?.kind === 'ended' ? last.sessions.filter((session) => session.ending === 'stopped').map((session) => session.id) : []
   const before = last?.kind === 'died' ? [`The session holder before this run died (process ${last.pid}), and its sessions ended with it.`] : []
@@ -58,6 +58,14 @@ function runText(answer: unknown, last: LastHolder | undefined): AnswerText {
   // Last, the same run call that keeps the screen, as the run tool takes it.
   const keep = keepRun === undefined || trace === null ? [] : [`next: run ${JSON.stringify(keepRun)}`, `      ${keepWords(trace.otherTests + 1)}`]
   return { ok: true, text: [...body, ...before, ...replaced, ...keep].join('\n'), exitCode }
+}
+
+// The report's lines about the run itself: how it ended, with its exit code, then the run's own failure.
+function runLines(report: string): string[] {
+  const lines = report.trimEnd().split('\n')
+  const from = lines.findIndex((line) => line.startsWith('run failed: '))
+  const to = lines.findIndex((line, index) => index > from && !line.startsWith('  '))
+  return [lines[0] ?? '', ...(from < 0 ? [] : lines.slice(from, to < 0 ? undefined : to))]
 }
 
 // A failure's lines: its message, under the name it was refused by. A rule's id, in `details.rule`, names it first;
@@ -209,21 +217,28 @@ function lookLines(look: LookAnswer): string[] {
   ]
 }
 
-function treeOfLook(look: LookAnswer): string[] {
+/**
+ * A look's tree under the label `tree`: why it was not read, that it holds nothing, or each node under its parent, then
+ * how many more there are and `hint`, how a look sees them. A report, where no look follows, passes no hint.
+ *
+ * @example treeOfLook({ tree }, '') // ['  tree     button "Save"']
+ */
+export function treeOfLook(look: Pick<LookAnswer, 'tree' | 'within'>, hint = ` Look inside one part with in, such as ${look.within === undefined ? "in 'navigation'" : 'a smaller part'}.`): string[] {
   const { tree } = look
   if (tree.state === 'not-read') return wrapLabelled('tree', `not read. ${tree.reason}`, 3)
-  if (tree.lines.length === 0) return [labelled('tree', look.within === undefined ? 'nothing a person can act on, and nothing that announces itself' : 'nothing a person can act on in this part')]
-  const lines = tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line)}`, traceWidth))
-  if (tree.left > 0) lines.push(`${under}and ${tree.left} more. Look inside one part with in, such as ${look.within === undefined ? 'in \'navigation\'' : 'a smaller part'}.`)
+  const lines = tree.lines.length === 0 ? [labelled('tree', look.within === undefined ? 'nothing a person can see or act on, nothing that announces itself' : 'nothing a person can see or act on in this part')] : tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line, traceWidth - under.length - 2 * line.depth)}`, line.role === 'text' || line.role === 'row' ? Infinity : traceWidth))
+  if (tree.left > 0) lines.push(`${under}and ${tree.left} more.${hint}`)
   return lines
 }
 
-// One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
-function treeLine(line: TreeLine): string {
-  const name = line.name === '' ? '' : ` ${JSON.stringify(line.name)}`
-  // A password field, and a field Retest typed a secret into, say so among their states, and nothing of their value.
+// One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value. A text or a
+// row is cut to the `room` its line has once its states and its quotes as written are in, and its test ids never are.
+function treeLine(line: TreeLine, room: number): string {
+  // A tree 0.6.0 and earlier wrote names a withheld value among its states, and nothing of the value.
   const states = line.valueWithheld === undefined ? line.states : [...line.states, line.valueWithheld]
   const shownStates = states.length === 0 ? '' : ` [${states.join(', ')}]`
+  const text = line.role === 'text' || line.role === 'row' ? cut(line.name, Math.max(1, room - [...`${line.role} ${JSON.stringify(line.name)}${shownStates}`].length + [...line.name].length)) : line.name
+  const name = text === '' ? '' : ` ${JSON.stringify(text)}`
   const value = line.valueWithheld !== undefined ? ': value withheld' : line.unread === true ? ': not shown, since Retest could not tell whether it is a password field' : line.value === undefined ? '' : `: ${line.value}`
   return `${line.role}${name}${shownStates}${value}`
 }
@@ -295,14 +310,10 @@ function wrapped(text: string, width: number): string[] {
   return [...lines, left]
 }
 
-// Text cut to `width` characters, its end replaced by an ellipsis.
-function cut(text: string, width: number): string {
+/** Text cut to `width` characters, its end replaced by an ellipsis. */
+export function cut(text: string, width: number): string {
   const characters = [...text]
   return characters.length <= width ? text : `${characters.slice(0, Math.max(0, width - 1)).join('')}…`
-}
-
-function seconds(milliseconds: number): string {
-  return `${(milliseconds / 1000).toFixed(1)}s`
 }
 
 function sessionLine(session: SessionFacts, now: number): string {

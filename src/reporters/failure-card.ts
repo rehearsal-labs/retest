@@ -6,16 +6,20 @@ import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { FileResult, RunResult, TestResult } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
 import type { FailedHostCheck, NotRunHostCheck } from './host-checks.ts'
-import type { EventOfType, RunRecord, TestEvent } from './run-record.ts'
+import { isCarded, type EventOfType, type RunRecord, type TestEvent } from './run-record.ts'
 import type { RunTargets } from './targets.ts'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { diagnosticsCardLines } from '../diagnostics/report.ts'
 import { evaluationCardLines } from '../evaluation/report.ts'
 import { holdsOneLabelNote } from '../protocol/locator-checks.ts'
+import { ruleInMessage, ruleTitle } from '../protocol/rules.ts'
+import { countRuleWarned } from '../protocol/warnings.ts'
+import { interruptionOf } from '../runner/outcome.ts'
+import { describeNotFoundNear, secretHint, wholeTextHint } from '../shared/near-match.ts'
 import { actionNotes, describeWrittenAction } from './actions.ts'
 import { canRerun, formatRerunCommand } from './commands.ts'
-import { plural, testTitle } from './format.ts'
+import { describeLooksCount, plural, testTitle } from './format.ts'
 import { failedHostChecks, notRunHostChecks } from './host-checks.ts'
 import { namingTargets, variantLabel } from './targets.ts'
 
@@ -28,11 +32,18 @@ export type FileProblem = 'collection' | 'process'
 /** A test a card is about. `targets` are the ones a command must name to pick out its variant. */
 export type CardTest = {
   testId: string
+  attemptId: string
+  variantKey?: string
   name: string
   describePath?: string[]
   status: TestStatus
   durationMs: number
   targets?: Variant
+  repeat?: number
+  /** How many attempts ran, when the test was retried. */
+  attempts?: number
+  /** The file's process ended, so the retries the test had left did not run. */
+  retriesStopped?: true
 }
 
 type CardSubject = { test: CardTest; fileProblem?: never } | { test?: never; fileProblem: FileProblem }
@@ -73,6 +84,9 @@ export type FailureCard = CardSubject & {
 
 export type CardOptions = { record: RunRecord; runFolder: string; targets: RunTargets }
 
+/** Options shared by CI report formatters (`junit.ts` and `github.ts`). */
+export type CiReportOptions = { record: RunRecord; runFolder: string; strict?: boolean | undefined; redactText?: ((text: string) => string) | undefined }
+
 const fileProblems: Record<FileProblem, string> = {
   collection: 'could not be collected',
   process: 'failed outside its tests',
@@ -84,8 +98,8 @@ export function describeFileProblem(problem: FileProblem): string {
 }
 
 /**
- * One card for each file that could not be collected, each test that failed, ended in an error or could not be
- * decided, and each file whose process failed outside its tests, in run order.
+ * One card for each file that could not be collected, each test that failed, ended in an error, could not be decided
+ * or passed only on a retry, and each file whose process failed outside its tests, in run order.
  *
  * @example failureCards(result, { record, runFolder: '.retest/runs/latest' })
  */
@@ -95,17 +109,36 @@ export function failureCards(result: RunResult, options: CardOptions): FailureCa
     const problem = fileProblemOf(file)
     if (problem === 'collection') cards.push(fileCard(file, problem, options))
     for (const test of file.tests) {
-      if (test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive') cards.push(testCard(test, options))
+      if (isCarded(test.status)) cards.push(testCard(test, options))
     }
     if (problem === 'process') cards.push(fileCard(file, problem, options))
   }
   return cards
 }
 
+/**
+ * How many attempts a retried test had, and whether its last one passed.
+ *
+ * @example describeAttempts({ ...test, status: 'unsteady', attempts: 2 }) // '2, the last one passed'
+ */
+export function describeAttempts(test: CardTest | undefined): string | undefined {
+  if (test?.retriesStopped === true) return `${test.attempts ?? 1}. The process for this file ended, so ${test.attempts === undefined ? 'no retry' : 'no further retry'} ran`
+  if (test?.attempts === undefined) return undefined
+  return test.status === 'unsteady' ? `${test.attempts}, the last one passed` : String(test.attempts)
+}
+
 /** What went wrong with a file itself, if anything. */
 export function fileProblemOf(file: FileResult): FileProblem | undefined {
   if (file.collection === 'failed') return 'collection'
   return file.failure === undefined ? undefined : 'process'
+}
+
+/** How many files could not be collected or failed outside their tests, in the terminal's words. */
+export function fileProblemCounts(result: RunResult): string[] {
+  return (['collection', 'process'] as const).flatMap((problem) => {
+    const count = result.files.filter((file) => fileProblemOf(file) === problem).length
+    return count === 0 ? [] : [`${plural(count, 'file')} ${describeFileProblem(problem)}`]
+  })
 }
 
 /** Tests that did not run, in run order. */
@@ -126,6 +159,15 @@ export function runFailureToShow(result: RunResult): Failure | undefined {
   return result.files.some((file) => isDeepStrictEqual(file.failure, failure)) ? undefined : failure
 }
 
+/** The run's own failure for CI outputs, skipping a strict `no_assertions` duplicate and naming signal stops. */
+export function runProblem(result: RunResult, strict: boolean): Failure | undefined {
+  const failure = runFailureToShow(result)
+  if (failure !== undefined) {
+    return strict && failure.class === 'no_assertions' && countRuleWarned(result.files.flatMap((file) => file.tests)) > 0 ? undefined : failure
+  }
+  return result.status === 'interrupted' ? interruptionOf(result.exitCode === 143 ? 'SIGTERM' : 'SIGINT') : undefined
+}
+
 /** Why a test did not run, unless that is the run's own failure, which the report prints once. */
 export function notRunReason(result: RunResult, test: TestResult): Failure | undefined {
   return isDeepStrictEqual(test.failure, result.failure) ? undefined : test.failure
@@ -143,7 +185,7 @@ export function unshownDetails(card: FailureCard): [string, FailureDetail][] {
   const shown = card.hostCheck === undefined ? shownByCall(card.call) : shownByHostChecks(card.hostCheck, card.alsoFailedChecks, details)
   const labels = card.failure?.class === 'setup_failed' ? reservationLabels : {}
   return Object.entries(details)
-    .filter(([key, value]) => !isDeepStrictEqual(shown.get(key), value))
+    .filter(([key, value]) => !isDeepStrictEqual(shown.get(key), value) && (key !== 'rule' || caughtNote(card.failure) === undefined))
     .map(([key, value]) => [labels[key] ?? key, value])
 }
 
@@ -174,10 +216,15 @@ function shownByHostChecks(
 }
 
 function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, FailureDetail> {
-  if (call?.type !== 'assertion.failed') return new Map()
-  const values = recordedValues(call)
-  const shown = new Map<string, FailureDetail>([['attempts', call.attempts]])
-  if (values !== undefined) shown.set('expected', values.expected).set('received', values.actual)
+  const shown = new Map<string, FailureDetail>()
+  const nearKeys = call?.failure.class === 'not_found' ? ['near', 'longerText'] : []
+  for (const key of nearKeys) {
+    const detail = call?.failure.details?.[key]
+    if (detail !== undefined) shown.set(key, detail)
+  }
+  if (call?.type !== 'assertion.failed') return shown
+  shown.set('attempts', call.attempts).set('received', call.actual)
+  if (call.expected !== null) shown.set('expected', call.expected)
   if (call.comparison !== undefined) shown.set('comparison', call.comparison)
   if (call.timeoutMs !== undefined) shown.set('timeoutMs', call.timeoutMs)
   return shown
@@ -189,8 +236,9 @@ function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, Failure
  * @example testCard(test, { record, runFolder })
  */
 export function testCard(test: TestResult, options: CardOptions): FailureCard {
-  const record = options.record.test(test.testId, test.variantKey)
-  const events = record?.events ?? []
+  const record = options.record.test(test.testId, test.variantKey, test.repeat)
+  // A retried test's card is its first attempt's, as its result is.
+  const events = (record?.events ?? []).filter((event) => !('attemptId' in event) || event.attemptId === test.attemptId)
   const call = findFailingCall(events, test.failure)
   const failedChecks = failedHostChecks(events, test)
   const hostCheck = call === undefined ? failedChecks.find((check) => sameFailure(check.failure, test.failure)) : undefined
@@ -202,17 +250,22 @@ export function testCard(test: TestResult, options: CardOptions): FailureCard {
   ]
   const targets = namingTargets(test.variant, options.targets)
   const variant = variantLabel(test.variant, options.targets)
-  const { testId, name, describePath, status, durationMs } = test
+  const { testId, attemptId, variantKey, name, describePath, status, durationMs, attempts } = test
   return {
     title: testTitle(test.file, name, describePath),
     file: test.file,
     test: {
       testId,
+      attemptId,
+      ...(variantKey === undefined ? {} : { variantKey }),
       name,
       ...(describePath === undefined ? {} : { describePath }),
       status,
       durationMs,
       ...(targets === undefined ? {} : { targets }),
+      ...(test.repeat === undefined ? {} : { repeat: test.repeat }),
+      ...(attempts === undefined ? {} : { attempts }),
+      ...(record?.finished?.retriesStopped === true ? { retriesStopped: true } : {}),
     },
     ...(variant === undefined ? {} : { variant }),
     ...(failure === undefined ? {} : { failure }),
@@ -293,10 +346,31 @@ export function recordedValues(call: FailingCall | undefined): RecordedValues | 
  * does a screenshot comparison's, which names the baseline's file, the ratio of pixels and how many may differ, and an
  * Android text check's whose text may be the view's content description.
  */
-export function messageRepeatsValues(card: FailureCard): boolean {
+function messageRepeatsValues(card: FailureCard): boolean {
   if (card.call?.type === 'assertion.failed' && card.call.matcher === 'toHaveScreenshot') return false
   if (card.failure !== undefined && holdsOneLabelNote(card.failure.message)) return false
   return card.failure?.class === 'check_failed' && recordedValues(card.call) !== undefined
+}
+
+/**
+ * The line a failure the test caught carries, when `details.rule` names R5 and its message does not (R5).
+ *
+ * @example caughtNote({ class: 'check_failed', message: 'Expected "$53".', details: { rule: 'R5' } }) // 'R5 failure-is-final: the test caught this failure. A caught failure still fails the test.'
+ */
+export function caughtNote(failure: Failure | undefined): string | undefined {
+  if (failure?.details?.['rule'] !== 'R5' || ruleInMessage(failure.message) !== undefined) return undefined
+  return `${ruleTitle('R5')}: the test caught this failure. A caught failure still fails the test.`
+}
+
+/** The message and optional fact about the compared texts a card prints beside a failing call. A caught failure's note ends the message. */
+export function cardText(card: FailureCard): { readonly message?: string; readonly hint?: string } {
+  const { failure, call } = card
+  const near = failure?.class === 'not_found' ? describeNotFoundNear(call?.locator, failure.details) : undefined
+  const values = recordedValues(call)
+  const checked = failure?.class === 'check_failed' && call?.type === 'assertion.failed' && values !== undefined
+  const hint = checked ? (secretHint(call.matcher, values.expected, values.actual) ?? (call.matcher === 'toHaveText' ? wholeTextHint(values.expected.text, values.actual.text, call.comparison) : undefined)) : undefined
+  const message = [near ?? (failure === undefined || messageRepeatsValues(card) ? undefined : failure.message), caughtNote(failure)].filter((line) => line !== undefined).join('\n')
+  return { ...(message === '' ? {} : { message }), ...(hint === undefined ? {} : { hint }) }
 }
 
 /**
@@ -339,5 +413,5 @@ function callLimit(call: Extract<FailingCall, { type: 'action.failed' }>, durati
 export function describeWait(call: FailingCall, duration: (milliseconds: number) => string): string {
   if (call.type === 'action.failed') return `${duration(call.durationMs)} for ${call.command}${callLimit(call, duration)}`
   const limit = call.timeoutMs === undefined ? '' : `, limit ${duration(call.timeoutMs)}`
-  return `${duration(call.durationMs)} for ${call.matcher}, looked ${plural(call.attempts, 'time')}${limit}`
+  return `${duration(call.durationMs)} for ${call.matcher}, ${describeLooksCount(call.attempts, call.unanswered)}${limit}`
 }

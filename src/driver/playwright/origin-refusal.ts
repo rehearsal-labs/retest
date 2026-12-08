@@ -25,7 +25,7 @@ export function originRefusal({ origin, leaving }: Refusal, intent: FillBinding,
     ? `the page started to open ${where} before Retest typed. Retest kept the page where it was and did not type ${text}.`
     : `the page is on ${where}, and ${allowed.length === 0 ? `no origin may take ${text}` : `${text} may be typed only on ${allowed.join(', ')}`}. Retest did not type it.`
   const details = { origin: opaque ? null : origin, ...(leaving ? { leaving } : {}) }
-  // Lane C4: R1's form, shared by every web driver that words this refusal.
+  // R1's form, shared by every web driver that words this refusal.
   return ruleRefusal('R1', { class: 'not_actionable', happened: `Could not fill ${describeLocator(locator)} with ${text}: ${reason}`, todo: originAdvice({ origin, leaving, opaque, secret: intent.secret }), details })
 }
 

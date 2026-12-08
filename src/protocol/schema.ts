@@ -132,6 +132,9 @@ export type JsonSchema = {
   additionalProperties?: false | JsonSchema
   anyOf?: JsonSchema[]
   oneOf?: JsonSchema[]
+  $ref?: string
+  $defs?: Record<string, JsonSchema>
+  not?: JsonSchema
 }
 
 /**
@@ -332,6 +335,15 @@ export function isArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value)
 }
 
+/** What JSON text holds, or undefined when the text is not JSON. */
+export function jsonOf(text: string, reviver?: (key: string, value: unknown) => unknown): unknown {
+  try {
+    return JSON.parse(text, reviver)
+  } catch {
+    return undefined
+  }
+}
+
 /** True for an object literal, or one made with a null prototype: what a schema object accepts. */
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false
@@ -412,15 +424,45 @@ export function formatPath(path: Path): string {
 }
 
 /**
- * Writes a schema as a draft 2020-12 JSON Schema document.
+ * Writes a schema as a draft 2020-12 JSON Schema document. An array, object, union or record used in more than one
+ * place is written once, under `$defs`, and each place points to it with `$ref`.
  *
  * @example writeFile('point.schema.json', JSON.stringify(toJsonSchema(pointSchema)))
  */
 export function toJsonSchema(schema: SchemaNode): JsonSchema {
-  return { $schema: 'https://json-schema.org/draft/2020-12/schema', ...toJson(schema) }
+  const uses = new Map<SchemaNode, number>()
+  const count = (node: SchemaNode): void => {
+    uses.set(node, (uses.get(node) ?? 0) + 1)
+    if (uses.get(node) === 1) childrenOf(node).forEach(count)
+  }
+  count(schema)
+  const names = new Map<SchemaNode, string>()
+  const defs: Record<string, JsonSchema> = {}
+  const write = (node: SchemaNode): JsonSchema => {
+    if ((uses.get(node) ?? 0) < 2 || childrenOf(node).length === 0) return toJson(node, write)
+    let name = names.get(node)
+    if (name === undefined) {
+      name = `node${names.size + 1}`
+      names.set(node, name)
+      defs[name] = toJson(node, write)
+    }
+    return { $ref: `#/$defs/${name}` }
+  }
+  const body = toJson(schema, write)
+  return { $schema: 'https://json-schema.org/draft/2020-12/schema', ...body, ...(names.size === 0 ? {} : { $defs: defs }) }
 }
 
-function toJson(node: SchemaNode): JsonSchema {
+// The nodes a node holds, an optional field's own node in its place.
+function childrenOf(node: SchemaNode): readonly SchemaNode[] {
+  if (node.kind === 'array') return [node.item]
+  if (node.kind === 'record') return [node.value]
+  if (node.kind === 'union') return node.options
+  if (node.kind === 'discriminated-union') return [...node.options.values()]
+  if (node.kind === 'object') return Object.values(node.shape).map((field) => (field.kind === 'optional' ? field.inner : field))
+  return []
+}
+
+function toJson(node: SchemaNode, write: (node: SchemaNode) => JsonSchema): JsonSchema {
   switch (node.kind) {
     case 'string':
     case 'boolean':
@@ -432,25 +474,26 @@ function toJson(node: SchemaNode): JsonSchema {
     case 'literal':
       return { const: node.value }
     case 'enum':
-      return { type: 'string', enum: [...node.values] }
+      // An enum of no values is a field that must be absent, which JSON Schema writes as a schema nothing matches.
+      return node.values.length === 0 ? { not: {} } : { type: 'string', enum: [...node.values] }
     case 'array':
-      return { type: 'array', items: toJson(node.item) }
+      return { type: 'array', items: write(node.item) }
     case 'object':
-      return objectToJson(node)
+      return objectToJson(node, write)
     case 'union':
-      return { anyOf: node.options.map(toJson) }
+      return { anyOf: node.options.map(write) }
     case 'discriminated-union':
-      return { oneOf: [...node.options.values()].map(objectToJson) }
+      return { oneOf: [...node.options.values()].map(write) }
     case 'record':
-      return { type: 'object', additionalProperties: toJson(node.value) }
+      return { type: 'object', additionalProperties: write(node.value) }
   }
 }
 
-function objectToJson(node: ObjectNode): JsonSchema {
+function objectToJson(node: ObjectNode, write: (node: SchemaNode) => JsonSchema): JsonSchema {
   const properties: Record<string, JsonSchema> = {}
   const required: string[] = []
   for (const [key, field] of Object.entries(node.shape)) {
-    properties[key] = toJson(field.kind === 'optional' ? field.inner : field)
+    properties[key] = write(field.kind === 'optional' ? field.inner : field)
     if (field.kind !== 'optional') required.push(key)
   }
   const base: JsonSchema = { type: 'object', properties, additionalProperties: false }

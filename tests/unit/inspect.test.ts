@@ -415,12 +415,21 @@ describe('inspect looks and timeline rendering', () => {
       assert.deepEqual(render([look('o1', 'page'), look('o2', 'page'), passed('page')]), ["✓ toBeVisible getByTestId('saved')  40 ms", '  looked 2 times, last o2: 1 match, text "Saved"'])
     })
 
-    test('an assertion that names a look it did not take names it by its id alone', () => {
-      assert.deepEqual(render([look('o1', 'page'), passed('page', 'o9')]), ["✓ toBeVisible getByTestId('saved')  40 ms", '  looked 1 time, passed on o9'])
+    test('an assertion that names a look it did not take names it by its id alone, and counts every look it sent', () => {
+      assert.deepEqual(render([look('o1', 'page'), passed('page', 'o9')]), ["✓ toBeVisible getByTestId('saved')  40 ms", '  looked 2 times, passed on o9'])
     })
 
     test('without looks, the assertion counts its own attempts', () => {
       assert.deepEqual(render([passed('page', 'o1')]), ["✓ toBeVisible getByTestId('saved')  40 ms, 2 looks"])
+    })
+
+    test('names looks that gave no answer, with or without earlier looks', () => {
+      const failedWithLook: EventBody = { type: 'assertion.failed', ...scope, session: 'page', matcher: 'toHaveText', locator: saved, expected: truncateText('$53'), actual: truncateText('$12'), attempts: 14, unanswered: 1, durationMs: 5000, observationId: 'o1', failure: { class: 'check_failed', message: 'mismatch' } }
+      assert.deepEqual(render([look('o1', 'page'), failedWithLook]), ["✗ toHaveText getByTestId('saved')  5s  check_failed", '  looked 14 times, 1 gave no answer, failed on o1: 1 match, text "Saved"'])
+      const failedNoLook: EventBody = { type: 'assertion.failed', ...scope, session: 'page', matcher: 'toBeVisible', locator: saved, expected: truncateText('visible'), actual: null, attempts: 1, unanswered: 1, durationMs: 100, failure: { class: 'session_lost', message: 'lost' } }
+      assert.deepEqual(render([failedNoLook]), ["✗ toBeVisible getByTestId('saved')  100 ms  session_lost", '  looked 1 time, 1 gave no answer'])
+      const passedAfterNoAnswer: EventBody = { type: 'assertion.passed', ...scope, session: 'page', matcher: 'toBeVisible', locator: saved, expected: null, actual: null, attempts: 2, unanswered: 1, durationMs: 40, judgedBy: 'parent' }
+      assert.deepEqual(render([passedAfterNoAnswer]), ["✓ toBeVisible getByTestId('saved')  40 ms, 2 looks"], 'a passed check prints no such count')
     })
   })
 
@@ -440,7 +449,7 @@ describe('inspect looks and timeline rendering', () => {
       assert.equal(describeObserved({ ...none, count: 2 }), '2 matches')
     })
 
-    test('R1 (D143): a withheld value is named as withheld, and none is printed', () => {
+    test('a look 0.6.0 recorded with a value withheld is named as withheld, and none is printed', () => {
       const field = { ...none, count: 1, visible: true, text: truncateText('') }
       assert.equal(describeObserved({ ...field, valueWithheld: 'password' }), '1 match, text "", a password field, its value withheld')
       assert.equal(describeObserved({ ...field, valueWithheld: 'secret' }), '1 match, text "", a field Retest typed a secret into, its value withheld')
@@ -470,7 +479,7 @@ describe('inspect looks and timeline rendering', () => {
     ]
     const entries = stamp(bodies).filter((event): event is TimelineEvent => bodies.some((body) => body.type === event.type))
     const shown = renderTimeline({ ...scope, name: 'saves', file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, status: 'passed', durationMs: 1, assertionCount: 1, evidence: [] }, entries, { style: createStyle(false), runFolder: 'run', targets: { browsers: new Map(), apps: new Map() } })
-    for (const words of ['recording 1 started', 'media started', 'media lost', 'SIGKILL', 'media closed', 'encoder exit unconfirmed', 'media leftovers', 'invalid', 'recording 1 unavailable', 'partial file', 'media setup failed', 'damaged media cache', 'capture withheld', 'capture resumed', 'masked entry', 'retention removal requested', 'retention removal failed', 'unlink refused']) assert.ok(shown.includes(words), words)
+    for (const words of ['recording 1 started', 'media started', 'media lost', 'SIGKILL', 'media closed', 'encoder exit unconfirmed', 'media leftovers', 'invalid', 'recording 1 unavailable', 'partial file', 'media setup failed', 'damaged media cache', 'capture.withheld', 'capture.resumed', 'capture.masked_entry', 'retention removal requested', 'retention removal failed', 'unlink refused']) assert.ok(shown.includes(words), words)
     assert.ok(shown.includes('retention removed: recording recordings/one.mp4'))
     assert.ok(shown.indexOf('retention removal requested') < shown.indexOf('retention removed:'))
     assert.ok(shown.indexOf('retention removed:') < shown.indexOf('retention removal failed'))
@@ -650,7 +659,7 @@ describe('inspect timeline with host checks', () => {
   })
 
   for (const reason of ['the field reads back masked', 'the field that received the secret is gone'] as const) {
-    test(`inspect names native resume: ${reason}`, async () => {
+    test(`inspect still reads a native resume 0.6.0 wrote: ${reason}`, async () => {
       const events = hostChecksPassRun(root)
       const started = events.find((event) => event.type === 'test.started')
       assert.ok(started?.type === 'test.started')
@@ -660,7 +669,7 @@ describe('inspect timeline with host checks', () => {
       const resumed: RetestEvent = { schemaVersion, runId, sequence, time, elapsedMs, origin, testId, attemptId, variant, variantKey, type: 'capture.resumed', sessionId: `${started.attemptId}:desk`, session: 'desk', secret: 'password', endedBy: reason === 'the field reads back masked' ? 'field_masked' : 'field_gone', reason, fromUs: 10, untilUs: 20 }
       const shown = await inspect([folder(`resume-${resumed.endedBy}`, renumbered(edited(events, (event) => event.type === 'test.finished' ? [resumed, event] : [event]))), '--test', started.testId])
       assert.equal(shown.code, 0, shown.stderr)
-      assert.ok(shown.stdout.includes(`capture resumed for {{password}}: ${reason}`), shown.stdout)
+      assert.ok(shown.stdout.includes('capture.resumed'), shown.stdout)
     })
   }
 })
@@ -834,7 +843,7 @@ describe('inspect a run with several targets', () => {
     const { code, stdout } = await inspect([finished])
     assert.equal(code, 0)
     assert.match(stdout, /✗ tasks › saves a task {2}web=pixel \(emulated\) {2}5\.6s/)
-    assert.match(stdout, /Tests {3}1 failed · 3 passed across 2 targets/)
+    assert.match(stdout, /Tests {3}1 failed · 1 passed across 2 targets\n {2}Setups {2}2 passed/)
   })
 
   test('a test that ran on several targets needs --target, and says which there were', async () => {

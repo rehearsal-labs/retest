@@ -29,8 +29,11 @@ export type LookOptions<Observed> = {
   delays?: readonly number[]
 }
 
-/** How the looks went: the last, how many, when they began, and the failure that stopped them, if one did. */
-export type Looked<Observed> = { last: Look<Observed> | undefined; attempts: number; startedAt: number; stopped: Failure | undefined }
+/**
+ * How the looks went: the last, how many were sent, how many gave no answer, when they began, and the failure that
+ * stopped them, if one did. A look whose time ran out gave no answer only when it was not the check's own time.
+ */
+export type Looked<Observed> = { last: Look<Observed> | undefined; attempts: number; unanswered: number; startedAt: number; stopped: Failure | undefined }
 
 // Without a change, looks come quickly at first, then settle at twice a second.
 const pollDelays = [0, 50, 100, 250, 500]
@@ -66,6 +69,7 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
   const startedAt = now()
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0
+  let unanswered = 0
   let last: Look<Observed> | undefined
   let lastLookAt = startedAt
   for (;;) {
@@ -92,16 +96,19 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
     lastLookAt = now()
     attempts++
     const seen = result.ok ? options.read(result) : undefined
+    // A look cut off by the check's own time, or taken while the page opened another document, is normal: neither
+    // counts.
+    if (seen === undefined && (result.ok || result.failure.class !== 'timeout')) unanswered++
     if (seen !== undefined) {
       last = seen
       if (options.passes(seen.observation)) break
     } else if (!result.ok) {
       const stopped = lookStopped(result.failure, { expired: deadline.expired, looked: last !== undefined, attempts, timeoutMs, location })
-      if (stopped !== undefined) return { last, attempts, startedAt, stopped }
+      if (stopped !== undefined) return { last, attempts, unanswered, startedAt, stopped }
     }
     if (deadline.reached) break
   }
-  return { last, attempts, startedAt, stopped: undefined }
+  return { last, attempts, unanswered, startedAt, stopped: undefined }
 }
 
 /** Where the looks stood when one failed: whether the time is up, whether an earlier look read the page, and the check's own. */
@@ -111,7 +118,7 @@ type FailedLook = { expired: boolean; looked: boolean; attempts: number; timeout
 // millisecond left, so a look that ran out of time ran out of the check's: that is the deadline, and the loop looks once
 // more while time is left and ends on the last look it read. Its timeout can come back with whole milliseconds still
 // left: the process that took the look reads its timers against a clock a busy event loop leaves behind, so a timer of a
-// few milliseconds can fire early (lane D7, a picture's look handed the last 4 ms answered in less). A look the page
+// few milliseconds can fire early (a picture's look handed the last 4 ms answered in less). A look the page
 // could not take because it was still opening another document read nothing, so once the time is up it ends the check
 // as that, whatever an earlier look read of the document being left.
 function lookStopped(problem: Failure, { expired, looked, attempts, timeoutMs, location }: FailedLook): Failure | undefined {

@@ -11,7 +11,7 @@ import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { AppPage, PagesContext } from '../../src/runner/test-pages.ts'
 import type { EngineName, TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -24,7 +24,7 @@ import { AttemptEvaluations } from '../../src/evaluation/attempt.ts'
 import { CallBudget, defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
 import { pngSize } from '../../src/evaluation/evidence.ts'
 import { Judges } from '../../src/evaluation/judges.ts'
-import { CaptureSuspension, microsecondsSince, recordSource } from '../../src/media/capture.ts'
+import { microsecondsSince, recordSource } from '../../src/media/capture.ts'
 import { discoverPlaywrightMedia, startPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { evaluationRecordSchema } from '../../src/protocol/evaluation.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
@@ -34,7 +34,7 @@ import { Redactor } from '../../src/runner/redactor.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 import { closeMs, groupExists, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { budgets, configSource, eventsOf, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
+import { budgets, configSource, eventsOf, filesHolding, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 
 // Cross-engine AI evaluation over real browser screenshots and real recordings (Chrome, Firefox and WebKit).
@@ -237,6 +237,51 @@ if (pinnedEngine === undefined) {
       await judged(t, engine)
     })
   }
+
+  // The driver reads the field before and after the keys: a plain field, or a password field the page switches to text,
+  // marks the session, and a password field marks nothing.
+  test('a secret typed into a plain field, or a password field that turns into text on focus or a key, marks the session on every engine, and one typed into a password field marks nothing', async (t) => {
+    const site = await servePages(t, {
+      '/plain': '<!doctype html><title>Plain</title><input data-testid="entry"><p data-testid="ready">Ready</p>',
+      '/password': '<!doctype html><title>Password</title><input type="password" data-testid="entry"><p data-testid="ready">Ready</p>',
+      '/focus': '<!doctype html><title>Focus</title><input type="password" data-testid="entry" onfocus="this.type=\'text\'"><p data-testid="ready">Ready</p>',
+      '/key': '<!doctype html><title>Key</title><input type="password" data-testid="entry" oninput="this.type=\'text\'"><p data-testid="ready">Ready</p>',
+    })
+    for (const engine of allEngines) {
+      const log = join(await scratchFolder(t, 'retest-mark-'), 'judge.jsonl')
+      const root = await writeProject(t, {
+        'retest.config.ts': configSource(`{
+  apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} },
+  secrets: { password: env('RETEST_MARK_PASSWORD') },
+  recording: { record: true },
+  evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { log: ${JSON.stringify(log)} }, accepts: ['images'] } } },
+}`),
+        'tests/mark.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+for (const field of ['plain', 'password', 'focus', 'key']) {
+  test(field, async ({ page }) => {
+    await page.goto('/' + field)
+    await page.getByTestId('entry').fill(secret('password'))
+    await test.evaluate({ judge: 'fake', requirement: { pass: 'The page is ready.' }, evidence: { capture: 'screenshot' } })
+    await expect(page.getByTestId('ready')).toHaveText('Gone', { timeout: 500 })
+  })
+}
+`,
+      })
+      const value = randomUUID()
+      const run = await runProject(t, root, { env: { ...engine.environment, RETEST_MARK_PASSWORD: value }, timeouts: budgets({ test: 30_000 }) })
+      const [plain, password] = [testNamed(run, 'plain'), testNamed(run, 'password')]
+      assert.equal(plain.evaluations?.[0]?.verdict, 'error', engine.name)
+      assert.match(plain.evaluations?.[0]?.failure?.message ?? '', /because a secret it typed may show there/, engine.name)
+      const refused = eventsOf(run.events, 'evidence.failed').filter((event) => event.attemptId === plain.attemptId)
+      assert.deepEqual(refused.map((event) => event.withheld), ['secret_entry'], `${engine.name}: the failure picture is not kept`)
+      const [video] = plain.recordings ?? []
+      assert.ok(video?.status === 'complete' && (video.media?.shown ?? 0) > 0, `${engine.name}: the video keeps its frames`)
+      assert.deepEqual([password.evaluations?.[0]?.verdict, password.failure?.class, password.evidence.length], ['pass', 'check_failed', 1], engine.name)
+      assert.deepEqual(['focus', 'key'].map((name) => testNamed(run, name).evaluations?.[0]?.verdict), ['error', 'error'], `${engine.name}: a field switched to text keeps the mark`)
+      assert.equal(readFileSync(log, 'utf8').split('\n').filter((line) => line.includes('"call"')).length, 1, `${engine.name}: the judge got the password page's picture alone`)
+      assert.deepEqual(filesHolding(run.output, value), [], engine.name)
+    }
+  })
 }
 
 // Part 2: Frame-sequence checks over a real recording on Playwright's ffmpeg.
@@ -336,7 +381,7 @@ for (const engine of frameEngines) {
       }
     })
     const folder = await browserScratchFolder(t)
-    const location = await discoverPlaywrightMedia(undefined, process.env, defaultTimeouts.setup)
+    const location = await discoverPlaywrightMedia(process.env)
     assert.ok(typeof location !== 'string', typeof location === 'string' ? location : '')
     const media = await startPlaywrightMedia(location, defaultTimeouts.setup)
     held.media = media
@@ -365,8 +410,7 @@ for (const engine of frameEngines) {
         return started
       },
     }
-    const suspension = new CaptureSuspension()
-    const delivered: { timestampUs: number; earliestUs: number | undefined; atUs: number; withheld: boolean }[] = []
+    const delivered: { timestampUs: number; earliestUs: number | undefined; atUs: number }[] = []
     const source = hasFrameSource(page) ? page.frameSource(identity) : assert.fail('the page gives frames of its own')
     const traced: FrameSource = {
       name: source.name,
@@ -376,7 +420,7 @@ for (const engine of frameEngines) {
       start: (options) => source.start({
         ...options,
         deliver: (frame) => {
-          delivered.push({ timestampUs: frame.timestampUs, earliestUs: frame.earliestUs, atUs: clockUs(), withheld: suspension.suspended })
+          delivered.push({ timestampUs: frame.timestampUs, earliestUs: frame.earliestUs, atUs: clockUs() })
           options.deliver(frame)
         },
       }),
@@ -395,7 +439,6 @@ for (const engine of frameEngines) {
       stopTimeoutMs: defaultTimeouts.cleanup,
       finishTimeoutMs: 30_000,
       signal: stop.signal,
-      suspension,
     })
     for (let waited = 0; held.started === undefined && waited < defaultTimeouts.setup / 100; waited++) await delay(100)
     assert.ok(held.started === true, 'the recording started')
@@ -464,43 +507,6 @@ for (const engine of frameEngines) {
       for (const id of pending) assert.ok(!sentIds.has(id), `the pending frame ${id} was not sent`)
       assert.notEqual(record.verdict, 'pass')
       if (calls.length > 0) assert.deepEqual([record.criteria[0]?.rule, record.criteria[0]?.judgeVerdict], ['frames_incomplete', 'pass'])
-    })
-
-    const hiddenFrom = clockUs()
-    await act(page, 'fill', 'Release checklist')
-    await act(page, 'click')
-    await delay(150)
-    suspension.suspend()
-    await delay(1500)
-    suspension.resume()
-    await delay(300)
-    spans['hidden'] = { fromUs: hiddenFrom, toUs: clockUs() }
-    await act(page, 'fill', 'Typed after hidden, with the resumed capture window')
-    await delay(600)
-    await act(page, 'fill', 'Another safe paint after resume')
-    await delay(600)
-
-    await t.test('fresh post-resume paints enter the store while frames crossing the closed withheld stretch stay refused', async () => {
-      const resumed = delivered.filter((frame) => frame.atUs > (spans['hidden']?.toUs ?? Infinity))
-      assert.ok(resumed.length > 0, 'the page delivered frames after resume')
-      const safe = resumed.filter((frame) => (frame.earliestUs ?? 0) > (spans['hidden']?.toUs ?? Infinity))
-      assert.ok(safe.length > 0, 'the possible paint window advances beyond the withheld stretch')
-      const direct = await recorded.frames({ fromUs: spans['hidden']?.toUs ?? 0, toUs: clockUs(), maxFrames: 64, maxWidth: 4096, maxHeight: 4096 }, 10_000)
-      assert.ok(direct.frames.some((frame) => safe.some((seen) => seen.timestampUs === frame.captureUs)), 'the media store kept a fresh safe post-resume frame')
-    })
-
-    await t.test("a stretch the pixel policy withheld keeps the judge's pass from counting, and says so", async (sub) => {
-      const { evaluations, calls } = frameHarness(sub, identity, appPage, recordings, clockMs)
-      const record = await checkFrames(evaluations, [{ kind: 'recording', app: 'web', step: 'hidden' }])
-      const [evidence] = record.evidence
-      assert.ok(evidence !== undefined)
-      assert.equal(evidence.status, 'partial')
-      assert.ok((evidence.stretches ?? []).some((stretch) => stretch.captureGaps.includes('pixels_withheld')), JSON.stringify(evidence.stretches))
-      assert.match(evidence.reason ?? '', /with a gap the capture reported/)
-      assert.equal(calls.length, 1)
-      assert.ok(calls[0]?.frames?.[0]?.stretches.some((stretch) => stretch.why.includes('the capture reported a gap (pixels_withheld)')))
-      assert.deepEqual([record.verdict, record.criteria[0]?.verdict, record.criteria[0]?.rule, record.criteria[0]?.judgeVerdict], ['inconclusive', 'inconclusive', 'frames_incomplete', 'pass'])
-      assert.equal(record.failure?.class, 'evaluation_inconclusive')
     })
 
     await t.test("a judge's absence pass over frames is inconclusive, however complete they are", async (sub) => {

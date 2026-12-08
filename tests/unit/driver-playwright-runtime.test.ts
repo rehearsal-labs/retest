@@ -39,10 +39,10 @@ import { inputAfterFailure } from '../../src/driver/playwright/input-state.ts'
 import { quietPlaywright, withoutPlaywrightDebug } from '../../src/driver/playwright/library.ts'
 import { describeCommand } from '../../src/driver/playwright/page.ts'
 import { withoutConsole } from '../../src/driver/playwright/runtime-console.ts'
-import { folderOwner, launchingInto, makeLaunchFolder, ownedHere, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
+import { folderOwner, launchingInto, makeLaunchFolder, ownedHere, removeLaunchFolder, removeSingletonFolder, singletonFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
 import { keepBrowserOutput, outputLineLimit } from '../../src/driver/playwright/runtime-output.ts'
 import { pageReadingSelector, pageReadingSource, readingAnswer } from '../../src/driver/playwright/runtime-page-text.ts'
-import { browserEnvironment, installAdvice } from '../../src/driver/playwright/runtime.ts'
+import { browserEnvironment, installAdvice, startedChannel } from '../../src/driver/playwright/runtime.ts'
 import { explainStartFailure, launchedProgram, readSandboxSystem, readStartAttempt } from '../../src/driver/playwright/start-failure.ts'
 import { titleReadLimit } from '../../src/protocol/page-facts.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -375,6 +375,63 @@ process.exit(0)
       assert.deepEqual(readdirSync(folder.path), ['retest-fit-other'])
     })
   })
+
+  describe("the folder of a Chromium browser's socket", { skip: unixOnly('Chromium makes no such folder on Windows') }, () => {
+    // The folder as Chrome leaves it when it is ended: its socket, and its cookie, a link to a number.
+    function socketFolder(parent: string, name: string): string {
+      const path = join(parent, name)
+      mkdirSync(path, { recursive: true })
+      writeFileSync(join(path, 'SingletonSocket'), '')
+      symlinkSync('14715349974928291163', join(path, 'SingletonCookie'))
+      return path
+    }
+
+    // What the close reads from a launch whose profile links its SingletonSocket to `target`, as Chrome's does.
+    async function readFrom(parent: string, target: string): Promise<string | undefined> {
+      const launch = mkdtempSync(join(parent, 'launch-'))
+      mkdirSync(join(launch, 'playwright_chromiumdev_profile-Ab12Cd'))
+      symlinkSync(target, join(launch, 'playwright_chromiumdev_profile-Ab12Cd', 'SingletonSocket'))
+      return singletonFolder({ path: launch })
+    }
+
+    test('is read from the link in the profile, and the close removes its two entries and the folder', async (t) => {
+      const parent = scratch(t)
+      const folder = socketFolder(parent, 'com.google.Chrome.Ab12Cd')
+      assert.equal(await readFrom(parent, join(folder, 'SingletonSocket')), folder)
+      assert.deepEqual(await removeSingletonFolder(folder), [])
+      assert.equal(existsSync(folder), false)
+      assert.deepEqual(await removeSingletonFolder(folder), [], 'a folder already gone is no problem')
+    })
+
+    test('is not read from a link to another name, to a folder of another name, or to a link to a folder', async (t) => {
+      const parent = scratch(t)
+      const folder = socketFolder(parent, 'com.google.chrome.for.testing.Cd34Ef')
+      writeFileSync(join(folder, 'other-file'), '')
+      const others = [socketFolder(parent, 'victim1'), socketFolder(parent, '.com.google.Chrome.Kl78Mn')]
+      const linked = join(parent, 'org.chromium.Chromium.Gh56Ij')
+      symlinkSync(socketFolder(parent, 'elsewhere'), linked)
+      for (const target of [join(folder, 'other-file'), ...others.map((other) => join(other, 'SingletonSocket')), join(linked, 'SingletonSocket')]) {
+        assert.equal(await readFrom(parent, target), undefined, target)
+      }
+    })
+
+    test('a removal leaves a folder of another name, a link and what it points at, and a third file with the folder', async (t) => {
+      const parent = scratch(t)
+      const other = socketFolder(parent, 'victim1')
+      const elsewhere = socketFolder(parent, 'elsewhere')
+      const linked = join(parent, 'com.google.Chrome.Op90Qr')
+      symlinkSync(elsewhere, linked)
+      assert.deepEqual(await removeSingletonFolder(other), [])
+      assert.deepEqual(await removeSingletonFolder(linked), [])
+      for (const path of [other, elsewhere]) assert.deepEqual(readdirSync(path).sort(), ['SingletonCookie', 'SingletonSocket'], path)
+      const held = socketFolder(parent, 'org.chromium.Chromium.St12Uv')
+      writeFileSync(join(held, 'kept'), '')
+      const problems = await removeSingletonFolder(held)
+      assert.equal(problems.length, 1)
+      assert.match(problems[0] ?? '', /^Could not remove .+, the folder the browser made for its socket: .+\. Remove it once the browser is gone\.$/)
+      assert.deepEqual(readdirSync(held), ['kept'])
+    })
+  })
 })
 
 // Browser output redaction and line limits.
@@ -560,6 +617,13 @@ describe('context options', () => {
     assert.equal(installAdvice('Chromium', 'msedge'), 'Install it with npx retest install msedge.')
     assert.equal(installAdvice('Chromium', 'chrome-beta'), "Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.")
     assert.equal(installAdvice('Chromium', 'msedge-canary'), "Install it from Microsoft's own download page; retest install installs the stable release of Chrome and Edge alone.")
+  })
+
+  // Edge draws a button in a password field that shows its text, so a secret typed into one marks its session.
+  test('a browser counts as Edge by its channel, or by the name of the program its path names', () => {
+    const paths = ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/opt/microsoft/msedge/msedge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+    assert.deepEqual(paths.map((path) => startedChannel('chromium', undefined, path)), ['msedge', 'msedge', undefined])
+    assert.deepEqual([startedChannel('chromium', 'chrome', paths[0] ?? ''), startedChannel('firefox', undefined, '/opt/edge/firefox')], ['chrome', undefined])
   })
 })
 
@@ -1264,7 +1328,7 @@ describe('Electron launch and window management', () => {
       const scope = electronScope({ engine: 'chromium', source: 'page_target', console: { covered: ['top_level_document'], notCovered: ['shared_workers'] }, network: { covered: ['top_level_document'], notCovered: [] } })
       assert.deepEqual(scope.console.notCovered, ['shared_workers', 'main_process', 'other_windows'])
       assert.deepEqual(scope.network.notCovered, ['main_process', 'other_windows'])
-      assert.match(scope.reason ?? '', /^An Electron app's main process runs outside its windows/)
+      assert.match(scope.reason ?? '', /^Retest does not capture the console or the requests of an Electron app's main process\./)
     })
   })
 })

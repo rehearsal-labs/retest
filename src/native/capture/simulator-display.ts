@@ -1,4 +1,4 @@
-import type { FrameFormat } from '../../media/client.ts'
+import type { FrameFormat } from '../../media/protocol.ts'
 import type { NativeTools } from '../processes.ts'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

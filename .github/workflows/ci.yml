@@ -37,8 +37,8 @@ on:
 permissions:
   contents: read
 
-# The oldest Rust the crates support, their rust-version. A job that builds a crate installs the Rust it names through
-# rustup, so its result never depends on the Rust its runner image happens to carry.
+# The oldest Rust the supervisor crate supports, its rust-version. A job that builds the crate installs the Rust it names
+# through rustup, so its result never depends on the Rust its runner image happens to carry.
 env:
   RETEST_CI_RUST: '1.88.0'
 
@@ -85,8 +85,7 @@ jobs:
           RETEST_CI_PLATFORM: ${{ inputs.platform }}
           RETEST_CI_TEST_FILES: ${{ inputs.files }}
         run: node scripts/ci/write-test-plan.ts
-      # A crate is built where a user builds it: the supervisor on Windows x64, the media process on Linux x64 and macOS
-      # arm64, where phone and Mac apps run. Linux arm64 has neither. A focused unit or integration run builds none.
+      # The supervisor crate is built where a user builds it, on Windows x64. A focused unit or integration run builds none.
       - name: Choose the platforms whose Rust builds are checked
         id: rust
         env:
@@ -96,7 +95,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs'
           const focused = process.env.RETEST_CI_SCOPE === 'unit' || process.env.RETEST_CI_SCOPE === 'integration'
-          const builds = focused ? [] : JSON.parse(process.env.RETEST_CI_CHECKS).filter((job) => job.platform !== 'linux-arm64')
+          const builds = focused ? [] : JSON.parse(process.env.RETEST_CI_CHECKS).filter((job) => job.platform === 'windows-x64')
           appendFileSync(process.env.GITHUB_OUTPUT, `rust=${JSON.stringify(builds)}\nrust-jobs=${builds.length}\n`)
           JS
 
@@ -128,8 +127,30 @@ jobs:
       - if: ${{ matrix.platform == 'linux-x64' }}
         run: npm run test:types
 
-  # A user builds the crates with the Rust they have, and a new Rust reaches users before it reaches the runner images.
-  # Each crate is installed here as a user installs it, through its installer, from nothing, with the oldest Rust it
+  site:
+    name: Docs site build and types
+    needs: commit
+    if: ${{ inputs.suite != 'unit' && inputs.suite != 'integration' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+      - name: Build and typecheck the docs site
+        working-directory: site
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run generate
+          npm run typecheck
+
+  # A user builds the supervisor with the Rust they have, and a new Rust reaches users before it reaches the runner
+  # images. It is installed here as a user installs it, through its installer, from nothing, with the oldest Rust it
   # supports and with the current stable. Integration does not wait for this job; the result job requires it.
   rust:
     name: Rust builds ${{ matrix.platform }}
@@ -151,26 +172,17 @@ jobs:
           node-version: ${{ matrix.platform == 'macos-arm64' && '24.12.0' || '24' }}
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - name: Install the crates with Rust ${{ env.RETEST_CI_RUST }} and with the current stable
+      - name: Install the supervisor with Rust ${{ env.RETEST_CI_RUST }} and with the current stable
         shell: bash
-        env:
-          RETEST_CI_CRATES: ${{ matrix.platform == 'windows-x64' && 'supervisor' || 'media' }}
         run: |
           set -euo pipefail
-          case "$RUNNER_OS" in
-            Windows) cache="$(cygpath -u "$LOCALAPPDATA")/retest" ;;
-            macOS) cache="$HOME/Library/Caches/retest" ;;
-            *) cache="${XDG_CACHE_HOME:-$HOME/.cache}/retest" ;;
-          esac
+          cache="$(cygpath -u "$LOCALAPPDATA")/retest"
           for toolchain in "$RETEST_CI_RUST" stable; do
             rustup toolchain install "$toolchain" --profile minimal
             rustup default "$toolchain"
             # An install already recorded is not built again, so each Rust starts from an empty cache.
-            rm -rf "$cache/supervisor" "$cache/media"
-            node dist/cli/main.js install $RETEST_CI_CRATES
-            if [ "$RETEST_CI_CRATES" = media ] && [ "$toolchain" = "$RETEST_CI_RUST" ]; then
-              cargo test --locked --manifest-path media/Cargo.toml replies::tests
-            fi
+            rm -rf "$cache/supervisor"
+            node dist/cli/main.js install supervisor
           done
 
   unit:
@@ -298,6 +310,8 @@ jobs:
           ref: ${{ needs.commit.outputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-macos-integration
+        with:
+          native: ${{ matrix.lane == 'native' }}
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}
@@ -375,7 +389,7 @@ jobs:
 
   result:
     name: Verify every requested job finished
-    needs: [commit, checks, rust, unit, linux, macos, windows]
+    needs: [commit, checks, site, rust, unit, linux, macos, windows]
     if: ${{ always() && needs.commit.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -384,6 +398,8 @@ jobs:
       RETEST_CI_REQUESTED: ${{ needs.commit.outputs.requested }}
       RETEST_CI_FULL: ${{ needs.commit.outputs.full }}
       RETEST_CI_CHECKS: ${{ needs.checks.result }}
+      RETEST_CI_SITE: ${{ needs.site.result }}
+      RETEST_CI_SITE_JOBS: ${{ inputs.suite != 'unit' && inputs.suite != 'integration' && '1' || '0' }}
       RETEST_CI_RUST_BUILDS: ${{ needs.rust.result }}
       RETEST_CI_RUST_BUILD_JOBS: ${{ needs.commit.outputs.rust-jobs }}
       RETEST_CI_UNIT: ${{ needs.unit.result }}
@@ -395,8 +411,8 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs'
-          const requested = { ...JSON.parse(process.env.RETEST_CI_REQUESTED), rust: Number.parseInt(process.env.RETEST_CI_RUST_BUILD_JOBS, 10) }
-          const results = { checks: process.env.RETEST_CI_CHECKS, rust: process.env.RETEST_CI_RUST_BUILDS, unit: process.env.RETEST_CI_UNIT, linux: process.env.RETEST_CI_LINUX, macos: process.env.RETEST_CI_MACOS, windows: process.env.RETEST_CI_WINDOWS }
+          const requested = { ...JSON.parse(process.env.RETEST_CI_REQUESTED), site: Number.parseInt(process.env.RETEST_CI_SITE_JOBS, 10), rust: Number.parseInt(process.env.RETEST_CI_RUST_BUILD_JOBS, 10) }
+          const results = { checks: process.env.RETEST_CI_CHECKS, site: process.env.RETEST_CI_SITE, rust: process.env.RETEST_CI_RUST_BUILDS, unit: process.env.RETEST_CI_UNIT, linux: process.env.RETEST_CI_LINUX, macos: process.env.RETEST_CI_MACOS, windows: process.env.RETEST_CI_WINDOWS }
           for (const [name, result] of Object.entries(results)) {
             const count = requested[name]
             if (!Number.isInteger(count) || count < 0) throw new Error(`${name}: the plan gave no job count`)

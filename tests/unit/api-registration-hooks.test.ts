@@ -7,6 +7,8 @@ import { describe, test as check } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { readCallOptions } from '../../src/api/call-options.ts'
 import { RetestError } from '../../src/api/failure.ts'
+import { namesTaken } from '../../src/api/fixtures.ts'
+import type { OpenBlocks } from '../../src/api/test-run.ts'
 import { expect, test } from '../../src/index.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
 import { collectedTest, collectionFailure, collectSource } from '../support/api/collect-source.ts'
@@ -136,6 +138,110 @@ test('top', () => {})`)
 test('x', () => {})`))
     assert.equal(failure.class, 'usage')
     assert.equal(failure.message, 'test.beforeEach() takes one function, such as test.beforeEach(async ({ page }) => {}).')
+  })
+
+  check('test.beforeAll() takes nothing, and test.extend() refuses what it cannot read', async () => {
+    const failureOf = async (source: string) => collectionFailure(await collectSource(`${source}\ntest('x', () => {})`)).message
+    const takesNothing = 'test.beforeAll() runs once for its whole block, so its function takes nothing. Use test.beforeEach() to get a page or a fixture.'
+    assert.equal(await failureOf(`test.beforeAll(async ({ page }) => {})`), takesNothing)
+    assert.equal(await failureOf(`test.beforeAll(async (context) => {})`), takesNothing)
+    assert.match(await failureOf(`test.extend(() => {})`), /test\.extend\(\) takes an object of fixtures, such as test\.extend\(\{ list: .*\. It received /)
+    assert.match(await failureOf(`test.extend({ list: [async ({}, use) => use(1), { scope: 'worker' }] })`), /The fixture list is written as \[function, options\]\. Retest has no fixture options, such as scope: 'worker', auto or option\./)
+    const unread = /Retest could not read the names this function takes\. Write its first parameter as \{ page, list \}, with plain names\./
+    assert.match(await failureOf(`test.extend({ list: 'tasks' })('takes a context', async (context) => {})`), unread)
+    assert.match(await failureOf(`test.extend({ list: 'tasks' })('keeps the rest', async ({ list, ...rest }) => {})`), unread)
+  })
+
+  check('Retest reads every name of the first parameter, or refuses it, and never reads one wrong', () => {
+    const read = (source: string): string[] | undefined => namesTaken(new Function(`return (${source})`)())
+    assert.deepEqual(read('async (/* a note */ { page, list }) => {}'), ['page', 'list'])
+    assert.deepEqual(read('async /* a note */ ({ page }, use) => use(page)'), ['page'])
+    assert.deepEqual(read("({ café, naïve, title = '}', list: tasks = [] }) => {}"), ['café', 'naïve', 'title', 'list'])
+    assert.deepEqual(read("({ 'list'({ page }, use) {} })['list']"), ['page'])
+    assert.deepEqual(read('function () {}'), [])
+    for (const unreadable of ["({ 'my-list': list }) => {}", '({ list, ...rest }) => {}', '(context) => context.list', '({ a = /}/, b }) => {}', '({ a = `${`}`}`, b }) => {}', '(function ({ page }) {}).bind(null)']) {
+      assert.equal(read(unreadable), undefined, unreadable)
+    }
+  })
+
+  check('a fixture that names itself gets what it replaces; use() twice, a name no fixture has, a cycle and no use() fail', async () => {
+    const source = await collectSource(`const base = test.extend({ list: async ({}, use) => { await use('tasks') } })
+const extended = base.extend({
+  list: async ({ list }, use) => { await use(list + ' and more') },
+  page: async ({ page }, use) => { await use(page) },
+  twice: async ({}, use) => { await use(1); await use(2) },
+  caught: async ({}, use) => { try { expect(1).toBe(2) } catch {} await use(1) },
+  first: async ({ second }, use) => use(second),
+  second: async ({ first }, use) => use(first),
+  silent: async () => {},
+})
+extended('takes the replaced list and the page', async ({ list, page }) => { expect(list).toBe('tasks and more'); expect(typeof page.goto).toBe('function') })
+extended('calls use twice', async ({ twice }) => {})
+extended('misspells a fixture', async ({ lst }) => {})
+extended('catches a failed check', async ({ caught }) => {})
+extended('needs itself', async ({ first }) => {})
+extended('never hands it over', async ({ silent }) => {})`)
+    const runNamed = (name: string) => {
+      const run = inProcessRun(source.file, pageWithText(''), { rootDir: source.rootDir })
+      return run.runTest({ body: collectedTest(source, name).body }).then((verdict) => ({ verdict, events: run.events() }))
+    }
+    const messageOf = async (name: string) => (await runNamed(name)).verdict.failure?.message
+    assert.equal((await runNamed('takes the replaced list and the page')).verdict.status, 'passed')
+    assert.equal(await messageOf('calls use twice'), 'The fixture twice called use() twice. Call it once.')
+    assert.equal(await messageOf('misspells a fixture'), 'There is no fixture or page named lst. The fixtures and pages here are list, page, twice, caught, first, second and silent.')
+    assert.equal(await messageOf('needs itself'), 'The fixture first needs itself: first uses second uses first. Remove one of these uses.')
+    assert.equal(await messageOf('never hands it over'), 'The fixture silent returned without calling use(). Call await use(value) once the value is set up.')
+    const caught = await runNamed('catches a failed check')
+    assert.equal(caught.verdict.status, 'failed')
+    const setUp = caught.events.find((event) => event.type === 'step.started' && event.name === 'caught')
+    const finished = caught.events.find((event) => event.type === 'step.finished' && setUp?.type === 'step.started' && event.stepId === setUp.stepId)
+    assert.equal(finished?.type === 'step.finished' ? finished.status : undefined, 'failed', 'the set-up step that recorded a failure failed')
+  })
+
+  check('a retry runs no beforeAll or afterAll, an afterAll failure is the file\'s and not the next test\'s, and the rest run as the process closes', async () => {
+    const source = await collectSource(`const log = (globalThis.blockHooksLog = [])
+test.beforeAll(() => { log.push('file beforeAll') })
+test.afterAll(() => { log.push('file afterAll') })
+test.setup('signed-in', () => { log.push('setup') })
+test.describe('db', () => {
+  test.beforeAll(() => { log.push('db beforeAll') })
+  test.afterAll(() => { log.push('db afterAll'); throw new Error('the reset failed') })
+  test('in the block', () => { log.push('in the block') })
+})
+test('outside', () => { log.push('outside') })
+test.describe('seeded', () => {
+  test.beforeAll(() => { try { expect(1).toBe(2) } catch {} })
+  test.beforeAll(() => { log.push('seeded second beforeAll') })
+  test('in seeded', () => {})
+})`)
+    const open: OpenBlocks = new Map()
+    const runIn = (blocks: OpenBlocks, name: string, path: string[] = []) => inProcessRun(source.file, pageWithText(''), { rootDir: source.rootDir }).run.execute(collectedTest(source, name, path), blocks)
+    assert.equal((await runIn(new Map(), 'signed-in')).status, 'passed')
+    assert.equal((await runIn(open, 'in the block', ['db'])).status, 'passed')
+    assert.equal((await runIn(open, 'in the block', ['db'])).status, 'passed', 'a second run of the same test, as a retry')
+    const errorsSent = (messages: readonly ChildMessage[]) => messages.flatMap((message) => (message.type === 'process-error' ? [message.failure.message] : []))
+    const outside = inProcessRun(source.file, pageWithText(''), { rootDir: source.rootDir })
+    assert.equal((await outside.run.execute(collectedTest(source, 'outside'), open)).status, 'passed', 'the next test is judged on its own')
+    assert.deepEqual(errorsSent(outside.messages), ['test.afterAll() of "db" failed: Error: the reset failed'])
+    assert.equal((await runIn(open, 'in seeded', ['seeded'])).status, 'failed')
+    const closing = inProcessRun(source.file, pageWithText(''), { rootDir: source.rootDir })
+    await closing.run.closeBlocks(open)
+    assert.deepEqual(errorsSent(closing.messages), [])
+    assert.deepEqual(Reflect.get(globalThis, 'blockHooksLog'), ['setup', 'file beforeAll', 'db beforeAll', 'in the block', 'in the block', 'db afterAll', 'outside', 'file afterAll'])
+    assert.deepEqual(closing.messages.at(-1), { type: 'after-all-due', blocks: [] })
+  })
+
+  check("Playwright files get test.beforeAll, test.afterAll and test.extend, whose fixtures find by Playwright's rules", async () => {
+    const source = await collectSource(`const { test: pw, expect: pwExpect } = await import(${JSON.stringify(new URL('../../src/playwright/index.ts', import.meta.url).href)})
+pw.beforeAll(() => { globalThis.playwrightHooksLog = ['beforeAll'] })
+pw.afterAll(() => {})
+const extended = pw.extend({ heading: async ({ page }, use) => { await use(page.getByText('Release')) } })
+extended('finds part of the text', async ({ heading }) => { await pwExpect(heading).toBeVisible() })`)
+    const { run, messages } = inProcessRun(source.file, releaseChecklistPage, { rootDir: source.rootDir })
+    const verdict = await run.execute(collectedTest(source, 'finds part of the text'), new Map())
+    assert.deepEqual([verdict.status, Reflect.get(globalThis, 'playwrightHooksLog')], ['passed', ['beforeAll']])
+    const checked = messages.find((message) => message.type === 'check')
+    assert.match(JSON.stringify(checked?.type === 'check' ? checked.locator : undefined), /"dialect":"playwright"/)
   })
 
   check('declaring inside a running test fails that test', async () => {

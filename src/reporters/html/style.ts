@@ -71,7 +71,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status { font-weight: 600; white-space: nowrap; }
 .status-passed { color: var(--passed); }
 .status-failed { color: var(--failed); }
-.status-error, .status-warned, .status-raw { color: var(--error); }
+.status-error, .status-warned, .status-raw, .status-unsteady { color: var(--error); }
 .status-inconclusive { color: var(--undecided); }
 .status-skipped, .status-not-run { color: var(--quiet); }
 .evidence { white-space: nowrap; }
@@ -86,6 +86,7 @@ td { padding: 4px 10px 4px 0; border-bottom: 1px solid var(--rule); vertical-ali
 td.time, td.number { font-family: var(--mono); white-space: nowrap; text-align: right; color: var(--muted); }
 td.app { white-space: nowrap; }
 tr.row-failed td.what { color: var(--failed); }
+tr.row-failed td.what details { color: var(--ink); }
 .test { margin: 18px 0 0; border: 1px solid var(--rule); border-radius: 6px; }
 .test > summary, .test > .test-head { padding: 12px 16px; }
 .test > summary { cursor: pointer; }

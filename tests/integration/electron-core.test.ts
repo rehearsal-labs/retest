@@ -36,7 +36,7 @@ const reachUnverified =
   process.platform === 'linux'
     ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), so no Electron app was run'
     : unverified
-const missingBinary = `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary, such as the one retest install electron prints.`
+const missingBinary = `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary.`
 const fixtureApp = join(repositoryRoot, 'fixtures/electron')
 const firstPage = pathToFileURL(join(fixtureApp, 'renderer/index.html')).href
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
@@ -241,7 +241,7 @@ test('an Electron app is driven through the same locators, actions and checks as
   const captureStart: unknown = JSON.parse(startLine ?? '')
   assert.ok(typeof captureStart === 'object' && captureStart !== null && 'scope' in captureStart)
   assert.deepEqual(captureStart.scope, captured.scope)
-  assert.match(captured.scope?.reason ?? '', /^An Electron app's main process runs outside its windows/)
+  assert.match(captured.scope?.reason ?? '', /^Retest does not capture the console or the requests of an Electron app's main process\./)
 
   const flow = testNamed(run, names.flow)
   const [firstLook] = eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === flow.testId && event.matcher === 'toHaveURL')
@@ -540,7 +540,7 @@ test("an Electron app's first window is captured and recorded, a second window i
   assert.equal(captured.includes('main process line'), false)
   const log = readFileSync(join(run.output, targetBrowserLogFile(variantKey({ desk: 'electron' }))), 'utf8')
   assert.ok(log.includes('main process line: a window was made'))
-  assert.deepEqual(summaries.slice(1).map((summary) => [sessionOf(summary.sessionId), summary.console.state]), [['desk/popup-1', 'unavailable']])
+  assert.deepEqual(summaries.slice(1).map((summary) => [sessionOf(summary.sessionId), summary.console.state]), [['desk/popup-1', 'not_captured']])
 
   const compared = testNamed(run, reachNames.compared)
   assert.deepEqual([compared.status, compared.failure?.class, compared.failure?.message], ['error', 'unsupported', 'Retest compares pictures of browser pages, and not of an Electron window yet, so it took no picture.'])

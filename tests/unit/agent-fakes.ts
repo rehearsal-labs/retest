@@ -1,6 +1,6 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/driver/contract.ts'
-import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
@@ -11,11 +11,11 @@ import type { AgentLauncher } from '../../src/agent/targets.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
-import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator, locatorSteps } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
+import { pageTextHolds } from '../support/page-text.ts'
 
 // A small programmable browser for the agent session unit tests: a page whose elements a test sets, finds by test id,
 // role and name, or text, keeps by place, counts its changes, opens documents, holds a command or loses its browser on
@@ -25,8 +25,8 @@ import { observationOf } from '../support/observation.ts'
 // app; the real engines run in the integration tests.
 
 /** An element of the fake page. */
-/** An element the fake page shows; a field has a `value`, and a password field says so, as a driver's look marks it (R1). */
-export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; value?: string; password?: true }
+/** An element the fake page shows; a field has a `value`. */
+export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; value?: string }
 
 /** Faults and behaviours of the fake browser. Every switch is off by default. */
 export type AgentFakeOptions = {
@@ -41,6 +41,8 @@ export type AgentFakeOptions = {
   states?: WebRuntimeIdentity['engine']
   /** Pages give a frame source of their own. */
   frameSource?: boolean
+  /** What a fill's answer says of whether its field masks its text; absent, the answer says nothing. */
+  fillMasks?: boolean
   /** `newPage` waits for this before it opens a page. */
   holdOpening?: Promise<void>
   launchFails?: string
@@ -160,7 +162,8 @@ export class AgentFakePage implements OwnedPage, ElementIdentity {
     this.changes += 1
     if (command.kind === 'fill') {
       this.typed.push({ testId: element?.testId, value: command.value, ...(command.secret === undefined ? {} : { secret: command.secret }) })
-      return { ok: true, kind: 'fill' }
+      const { fillMasks } = this.browser.options
+      return { ok: true, kind: 'fill', ...(fillMasks === undefined ? {} : { masks: fillMasks }) }
     }
     if (command.kind === 'select' || command.kind === 'check' || command.kind === 'uncheck') return { ok: true, kind: command.kind, changed: true }
     if (element?.testId === 'sign-in') this.cookies = [{ name: 'session', value: `signed-in-${this.browser.pages.indexOf(this)}`, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }]
@@ -260,12 +263,12 @@ export class AgentFakePage implements OwnedPage, ElementIdentity {
   }
 }
 
-// What a driver's look reports of these matches: for one field its value, marked withheld when it is a password field.
+// What a driver's look reports of these matches: for one field, its value.
 function fakeObservation(found: readonly FakeElement[]): Observation {
   const observation = observationOf(found.map((element) => ({ text: element.text, visible: element.visible !== false })))
   const [only] = found
   if (found.length !== 1 || only?.value === undefined) return observation
-  return { ...observation, value: only.value, ...(only.password === true ? { valueWithheld: 'password' as const } : {}) }
+  return { ...observation, value: only.value }
 }
 
 // How far a fake command's input got, as the fake's answers say.
@@ -291,6 +294,8 @@ export class FakeFrameSource implements FrameSource {
   readonly name = 'chromium' as const
   readonly identity: RecordIdentity
   stopped = 0
+  /** The capture the source was started with, so a test can hand it frames. */
+  started: StartCapture | undefined
 
   constructor(identity: RecordIdentity) {
     this.identity = identity
@@ -300,7 +305,8 @@ export class FakeFrameSource implements FrameSource {
     return { available: true, mode: 'screencast' }
   }
 
-  async start(): Promise<CaptureStart> {
+  async start(capture: StartCapture): Promise<CaptureStart> {
+    this.started = capture
     return { ok: true, mode: 'screencast' }
   }
 

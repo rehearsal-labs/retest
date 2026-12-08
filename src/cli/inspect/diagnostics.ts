@@ -16,8 +16,8 @@ import type { Style } from '../../reporters/style.ts'
 import { join } from 'node:path'
 import { readArtifact } from '../../diagnostics/artifact.ts'
 import { describeConsole, describeNetwork } from '../../diagnostics/report.ts'
-import { describeLocator } from '../../protocol/locator.ts'
 import { formatDuration, printable } from '../../reporters/format.ts'
+import { describePending, formatMilliseconds, timelineClock, type TimelineClock } from '../../reporters/html/diagnostics-view.ts'
 
 /** One session's diagnostics as `inspect` read them: its summary, and its artifact's lines or why they are missing. */
 export type SessionDiagnostics = { summary: DiagnosticsSummary; lines?: DiagnosticLine[]; problem?: string }
@@ -57,28 +57,6 @@ export function renderTestDiagnostics(sessions: readonly SessionDiagnostics[], e
   const lines: string[] = []
   for (const session of sessions) lines.push('', ...sessionLines(session, clock, options))
   return `${lines.join('\n')}\n`
-}
-
-/** Places a record's time on the timeline: milliseconds since the test's first event, and the action running then. */
-type TimelineClock = { at: (time: string) => number | undefined; during: (elapsed: number) => string | undefined }
-
-// The timeline counts from the test's first event; `test.started` ties the parent's wall clock to that count.
-function timelineClock(events: readonly TestEvent[]): TimelineClock {
-  const start = events[0]?.elapsedMs ?? 0
-  const anchor = events.find((event) => event.type === 'test.started') ?? events[0]
-  const actions = events.flatMap((event) =>
-    event.type === 'action.completed' || event.type === 'action.failed'
-      ? [{ from: event.elapsedMs - event.durationMs - start, to: event.elapsedMs - start, label: `${event.command}${event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`}` }]
-      : [],
-  )
-  return {
-    at: (time) => {
-      if (anchor === undefined) return undefined
-      const offset = Date.parse(time) - Date.parse(anchor.time)
-      return Number.isNaN(offset) ? undefined : anchor.elapsedMs - start + offset
-    },
-    during: (elapsed) => actions.find((action) => elapsed >= action.from && elapsed <= action.to)?.label,
-  }
 }
 
 function sessionLines(session: SessionDiagnostics, clock: TimelineClock, options: DiagnosticsViewOptions): string[] {
@@ -160,11 +138,6 @@ function requestLine(row: RequestRow, clock: TimelineClock, style: Style): strin
   return `  ${when}  ${style.dim(request.requestId.padEnd(5))} ${request.method.padEnd(6)} ${status}${redirect}  ${style.dim(duration.padStart(9))}  ${printable(request.url)}${ending}${worker}${action}`
 }
 
-// A hop handed outside the scope is not pending: its end is reported where Retest does not listen.
-function describePending({ reason, lastState }: NetworkPendingRecord): string {
-  return reason === 'out_of_scope' ? `out of scope after it was ${lastState}` : `pending, ${lastState}, ${reason.replaceAll('_', ' ')}`
-}
-
 function describeScope(scope: KindScope): string {
   const words = (areas: readonly string[]): string => areas.map((area) => area.replaceAll('_', ' ')).join(', ')
   return `${words(scope.covered) || 'nothing'}; not ${words(scope.notCovered) || 'anything else'}`
@@ -173,10 +146,6 @@ function describeScope(scope: KindScope): string {
 function oneLine(text: string, lineBreak: string): string {
   const flat = printable(text.replace(/\s*\n\s*/g, ` ${lineBreak} `))
   return flat.length > textWidth ? `${flat.slice(0, textWidth)}…` : flat
-}
-
-function formatMilliseconds(milliseconds: number): string {
-  return milliseconds < 10 ? `${milliseconds.toFixed(1)} ms` : formatDuration(milliseconds)
 }
 
 function more(total: number, shown: number, style: Style): string[] {

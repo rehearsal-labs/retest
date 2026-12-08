@@ -1,5 +1,5 @@
 import type { SessionIdentity } from '../driver/contract.ts'
-import type { FrameFormat } from '../media/client.ts'
+import type { FrameFormat } from '../media/protocol.ts'
 import type { GrabbedImage } from '../media/capture.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
@@ -18,7 +18,7 @@ export type NativeCaptureSession = {
   readonly ended: boolean
   readonly cancelled: boolean
   readonly appStatus: { readonly generation: number; readonly expectedRunning: boolean }
-  capture(timeoutMs: number, options: { readonly source?: CaptureSource; readonly signal?: AbortSignal }): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }>
+  capture(timeoutMs: number, options: { readonly source?: CaptureSource; readonly signal?: AbortSignal; readonly format?: FrameFormat }): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }>
 }
 
 /** How long one capture may take before it counts as failed. An unanswered capture ends the source without requesting another. */
@@ -77,7 +77,7 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
   const name = session.identity.runtime.kind === 'macos' ? 'window-crop' : 'simulator-display'
   const image: (bounds: RequestBounds) => Promise<DriverAnswer<Uint8Array>> = name === 'window-crop'
     ? async (bounds) => {
-      const taken = await session.capture(bounds.timeoutMs, { source: 'window-crop', ...(bounds.signal === undefined ? {} : { signal: bounds.signal }) })
+      const taken = await session.capture(bounds.timeoutMs, { source: 'window-crop', format: 'jpeg', ...(bounds.signal === undefined ? {} : { signal: bounds.signal }) })
       return taken.ok ? { status: 'answered', value: taken.capture.png, durationMs: 0 } : { status: 'failed', failure: taken.failure, input: 'not_sent' }
     }
     : display
@@ -86,7 +86,7 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
   const generation = session.appStatus.generation
   return new ScreenshotLoopSource({
     name, identity: own, unavailable: () => refused ?? sessionOver(session, generation), grabTimeoutMs: nativeCaptureTimeoutMs,
-    grab: async (timeoutMs, signal, withheld) => {
+    grab: async (timeoutMs, signal) => {
       const started = performance.now()
       // No step of the window route starts once its commands' time is spent, so an image that runs over settles as a
       // dropped frame inside the time the capture was given, and the next tick asks again.
@@ -100,7 +100,6 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
       if (overBefore !== undefined) return { ok: false, problem: overBefore, lost: true }
       if (before !== undefined) return { ok: false, problem: before.problem, ...(signal.aborted ? {} : { retryAtStart: true as const }) }
       if (signal.aborted) return { ok: false, problem: `The ${name} capture was cancelled before asking for pixels.` }
-      if (withheld()) return { ok: false, problem: 'Pixels were withheld while the target check was pending.', withheld: true }
       const late = spent('asking for pixels')
       if (late !== undefined) return late
       const answer = await image(bounds())
@@ -115,7 +114,7 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
         if (after?.gone === true) return { ok: false, problem: after.problem, lost: true }
         if (ended !== undefined) return { ok: false, problem: ended, lost: true }
         if (after !== undefined) return { ok: false, problem: after.problem, ...(signal.aborted ? {} : { retryAtStart: true as const }) }
-        return { ok: true, format: 'png', bytes: answer.value }
+        return { ok: true, format: 'jpeg', bytes: answer.value }
       }
       if (answer.status === 'failed') {
         // A window not there yet, as just after launch, may come within the start's budget; a running loop drops the frame.
@@ -143,6 +142,7 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
  *
  * The caller names the session it means to record, and a session that is another one gives a source that is
  * unavailable and says which it is, so one session is never recorded as another.
+ * Its frames are PNG, which the recorder counts `undecodable`: it serves checks of a capture route, not a recording.
  *
  * @example const source = sessionFrameSource(session, identity, 'executor-screen')
  */
@@ -154,10 +154,9 @@ export function sessionFrameSource(session: NativeCaptureSession, identity: Reco
     name: source,
     identity: own,
     unavailable: () => refused ?? sessionOver(session, generation),
-    grab: async (timeoutMs, signal, withheld) => {
+    grab: async (timeoutMs, signal) => {
       const over = sessionOver(session, generation)
       if (over !== undefined) return { ok: false, problem: over, lost: true }
-      if (withheld()) return { ok: false, problem: 'Pixels are withheld before the session capture request.', withheld: true }
       const taken = await session.capture(Math.min(timeoutMs, nativeCaptureTimeoutMs - nativeCaptureReplyMarginMs), { source, signal })
       const ended = sessionOver(session, generation)
       if (ended !== undefined) return { ok: false, problem: ended, lost: true }

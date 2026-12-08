@@ -2,6 +2,7 @@ import type { FailureClass } from './failures.ts'
 import type { EmptyStep, LocatorRecipe } from './locator.ts'
 import { describeEmptyStep, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral } from './locator.ts'
 import { s, type Schema } from './schema.ts'
+import { capitalize } from './text.ts'
 
 // `toHaveScreenshot`: what its check records, what each look at the page answers, and the rule the test process polls
 // with and the parent judges with. The parent takes every picture, keeps the pixels, and compares a settled picture
@@ -29,7 +30,7 @@ export const settleGapMs = 100
 export const baselineHoldMs = 1000
 
 /**
- * How a picture is taken, as Playwright's `toHaveScreenshot` names it (lane D7, C-060 and C-061), each only when the
+ * How a picture is taken, as Playwright's `toHaveScreenshot` names it (C-060 and C-061), each only when the
  * test gave it. `mask` is the elements painted over in `maskColor`, a colour as `#rrggbb` or `#rgb`, `#ff00ff` when left
  * out; `animations: 'disabled'` stops the page's animations and `caret: 'hide'` hides the text caret for the picture;
  * `scale: 'css'` takes one pixel for each CSS pixel, and `'device'` one for each pixel of the screen. The Playwright
@@ -143,7 +144,7 @@ export type ScreenshotLook = {
   baseline: string
   target?: ScreenshotTarget
   picture?: PictureSize
-  /** Lane D7, C-059: the element ran past the viewport, and Retest scrolled it into view to take its picture. */
+  /** C-059: the element ran past the viewport, and Retest scrolled it into view to take its picture. */
   scrolled?: true
   settled: boolean
   first?: true
@@ -316,6 +317,9 @@ function isFraction(value: number): boolean {
   return Number.isFinite(value) && value >= 0 && value <= 1
 }
 
+/** The folder beside a test file where Retest stores its screenshot baselines. */
+export const baselineFolder = '__screenshots__'
+
 /**
  * Where a test file's baseline of a screenshot is, POSIX and relative to the project's root: beside the test file,
  * in `__screenshots__/<file name>/`, named with the engine and the platform, since their pixels differ.
@@ -326,7 +330,7 @@ export function baselineFile(options: { testFile: string; name: string; engine: 
   const { testFile, name, engine, platform } = options
   const cut = testFile.lastIndexOf('/')
   const folder = cut === -1 ? '' : `${testFile.slice(0, cut)}/`
-  return `${folder}__screenshots__/${testFile.slice(cut + 1)}/${name}-${engine}-${platform}.png`
+  return `${folder}${baselineFolder}/${testFile.slice(cut + 1)}/${name}-${engine}-${platform}.png`
 }
 
 /**
@@ -506,13 +510,9 @@ function unsettled(look: ScreenshotLook, subject: string, named: string): Screen
 // The sentence for a picture whose device scale factor is not its baseline's, or that one of them does not record.
 function scaleSentence(picture: PictureSize, expected: PictureSize, named: string): string {
   if (picture.scale === expected.scale) return ''
-  if (expected.scale === undefined) return ` ${capitalized(named)} records no device scale factor, and the picture was taken at ${picture.scale ?? 'one this browser does not tell'}. Rewrite it with --update-screenshots.`
-  if (picture.scale === undefined) return ` ${capitalized(named)} was taken at a device scale factor of ${expected.scale}, and this browser does not tell the scale of its picture. Rewrite it with --update-screenshots.`
+  if (expected.scale === undefined) return ` ${capitalize(named)} records no device scale factor, and the picture was taken at ${picture.scale ?? 'one this browser does not tell'}. Rewrite it with --update-screenshots.`
+  if (picture.scale === undefined) return ` ${capitalize(named)} was taken at a device scale factor of ${expected.scale}, and this browser does not tell the scale of its picture. Rewrite it with --update-screenshots.`
   return ` The picture was taken at a device scale factor of ${picture.scale}, and ${named} at ${expected.scale}.`
-}
-
-function capitalized(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 }
 
 function describeSize(size: PictureSize): string {

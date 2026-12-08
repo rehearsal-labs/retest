@@ -4,7 +4,7 @@ import { modifierNames } from './keys.ts'
 import { s, type Schema } from './schema.ts'
 import { stringLiteral } from './locator.ts'
 
-// The options of a pointer action that phase D keeps (C-017, C-024, C-025): the mouse button, the modifiers held
+// The options of a pointer action that Retest keeps (C-017, C-024, C-025): the mouse button, the modifiers held
 // through the press, the point of the element it presses, how many presses make it, and the time between a press and
 // its release. Each is real input: the press goes where a person's would, through the guard on input (R7).
 
@@ -47,8 +47,6 @@ const pointerOptionsShape = {
   clickCount: s.optional(clickCountSchema),
   delay: s.optional(delaySchema),
 }
-
-export const pointerOptionsSchema: Schema<PointerOptions> = s.object(pointerOptionsShape)
 
 /**
  * What is wrong with pointer options beyond their types: a click count above three, a delay above ten seconds, a point

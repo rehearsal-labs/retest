@@ -210,7 +210,7 @@ const ruleKinds: Record<StrictMatch['rule'], 'console' | 'network'> = { runtimeE
 // Each kind a declared rule reads must be complete in every session, or the rule cannot be judged.
 function unjudgedFailure(rules: StrictRules, summaries: readonly DiagnosticsSummary[]): Failure | undefined {
   const kinds = new Set(ruleOrder.filter((rule) => rules[rule]).map((rule) => ruleKinds[rule]))
-  const gaps = summaries.flatMap((summary) => [...kinds].flatMap((kind) => (summary[kind].state === 'complete' ? [] : [`${summary.sessionId} ${kind} ${describeGap(summary[kind])}`])))
+  const gaps = summaries.flatMap((summary) => [...kinds].flatMap((kind) => (summary[kind].state === 'complete' || summary[kind].state === 'not_captured' ? [] : [`${summary.sessionId} ${kind} ${describeGap(summary[kind])}`])))
   for (const summary of summaries) {
     if (summary.scope?.source === 'owned_app' && (rules.runtimeErrors || rules.consoleErrors)) gaps.push(`${summary.sessionId} app stdout supplies no runtime-error or console-error classification`)
   }
@@ -221,8 +221,8 @@ function unjudgedFailure(rules: StrictRules, summaries: readonly DiagnosticsSumm
 
 function incompleteFailure(summaries: readonly DiagnosticsSummary[]): Failure | undefined {
   const gaps = summaries.flatMap((summary) => [
-    ...(summary.console.state === 'complete' ? [] : [`${summary.sessionId} console ${describeGap(summary.console)}`]),
-    ...(summary.network.state === 'complete' ? [] : [`${summary.sessionId} network ${describeGap(summary.network)}`]),
+    ...(summary.console.state === 'complete' || summary.console.state === 'not_captured' ? [] : [`${summary.sessionId} console ${describeGap(summary.console)}`]),
+    ...(summary.network.state === 'complete' || summary.network.state === 'not_captured' ? [] : [`${summary.sessionId} network ${describeGap(summary.network)}`]),
   ])
   if (gaps.length === 0) return undefined
   const message = `The diagnostics policy requires complete capture, and it was not complete: ${gaps.join('; ')}.`

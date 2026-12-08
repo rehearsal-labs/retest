@@ -401,7 +401,7 @@ describe('the exit code of a run, for each required outcome alone', async () => 
   const exits: Record<string, number> = {}
   const reasons: string[] = []
   for (const name of ['required pass', 'required fail', 'required inconclusive', 'provider error']) {
-    const { result } = await runProject(root, { files: ['tests/outcomes.retest.ts'], selection: { grep: new RegExp(`^${name}$`) } })
+    const { result } = await runProject(root, { files: ['tests/outcomes.retest.ts'], selection: { grep: new RegExp(`^${name}$`) }, strict: false })
     exits[name] = result.exitCode
     reasons.push(`${name}: ${whyExit(result)}`)
   }
@@ -425,10 +425,11 @@ describe('advisory AI checks', async () => {
   const agent = writer()
   const root = tempProject({ 'retest.config.ts': config({ tag: 'advisory' }), 'tests/advisory.retest.ts': advisory, 'tests/advisory-only.retest.ts': `${imports}\ntest('advisory only', async () => {\n  ${check('pass', ", mode: 'advisory'")}\n})\n` })
   const record = await runProject(root, {
+    strict: false,
     files: ['tests/advisory.retest.ts'],
     reporters: [createHumanReporter({ stdout: human, stderr: human, color: false, runFolder: 'run' }), createAgentReporter({ stdout: agent, runFolder: 'run' })],
   })
-  const alone = await runProject(root, { files: ['tests/advisory-only.retest.ts'] })
+  const alone = await runProject(root, { files: ['tests/advisory-only.retest.ts'], strict: false })
 
   test('never change the test: every test passes and the run exits 0', () => {
     assert.deepEqual(allTests(record).map((result) => [result.name, result.status]), [['advisory pass', 'passed'], ['advisory fail', 'passed'], ['advisory inconclusive', 'passed'], ['advisory throw', 'passed']])
@@ -444,7 +445,8 @@ describe('advisory AI checks', async () => {
 
   // Beside a value check, an AI check never looked at the page, so each test also carries R2's warning.
   test('are shown by both reports though every test passed', () => {
-    assert.match(human.text, /! advisory fail .*passed with a warning\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n {6}Add an expect\(\) on the page for what the person should see at the end\.\n {6}! The advisory AI check evaluation-1 failed/)
+    assert.match(human.text, /! advisory fail .*passed with a warning\n {6}Warning: R2 must-check\n {6}! The advisory AI check evaluation-1 failed/)
+    assert.match(human.text, /! tests\/advisory\.retest\.ts › advisory fail {2}[^\n]+\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n {6}Add an expect\(\) on the page for what the person should see at the end\.\n {6}! The advisory AI check evaluation-1 failed/)
     assert.match(human.text, /\n {2}AI checks +1 advisory passed · 3 warnings\n/)
     assert.match(agent.text, /^warn tests\/advisory\.retest\.ts:\d+ advisory fail\n {2}Warning: R2 must-check\n {2}Nothing in this test checked the page\.\n {2}Add an expect\(\) on the page for what the person should see at the end\.\n {2}The advisory AI check evaluation-1 failed/m)
   })

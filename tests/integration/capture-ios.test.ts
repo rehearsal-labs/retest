@@ -13,7 +13,7 @@ import { after, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
 import { microsecondsSince, recordSource } from '../../src/media/capture.ts'
-import { mediaArguments, MediaProcess } from '../../src/media/client.ts'
+import { startPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { sessionFrameSource, simulatorDisplayFrameSource } from '../../src/native/capture.ts'
 import { grabSimulatorDisplay } from '../../src/native/capture/simulator-display.ts'
 import { NativeInteractionSession } from '../../src/native/interaction-session.ts'
@@ -25,7 +25,7 @@ import { decodeFrames, decodeVideo, differingPixels, imageSize, matchVideo, medi
 import { executorBuild, nativeSkipReason, taskPhoneApp } from './native-harness.ts'
 import { assertQueuedNativeCaptureDeadline } from './native-capture-deadline-fixture.ts'
 
-// Frames of the real iOS simulator into the real media process, with WebDriverAgent and TaskPhone: the capture routes
+// Frames of the real iOS simulator into the real recorder, with WebDriverAgent and TaskPhone: the capture routes
 // the simulator offers, measured while TaskPhone is typed into, the one chosen recorded through `recordSource`, and the
 // video decoded by ffmpeg and checked frame by frame against the frames that went in. Takes a simulator: run only under
 // the heavy gate lock. Skipped by name on a machine without the pinned Xcode, the iOS 26.5 runtime or TaskPhone's build.
@@ -90,7 +90,7 @@ async function keep(name: string, details: object, video?: string): Promise<void
 
 test('a confirmed queued capture timeout is retained and the source recovers without an early loss', assertQueuedNativeCaptureDeadline)
 
-describe('capture of the real iOS simulator into the real media process, with TaskPhone', { skip }, () => {
+describe('capture of the real iOS simulator into the real recorder, with TaskPhone', { skip }, () => {
   let runtime: IosSimulatorRuntime
   let service: TaskService
   let logs: string
@@ -169,9 +169,9 @@ describe('capture of the real iOS simulator into the real media process, with Ta
     const probe = await grabSimulatorDisplay({ tools: systemTools, udid: runtime.udid, format: 'png', timeoutMs: 10_000, signal: new AbortController().signal })
     assert.ok(probe.ok, probe.ok ? '' : probe.problem)
     const size = await imageSize(needs.ffprobe, probe.bytes, 'png')
-    const media = await MediaProcess.start({ executable: needs.binary, args: mediaArguments({ ffmpeg: needs.ffmpeg }), startTimeoutMs: defaultTimeouts.setup })
+    const media = await startPlaywrightMedia({ executable: needs.recorder }, defaultTimeouts.setup)
     t.after(() => media.close(10_000))
-    const { source, frames } = watched(route === 'session-hook' ? interaction.frameSource(identity) : simulatorDisplayFrameSource({ session: interaction.session, udid: runtime.udid, tools: systemTools, format: 'png' }, identity))
+    const { source, frames } = watched(route === 'session-hook' ? interaction.frameSource(identity) : simulatorDisplayFrameSource({ session: interaction.session, udid: runtime.udid, tools: systemTools, format: 'jpeg' }, identity))
     const stop = new AbortController()
     const options: RecordSourceOptions = { recordingId: 'ios', runId: owner.runId, output: join(folder, 'ios'), width: size.width, height: size.height, fps: 10, deadlineMs: 30_000, clock: microsecondsSince(performance.now()), startTimeoutMs: defaultTimeouts.setup, stopTimeoutMs: 10_000, finishTimeoutMs: 40_000, signal: stop.signal }
     const recording = recordSource(source, media, options)
@@ -235,6 +235,8 @@ describe('capture of the real iOS simulator into the real media process, with Ta
     assert.deepEqual(ended.identity, { runId: owner.runId, ...identity })
     assert.equal(ended.frames.received, report.frames.sent, 'every frame sent reached the process')
     assert.equal(ended.frames.resized, 0, 'the recording is the display’s own size, so no frame was resized')
+    assert.ok(frames.every((frame) => frame.format === 'jpeg'), 'every frame went to the recorder as a JPEG')
+    assert.equal(ended.frames.undecodable, 0, 'Playwright’s ffmpeg decoded every frame')
     assert.deepEqual(ended.frameMap.map((entry) => entry.frameId), frames.map((_, index) => String(index + 1)))
     assert.deepEqual(matched.unmapped, [], 'the frame map accounts for every video frame')
     assert.ok(new Set(pictures.map((picture) => picture.pixels.join(','))).size >= 2, 'the frames show the screen changing')
@@ -246,7 +248,7 @@ describe('capture of the real iOS simulator into the real media process, with Ta
 
   test('the simulator display, recorded through recordSource: every video frame shows the frame its time maps to, and the recording names the run and the session', (t) => recordDisplay(t, 'session-hook'))
 
-  test('direct simctl PNG recording retains every strict comparison for diagnosis', (t) => recordDisplay(t, 'direct-simctl'))
+  test('direct simctl JPEG recording retains every strict comparison for diagnosis', (t) => recordDisplay(t, 'direct-simctl'))
 
   test('the simulator’s own recording exists, but it is encoded by the simulator with no frame times on the run’s clock, so it is not a capture mode', async (t) => {
     const needs = mediaPrerequisites(t)

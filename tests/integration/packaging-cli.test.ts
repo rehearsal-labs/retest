@@ -25,6 +25,7 @@ import {
   budgets,
   childLog,
   compilers,
+  environmentOutsideJob,
   eventsOf,
   exampleFile,
   finishRun,
@@ -98,9 +99,9 @@ describe('cli commands', () => {
   })
 
   test('an unknown option exits 2 before anything runs, and points to the help', async (t) => {
-    const run = await retestCommand(t, ['run', exampleFile, '--retries', '2', '--browser', browserPath()])
+    const run = await retestCommand(t, ['run', exampleFile, '--retry', '2', '--browser', browserPath()])
     assert.equal(run.exit.code, 2)
-    assert.match(run.stderr, /Unknown option --retries\./)
+    assert.match(run.stderr, /Unknown option --retry\./)
     assert.match(run.stderr, /See retest help run\./)
   })
 
@@ -443,32 +444,37 @@ test('checks a locator like a value', async ({ page }) => {
   }
 
   describe('package smoke', () => {
-    test('the tarball holds built JavaScript, declarations, the media crate and notices, and no TypeScript source', () => {
+    test('the tarball holds built JavaScript, declarations, the supervisor crate, notices, the changelog and the Linux Docker files, and no TypeScript source', () => {
       assert.ok(!consumer.startsWith(repositoryRoot), 'the consumer lives outside the repository')
       const outside = published.filter((path) => !path.startsWith('dist/'))
       assert.deepEqual(outside.sort(), [
+        'CHANGELOG.md',
         'LICENSE',
         'NOTICE',
         'README.md',
-        'media/Cargo.lock',
-        'media/Cargo.toml',
-        'media/build.rs',
-        'media/src/allocations.rs',
-        'media/src/encoder.rs',
-        'media/src/frame.rs',
-        'media/src/jobs.rs',
-        'media/src/ledger.rs',
-        'media/src/live.rs',
-        'media/src/main.rs',
-        'media/src/place.rs',
-        'media/src/process_ownership.rs',
-        'media/src/protocol.rs',
-        'media/src/queue.rs',
-        'media/src/recording.rs',
-        'media/src/replies.rs',
-        'media/src/server.rs',
-        'media/src/store.rs',
-        'media/src/timeline.rs',
+        'docker/linux/Dockerfile',
+        'docker/linux/chromium-seccomp.json',
+        'docs/ci.md',
+        'docs/coding-agents.md',
+        'docs/compatibility/conformance.md',
+        'docs/compatibility/firefox.md',
+        'docs/compatibility/playwright.md',
+        'docs/compatibility/webkit.md',
+        'docs/fix.md',
+        'docs/from-playwright.md',
+        'docs/phones-and-desktop.md',
+        'docs/reference/README.md',
+        'docs/reference/artifacts-and-events.md',
+        'docs/reference/cli.md',
+        'docs/reference/config.md',
+        'docs/reference/host-api.md',
+        'docs/reference/matchers.md',
+        'docs/reference/support-matrix.md',
+        'docs/reference/test-api.md',
+        'docs/rules.md',
+        'docs/run.md',
+        'docs/start.md',
+        'docs/write.md',
         'package.json',
         'skill/SKILL.md',
         'skill/references/fix.md',
@@ -477,7 +483,6 @@ test('checks a locator like a value', async ({ page }) => {
         'skill/references/rules.md',
         'skill/references/shape.md',
         'skill/references/write.md',
-        'src/cli/install/media-notices.txt',
         'supervisor/Cargo.lock',
         'supervisor/Cargo.toml',
         'supervisor/NOTICES',
@@ -496,8 +501,7 @@ test('checks a locator like a value', async ({ page }) => {
         assert.ok(published.includes(path), `${path} is published`)
       }
       assert.deepEqual(published.filter((path) => /^dist\/browser\/|\/(cdp|firefox|webkit)\//.test(path)), [], "no code of Retest's own browser drivers is published")
-      assert.deepEqual(published.filter((path) => /windows/i.test(path) && path.startsWith('media/')), [], 'the media crate ships no Windows part')
-      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES)$/.test(path)), [], 'no binary is published')
+      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES|docker\/linux\/Dockerfile)$/.test(path)), [], 'no binary is published')
       for (const path of published.filter((file) => file.endsWith('.js'))) {
         const source = join(repositoryRoot, 'src', path.slice('dist/'.length).replace(/\.js$/, '.ts'))
         assert.ok(existsSync(source), `${path} is built from a source file that still exists`)
@@ -524,9 +528,9 @@ test('checks a locator like a value', async ({ page }) => {
       const project = join(root, 'fresh-project')
       await mkdir(project, { recursive: true })
       const [overview, fix, initialized] = await Promise.all([
-        runProgram(bin, [...before, 'guide'], consumer),
-        runProgram(bin, [...before, 'guide', 'fix'], consumer),
-        runProgram(bin, [...before, 'init', '--yes', '--no-install'], project),
+        runProgram(bin, [...before, 'guide'], consumer, environmentOutsideJob()),
+        runProgram(bin, [...before, 'guide', 'fix'], consumer, environmentOutsideJob()),
+        runProgram(bin, [...before, 'init', '--yes', '--no-install'], project, environmentOutsideJob()),
       ])
       assertSucceeded(overview, 'retest guide')
       assert.match(overview.stdout, /^# Retest\n/)
@@ -537,6 +541,18 @@ test('checks a locator like a value', async ({ page }) => {
       for (const folder of ['.agents/skills/retest', '.claude/skills/retest']) {
         assert.equal(await readFile(join(project, folder, 'SKILL.md'), 'utf8'), shipped, folder)
       }
+    })
+
+    test('the installed retest prints the shipped documentation pages from retest guide', async () => {
+      const [bin, ...before] = retest()
+      const [index, start] = await Promise.all([
+        runProgram(bin, [...before, 'guide', 'docs'], consumer, environmentOutsideJob()),
+        runProgram(bin, [...before, 'guide', 'docs/start'], consumer, environmentOutsideJob()),
+      ])
+      assertSucceeded(index, 'retest guide docs')
+      assert.match(index.stdout, /^- docs\/start: Get started$/m)
+      assertSucceeded(start, 'retest guide docs/start')
+      assert.equal(start.stdout, await readFile(join(repositoryRoot, 'docs/start.md'), 'utf8'))
     })
 
     test(`a test importing ${packageName} by name typechecks with TypeScript 6 and 7 against the installed declarations`, async () => {
@@ -718,7 +734,7 @@ describe('init installs what the project needs', () => {
     mkdirSync(bin)
     mkdirSync(project)
     for (const name of managers) writeStandIn(bin, name, exitCode)
-    const inherited = Object.entries(process.env).filter(([name]) => name !== 'npm_config_user_agent')
+    const inherited = Object.entries(environmentOutsideJob()).filter(([name]) => name !== 'npm_config_user_agent')
     const env: NodeJS.ProcessEnv = { ...Object.fromEntries(inherited), NO_COLOR: '1', [recordVariable]: record, ...(userAgent === undefined ? {} : { npm_config_user_agent: userAgent }) }
     const pathKey = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'
     env[pathKey] = `${bin}${delimiter}${env[pathKey] ?? ''}`

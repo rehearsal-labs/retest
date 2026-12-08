@@ -64,9 +64,12 @@ test('four participants with their own signed-in states keep cookies, storage, l
 
   assert.equal(run.exit.code, 1, run.stderr)
   for (const name of fourApps) assert.equal(testNamed(run, `${name}-signed-in`).status, 'passed', name)
+  // Each app's setups are a lane of their own and the lanes run side by side, so the states are saved in no fixed order.
   assert.deepEqual(
-    eventsOf(run.events, 'state.saved').map((event) => [event.state, event.app]),
-    fourApps.map((name) => [`${name}-signed-in`, name]),
+    eventsOf(run.events, 'state.saved')
+      .map((event) => [event.state, event.app].join(' '))
+      .toSorted(),
+    fourApps.map((name) => `${name}-signed-in ${name}`).toSorted(),
   )
 
   const passed = testNamed(run, 'four accounts stay apart in one test')

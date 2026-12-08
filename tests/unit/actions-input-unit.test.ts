@@ -30,7 +30,6 @@ import { commandCapabilities } from '../../src/driver/capabilities.ts'
 import { heldByDialog, keptByBeforeunload, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from '../../src/driver/dialogs.ts'
 import { heldKeys, inputActionOf } from '../../src/driver/playwright/actions-pointer.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
-import { answersDocument } from '../../src/driver/playwright/network-routes.ts'
 import { expect } from '../../src/index.ts'
 import { commandLocators, describeCommand, pageCommandSchema } from '../../src/protocol/commands.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
@@ -55,7 +54,7 @@ import { TestDialogs, withDialogText } from '../../src/runner/dialogs.ts'
 import { AttemptFiles, freeName } from '../../src/runner/files.ts'
 import { TestPopups } from '../../src/runner/popups.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
-import { TestRoutes, workerAfterSecret } from '../../src/runner/routes.ts'
+import { TestRoutes } from '../../src/runner/routes.ts'
 import { tapOf, tapRefusal } from '../../src/runner/touch-pointer.ts'
 import { artifactPath, downloadFileName, downloadsFolder, referenceProblem } from '../../src/store/artifacts.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
@@ -1203,27 +1202,6 @@ describe('routes and drags', () => {
     redactor.learn('token', 'tok.en$7/q')
     assert.equal(redactor.redact('/never\\/tok\\.en\\$7\\/q$/'), '/never\\/{{token}}$/')
     assert.equal(redactor.redact('tok\\.en\\$7/q'), '{{token}}')
-  })
-
-  test('a route answers a document when its content type names HTML or XML, or names none', () => {
-    assert.equal(answersDocument({ body: '<p>x</p>' }), true)
-    assert.equal(answersDocument({ contentType: 'text/html; charset=utf-8', body: '' }), true)
-    assert.equal(answersDocument({ headers: { 'Content-Type': 'image/svg+xml' }, body: '<svg/>' }), true)
-    assert.equal(answersDocument({ contentType: 'application/xhtml+xml', body: '' }), true)
-    assert.equal(answersDocument({ contentType: 'application/json', body: '{}' }), false)
-    assert.equal(answersDocument({ headers: { 'content-type': 'text/javascript' }, body: '' }), false)
-    assert.equal(answersDocument({ contentType: 'image/png', base64: '' }), false)
-  })
-
-  test("a document a service worker answered after a secret fails under R1 with the fill's way forward", () => {
-    const failure = workerAfterSecret({ address: 'http://127.0.0.1:4173/help', secret: 'password' })
-    assert.equal(failure.class, 'not_actionable')
-    assert.deepEqual(failure.details, { check: 'made-up-after-secret', url: 'http://127.0.0.1:4173/help', secret: 'password', reader: 'service-worker', rule: 'R1' })
-    assert.deepEqual(failure.message.split('\n'), [
-      'Refused: R1 secret-stays-out',
-      "A service worker answered http://127.0.0.1:4173/help after {{password}} was typed into a page whose fields a document there could read. A route of this test may have filled the worker's cache, so Retest cannot tell whether a made-up response served it.",
-      "Type the secret in a test with no route, or give this target serviceWorkers: 'block'.",
-    ])
   })
 })
 

@@ -18,11 +18,13 @@ import {
   describeInboxRead,
   describeLeaseExpired,
   describeLocks,
+  describeLooksCount,
   describePage,
   describePreparation,
   describeResources,
   describeSessions,
   describeSessionsReleased,
+  describeStart,
   describeStateEvent,
   failureLabel,
   formatDuration,
@@ -48,11 +50,11 @@ const deepest = 6
  * A test's events as a table, in order: steps, actions, navigations, checks with the looks they rested on, host checks,
  * screenshots, AI checks and diagnostics, each at its time since the test's first event. A test with a variant names
  * the app of each row about a page. Every row carries its moment on the run's clock, which a recording's own clock maps
- * to its video.
+ * to its video. An event with a panel shows it under its row, to open.
  *
- * @example timelineView(test, record.events)
+ * @example timelineView(test, record.events, stepPanels(test, record.events, files).panels)
  */
-export function timelineView(test: TestResult, events: readonly TestEvent[]): Markup {
+export function timelineView(test: TestResult, events: readonly TestEvent[], panels?: ReadonlyMap<TestEvent, Markup>): Markup {
   if (events.length === 0) return html`<p class="gap">No steps are shown: the run folder holds no events for this test.</p>`
   const start = events[0]?.elapsedMs ?? 0
   // A popup's steps are the popup's own, so a test that was given one names the app of every row, as a variant does.
@@ -65,7 +67,8 @@ export function timelineView(test: TestResult, events: readonly TestEvent[]): Ma
     if (event.type === 'step.finished') depth = Math.max(0, depth - 1)
     const described = entry.kind === 'event' ? describe(entry, stepNames) : { what: describeLooks(entry.looks, entry.last) }
     const app = named && isPageEvent(event) ? event.session : undefined
-    rows.push(row({ described, offsetMs: event.elapsedMs - start, elapsedMs: event.elapsedMs, app, depth, named, jump: (test.recordings?.length ?? 0) > 0 }))
+    const panel = entry.kind === 'event' ? panels?.get(entry.event) : undefined
+    rows.push(row({ described, offsetMs: event.elapsedMs - start, elapsedMs: event.elapsedMs, app, depth, named, jump: (test.recordings?.length ?? 0) > 0, panel }))
     if (event.type === 'step.started') {
       stepNames.set(event.stepId, event.name)
       depth += 1
@@ -75,9 +78,9 @@ export function timelineView(test: TestResult, events: readonly TestEvent[]): Ma
   return html`<div class="table-wrap"><table class="timeline"><thead><tr><th scope="col">Time</th>${appHead}<th scope="col">Step</th><th scope="col">Took</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
-type RowParts = { described: Described; offsetMs: number; elapsedMs: number; app: string | undefined; depth: number; named: boolean; jump: boolean }
+type RowParts = { described: Described; offsetMs: number; elapsedMs: number; app: string | undefined; depth: number; named: boolean; jump: boolean; panel: Markup | undefined }
 
-function row({ described, offsetMs, elapsedMs, app, depth, named, jump }: RowParts): Markup {
+function row({ described, offsetMs, elapsedMs, app, depth, named, jump, panel }: RowParts): Markup {
   const { mark, what, took, failure, details = [] } = described
   const marked = mark === undefined ? '' : html`<span class="status ${markClasses[mark]}">${marks[mark]}</span> `
   const failed = failure === undefined ? '' : html` <span class="status status-failed">${failure}</span>`
@@ -87,7 +90,7 @@ function row({ described, offsetMs, elapsedMs, app, depth, named, jump }: RowPar
   const appCell = named ? html`<td class="app">${app ?? ''}</td>` : ''
   const rowClass = mark === 'failed' ? html` class="row-failed"` : ''
   const words = jump ? html`<button type="button" class="jump-step words" data-jump-step data-elapsed-ms="${elapsedMs}"${app === undefined ? '' : html` data-jump-app="${app}"`}>${what}</button>` : html`<span class="words">${what}</span>`
-  return html`<tr${rowClass} data-elapsed-ms="${elapsedMs}"><td class="time">${formatDuration(offsetMs)}</td>${appCell}<td class="what${indent}">${marked}${words}${failed}${under}</td><td class="number">${took === undefined ? '' : formatDuration(took)}</td></tr>`
+  return html`<tr${rowClass} data-elapsed-ms="${elapsedMs}"><td class="time">${formatDuration(offsetMs)}</td>${appCell}<td class="what${indent}">${marked}${words}${failed}${under}${panel}</td><td class="number">${took === undefined ? '' : formatDuration(took)}</td></tr>`
 }
 
 function isPageEvent(event: TestEvent): boolean {
@@ -104,12 +107,9 @@ function isPageEvent(event: TestEvent): boolean {
     case 'diagnostics.finished':
     case 'recording.started':
     case 'recording.finished':
-    case 'capture.withheld':
-    case 'capture.resumed':
     case 'dialog':
     case 'popup.opened':
     case 'popup.closed':
-    case 'capture.masked_entry':
     case 'download':
     case 'route':
       return true
@@ -134,7 +134,7 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
     case 'native.ended':
       return { what: 'native session ended', ...(event.unknownOutcomes.length === 0 ? {} : { mark: 'warning' as const, details: [`${plural(event.unknownOutcomes.length, 'action')} with an unknown outcome kept`] }) }
     case 'test.started':
-      return { what: 'started' }
+      return { what: describeStart(event) }
     case 'lock.acquired':
       return { what: describeLocks(event) }
     case 'session.reserved':
@@ -197,7 +197,9 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
     case 'recording.finished': {
       const { recording } = event
       const what = `recording ${recording.sequence} ${recording.status === 'complete' ? 'complete' : recording.status}`
-      return recording.status === 'complete' ? { what } : { what, mark: 'warning', details: recording.gaps.map((gap) => gap.message) }
+      // Each attempt's video is named, so a retry's is found as its first attempt's is.
+      const video = recording.path === undefined ? [] : [`video ${recording.path}`]
+      return recording.status === 'complete' ? { what, details: video } : { what, mark: 'warning', details: [...recording.gaps.map((gap) => gap.message), ...video] }
     }
     case 'artifact.removal_requested':
       return { what: `retention removal requested: ${event.kind} ${event.path}`, details: [`${event.reason}, ${event.moment}, ${event.bytes} bytes`] }
@@ -205,16 +207,10 @@ function describe(entry: EventEntry, stepNames: ReadonlyMap<string, string>): De
       return { what: `retention removed: ${event.kind} ${event.path}`, details: [`${event.reason}, ${event.moment}, ${event.bytes} bytes`] }
     case 'artifact.removal_failed':
       return { what: `retention removal failed: ${event.kind} ${event.path}`, mark: 'warning', details: [event.message] }
-    case 'capture.withheld':
-      return { what: `captures withheld by the pixel policy while ${secretPlaceholder(event.secret)} may be on screen`, mark: 'warning' }
-    case 'capture.resumed':
-      return { what: `captures resumed: ${event.reason ?? resumedWords[event.endedBy]}` }
-    case 'capture.masked_entry':
-      return { what: `${secretPlaceholder(event.secret)} typed into a field that masks it, so captures went on` }
     case 'diagnostics.started':
       return { what: 'diagnostics capture started' }
     case 'diagnostics.finished':
-      return { what: `diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}` }
+      return { what: `diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}`, details: event.diagnostics.path === undefined ? [] : [`file ${event.diagnostics.path}`] }
     case 'test.finished':
       return { what: statusLabel(event.status).toLowerCase(), ...(event.status === 'not_run' || event.status === 'skipped' ? {} : { took: event.durationMs }) }
     default:
@@ -232,17 +228,8 @@ function describeAction(event: ActionEvent): string {
 
 const causes = { goto: 'by goto', action: 'by an action', page: 'by the page' } as const
 
-const resumedWords: Record<EventOfType<'capture.resumed'>['endedBy'], string> = {
-  nothing_typed: 'nothing was typed',
-  field_gone: 'the field is gone',
-  field_empty: 'the field is empty',
-  field_masked: 'the field masks its text',
-  new_document: 'the page opened another document',
-  session_ended: 'the session ended',
-}
-
 // A run from before titles and causes has neither, and the row claims neither.
-function describeNavigation(event: EventOfType<'navigation'>): string {
+export function describeNavigation(event: EventOfType<'navigation'>): string {
   const cause = event.cause === undefined ? '' : `, ${causes[event.cause]}`
   return `navigated to ${describePage(event.url, event.title)}${cause}`
 }
@@ -254,31 +241,34 @@ type AssertionEvent = EventOfType<'assertion.passed'> | EventOfType<'assertion.f
 function describeAssertion(event: AssertionEvent, looks: readonly Look[]): Described {
   const passed = event.type === 'assertion.passed'
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
-  const notes = [...(looks.length === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
+  // A passed check prints no count of looks that gave no answer.
+  const unanswered = passed ? 0 : (event.unanswered ?? 0)
+  const notes = [...(looks.length === 0 && unanswered === 0 ? [plural(event.attempts, 'look')] : []), ...(event.soft === true ? ['soft'] : []), ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : [])]
   const described: Described = {
     what: `${event.matcher}${target}`,
     mark: passed ? 'passed' : 'failed',
     took: event.durationMs,
     ...(event.type === 'assertion.failed' ? { failure: failureLabel(event.failure.class) } : {}),
   }
-  const details = [...(notes.length === 0 ? [] : [notes.join(', ')]), ...looksDetail(event, looks)]
+  const details = [...(notes.length === 0 ? [] : [notes.join(', ')]), ...looksDetail(event, looks, unanswered)]
   return details.length === 0 ? described : { ...described, details }
 }
 
-function looksDetail(event: AssertionEvent, looks: readonly Look[]): string[] {
-  if (looks.length === 0) return []
-  const looked = `looked ${plural(looks.length, 'time')}`
+function looksDetail(event: AssertionEvent, looks: readonly Look[], unanswered: number): string[] {
+  if (looks.length === 0 && unanswered === 0) return []
+  const looked = describeLooksCount(event.attempts, unanswered)
+  if (looks.length === 0) return [looked]
   if (event.observationId === undefined) return [`${looked}, last ${describeLook(looks.at(-1))}`]
   const named = looks.find((look) => look.observationId === event.observationId)
   return [`${looked}, ${event.type === 'assertion.passed' ? 'passed' : 'failed'} on ${named === undefined ? event.observationId : describeLook(named)}`]
 }
 
-function describeLook(look: Look | undefined): string {
+export function describeLook(look: Look | undefined): string {
   return look === undefined ? '' : `${look.observationId}: ${describeObserved(look.observed)}`
 }
 
 // Looks no check claimed, such as those of a check the run stopped while it looked.
-function describeLooks(looks: readonly Look[], last: Look): string {
+export function describeLooks(looks: readonly Look[], last: Look): string {
   const looked = `looked at ${describeLocator(last.locator)}`
   return looks.length === 1 ? `${looked}, ${describeLook(last)}` : `${looked} ${plural(looks.length, 'time')}, last ${describeLook(last)}`
 }

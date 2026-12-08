@@ -7,8 +7,7 @@
     "tests/conformance/run.ts",
     "tests/unit/**/*.test.ts",
     "tests/integration/**/*.test.ts",
-    "tests/unit/engine-expectations-suite.ts",
-    "tests/unit/media-client-worker.ts"
+    "tests/unit/engine-expectations-suite.ts"
   ],
   "project": [
     "src/**/*.ts",

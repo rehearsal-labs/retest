@@ -84,6 +84,7 @@ export type HeldBrowser = { readonly product: string; readonly version: string; 
 export type HeldLineTools = {
   readonly timeouts: Timeouts
   readonly fillSecret?: NonNullable<RunningTestOptions['fillSecret']>
+  readonly requestSecret?: NonNullable<RunningTestOptions['requestSecret']>
   readonly inbox?: InboxAccess
   readonly touch: boolean
   readonly hiddenVariables: readonly string[]
@@ -275,6 +276,7 @@ export type AttemptLineTools = {
   readonly targets: Variant
   readonly baseUrl: (app: string) => string | undefined
   readonly fillSecret?: NonNullable<RunningTestOptions['fillSecret']>
+  readonly requestSecret?: NonNullable<RunningTestOptions['requestSecret']>
   readonly inbox?: InboxAccess
 }
 
@@ -440,6 +442,7 @@ export class PageKeeper {
       tools: {
         timeouts: tools.timeouts,
         ...(tools.fillSecret === undefined ? {} : { fillSecret: tools.fillSecret }),
+        ...(tools.requestSecret === undefined ? {} : { requestSecret: tools.requestSecret }),
         ...(tools.inbox === undefined ? {} : { inbox: tools.inbox }),
         touch: page.touch,
         hiddenVariables,
@@ -459,7 +462,7 @@ export class PageKeeper {
   // Why the attempt keeps nothing, before any page is looked at.
   #unkept({ failed, interrupted }: KeepChoice): string | undefined {
     if (interrupted) return 'The run was stopped, so no page was kept.'
-    if (!failed && this.#options.when === 'on-failure') return 'The test passed, so no page was kept.'
+    if (!failed && this.#options.when === 'on-failure') return 'The test did not fail, so no page was kept.'
     return undefined
   }
 }

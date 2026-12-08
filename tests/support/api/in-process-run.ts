@@ -149,6 +149,7 @@ export function pageWithText(text: string): Responder {
     }
     if (command.kind === 'select' || command.kind === 'check' || command.kind === 'uncheck') return { ok: true, kind: command.kind, changed: true }
     if (command.kind === 'dragTo') return { ok: true, kind: 'dragTo', through: 'mouse' }
+    if (command.kind === 'request') return { ok: false, failure: { class: 'unsupported', message: 'This fake page sends no requests.' } }
     return { ok: true, kind: command.kind }
   }
 }

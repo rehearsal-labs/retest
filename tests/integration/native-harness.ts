@@ -3,7 +3,7 @@ import type { EventBody } from '../../src/protocol/events.ts'
 import type { ExecutorBuild, ExecutorName } from '../../src/native/executors.ts'
 import type { PreparedAttempt } from '../../src/runner/preparation.ts'
 import { access, mkdtemp, rm } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { availableParallelism, homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLIENT_HEADER } from '../../fixtures/cross-platform/service/clients.ts'
 import { automationModeProblem } from '../../src/native/macos-app.ts'
@@ -29,6 +29,17 @@ export const taskDeskApp: string = join(proofsCache, 'derived', 'taskdesk', 'Bui
  * the executor's source, the fixture app's build, and the iOS runtime or Automation Mode without a dialog. Rejects when
  * one of them cannot be read, so the file fails rather than passing as skipped.
  */
+// On GitHub's macos-26 runner, 3 cores, a booting simulator raised the load average past 300, and one reading of the
+// process table took up to 80 s: longer than Retest waits to confirm what a command left running.
+const simulatorCores = 4
+
+/** Why this Mac lacks the capacity the iOS simulator tests need, or undefined when it has it. */
+export function simulatorCapacityProblem(): string | undefined {
+  const cores = availableParallelism()
+  if (cores >= simulatorCores) return undefined
+  return `the iOS simulator tests need at least ${simulatorCores} CPU cores and this Mac has ${cores}: while a simulator boots on it, one reading of the process table takes up to 80 s`
+}
+
 export async function nativeSkipReason(platform: 'ios-simulator' | 'macos'): Promise<string | undefined> {
   if (process.platform !== 'darwin') return 'needs macOS with Xcode'
   const version = await runCommand(systemTools.xcodebuild, ['-version'], { timeoutMs: 30_000 })
@@ -45,6 +56,8 @@ export async function nativeSkipReason(platform: 'ios-simulator' | 'macos'): Pro
     if (missing) return `${path} is missing`
   }
   if (platform === 'ios-simulator') {
+    const capacity = simulatorCapacityProblem()
+    if (capacity !== undefined) return capacity
     const runtimes = await listSimulatorRuntimes(systemTools, { timeoutMs: 30_000 })
     if (!Array.isArray(runtimes)) throw new Error(`Retest could not read the installed simulator runtimes: ${runtimes.message}`)
     if (!runtimes.some((runtime) => runtime.version === '26.5' && runtime.build === '23F77')) return 'the iOS 26.5 (23F77) simulator runtime is not installed'

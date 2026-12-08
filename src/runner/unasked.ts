@@ -2,14 +2,14 @@ import type { OwnedPage } from '../driver/contract.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import { bounded } from './bounded.ts'
 
-// R8, nothing-unasked, at the end of a test's body (finding 5 of the phase B review). An action fails when the page opens
+// R8, nothing-unasked, at the end of a test's body. An action fails when the page opens
 // a dialog or a file picker during it, and the next action fails for one opened since; the page's dialogs are heard as
 // they open. A file picker opened after the last action was only counted, closed, and never reported, so a test whose
 // last click opened one passed. The runner now asks each page once, as the body ends, and fails the test for any.
 
 /**
  * How long the runner gives a page to say what it opened, once the body has ended: a time of its own, outside the body's
- * budget (review finding 4), since a test whose body ended in time is never failed for the ask.
+ * budget, since a test whose body ended in time is never failed for the ask.
  */
 export const unaskedAskMs = 1000
 
@@ -20,7 +20,7 @@ const answerGraceMs = 250
  * Asks each page once what it opened that nobody waited for since the last action took it, within `timeoutMs`, and
  * gives the failure for each page that opened a file picker: R8's refusal, in the runner's words, placed at `location`,
  * the test's last action. A page whose driver cannot say gives none. A page that can say and gave no answer leaves
- * unknown whether a picker went unseen, which is never a pass (R4; review finding 4).
+ * unknown whether a picker went unseen, which is never a pass (R4).
  *
  * @example const failures = await askUnasked([['web', page]], { several: false, location, timeoutMs: 1000 })
  */

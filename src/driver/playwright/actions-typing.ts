@@ -7,10 +7,10 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-by-key.ts'
 import { awaitReady, deliver, findOne, sentFailure, settleAfterInput } from './actions.ts'
 
-// Lane D3 (C-023): `pressSequentially`, the value typed key by key at the caret, as Playwright's keyboard types it. A
+// C-023: `pressSequentially`, the value typed key by key at the caret, as Playwright's keyboard types it. A
 // secret never comes here: it goes through fill's R1 checks in secrets.ts, and goes in one character at a time with
 // `insertText`, since Playwright's own typing writes the text it types into its failures (DECISIONS.md D29). The keys
-// go one by one in Retest's own loop (lane R3), which stops at the key where the field could take no more.
+// go one by one in Retest's own loop, which stops at the key where the field could take no more.
 
 /**
  * Types the value key by key into the element the locator finds, once it is visible and enabled and keeps the keyboard

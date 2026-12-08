@@ -12,7 +12,7 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
 
 2. Read the short trace. Its first line names the line that failed:
 
-       FAIL saves a task                        tests/tasks.retest.ts:9   0:04
+       Failed saves a task                      tests/tasks.retest.ts:9   0:04
          step 2   write a title                 passed
          step 3   save it                       passed
          step 4   see it saved                  failed after 5.0s
@@ -25,7 +25,7 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
          screen   kept open as session s1       next: look s1
 
    `saw` is what the check found instead. `console` and `network` are the app's own errors, and often the cause. `rule` names a rule that refused a step: run `retest guide refused`.
-3. Look at the kept screen: `retest session look s1` prints the address, what a person can act on, any dialog, and new errors. `--in 'region "Cookies"'` narrows it to one part.
+3. Look at the kept screen: `retest session look s1` prints the address, what a person can act on, the page's text with its test ids, any dialog, and new errors. `--in 'region "Cookies"'` narrows it to one part.
 4. Test an idea about the app on that screen with one line, without a new run. Ask the page something the trace does not say, such as whether the field still holds the title it was given:
 
        retest session try s1 'await expect(page.getByLabel("Title")).toHaveValue("Release checklist")'

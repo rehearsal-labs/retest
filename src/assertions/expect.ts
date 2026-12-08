@@ -51,7 +51,7 @@ import {
   undefinedCheck,
 } from './value-checks.ts'
 
-// A refusal that says to read a fact of the page with a script ends with the sentence that turns raw access on (lane D9).
+// A refusal that says to read a fact of the page with a script ends with the sentence that turns raw access on.
 // In `misplaced` each is written out, since a declaration needs its words; the unit tests hold them to that sentence.
 const evaluateRaw = rawAccessHas('page.evaluate()')
 
@@ -104,7 +104,7 @@ const misplaced = {
   useInnerText: "useInnerText is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
   indeterminate: "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed').",
   pseudo: "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
-  // Lane D7, C-061: Playwright's rarer screenshot options, in the words readScreenshotCall refuses them with.
+  // C-061: Playwright's rarer screenshot options, in the words readScreenshotCall refuses them with.
   screenshotFullPage: 'toHaveScreenshot({ fullPage }) is not in Retest. Raw Playwright access has page.screenshot({ fullPage }): give the test { raw: true } and call page.raw().',
   screenshotClip: 'toHaveScreenshot({ clip }) is not in Retest. Raw Playwright access has page.screenshot({ clip }): give the test { raw: true } and call page.raw().',
   screenshotOmitBackground: 'toHaveScreenshot({ omitBackground }) is not in Retest. Raw Playwright access has page.screenshot({ omitBackground }): give the test { raw: true } and call page.raw().',
@@ -322,7 +322,7 @@ export interface WebLocatorMatchers {
   /**
    * Waits until exactly one element matches and it has the attribute `name`, or the attribute's whole value is
    * `value`, exactly unless `ignoreCase`, or matches a `RegExp`. Negated with a value, it passes on an element that
-   * lacks the attribute. A password field's `value` attribute is never read.
+   * lacks the attribute.
    *
    * @example
    * await expect(page.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs')
@@ -1670,7 +1670,7 @@ function notInRetest(matcher: string, message: string, scope: Scope): RetestErro
 }
 
 // What toHaveScreenshot throws for options it cannot take: a misuse as `usage`, an option Retest leaves out as
-// `unsupported` (lane D7, C-061).
+// `unsupported` (C-061).
 function screenshotProblem(problem: ScreenshotCallProblem, scope: Scope): RetestError {
   return problem.kind === 'leftOut' ? notInRetest(`toHaveScreenshot({ ${problem.option ?? ''} })`, problem.message, scope) : misuse(problem.message, scope.run)
 }

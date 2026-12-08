@@ -1,7 +1,8 @@
-import type { OwnedBrowser } from '../../driver/contract.ts'
+import type { Emulation, OwnedBrowser } from '../../driver/contract.ts'
 import type { LoadedApp, LoadedConfig, LoadedElectronTarget, LoadedTarget } from '../../config/loaded.ts'
 import type { PlaywrightLaunch } from '../../driver/choice.ts'
 import type { NativeTools } from '../../native/processes.ts'
+import type { Failure } from '../../protocol/failures.ts'
 import type { Timeouts } from '../../protocol/timeouts.ts'
 import type { AppServerHandle } from '../../runner/app-server.ts'
 import type { WebTarget } from '../../runner/browser-pool.ts'
@@ -9,10 +10,13 @@ import type { ResolvedSecrets } from '../../runner/secrets.ts'
 import type { CliDependencies } from '../command.ts'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 import { checkElectronFiles, readElectronVersion } from '../../driver/electron.ts'
+import { playwrightCapabilities } from '../../driver/playwright/capabilities.ts'
 import { judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer } from '../../loader/node.ts'
 import { systemTools } from '../../native/processes.ts'
+import { Deadline } from '../../protocol/deadline.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { appLogFile, targetBrowserLogFile } from '../../protocol/run-folder.ts'
 import { withoutCredentials } from '../../protocol/url.ts'
@@ -20,12 +24,13 @@ import { variantKey } from '../../protocol/variant.ts'
 import { retestCommand } from '../../reporters/commands.ts'
 import { describeRunning, describeStarted } from '../../reporters/format.ts'
 import { describeBrowser, describeProxy } from '../../reporters/targets.ts'
-import { engineOf, playwrightChannel } from '../../runner/browser-pool.ts'
+import { engineOf, namedDevice, playwrightChannel } from '../../runner/browser-pool.ts'
 import { Redactor } from '../../runner/redactor.ts'
 import { resolveSecrets } from '../../runner/secrets.ts'
 import { targetDriver } from '../../runner/target-drivers.ts'
+import { isInstalledBrowser } from '../install/browser-install.ts'
 import { checkMedia } from '../install/media-doctor.ts'
-import { checkBuilds, checkNativeTarget, checkScreenRecording } from '../install/doctor-rows.ts'
+import { checkNativeTarget, checkScreenRecording } from '../install/doctor-rows.ts'
 
 /** One thing `doctor` checked: what, how it went, and for a problem, how to fix it. */
 export type Check = { group: string; subject: string; ok: boolean; text: string; detail?: string; fix?: string; noticeText?: string }
@@ -56,7 +61,8 @@ type EnvironmentSecret = { name: string; variable: string; resolved: ResolvedSec
  * Checks Node, then every target of every app, then each app's address, then the pinned builds, whether a macOS app's
  * window may be captured, the media tools, and the secrets read from the environment. Node is listed only when it falls
  * short: older than Retest's minimum, or unable to load TypeScript as test files load it. Each browser is launched once
- * and closed; a server `doctor` starts is stopped again, and one that was already running is left alone. The secrets
+ * for each screen it emulates, as a run launches it, tried with a click and a picture, and closed; a server `doctor`
+ * starts is stopped again, and one that was already running is left alone. The secrets
  * and the judges' credentials are read first, so the log of a server that prints its settings never holds one, and the
  * variables the judges' credentials are read from are left out of the environment each browser and server is given, as
  * a run leaves them out. Every printed field and each browser's output are redacted with those values too.
@@ -80,9 +86,8 @@ export async function runChecks(config: LoadedConfig, context: CheckContext): Pr
     const server = await checkServer(app, { ...context, ...hidden, redactor })
     if (server !== undefined) checks.push(server)
   }
-  checks.push(...(await checkBuilds(config, context.dependencies.env)))
   checks.push(...(await checkScreenRecording(config, { tools: { ...(context.tools ?? systemTools), ...hidden }, signal: context.dependencies.signal })))
-  checks.push(...await checkMedia(config, context.dependencies.env, context.dependencies.signal))
+  checks.push(...await checkMedia(config, context.dependencies.env))
   checks.push(...checkSecrets(secrets))
   return redactChecks(checks, redactor)
 }
@@ -115,9 +120,15 @@ async function checkTarget(app: LoadedApp, loaded: LoadedTarget, context: Target
   if (driver.driver === 'electron') return checkElectron(app, driver.target, subject)
   const { target } = driver
   const program = programOf(target)
-  // Targets that differ only in emulation launch the same browser, so it is launched once.
-  const key = JSON.stringify([program, target.headless])
-  const launch = { program, appTarget: variantKey({ [app.name]: target.name }), headless: target.headless }
+  // A device by name is Playwright's, and a screen the engine cannot give, as a phone's layout on Firefox, is refused
+  // before any launch, each in a run's own words.
+  const device = typeof target.emulate === 'string' ? await namedDevice(await import('../../driver/playwright/index.ts'), app.name, target) : undefined
+  const emulation = typeof target.emulate === 'object' ? target.emulate : device?.ok === true ? device.value.emulation : undefined
+  const refused = device?.ok === false ? device.failure : undeclared(playwrightCapabilities(program.engine), openingCapabilities(emulation === undefined ? {} : { emulation }))
+  if (refused !== undefined) return { group: app.name, subject, ok: false, text: oneLine(refused.message) }
+  // Targets that differ only in their name, proxy or context settings launch the same browser, so it is launched once.
+  const key = JSON.stringify([program, target.headless, target.emulate ?? null])
+  const launch = { program, appTarget: variantKey({ [app.name]: target.name }), headless: target.headless, emulation }
   const launching = context.launches.get(key) ?? launchOnce(launch, context)
   context.launches.set(key, launching)
   const launched = await launching
@@ -157,10 +168,11 @@ function programOf(target: WebTarget): Program {
   return 'executablePath' in target && target.executablePath !== undefined ? { engine, executablePath: target.executablePath } : { engine }
 }
 
-type Launch = { program: Program; headless: boolean; appTarget: string }
+type Launch = { program: Program; headless: boolean; appTarget: string; emulation: Emulation | undefined }
 
-// The log is named after the app target, as a run names it.
-async function launchOnce({ program, headless, appTarget }: Launch, context: CheckContext & { redactor: Redactor }): Promise<Launched> {
+// The log is named after the app target, as a run names it. A browser that starts but fails the probe is a problem too,
+// told ahead of a failure to close it.
+async function launchOnce({ program, headless, appTarget, emulation }: Launch, context: CheckContext & { redactor: Redactor }): Promise<Launched> {
   const { dependencies, timeouts, hiddenVariables, redactor } = context
   const logFile = join(context.logFolder, targetBrowserLogFile(appTarget))
   let browser: OwnedBrowser
@@ -170,13 +182,56 @@ async function launchOnce({ program, headless, appTarget }: Launch, context: Che
   } catch (error) {
     return { ok: false, message: errorMessage(error), logFile }
   }
-  try {
-    await browser.close(timeouts.cleanup)
-  } catch (error) {
-    return { ok: false, message: `${describeBrowser(browser)} started, then did not close: ${errorMessage(error)}`, logFile }
-  }
-  return { ok: true, browser: { product: browser.product, version: browser.version, executablePath: browser.executablePath } }
+  const probed = await probeClick(browser, { program, emulation, limitMs: timeouts.action, signal: dependencies.signal }).catch((error: unknown) => `trying a click on a blank page failed: ${oneLine(errorMessage(error))} ${probeAdvice(program, emulation)}`)
+  // Nothing is saved, so the browser is ended at once: Chrome takes seconds to quit by itself once it opened a page. On
+  // Windows the close keeps its time, which the launch's job needs to empty.
+  const closing = await browser.close(process.platform === 'win32' ? timeouts.cleanup : 0).then(() => '', (error: unknown) => `then did not close: ${errorMessage(error)}`)
+  if (probed === undefined && closing === '') return { ok: true, browser: { product: browser.product, version: browser.version, executablePath: browser.executablePath } }
+  return { ok: false, message: `${describeBrowser(browser)} started, ${probed === undefined ? closing : `but ${probed}${closing === '' ? '' : ` It ${closing}`}`}`, logFile }
 }
+
+// A page of the probe's own, served by a route, so no app page is touched and nothing reaches the network or the disk.
+const probePage = { url: 'http://retest.invalid/', body: '<meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>Probe</title><button onclick="document.title = \'heard\'">Probe</button>' }
+
+type Probe = { program: Program; emulation: Emulation | undefined; limitMs: number; signal: AbortSignal }
+
+// Opens the probe's page, clicks its button as a test's click goes (a tap on a touch screen), reads that the page heard
+// it, and takes one picture, all within `limitMs`, a run's action timeout. Says what failed and what to try, or undefined
+// when all of it went or doctor was interrupted.
+async function probeClick(browser: OwnedBrowser, { program, emulation, limitMs, signal }: Probe): Promise<string | undefined> {
+  if (signal.aborted) return undefined
+  const deadline = new Deadline(limitMs, { signal })
+  const advice = probeAdvice(program, emulation)
+  // A step that ran out of the time says so with the limit; any other failure is told in the driver's own words.
+  const failed = (step: string, failure: Failure, then = ''): string => `${step}${failure.class === 'timeout' || deadline.expired ? ` within ${limitMs / 1000} s.${then}` : `: ${oneLine(failure.message)}`} ${advice}`
+  const refusal = (error: unknown): { ok: false; failure: Failure } => ({ ok: false, failure: { class: 'setup_failed', message: errorMessage(error) } })
+  const page = await browser.newPage(emulation === undefined ? {} : { emulation }, deadline.commandTimeoutMs).catch(refusal)
+  if ('failure' in page) return failed('a blank page did not open', page.failure)
+  const routed = (await page.addRouteIn?.('page', probePage.url, { contentType: 'text/html', body: probePage.body }, deadline.commandTimeoutMs).catch(refusal)) ?? refusal(new Error('The page cannot answer a request itself.'))
+  const opened = routed.ok ? await page.execute({ kind: 'goto', url: probePage.url }, deadline.commandTimeoutMs, signal) : routed
+  if (!opened.ok) return failed('a blank page did not open', opened.failure)
+  const press = emulation?.touch === true ? 'tap' : 'click'
+  const pressed = await page.execute({ kind: press, locator: { by: 'role', role: 'button' } }, deadline.commandTimeoutMs, signal)
+  if (!pressed.ok) return failed(`a ${press} on a blank page did not land`, pressed.failure, ' Tests on this browser will time out.')
+  const title = await page.readPage([], deadline.commandTimeoutMs).then((reading) => reading.title, () => undefined)
+  if (title !== 'heard') return `a blank page did not hear a ${press} on its button. ${advice}`
+  const picture = await page.screenshot(deadline.commandTimeoutMs).catch(refusal)
+  if ('failure' in picture) return failed('a picture of a blank page was not taken', picture.failure, ' Pictures in tests on this browser will time out.')
+  return picture.byteLength > 0 ? undefined : `a picture of a blank page came back empty. ${advice}`
+}
+
+// Two other browsers for the app, never Firefox for a phone's layout, which it cannot give, and the install command for
+// a browser Playwright's installer installs.
+function probeAdvice({ engine, channel, executablePath }: Program, emulation: Emulation | undefined): string {
+  const first = channel?.startsWith('chrome') === true ? 'chromium()' : 'chrome()'
+  const second = engine !== 'firefox' && emulation?.isMobile !== true ? 'firefox()' : engine === 'webkit' ? undefined : 'webkit()'
+  const name = channel ?? engine
+  const install = executablePath === undefined && isInstalledBrowser(name) ? `, or install it again with ${retestCommand} install ${name}` : ''
+  return `Try ${second === undefined ? first : `${first} or ${second}`} for this app${install}.`
+}
+
+// A message of several lines as one line of a check.
+const oneLine = (text: string): string => text.replace(/\.?\n/g, '. ')
 
 type ServerContext = CheckContext & { redactor: Redactor }
 

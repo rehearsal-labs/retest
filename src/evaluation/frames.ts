@@ -9,6 +9,7 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { slug } from '../protocol/run-folder.ts'
 import { bounded } from '../runner/bounded.ts'
+import { markMessage } from '../media/policy.ts'
 import { mediaFramesCap } from './budget.ts'
 
 /**
@@ -21,11 +22,11 @@ export interface FrameStore {
 }
 
 /**
- * An app's recording in this attempt, as the run knows it: one that keeps frames, with what captured them; one that
- * failed, with why; or one whose frames the pixel capture policy withholds from judges, with why.
+ * An app's recording in this attempt, as the run knows it: one that keeps frames, with what captured them and when its
+ * session was marked; one that failed, with why; or one whose frames the config keeps from judges, with why.
  */
 export type AttemptRecording =
-  | { readonly state: 'recording'; readonly store: FrameStore; readonly source?: CaptureSourceName }
+  | { readonly state: 'recording'; readonly store: FrameStore; readonly source?: CaptureSourceName; readonly markedFromUs?: number | undefined }
   | { readonly state: 'failed'; readonly reason: string }
   | { readonly state: 'withheld'; readonly reason: string }
 
@@ -81,21 +82,23 @@ const mediaBytesCap = 16 * 1024 * 1024
  * before now, on the run's clock. The parent asks the recording's store for them, bounded by the check's frames and
  * bytes left and the image limits, saves each frame in the run folder, hashes it, and states every stretch with no
  * frame, every frame lost there and every kept frame the bounds left out. A run that does not record the app, a step
- * the attempt has not started, or frames the pixel policy withholds are refused; a recording that failed, a store
- * that does not answer or keeps nothing for the interval leaves the check without its evidence.
+ * the attempt has not started, frames the config keeps from judges and frames from a mark on are refused; a recording
+ * that failed, a store that does not answer or keeps nothing for the interval leaves the check without its evidence.
  *
  * @example const gathered = await gatherFrames({ id: 'e1', selector, app: 'web', ...options })
  */
 export async function gatherFrames(options: FramesOptions): Promise<GatheredFrames> {
   const { selector, app, recordings } = options
-  const step = 'step' in selector ? selector.step : undefined
+  const step = 'step' in selector ? options.redact(selector.step) : undefined
   const recording = recordings?.recording(app)
   const unavailable = (kind: FramesProblem['kind'], reason: string, interval?: Interval): GatheredFrames => ({ ok: false, problem: { kind, reason, record: unavailableRecord(options, reason, step, interval) } })
   if (recordings === undefined || recording === undefined) return unavailable('refused', `The run does not record ${app}, so the check has no frames of it. Record ${app} to judge its frames.`)
   if (recording.state === 'failed') return unavailable('missing', `The recording of ${app} failed, so the check has no frames of it: ${options.redact(recording.reason)}`)
-  if (recording.state === 'withheld') return unavailable('refused', `The pixel capture policy withholds the frames of ${app} from judges: ${options.redact(recording.reason)}`)
+  if (recording.state === 'withheld') return unavailable('refused', `Retest sends no frame of ${app} to a judge: ${options.redact(recording.reason)}`)
   const interval = intervalOf(selector, recordings, options.store)
   if (typeof interval === 'string') return unavailable('refused', interval)
+  const marked = (us: number): boolean => recording.markedFromUs !== undefined && us >= recording.markedFromUs
+  if (marked(interval.toUs)) return unavailable('refused', markMessage(app), interval)
   const framesAsked = Math.min(options.framesLeft, options.limits.maxFrames, mediaFramesCap)
   if (framesAsked < 1) return unavailable('refused', `The check sends more than evaluation.limits.maxFrames of ${options.limits.maxFrames} frames.`, interval)
   const maxBytes = Math.min(options.bytesLeft, mediaBytesCap)
@@ -116,18 +119,10 @@ export async function gatherFrames(options: FramesOptions): Promise<GatheredFram
   const sequence = answered.value
   if (sequence.status !== 'ok') return unavailable('missing', `${statusReason(sequence, app)}${sequence.message === undefined ? '' : ` ${options.redact(sequence.message)}`}`, interval)
   if (sequence.frames.length === 0) return unavailable('missing', `The recording of ${app} kept no frame from ${formatMs(interval.fromUs)} to ${formatMs(interval.toUs)} on the run's clock, so the check has nothing to judge.${lossSummary(sequence, interval, options.redact)}`, interval)
+  if (sequence.frames.some((frame) => marked(frame.captureUs))) return unavailable('refused', markMessage(app), interval)
   const broken = sequenceProblem(sequence, interval, request)
   if (broken !== undefined) return unavailable('missing', `The frames of ${app} could not be used: ${broken}`, interval)
   return freeze(options, sequence, interval, recording.source, step)
-}
-
-/**
- * Whether a check's evidence holds frames of a recording, whose declared kinds use the parent's capture rules.
- *
- * @example holdsFrames([{ kind: 'recording', step: 'save' }]) // true
- */
-export function holdsFrames(selectors: readonly EvidenceSelector[]): boolean {
-  return selectors.some((selector) => selector.kind === 'recording')
 }
 
 /**

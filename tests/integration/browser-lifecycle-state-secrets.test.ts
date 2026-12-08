@@ -367,7 +367,7 @@ test('a page busy in a loop times out without input and can still be closed', as
   await awaitPosts(site, '/busy', 1)
   const read = failureOf(await page.execute({ kind: 'observe', locator: { by: 'testId', value: 'text' } }, 500))
   assert.equal(read.class, 'timeout')
-  assert.equal(read.message, "The page did not answer within 500 ms while Retest tried to read getByTestId('text').")
+  assert.equal(read.message, "The page did not answer within 500 ms while Retest tried to read getByTestId('text'). Run npx retest doctor to check this browser.")
   const press = failureOf(await click(page, 'text', 500))
   assert.deepEqual([press.class, press.details], ['timeout', { inputSent: false }])
   await assert.rejects(page.screenshot(300), (error) => error instanceof BrowserError && error.failure.class === 'timeout')
@@ -649,7 +649,7 @@ test('a secret is typed like any value, and the sign-in it completes succeeds', 
   const page = await openPage(t, launchedSecrets(), app.url)
   assertOk(await goto(page, '/login'))
   assertOk(await fill(page, byLabel('User name'), 'alice'))
-  assert.deepEqual(await fillSecret(page, byLabel('Password'), TASK_APP_PASSWORD), { ok: true, kind: 'fill', page: { url: `${app.url}/login`, title: 'Sign in' } })
+  assert.deepEqual(await fillSecret(page, byLabel('Password'), TASK_APP_PASSWORD), { ok: true, kind: 'fill', masks: true, page: { url: `${app.url}/login`, title: 'Sign in' } })
   assertOk(await click(page, 'sign-in'))
   await observeUntil(page, 'account', (seen) => seen.text === 'Signed in as alice')
 })
@@ -773,7 +773,7 @@ test('a fill bound to its origin still lets the page move within the document, a
   assertOk(await goto(page, '/'))
   const filled = await fillBound(page, [site.url])
   await t.test('the fill names the document it typed on', () => {
-    assert.deepEqual(filled, { ok: true, kind: 'fill', page: { url: `${site.url}/focused` } })
+    assert.deepEqual(filled, { ok: true, kind: 'fill', masks: false, page: { url: `${site.url}/focused` } })
   })
   await t.test('the page leaves after receiving the text once', async (checks) => {
     await checks.test('the next document arrives', async () => {

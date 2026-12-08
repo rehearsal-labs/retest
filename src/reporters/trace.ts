@@ -11,13 +11,14 @@ import { describeLocator } from '../protocol/locator.ts'
 import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
-import { printable, quoteRecorded, titleWithin } from './format.ts'
-import { recordEvents } from './run-record.ts'
+import { describeNotFoundNear, secretHint, wholeTextHint } from '../shared/near-match.ts'
+import { plural, printable, quoteRecorded, statusLabel, titleWithin } from './format.ts'
+import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
 
 /*
  * The short trace: what a coding agent reads after a test fails, on one screen whatever the test did.
  *
- *   FAIL pays for a cart                     tests/checkout.retest.ts:42   0:07
+ *   Failed pays for a cart                   tests/checkout.retest.ts:42   0:07
  *     3 earlier steps left out
  *     step 4   fill in the payment           passed
  *     step 5   close the cookie banner       passed
@@ -48,7 +49,7 @@ import { recordEvents } from './run-record.ts'
  *   the diagnostics file keeps them: no query, no token, every secret's value replaced.
  * - `rule`: the id of the rule that refused the step, from the failure's `details.rule`, or none.
  * - `warning`: a warning a test carries in its result, today an advisory AI check that did not pass. R2's warning (a
- *   test that proved nothing) is printed on this line too once step 2 writes it where these come from; it goes after
+ *   test that proved nothing) is printed on this line too once the result holds it; it goes after
  *   `rule` and before `screen`. A test with R2's warning passes, so `retest run --keep` prints the run's report for it,
  *   with the warning; `traceSubject` is the one place to change if such a test should get the trace instead.
  * - `screen`: where the kept screen is and the call that looks at it, named as a call so it reads the same from the
@@ -57,9 +58,6 @@ import { recordEvents } from './run-record.ts'
 
 /** The longest line the trace prints, in characters: under the 80 columns of a terminal. */
 export const traceWidth = 79
-
-/** The most lines the trace prints, so it fits on a terminal of 24 lines. */
-export const traceHeight = 22
 
 /** How a step of the trace ended: an action that was done, a check or a step that passed, one that failed, or one that never finished. */
 export type TraceOutcome = 'done' | 'passed' | 'failed' | 'unfinished'
@@ -71,7 +69,7 @@ export type TraceStep = { label: string; outcome: TraceOutcome; durationMs: numb
  * What failed: the call that failed, as written short, when the test made one; what a check expected and what it saw,
  * as the matcher recorded them, when it recorded both; and otherwise the failure's own words.
  */
-export type TraceFailure = { call?: string; expected?: string; saw?: string; problem?: string }
+export type TraceFailure = { call?: string; expected?: string; saw?: string; problem?: string; hint?: string }
 
 /** The first console error: its text, and where the page says it came from, as a file name and a line. */
 export type TraceConsoleError = { text: string; place?: string }
@@ -96,7 +94,7 @@ export type TraceNetwork =
  */
 export type ShortTrace = {
   /** How the test ended: it failed, ended in an error or could not be decided, or it passed with a warning (`warned`). */
-  status: 'failed' | 'error' | 'inconclusive' | 'warned'
+  status: (typeof cardedStatuses)[number] | 'warned'
   title: string
   file: string
   line: number
@@ -115,7 +113,7 @@ export type ShortTrace = {
 export type TraceScreen = { kind: 'kept'; session: string } | { kind: 'not-kept'; reason: string }
 
 const traceStepSchema: Schema<TraceStep> = s.object({ label: s.string(), outcome: s.enum(['done', 'passed', 'failed', 'unfinished']), durationMs: s.number({ min: 0 }) })
-const traceFailureSchema: Schema<TraceFailure> = s.object({ call: s.optional(s.string()), expected: s.optional(s.string()), saw: s.optional(s.string()), problem: s.optional(s.string()) })
+const traceFailureSchema: Schema<TraceFailure> = s.object({ call: s.optional(s.string()), expected: s.optional(s.string()), saw: s.optional(s.string()), problem: s.optional(s.string()), hint: s.optional(s.string()) })
 const traceConsoleSchema: Schema<TraceConsole> = s.discriminatedUnion('state', [
   s.object({ state: s.literal('captured'), errors: s.number({ integer: true, min: 0 }), first: s.optional(s.object({ text: s.string(), place: s.optional(s.string()) })), partial: s.optional(s.string()) }),
   s.object({ state: s.literal('not-captured'), reason: s.string() }),
@@ -128,7 +126,7 @@ const traceNetworkSchema: Schema<TraceNetwork> = s.discriminatedUnion('state', [
 
 /** The short trace as it travels between the session holder and a door. */
 export const shortTraceSchema: Schema<ShortTrace> = s.object({
-  status: s.enum(['failed', 'error', 'inconclusive', 'warned']),
+  status: s.enum([...cardedStatuses, 'warned']),
   title: s.string(),
   file: s.string(),
   line: s.number({ integer: true, min: 1 }),
@@ -155,7 +153,7 @@ export type TracedRun = { readonly result: RunResult; readonly events: readonly 
 const keptRequests = 10
 
 /**
- * The short trace of a finished run: of its first test that did not pass; when every test passed, of its first test
+ * The short trace of a finished run: of its first test that did not pass or was unsteady; else of its first test
  * that passed with a warning, so such a test never reads as a clean pass; or undefined when every test passed cleanly.
  *
  * @example shortTrace({ result, events, runFolder })?.failure.saw // '"Card declined"'
@@ -167,7 +165,7 @@ export function shortTrace(run: TracedRun): ShortTrace | undefined {
   const test = failed ?? warned
   if (test === undefined) return undefined
   const warning = testWarning(test)
-  const status = test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive' ? test.status : warning === undefined ? undefined : 'warned'
+  const status = isCarded(test.status) ? test.status : warning === undefined ? undefined : 'warned'
   if (status === undefined) return undefined
   const events = attemptEvents(run.events, test)
   const call = failingCall(events, test.failure)
@@ -200,13 +198,13 @@ function warningSentence(warning: { readonly message: string }): string {
   return rest.length === 0 ? rule : `${rule}: ${rest.join(' ')}`
 }
 
-/** Whether a test is one the trace is about: one that failed, ended in an error, or could not be decided. */
+/** Whether a test is one the trace is about: one that failed, ended in an error, could not be decided or was unsteady. */
 export function traceSubject(test: TestResult): boolean {
-  return test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive'
+  return isCarded(test.status)
 }
 
 /**
- * The trace as the lines a terminal shows, each shorter than `traceWidth`, at most `traceHeight` of them.
+ * The trace as the lines a terminal shows, each shorter than `traceWidth`.
  *
  * @example traceLines(trace, { kind: 'kept', session: 's1' }).at(-1) // '  screen   kept open as session s1       next: look s1'
  */
@@ -232,7 +230,7 @@ const stepColumn = 30
 const shownSteps = 4
 
 function headLines(trace: ShortTrace): string[] {
-  const word = trace.status === 'failed' ? 'FAIL' : trace.status === 'error' ? 'ERROR' : trace.status === 'warned' ? 'WARNING' : 'INCONCLUSIVE'
+  const word = trace.status === 'warned' ? 'Warning' : statusLabel(trace.status)
   const head = `${word} ${trace.title}`
   const where = `${trace.file}:${trace.line}`
   const right = `${where}   ${clock(trace.durationMs)}`
@@ -282,8 +280,9 @@ function failureDetails(failure: TraceFailure, stepLabel: string | undefined): s
   const lines: string[] = []
   if (failure.call !== undefined && failure.call !== stepLabel) lines.push(cut(failure.call, room))
   if (failure.expected !== undefined) lines.push(cut(`expected: ${failure.expected}`, room))
-  if (failure.saw !== undefined) lines.push(...wrap(`saw: ${failure.saw}`, room, room, 4 - lines.length))
+  if (failure.saw !== undefined) lines.push(...wrap(`saw: ${failure.saw}`, room, room, Math.max(1, 4 - lines.length - (failure.hint === undefined ? 0 : 1))))
   if (failure.problem !== undefined) lines.push(...wrap(failure.problem, room, room, Math.max(1, 4 - lines.length)))
+  if (failure.hint !== undefined && lines.length < 4) lines.push(...wrap(`hint: ${failure.hint}`, room, room, Math.max(1, 4 - lines.length)))
   return lines.slice(0, 4).map((line) => `${under}${line}`)
 }
 
@@ -410,12 +409,8 @@ function clock(milliseconds: number): string {
   return hours === 0 ? `${minutes}:${secondsLeft}` : `${hours}:${String(minutes).padStart(2, '0')}:${secondsLeft}`
 }
 
-function seconds(milliseconds: number): string {
+export function seconds(milliseconds: number): string {
   return `${(milliseconds / 1000).toFixed(1)}s`
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
 // Reading a run.
@@ -428,7 +423,7 @@ type ListedStep = { readonly step: TraceStep; readonly stepId?: string; readonly
 
 // The events of the test's own attempt, in the order they happened.
 function attemptEvents(events: readonly RetestEvent[], test: TestResult): TestEvent[] {
-  const record = recordEvents(events).test(test.testId, test.variantKey)
+  const record = recordEvents(events).test(test.testId, test.variantKey, test.repeat)
   return (record?.events ?? []).filter((event) => !('attemptId' in event) || event.attemptId === test.attemptId)
 }
 
@@ -497,13 +492,18 @@ function failedStepOf(steps: readonly ListedStep[], tops: ReadonlyMap<string, st
 
 function failureOf(call: FailedCall | undefined, failure: Failure | undefined): TraceFailure {
   const shown = call?.failure ?? failure
+  const near = shown?.class === 'not_found' ? describeNotFoundNear(call?.locator, shown.details) : undefined
   // A refusal in a rule's form names its rule on its first line, which the trace's rule line says already: what
   // happened is its second.
-  const said = shown === undefined ? undefined : shown.message.split('\n')[ruleInMessage(shown.message) === undefined ? 0 : 1]
+  const happenedLine = shown === undefined || ruleInMessage(shown.message) === undefined ? 0 : 1
+  const said = near ?? shown?.message.split('\n')[happenedLine]
   const problem = shown === undefined ? undefined : `${shown.class}: ${printable(said ?? '')}`
   if (call === undefined) return problem === undefined ? {} : { problem }
   const label = callLabel(call)
-  if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual) }
+  if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) {
+    const hint = shown?.class !== 'check_failed' ? undefined : (secretHint(call.matcher, call.expected, call.actual) ?? (call.matcher === 'toHaveText' ? wholeTextHint(call.expected.text, call.actual.text, call.comparison) : undefined))
+    return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual), ...(hint === undefined ? {} : { hint: printable(hint) }) }
+  }
   return problem === undefined ? { call: label } : { call: label, problem }
 }
 
@@ -676,7 +676,7 @@ function requestKey(record: { readonly sessionId: string; readonly requestId: st
 }
 
 function notCapturedReason(captures: readonly (ConsoleCapture | NetworkCapture)[]): string {
-  for (const capture of captures) if (capture.state === 'unavailable') return printable(capture.reason)
+  for (const capture of captures) if (capture.state === 'unavailable' || capture.state === 'not_captured') return printable(capture.reason)
   if (captures.some((capture) => capture.state === 'disabled')) return 'the run turned capture off'
   return 'the test ended before its page opened'
 }

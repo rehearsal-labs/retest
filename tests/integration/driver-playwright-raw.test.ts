@@ -18,7 +18,8 @@ import { browserPath } from '../support/test-browser.ts'
 // is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
 // the value reaches no file of the run, while a test without raw access in the same run types the secret in the shared
 // browser. A test with two apps gets a browser for each, and a window and a file picker are a raw test's own to take. A
-// strict run refuses a raw test before any browser starts, and a run killed outright leaves no raw browser behind.
+// strict run starts a raw test, lists its pass as one with raw access and fails on its failure, and a run killed
+// outright leaves no raw browser behind.
 
 const password = 'Raw-Canary 93f1-Qx7w'
 const secrets = { RETEST_RAW_PASSWORD: password }
@@ -143,7 +144,7 @@ test('types the secret without raw access', async ({ page }) => {
 
 test('chromium: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one', { timeout: 180_000 }, async (t) => {
   const { root } = await project(t, 'chromium', tests)
-  const run = await runProject(t, root, { env: runEnvironment(t) })
+  const run = await runProject(t, root, { env: runEnvironment(t), args: ['--no-strict'] })
   for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
 
   const read = testNamed(run, 'reads the page through raw access')
@@ -200,20 +201,37 @@ test('chromium: a raw test evaluates a script on its own browser and passes stam
   assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
 })
 
-test('chromium: a strict run refuses a raw test by name before any browser starts', { timeout: 120_000 }, async (t) => {
-  const { root } = await project(t, 'chromium', `import { test } from '@rehearsal-labs/retest'
+test('chromium: a strict run, the default, starts a raw test, lists its pass as one with raw access and fails on its failure', { timeout: 120_000 }, async (t) => {
+  const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
-  await page.goto('/')
-  await page.raw()
+  const raw = await page.raw()
+  await raw.goto('/')
+  await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
 })
 `)
-  const run = await runProject(t, root, { env: runEnvironment(t), args: ['--strict'] })
-  const refused = testNamed(run, 'reads the page through raw access')
-  assert.equal(refused.status, 'not_run')
-  assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts\./)
-  assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
-  assert.notEqual(run.exit.code, 0)
+  const run = await runProject(t, root, { env: runEnvironment(t), reporter: 'human', args: ['--no-agent'] })
+  const passed = testNamed(run, 'reads the page through raw access')
+  assert.equal(passed.status, 'passed', passed.failure?.message)
+  assert.deepEqual(passed.rawAccess, rawAccessStamp())
+  assert.match(run.stdout, /~ reads the page through raw access {2}.+ {2}passed with raw access\n/)
+  assert.match(run.stdout, /Raw access {2}1 test passed with raw access\.\n/)
+  assert.match(run.stdout, /\n {2}Tests +1 passed with raw access\n/)
+  assert.equal(run.exit.code, 0, run.stdout)
+  const failing = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
+
+test('finds no checkout through raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  await page.raw()
+  await expect(page.getByRole('heading', { name: 'Checkout' })).toBeVisible({ timeout: 500 })
+})
+`)
+  const failed = await runProject(t, failing.root, { env: runEnvironment(t) })
+  const noCheckout = testNamed(failed, 'finds no checkout through raw access')
+  assert.equal(noCheckout.status, 'failed')
+  assert.equal(failed.exit.code, 1)
+  const pictured = eventsOf(failed.events, 'evidence.captured').filter((event) => event.attemptId === noCheckout.attemptId && event.kind === 'screenshot')
+  assert.equal(pictured.length, 1, "a raw test's failure is pictured from its own browser, which is still there")
 })
 
 test('chromium: a run killed outright while a raw test holds its page leaves no raw browser behind', { timeout: 120_000 }, async (t) => {
@@ -227,7 +245,7 @@ test('holds the page', { raw: true }, async ({ page }) => {
 })
 `)
   const environment = runEnvironment(t)
-  const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }), env: environment })
+  const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], args: ['--no-strict'], timeouts: budgets({ test: 60_000 }), env: environment })
   const browser = await started.retest.waitForEvent('browser.started')
   await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
   const [folder] = socketFolders({ ...process.env, ...environment }, process.platform, started.retest.tmp)
@@ -282,7 +300,7 @@ test('asks for the raw page of a window', { apps: ['owner'], raw: true }, async 
   await window.raw()
 })
 `, ['owner', 'member'])
-  const run = await runProject(t, root, { env: runEnvironment(t) })
+  const run = await runProject(t, root, { env: runEnvironment(t), args: ['--no-strict'] })
   for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
   const both = testNamed(run, 'two apps, each in a browser of its own')
   assert.equal(both.status, 'passed', both.failure?.message)
@@ -322,7 +340,7 @@ test('types a secret with raw access', { raw: true }, async ({ page }) => {
 for (const engine of ['firefox', 'webkit'] as const) {
   test(`${engine}: raw access shares its browser cleanly, passes stamped, and refuses secrets under R1`, { timeout: 180_000 }, async (t) => {
     const { root } = await project(t, engine, crossEngineRawTests)
-    const run = await runProject(t, root, { env: runEnvironment(t) })
+    const run = await runProject(t, root, { env: runEnvironment(t), args: ['--no-strict'] })
     const raw = testNamed(run, 'evaluates and types through raw access')
     assert.equal(raw.status, 'passed', raw.failure?.message)
     assert.deepEqual(raw.rawAccess, rawAccessStamp())

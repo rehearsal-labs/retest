@@ -11,6 +11,7 @@ import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { DiagnosticsConfig, RunOptions } from '../../src/runner/contract.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -24,6 +25,8 @@ import { AttemptBudget, SessionCapture } from '../../src/diagnostics/session-cap
 import { defaultDiagnosticLimits } from '../../src/protocol/diagnostics.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { ArtifactFiles } from '../../src/reporters/html/artifact-files.ts'
+import { testEvidence } from '../../src/reporters/html/evidence-status.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
@@ -326,6 +329,43 @@ describe('diagnostics policy and attempt reporting', () => {
       assert.equal(failure?.class, 'host_check_failed')
     })
 
+    test('a page Retest does not capture is marked not_captured, fails no strict run and is never silent, while a lost capture still fails', async () => {
+      const strict = { runtimeErrors: true, consoleErrors: false, transportFailures: false, httpErrors: false, allow: [] }
+      const { diagnostics } = attempt({ strict, requireComplete: true })
+      const scripted = scriptedPage()
+      await diagnostics.start([{ app: 'web', page: scripted.page, session: session('web') }], 10)
+      diagnostics.notCaptured('web/popup-1', session('web/popup-1'), 'popups are not captured')
+      const { summaries, failure } = diagnostics.finish('attempt_ended')
+      assert.equal(failure, undefined)
+      const popup = summaries.find((summary) => summary.app === 'web/popup-1')
+      assert.deepEqual(popup, {
+        app: 'web/popup-1',
+        sessionId: 'k3v9q0x2mb:web/popup-1',
+        console: { state: 'not_captured', reason: 'popups are not captured' },
+        network: { state: 'not_captured', reason: 'popups are not captured' },
+      })
+      assert.deepEqual(diagnosticsCardLines(popup === undefined ? [] : [popup], 'run'), [
+        { label: 'Diagnostics', value: 'web/popup-1: console not captured: popups are not captured · network not captured: popups are not captured' },
+      ])
+      const makeTest = (items: DiagnosticsSummary[]) => ({
+        testId: 't', name: 't', file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, attemptId: 'a', status: 'passed' as const, durationMs: 1, assertionCount: 1, evidence: [], diagnostics: items,
+      })
+      assert.deepEqual(diagnosticsTotals([makeTest(summaries)]), ['1 page not captured'])
+      const evidence = testEvidence(makeTest(summaries), [], new ArtifactFiles(tmpdir())).status
+      assert.equal(evidence.state, 'partial', 'the report never calls this evidence complete')
+      assert.deepEqual(evidence.reasons.filter((reason) => reason.includes('popups')), ['the console capture is not captured: popups are not captured', 'the network capture is not captured: popups are not captured'])
+
+      const lost = attempt({ strict })
+      const lostPage = scriptedPage()
+      await lost.diagnostics.start([{ app: 'web', page: lostPage.page, session: session('web') }], 10)
+      lost.diagnostics.notCaptured('web/popup-1', session('web/popup-1'), 'popups are not captured')
+      lostPage.sink().lost({ kind: 'page_crashed', reason: 'the page crashed', time: Date.parse(time) })
+      const ended = lost.diagnostics.finish('attempt_ended')
+      assert.equal(ended.failure?.class, 'reporting_failed')
+      assert.match(ended.failure?.message ?? '', /k3v9q0x2mb:web console was partial: the page crashed/)
+      assert.doesNotMatch(ended.failure?.message ?? '', /popup-1/)
+    })
+
     test('redacts an artifact again in place, record by record, and leaves a line it cannot read as it was', () => {
       const line = JSON.stringify({ type: 'console', ...identity, id: 'c1', consoleType: 'log', level: 'info', origin: 'page', text: { text: 'a "quoted" hunter2', truncated: false, length: 18 }, time })
       const redacted = redactArtifactText(`${line}\nnot json\n`, (text) => text.replace('hunter2', '{{password}}'))
@@ -345,10 +385,14 @@ describe('diagnostics policy and attempt reporting', () => {
       const lines = diagnosticsCardLines([{ app: 'web', sessionId: 's:web', path: 'diagnostics/a.jsonl', scope: pageScope, console: consoleCounts, network: networkCounts }], 'run')
       assert.deepEqual(lines, [
         { label: 'Diagnostics', value: `web: ${describeConsole(consoleCounts)} · ${describeNetwork(networkCounts)} · ${join('run', 'diagnostics/a.jsonl')}` },
-        { label: 'Scope', value: 'web: console covers top level document, same process frames, dedicated workers; network covers top level document, same process frames' },
       ])
       assert.equal(describeConsole({ ...consoleCounts, runtimeErrors: 0, handledLater: 1 }), 'console 4 entries, 1 error, 2 warnings, 1 handled later, 1 cut')
       assert.deepEqual(diagnosticsCardLines([{ sessionId: 's:page', console: { state: 'disabled' }, network: { state: 'disabled' } }], 'run'), [{ label: 'Diagnostics', value: 'capture disabled' }])
+      const electronScope = { ...pageScope, console: { ...pageScope.console, notCovered: ['main_process' as const, 'other_windows' as const] }, network: { ...pageScope.network, notCovered: ['main_process' as const, 'other_windows' as const] } }
+      const electronLines = diagnosticsCardLines([{ app: 'desktop', sessionId: 's:desktop', path: 'diagnostics/e.jsonl', scope: electronScope, console: consoleCounts, network: networkCounts }], 'run')
+      assert.equal(electronLines.length, 2)
+      assert.equal(electronLines[1]?.label, 'Scope')
+      assert.match(electronLines[1]?.value ?? '', /^desktop: Retest does not capture the console or the requests of an Electron app's main process\./)
     })
 
     test('add up across tests only what is worth a look', () => {
@@ -586,8 +630,10 @@ describe('diagnostics in runs', () => {
       assert.match(saves.failure?.message ?? '', /^The diagnostics policy failed the test: its pages had 1 HTTP error response, and the policy allows none\. Records: \S+:page n1 in diagnostics\/\S+\.jsonl\.$/)
       const policy = ran.events.find((event) => event.type === 'diagnostics.started')
       assert.deepEqual(policy?.type === 'diagnostics.started' ? policy.policy : undefined, { strict: { httpErrors: true } })
-      assert.match(ran.human, new RegExp(`Diagnostics {6}console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n {4}Scope {12}console covers top level document`), 'the card names the counts, the artifact and what it covers')
-      assert.match(ran.agent, new RegExp(`\\n {2}diagnostics console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n {2}scope console covers`))
+      assert.match(ran.human, new RegExp(`Diagnostics {6}console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n`), 'the card names the counts and the artifact')
+      assert.doesNotMatch(ran.human, /\n {4}Scope /)
+      assert.match(ran.agent, new RegExp(`\\n {2}diagnostics console 1 entry, 1 error · network 1 request, 1 HTTP error · ${diagnosticsFolder}${escape(sep)}\\S+\\n`))
+      assert.doesNotMatch(ran.agent, /\n {2}scope /)
       for (const words of ['could not load', 'GET http']) assert.equal(ran.human.includes(words) || ran.agent.includes(words), false, `no report prints ${words}`)
     })
 

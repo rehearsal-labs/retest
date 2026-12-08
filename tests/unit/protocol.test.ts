@@ -714,7 +714,7 @@ const parentEvents: EventBody[] = [
       owner: { pid: 4200, startedAt: 'Tue Oct  6 10:00:01 2026' },
     },
   },
-  { type: 'media.failed', start: 1, code: 'media_unavailable', message: 'No media binary is named: set RETEST_MEDIA_BINARY to the retest-media binary.' },
+  { type: 'media.failed', start: 1, code: 'media_unavailable', message: "Recording uses Playwright's own ffmpeg, and it is not there." },
   { type: 'media.lost', pid: 4242, start: 1, exit: { code: null, signal: 'SIGKILL' }, recordings: 1, restart: true },
   { type: 'media.closed', pid: 4243, start: 2, forced: false, exit: { code: 0, signal: null } },
   { type: 'media.leftovers', previousRunId: 'run-0', folder: '/work/.retest/runs/2026-10-06T10-00-00', reference: 'artifacts/attempt-0/web-1a2b/recording-1', status: 'ok', removed: [{ reference: 'artifacts/attempt-0/web-1a2b/recording-1.mp4.partial', kind: 'video_partial', byteLength: 4096 }], skipped: 0 },
@@ -855,7 +855,7 @@ describe('events', () => {
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), command: 'drag' }), [
       {
         path: '$.command',
-        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", received "drag"',
+        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", "mouse", "clock", "request", "storage", received "drag"',
       },
     ])
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), input: 'keyboard', via: 'control', touch: false }), [
@@ -1079,7 +1079,7 @@ describe('commands', () => {
       {
         path: '$.kind',
         message:
-          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", "observe", "observePage", "observeLayout", "observeScreenshot", "observeLoadState", received "drag"',
+          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", "mouse", "clock", "request", "storage", "observe", "observePage", "observeLayout", "observeScreenshot", "observeLoadState", received "drag"',
       },
     ])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'reload', url: '/' }), [{ path: '$.url', message: 'unknown key' }])
@@ -1190,6 +1190,8 @@ describe('commands', () => {
     assert.equal(describeCommand({ kind: 'scroll', x: 120, y: 0 }), 'page.scroll({ x: 120 })')
     assert.equal(describeCommand({ kind: 'scroll', locator: { by: 'testId', value: 'terms' }, x: -40.5, y: 1200 }), "getByTestId('terms').scroll({ x: -40.5, y: 1200 })")
     assert.equal(describeCommand({ kind: 'scroll', x: 0, y: 0 }), 'page.scroll({ x: 0, y: 0 })')
+    assert.equal(describeCommand({ kind: 'request', method: 'POST', url: '/api' }), "page.request.post('/api')")
+    assert.equal(describeCommand({ kind: 'request', method: 'OPTIONS', url: '/api' }), "page.request.fetch('/api', { method: 'OPTIONS' })")
   })
 
   test('swipes and the software keyboard are named as a test writes them', () => {
@@ -1422,6 +1424,16 @@ describe('result', () => {
       { file: 'broken.retest.ts', collection: 'failed', failure: { class: 'collection_failed', message: 'x' }, tests: [] },
     ],
   }
+
+  test('a run folder 0.6.0 wrote while it withheld pixels still reads: its capture.withheld event and its pixels_withheld gaps', () => {
+    const gap = { code: 'pixels_withheld', message: 'The pixel capture policy withheld 4 frames over 1 stretch.', app: 'web', sessionId: 'attempt-1:web' } as const
+    roundTrips(retestEventSchema, { ...stamp, sequence: 7, type: 'capture.withheld', ...scope, session: 'web', sessionId: 'attempt-1:web', secret: 'password', cause: 'text', fromUs: 1_200_000 })
+    const recording = { ...sample('recording.finished').recording, status: 'partial', gaps: [gap], frames: { delivered: 34, sent: 30, dropped: 0, notSent: 0, withheld: 4, refused: 0 }, withheld: { stretches: 1, durationUs: 400_000 } } as const
+    const [file] = result.files
+    assert.ok(file !== undefined)
+    const tests = file.tests.map((each, index) => (index === 1 ? { ...each, evidenceStatus: { state: 'partial', gaps: [gap] }, recordings: [recording] } : each))
+    roundTrips(runResultSchema, { ...result, files: [{ ...file, tests }, ...result.files.slice(1)] })
+  })
 
   test('a full result survives a JSON round trip, with or without a browser or a failure of its own', () => {
     roundTrips(runResultSchema, result)

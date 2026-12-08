@@ -1,7 +1,7 @@
 import type { PageNavigation, ProxyOptions, WebEngine } from '../contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
-import type { BrowserContext, Frame, Page } from './library.ts'
-import type { MadeUpReader } from './network-documents.ts'
+import type { BrowserContext, Page } from './library.ts'
+import type { InputRequestTracker } from './input-requests.ts'
 
 // What every lane of the driver is handed for one page: the Playwright page and its context, what the page was opened
 // with, how its navigations stand, and whether it is gone. The thin page class in page.ts builds it once per page and
@@ -55,19 +55,15 @@ export type PageSession = {
   readonly context: BrowserContext
   /** The address relative `goto` addresses resolve against, as the page was opened with it. */
   readonly baseUrl: string | undefined
-  /** Lane B4: the proxy the page's browser context goes through, as the page was opened with it, or undefined for none. */
+  /** The proxy the page's browser context goes through, as the page was opened with it, or undefined for none. */
   readonly proxy?: ProxyOptions | undefined
-  /** Lane D7: the channel the browser was started from, such as `msedge`, when one was named. */
+  /** The channel the browser was started from, such as `msedge`, when one was named, and `msedge` for Edge started by its path. */
   readonly channel?: string | undefined
   readonly navigation: NavigationState
+  /** The requests the page's inputs sent that the app has not answered (R2). */
+  readonly inputs: InputRequestTracker
   /** Why the page is gone, once it is: it crashed, it closed, or its browser went. Undefined while it is there. */
   lost(): string | undefined
   /** Where an error thrown by a listener of the page's goes, so it never reaches the page's own events. */
   readonly onListenerError: (error: unknown) => void
-  /**
-   * The first document that can read a field in the frame `field` and that a made-up response served, or that Retest
-   * cannot tell from one: a secret is never typed where one can read it (R1, D117, secrets.ts). With no frame for the
-   * field, every document of the page and its openers counts. Lane B4 supplies it with its routes; absent, none is.
-   */
-  readonly madeUpReader?: (field: Frame | undefined) => Promise<MadeUpReader | undefined>
 }

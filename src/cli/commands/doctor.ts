@@ -25,7 +25,8 @@ export const doctorCommand: Command = {
   usage: '[options]',
   summary: 'Check that every browser and app in the config is ready',
   description: [
-    `Loads ${defaultConfigFile}, launches each target's browser once and closes it, and checks that each app answers.`,
+    `Loads ${defaultConfigFile}, launches each target's browser, and checks that each app answers. In each browser it clicks`,
+    'a button on a blank page of its own and takes a picture, within the action timeout, then closes it.',
     'An app with start is started and stopped again, unless it is already running. Secrets read from the environment',
     'must be set. A target with a proxy shows its address; the proxy itself is not checked.',
     'Each problem comes with its fix. No test runs.',
@@ -98,7 +99,7 @@ function plainNoticeCheck(check: Check): Check {
     if (check.text.includes(' supplied licence notices ')) return { ...rest, text: check.noticeText }
     return { ...rest, ...(path === undefined || path === '' ? {} : { detail: path }), text: check.text.includes(check.noticeText) ? check.text : `${check.text}; ${check.noticeText}` }
   }
-  if (check.ok && (check.group === 'builds' && check.text.includes('installed by Retest') || check.text.includes('built in Retest\'s cache') && check.text.endsWith('doctor starts neither'))) {
+  if (check.ok && check.text.includes('built in Retest\'s cache') && check.text.endsWith('doctor starts neither')) {
     return { ...check, text: `${check.text}; licence notices present and verified` }
   }
   return check

@@ -120,19 +120,3 @@ export function resetPolicyFor(platform: 'ios-simulator' | 'macos' | 'android', 
   if (platform === 'macos') return macosResetPolicy
   return driver === 'agent-device' ? agentDeviceIosResetPolicy : iosSimulatorResetPolicy
 }
-
-/**
- * The policy in words, one line per item, for a report or the record.
- *
- * @example describeResetPolicy(iosSimulatorResetPolicy).split('\n')[0] // 'Boundary: One runtime: …'
- */
-export function describeResetPolicy(policy: NativeResetPolicy): string {
-  const section = (title: string, items: readonly StateItem[]): string[] => (items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `  - ${item.state}. ${item.how}`)])
-  return [
-    `Boundary: ${policy.boundary}`,
-    ...section('Cleared by Retest', policy.cleared),
-    ...section("Left to the app's own reset", policy.leftToTheApp),
-    ...section('Not isolated', policy.notIsolated),
-    `App data ${policy.contract.appData}, keychain ${policy.contract.keychain}, as the session contract states it.`,
-  ].join('\n')
-}

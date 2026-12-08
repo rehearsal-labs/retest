@@ -9,6 +9,7 @@ import { withFinalBundle } from '../protocol/execution.ts'
 import { failure, withAlso } from '../protocol/failures.ts'
 import { eventsFile, resultFile } from '../protocol/run-folder.ts'
 import { recordEvents, type FileRecord, type RunRecord, type TestRecord } from '../reporters/run-record.ts'
+import { firstBrowsers } from '../reporters/targets.ts'
 import { attemptEvidence, runEvidence } from '../runner/evidence-status.ts'
 import { countTests } from '../runner/outcome.ts'
 
@@ -22,9 +23,9 @@ export class RunFolderReadError extends Error {
  * incomplete, with status `error` and exit code 2, so it can never read as a completed pass. A test that
  * started and never finished is an `error`; a test that never started did not run. A test lists the host
  * checks its events recorded; one the run stopped before it ended has no event and is never listed as passed.
- * A file keeps the failure of its process that `file.failed` recorded. The run's failure says whether it
- * stopped early or finished without its result, and `run.narrowed` keeps how `test.only` narrowed it. A run that
- * finished lists only the tests it chose, as its `result.json` would.
+ * A file keeps every failure of its processes that `file.failed` recorded, joined as `result.json` joins them. The
+ * run's failure says whether it stopped early or finished without its result, and `run.narrowed` keeps how `test.only`
+ * narrowed it. A run that finished lists only the tests it chose, as its `result.json` would.
  *
  * @example rebuildResult(readEvents(text).events).complete // false
  */
@@ -35,7 +36,7 @@ export function rebuildResult(events: readonly RetestEvent[]): RunResult {
     throw new RunFolderReadError(`${eventsFile} has no run.started event, so the run cannot be rebuilt.`)
   }
   const removed = removedRecordings(record.removals)
-  const files = [...record.files.values()].map((file) => fileResult(file, { endMs: last.elapsedMs, finished: finished !== undefined, removed }))
+  const files = [...record.files.values()].map((file) => fileResult(file, { endMs: last.elapsedMs, finished: finished !== undefined, removed, repeatEach: started.options.repeatEach }))
   const pending = new Set<string>()
   for (const event of record.removals) {
     if (event.type === 'artifact.removal_requested') pending.add(event.path)
@@ -45,8 +46,8 @@ export function rebuildResult(events: readonly RetestEvent[]): RunResult {
     if (test.recordings === undefined) continue
     test.recordings = test.recordings.map((recording) => recording.path !== undefined && pending.has(recording.path) ? { ...recording, removalPending: true } : recording)
   }
-  // A target's further browsers are events of their own; the result lists each target once, by its first.
-  const browsers = record.browsers.filter((event) => event.instance === undefined).map(browserInfo)
+  // A target's further browsers are events of their own; the result lists each target once, by its first told.
+  const browsers = firstBrowsers(record.browsers).map(browserInfo)
   const [browser = null] = browsers
   const narrowed = record.narrowed === undefined ? {} : { narrowed: { only: record.narrowed.only, kept: record.narrowed.kept, collected: record.narrowed.collected } }
   return {
@@ -67,33 +68,10 @@ export function rebuildResult(events: readonly RetestEvent[]): RunResult {
     ...narrowed,
     ...baselinesWritten(events),
     ...neverMatchedChecks(events),
+    ...(started.options.shard === undefined ? {} : { shard: { ...started.options.shard, ...(finished?.resultFacts?.shardFingerprint === undefined ? {} : { fingerprint: finished.resultFacts.shardFingerprint }) } }),
+    ...(started.options.repeatEach === undefined ? {} : { repeatEach: started.options.repeatEach }),
     ...(finished?.evidenceStatus !== undefined ? { evidenceStatus: finished.evidenceStatus } : files.some(file => file.tests.some(test => test.recordings !== undefined)) ? { evidenceStatus: runEvidence(files.flatMap(file => file.tests), [], false) } : {}),
     files,
-  }
-}
-
-/**
- * Reconstructs the parent-recorded result for comparison with an existing result.json. It does not prove that the
- * file was written. Readers of a missing result must keep using rebuildResult, which always reports that loss.
- * Older events lack the exact result clock fields and cannot be reconstructed this way.
- */
-export function rebuildRecordedResult(events: readonly RetestEvent[]): RunResult {
-  const { finished, outcome } = recordEvents(events)
-  if (finished?.resultFacts === undefined) throw new RunFolderReadError('The events have no exact final result facts; only an incomplete result can be rebuilt.')
-  const incomplete = rebuildResult(events)
-  if ((['passed', 'failed', 'error', 'notRun', 'inconclusive'] as const).some((key) => incomplete.counts[key] !== finished.counts[key]) || (incomplete.counts.skipped ?? 0) !== (finished.counts.skipped ?? 0)) throw new RunFolderReadError('The final counts do not agree with the recorded tests.')
-  const { failure: _missing, browsers, ...facts } = incomplete
-  const settled = outcome ?? finished
-  return {
-    ...facts,
-    startedAt: finished.resultFacts.startedAt,
-    finishedAt: finished.resultFacts.finishedAt,
-    durationMs: finished.durationMs,
-    complete: settled.complete,
-    status: settled.status,
-    exitCode: settled.exitCode,
-    ...(finished.resultFacts.namedApps === true ? { browsers: browsers ?? [] } : {}),
-    ...(settled.failure === undefined ? {} : { failure: settled.failure }),
   }
 }
 
@@ -119,7 +97,7 @@ function missingResult(finished: EventOfType<'run.finished'> | undefined, outcom
 // A run that finished gave every attempt it chose a test.finished, so a collected test with neither a start nor an end
 // was left out by the selection, test.only included, and the result leaves it out too. A run that stopped early may
 // have chosen it, so it stays, as not run.
-function fileResult(file: FileRecord, { endMs, finished, removed }: { endMs: number; finished: boolean; removed: ReadonlySet<string> }): FileResult {
+function fileResult(file: FileRecord, { endMs, finished, removed, repeatEach }: { endMs: number; finished: boolean; removed: ReadonlySet<string>; repeatEach?: number | undefined }): FileResult {
   const { collection } = file
   if (collection?.type === 'collection.failed') {
     return { file: file.file, collection: 'failed', failure: collection.failure, tests: [] }
@@ -132,9 +110,32 @@ function fileResult(file: FileRecord, { endMs, finished, removed }: { endMs: num
       tests: [],
     }
   }
-  const failed = file.failed === undefined ? {} : { failure: file.failed.failure }
-  const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : file.tests
-  return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => testResult(test, endMs, removed)) }
+  const [first, ...rest] = file.failed.map((event) => event.failure)
+  const failed = first === undefined ? {} : { failure: withAlso(first, rest) }
+  const chosen = finished ? file.tests.filter((test) => test.started !== undefined || test.finished !== undefined) : expandRepeats(file.tests, collection === undefined ? undefined : repeatEach)
+  return { file: file.file, collection: 'ok', ...failed, tests: chosen.map((test) => retried(test, endMs, removed)) }
+}
+
+// A retried test is its first attempt, as the run wrote it (R5), with the attempts that started, a retry the run cut
+// off among them. It is unsteady when its last retry passed with no warning.
+function retried(test: TestRecord, endMs: number, removed: ReadonlySet<string>): TestResult {
+  const ends = test.events.filter((event): event is EventOfType<'test.finished'> => event.type === 'test.finished')
+  const attempts = test.events.filter((event) => event.type === 'test.started').length
+  const [first] = ends
+  if (first === undefined || attempts < 2) return testResult(test, endMs, removed)
+  const events = test.events.filter((event) => !('attemptId' in event) || event.attemptId === first.attemptId)
+  const started = events.find((event): event is EventOfType<'test.started'> => event.type === 'test.started')
+  const result = testResult({ ...test, events, started, finished: first }, endMs, removed)
+  const last = ends.at(-1) ?? first
+  const status = last.status === 'unsteady' && last.warning === undefined ? 'unsteady' : result.status
+  return { ...result, status, attempts }
+}
+
+function expandRepeats(tests: readonly TestRecord[], repeatEach: number | undefined): TestRecord[] {
+  if (repeatEach === undefined) return [...tests]
+  const byKey = new Map(tests.map((test) => [`${test.testId}\n${test.variantKey ?? ''}\n${test.repeat ?? ''}`, test]))
+  const empty = (test: TestRecord, repeat: number): TestRecord => ({ ...test, repeat, started: undefined, finished: undefined, events: [] })
+  return tests.filter((test) => test.repeat === undefined).flatMap((test) => (test.setup === true ? [test] : Array.from({ length: repeatEach }, (_, index) => byKey.get(`${test.testId}\n${test.variantKey ?? ''}\n${index + 1}`) ?? empty(test, index + 1))))
 }
 
 function browserInfo(event: EventOfType<'browser.started'>): BrowserInfo {
@@ -143,7 +144,7 @@ function browserInfo(event: EventOfType<'browser.started'>): BrowserInfo {
 }
 
 function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string>): TestResult {
-  const { testId, name, file, location, describePath, variant, variantKey, setup } = test
+  const { testId, name, file, location, describePath, variant, variantKey, repeat, setup } = test
   const described = {
     testId,
     name,
@@ -152,6 +153,7 @@ function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string
     ...(describePath === undefined ? {} : { describePath }),
     ...(variant === undefined ? {} : { variant }),
     ...(variantKey === undefined ? {} : { variantKey }),
+    ...(repeat === undefined ? {} : { repeat }),
     ...(setup === undefined ? {} : { setup }),
   }
   // A test with a variant ran with a config, where each screenshot's session names its app. A screenshot names the

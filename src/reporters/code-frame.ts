@@ -33,15 +33,18 @@ export function codeFrame(source: string, line: number): CodeFrame {
   return { ok: true, lines: frame }
 }
 
-/** Reads the file at `location`, relative to the run's root directory, as it is now. */
-export function readCodeFrame(rootDir: string, location: SourceLocation): CodeFrame {
+/**
+ * Reads the file at `location`, relative to the run's root directory, as it is now. `redact` hides secrets' values; by
+ * default nothing is hidden.
+ */
+export function readCodeFrame(rootDir: string, location: SourceLocation, redact: (text: string) => string = (text) => text): CodeFrame {
   let source: string
   try {
     source = readFileSync(resolve(rootDir, location.file), 'utf8')
   } catch (error) {
     return { ok: false, problem: describeReadError(error) }
   }
-  return codeFrame(source, location.line)
+  return codeFrame(redact(source), location.line)
 }
 
 function describeReadError(error: unknown): string {

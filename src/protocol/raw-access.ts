@@ -38,7 +38,8 @@ export const rawSecretRule: 'R1' = trustRules.R1.id
  */
 export function rawTestSecret(what: string): Failure {
   const happened = `${what} is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.`
-  return ruleRefusal(rawSecretRule, { class: 'usage', happened, todo: 'Type it in a test without { raw: true }.' })
+  const todo = 'Sign in once in test.setup() and start the raw test from that state with { state }. Or type it in a test without { raw: true }.'
+  return ruleRefusal(rawSecretRule, { class: 'usage', happened, todo })
 }
 
 /**
@@ -86,14 +87,14 @@ export type RawAccessLoss = 'R7' | 'R8' | 'calls' | 'secrets'
 
 /**
  * The stamp of a test that used raw access, on its result and its `test.finished`: what it loses. A test whose browser
- * was never shared with its process has none. Lane D9, an optional key of schema version 1 (D127).
+ * was never shared with its process has none. It is an optional key of schema version 1 (D127).
  */
 export type RawAccessRecord = { loses: RawAccessLoss[] }
 
 export const rawAccessRecordSchema: Schema<RawAccessRecord> = s.object({ loses: s.array(s.enum(['R7', 'R8', 'calls', 'secrets'])) })
 
 /**
- * The stamp every test that used raw access carries: it loses all three.
+ * The stamp every test that used raw access carries: it loses all four.
  *
  * @example rawAccessStamp() // { loses: ['R7', 'R8', 'calls', 'secrets'] }
  */

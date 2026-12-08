@@ -32,12 +32,13 @@ export const testWarningSchema: Schema<TestWarning> = s.object({
  * Why a test proved nothing: it made no check at all, none of its checks looked at the page, since a value the test
  * holds and an AI check's answer are not a look the runner judged, every check of the page passed on a locator that
  * matched nothing in the whole test (`never_matched`), or every check of the page read a page the test made up with a
- * route, or passed on nothing (`made_up_page`).
+ * route, or passed on nothing (`made_up_page`), or only its hooks and fixtures checked the page (`hook_checks`), or a
+ * check passed before the app answered the test's input, and no longer holds after the answer (`stale_check`).
  */
-export type MustCheckReason = 'no_checks' | 'page_not_checked' | 'never_matched' | 'made_up_page'
+export type MustCheckReason = 'no_checks' | 'page_not_checked' | 'never_matched' | 'made_up_page' | 'hook_checks' | 'stale_check'
 
 /** Why a test with no check of the page proved nothing. */
-export type UncheckedReason = Extract<MustCheckReason, 'no_checks' | 'page_not_checked'>
+export type UncheckedReason = Extract<MustCheckReason, 'no_checks' | 'page_not_checked' | 'hook_checks'>
 
 /**
  * A passed check of the page that proved nothing about the app: it read a page whose main document a route of the test
@@ -52,12 +53,10 @@ export type HollowCheck =
 /** The rule a test that proved nothing breaks. */
 export const mustCheckRule: 'R2' = trustRules.R2.id
 
-/** The rule's name, as the first line of its warning says it after the id. */
-export const mustCheckName: string = trustRules.R2.name
-
 const reasonSentences: Readonly<Record<UncheckedReason, string>> = {
   no_checks: 'There are no checks in this test.',
   page_not_checked: 'Nothing in this test checked the page.',
+  hook_checks: 'Only a hook or a fixture checked the page.',
 }
 
 /** What to do about a test that proved nothing. */
@@ -72,7 +71,7 @@ export const warnedTestsNote = 'Retest does not accept these tests as proof.'
  * @example mustCheckWarning('no_checks').message // 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.'
  */
 export function mustCheckWarning(reason: UncheckedReason, location?: SourceLocation): TestWarning {
-  const message = ruleMessage(mustCheckRule, 'warning', { happened: reasonSentences[reason], todo: mustCheckAdvice })
+  const message = ruleMessage(mustCheckRule, 'warning', { happened: reasonSentences[reason], todo: reason === 'hook_checks' ? 'Add an expect() in the test itself.' : mustCheckAdvice })
   return { rule: mustCheckRule, reason, message, ...(location === undefined ? {} : { location }) }
 }
 
@@ -104,6 +103,13 @@ export function hollowChecksWarning(hollow: readonly HollowCheck[], location?: S
     ...(madeUp.length === 0 ? {} : { routes: lines(madeUp.map(({ route }) => route)), addresses: lines(madeUp.map(({ address }) => address)) }),
   }
   return { rule: mustCheckRule, reason, message, ...(location === undefined ? {} : { location }), details }
+}
+
+/** The warning of a check that passed before the app answered a request the test's input sent, and fails after the answer. */
+export function staleCheckWarning({ matcher, location, request, shows }: { matcher: string; location?: SourceLocation | undefined; request: string; shows: string }): TestWarning {
+  const happened = `The check ${matcher}${lineOf(location)} passed before the app answered ${request}. After the answer: ${shows}`
+  const message = ruleMessage(mustCheckRule, 'warning', { happened, todo: 'Check for what the answer changes.' })
+  return { rule: mustCheckRule, reason: 'stale_check' satisfies MustCheckReason, message, ...(location === undefined ? {} : { location }), details: { request } }
 }
 
 // Each name once, at the place it was first met.

@@ -5,13 +5,13 @@ A refusal or a warning starts with the rule's id, such as `Refused: R1 secret-st
 happened, and ends with what to do.
 
 **R1 secret-stays-out.** The test names a secret and never holds its value. Retest types it.
-- Retest says: `Retest did not send this command to the page: its locator's name holds the value of a secret.`
-- Instead: find the field by its label or role, and fill it with `secret('password')`.
+- Retest says: `Retest did not type the secret "password": the page is on http://localhost:4173, and it may be typed only on http://127.0.0.1:4173.`
+- Instead: add the origin to `secretOrigins` in `retest.config.ts` if it belongs there, and fill the field with `secret('password')`.
 
 **R2 must-check.** A test that proved nothing is never a clean pass. A forgotten `await` fails.
-- Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.`
+- Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.` Or: `Only a hook or a fixture checked the page.`
 - Instead: end with an `expect` on the page for what the person should see.
-  A warning stays green, but it is not proof.
+  A warning keeps the test green, but it is not proof, and it fails a strict run.
 
 **R3 no-model-decides.** A model never acts and never passes a test. Its answer can only fail one.
 - Retest says: a test whose only passed checks are AI checks gets R2's warning.
@@ -22,7 +22,7 @@ happened, and ends with what to do.
 - Instead: never report it as green. Find why the browser or the app went away, then run again.
 
 **R5 failure-is-final.** Nothing turns a failure into a pass: not a rerun, a later check, a `catch`.
-- Retest says: the test keeps its first failure, whatever runs after it.
+- Retest says: the test keeps its first failure, whatever runs after it. A test that passes on a retry is unsteady, never passed.
 - Instead: fix the cause. Do not wrap a check in `try`, or run again until it happens to pass.
 
 **R6 runner-judges.** A pass on the page is the runner's judgement, on a look it recorded.

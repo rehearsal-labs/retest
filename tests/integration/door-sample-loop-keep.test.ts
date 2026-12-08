@@ -14,7 +14,7 @@ import { isPlainObject, parse } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { closeAnswerSchema, listAnswerSchema } from '../../src/session/wire.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
-import { answersAt, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { answersAt, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
@@ -107,7 +107,7 @@ async function shopProject(t: TestContext, files: Readonly<Record<string, string
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const port = await freePort()
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), SHOP_PORT: String(port), SHOP_CARDHOLDER: cardholder }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), SHOP_PORT: String(port), SHOP_CARDHOLDER: cardholder }
   for (const name of agentVariables) delete env[name]
   const place = holderPlace(realpathSync.native(folder), { ...thisSystem(), tmpdir: tmp })
   return { folder, env, port, place }
@@ -253,7 +253,7 @@ function sameWords(text: string): string {
     .trimEnd()
     .replace(/\bs\d+\b/g, 's#')
     .replace(/\b\d+:\d\d\b/g, '#:##')
-    .replace(/\b\d+\.\ds\b/g, '#.#s')
+    .replace(/\b\d+(\.\d)?s\b/g, '#.#s')
     .replace(/\b\d+ ms\b/g, '# ms')
 }
 
@@ -262,9 +262,9 @@ function shown(t: TestContext, what: string, text: string): void {
   for (const line of text.trimEnd().split('\n')) t.diagnostic(line)
 }
 
-function assertFitsScreen(what: string, text: string): string[] {
+function assertFitsScreen(what: string, text: string, most = 24): string[] {
   const lines = text.trimEnd().split('\n')
-  assert.ok(lines.length <= 24, `${what} fits on one screen: ${lines.length} lines`)
+  assert.ok(lines.length <= most, `${what} fits in ${most} lines: ${lines.length} lines`)
   for (const line of lines) assert.ok([...line].length < 80, `${what}: a line shorter than 80 columns: ${line}`)
   return lines
 }
@@ -313,7 +313,8 @@ test(`the lamp shop door and fix loop: CLI and MCP parity (run --keep, look, try
     shown(t, `retest run ${redTest}:${redLine} --keep, exit ${String(red.code)}`, red.stdout)
     assert.equal(red.code, 1, `the run's own exit code for a failed test. stderr:\n${red.stderr}`)
     const redLines = assertFitsScreen('run --keep', red.stdout)
-    assert.match(redLines[0] ?? '', new RegExp(`^FAIL pays for a cart +${redTest.replaceAll('.', '\\.')}:${checkLine} +\\d+:\\d\\d$`), 'it names the failing line')
+    assert.match(redLines[0] ?? '', /^retest: 1 failed \(1\) in .+, exit 1$/, "it starts with the run's outcome and exit code")
+    assert.match(redLines[1] ?? '', new RegExp(`^Failed pays for a cart +${redTest.replaceAll('.', '\\.')}:${checkLine} +\\d+:\\d\\d$`), 'it names the failing line')
     assert.ok(redLines.includes('           saw: "Card declined"'), 'it shows what the check saw')
     assert.ok(redLines.includes('           expected: /^Order #\\d+ is paid\\.$/'), 'and the pattern it expected')
     if (engine.name === 'chromium') {
@@ -330,12 +331,14 @@ test(`the lamp shop door and fix loop: CLI and MCP parity (run --keep, look, try
     const look = await retest(shop, ['session', 'look'])
     shown(t, 'retest session look', look.stdout)
     assert.equal(look.code, 0, look.stderr)
-    const lookLines = assertFitsScreen('session look', look.stdout)
+    // A look lists the page's text too: here the order's rows and totals beside the form.
+    const lookLines = assertFitsScreen('session look', look.stdout, 30)
     assert.match(lookLines[0] ?? '', new RegExp(`^Session s\\d+, shop, kept by the run of ${redTest.replaceAll('.', '\\.')}:${checkLine}$`))
     assert.equal(lookLines[1], `  page     http://127.0.0.1:${shop.port}/checkout  "Checkout · Lamp shop"`, 'the look is of the checkout page')
     assert.match(look.stdout, /\n {2}tree {5}/, "the look lists the page's tree")
     assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *alert: Card declined\n/, 'the tree holds the alert the failed check saw')
     assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *button "Pay now"\n/, 'and the button the test pressed')
+    assert.match(look.stdout, /\n {13}row "Desk lamp \$32\.00 1 \$32\.00"\n/, "and the order's rows, one line each")
     assert.match(look.stdout, /\n {2}dialogs {2}none since the screen was kept\n/)
     said['look'] = look.stdout
     exits['look'] = look.code
@@ -358,7 +361,7 @@ test(`the lamp shop door and fix loop: CLI and MCP parity (run --keep, look, try
     shown(t, 'retest session look, after the secret', after.stdout)
     assert.equal(after.code, 0, after.stderr)
     assert.match(after.stdout, /\n {2}dialogs {2}none since the last look\n/)
-    assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card" \[secret\]: value withheld\n/)
+    assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/)
     for (const [what, text] of [['the try', typed.stdout], ['the look after it', after.stdout]] as const) assert.equal(text.includes(cardholder), false, `${what} holds nothing of the secret's value`)
     assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "while the screen is open, no file of the shop's folder holds the secret's value")
     said['try secret'] = typed.stdout

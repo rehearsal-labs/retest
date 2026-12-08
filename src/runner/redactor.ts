@@ -20,19 +20,22 @@ type Known = { value: string; placeholder: string }
 // The text a page or a person can write a secret into: failure messages and details, what an assertion expected
 // and saw, what a look observed, every address, since a page puts what it was given into its path or query, what a
 // host writes into a check, and the text a locator matches, under `writtenKeys`. A message's subject, and the subject
-// a test asked an inbox for, are free text. Page titles are free text too, under `titleKeys`. Identifiers Retest makes
-// itself (ids, names, test ids, variants, file paths) are never rewritten. A config's lock names are written by a
-// person too, and travel with every attempt that holds them.
-const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer'])
+// a test asked an inbox for, are free text, and so is a native app's element as a look describes it. Page titles are
+// free text too, under `titleKeys`. Identifiers Retest makes itself (ids, names, test ids, variants, file paths) are
+// never rewritten. A config's lock names are written by a person too, and travel with every attempt that holds them.
+const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer', 'names', 'element'])
 
 // A host writes a check's text, name and path itself, and holds the run's secrets, so each is free text wherever
 // a check is recorded. The page is still asked for the text, and the path still matched, as written. A locator's
-// text, name, description, CSS or XPath selector and the text its filters read are matched against the page's own text
-// and attributes, so a test could have copied a value into one. Each step a locator is scoped to, and each step of a
+// text, name, description, test id, CSS or XPath selector and the text its filters read are matched against the page's
+// own text and attributes, so a test could have copied a value into one. Each step a locator is scoped to, and each step of a
 // locator it holds, is a recipe of its own.
 const writtenKeys: readonly { keys: ReadonlySet<string>; holds: (record: Record<string, unknown>) => boolean }[] = [
   { keys: new Set(['text', 'name', 'path']), holds: (record) => parse(hostCheckRecordSchema, record).ok },
-  { keys: new Set(['text', 'name', 'description', 'selector', 'hasText', 'hasNotText']), holds: (record) => parse(locatorRecipeSchema, record).ok },
+  { keys: new Set(['text', 'name', 'description', 'value', 'selector', 'hasText', 'hasNotText']), holds: (record) => parse(locatorRecipeSchema, record).ok },
+  // A step's name comes from a test, and a download's suggested name, and the file kept under it, from a page.
+  { keys: new Set(['name']), holds: (record) => record['type'] === 'step.started' },
+  { keys: new Set(['suggestedFilename', 'path']), holds: (record) => record['type'] === 'download' },
   // An AI check's criteria, context and evidence text come from a test or a host, and its justification, reasons and
   // model names from a provider: each may hold a value.
   { keys: evaluationTextKeys, holds: isEvaluationPart },
@@ -40,6 +43,9 @@ const writtenKeys: readonly { keys: ReadonlySet<string>; holds: (record: Record<
 
 // A page's title reaches the parent as the page has it, and is cleaned and cut only once it is redacted.
 const titleKeys: ReadonlySet<string> = new Set(['title', 'pageTitle'])
+
+/** The characters of a page's text a step record keeps before the cut mark. */
+export const recordCut = 200
 
 // Counts every value any redactor in this process learns, as it learns it. Text redacted while the count stood where it
 // stands now holds no value any redactor here knows, so a store reads again only what was written before the count moved.
@@ -88,6 +94,17 @@ export class Redactor {
   }
 
   /**
+   * `redact` for a step record's text, cut at `recordCut` characters and the cut mark, or shorter once a placeholder took a
+   * value's place: the longest start of a value its end keeps, three characters or more and no placeholder, is its placeholder.
+   */
+  redactCut(text: string): string {
+    if (!text.endsWith('…') || (text.length <= recordCut && !this.#holdsPlaceholder(text))) return this.redact(text)
+    const { text: kept, held } = this.scan(text.slice(0, -1), true)
+    const owner = held.length < 3 || this.#placeholders.has(held) ? undefined : [...this.#names].find(([form]) => form.startsWith(held))?.[1]
+    return `${kept}${owner === undefined ? held : secretPlaceholder(owner)}…`
+  }
+
+  /**
    * Whether `text` holds a whole value the run has read, in any form a URL gives it, compared as a locator compares
    * text: whitespace read as one space on both sides, and in any case when not `exact`. Part of a value is not the
    * value: answering that would tell whoever asks which texts are part of a secret.
@@ -132,7 +149,8 @@ export class Redactor {
 
   /**
    * An answer for the test file's process with the page text in it redacted: an observation, an address, the page
-   * the command went to, whose title is also cleaned and cut to the length Retest records, or a failure.
+   * the command went to, whose title is also cleaned and cut to the length Retest records, a request's response, what
+   * a call of cookies or storage returned, or a failure.
    */
   redactCommandResult(result: CommandResult): CommandResult {
     if (!result.ok) return { ok: false, failure: this.redactFailure(result.failure) }
@@ -142,7 +160,28 @@ export class Redactor {
       return { ...result, observation: this.redactPageLook(result.observation), ...base, ...page }
     }
     if (result.kind === 'observe') return { ...result, observation: this.redactObservation(result.observation), ...page }
+    if (result.kind === 'request') {
+      const { url, status, statusText, headers, body } = result.response
+      const redactedHeaders = Object.fromEntries(Object.entries(headers).map(([name, value]) => [this.#redactName(name), this.redact(value)]))
+      const response = { url: this.redact(url), status, statusText: this.redact(statusText), headers: redactedHeaders, body: this.redact(body) }
+      return { ...result, response, ...page }
+    }
+    if (result.kind === 'storage' && result.value !== undefined && this.active) return { ...result, value: JSON.stringify(JSON.parse(result.value, (_key, item: unknown) => (typeof item === 'string' ? this.redact(item) : item))), ...page }
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
+  }
+
+  // The test reads a header's name in lower case, as Playwright gives it, so a value in a name is hidden in any letter
+  // case. The name is read once from left to right, the longest value first, so no value is found inside a placeholder.
+  #redactName(name: string): string {
+    const known = [...this.#names].map(([form, owner]) => ({ form: form.toLowerCase(), owner })).sort((first, second) => second.form.length - first.form.length)
+    const lower = name.toLowerCase()
+    let shown = ''
+    for (let index = 0; index < lower.length;) {
+      const found = known.find(({ form }) => lower.startsWith(form, index))
+      shown += found === undefined ? lower.charAt(index) : secretPlaceholder(found.owner)
+      index += found === undefined ? 1 : found.form.length
+    }
+    return shown
   }
 
   /**
@@ -171,14 +210,14 @@ export class Redactor {
 
   /** An observation with the page text in it redacted, as the test process receives one, a check's and a read's text facts included. */
   redactObservation(observation: Observation): Observation {
-    const { text, value, items, facts, textWithheld } = observation
+    const { text, value, items, near, facts } = observation
     return {
       ...observation,
       text: text === null ? null : this.redact(text),
       value: value === null ? null : this.redact(value),
       items: items.map((item) => ({ ...item, text: this.redact(item.text) })),
+      ...(near === undefined ? {} : { near: near.map((each) => this.redact(each)) }),
       ...(facts === undefined ? {} : { facts: this.#redactFacts(facts) }),
-      ...(textWithheld === undefined ? {} : { textWithheld: { text: textWithheld.text === null ? null : this.redact(textWithheld.text), items: textWithheld.items.map((each) => this.redact(each)) } }),
     }
   }
 
@@ -304,11 +343,11 @@ const fragmentSet = new Set([...' "<>`'])
 /**
  * Every way a value is written once a page puts it in a URL: the value itself, then as `encodeURIComponent`,
  * `encodeURI`, a form submission and the URL standard's path, query and fragment write it, each also with
- * lowercase hex. A form that equals the value is left out, so a value of unreserved characters has one form. A value a
- * test writes inside a regular expression, as a route's pattern, is written with its special characters escaped, and
- * its slashes too in a literal's source, so those forms are kept as well.
+ * lowercase hex. A value a test writes inside a regular expression, as a route's pattern, is written with its special
+ * characters escaped, and its slashes too in a literal's source, so those forms are kept as well. So are its base64 and
+ * base64url forms. A form that equals an earlier one is left out.
  *
- * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b']
+ * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b', 'YSBi']
  */
 function writtenForms(value: string): string[] {
   const encoded = [
@@ -321,7 +360,8 @@ function writtenForms(value: string): string[] {
   ]
   const lowered = encoded.map((form) => form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()))
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/')])]
+  const coded = [Buffer.from(value).toString('base64'), Buffer.from(value).toString('base64url')]
+  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded])]
 }
 
 function percentEncode(value: string, set: ReadonlySet<string>): string {

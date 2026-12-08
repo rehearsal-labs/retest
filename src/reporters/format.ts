@@ -1,10 +1,12 @@
 import type { Counts, LeasePart, RetestEvent, RunStatus, TestStatus } from '../protocol/events.ts'
 import type { CleanupRecord, PreparationRecord } from '../protocol/execution.ts'
-import type { Narrowed } from '../protocol/result.ts'
+import type { Narrowed, RunResult } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
-import { truncateText, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
+import { truncateText, type Failure, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
-import { rawPassWords } from '../protocol/raw-access.ts'
+import { countRawPassed, rawPassWords } from '../protocol/raw-access.ts'
+import { countWarned } from '../protocol/warnings.ts'
+import { countTests } from '../runner/outcome.ts'
 import { describeLeaseParts } from '../runner/resources.ts'
 import { listWords } from '../shared/list-words.ts'
 
@@ -37,8 +39,14 @@ const failureLabels: Record<FailureClass, string> = {
   evidence_incomplete: 'Evidence incomplete',
 }
 
-export function failureLabel(failureClass: FailureClass): string {
-  return failureLabels[failureClass]
+/**
+ * A failure's label, by its class. Two failures have their own: an app server that is gone, which keeps a browser's
+ * class, and a strict run's failure for its warned tests, which keeps the class of a test with no check.
+ */
+export function failureLabel(failure: FailureClass | Pick<Failure, 'class' | 'details'>): string {
+  if (typeof failure === 'string') return failureLabels[failure]
+  if (failure.class === 'session_lost' && failure.details?.['server'] !== undefined) return 'Server lost'
+  return failure.class === 'no_assertions' && failure.details?.['warned'] !== undefined ? 'Warning in a strict run' : failureLabels[failure.class]
 }
 
 const statusLabels: Record<TestStatus, string> = {
@@ -48,6 +56,7 @@ const statusLabels: Record<TestStatus, string> = {
   not_run: 'Not run',
   inconclusive: 'Inconclusive',
   skipped: 'Skipped',
+  unsteady: 'Unsteady',
 }
 
 /** @example statusLabel('not_run') // 'Not run' */
@@ -79,12 +88,22 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
+/** Tests and setups counted apart, as `retest list` and a run's file lines say them. @example testsAndSetups([{ setup: true }, {}]) // '1 test and 1 setup' */
+export function testsAndSetups(tests: readonly { readonly setup?: boolean }[]): string {
+  const setups = tests.filter((test) => test.setup === true).length
+  if (setups === 0) return plural(tests.length, 'test')
+  return setups === tests.length ? plural(setups, 'setup') : `${plural(tests.length - setups, 'test')} and ${plural(setups, 'setup')}`
+}
+
+/** How many looks a check sent, and how many got no answer when any did. */
+export const describeLooksCount = (attempts: number, unanswered = 0): string => `looked ${plural(attempts, 'time')}${unanswered > 0 ? `, ${unanswered} gave no answer` : ''}`
+
 /** How many of the passed tests are counted apart: those with a warning, and those with raw access and no warning. */
 export type PassedApart = { readonly warned?: number; readonly raw?: number }
 
 /**
  * The non-zero counts, worst first. Of the passed tests, those with a warning and those with raw access are counted apart
- * from the clean passes (lane D9, D151).
+ * from the clean passes (D151).
  *
  * @example countParts({ passed: 2, failed: 1, error: 0, notRun: 0, inconclusive: 0 }) // ['1 failed', '2 passed']
  * @example countParts({ passed: 5, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, { warned: 1, raw: 1 }) // ['3 passed', '1 passed with a warning', '1 passed with raw access']
@@ -96,6 +115,7 @@ export function countParts(counts: Counts, apart: PassedApart = {}): string[] {
     [counts.failed, 'failed'],
     [counts.error, counts.error === 1 ? 'error' : 'errors'],
     [counts.inconclusive, 'inconclusive'],
+    [counts.unsteady ?? 0, 'unsteady'],
     [counts.passed - warned - raw, 'passed'],
     [warned, 'passed with a warning'],
     [raw, rawPassWords],
@@ -103,6 +123,41 @@ export function countParts(counts: Counts, apart: PassedApart = {}): string[] {
     [counts.skipped ?? 0, 'skipped'],
   ]
   return parts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`)
+}
+
+/** @example describeStart({ retry: 1 }) // 'started retry 1' */
+export function describeStart(event: { retry?: number | undefined }): string {
+  return event.retry === undefined ? 'started' : `started retry ${event.retry}`
+}
+
+type CountGroup = { readonly counts: Counts; readonly apart: PassedApart; readonly total: number }
+
+/** The run's tests and its setups, counted apart. `result.counts` counts them together. */
+export function splitCounts(result: Pick<RunResult, 'files'>): { readonly tests: CountGroup; readonly setups: CountGroup } {
+  const group = (setup: boolean): CountGroup => {
+    const files = result.files.map((file) => ({ ...file, tests: file.tests.filter((test) => (test.setup === true) === setup) }))
+    const tests = files.flatMap((file) => file.tests)
+    const counts = countTests(files)
+    return { counts, apart: { warned: countWarned(tests), raw: countRawPassed(tests) }, total: totalTests(counts) }
+  }
+  return { tests: group(false), setups: group(true) }
+}
+
+/**
+ * The summary's Tests row, the Unsteady row apart from it when a test passed only on a retry, and the Setups row when
+ * the run has setups, whether they ran or not, as the terminal, the HTML report and the GitHub summary give them.
+ * `across` follows the tests' counts, such as ' across 2 targets'.
+ *
+ * @example testsRows(result, '') // [['Tests', '5 passed'], ['Setups', '1 passed']]
+ */
+export function testsRows(result: Pick<RunResult, 'files'>, across: string): [string, string][] {
+  const { tests, setups } = splitCounts(result)
+  const unsteady = tests.counts.unsteady ?? 0
+  const counted = countParts({ ...tests.counts, unsteady: 0 }, tests.apart).join(' · ') || (unsteady > 0 ? '0 passed' : 'none')
+  const rows: [string, string][] = [['Tests', `${counted}${across}`]]
+  if (unsteady > 0) rows.push(['Unsteady', `${plural(unsteady, 'test')} did not pass at first, then passed on a retry`])
+  if (setups.total > 0) rows.push(['Setups', countParts(setups.counts, setups.apart).join(' · ')])
+  return rows
 }
 
 /** What a reader must know about how the run ended besides its exit code: that it checked less than its files hold. */
@@ -135,7 +190,7 @@ export function describeNeverMatched(count: number): string {
 }
 
 export function totalTests(counts: Counts): number {
-  return counts.passed + counts.failed + counts.error + counts.notRun + counts.inconclusive + (counts.skipped ?? 0)
+  return counts.passed + counts.failed + counts.error + counts.notRun + counts.inconclusive + (counts.skipped ?? 0) + (counts.unsteady ?? 0)
 }
 
 /**
@@ -325,6 +380,11 @@ export function messageLines(message: string): string[] {
   return message.split('\n').map(printable)
 }
 
+/** A message flattened onto one printable line. */
+export function singleLine(message: string): string {
+  return messageLines(message).map((line) => line.trim()).filter((line) => line !== '').join(' ')
+}
+
 /** A failure detail as text. Text is quoted, so page text cannot pass for Retest's own words. */
 export function formatDetail(value: FailureDetail): string {
   if (typeof value === 'string') return quoteRecorded(truncateText(value))
@@ -344,6 +404,12 @@ export function titleWithin(name: string, describePath: readonly string[] = []):
 /** A test as a heading. Commands use the ASCII `>` of the test id instead. */
 export function testTitle(file: string, name: string, describePath?: readonly string[]): string {
   return `${file} › ${titleWithin(name, describePath)}`
+}
+
+/** A test's name inside its `test.describe` blocks, with its repeat and its variant when present. */
+export function testLabel(test: { readonly name: string; readonly describePath?: readonly string[] | undefined; readonly repeat?: number | undefined }, variant?: string): string {
+  const repeat = test.repeat === undefined ? '' : ` (repeat ${test.repeat})`
+  return `${titleWithin(test.name, test.describePath)}${repeat}${variant === undefined ? '' : ` [${variant}]`}`
 }
 
 type AppEvent = Extract<RetestEvent, { type: 'app.started' | 'app.reused' | 'app.failed' }>

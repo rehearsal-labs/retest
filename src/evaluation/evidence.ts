@@ -5,13 +5,11 @@ import type { AttemptRecordings } from './frames.ts'
 import type { EvidenceRecord, EvidenceSelector } from '../protocol/evaluation.ts'
 import type { AppPage, PagesContext } from '../runner/test-pages.ts'
 import type { NativeCapture } from '../native/session.ts'
-import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
-import type { CaptureSpan } from '../media/policy.ts'
+import type { RecordIdentity } from '../protocol/identity.ts'
 import { createHash } from 'node:crypto'
 import { NativePageAdapter } from '../runner/native-pool.ts'
 import { decodePng } from '../native/png.ts'
 import { defaultEvaluationLimits } from './budget.ts'
-import { settleWaitMs } from '../media/policy.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { slug } from '../protocol/run-folder.ts'
@@ -160,18 +158,8 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
   if (!context.connected(page.browser)) return missing(`The browser of ${app} was gone, so Retest captured no screenshot.`)
   const identity = { testId: context.testId, attemptId: context.attemptId, app, sessionId: page.session.sessionId }
   const source = screenshotSource(page.session.runtime)
-  const askedUs = context.pixels?.clock()
-  const before = pixelRefusal(context, identity, source, undefined, { pendingPasses: true })
+  const before = pixelRefusal(context, identity)
   if (before !== undefined) return refused(before)
-  // A capture taken after the last read of a field a secret is in waits for the next read (C-063).
-  const afterCapture = async (capturedSource: CaptureSourceName | undefined): Promise<string | undefined> => {
-    if (askedUs === undefined) return undefined
-    const span = { earliestUs: askedUs, arrivedUs: context.pixels?.clock() ?? askedUs }
-    const { pixels } = context
-    if (pixels?.settle === undefined || capturedSource === undefined) return pixelRefusal(context, identity, capturedSource, span)
-    const decision = await pixels.settle({ identity, use: 'evaluation', source: capturedSource, span }, Math.min(timeoutMs, settleWaitMs))
-    return decision.capture ? undefined : context.redact(decision.message)
-  }
   if (page.page instanceof NativePageAdapter) {
     if (page.session.owner.testId !== context.testId || page.session.owner.attemptId !== context.attemptId || page.session.owner.app !== app) return refused('The native page belongs to another test, attempt or app.')
     const capture = await bounded(page.page.capture(timeoutMs), timeoutMs, stop)
@@ -179,7 +167,7 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
     if (capture.status === 'timed_out') return missing(`Taking the native screenshot of ${app} took longer than ${timeoutMs} ms.`)
     if (capture.status === 'failed') return missing(`Retest could not take a native screenshot of ${app}: ${context.redact(errorMessage(capture.error))}`)
     if (!capture.value.ok) return missing(context.redact(capture.value.failure.message))
-    const after = await afterCapture(capture.value.capture.source)
+    const after = pixelRefusal(context, identity)
     if (after !== undefined) return refused(after)
     const held = freezeNativeScreenshot(id, capture.value.capture, identity, context, checkId, options.limits)
     return held
@@ -188,7 +176,7 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
   if (shot.status === 'stopped') return missing('The check was stopped while Retest took its screenshot.')
   if (shot.status === 'timed_out') return missing(`Taking the screenshot of ${app} took longer than ${timeoutMs} ms.`)
   if (shot.status === 'failed') return missing(`Retest could not take a screenshot of ${app}: ${context.redact(errorMessage(shot.error))}`)
-  const after = await afterCapture(source)
+  const after = pixelRefusal(context, identity)
   if (after !== undefined) return refused(after)
   const capturedAt = new Date().toISOString()
   const clock = capturedClock(context)
@@ -207,14 +195,13 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
   return { ok: true, value: { judged, record } }
 }
 
-// Text redaction cannot make pixels safe. A capture can overlap a withheld stretch even when it was allowed before
-// the request, so the policy sees both the request and the whole capture span before any bytes are saved or sent.
-function pixelRefusal(context: PagesContext, identity: RecordIdentity, source: CaptureSourceName | undefined, span?: CaptureSpan, options: { pendingPasses?: boolean } = {}): string | undefined {
+// Text redaction cannot make pixels safe, so the app's picture rules and the guard on pictures are asked before the
+// capture and again once it is back.
+function pixelRefusal(context: PagesContext, identity: RecordIdentity): string | undefined {
   const { pixels } = context
   if (pixels === undefined) return undefined
-  if (source === undefined) return `Retest does not know what takes a screenshot of ${identity.app}, so its capture policy withheld it.`
-  const decision = pixels.decide({ identity, use: 'evaluation', source, ...(span === undefined ? {} : { span }) })
-  if (decision.capture || (options.pendingPasses === true && decision.pending === true)) return undefined
+  const decision = pixels.decide(identity, 'evaluation')
+  if (decision.capture) return undefined
   return context.redact(decision.message)
 }
 

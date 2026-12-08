@@ -1,10 +1,12 @@
 import type { CliDependencies } from '../../src/cli/command.ts'
+import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { InstallEnd, InstallRequest } from '../../src/cli/init/package-install.ts'
 import type { InstallCommand } from '../../src/cli/init/package-manager.ts'
 import type { PackageJson } from '../../src/cli/init/project-files.ts'
 import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -13,9 +15,11 @@ import { detectPackageManager, installCommand } from '../../src/cli/init/package
 import { missingPackages } from '../../src/cli/init/project-files.ts'
 import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
 import { browserInstallCommand, projectPackages, workflowSource } from '../../src/cli/init/templates.ts'
+import { chrome, chromium, env } from '../../src/config/define.ts'
+import { failure } from '../../src/protocol/failures.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { unixOnly } from '../support/platform-skip.ts'
-import { answering, fakeCli } from './cli-fixtures.ts'
+import { answering, fakeCli, loadedConfig } from './cli-fixtures.ts'
 import { plain, temporaryFolder } from './reporters-fixtures.ts'
 
 type InitOptions = {
@@ -24,6 +28,8 @@ type InitOptions = {
   env?: Environment
   signal?: AbortSignal
   version?: string
+  config?: LoadedConfig
+  loadConfig?: CliDependencies['loadConfig']
   /** How the install ends, or what it does as it runs; it exits 0 unless given. */
   install?: (request: InstallRequest) => InstallEnd
 }
@@ -240,17 +246,74 @@ describe('init --ci github', () => {
         '    steps:',
         '      - uses: actions/checkout@v4',
         '      - uses: actions/setup-node@v4',
-        '        with: { node-version: 24 }',
+        "        with: { node-version: '^24.12' }",
         '      - run: npm ci',
         '      - run: npx retest install --with-deps chrome',
         '      - run: npm run typecheck:e2e',
         '      - run: npm run test:e2e',
+        '        # Example: add each env() secret from the config here, from repository secrets:',
+        '        # env:',
+        '        #   APP_PASSWORD: ${{ secrets.APP_PASSWORD }}',
         '      - uses: actions/upload-artifact@v4',
         '        if: always()',
         '        with: { name: retest-runs, path: .retest/runs }',
         '',
       ].join('\n'),
     )
+  })
+
+  test("names the env() secrets and judges' credentials from an existing config, and marks the example when none can be read", async () => {
+    const withSecrets = temporaryFolder()
+    writeFileSync(join(withSecrets, 'retest.config.ts'), '// existing\n')
+    const config = loadedConfig(withSecrets, {
+      apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) },
+      secrets: {
+        password: env('SHOP_PASSWORD'),
+        second: env('SHOP_PASSWORD'),
+        token: env('API_TOKEN'),
+        dynamic: async () => 'value',
+      },
+      evaluation: { judges: { visual: { adapter: './judge.ts', credentials: { apiKey: env('JUDGE_API_KEY'), again: env('API_TOKEN') }, accepts: ['text'] } } },
+    })
+    await init(withSecrets, ['--yes', '--no-install', '--ci', 'github'], { config })
+    const secretWorkflow = read(withSecrets, '.github/workflows/retest.yml')
+    assert.ok(
+      secretWorkflow.includes(
+        [
+          "        # Each env() secret in the config needs its variable here, from the repository's secrets:",
+          '        # env:',
+          '        #   SHOP_PASSWORD: ${{ secrets.SHOP_PASSWORD }}',
+          '        #   API_TOKEN: ${{ secrets.API_TOKEN }}',
+          '        #   JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}',
+          '      - uses: actions/upload-artifact@v4',
+        ].join('\n'),
+      ),
+      secretWorkflow,
+    )
+    assert.doesNotMatch(secretWorkflow, /APP_PASSWORD/)
+    assert.match(secretWorkflow, /\n {6}- run: npx retest install --with-deps chrome\n {6}- run: npm run typecheck:e2e\n/, 'only the browser the config runs, with no AppArmor step')
+
+    const unreadable = temporaryFolder()
+    writeFileSync(join(unreadable, 'retest.config.ts'), 'export default nope\n')
+    await init(unreadable, ['--yes', '--no-install', '--ci', 'github'], {
+      loadConfig: async () => ({ ok: false, failure: failure('usage', 'bad config') }),
+    })
+    assert.ok(
+      read(unreadable, '.github/workflows/retest.yml').includes(
+        [
+          '        # Example: add each env() secret from the config here, from repository secrets:',
+          '        # env:',
+          '        #   APP_PASSWORD: ${{ secrets.APP_PASSWORD }}',
+        ].join('\n'),
+      ),
+    )
+
+    const noSecrets = temporaryFolder()
+    writeFileSync(join(noSecrets, 'retest.config.ts'), '// existing\n')
+    await init(noSecrets, ['--yes', '--no-install', '--ci', 'github'], {
+      config: loadedConfig(noSecrets, { apps: { web: chromium({ baseUrl: 'http://localhost:3000' }) } }),
+    })
+    assert.ok(read(noSecrets, '.github/workflows/retest.yml').includes('# Example: add each env() secret from the config here, from repository secrets:'))
   })
 
   test('says the workflow uses npm when the project uses another package manager', async () => {
@@ -394,19 +457,24 @@ describe('init at a terminal', () => {
 })
 
 describe('init beside existing files', () => {
-  test('adds only the missing script, keeps the indent, and asks for "type": "module"', async () => {
+  test('adds only the missing script and "type": "module", keeps the indent, and asks for the type only when another one is set', async () => {
     const project = temporaryFolder()
     const original = '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test"\n    },\n    "devDependencies": {\n        "typescript": "6.0.3"\n    }\n}\n'
     writeFileSync(join(project, 'package.json'), original)
     const { stdout, installs } = await init(project, ['--yes'])
     assert.equal(
       read(project, 'package.json'),
-      '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test",\n        "typecheck:e2e": "tsc -p tests/tsconfig.json"\n    },\n    "devDependencies": {\n        "@rehearsal-labs/retest": "latest",\n        "@types/node": "^24.12.0",\n        "typescript": "6.0.3"\n    }\n}\n',
+      '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test",\n        "typecheck:e2e": "tsc -p tests/tsconfig.json"\n    },\n    "devDependencies": {\n        "@rehearsal-labs/retest": "latest",\n        "@types/node": "^24.12.0",\n        "typescript": "6.0.3"\n    },\n    "type": "module"\n}\n',
     )
-    assert.match(stdout, /\n {2}updated {5}package\.json {3}scripts: "typecheck:e2e"\n {2}left as is {2}package\.json {3}scripts: "test:e2e"\n/)
+    assert.match(stdout, /\n {2}updated {5}package\.json {3}scripts: "typecheck:e2e"\n {2}left as is {2}package\.json {3}scripts: "test:e2e"\n {2}updated {5}package\.json {3}"type": "module"\n/)
     assert.match(stdout, /\n {2}updated {5}package\.json {3}devDependencies: @rehearsal-labs\/retest@latest, @types\/node@\^24\.12\.0\n/)
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }])
-    assert.match(stdout, /\n\n {2}Add "type": "module" to package\.json, so Node reads the tests as ES modules without guessing\.\n\n {2}Next\n/)
+    assert.doesNotMatch(stdout, /Add "type"/)
+    const common = temporaryFolder()
+    writeFileSync(join(common, 'package.json'), '{ "type": "commonjs" }')
+    const kept = await init(common, ['--yes'])
+    assert.match(read(common, 'package.json'), /"type": "commonjs"/)
+    assert.match(kept.stdout, /\n\n {2}Add "type": "module" to package\.json, so Node reads the tests as ES modules without guessing\.\n\n {2}Next\n/)
   })
 
   test('appends .retest/ to a .gitignore without a final newline, and leaves one that has it', async () => {
@@ -791,10 +859,33 @@ describe('init with Firefox or WebKit', () => {
 
 describe("the workflow's install step", () => {
   test("names each browser as Playwright's installer does, and every engine when no browser is known", () => {
-    assert.equal(browserInstallCommand('chromium'), 'npx retest install --with-deps chromium')
-    assert.equal(browserInstallCommand('chrome'), 'npx retest install --with-deps chrome')
-    assert.equal(browserInstallCommand('edge'), 'npx retest install --with-deps msedge')
-    assert.equal(browserInstallCommand(undefined), 'npx retest install --with-deps chromium firefox webkit')
-    assert.match(workflowSource(undefined), /^ {6}- run: npx retest install --with-deps chromium firefox webkit\n {6}- run: npm run typecheck:e2e$/m)
+    assert.equal(browserInstallCommand(['chromium']), 'npx retest install --with-deps chromium')
+    assert.equal(browserInstallCommand(['chrome']), 'npx retest install --with-deps chrome')
+    assert.equal(browserInstallCommand(['edge', 'firefox']), 'npx retest install --with-deps msedge firefox')
+    assert.equal(browserInstallCommand([]), 'npx retest install --with-deps chromium firefox webkit')
+    assert.match(workflowSource([]), /^ {6}- run: npx retest install --with-deps chromium firefox webkit\n {6}# Ubuntu 24\.04 starts Chrome's sandbox only when an AppArmor profile names the browser\. This step loads one\.\n/m)
+    for (const browser of ['chrome', 'edge', 'firefox', 'webkit'] as const) assert.doesNotMatch(workflowSource([browser]), /apparmor/i, browser)
+  })
+
+  // The step is shell run on GitHub's Ubuntu runner. Here it runs in bash with sudo standing in: tee writes into a folder
+  // of the test's, and apparmor_parser is only noted.
+  test("a chromium workflow writes, for each of Playwright's Chromium programs, the profile Retest's own error prints", { skip: unixOnly('the step is a bash script, as on the Ubuntu runner') }, () => {
+    const home = temporaryFolder()
+    const programs = ['chromium-1200/chrome-linux64/chrome', 'chromium_headless_shell-1200/chrome-headless-shell-linux64/chrome-headless-shell'].map((path) => join(home, '.cache/ms-playwright', path))
+    for (const program of programs) {
+      mkdirSync(join(program, '..'), { recursive: true })
+      writeFileSync(program, '')
+    }
+    const source = workflowSource(['chromium'])
+    const script = source.slice(source.indexOf('      - run: |\n') + 15, source.indexOf('          done\n') + 15).replaceAll(/^ {10}/gm, '')
+    const out = temporaryFolder()
+    const sudo = `sudo() { if [ "$1" = tee ]; then cat > "${out}/$(basename "$2")"; else echo "$*" >> "${out}/loaded"; fi; }`
+    const ran = spawnSync('bash', ['-ec', `${sudo}\n${script}`], { env: { ...process.env, HOME: home }, encoding: 'utf8' })
+    assert.equal(ran.status, 0, ran.stderr)
+    for (const program of programs) {
+      const name = program.slice(1).replaceAll('/', '.')
+      assert.equal(readFileSync(join(out, name), 'utf8'), `abi <abi/4.0>,\ninclude <tunables/global>\n\n${program} flags=(unconfined) {\n  userns,\n}\n`)
+      assert.match(readFileSync(join(out, 'loaded'), 'utf8'), new RegExp(`^apparmor_parser -r /etc/apparmor\\.d/${name.replaceAll('.', '\\.')}$`, 'm'))
+    }
   })
 })

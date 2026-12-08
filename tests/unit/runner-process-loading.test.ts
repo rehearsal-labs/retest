@@ -372,7 +372,7 @@ describe('the test environment and variable hiding', () => {
 
   describe('the test environment', () => {
     test("with testEnvironment, the test process gets exactly those variables and nothing of the parent; without it, the parent's", async () => {
-      const given = await runSupportFiles(['environment.retest.ts'], { testEnvironment: { RETEST_CANARY: 'visible', LANG: 'C' } })
+      const given = await runSupportFiles(['environment.retest.ts'], { testEnvironment: { RETEST_CANARY: 'visible', LANG: 'C' }, strict: false })
       assert.equal(given.result.exitCode, 0)
       assert.deepEqual(printed(given.output), ['LANG', 'RETEST_CANARY'])
       const inherited = await runSupportFiles(['environment.retest.ts'])
@@ -395,6 +395,7 @@ test('prints its environment', () => {
 `,
       })
       const record = await runProject(root, {
+      strict: false,
         files: ['tests/environment.retest.ts'],
         env: { [secretVariable]: 'secret-value-8812' },
         testEnvironment: { [secretVariable]: 'secret-value-8812', RETEST_CANARY: 'visible' },
@@ -420,6 +421,7 @@ test('prints its environment', () => {
 `,
       })
       const record = await runProject(root, {
+      strict: false,
         files: ['tests/environment.retest.ts'],
         env: { [secretVariable]: 'secret-value-8812' },
         testEnvironment: { [otherCase]: 'secret-value-8812', RETEST_CANARY: 'visible' },
@@ -636,6 +638,8 @@ test('throws from a transformed helper', async () => {
         headless: true,
         signal: new AbortController().signal,
         lastRunFile: false,
+        // These files' tests check values, not a page: the run is not strict, so a value check passes it.
+        strict: false,
         onOutput: (chunk) => void output.push(chunk),
       },
       [],

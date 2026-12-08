@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { join, relative } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { eventsFile } from '../../src/protocol/run-folder.ts'
+import { eventsFile, stepFile } from '../../src/protocol/run-folder.ts'
 import { jumpScript, jumpScriptHash } from '../../src/reporters/html/jump-script.ts'
 import { contentSecurityPolicy } from '../../src/reporters/html/page.ts'
 import { styleSheet } from '../../src/reporters/html/style.ts'
@@ -111,6 +111,10 @@ describe('the HTML report of a failed run', async () => {
   test('lists every test, the passed one closed under its heading', async () => {
     assert.match(html, /<details class="test" id="test-2" data-test-id="examples\/task\.retest\.ts &gt; shows the count" data-status="passed"/)
     assert.match(visible(html), /✓ Passed examples\/task\.retest\.ts › shows the count/)
+    const asSetup = <T extends { name: string }>(test: T): T => (test.name === 'shows the count' ? { ...test, setup: true } : test)
+    const setup = events.map((event) => (event.type === 'test.started' ? asSetup(event) : event.type === 'collection.completed' ? { ...event, tests: event.tests.map(asSetup) } : event))
+    const labelled = visible(await reportOf(writeFolder(root, 'setup', { events: setup, result: resultOf(setup) })))
+    assert.equal(labelled.split('shows the count (setup)').length, 3, 'the All tests table and the Other tests list both call the setup a setup')
   })
 
   test('is one file that loads nothing from outside it', async () => {
@@ -172,6 +176,13 @@ describe('missing evidence is named where it would have been', async () => {
     const failing = section(html, 'examples/task.retest.ts > saves a task')
     assert.match(visible(failing), /Failure screenshot not saved\. The page closed first\./)
     assert.match(visible(failing), /Not actionable click getByTestId\('save-task'\)/)
+    assert.match(failing, /data-evidence="unavailable"/)
+
+    const guard = 'Retest took no picture of web because a secret it typed may show there.'
+    const guarded = events.map((event) => (event.type === 'evidence.failed' ? { ...event, message: guard, withheld: 'secret_entry' as const } : event))
+    const guardedTest = section(await reportOf(writeFolder(root, 'guarded', { events: guarded, result: resultOf(guarded) })), 'examples/task.retest.ts > saves a task')
+    assert.ok(visible(guardedTest).includes(`Failure screenshot not saved. ${guard}`), 'the guard says why where the picture would be')
+    assert.doesNotMatch(guardedTest, /data-evidence="(partial|unavailable)"/, 'a picture the guard kept out leaves the evidence whole, as the terminal says')
   })
 
   test('a file in the folder that is not the image its record names', async () => {
@@ -329,17 +340,64 @@ describe('the report of a run from a config', async () => {
   })
 })
 
+describe('the steps of a failed attempt', async () => {
+  const picture = (number: number): string => stepFile(configTest, 'k3v9q0x2mb', `${number}.png`)
+  const tree = { state: 'read', left: 0, lines: [{ role: 'textbox', name: 'Token', depth: 0, states: [], valueWithheld: 'secret' }, { role: 'button', name: 'Save', depth: 1, states: ['disabled'] }] }
+  // Each step names its event by sequence: the goto, the fill and the failed check of the config run. The fill answered
+  // at 69 ms, before its picture and its event at 70 ms, so the console line at 70 ms is the check's.
+  const steps = { version: 1, steps: [
+    { sequence: 5, app: 'web', answeredMs: 48, picture: picture(1), tree },
+    { sequence: 7, app: 'web', answeredMs: 69, picture: picture(2), tree },
+    { sequence: 10, app: 'web', answeredMs: 98, noPicture: 'Retest withheld the picture while a secret may show.', tree: { state: 'not-read', reason: 'The page closed.' } },
+  ] }
+  const events = configRun(root)
+  const files = { ...configFiles(), [picture(1)]: png(32, 24), [picture(2)]: png(32, 24), [stepFile(configTest, 'k3v9q0x2mb', 'steps.json')]: JSON.stringify(steps) }
+  const html = await reportOf(writeFolder(root, 'steps', { events, result: resultOf(events), files }))
+  const failing = section(html, configTest)
+  const panels = failing.split('<summary>The page as this step ended</summary>').slice(1).map((panel) => visible(panel.slice(0, panel.indexOf('</details>'))))
+
+  test('opens the steps, and each action and check opens on its picture, its tree, and the console and network rows since the step before answered', () => {
+    assert.match(failing, /<details class="part" open><summary>Steps<\/summary>/)
+    assert.equal(panels.length, 3)
+    assert.match(failing, new RegExp(`<img src="${picture(1)}" alt="The page of web as this step ended" width="32" height="24"`))
+    assert.match(panels[0] ?? '', /textbox "Token" \[secret\]: value withheld button "Save" \[disabled\]/)
+    assert.match(panels[0] ?? '', /No console lines in this step\. No requests in this step\./)
+    assert.match(panels[1] ?? '', /No console lines in this step\. No requests in this step\./)
+    assert.match(panels[2] ?? '', /No picture\. Retest withheld the picture while a secret may show\. Tree tree not read\. The page closed\./)
+    assert.match(panels[2] ?? '', /saving the task.*Uncaught Error: save failed.*r1 POST 404.*r2 GET failed/)
+  })
+
+  test('names the steps file and its pictures as kept by the run, and a run that kept none says how to keep them only when it did not record', async () => {
+    assert.doesNotMatch(html, /named by no record/)
+    const plainReport = section(await reportOf(configFolder(root, 'no-steps')), configTest)
+    assert.match(visible(plainReport), /A run that records keeps a picture and a tree of each step\. Set recording: \{ record: true \} to keep them\./)
+    assert.doesNotMatch(plainReport, /The page as this step ended/)
+    const recorded = recordedRun(root)
+    const recordedReport = visible(section(await reportOf(writeFolder(root, 'recorded-no-steps', { events: recorded, result: resultOf(recorded), files: { ...configFiles(), [recordingPath]: mp4() } })), configTest))
+    assert.match(recordedReport, /The run folder holds no steps file for this attempt\./)
+    assert.doesNotMatch(recordedReport, /Set recording/)
+  })
+
+  test('says no step has rows when the records cannot be read, rather than that there were none', async () => {
+    const unread = { ...files, [diagnosticsArtifact]: 'not json\n' }
+    const shown = section(await reportOf(writeFolder(root, 'steps-unread', { events, result: resultOf(events), files: unread })), configTest)
+    const first = visible(shown.split('<summary>The page as this step ended</summary>')[1] ?? '')
+    assert.match(first, /The console lines of web are not readable here\. The Console and network section below says why\./)
+    assert.doesNotMatch(first, /No console lines in this step/)
+  })
+})
+
 for (const reason of ['the field reads back masked', 'the field that received the secret is gone'] as const) {
-  test(`HTML names native resume: ${reason}`, async () => {
+  test(`HTML still reads a native resume 0.6.0 wrote: ${reason}`, async () => {
     const resumed: EventBody = { type: 'capture.resumed', testId: configTest, attemptId: 'k3v9q0x2mb', variant: { web: 'chrome' }, variantKey: 'web=chrome', session: 'web', sessionId: 'k3v9q0x2mb:web', secret: 'password', endedBy: reason === 'the field reads back masked' ? 'field_masked' : 'field_gone', reason, fromUs: 10, untilUs: 20 }
     const events = recordedRun(root, recordingRecord(), [resumed])
     const html = await reportOf(writeFolder(root, `resume-${resumed.endedBy}`, { events, result: resultOf(events), files: { ...configFiles(), [recordingPath]: mp4() } }))
-    assert.ok(visible(html).includes(`captures resumed: ${reason}`))
+    assert.ok(visible(html).includes('capture.resumed'))
   })
 }
 
-// A request a route answered whose answer was refused names who refused it: the engine the session ran on, from the
-// attempt's execution record, or Retest itself, under R1, after a secret was typed.
+// A request a route answered whose answer was refused names the engine the session ran on, from the attempt's
+// execution record.
 describe('a route answer the report says was refused', () => {
   const refusedBy = async (name: string, routeRefused: string): Promise<string> => {
     const lines = diagnosticsLines().map((line) => (line.type === 'network.failed' ? { ...line, mocked: true as const, route: "'**/api/tasks'", routeRefused } : line))
@@ -354,9 +412,24 @@ describe('a route answer the report says was refused', () => {
     assert.ok(!text.includes('Chrome refused'))
   })
 
-  test('says Retest withheld an answer it refused under R1', async () => {
-    const text = await refusedBy('route-withheld', 'R1')
-    assert.ok(text.includes("mocked by page.route('**/api/tasks'), whose answer Retest withheld under R1, so the page saw a network error"), text)
+  test('omits the long scope reason paragraph in HTML diagnostics, and keeps the Electron main-process sentence', async () => {
+    const reason = "Playwright names each request by the frame that made it, so a dedicated worker's request is recorded as its page's."
+    const events = configRun(root).map((event) =>
+      event.type === 'diagnostics.finished' && event.diagnostics.scope !== undefined
+        ? { ...event, diagnostics: { ...event.diagnostics, scope: { ...event.diagnostics.scope, reason } } }
+        : event,
+    )
+    const html = await reportOf(writeFolder(root, 'no-scope-reason', { events, result: resultOf(events), files: configFiles() }))
+    assert.equal(visible(html).includes(reason), false)
+
+    const electronEvents = configRun(root).map((event) =>
+      event.type === 'diagnostics.finished' && event.diagnostics.scope !== undefined
+        ? { ...event, diagnostics: { ...event.diagnostics, scope: { ...event.diagnostics.scope, console: { ...event.diagnostics.scope.console, notCovered: ['main_process' as const] }, reason: `An Electron app's main process runs outside its windows. ${reason}` } } }
+        : event,
+    )
+    const electronHtml = await reportOf(writeFolder(root, 'electron-scope-note', { events: electronEvents, result: resultOf(electronEvents), files: configFiles() }))
+    assert.equal(visible(electronHtml).includes("Retest does not capture the console or the requests of an Electron app's main process."), true)
+    assert.equal(visible(electronHtml).includes(reason), false)
   })
 })
 
@@ -395,6 +468,7 @@ describe('retest report and --reporter html', () => {
     const html = readFileSync(join(folder, 'report.html'), 'utf8')
     assert.match(html, /^<!doctype html>/)
     assert.match(html, /data-status="failed" data-exit-code="1" data-complete="true" data-source="result\.json"/)
+    assert.ok(visible(html).includes('The code is not shown, because this report was written after the run.'))
   })
 
   test('replaces an earlier report and leaves no temporary file behind', async () => {
@@ -461,7 +535,7 @@ describe('retest report and --reporter html', () => {
   test('retest run --reporter html is one of the reporters the run command names', async () => {
     const fake = fakeCli({ cwd: commandRoot })
     assert.equal(await fake.cli(['help', 'run']), 0)
-    assert.match(fake.stdout.text, /human, jsonl, agent or html/)
+    assert.match(fake.stdout.text, /human, jsonl, agent, html or junit/)
     assert.match(fake.stdout.text, /html prints the human report and writes report\.html in the run folder/)
   })
 })

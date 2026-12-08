@@ -122,7 +122,7 @@ describe('a test whose app has two targets', async () => {
       ],
     )
     assert.equal(record.browsers[1]?.launchOptions.logFile, join(record.folder, targetBrowserLogFile('web=beta')))
-    assert.deepEqual(record.result.browsers?.map((browser) => [browser.app, browser.target?.name]), [['web', 'stable'], ['web', 'beta']])
+    assert.deepEqual(record.result.browsers?.map((browser) => [browser.app, browser.target?.name]), [['web', 'beta'], ['web', 'stable']], 'by app, then target')
     assert.equal(record.browsers[0]?.pages[0]?.baseUrl, 'http://127.0.0.1:4173')
   })
 
@@ -1511,7 +1511,7 @@ test('fails on admin', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
     const passed = await keeping('shows the save button', 'on-failure')
     assert.equal(onlyTest(passed.result).status, 'passed')
     assert.equal(passed.held, undefined)
-    assert.equal(passed.notHeld, 'The test passed, so no page was kept.')
+    assert.equal(passed.notHeld, 'The test did not fail, so no page was kept.')
     assert.deepEqual(pagesOf(passed.browsers).map((page) => page.disposed), [true])
     assert.deepEqual(passed.browsers.map((browser) => browser.closed), [true])
 

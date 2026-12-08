@@ -14,10 +14,10 @@ import { foldCase, withoutVariables } from '../shared/environment.ts'
 import { holdOwnChild, prepareOwnedLaunch } from '../shared/process-system.ts'
 
 /**
- * A message about the file or the test running in it. Errors outside any test, and the answer to a request to close,
- * are kept by the process.
+ * A message about the file or the test running in it. Errors outside any test, the `afterAll` hooks still due, and the
+ * answer to a request to close, are kept by the process.
  */
-export type TestFileMessage = Exclude<ChildMessage, { type: 'process-error' | 'finished' }>
+export type TestFileMessage = Exclude<ChildMessage, { type: 'process-error' | 'after-all-due' | 'finished' }>
 
 /** Everything a test file's process can tell the parent. Messages are validated before they arrive here. */
 export type ProcessEvent =
@@ -99,6 +99,7 @@ export class TestFileProcess {
   #killed = false
   #closeRequested = false
   #finished = false
+  #afterAllDue: readonly string[] = []
 
   private constructor(child: ChildProcess) {
     this.#child = child
@@ -178,6 +179,11 @@ export class TestFileProcess {
     return this.#errors
   }
 
+  /** The blocks whose `afterAll` hooks have still to run in the process, as it last said. */
+  get afterAllDue(): readonly string[] {
+    return this.#afterAllDue
+  }
+
   /** Resolves once the process has exited and its messages and output have all arrived. */
   get closed(): Promise<ProcessExit> {
     return this.#closed
@@ -234,6 +240,7 @@ export class TestFileProcess {
     const message = parsed.value
     if (message.type === 'process-error') this.#errors.push(message.failure)
     else if (message.type === 'finished') this.#finishedReceived()
+    else if (message.type === 'after-all-due') this.#afterAllDue = message.blocks
     else this.#listener?.({ kind: 'message', message })
   }
 

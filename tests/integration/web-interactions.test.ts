@@ -859,7 +859,7 @@ async function signalAlerting() {
     assert.deepEqual(failedCheck.map((event) => [event.session, event.sessionId?.endsWith(':web/popup-1')]), [['web/popup-1', true]])
 
     const popupDiagnostics = linked.diagnostics?.find((summary) => summary.sessionId.endsWith(':web/popup-1'))
-    assert.deepEqual([popupDiagnostics?.console, popupDiagnostics?.network], [{ state: 'unavailable', reason: 'popups are not captured' }, { state: 'unavailable', reason: 'popups are not captured' }])
+    assert.deepEqual([popupDiagnostics?.console, popupDiagnostics?.network], [{ state: 'not_captured', reason: 'popups are not captured' }, { state: 'not_captured', reason: 'popups are not captured' }])
     assert.equal(linked.diagnostics?.find((summary) => summary.sessionId.endsWith(':web'))?.console.state, 'complete')
 
     const answered = testNamed(run, 'closes a popup whose beforeunload Retest answers')
@@ -963,8 +963,8 @@ test('refuses a secret on a popup whose origin the secret does not allow', async
     assert.equal(nested.evidenceStatus?.state, recordings[0]?.status === 'complete' ? 'partial' : 'unavailable')
     assert.deepEqual(nested.diagnostics?.map((summary) => [summary.sessionId.slice(summary.sessionId.indexOf(':') + 1), summary.console.state]), [
       ['web', 'complete'],
-      ['web/popup-1', 'unavailable'],
-      ['web/popup-1/popup-1', 'unavailable'],
+      ['web/popup-1', 'not_captured'],
+      ['web/popup-1/popup-1', 'not_captured'],
     ])
 
     const allowed = testNamed(run, 'types a secret on a popup whose origin the secret allows')
@@ -986,12 +986,10 @@ describe('routes', () => {
     stubs: 'stubs the task list, refuses the slow request and answers a task by its id',
     popup: 'a popup has routes of its own, apart from those of the page that opened it',
     unknown: 'unroute of a pattern no route was added with fails',
-    secret: 'a secret is not typed into a page a route served',
     written: 'a secret written into a long pattern or a regular expression stays a secret',
   } as const
 
   const longPattern = `**/${'a'.repeat(185)}${password}/never`
-  const formPage = '<!doctype html><title>Mocked form</title><input data-testid="secret-field" type="text"><p data-testid="echo"></p><script>document.querySelector("input").addEventListener("input", (event) => { document.querySelector("[data-testid=echo]").textContent = "typed " + event.target.value })</script>'
 
   const popupOwnRoutes = `test(${JSON.stringify(names.popup)}, async ({ page }) => {
   await page.route('**/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Opener' }]) })
@@ -1005,7 +1003,7 @@ describe('routes', () => {
   await expect(page.getByTestId('tasks')).toHaveText('Opener')
 })`
 
-  const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from '@rehearsal-labs/retest'
 
 test(${JSON.stringify(names.stubs)}, async ({ page }) => {
   await page.route('**/api/tasks', { status: 200, contentType: 'application/json', body: JSON.stringify([{ title: 'Stubbed' }]) })
@@ -1027,13 +1025,6 @@ ${popupOwnRoutes}
 test(${JSON.stringify(names.unknown)}, async ({ page }) => {
   await page.route('**/api/tasks', { body: '[]' })
   await page.unroute('**/api/task')
-})
-
-test(${JSON.stringify(names.secret)}, async ({ page }) => {
-  await page.route('**/routes/mocked-form', { contentType: 'text/html', body: ${JSON.stringify(formPage)} })
-  await page.goto('/routes/mocked-form')
-  await page.getByTestId('secret-field').fill(secret('password'))
-  await expect(page.getByTestId('echo')).toHaveText('typed nothing', { timeout: 300 })
 })
 
 test(${JSON.stringify(names.written)}, async ({ page }) => {
@@ -1085,10 +1076,6 @@ test(${JSON.stringify(names.written)}, async ({ page }) => {
     assert.equal(unknown.failure?.location?.line, 32)
     const refused = eventsOf(run.events, 'route').filter((event) => event.testId === unknown.testId && event.operation === 'remove')
     assert.deepEqual(refused.map((event) => event.failure?.class), ['usage'])
-
-    const secretTest = testNamed(run, names.secret)
-    assert.notEqual(secretTest.status, 'passed', JSON.stringify(secretTest.failure))
-    assert.doesNotMatch(secretTest.failure?.message ?? '', /typed/)
 
     assert.deepEqual(filesHolding(run.output, password), [], 'the secret reached no file of the run')
 

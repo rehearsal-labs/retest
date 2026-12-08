@@ -1,4 +1,3 @@
-import type { CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { ChildEvent, RetestEvent } from '../../src/protocol/events.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { TestResult } from '../../src/protocol/result.ts'
@@ -7,25 +6,23 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { expect } from '../../src/index.ts'
-import { CaptureSuspension, ScreenshotLoopSource } from '../../src/media/capture.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
 import { ownStartTime } from '../../src/runner/media-leftovers.ts'
 import { ServedObservations } from '../../src/runner/observations.ts'
-import { PolicedSource } from '../../src/runner/policed-source.ts'
 import { readArtifactFile } from '../../src/store/artifacts.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
-import { rebuildRecordedResult, rebuildResult } from '../../src/store/rebuild-result.ts'
+import { rebuildResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { inProcessRun } from '../support/api/in-process-run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType, newRunFolder, quickTimeouts, runSupportFiles, testNamed } from '../support/run-harness.ts'
 import { scriptedApp, scriptedTest } from '../support/scripted-process.ts'
-import { unpinnedMedia } from '../support/unpinned-host.ts'
 import { endedPid } from './native-fake-tools.ts'
-import { fakeMediaStarter, readingFields, recordProject } from './runner-recording-fakes.ts'
+import { fakeMediaStarter, recordProject } from './runner-recording-fakes.ts'
 
 describe('recording in a run', () => {
   const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
@@ -57,21 +54,6 @@ test('types a secret and fails', async ({ page }) => {
 })
 `
 
-  const signIn = `import { expect, secret, test } from '@rehearsal-labs/retest'
-
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-test('signs in and goes on', async ({ page }) => {
-  await page.goto('/login')
-  await pause(150)
-  await page.getByTestId('task-title').fill(secret('password'))
-  await pause(150)
-  await page.getByTestId('tasks-link').click()
-  await pause(150)
-  await expect(page.getByTestId('save-task')).toBeVisible()
-})
-`
-
   function config(block = ''): string {
     return `import { chromium, defineConfig } from '@rehearsal-labs/retest'
 
@@ -84,7 +66,7 @@ export default defineConfig({
 `
   }
 
-  const newTypes = new Set(['recording.started', 'recording.finished', 'media.started', 'media.failed', 'media.lost', 'media.closed', 'media.leftovers', 'capture.withheld', 'capture.resumed', 'capture.masked_entry', 'artifact.removed', 'artifact.removal_failed'])
+  const newTypes = new Set(['recording.started', 'recording.finished', 'media.started', 'media.failed', 'media.lost', 'media.closed', 'media.leftovers', 'artifact.removed', 'artifact.removal_failed'])
 
   function named(entries: readonly TestResult[], name: string): TestResult {
     const found = entries.find((each) => each.name === name)
@@ -108,13 +90,13 @@ export default defineConfig({
     const plain = tempProject({ 'retest.config.ts': config(), 'tests/tasks.retest.ts': tests })
     const off = tempProject({ 'retest.config.ts': config('recording: { record: false },'), 'tests/tasks.retest.ts': tests })
     const media = fakeMediaStarter()
-    const before = await recordProject(plain, { files: ['tests/tasks.retest.ts'], startMedia: media.start })
-    const after = await recordProject(off, { files: ['tests/tasks.retest.ts'], startMedia: media.start })
+    const before = await recordProject(plain, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: true } })
+    const after = await recordProject(off, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: true } })
 
-    test('starts no media or recording while secret withholding policy stays active', () => {
+    test('starts no media and no recording', () => {
       assert.equal(media.started.length, 0)
       for (const run of [before, after]) {
-        assert.deepEqual(run.events.filter((event) => newTypes.has(event.type)).map((event) => event.type), ['capture.withheld', 'capture.resumed'])
+        assert.deepEqual(run.events.filter((event) => newTypes.has(event.type)).map((event) => event.type), [])
         assert.ok(eventsOfType(run.events, 'test.finished').every((event) => event.evidenceStatus === undefined))
         assert.equal(eventsOfType(run.events, 'run.finished')[0]?.evidenceStatus, undefined)
         assert.equal(run.result.evidenceStatus, undefined)
@@ -133,29 +115,21 @@ export default defineConfig({
       assert.equal(before.result.exitCode, 1)
     })
 
-    test('withholds a secret failure screenshot through the withheld stretch with recording off', () => {
+    test('keeps the failure screenshot of a secret typed into a field that masks its text', () => {
       for (const run of [before, after]) {
         const secretTest = named(allTests(run.result), 'types a secret and fails')
         assert.equal(secretTest.status, 'failed')
-        assert.equal(secretTest.evidence.length, 0)
-        assert.equal(eventsOfType(run.events, 'evidence.captured').filter((event) => event.attemptId === secretTest.attemptId).length, 0)
-        const refused = eventsOfType(run.events, 'evidence.failed').filter((event) => event.attemptId === secretTest.attemptId)
-        assert.equal(refused.length, 1)
-        assert.equal(refused[0]?.reason, 'failure')
-        assert.equal(refused[0]?.withheld, 'secret_entry')
-        const withheld = eventsOfType(run.events, 'capture.withheld').filter((event) => event.attemptId === secretTest.attemptId)
-        const resumed = eventsOfType(run.events, 'capture.resumed').filter((event) => event.attemptId === secretTest.attemptId)
-        assert.equal(withheld.length, 1)
-        assert.equal(resumed.length, 1)
-        assert.ok(withheld[0] && refused[0] && resumed[0] && withheld[0].sequence < refused[0].sequence && refused[0].sequence < resumed[0].sequence)
+        assert.equal(secretTest.evidence.length, 1)
+        assert.equal(eventsOfType(run.events, 'evidence.captured').filter((event) => event.attemptId === secretTest.attemptId).length, 1)
+        assert.equal(eventsOfType(run.events, 'evidence.failed').filter((event) => event.attemptId === secretTest.attemptId).length, 0)
       }
     })
   })
 
-  describe('a run that records', { skip: unpinnedMedia }, async () => {
+  describe('a run that records', async () => {
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true, size: { width: 800, height: 600 }, fps: 10 },'), 'tests/tasks.retest.ts': tests })
     const media = fakeMediaStarter()
-    const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: media.start })
+    const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: true } })
     const results = allTests(run.result)
 
     test('starts one media process for the run, and closes it', () => {
@@ -221,21 +195,16 @@ export default defineConfig({
       }
     })
 
-    test('the secret fill withheld the session, and the failure screenshot that would have shown it', () => {
+    test("a secret typed into a field that masks its text keeps the session's frames and its failure screenshot", () => {
       const secretTest = named(results, 'types a secret and fails')
       assert.equal(secretTest.status, 'failed')
-      assert.equal(secretTest.evidence.length, 0)
-      const withheld = eventsOfType(run.events, 'evidence.failed').find((event) => event.attemptId === secretTest.attemptId)
-      assert.equal(withheld?.withheld, 'secret_entry')
-      assert.equal(secretTest.evidenceStatus?.state, 'partial')
-      assert.deepEqual(secretTest.evidenceStatus?.gaps?.map((gap) => gap.code).sort(), ['pixels_withheld', 'screenshot_withheld'])
-      const stretch = eventsOfType(run.events, 'capture.withheld').find((event) => event.attemptId === secretTest.attemptId)
-      assert.ok(stretch !== undefined)
-      assert.equal(stretch.secret, 'password')
+      assert.equal(secretTest.evidence.length, 1)
+      assert.deepEqual(secretTest.evidenceStatus, { state: 'complete' })
       const recording = media.started[0]?.recordings.find((each) => each.start.identity.attemptId === secretTest.attemptId)
-      assert.ok(recording !== undefined)
-      assert.ok(recording.frames.every((frame) => frame.timestampUs < stretch.fromUs), 'no frame from the stretch on reached the media process')
-      assert.ok(recording.gaps.some((gap) => gap.reason === 'pixels_withheld' && gap.fromUs <= stretch.fromUs), JSON.stringify(recording.gaps))
+      const fill = eventsOfType(run.events, 'action.completed').find((event) => event.attemptId === secretTest.attemptId && event.command === 'fill')
+      assert.ok(recording !== undefined && fill !== undefined)
+      assert.ok(recording.frames.some((frame) => frame.timestampUs > fill.elapsedMs * 1000), 'frames after the fill reach the video')
+      assert.deepEqual(recording.gaps, [])
     })
 
     test('an unfinished recorded run rebuilds with unavailable evidence on its test and run', () => {
@@ -257,61 +226,34 @@ export default defineConfig({
     })
 
     test('the run says its evidence, and a result rebuilt from the events equals result.json', () => {
-      assert.deepEqual(run.result.evidenceStatus, { state: 'partial', attempts: { complete: 2, partial: 1, unavailable: 0, notRequested: 0 } })
+      assert.deepEqual(run.result.evidenceStatus, { state: 'complete', attempts: { complete: 3, partial: 0, unavailable: 0, notRequested: 0 } })
       assert.deepEqual(rebuildRecordedResult(run.events), run.written)
     })
   })
 
-  describe('a secret typed, then a page that opens another document', { skip: unpinnedMedia }, async () => {
-    const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/sign-in.retest.ts': signIn })
+  describe('a secret typed into a field that shows its text, as the driver says', async () => {
+    const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/tasks.retest.ts': tests })
     const media = fakeMediaStarter()
-    const run = await recordProject(root, { files: ['tests/sign-in.retest.ts'], startMedia: media.start, fake: readingFields })
-    const [result] = allTests(run.result)
+    const run = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: media.start, fake: { fillMasks: false } })
+    const results = allTests(run.result)
 
-    test('withholds from before the first key until the field is gone with its document and a look at the page finds no field holding the secret, then starts the capture afresh and keeps its frames', () => {
-      assert.equal(result?.status, 'passed', result?.failure?.message)
-      const withheld = eventsOfType(run.events, 'capture.withheld')[0]
-      const resumed = eventsOfType(run.events, 'capture.resumed')[0]
-      assert.ok(withheld !== undefined && resumed !== undefined)
-      assert.equal(resumed.endedBy, 'field_gone')
-
-      const recording = media.started[0]?.recordings[0]
-      assert.ok(recording !== undefined)
-      const inside = recording.frames.filter((frame) => frame.timestampUs >= withheld.fromUs && frame.timestampUs <= resumed.untilUs)
-      assert.deepEqual(inside, [], 'no frame of the stretch is in the recording')
-      assert.ok(recording.frames.some((frame) => frame.timestampUs > resumed.untilUs), 'frames after the stretch are kept')
-      const page = run.browsers[0]?.framed[0]
-      assert.ok((page?.sources.length ?? 0) >= 2, 'the capture was started again after the stretch')
-      const gap = recording.gaps.find((each) => each.reason === 'pixels_withheld')
-      assert.ok(gap !== undefined && gap.fromUs <= withheld.fromUs && gap.toUs >= resumed.untilUs, JSON.stringify({ gap, withheld, resumed }))
+    test('marks its session: the failure screenshot is not kept, the video keeps every frame, the evidence stays whole, and the test keeps its failure', () => {
+      const secretTest = named(results, 'types a secret and fails')
+      assert.equal(secretTest.failure?.class, 'check_failed')
+      assert.equal(secretTest.evidence.length, 0)
+      const refused = eventsOfType(run.events, 'evidence.failed').filter((event) => event.attemptId === secretTest.attemptId)
+      assert.deepEqual(refused.map((event) => [event.reason, event.withheld]), [['failure', 'secret_entry']])
+      assert.deepEqual(secretTest.evidenceStatus, { state: 'complete' })
+      assert.equal(secretTest.recordings?.[0]?.status, 'complete')
+      const recording = media.started[0]?.recordings.find((each) => each.start.identity.attemptId === secretTest.attemptId)
+      const fill = eventsOfType(run.events, 'action.completed').find((event) => event.attemptId === secretTest.attemptId && event.command === 'fill')
+      assert.ok(recording !== undefined && fill !== undefined)
+      assert.ok(recording.frames.some((frame) => frame.timestampUs > fill.elapsedMs * 1000), 'frames after the fill reach the video')
     })
 
-    test('the recording is partial with the withheld stretch named, and the test keeps its pass', () => {
-      const record = result?.recordings?.[0]
-      assert.equal(record?.status, 'partial')
-      assert.deepEqual(record?.gaps.map((gap) => gap.code), ['pixels_withheld'])
-      assert.ok((record?.withheld?.stretches ?? 0) >= 1)
-      assert.equal(run.result.exitCode, 0)
+    test('a fill of plain text marks nothing: the other failed test keeps its failure screenshot', () => {
+      assert.equal(named(results, 'shows the wrong task').evidence.length, 1)
       assert.deepEqual(rebuildRecordedResult(run.events), run.written)
-    })
-  })
-
-  describe('a secret typed on a page that cannot read its fields, then another document', { skip: unpinnedMedia }, async () => {
-    const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/sign-in.retest.ts': signIn })
-    const media = fakeMediaStarter()
-    const run = await recordProject(root, { files: ['tests/sign-in.retest.ts'], startMedia: media.start })
-    const [result] = allTests(run.result)
-
-    test('keeps every frame withheld until the session ends, since another document is no proof the secret left the screen', () => {
-      assert.equal(result?.status, 'passed', result?.failure?.message)
-      const withheld = eventsOfType(run.events, 'capture.withheld')
-      const resumed = eventsOfType(run.events, 'capture.resumed')
-      assert.equal(withheld.length, 1)
-      assert.deepEqual(resumed.map((event) => event.endedBy), ['session_ended'])
-      const recording = media.started[0]?.recordings[0]
-      assert.ok(recording !== undefined && withheld[0] !== undefined)
-      const from = withheld[0].fromUs
-      assert.deepEqual(recording.frames.filter((frame) => frame.timestampUs >= from), [], 'no frame from the first key on is in the recording')
     })
   })
 
@@ -319,7 +261,7 @@ export default defineConfig({
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/tasks.retest.ts': tests })
     const missing = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: fakeMediaStarter({ refuse: 'spawn ENOENT' }).start })
     const required = tempProject({ 'retest.config.ts': config('recording: { record: true, required: true },'), 'tests/tasks.retest.ts': tests })
-    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], media: { executable: '/missing/retest-media' }, startMedia: fakeMediaStarter({ refuse: 'spawn /missing/retest-media ENOENT' }).start })
+    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], media: { executable: '/missing/ffmpeg' }, startMedia: fakeMediaStarter({ refuse: 'spawn /missing/ffmpeg ENOENT' }).start })
 
     test("keeps every test's outcome and names the missing evidence on each", () => {
       for (const run of [missing, strict]) {
@@ -370,7 +312,7 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  describe('a media process that crashes during a test', { skip: unpinnedMedia }, async () => {
+  describe('a media process that crashes during a test', async () => {
     const two = `import { expect, test } from '@rehearsal-labs/retest'
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -423,7 +365,7 @@ test('second', async ({ page }) => {
     })
   })
 
-  describe('a wedged media process', { skip: unpinnedMedia }, async () => {
+  describe('a wedged media process', async () => {
     const one = `import { expect, test } from '@rehearsal-labs/retest'
 
 test('saves a task', async ({ page }) => {
@@ -451,7 +393,7 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  describe('an interrupted run that records', { skip: unpinnedMedia }, async () => {
+  describe('an interrupted run that records', async () => {
     const slow = `import { test } from '@rehearsal-labs/retest'
 
 test('waits', async ({ page }) => {
@@ -485,7 +427,7 @@ test('waits', async ({ page }) => {
     })
   })
 
-  describe('leftovers of a killed run', { skip: unpinnedMedia }, async () => {
+  describe('leftovers of a killed run', async () => {
     const one = `import { expect, test } from '@rehearsal-labs/retest'
 
 test('saves a task', async ({ page }) => {
@@ -556,7 +498,7 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  test('two attempts of the same test in one run preserve both recordings', { skip: unpinnedMedia }, async () => {
+  test('two attempts of the same test in one run preserve both recordings', async () => {
     const root = tempProject({
       'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({ apps: { web: { baseUrl: 'http://127.0.0.1:4173', targets: { first: chromium({ executablePath: '/fake/chrome' }), second: chromium({ executablePath: '/fake/chrome' }) } } }, recording: { record: true } })`,
       'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('same test',async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})`,
@@ -590,212 +532,6 @@ test('saves a task', async ({ page }) => {
     assert.equal(run.events.some((event) => event.type.startsWith('recording.') || event.type.startsWith('media.')), false)
     assert.deepEqual(rebuildRecordedResult(run.events), run.written)
   })
-})
-
-describe('PolicedSource', () => {
-  const identity = { testId: 't', attemptId: 'a', app: 'web', sessionId: 'a:web' }
-  const stats: CaptureStats = { mode: 'screencast', requestedFps: 10, delivered: 0, superseded: 0, dropped: 0, problems: [] }
-  const never = <T>(): Promise<T> => new Promise(() => undefined)
-  function source(start: (capture: StartCapture) => Promise<CaptureStart>, stop: () => Promise<CaptureStats>): FrameSource {
-    return { name: 'chromium', identity, availability: () => ({ available: true, mode: 'screencast' }), start, stop }
-  }
-  async function within<T>(work: Promise<T>): Promise<T | 'hung'> {
-    let timer: NodeJS.Timeout | undefined
-    try { return await Promise.race([work, new Promise<'hung'>((resolve) => { timer = setTimeout(() => resolve('hung'), 250) })]) }
-    finally { clearTimeout(timer) }
-  }
-  const capture: StartCapture = { fps: 10, clock: () => 1000, deliver: () => undefined, ended: () => undefined, timeoutMs: 20 }
-
-  test('a restart whose old capture never stops is bounded and remains withheld', async () => {
-    const suspension = new CaptureSuspension()
-    const policed = new PolicedSource({ open: () => source(async () => ({ ok: true, mode: 'screencast' }), never), suspension, clock: capture.clock, stopTimeoutMs: 20 })
-    await policed.start(capture)
-    policed.withhold()
-    assert.equal(await within(policed.resume()), false)
-    assert.equal(suspension.suspended, true)
-    const stopped = await within(policed.stop(20))
-    assert.notEqual(stopped, 'hung')
-    assert.ok(stopped !== 'hung' && stopped.problems.length > 0)
-  })
-
-  test('stop does not wait forever for a restart whose new capture never answers', async () => {
-    let opens = 0
-    const policed = new PolicedSource({ open: () => source(() => (++opens === 1 ? Promise.resolve({ ok: true, mode: 'screencast' }) : never()), async () => stats), suspension: new CaptureSuspension(), clock: capture.clock, stopTimeoutMs: 20 })
-    await policed.start(capture)
-    policed.withhold()
-    const resumed = policed.resume()
-    await new Promise((resolve) => setImmediate(resolve))
-    assert.notEqual(await within(policed.stop(20)), 'hung')
-    assert.equal(await within(resumed), false)
-  })
-
-  test('a run cancelled while the encoder starts issues no later UI capture command', async () => {
-    let starts = 0
-    const controller = new AbortController()
-    const policed = new PolicedSource({ open: () => source(async () => { starts += 1; return { ok: true, mode: 'screencast' } }, async () => stats), suspension: new CaptureSuspension(), clock: capture.clock, stopTimeoutMs: 20, runSignal: controller.signal })
-    controller.abort('SIGINT')
-    const started = await policed.start(capture)
-    assert.equal(started.ok, false)
-    assert.equal(starts, 0)
-  })
-
-  test('a stopped screenshot loop that returns no stats retains its actual mode and rate', async () => {
-    const policed = new PolicedSource({ open: () => source(async () => ({ ok: true, mode: 'screenshot-loop' }), never), suspension: new CaptureSuspension(), clock: capture.clock, stopTimeoutMs: 20 })
-    assert.equal((await policed.start(capture)).ok, true)
-    const stopped = await policed.stop(20)
-    assert.equal(stopped.mode, 'screenshot-loop')
-    assert.equal(stopped.requestedFps, capture.fps)
-    assert.ok(stopped.problems.length > 0)
-  })
-
-  test('a stop report with problems cannot authorize new capture after a secret stretch', async () => {
-    let opens = 0
-    const suspension = new CaptureSuspension()
-    const policed = new PolicedSource({ open: () => { opens += 1; return source(async () => ({ ok: true, mode: 'screencast' }), async () => ({ ...stats, problems: ['The stop command failed; remote capture is unknown.'] })) }, suspension, clock: capture.clock, stopTimeoutMs: 20 })
-    await policed.start(capture)
-    policed.withhold()
-    assert.equal(await policed.resume(), false)
-    assert.equal(suspension.suspended, true)
-    assert.equal(opens, 1)
-    assert.ok((await policed.stop(20)).problems.length > 0)
-  })
-
-  // Lane G1 (driver-playwright-capture on WebKit on macOS, two secrets 100 ms apart): a second stretch begins while the
-  // restart after the first is still starting its new capture, which a loop of screenshots takes a while to do. That
-  // stretch stops the new capture, and its own end starts the next one, so the recording goes on after both; the capture
-  // is not ended, and nothing is let through while the second stretch lasts.
-  test('a stretch that begins while the restart after another is starting gets a restart of its own after it', async () => {
-    let opens = 0
-    const ended: string[] = []
-    const suspension = new CaptureSuspension()
-    const open = (): FrameSource => {
-      opens += 1
-      if (opens === 1) return source(async () => ({ ok: true, mode: 'screenshot-loop' }), async () => stats)
-      // A loop whose first capture is still out answers its start only once it is stopped, as given up.
-      let answer: (start: CaptureStart) => void = () => undefined
-      const started = new Promise<CaptureStart>((resolve) => {
-        answer = resolve
-      })
-      return source(opens === 2 ? () => started : async () => ({ ok: true, mode: 'screenshot-loop' }), async () => {
-        answer({ ok: false, reason: 'The capture was stopped before it started.' })
-        return stats
-      })
-    }
-    const policed = new PolicedSource({ open, suspension, clock: capture.clock, stopTimeoutMs: 20 })
-    await policed.start({ ...capture, ended: (reason) => void ended.push(reason) })
-    policed.withhold()
-    const first = policed.resume()
-    for (let turn = 0; turn < 5 && opens < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve))
-    assert.equal(opens, 2, 'the restart after the first stretch opened a new capture')
-    policed.withhold()
-    assert.equal(suspension.suspended, true, 'the second stretch withholds')
-    const second = policed.resume()
-    assert.equal(await within(first), false, 'the first restart gave way to the second stretch')
-    assert.equal(await within(second), true, 'the second stretch ended with a capture running again')
-    assert.equal(opens, 3)
-    assert.equal(suspension.suspended, false)
-    assert.deepEqual(ended, [], 'the capture was not ended')
-    assert.notEqual(await within(policed.stop(20)), 'hung')
-  })
-
-  test('run abort stops every already-running screenshot loop before any new grab', async () => {
-    const controller = new AbortController()
-    const grabs = [0, 0]
-    const sources = grabs.map((_, index) => new PolicedSource({
-      open: () => new ScreenshotLoopSource({
-        name: 'firefox',
-        identity: { ...identity, sessionId: `session-${index}` },
-        unavailable: () => undefined,
-        grabTimeoutMs: 100,
-        grab: async () => { grabs[index] = (grabs[index] ?? 0) + 1; return { ok: true, format: 'png', bytes: Uint8Array.of(1) } },
-      }),
-      suspension: new CaptureSuspension(),
-      clock: () => Math.floor(performance.now() * 1000),
-      stopTimeoutMs: 20,
-      runSignal: controller.signal,
-    }))
-    try {
-      for (const policed of sources) assert.equal((await policed.start({ ...capture, clock: () => Math.floor(performance.now() * 1000), fps: 50 })).ok, true)
-      const atAbort = [...grabs]
-      controller.abort()
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      assert.deepEqual(grabs, atAbort, 'new captures were dispatched after cancellation')
-    } finally { await Promise.all(sources.map((policed) => policed.stop(20))) }
-  })
-
-  test('a screenshot grab already out at run abort is discarded when it arrives', async () => {
-    const controller = new AbortController()
-    const arrived = Promise.withResolvers<{ ok: true; format: 'png'; bytes: Uint8Array }>()
-    const second = Promise.withResolvers<void>()
-    let grabs = 0
-    let delivered = 0
-    const policed = new PolicedSource({
-      open: () => new ScreenshotLoopSource({
-        name: 'firefox',
-        identity,
-        unavailable: () => undefined,
-        grabTimeoutMs: 100,
-        grab: async () => { if (++grabs === 1) return { ok: true, format: 'png', bytes: Uint8Array.of(1) }; second.resolve(); return arrived.promise },
-      }),
-      suspension: new CaptureSuspension(),
-      clock: () => Math.floor(performance.now() * 1000),
-      stopTimeoutMs: 20,
-      runSignal: controller.signal,
-    })
-    try {
-      assert.equal((await policed.start({ ...capture, clock: () => Math.floor(performance.now() * 1000), fps: 50, deliver: () => { delivered++ } })).ok, true)
-      assert.notEqual(await within(second.promise), 'hung')
-      controller.abort()
-      arrived.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(2) })
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      assert.equal(delivered, 1, 'the dispatched grab was delivered after cancellation')
-      assert.equal(grabs, 2, 'another grab followed cancellation')
-    } finally { arrived.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(2) }); await policed.stop(20) }
-  })
-
-  test('capture clock mapping, achieved cadence and latency survive a restarted source', async () => {
-    let stopped = 0
-    const policed = new PolicedSource({
-      open: () => source(async () => ({ ok: true, mode: 'screenshot-loop' }), async () => {
-        stopped++
-        return { mode: 'screenshot-loop', requestedFps: 10, delivered: 2, superseded: 0, dropped: 0, problems: [], startedAtUs: stopped === 1 ? 0 : 500000, stoppedAtUs: stopped === 1 ? 400000 : 1000000, clockMapping: { timestamp: 'run-arrival', targetClock: 'not-used', imageRead: 'request-to-arrival' }, achievedFps: 5, captureMs: stopped === 1 ? { count: 2, minMs: 2, meanMs: 4, maxMs: 6 } : { count: 1, minMs: 8, meanMs: 8, maxMs: 8 } }
-      }),
-      suspension: new CaptureSuspension(),
-      clock: capture.clock,
-      stopTimeoutMs: 20,
-    })
-    await policed.start(capture)
-    policed.withhold()
-    assert.equal(await policed.resume(), true)
-    const combined = await policed.stop(20)
-    assert.deepEqual(combined.clockMapping, { timestamp: 'run-arrival', targetClock: 'not-used', imageRead: 'request-to-arrival' })
-    assert.equal(combined.achievedFps, 4, 'cadence includes the withheld interval on the run clock')
-    assert.deepEqual(combined.captureMs, { count: 3, minMs: 2, meanMs: 5.3, maxMs: 8 })
-  })
-
-  for (const arrivesBeforeReply of [false, true]) {
-    test('recording readiness waits for a permitted frame and its start reply: ' + (arrivesBeforeReply ? 'frame first' : 'reply first'), async () => {
-      const answered = Promise.withResolvers<CaptureStart>()
-      const requested = Promise.withResolvers<StartCapture>()
-      let delivered = 0
-      let ready = false
-      const policed = new PolicedSource({ open: () => source((current) => { requested.resolve(current); return answered.promise }, async () => stats), suspension: new CaptureSuspension(), clock: capture.clock, stopTimeoutMs: 20 })
-      void policed.began.then(() => { ready = true })
-      const starting = policed.start({ ...capture, deliver: () => { delivered += 1 } })
-      const current = await requested.promise
-      const frame = { identity, timestampUs: 1000, format: 'jpeg' as const, bytes: Uint8Array.of(1) }
-      if (arrivesBeforeReply) current.deliver(frame)
-      else { answered.resolve({ ok: true, mode: 'screencast' }); await starting }
-      await Promise.resolve()
-      assert.equal(ready, false, 'both the first frame and the start reply are required')
-      if (arrivesBeforeReply) answered.resolve({ ok: true, mode: 'screencast' })
-      else current.deliver(frame)
-      assert.deepEqual(await within(policed.began), { ok: true, mode: 'screencast' })
-      assert.equal(delivered, 1)
-      await starting
-      await policed.stop(20)
-    })
-  }
 })
 
 describe('session evidence references', () => {

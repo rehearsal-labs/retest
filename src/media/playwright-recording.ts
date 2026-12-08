@@ -2,24 +2,24 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Frame, FrameOutcome } from './client.ts'
 import type { CaptureGap, Ended, EncoderExit, EndStatus, EvidenceReason, FrameCounts, FrameFate, FrameFormat, FrameMapEntry, FrameSequence, FrameSequenceRequest, FrameStretch, Gap, QueueStats, SequenceFrame, Started, StartRecording } from './protocol.ts'
 import { spawn } from 'node:child_process'
-import { closeSync, constants as files, copyFileSync, existsSync, linkSync, openSync, readSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, constants as files, copyFileSync, existsSync, linkSync, openSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { constants as system } from 'node:os'
 import { errorMessage } from '../protocol/failures.ts'
 import { mediaEnvironment } from './client.ts'
 import { matroskaCluster, matroskaHeader } from './playwright-matroska.ts'
-import { fitJpeg, imageSize, looksLike, recordingArguments } from './playwright-ffmpeg.ts'
+import { fitJpeg, imageSize, recordingArguments } from './playwright-ffmpeg.ts'
 import { Timeline } from './playwright-timeline.ts'
 
 // One recording of the recorder in Retest's own process (decision D37): frames come in from a source as it captured
 // them, are placed on the ticks of a constant-rate video by `Timeline`, and go to Playwright's ffmpeg one frame per
 // tick in a Matroska stream, which encodes VP9 in WebM at `<output>.webm.partial` and is linked to `<output>.webm` once
 // it is whole. Each frame taken from the queue is kept as it came in `<output>.frames`, so an AI check can ask for the
-// frames of an interval while the recording runs and after it ends. It answers as the Rust recorder's recordings do:
+// frames of an interval while the recording runs and after it ends. It answers with
 // one `Ended` per recording, with every frame's fate, the gaps, the evidence and the encoder's exit.
 
-/** Defaults a start names none of, as the Rust recorder has them (`StartRecording`). */
+/** Defaults a start names none of (`StartRecording`). */
 const defaults = { queueFrames: 60, queueBytes: 64 * 1024 * 1024, maxGapMs: 10_000, maxDurationMs: 30 * 60 * 1000, stallMs: 10_000, frameStoreBytes: 512 * 1024 * 1024 }
-// The most frames an ending lists by id, the gaps it lists and the capture gaps it lists, as the Rust recorder keeps them.
+// The most frames an ending lists by id, the gaps it lists and the capture gaps it lists.
 const frameMapLimit = 200_000
 const listedGaps = 64
 // The most stretches a frame sequence lists.
@@ -91,7 +91,7 @@ export class PlaywrightRecording {
   #over = false
   #storeFd: number | undefined
   #storeBytes = 0
-  // The capture time of the newest frame kept so far, the whole recording's, as retest-media reports it.
+  // The capture time of the newest frame kept so far, the whole recording's.
   #storedThroughUs: number | undefined
   #storeProblem: string | undefined
   #released = false
@@ -225,7 +225,7 @@ export class PlaywrightRecording {
     this.#ids.add(frame.frameId)
     if (this.#lastUs !== undefined && frame.timestampUs < this.#lastUs) return this.#skip(entry, 'out_of_order')
     // Playwright's ffmpeg decodes JPEG and no PNG, so a frame of another format cannot be encoded.
-    if (frame.format !== 'jpeg' || !looksLike('jpeg', frame.bytes)) return this.#skip(entry, 'undecodable')
+    if (frame.format !== 'jpeg' || imageSize('jpeg', frame.bytes) === undefined) return this.#skip(entry, 'undecodable')
     if (this.#firstUs !== undefined && frame.timestampUs - this.#firstUs > this.#limits.maxDurationMs * 1000) return this.#skip(entry, 'out_of_range')
     this.#firstUs ??= frame.timestampUs
     this.#lastUs = frame.timestampUs
@@ -269,10 +269,14 @@ export class PlaywrightRecording {
   }
 
   /** Ends a recording that is still running, as the recorder closes: queued frames are never encoded. */
-  stop(reason: string): void {
-    if (this.#over) return
+  stop(reason: string): boolean {
+    if (this.#over || this.#failure !== undefined) return false
     this.#fail('stopped', reason)
+    return true
   }
+
+  /** Whether the encoder has ended, waiting up to `timeoutMs`; true when none was started. */
+  async encoderGone(timeoutMs: number): Promise<boolean> { return this.#exited === undefined || (await settleWithin(this.#exited, timeoutMs)) !== undefined }
 
   /** Removes the kept frames. Returns the paths it removed. */
   release(): string[] {
@@ -437,6 +441,7 @@ export class PlaywrightRecording {
   // Puts the finished file at the recording's path, never over a file that appeared there since the start: then the
   // video stays at its partial file, named in the ending.
   #placeVideo(exit: { code: number | null; signal: NodeJS.Signals | null }): void {
+    if (this.#outputFrames === 0 || !existsSync(this.#partial) || statSync(this.#partial).size === 0) rmSync(this.#partial, { force: true })
     if (this.#outputFrames === 0) return this.#end('no_frames', 'No frame could be shown, so the recording has no video.')
     if (exit.code !== 0 || !existsSync(this.#partial) || statSync(this.#partial).size === 0) return this.#end('encoder_failed', `Playwright's ffmpeg ended with ${exit.signal === null ? `exit code ${exit.code ?? 'unknown'}` : `signal ${exit.signal}`} and wrote no video${this.#stderrNote()}.`)
     const path = this.started.path
@@ -674,7 +679,7 @@ function choose<T extends { readonly captureUs: number }>(kept: readonly T[], re
   return kept.filter((entry) => picked.has(entry))
 }
 
-/** The facts a recording's evidence is judged from, as the Rust recorder judges them (`evidence_of`). */
+/** The facts a recording's evidence is judged from. */
 export type EvidenceFacts = { readonly status: EndStatus; readonly frames: FrameCounts; readonly captureGapsReported: number; readonly gapsShortened: number; readonly endClipped: boolean; readonly frameMapOmitted: number; readonly encoderLines: number }
 
 /**

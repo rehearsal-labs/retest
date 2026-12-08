@@ -16,7 +16,7 @@ export function inDeclarationOrder(results: readonly TestResult[], tests: readon
     for (const key of keys) positions.set(resultKey(test.testId, key), positions.size)
   }
   const position = (result: TestResult): number => positions.get(resultKey(result.testId, result.variantKey ?? '')) ?? Number.POSITIVE_INFINITY
-  return [...results].sort((first, second) => position(first) - position(second))
+  return [...results].sort((first, second) => position(first) - position(second) || (first.repeat ?? 0) - (second.repeat ?? 0))
 }
 
 function resultKey(testId: string, key: string): string {

@@ -7,6 +7,10 @@ export type MetadataProcessOptions = {
   readonly command: string
   readonly args: readonly string[]
   readonly environment: Readonly<Record<string, string>>
+  /**
+   * The reading's own bound: 5 s unless set, and never more. A reading waited for without holding the thread runs to
+   * its caller's deadline instead, when it has one.
+   */
   readonly timeoutMs?: number
   /** A caller's remaining budget includes worker startup and queueing, not just the child's reading. */
   readonly deadline?: Deadline | undefined
@@ -121,7 +125,7 @@ export function readMetadataProcess(options: MetadataProcessOptions): string {
  * @example const text = await readMetadataProcessAsync({ command: '/bin/ps', args: ['-axo', 'pid='], environment: { PATH: '/usr/bin:/bin' } })
  */
 export async function readMetadataProcessAsync(options: MetadataProcessOptions): Promise<string> {
-  let query = submit(options)
+  let query = submit(options, 0, true)
   const wake = (): void => { Atomics.notify(query.control, 0) }
   // Neither the unreferenced worker nor an Atomics wait keeps Node alive. Keep this bounded query awaited even when
   // it is the host's last work, including when a failed worker can no longer notify it.
@@ -158,22 +162,25 @@ function checkCaller(query: Query, deadline: Deadline | undefined): void {
   throw new Error('The metadata query was not confirmed before its caller deadline ended or was cancelled.')
 }
 
-type Query = { readonly worker: Worker; readonly control: Int32Array; readonly output: SharedArrayBuffer; readonly deadline: number; readonly retries: number }
+type Query = { readonly worker: Worker; readonly control: Int32Array; readonly output: SharedArrayBuffer; readonly deadline: number; readonly retries: number; readonly waiting: boolean }
 
 // A query whose worker ended is asked again of a fresh worker, within its own caller's deadline. Only a worker that
 // ended by itself before it answered anything counts towards the query's few retries; a worker ended for another
 // query, or one that had answered, is replaced as before.
 function askAgain(query: Query, options: MetadataProcessOptions): Query {
   const broken = !answered.has(query.worker) && !endedForAnother.has(query.worker)
-  if (!broken) return submit(options, query.retries)
+  if (!broken) return submit(options, query.retries, query.waiting)
   if (query.retries >= workerRetries) throw new Error('The metadata worker ended before it answered the query.')
-  return submit(options, query.retries + 1)
+  return submit(options, query.retries + 1, query.waiting)
 }
 
-function submit(options: MetadataProcessOptions, retries = 0): Query {
+function submit(options: MetadataProcessOptions, retries = 0, waiting = false): Query {
   if (options.deadline?.signal?.aborted === true || options.deadline?.reached === true) throw new Error('The metadata query was not started because its caller deadline ended or was cancelled.')
   const timeoutMs = options.timeoutMs ?? queryLimitMs
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > queryLimitMs) throw new RangeError('A metadata query needs a timeout between 1 and 5000 milliseconds.')
+  // The limit keeps a reading that holds the thread, as an exit hook's does, from freezing it. One waited for without
+  // holding it runs to its caller's deadline: on a loaded host `ps` can take longer, and the caller chose that budget.
+  const boundMs = waiting && options.deadline !== undefined ? Math.max(1, options.deadline.waitToEndMs) : timeoutMs
   const outputLimit = options.outputLimit ?? metadataOutputLimit
   if (!Number.isSafeInteger(outputLimit) || outputLimit < metadataOutputLimit || outputLimit > processTableOutputLimit) throw new RangeError(`A metadata query's output limit lies between ${metadataOutputLimit} and ${processTableOutputLimit} bytes.`)
   const worker = metadataWorker()
@@ -181,7 +188,7 @@ function submit(options: MetadataProcessOptions, retries = 0): Query {
   const output = spareOutputs.get(outputLimit)?.pop() ?? new SharedArrayBuffer(initialOutputBytes, { maxByteLength: outputLimit })
   const control = new Int32Array(controlBuffer)
   const request: MetadataProcessRequest = {
-    command: options.command, args: options.args, environment: { ...options.environment, TZ: 'UTC0' }, timeoutMs,
+    command: options.command, args: options.args, environment: { ...options.environment, TZ: 'UTC0' }, timeoutMs: boundMs,
     control: controlBuffer, output,
     ...(options.deadline === undefined ? {} : { deadline: performance.timeOrigin + performance.now() + options.deadline.waitToEndMs }),
   }
@@ -192,7 +199,7 @@ function submit(options: MetadataProcessOptions, retries = 0): Query {
     discardWorker(worker)
     throw new Error('The metadata worker could not receive the query.')
   }
-  const query = { worker, control, output, deadline: Math.min(performance.now() + timeoutMs + workerAllowanceMs, request.deadline === undefined ? Infinity : request.deadline - performance.timeOrigin), retries }
+  const query = { worker, control, output, deadline: Math.min(performance.now() + boundMs + workerAllowanceMs, request.deadline === undefined ? Infinity : request.deadline - performance.timeOrigin), retries, waiting }
   inFlight.add(query)
   return query
 }

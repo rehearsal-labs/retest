@@ -1,4 +1,4 @@
-import type { RetestEvent } from '../../src/protocol/events.ts'
+import type { EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { NotEnforced } from '../../src/protocol/execution.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { HostCheckRecord } from '../../src/protocol/host-check.ts'
@@ -13,12 +13,17 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { hostCheckRecord } from '../../src/protocol/host-check.ts'
+import { truncateText } from '../../src/protocol/failures.ts'
+import { textComparison } from '../../src/protocol/text.ts'
+import { mustCheckWarning } from '../../src/protocol/warnings.ts'
+import { nearRequestFor, notFoundNearDetails } from '../../src/shared/near-match.ts'
 import { rawAccessStamp } from '../../src/protocol/raw-access.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { formatKeepCommand, shellQuote } from '../../src/reporters/commands.ts'
 import { formatDuration } from '../../src/reporters/format.ts'
+import { formatGitHubSummary } from '../../src/reporters/github.ts'
 import {
   countHostChecks,
   describeHostCheck,
@@ -33,7 +38,7 @@ import { createHumanReporter } from '../../src/reporters/human.ts'
 import { keepOffer, keepWords } from '../../src/reporters/keep-offer.ts'
 import { recordEvents } from '../../src/reporters/run-record.ts'
 import { describeNotEnforced, runTargets, unenforcedTargets } from '../../src/reporters/targets.ts'
-import { shortLocator, shortTrace, shortTraceSchema, traceHeight, traceLines, traceWidth } from '../../src/reporters/trace.ts'
+import { shortLocator, shortTrace, shortTraceSchema, traceLines, traceWidth } from '../../src/reporters/trace.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
@@ -56,6 +61,7 @@ import {
   projectFolder,
   resultOf,
   runStarted,
+  showsCount,
   stamp,
   temporaryFolder,
   timedOutRun,
@@ -85,6 +91,22 @@ import { keptRunAnswer, lineOf, runConfig, runFile, runProject } from './session
 
 const runFolder = '.retest/runs/2026-09-30T09-15-00.000Z'
 
+// The failing run, strict, where the other test passed with a warning.
+function failedAndWarnedRun(root: string): RetestEvent[] {
+  const warning = mustCheckWarning('no_checks', { file, line: 10, column: 1 })
+  const message = `1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.\n${file}:10 shows the count: R2 must-check`
+  return failingRun(root).map((event): RetestEvent => {
+    if (event.type === 'test.finished' && event.testId === showsCount) return { ...event, assertionCount: 0, warning }
+    if (event.type === 'run.finished') return { ...event, failure: { class: 'no_assertions', message, details: { rule: 'R2', warned: 1 } } }
+    return event
+  })
+}
+
+// The failing run, where the test caught its failed check and went on, so the failure names R5.
+function caughtRun(root: string): RetestEvent[] {
+  return failingRun(root).map((event) => (event.type === 'test.finished' && event.failure !== undefined ? { ...event, failure: { ...event.failure, details: { ...event.failure.details, rule: 'R5' } } } : event))
+}
+
 describe('human reporter', () => {
   const root = projectFolder()
 
@@ -97,7 +119,7 @@ describe('human reporter', () => {
     return { stdout: stdout.text, stderr: stderr.text }
   }
 
-  test('a JSONL reconstruction names every interrupted recording gap exactly', () => {
+  test('a JSONL reconstruction keeps every interrupted recording gap, its code in the result and its reason in the terminal', () => {
     const complete = recordedRun(root)
     const stopped = complete.slice(0, complete.findIndex((event) => event.type === 'recording.finished'))
     const result = rebuildResult(stopped)
@@ -106,7 +128,7 @@ describe('human reporter', () => {
     assert.equal(recording.gaps[0]?.code, 'run_stopped')
     const { stdout } = render(stopped, { result })
     for (const gap of recording.gaps) {
-      assert.ok(stdout.includes(gap.code), 'terminal identifies the exact gap code')
+      assert.ok(!stdout.includes(gap.code), 'the result keeps the code, and the terminal says the reason in words')
       assert.ok(stdout.includes(gap.message), 'terminal preserves the exact gap reason')
     }
     assert.ok(stdout.includes('unavailable'))
@@ -126,8 +148,9 @@ describe('human reporter', () => {
     const { stdout } = render(events, { result })
     for (const gap of [...gaps, ...(result.evidenceStatus.gaps ?? [])]) {
       assert.equal(stdout.split(gap.message).length - 1, 1)
-      assert.ok(stdout.includes(`${gap.code}: ${gap.message}`))
+      assert.ok(!stdout.includes(`${gap.code}:`), 'the terminal gives the reason in words, without its code')
     }
+    assert.match(stdout, /\n {2}Evidence +1 partial\n/, 'a state every attempt shares is said once')
   })
 
   test('a passing run lists each test and a summary, with no card', () => {
@@ -212,6 +235,28 @@ describe('human reporter', () => {
     assert.match(stdout, /\n {2}Exit {4}1\n\n$/)
   })
 
+  test('a failed check the test caught keeps its whole card, and says under it that it still fails the test', () => {
+    const [caught, failed] = [render(caughtRun(root)).stdout, render(failingRun(root)).stdout]
+    const note = '    R5 failure-is-final: the test caught this failure. A caught failure still fails the test.\n'
+    assert.equal(caught, failed.replace('    Check failed     toHaveText\n', `    Check failed     toHaveText\n${note}`))
+  })
+
+  test('a strict run with a failed test and a warned one prints the failure first, then the warning, once', () => {
+    const { stdout } = render(failedAndWarnedRun(root))
+    const runFailed = [
+      '  Run failed',
+      '    Warning in a strict run',
+      '    1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.',
+      '',
+      '  Warnings  1 test passed with a warning. Retest does not accept these tests as proof.',
+      '    ! examples/task.retest.ts › shows the count  examples/task.retest.ts:10',
+      '      Warning: R2 must-check',
+    ].join('\n')
+    assert.ok(stdout.indexOf('  ✗ examples/task.retest.ts › saves a task') < stdout.indexOf(runFailed), stdout)
+    assert.doesNotMatch(stdout, /No assertions/)
+    assert.match(stdout, /\n {2}Exit {4}1\n\n$/)
+  })
+
   test('says so when the source file is gone', () => {
     const elsewhere = temporaryFolder()
     const { stdout } = render(failingRun(elsewhere))
@@ -242,7 +287,7 @@ describe('human reporter', () => {
 
   test('lists tests that did not run, with the reason, and marks the run incomplete', () => {
     const { stdout } = render(lostBrowserRun(root))
-    assert.match(stdout, /\n {4}! saves a task {2}90 ms\n {4}- shows the count {2}not run\n/)
+    assert.match(stdout, /\n {4}✗ saves a task {2}90 ms\n {4}- shows the count {2}not run\n/, 'an errored test has its card\'s mark in the list')
     assert.match(stdout, /\n {4}Outcome unknown {2}click\n {4}The browser closed after the click was sent\.\n/)
     assert.match(
       stdout,
@@ -410,6 +455,35 @@ describe('agent reporter', () => {
     assert.match(lines[1] ?? '', /^unguarded examples\/task\.retest\.ts:\d+ saves a task$/)
     assert.match(lines[2] ?? '', /^ {2}click getByTestId\('save-task'\) went unguarded: Retest's guard on input was not in place in the page {2}examples\/task\.retest\.ts:\d+$/)
     assert.match(lines[3] ?? '', /^next: /)
+  })
+
+  test('a failed check the test caught keeps its whole block, and says under it that it still fails the test', () => {
+    const note = '  R5 failure-is-final: the test caught this failure. A caught failure still fails the test.\n'
+    assert.equal(render(caughtRun(root)), render(failingRun(root)).replace("  check_failed toHaveText getByTestId('saved-task')\n", `$&${note}`))
+  })
+
+  test('a strict run with a failed test and a warned one gives the failure first, then the warning, once', () => {
+    assert.equal(
+      render(failedAndWarnedRun(root)),
+      [
+        'retest: 1 failed, 1 passed with a warning (2) in 6.1s, exit 1',
+        'warning: 1 test passed with a warning. Retest does not accept these tests as proof.',
+        'fail examples/task.retest.ts:7 saves a task',
+        "  check_failed toHaveText getByTestId('saved-task')",
+        '  expected "Release checklist" received "Saving…" waited 5003ms for toHaveText, looked 14 times, limit 5000ms',
+        `  compared ${comparison}`,
+        `  screenshot ${join(runFolder, 'artifacts/saves-a-task-failure.png')}`,
+        'run failed: 1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.',
+        '  rule "R2"',
+        '  warned 1',
+        'warn examples/task.retest.ts:10 shows the count',
+        '  Warning: R2 must-check',
+        '  There are no checks in this test.',
+        '  Add an expect() on the page for what the person should see at the end.',
+        `next: npx retest inspect ${runFolder} --test "examples/task.retest.ts > saves a task" --json`,
+        '',
+      ].join('\n'),
+    )
   })
 
   test('a passing run is two lines', () => {
@@ -591,7 +665,7 @@ describe('variants and targets in human and agent reports', () => {
         '  retest 0.0.0',
         '  web  started, http://127.0.0.1:4173 answered after 2.1s',
         '',
-        '  tests/tasks.retest.ts  2 tests',
+        '  tests/tasks.retest.ts  1 test and 1 setup',
         '  started web=chromium  Chrome 154.0.7195.41',
         '    ✓ signs in (setup)  web=chromium  300 ms',
         '      saved state signed-in for web',
@@ -617,16 +691,19 @@ describe('variants and targets in human and agent reports', () => {
     )
   })
 
-  test('prints a line for each target when there are several, and counts across them', () => {
-    const stdout = human(variantRun(root))
+  test('prints a line for each target when there are several, counting setups apart as the summary does', () => {
+    // Each setup checks the page too; the Checks row counts the tests' checks only.
+    const checked = { matcher: 'toHaveURL', expected: truncateText('/'), actual: truncateText('/'), attempts: 1, durationMs: 4, judgedBy: 'parent' } as const
+    const stdout = human(variantRun(root).flatMap((event): RetestEvent[] => (event.type === 'state.saved' ? [{ ...event, type: 'assertion.passed', ...checked }, event] : [event])))
     assert.equal(
       stdout.slice(stdout.indexOf('\n  web=chromium  Chrome 154.0.7195.41  ')),
       [
         '',
-        '  web=chromium  Chrome 154.0.7195.41                        ✓ 2 passed             1.1s',
-        '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed · 1 passed  5.9s',
+        '  web=chromium  Chrome 154.0.7195.41                        ✓ 1 passed  1.1s',
+        '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed  5.9s',
         '',
-        '  Tests   1 failed · 3 passed across 2 targets',
+        '  Tests   1 failed · 1 passed across 2 targets',
+        '  Setups  2 passed',
         '  Checks  1 failed · 1 passed',
         '  Time    7.2s',
         `  Output  ${runFolder}`,
@@ -660,7 +737,7 @@ describe('variants and targets in human and agent reports', () => {
     assert.match(stdout, /\n {2}Not run\n {4}tests\/tasks\.retest\.ts › signs in {2}web=chromium\n/)
     assert.match(stdout, /\n {2}Run failed\n {4}Setup failed\n {4}The server for web did not answer/)
     assert.equal(stdout.split('did not answer').length, 3, 'once as it happened and once as the run failure')
-    assert.match(stdout, /\n {2}web=chromium {2}! 2 not run {2}0 ms\n/)
+    assert.match(stdout, /\n {2}web=chromium {2}! 1 not run {2}0 ms\n/)
   })
 
   test('colours the variant, with the same words', () => {
@@ -673,7 +750,7 @@ describe('variants and targets in human and agent reports', () => {
     assert.equal(
       agent(variantRun(root)),
       [
-        'retest: 1 failed, 3 passed (4) across 2 targets in 7.2s, exit 1',
+        'retest: 1 failed, 1 passed (2) across 2 targets, setups: 2 passed, in 7.2s, exit 1',
         'fail tests/tasks.retest.ts:10 tasks › saves a task [web=pixel (emulated)]',
         "  check_failed toHaveText getByTestId('saved-task')",
         '  expected "Release checklist" received "Saving…" waited 5003ms for toHaveText, looked 14 times, limit 5000ms',
@@ -684,11 +761,61 @@ describe('variants and targets in human and agent reports', () => {
     )
   })
 
+  test('counts tests and setups apart in the human summary, the agent first line and the GitHub summary, and omits setups when the run has none', () => {
+    const withSetup = structuredClone(resultOf(passingRun(root)))
+    const template = withSetup.files[0]?.tests[0]
+    assert.ok(template !== undefined)
+    const fiveAndSetup: RunResult = {
+      ...withSetup,
+      counts: { passed: 6, failed: 0, error: 0, notRun: 0, inconclusive: 0 },
+      files: [{
+        file: template.file,
+        collection: 'ok',
+        tests: [
+          { ...template, testId: `${template.file} > signed-in`, name: 'signed-in', setup: true },
+          ...Array.from({ length: 5 }, (_, index) => ({ ...template, testId: `${template.file} > t${index + 1}`, name: `t${index + 1}` })),
+        ],
+      }],
+    }
+    const humanOut = capture()
+    createHumanReporter({ stdout: humanOut, stderr: capture(), color: false, runFolder }).onRunEnd(fiveAndSetup)
+    assert.match(humanOut.text, /\n {2}Tests {3}5 passed\n {2}Setups {2}1 passed\n/)
+    const agentOut = capture()
+    createAgentReporter({ stdout: agentOut, runFolder }).onRunEnd(fiveAndSetup)
+    assert.equal(agentOut.text.split('\n')[0], 'retest: 5 passed (5), setups: 1 passed, in 1.9s, exit 0')
+    assert.match(formatGitHubSummary(fiveAndSetup, { record: recordEvents([]), runFolder }), /\| Tests \| Setups \| Time \| Exit \|\n\| --- \| --- \| --- \| --- \|\n\| 5 passed \| 1 passed \|/)
+    assert.equal(fiveAndSetup.counts.passed, 6, 'result.counts itself is unchanged')
+
+    const noSetupHuman = human(passingRun(root))
+    assert.doesNotMatch(noSetupHuman, /\bSetups\b/)
+    assert.doesNotMatch(agent(passingRun(root)), /\bsetups:/)
+
+    const unsteadyAndSetup: RunResult = {
+      ...withSetup,
+      status: 'unsteady',
+      counts: { passed: 1, failed: 0, error: 0, notRun: 0, inconclusive: 0, unsteady: 1 },
+      files: [{
+        file: template.file,
+        collection: 'ok',
+        tests: [
+          { ...template, testId: `${template.file} > signed-in`, name: 'signed-in', setup: true },
+          { ...template, testId: `${template.file} > flaky`, name: 'flaky', status: 'unsteady', attempts: 2 },
+        ],
+      }],
+    }
+    const unsteadyHuman = capture()
+    createHumanReporter({ stdout: unsteadyHuman, stderr: capture(), color: false, runFolder }).onRunEnd(unsteadyAndSetup)
+    assert.match(unsteadyHuman.text, /\n {2}Tests {5}0 passed\n {2}Unsteady {2}1 test did not pass at first, then passed on a retry\n {2}Setups {4}1 passed\n/)
+    const unsteadyAgent = capture()
+    createAgentReporter({ stdout: unsteadyAgent, runFolder }).onRunEnd(unsteadyAndSetup)
+    assert.equal(unsteadyAgent.text.split('\n')[0], 'retest: 1 unsteady (1), setups: 1 passed, in 1.9s, exit 0')
+  })
+
   test('agent reporter lists tests kept from running with their variant, and prints the run failure once', () => {
     assert.equal(
       agent(serverFailureRun(root)),
       [
-        'retest: 4 not run (4) across 2 targets in 1m 0s, exit 2, incomplete',
+        'retest: 2 not run (2) across 2 targets, setups: 2 not run, in 1m 0s, exit 2, incomplete',
         'run failed: setup_failed The server for web did not answer at http://127.0.0.1:4173 within 60000 ms. Its output is in logs/app-web.log.',
         'not run tests/tasks.retest.ts:3 signs in [web=chromium]',
         'not run tests/tasks.retest.ts:3 signs in [web=pixel]',
@@ -799,7 +926,7 @@ test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page
     const events: RetestEvent[] = []
     const collector: Reporter = { name: 'collector', onEvent: (event) => void events.push(event), onRunEnd: () => undefined }
     const stdout = capture()
-    const plainOption = shape.plain === false ? {} : { plain: { strict: shape.strict === true } }
+    const plainOption = shape.plain === false ? {} : { plain: { strict: shape.strict } }
     const agent = createAgentReporter({ stdout, runFolder: folder, ...plainOption })
     const options: RunOptions = {
       files: [...(shape.testFiles ?? [runFile])],
@@ -945,10 +1072,11 @@ test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page
     assert.deepEqual(offerOf(result, unknown)?.targets, entry.variant)
   })
 
-  test('formatKeepCommand names the test with its row, the config when it is not the default, the targets and --strict', () => {
-    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
-    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, row: 2, strict: false }, 'linux'), 'npx retest run "tests/checkout.retest.ts:3#2" --keep')
-    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, config: 'retest.config.ts', strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+  test('formatKeepCommand names the test with its row, the config when it is not the default, the targets, and --strict or --no-strict', () => {
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3 }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, row: 2 }, 'linux'), 'npx retest run "tests/checkout.retest.ts:3#2" --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, config: 'retest.config.ts' }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep')
+    assert.equal(formatKeepCommand({ file: 'tests/checkout.retest.ts', line: 3, strict: false }, 'linux'), 'npx retest run tests/checkout.retest.ts:3 --keep --no-strict')
     assert.equal(
       formatKeepCommand({ file: 'tests/my shop/checkout.retest.ts', line: 3, config: 'configs/shop.config.ts', targets: { web: 'beta', admin: 'stable' }, strict: true }, 'linux'),
       'npx retest run "tests/my shop/checkout.retest.ts:3" --keep --config configs/shop.config.ts --target admin=stable --target web=beta --strict',
@@ -956,7 +1084,7 @@ test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page
   })
 
   test('formatKeepCommand keeps forward slashes on Windows and keepWords counts screens', () => {
-    assert.equal(formatKeepCommand({ file: 'tests\\checkout.retest.ts', line: 3, config: 'configs\\shop.config.ts', strict: false }, 'win32'), 'npx retest run tests/checkout.retest.ts:3 --keep --config configs/shop.config.ts')
+    assert.equal(formatKeepCommand({ file: 'tests\\checkout.retest.ts', line: 3, config: 'configs\\shop.config.ts' }, 'win32'), 'npx retest run tests/checkout.retest.ts:3 --keep --config configs/shop.config.ts')
     assert.equal(keepWords(1), 'keeps the failing screen open, to look at and try a line on')
     assert.equal(keepWords(3), 'keeps the first of 3 failing screens open, to look at and try a line on')
   })
@@ -972,7 +1100,7 @@ describe('the short trace', () => {
   }
 
   function fitsOneScreen(lines: readonly string[]): void {
-    assert.ok(lines.length <= traceHeight, `${lines.length} lines, more than ${traceHeight}:\n${lines.join('\n')}`)
+    assert.ok(lines.length <= 22, `${lines.length} lines, more than 22:\n${lines.join('\n')}`)
     for (const line of lines) assert.ok([...line].length <= traceWidth, `a line of ${[...line].length} characters:\n${line}`)
   }
 
@@ -1004,7 +1132,7 @@ describe('the short trace', () => {
 
   test('reads as SURFACE part 6: the failing line, the steps, what the check saw, the console, the network, the rule and the screen', () => {
     assert.deepEqual(traceLines(lamp(), kept), [
-      'FAIL pays for a cart                     tests/checkout.retest.ts:42   0:07',
+      'Failed pays for a cart                   tests/checkout.retest.ts:42   0:07',
       '  step 1   open the shop                 passed',
       '  step 2   pay                           passed',
       '  step 3   see the paid order            failed after 5.0s',
@@ -1096,7 +1224,7 @@ describe('the short trace', () => {
     assert.equal(trace.failedStep, 40)
     const lines = traceLines(trace, kept)
     fitsOneScreen(lines)
-    assert.match(lines[0] ?? '', new RegExp(`^FAIL looks forty times +${runFile.replaceAll('.', '\\.')}:${lineOf("'Never saved")} +0:0\\d$`))
+    assert.match(lines[0] ?? '', new RegExp(`^Failed looks forty times +${runFile.replaceAll('.', '\\.')}:${lineOf("'Never saved")} +0:0\\d$`))
     assert.ok(lines.includes('  37 earlier steps left out'), lines.join('\n'))
     assert.ok(lines.some((line) => line.startsWith('  step 41  see a task that was never saved')), lines.join('\n'))
   })
@@ -1106,13 +1234,13 @@ describe('the short trace', () => {
     assert.equal(trace, undefined)
   })
 
-  test('names a test that passed with a warning as WARNING, with the rule and what to do, never as a clean pass', async () => {
+  test('names a test that passed with a warning as Warning, with the rule and what to do, never as a clean pass', async () => {
     const { trace } = await ranFolder('opens the page and checks nothing')
     assert.ok(trace !== undefined, 'a test that proved nothing has a trace')
     assert.deepEqual([trace.status, trace.rule, trace.failedStep, trace.failure], ['warned', 'R2', null, {}])
     const lines = traceLines(trace, { kind: 'not-kept', reason: 'Every test passed, so no page was kept.' })
     fitsOneScreen(lines)
-    assert.match(lines[0] ?? '', new RegExp(`^WARNING opens the page and checks nothing +${runFile.replaceAll('.', '\\.')}:${lineOf("test('opens the page and checks nothing'")} +0:0\\d$`))
+    assert.match(lines[0] ?? '', new RegExp(`^Warning opens the page and checks nothing +${runFile.replaceAll('.', '\\.')}:${lineOf("test('opens the page and checks nothing'")} +0:0\\d$`))
     assert.ok(lines.includes('  rule     R2 must-check'), lines.join('\n'))
     const warning = lines.slice(lines.findIndex((line) => line.startsWith('  warning')))
     assert.match(warning.join(' ').replace(/\s+/g, ' '), /warning R2 must-check: There are no checks in this test\. Add an expect\(\) on the page for what the person should see at the end\./)
@@ -1472,5 +1600,304 @@ describe('host check formatting and counting', () => {
     const { hostChecks, ...without } = placed
     assert.ok(hostChecks !== undefined)
     assert.deepEqual(countHostChecks([without]), [])
+  })
+})
+
+describe('failure card improvements: no Scope paragraph, near matches and R9 whole text', () => {
+  const root = projectFolder()
+  const runFolder = '.retest/runs/card-cases'
+  const at = (line: number, column = 3) => ({ file, line, column })
+  const scope = { testId: `${file} > saves a task`, attemptId: 'attempt-1', session: 'web' }
+  const pageUrl = 'http://127.0.0.1:4173/shop'
+  const pageTitle = 'Lamp shop'
+
+  function renderBoth(events: RetestEvent[]): { human: string; agent: string; trace: string } {
+    const result = resultOf(events)
+    const humanOut = capture()
+    const agentOut = capture()
+    const human = createHumanReporter({ stdout: humanOut, stderr: capture(), color: false, runFolder })
+    const agent = createAgentReporter({ stdout: agentOut, runFolder })
+    for (const event of events) {
+      human.onEvent(event)
+      agent.onEvent(event)
+    }
+    human.onRunEnd(result)
+    agent.onRunEnd(result)
+    const built = shortTrace({ result, events, runFolder })
+    const trace = built === undefined ? '' : traceLines(built, { kind: 'kept', session: 's1' }).join('\n')
+    return { human: humanOut.text, agent: agentOut.text, trace }
+  }
+
+  function cardEvents(assertion: Extract<EventBody, { type: 'assertion.failed' }>, diagnostics?: Extract<EventBody, { type: 'diagnostics.finished' }>): RetestEvent[] {
+    return stamp([
+      runStarted(root),
+      { type: 'test.started', ...scope, name: 'saves a task', file, location: at(3, 1) },
+      assertion,
+      ...(diagnostics === undefined ? [] : [diagnostics]),
+      { type: 'test.finished', ...scope, status: 'failed', durationMs: 5100, assertionCount: 1, failure: assertion.failure },
+      { type: 'run.finished', status: 'failed', exitCode: 1, complete: true, counts: { passed: 0, failed: 1, error: 0, inconclusive: 0, skipped: 0, notRun: 0 }, durationMs: 5200 },
+    ])
+  }
+
+  test('case 1: a failed check with diagnostics omits the Scope paragraph in human and agent reports', () => {
+    const failure: Failure = { class: 'check_failed', message: "getByTestId('total') has text \"$12\", expected \"$53\".", location: at(7) }
+    const assertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toHaveText',
+      locator: { by: 'testId', value: 'total' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('$53'),
+      actual: truncateText('$12'),
+      comparison: textComparison,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure,
+    }
+    const diagnostics: Extract<EventBody, { type: 'diagnostics.finished' }> = {
+      type: 'diagnostics.finished',
+      ...scope,
+      sessionId: 'attempt-1:web',
+      diagnostics: {
+        app: 'web',
+        sessionId: 'attempt-1:web',
+        path: 'diagnostics/web.jsonl',
+        scope: {
+          engine: 'chromium',
+          source: 'page_target',
+          console: { covered: ['top_level_document'], notCovered: [] },
+          network: { covered: ['top_level_document'], notCovered: [] },
+          reason: "Playwright names each request by the frame that made it, so a dedicated worker's request is recorded as its page's.",
+        },
+        console: { state: 'complete', entries: 0, errors: 0, warnings: 0, runtimeErrors: 0, handledLater: 0, dropped: 0, truncated: 0, bytes: 0 },
+        network: { state: 'complete', requests: 4, httpErrors: 0, transportFailures: 0, canceled: 0, pending: 0, outOfScope: 0, dropped: 0, truncated: 0, bytes: 200 },
+      },
+    }
+    const { human, agent } = renderBoth(cardEvents(assertion, diagnostics))
+    // The diagnostics file is named joined to the run folder the report was given, as this platform writes it.
+    const diagnosticsFile = join(runFolder, 'diagnostics/web.jsonl')
+    assert.ok(human.includes(`\n    Diagnostics      web: console empty · network 4 requests · ${diagnosticsFile}\n`), human)
+    assert.doesNotMatch(human, /Scope|Playwright names each request/)
+    assert.ok(agent.includes(`\n  diagnostics web: console empty · network 4 requests · ${diagnosticsFile}\n`), agent)
+    assert.doesNotMatch(agent, /\n {2}scope |Playwright names each request/)
+  })
+
+  test('case 2: a locator that found nothing suggests a near match from the look and omits null received/Compared', () => {
+    const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['count', 'total'] }
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'totl' }, emptyLook), { near: 'total' })
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'cuont' }, emptyLook), { near: 'count' })
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'missing' }, emptyLook), {})
+
+    const failure: Failure = {
+      class: 'not_found',
+      message: "getByTestId('totl') matched no element. Looked 13 times in 5000 ms.",
+      location: at(7),
+      details: { expected: truncateText('$53'), received: null, attempts: 13, timeoutMs: 5000, comparison: textComparison, near: 'total' },
+    }
+    const assertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toHaveText',
+      locator: { by: 'testId', value: 'totl' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('$53'),
+      actual: null,
+      comparison: textComparison,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure,
+    }
+    const { human, agent, trace } = renderBoth(cardEvents(assertion))
+    const card = human.slice(human.indexOf('    Not found'), human.indexOf(`\n\n    ${file}:7:3`))
+    assert.equal(
+      card,
+      [
+        '    Not found        toHaveText',
+        '    No element has the test id "totl". Did you mean "total"?',
+        "    Locator          getByTestId('totl')",
+        '    Page             "Lamp shop" at http://127.0.0.1:4173/shop',
+        '    Waited           5s for toHaveText, looked 13 times, limit 5s',
+      ].join('\n'),
+    )
+    assert.doesNotMatch(human, /Compared|received\s+null/)
+    assert.match(agent, /\n {2}not_found toHaveText getByTestId\('totl'\)\n {2}No element has the test id "totl"\. Did you mean "total"\?\n {2}waited 5002ms for toHaveText, looked 13 times, limit 5000ms\n/)
+    assert.doesNotMatch(agent, /compared|received null/)
+    assert.match(trace, /not_found: No element has the test id "totl"\. Did you mean "total"\?/)
+  })
+
+  test('case 3: a text check or text finder that failed because a longer text holds the words states the fact without advising to weaken the check', () => {
+    const textFailure: Failure = {
+      class: 'check_failed',
+      message: `getByTestId('status') has text "Signed in as sam. Help", expected "Signed in as sam.". Compared ${textComparison}.`,
+      location: at(7),
+      details: { expected: truncateText('Signed in as sam.'), received: truncateText('Signed in as sam. Help'), attempts: 13, timeoutMs: 5000, comparison: textComparison },
+    }
+    const checkAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toHaveText',
+      locator: { by: 'testId', value: 'status' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('Signed in as sam.'),
+      actual: truncateText('Signed in as sam. Help'),
+      comparison: textComparison,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure: textFailure,
+    }
+    const checked = renderBoth(cardEvents(checkAssertion))
+    const checkCard = checked.human.slice(checked.human.indexOf('    Check failed'), checked.human.indexOf(`\n\n    ${file}:7:3`))
+    assert.equal(
+      checkCard,
+      [
+        '    Check failed     toHaveText',
+        "    Locator          getByTestId('status')",
+        '    Page             "Lamp shop" at http://127.0.0.1:4173/shop',
+        '    - Expected       "Signed in as sam."',
+        '    + Received       "Signed in as sam. Help"',
+        '    Hint             The received text holds the expected text inside a longer text.',
+        `    Compared         ${textComparison}`,
+        '    Waited           5s for toHaveText, looked 13 times, limit 5s',
+      ].join('\n'),
+    )
+    assert.match(checked.agent, /\n {2}hint The received text holds the expected text inside a longer text\.\n/)
+    assert.doesNotMatch(checked.human + checked.agent + checked.trace, /toContainText|exact:\s*false|RegExp|these words/)
+    assert.match(checked.trace, /hint: The received text holds the expected text/)
+
+    const secretValue = { ...checkAssertion, matcher: 'toHaveValue', locator: { by: 'label', text: 'Password' }, expected: truncateText('{{password}}'), actual: truncateText('{{password}}') } as const
+    const secretHint = `The field holds the secret "password", which a test reads as {{password}}. Check for '{{password}}'.`
+    const secret = renderBoth(cardEvents(secretValue))
+    assert.ok(secret.human.includes(`    Hint             ${secretHint}`), 'a check that compared a secret value says what to check for')
+    assert.ok(secret.agent.includes(`  hint ${secretHint}`) && secret.trace.includes('hint: The field holds the secret "password"'))
+    assert.doesNotMatch(renderBoth(cardEvents({ ...secretValue, matcher: 'not.toHaveValue' })).human, /Hint/)
+    const said = 'has value "{{password}}", expected "{{password}}".'
+    const repeated: Failure = { class: 'check_failed', message: said, details: { expected: { text: '{{password}}', truncated: false, length: 11 }, also: `check_failed: ${said}` } }
+    assert.doesNotMatch(renderBoth(cardEvents({ ...secretValue, failure: repeated })).human, /\n {4}(expected|also) /, 'the card says the values and the failure once')
+
+    const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['Signed in as sam. Help', 'Lamp shop'] }
+    assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Signed in as sam.' }, emptyLook), { longerText: 'Signed in as sam. Help' })
+    const finderFailure: Failure = {
+      class: 'not_found',
+      message: "getByText('Signed in as sam.') matched no element. Looked 13 times in 5000 ms.",
+      location: at(7),
+      details: { expected: truncateText('visible'), received: null, attempts: 13, timeoutMs: 5000, longerText: 'Signed in as sam. Help' },
+    }
+    const finderAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: { by: 'text', text: 'Signed in as sam.' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 13,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure: finderFailure,
+    }
+    const finder = renderBoth(cardEvents(finderAssertion))
+    const finderCard = finder.human.slice(finder.human.indexOf('    Not found'), finder.human.indexOf(`\n\n    ${file}:7:3`))
+    assert.equal(
+      finderCard,
+      [
+        '    Not found        toBeVisible',
+        '    No element has the whole text "Signed in as sam.". A longer text holds the words: "Signed in as sam. Help".',
+        "    Locator          getByText('Signed in as sam.')",
+        '    Page             "Lamp shop" at http://127.0.0.1:4173/shop',
+        '    Waited           5s for toBeVisible, looked 13 times, limit 5s',
+      ].join('\n'),
+    )
+    assert.match(finder.agent, /\n {2}No element has the whole text "Signed in as sam\."\. A longer text holds the words: "Signed in as sam\. Help"\.\n/)
+    assert.doesNotMatch(finder.human + finder.agent + finder.trace, /Hint|hint|exact:\s*false|RegExp/)
+    assert.match(finder.trace, /No element has the whole text "Signed in as sam\."/)
+  })
+
+  test('review high points: no weakening hint for Not saved, no Did you mean for text, scoped and placeholder candidates dropped', () => {
+    const empty = (near: string[]) => ({ count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near })
+
+    // 1. "Not saved" against getByText('Saved') states only the fact, with no instruction to weaken.
+    const notSavedDetails = notFoundNearDetails({ by: 'text', text: 'Saved' }, empty(['Not saved']))
+    assert.deepEqual(notSavedDetails, { longerText: 'Not saved' })
+    const notSavedAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: { by: 'text', text: 'Saved' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 6,
+      timeoutMs: 1000,
+      durationMs: 1002,
+      location: at(7),
+      failure: { class: 'not_found', message: "getByText('Saved') matched no element. Looked 6 times in 1000 ms.", location: at(7), details: { ...notSavedDetails } },
+    }
+    const notSaved = renderBoth(cardEvents(notSavedAssertion))
+    assert.match(notSaved.human, /No element has the whole text "Saved"\. A longer text holds the words: "Not saved"\./)
+    assert.doesNotMatch(notSaved.human + notSaved.agent + notSaved.trace, /exact:\s*false|toContainText|RegExp|Hint|hint/)
+
+    // 2. "Payment accepted" against a page with "Payment rejected" prints no "Did you mean".
+    assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Payment accepted' }, empty(['Payment rejected', 'Order failed'])), {})
+    assert.equal(nearRequestFor({ by: 'role', role: 'heading', name: 'Payment accepted' }), undefined)
+    assert.equal(nearRequestFor({ by: 'label', text: 'Email' }), undefined)
+    assert.equal(nearRequestFor({ by: 'placeholder', text: 'Search' }), undefined)
+    const paymentAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: { by: 'text', text: 'Payment accepted' },
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 6,
+      timeoutMs: 1000,
+      durationMs: 1002,
+      location: at(7),
+      failure: { class: 'not_found', message: "getByText('Payment accepted') matched no element. Looked 6 times in 1000 ms.", location: at(7), details: { near: 'Payment rejected' } },
+    }
+    const payment = renderBoth(cardEvents(paymentAssertion))
+    assert.match(payment.human, /getByText\('Payment accepted'\) matched no element\./)
+    assert.doesNotMatch(payment.human + payment.agent + payment.trace, /Did you mean/)
+
+    // 3. A scoped locator (and picks, frames, equal candidates, secret placeholders) keeps the original message.
+    const scopedLocator = { by: 'text' as const, text: 'Total', within: [{ by: 'testId' as const, value: 'cart' }] }
+    assert.equal(nearRequestFor(scopedLocator), undefined)
+    assert.equal(nearRequestFor({ by: 'testId', value: 'totl', pick: 'first' }), undefined)
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'total' }, empty(['total'])), {})
+    assert.deepEqual(notFoundNearDetails({ by: 'testId', value: 'late' }, empty(['{{late}}'])), {})
+    const scopedAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
+      type: 'assertion.failed',
+      ...scope,
+      matcher: 'toBeVisible',
+      locator: scopedLocator,
+      pageUrl,
+      pageTitle,
+      expected: truncateText('visible'),
+      actual: null,
+      attempts: 14,
+      unanswered: 1,
+      timeoutMs: 5000,
+      durationMs: 5002,
+      location: at(7),
+      failure: { class: 'not_found', message: "getByTestId('cart').getByText('Total') matched no element. Looked 14 times in 5000 ms.", location: at(7), details: { longerText: 'Total due' } },
+    }
+    const scoped = renderBoth(cardEvents(scopedAssertion))
+    assert.match(scoped.human, /getByTestId\('cart'\)\.getByText\('Total'\) matched no element\./)
+    assert.doesNotMatch(scoped.human, /Total due/)
+    assert.match(scoped.human, /Waited {11}5s for toBeVisible, looked 14 times, 1 gave no answer, limit 5s/)
+    assert.match(scoped.agent, /waited 5002ms for toBeVisible, looked 14 times, 1 gave no answer, limit 5000ms/)
   })
 })

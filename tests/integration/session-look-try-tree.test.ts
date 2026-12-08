@@ -1,11 +1,11 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { TestContext } from 'node:test'
 import type { WebEngine } from '../../src/driver/contract.ts'
 import type { TreeNode } from '../../src/driver/playwright/tree.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { LookAnswer } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -20,7 +20,7 @@ import { ScreenWatch } from '../../src/session/screen-watch.ts'
 import { listAnswerSchema, lookAnswerSchema } from '../../src/session/wire.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 import { assertOk, browserPath, closeMs, goto, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { configSource, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { configSource, environmentOutsideJob, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
 type Command = { code: number | null; stdout: string; stderr: string }
@@ -35,7 +35,6 @@ const lookEmail = 'kq7v.zt3m@w9xp2lr8.test'
 const canaryPassword = 'hunter2-canary'
 const framePassword = 'frame-canary-77'
 const treeEmail = 'ada@example.com'
-const cardNumber = '5137902644183395'
 const token = 'tq4h-9wz2-rk7m-c3vx'
 const tryPassword = 'pw-canary-4471-xj'
 
@@ -62,6 +61,11 @@ const treeForm = `<!doctype html><html><head><title>Sign in · Tree test</title>
 <main>
 <h1>Sign in</h1>
 <p role="alert">Wrong password</p>
+<p>Items: <span data-testid="count">2</span></p>
+<p data-testid="who">Signed in as <b data-testid="user">${treeEmail}</b></p>
+<p hidden>Hidden note</p>
+<p>${'A long note. '.repeat(20)}</p>
+<table><tr><th>Lamp</th><th>Price</th></tr><tr data-testid="row-1"><td>Desk</td><td data-testid="price">$47</td></tr></table>
 <form aria-label="Sign in">
 <label>Email <input name="email" value="${treeEmail}"></label>
 <label>Password <input id="password" type="password" name="password" value="${canaryPassword}"></label>
@@ -73,33 +77,48 @@ const treeForm = `<!doctype html><html><head><title>Sign in · Tree test</title>
 <iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
 </main></body></html>`
 
-// A sign-in form whose "show password" button turns the password field to text, as many apps' forms do, and a web
-// component with a password field of its own in an open shadow root, which its own button turns to text.
-const togglePage = `<!doctype html><title>Toggle</title>
-<label>Password <input id="pw" type="password" value="${canaryPassword}"></label>
-<button type="button" onclick="document.getElementById('pw').type = 'text'">Show password</button>
-<pin-field></pin-field>
-<script>
-  customElements.define('pin-field', class extends HTMLElement {
-    connectedCallback() {
-      const root = this.attachShadow({ mode: 'open' })
-      root.innerHTML = '<label>PIN <input id="pin" type="password" value="${framePassword}"></label><button type="button">Show PIN</button>'
-      root.querySelector('button').addEventListener('click', () => { root.getElementById('pin').type = 'text' })
-    }
-  })
-</script>`
+// The text a look lists, page by page as the review of 0.7.0 found it (A to H): a value holding a quote, a value split
+// across two elements with test ids, the closed parts of a row, text around a link or a strong word, and text no person
+// can see. Each value is made up, at least ten characters, so a part of it would be found too.
+const quoteSecret = 'qu"ote-7Rk2vX9m'
+const splitSecret = ['split-W3n', 'q8Lz-5Tc'] as const
+const rowSecret = 'row-pw-Hn4c8Qz2'
+const optionSecret = 'option-Vb7e2Kx9'
+const frameSecret = 'frame-Tq5w3Mz8'
+const hiddenSecret = 'hidden-Pz6r4Ny1'
+const casesPage = `<!doctype html><title>Cases · Tree test</title>
+<h1>Cart</h1>
+<p>Items: <span data-testid="count">2</span></p>
+<p>Total: <span data-testid="total">$12</span></p>
+<p>Read the <a href="/terms">terms</a> before paying.</p>
+<p>Cart total <strong>$46.00</strong></p>
+<p data-testid="quoted">Your code is <b data-testid="code">${quoteSecret}</b> today</p>
+<p>Key: <span data-testid="key-a">${splitSecret[0]}</span><span data-testid="key-b">${splitSecret[1]}</span></p>
+<table><tr><td>Pass</td><td><input type="password" value="${rowSecret}"></td><td><select><option>${optionSecret}</option><option selected>Small</option></select></td><td><iframe srcdoc="<p>${frameSecret}</p>"></iframe></td></tr>
+<tr aria-label="Order 1"><td>Desk lamp</td><td>$32</td></tr><tr data-testid="order-2"><td>Floor lamp</td><td data-testid="price-2">$47</td></tr></table>
+<div role="row">Prefix <span role="cell">A</span></div>
+<p style="width: 0; height: 0; overflow: hidden">Zero ${hiddenSecret}</p>
+<p style="opacity: 0">Clear ${hiddenSecret}</p>
+<p style="position: absolute; left: -9999px">Away ${hiddenSecret}</p>
+<p>Saved</p><button>Saved</button><p data-testid="status">Saved</p>`
 
-// A card number field that groups what is typed into it in fours, as many checkouts do, and a field beside it that
-// holds no secret.
-const cardPage = `<!doctype html><title>Card</title>
-<label>Card number <input id="card" autocomplete="off"></label>
-<label>Name <input value="Ada"></label>
-<script>
-  const card = document.getElementById('card')
-  card.addEventListener('input', () => { card.value = card.value.replace(/\\D/g, '').replace(/(\\d{4})(?=\\d)/g, '$1 ') })
-</script>`
+// The later reviews' pages: a list's option and what has a line of its own inside a line, a region whose name holds a
+// secret, a secret split between a text and a link, a list whose role has a space after it, a data list and a frame's
+// fallback text inside a line, text after many hidden lines, and text in a region past the element limit.
+const reviewCanaries = { option: 'canary-lb-8841x', region: 'canary-rg-8841x', spaced: 'canary-sp-8841x', data: 'canary-dl-8841x', fallback: 'canary-fb-8841x' } as const
+const linkSplit = ['bp7lk-first', 'bp7lk-second'] as const
+const reviewPage = `<!doctype html><title>Review · Tree test</title>
+<h1>Review</h1>
+<table><tr><td>Pick <div role="listbox" aria-label="Choice"><div role="option" aria-selected="true">Chosen</div><div role="option" data-testid="unselected-opt">${reviewCanaries.option}</div></div></td></tr></table>
+<p>State <output data-testid="out">ready</output></p>
+<p>Do <span role="button" data-testid="rbtn">Act</span> now</p>
+<section aria-label="Sec ${reviewCanaries.region}"><p>Inside text</p><button>Go</button></section>
+<p>Key ${linkSplit[0]}<a href="/next">${linkSplit[1]}</a></p>
+<p>Size <span role="listbox " aria-label="Sizes"><span role="option" aria-selected="true">Medium</span><span role="option" data-testid="size-large">${reviewCanaries.spaced}</span></span> now<datalist id="sizes"><option>${reviewCanaries.data}</option></datalist><iframe title="Size help" srcdoc="<p>Help</p>">${reviewCanaries.fallback}</iframe></p>`
+const ghostsPage = `<!doctype html><title>Ghosts</title><h1>Ghosts</h1>${'<p style="opacity: 0">Ghost</p>'.repeat(45)}<p>Seen after the ghosts</p>`
+const latePage = `<!doctype html><title>Late</title><button>First</button><button>Second</button><section aria-label="Late part"><p>Late text</p></section><p>Last text</p>`
 
-const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}`
+const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}${Array.from({ length: 50 }, (_, index) => `<p>Note <b data-testid="note-${index + 1}">${index + 1}</b></p>`).join('')}`
 
 const signUpPage = `<!doctype html><title>Sign up · Try test</title>
 <h1>Sign up</h1>
@@ -111,15 +130,6 @@ const signUpPage = `<!doctype html><title>Sign up · Try test</title>
 <button type="button" data-testid="twice" ondblclick="document.querySelector('[data-testid=said]').textContent = 'Clicked twice'">Twice</button>
 <p data-testid="said">Not yet</p>
 </form>`
-
-// A password field whose value no secret holds. The page's script joins it from pieces shorter than the canary search's
-// ten characters, so the page the browser may cache holds no part of it: what the search finds, Retest wrote.
-const passwordPage = `<!doctype html><title>Sign in · Try test</title>
-<h1>Sign in</h1>
-<form aria-label="Sign in">
-<label>Password <input type="password" data-testid="password"></label>
-</form>
-<script>document.querySelector('[data-testid=password]').value = ${JSON.stringify([tryPassword.slice(0, 5), tryPassword.slice(5, 10), tryPassword.slice(10)])}.join('')</script>`
 
 // A field that takes none of the text a fill types, in each engine's own way, as the driver's fill-words test makes it:
 // a beforeinput listener cancels the text where the browser lets it; on Firefox, whose fill is one composition no
@@ -140,8 +150,7 @@ const refusingPage = `<!doctype html><meta charset="utf-8"><title>Refusing · Tr
 const marker = 'marker-door-k8vq3'
 const madeMarker = `[${marker.split('-').map((part) => JSON.stringify(part)).join(', ')}].join('-')`
 
-// The first test types the secret, then fails at its check, so the run keeps the screen. The second passes one value
-// check on the password field and fails another, so its trace and its run folder hold both checks. The third fills the
+// The first test types the secret, then fails at its check, so the run keeps the screen. The second fills the
 // refusing field, so its run fails on the fill and keeps that screen.
 const signUp = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
@@ -149,12 +158,6 @@ test('signs up', async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('code').fill(secret('code'))
   await expect(page.getByTestId('said')).toHaveText('Signed up', { timeout: 1000 }) // fails on purpose, well within the test's time
-})
-
-test('checks the password', async ({ page }) => {
-  await page.goto('/password')
-  await expect(page.getByTestId('password')).not.toHaveValue('')
-  await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 }) // fails on purpose, well within the test's time
 })
 
 test('signs in with a name the page refuses', async ({ page }) => {
@@ -207,14 +210,14 @@ function shown(t: TestContext, what: string, command: Command): void {
 }
 
 function treeLine(node: TreeNode): string {
-  return [`${'  '.repeat(node.depth)}${node.role}`, node.name === '' ? '' : ` "${node.name}"`, node.states.length === 0 ? '' : ` [${node.states.join(', ')}]`, node.valueWithheld === undefined ? '' : ` value withheld (${node.valueWithheld})`, node.value === undefined ? '' : `: ${node.value}`].join('')
+  return [`${'  '.repeat(node.depth)}${node.role}`, node.name === '' ? '' : ` "${node.name}"`, node.states.length === 0 ? '' : ` [${node.states.join(', ')}]`, node.value === undefined ? '' : `: ${node.value}`].join('')
 }
 
 // --- Session look & try (session-look-try) ---
 
 for (const engine of engines) {
   const on = engine === 'chromium' ? '' : `, on ${engineLabels[engine]}`
-  test(`an opened session: try opens the page and types a secret by name, look reads it with no value of a secret or a password${on}`, { timeout: 600_000 }, (t) => runLookTrySession(t, engine))
+  test(`an opened session: try opens the page and types a secret by name, look redacts the secret${on}`, { timeout: 600_000 }, (t) => runLookTrySession(t, engine))
 }
 
 async function runLookTrySession(t: TestContext, engine: WebEngine): Promise<void> {
@@ -225,7 +228,7 @@ async function runLookTrySession(t: TestContext, engine: WebEngine): Promise<voi
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), DOOR_EMAIL: lookEmail } }
+  const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), DOOR_EMAIL: lookEmail } }
   const browsers: number[] = []
   const holders: number[] = []
   const printed: string[] = []
@@ -264,11 +267,11 @@ async function runLookTrySession(t: TestContext, engine: WebEngine): Promise<voi
   shown(t, 'retest session look', look)
   assert.equal(look.code, 0, look.stderr)
   assert.match(look.stdout, new RegExp(`\\n {2}page {5}${site.url.replaceAll('.', '\\.')}/ {2}"Sign in · Door test"\\n`))
-  assert.match(look.stdout, /\n {13}textbox "Email" \[secret\]: value withheld\n/, 'the field Retest typed the secret into says its value is withheld, whatever the page made of it')
-  assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'a password field says its value is withheld, never what it holds')
+  assert.match(look.stdout, /\n {13}textbox "Email": \{\{email\}\}\n/, 'the field Retest typed the secret into shows its name, never its value')
+  assert.match(look.stdout, new RegExp(`\\n {13}textbox "Password": ${canaryPassword}\\n`), 'a password field shows its plain value')
   assert.match(look.stdout, /\n {11}form "Sign in"\n/)
   for (const [what, text] of [['the fill', typed.stdout], ['the look', look.stdout]] as const) {
-    for (const value of [lookEmail, canaryPassword]) assert.equal(text.includes(value), false, `${what} holds nothing of ${value}`)
+    assert.equal(text.includes(lookEmail), false, `${what} holds nothing of ${lookEmail}`)
   }
   assert.deepEqual(filesHolding(folder, lookEmail, locked), [], "while the session is open, no file of the project holds the secret's value, the browser's profile and the holder's files included, but for what the browser holds for itself alone")
 
@@ -296,7 +299,7 @@ test('an opened session gives back no check that passed on a locator nothing in 
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
+  const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
   const holders: number[] = []
   const browsers: number[] = []
   t.after(() => {
@@ -337,11 +340,11 @@ test('an opened session gives back no check that passed on a locator nothing in 
   await waitFor('the holder to end with its last session', () => !holders.some(isRunning), 30_000)
 })
 
-// --- Accessibility tree & secret withholding across engines (session-tree, 1 shared browser per engine) ---
+// --- Accessibility tree across engines (session-tree, 1 shared browser per engine) ---
 
 for (const engine of engines) {
   test(`the page's tree on the Playwright driver, ${engine}`, async (t) => {
-    const site = await servePages(t, { '/form': treeForm, '/many': manyPage, '/toggle': togglePage, '/card': cardPage })
+    const site = await servePages(t, { '/form': treeForm, '/many': manyPage, '/cases': casesPage, '/review': reviewPage, '/ghosts': ghostsPage, '/late': latePage })
     const folder = await browserScratchFolder(t)
     const program = engine === 'chromium' ? { executablePath: browserPath() } : {}
     const browser = await launchPlaywright({ engine, ...program, headless: true, logFile: join(folder, 'browser.log') }, setupMs)
@@ -354,66 +357,147 @@ for (const engine of engines) {
       return page
     }
 
-    await t.test('lists what a person can act on and what announces itself, and no password field holds its value', async (sub) => {
+    await t.test('lists what a person can act on, what announces itself and the text none of them shows, and reads no frame', async (sub) => {
       const page = await newPage(sub)
       assertOk(await goto(page, '/form'))
-      const read = await page.readTree({ limit: 60 }, 10_000)
+      const read = await page.readTree({ limit: 60, texts: 40 }, 10_000)
       assert.ok(read.ok, read.ok ? '' : read.failure.message)
       const lines = read.tree.nodes.map(treeLine)
       sub.diagnostic(lines.join('\n'))
-      for (const expected of ['navigation "Main"', '  link "Home"', 'heading "Sign in" [level=1]', 'alert: Wrong password', 'form "Sign in"', `  textbox "Email": ${treeEmail}`, '  textbox "Password" value withheld (password)', '  checkbox "Remember me" [checked]', '  button "Sign in"', 'region "Cookies"', '  button "Only necessary cookies"']) {
+      const expectedLines = [
+        'navigation "Main"',
+        '  link "Home"',
+        'heading "Sign in" [level=1]',
+        'alert: Wrong password',
+        'text "Items: 2"',
+        '  text "2" [testId=count]',
+        `text "Signed in as ${treeEmail}" [testId=who]`,
+        `  text "${treeEmail}" [testId=user]`,
+        'row "Lamp Price"',
+        'row "Desk $47" [testId=row-1]',
+        '  text "$47" [testId=price]',
+        'form "Sign in"',
+        `  textbox "Email": ${treeEmail}`,
+        `  textbox "Password": ${canaryPassword}`,
+        '  checkbox "Remember me" [checked]',
+        '  button "Sign in"',
+        'region "Cookies"',
+        '  button "Only necessary cookies"',
+      ]
+      for (const expected of expectedLines) {
         assert.ok(lines.includes(expected), `the tree holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
       }
-      assert.ok(lines.includes('button "•••"'), `a password's value that names another element is taken out of its name:\n${lines.join('\n')}`)
+      assert.deepEqual(lines.filter((each) => /^ *text "(Email|Password|Remember me|Hidden note)"/.test(each)), [], 'a label is not listed again, and hidden text not at all')
       assert.ok(lines.some((each) => each.startsWith('iframe')), 'a frame is listed')
       assert.equal(lines.some((each) => each.includes('Frame secret') || each.includes('Help"')), false, "a frame's content is not read")
-      const whole = JSON.stringify(read)
-      for (const value of [canaryPassword, framePassword]) assert.equal(whole.includes(value), false, `no line holds ${value}`)
+      assert.equal(JSON.stringify(read).includes(framePassword), false, `no line holds ${framePassword}`)
       assert.equal(read.tree.left, 0)
+    })
+
+    await t.test("lists each text whole, as a locator finds it, with what is inside under it, and redacts it before a cut or a test id's line", async (sub) => {
+      const page = await newPage(sub)
+      const redactor = new Redactor()
+      redactor.learn('quoted', quoteSecret)
+      redactor.learn('split', splitSecret.join(''))
+      redactor.learn('rowPassword', rowSecret)
+      const watch = await ScreenWatch.start(page, (each) => redactor.redact(each), 10_000)
+      sub.after(() => watch.stop())
+      assertOk(await goto(page, '/cases'))
+      const raw = await page.readTree({ limit: 60, texts: 40 }, 10_000)
+      assert.ok(raw.ok, raw.ok ? '' : raw.failure.message)
+      const answer = await lookAt({ id: 's1', app: 'web', page, redactor, readWithinMs: 10_000, watch, looked: false }, {}, undefined)
+      assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+      const look = parse(lookAnswerSchema, answer.answer)
+      assert.ok(look.ok && look.value.tree.state === 'read')
+      const lines = look.value.tree.lines.map(treeLine)
+      const text = answerText({ call: 'look', args: {} }, answer, Date.now()).text
+      sub.diagnostic(text)
+      const expectedLines = [
+        'text "Items: 2"',
+        '  text "2" [testId=count]',
+        'text "Total: $12"',
+        '  text "$12" [testId=total]',
+        'text "Read the terms before paying."',
+        '  link "terms"',
+        'text "Cart total $46.00"',
+        'text "Your code is {{quoted}} today" [testId=quoted]',
+        '  text [testId=code]',
+        'text "Key: {{split}}"',
+        '  text [testId=key-a]',
+        '  text [testId=key-b]',
+        // A row's line is its name, as getByRole('row', { name }) matches it: a password field's value and a list's chosen option.
+        'row "Pass {{rowPassword}} Small"',
+        'row "Order 1"',
+        'row "Floor lamp $47" [testId=order-2]',
+        '  text "$47" [testId=price-2]',
+        'row "Prefix A"',
+        'text "Saved" [testId=status]',
+      ]
+      for (const expected of expectedLines) assert.ok(lines.includes(expected), `the look holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
+      assert.equal(lines.filter((each) => each === 'text "Saved"').length, 0, 'a text a button printed shows is not listed again, unless a test id is on it')
+      for (const value of [quoteSecret, splitSecret.join(''), rowSecret, optionSecret, frameSecret, hiddenSecret]) {
+        assert.equal(textHolds(text, value) || textHolds(JSON.stringify(look.value), value), false, `the look holds nothing of ${value}`)
+      }
+      for (const part of splitSecret) assert.equal(JSON.stringify(look.value).includes(part), false, `no line holds the part ${part}`)
+      const rawLines = raw.tree.nodes.map(treeLine)
+      for (const value of [optionSecret, frameSecret, hiddenSecret]) assert.equal(rawLines.some((each) => each.includes(value)), false, `no line read holds ${value}`)
+      // Each line's locator finds the one element the line is: by its text, by its test id, and a row by its name.
+      const found = async (locator: LocatorRecipe): Promise<number> => {
+        const result = await page.execute({ kind: 'observe', locator }, 5000)
+        return result.ok && result.kind === 'observe' ? result.observation.count : -1
+      }
+      const texts = ['Items: 2', 'Total: $12', 'Read the terms before paying.', 'Cart total $46.00']
+      const testIds = ['count', 'total', 'order-2', 'price-2']
+      const rows = [`Pass ${rowSecret} Small`, 'Order 1', 'Floor lamp $47', 'Prefix A']
+      const counts = await Promise.all([...texts.map((each) => found({ by: 'text', text: each })), ...testIds.map((each) => found({ by: 'testId', value: each })), ...rows.map((each) => found({ by: 'role', role: 'row', name: each }))])
+      assert.deepEqual(counts, [...texts, ...testIds, ...rows].map(() => 1), `each locator finds one element: ${JSON.stringify(counts)}`)
+    })
+
+    await t.test("lists nothing a list, a frame or a status already shows, keeps a region's lines, and empties the lines under a hidden secret", async (sub) => {
+      const page = await newPage(sub)
+      const redactor = new Redactor()
+      redactor.learn('region', reviewCanaries.region)
+      redactor.learn('linkSplit', linkSplit.join(''))
+      const watch = await ScreenWatch.start(page, (each) => redactor.redact(each), 10_000)
+      sub.after(() => watch.stop())
+      assertOk(await goto(page, '/review'))
+      const answer = await lookAt({ id: 's1', app: 'web', page, redactor, readWithinMs: 10_000, watch, looked: false }, {}, undefined)
+      assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+      const look = parse(lookAnswerSchema, answer.answer)
+      assert.ok(look.ok && look.value.tree.state === 'read')
+      const lines = look.value.tree.lines.map(treeLine)
+      sub.diagnostic(lines.join('\n'))
+      for (const expected of ['row "Pick Chosen"', 'text "State ready"', 'region "Sec {{region}}"', '  text "Inside text"', '  button "Go"', 'text "Key {{linkSplit}}"', '  link', 'text "Size Medium now"']) {
+        assert.ok(lines.includes(expected), `the look holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
+      }
+      for (const value of [...Object.values(reviewCanaries), ...linkSplit]) assert.equal(textHolds(JSON.stringify(look.value), value), false, `no line holds ${value}`)
+      assert.equal(lines.some((each) => ['[testId=out]', '[testId=rbtn]', '[testId=size-large]'].some((id) => each.includes(id))), false, 'what has a line of its own, a list included, has no test id line under the text')
+      assertOk(await goto(page, '/ghosts'))
+      const ghosts = await page.readTree({ limit: 60, texts: 40 }, 10_000)
+      assert.ok(ghosts.ok, ghosts.ok ? '' : ghosts.failure.message)
+      assert.deepEqual(ghosts.tree.nodes.map(treeLine), ['heading "Ghosts" [level=1]', 'text "Seen after the ghosts"'], 'hidden lines take none of the limit')
+      assertOk(await goto(page, '/late'))
+      const late = await page.readTree({ limit: 2, texts: 40 }, 10_000)
+      assert.ok(late.ok, late.ok ? '' : late.failure.message)
+      assert.deepEqual([late.tree.nodes.map(treeLine), late.tree.left], [['button "First"', 'button "Second"', 'text "Late text"', 'text "Last text"'], 1], 'the text of a region past the limit moves up with it')
     })
 
     await t.test('is cut at its limit with a count of the rest, and narrowed to one part, which must match one element', async (sub) => {
       const page = await newPage(sub)
       assertOk(await goto(page, '/many'))
-      const cut = await page.readTree({ limit: 60 }, 10_000)
+      const cut = await page.readTree({ limit: 60, texts: 40 }, 10_000)
       assert.ok(cut.ok, cut.ok ? '' : cut.failure.message)
-      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [60, 16], 'a heading and 75 links: 60 kept, 16 counted')
+      // 50 notes, a test id under each: 20 kept with theirs, the other 30 counted without theirs.
+      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [100, 46], 'a heading and 75 links: 60 kept, 16 counted; the notes: 40 lines kept, 30 counted')
+      assert.deepEqual(cut.tree.nodes.slice(-2).map(treeLine), ['text "Note 20"', '  text "20" [testId=note-20]'])
       assertOk(await goto(page, '/form'))
-      const part = await page.readTree({ within: { by: 'role', role: 'region', name: 'Cookies' }, limit: 60 }, 10_000)
+      const part = await page.readTree({ within: { by: 'role', role: 'region', name: 'Cookies' }, limit: 60, texts: 40 }, 10_000)
       assert.ok(part.ok, part.ok ? '' : part.failure.message)
       assert.deepEqual(part.tree.nodes.map(treeLine), ['region "Cookies"', '  button "Only necessary cookies"', '  button "Accept all cookies"'])
-      const none = await page.readTree({ within: { by: 'role', role: 'dialog' }, limit: 60 }, 10_000)
+      const none = await page.readTree({ within: { by: 'role', role: 'dialog' }, limit: 60, texts: 40 }, 10_000)
       assert.deepEqual(none.ok ? undefined : none.failure.class, 'not_found')
-      const several = await page.readTree({ within: { by: 'role', role: 'button' }, limit: 60 }, 10_000)
+      const several = await page.readTree({ within: { by: 'role', role: 'button' }, limit: 60, texts: 40 }, 10_000)
       assert.deepEqual(several.ok ? undefined : several.failure.class, 'ambiguous')
-    })
-
-    await t.test('a field a "show password" button turned to text keeps its value withheld, as every look withholds it (R1, D143)', async (sub) => {
-      const page = await newPage(sub)
-      assertOk(await goto(page, '/toggle'))
-      const before = await page.readTree({ limit: 60 }, 10_000)
-      assert.ok(before.ok, before.ok ? '' : before.failure.message)
-      assert.ok(before.tree.nodes.map(treeLine).includes('textbox "Password" value withheld (password)'))
-      assert.ok(before.tree.nodes.map(treeLine).includes('textbox "PIN" value withheld (password)'), 'a password field in an open shadow root is one')
-      assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show password' } }, 10_000))
-      assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show PIN' } }, 10_000))
-      const after = await page.readTree({ limit: 60 }, 10_000)
-      assert.ok(after.ok, after.ok ? '' : after.failure.message)
-      const lines = after.tree.nodes.map(treeLine)
-      for (const field of ['Password', 'PIN']) assert.ok(lines.includes(`textbox "${field}" value withheld (password)`), `the field shown as text is still a password field:\n${lines.join('\n')}`)
-      for (const value of [canaryPassword, framePassword]) assert.equal(JSON.stringify([before, after]).includes(value), false, `no look holds ${value}`)
-    })
-
-    await t.test('a field Retest typed a secret into keeps its value out of the tree, however the page changed the text (R1)', async (sub) => {
-      const page = await newPage(sub)
-      assertOk(await goto(page, '/card'))
-      assertOk(await page.execute({ kind: 'fill', locator: { by: 'label', text: 'Card number' }, value: cardNumber, secret: 'card', allowedOrigins: [site.url] }, 10_000))
-      const read = await page.readTree({ limit: 60 }, 10_000)
-      assert.ok(read.ok, read.ok ? '' : read.failure.message)
-      const lines = read.tree.nodes.map(treeLine)
-      assert.ok(lines.includes('textbox "Card number" value withheld (secret)'), `the field Retest typed the secret into is withheld:\n${lines.join('\n')}`)
-      assert.ok(lines.includes('textbox "Name": Ada'), `a field with no secret shows its value:\n${lines.join('\n')}`)
-      for (const formatted of reformattedForms(cardNumber)) assert.equal(textHolds(JSON.stringify(read), formatted), false, `the tree holds nothing of ${formatted}`)
     })
 
     await t.test("a look's part named by its test id reads the attribute the config names, and data-testid with none (C-004)", async (sub) => {
@@ -432,7 +516,7 @@ for (const engine of engines) {
       assert.equal(unnamed.ok ? undefined : unnamed.failure.class, 'not_found', 'with no attribute a test id is data-testid, which the page does not have')
     })
 
-    await t.test('the look a door prints of the page: the tree, a secret replaced by its name, and why there are no records yet', async (sub) => {
+    await t.test('the look a door prints of the page: the tree and the text, a secret replaced by its name, and why there are no records yet', async (sub) => {
       const page = await newPage(sub)
       const redactor = new Redactor()
       redactor.learn('email', treeEmail)
@@ -448,14 +532,17 @@ for (const engine of engines) {
       for (const each of text.split('\n')) sub.diagnostic(each)
       assert.match(text, /\n {2}page {5}http:\/\/127\.0\.0\.1:\d+\/form {2}"Sign in · Tree test"\n/)
       assert.match(text, /\n {13}textbox "Email": \{\{email\}\}\n/)
-      assert.match(text, /\n {13}textbox "Password" \[password\]: value withheld\n/)
-      for (const value of [canaryPassword, framePassword, treeEmail]) assert.equal(text.includes(value) || JSON.stringify(look.value satisfies LookAnswer).includes(value), false, `the look holds nothing of ${value}`)
+      assert.match(text, /\n {11}text "Signed in as \{\{email\}\}" \[testId=who\]\n {13}text \[testId=user\]\n/, 'a line inside a line the redactor changed keeps only its test id')
+      const long = look.value.tree.state === 'read' ? look.value.tree.lines.find((each) => each.name.startsWith('A long note.')) : undefined
+      assert.deepEqual([[...(long?.name ?? '')].length, long?.name.endsWith('…')], [120, true], 'a text is cut at 120 characters, with a mark')
+      assert.match(text, new RegExp(`\\n {13}textbox "Password": ${canaryPassword}\\n`))
+      for (const value of [framePassword, treeEmail]) assert.equal(text.includes(value) || JSON.stringify(look.value satisfies LookAnswer).includes(value), false, `the look holds nothing of ${value}`)
       for (const each of text.split('\n')) assert.ok([...each].length < 80, `shorter than 80 columns: ${each}`)
     })
   })
 }
 
-// --- Session try members, password withholding & refused fills across engines (session-try-members) ---
+// --- Session try members & refused fills across engines (session-try-members) ---
 
 type Kept = {
   readonly folder: string
@@ -465,10 +552,10 @@ type Kept = {
   readonly close: () => Promise<void>
 }
 
-// A project whose red test at `line` failed, run with --keep, so the screen is kept as s1: as FAIL with exit 1, or, for
-// an outcome Retest cannot tell, as ERROR with exit 2.
-async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdict: 'FAIL' | 'ERROR' = 'FAIL'): Promise<Kept> {
-  const site = await servePages(t, { '/': signUpPage, '/password': passwordPage, '/refusing': refusingPage })
+// A project whose red test at `line` failed, run with --keep, so the screen is kept as s1: as Failed with exit 1, or,
+// for an outcome Retest cannot tell, as Error with exit 2. The run's outcome and exit code come first, then the trace.
+async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdict: 'Failed' | 'Error' = 'Failed'): Promise<Kept> {
+  const site = await servePages(t, { '/': signUpPage, '/refusing': refusingPage })
   const folder = await scratchFolder(t, 'retest-session-members-')
   await writeFiles(folder, {
     'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { code: env('TRY_CODE') } }`),
@@ -477,7 +564,7 @@ async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdi
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), TRY_CODE: token }
+  const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), TRY_CODE: token }
   const printed: string[] = []
   const command = async (what: string, args: readonly string[]): Promise<Command> => {
     const done = await retest(folder, env, args)
@@ -486,8 +573,10 @@ async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdi
     return done
   }
   const ran = await command('retest run --keep', ['run', `tests/sign-up.retest.ts:${line}`, '--keep'])
-  assert.equal(ran.code, verdict === 'FAIL' ? 1 : 2, `the test is red. stderr:\n${ran.stderr}`)
-  assert.ok(ran.stdout.startsWith(`${verdict} `), ran.stdout)
+  assert.equal(ran.code, verdict === 'Failed' ? 1 : 2, `the test is red. stderr:\n${ran.stderr}`)
+  const [outcome = '', trace = ''] = ran.stdout.split('\n')
+  assert.match(outcome, verdict === 'Failed' ? /^retest: 1 failed \(1\) in .+, exit 1$/ : /^retest: 1 error \(1\) in .+, exit 2, incomplete$/, ran.stdout)
+  assert.ok(trace.startsWith(`${verdict} `), ran.stdout)
   assert.match(ran.stdout, / {2}screen {3}kept open as session s1 +next: look s1\n$/)
   const close = async (): Promise<void> => {
     assert.equal((await command('retest session close', ['session', 'close'])).code, 0)
@@ -498,67 +587,10 @@ async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdi
   return { folder, env, command, printed, close }
 }
 
-// A client of `retest mcp` in the project, the other door: one request at a time, each answer read as its text.
-class McpClient {
-  readonly child: ChildProcessWithoutNullStreams
-  readonly exited: Promise<number | null>
-  readonly answers: string[] = []
-  readonly #waiting = new Map<number, (message: Readonly<Record<string, unknown>>) => void>()
-  #next = 0
-  #pending = ''
-
-  constructor(kept: Kept) {
-    const [executable = process.execPath, ...leading] = sourceCommand
-    this.child = spawn(executable, [...leading, 'mcp'], { cwd: kept.folder, env: kept.env, windowsHide: true })
-    this.child.stdout.setEncoding('utf8').on('data', (text: string) => this.#read(text))
-    this.child.stderr.setEncoding('utf8').on('data', (text: string) => this.answers.push(text))
-    this.exited = new Promise((resolve) => this.child.once('close', (code) => resolve(code)))
-  }
-
-  async result(method: string, params: Readonly<Record<string, unknown>>): Promise<Readonly<Record<string, unknown>>> {
-    this.#next += 1
-    const id = this.#next
-    const answered = new Promise<Readonly<Record<string, unknown>>>((resolve) => this.#waiting.set(id, resolve))
-    this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
-    const message = await answered
-    const result = message['result']
-    assert.ok(isPlainObject(result), JSON.stringify(message))
-    return result
-  }
-
-  async tool(name: string, args: Readonly<Record<string, unknown>>): Promise<string> {
-    const result = await this.result('tools/call', { name, arguments: args })
-    const content = result['content']
-    assert.ok(Array.isArray(content), JSON.stringify(result))
-    const item: unknown = content[0]
-    assert.ok(isPlainObject(item) && typeof item['text'] === 'string', JSON.stringify(result))
-    return item['text']
-  }
-
-  #read(text: string): void {
-    this.answers.push(text)
-    this.#pending += text
-    const parts = this.#pending.split('\n')
-    this.#pending = parts.pop() ?? ''
-    for (const part of parts) {
-      const message: unknown = JSON.parse(part)
-      if (isPlainObject(message) && typeof message['id'] === 'number') this.#waiting.get(message['id'])?.(message)
-    }
-  }
-}
-
-// The run folder the kept run wrote, under the project's .retest/runs.
-function runFolderOf(folder: string): string {
-  const runs = join(folder, '.retest', 'runs')
-  const [newest] = readdirSync(runs).filter((name) => name !== 'latest' && statSync(join(runs, name)).isDirectory()).sort().reverse()
-  assert.ok(newest !== undefined, `a run folder under ${runs}`)
-  return join(runs, newest)
-}
-
 // A failed value check on the field a secret was typed into, worded with the secret's name.
 const secretCheck = "await expect(page.getByTestId('code')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
 
-test("a try line on a kept screen uses dblclick, selectOption, setChecked, their checks and a read, and prints no secret's or password field's value", { timeout: 600_000 }, async (t) => {
+test("a try line on a kept screen uses dblclick, selectOption, setChecked, their checks and reads, and prints no secret's value", { timeout: 600_000 }, async (t) => {
   const { command, printed, close } = await keptScreen(t, 'chromium', 3)
   for (const line of [
     "await page.getByTestId('twice').dblclick()",
@@ -576,63 +608,20 @@ test("a try line on a kept screen uses dblclick, selectOption, setChecked, their
   const checked = await command('retest session try toHaveValue on the secret', ['session', 'try', secretCheck])
   assert.equal(checked.code, 1, `${checked.stdout}${checked.stderr}`)
   assert.match(checked.stdout, /has value "\{\{code\}\}"/, "the secret's value reads as its name")
-  // A read (C-069) answers with what the page shows, which the line prints; it never reads the field a secret was typed
-  // into, nor a password field (R1), on either driver.
+  // A read (C-069) answers with what the page shows, redacted when it holds a secret.
   const read = await command('retest session try a read', ['session', 'try', "console.log('read:', await page.getByTestId('said').textContent())"])
   assert.equal(read.code, 0, `${read.stdout}${read.stderr}`)
   assert.match(read.stdout, /\n {2}read: Clicked twice\n/)
-  for (const testId of ['code', 'password']) {
-    const line = `console.log('read:', await page.getByTestId('${testId}').inputValue())`
-    const refused = await command(`retest session try inputValue on ${testId}`, ['session', 'try', line])
-    assert.equal(refused.code, 1, `the read of ${testId} is refused\n${refused.stdout}${refused.stderr}`)
-  }
+  const secretRead = await command('retest session try inputValue on code', ['session', 'try', "console.log('read:', await page.getByTestId('code').inputValue())"])
+  assert.equal(secretRead.code, 0, `${secretRead.stdout}${secretRead.stderr}`)
+  assert.match(secretRead.stdout, /\n {2}read: \{\{code\}\}\n/)
+  const passwordRead = await command('retest session try inputValue on password', ['session', 'try', "console.log('read:', await page.getByTestId('password').inputValue())"])
+  assert.equal(passwordRead.code, 0, `${passwordRead.stdout}${passwordRead.stderr}`)
+  assert.match(passwordRead.stdout, new RegExp(`\\n {2}read: ${tryPassword}\\n`))
   assert.equal((await command('retest session look', ['session', 'look'])).code, 0)
   await close()
-  for (const [value, what] of [[token, "the secret's value"], [tryPassword, "the password field's value"]] as const) {
-    assert.equal(printed.some((text) => textHolds(text, value)), false, `nothing any command printed holds ${what} in any form`)
-  }
+  assert.equal(printed.some((text) => textHolds(text, token)), false, "nothing any command printed holds the secret's value in any form")
 })
-
-// D175: a password field's value is withheld wherever it would show, whatever it holds (lane D6's fix, D143's rule).
-const passwordCheck = "await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
-
-for (const engine of engines) {
-  test(`a password field's value is in nothing either door prints or returns, and in no file of the project, on ${engine}`, { timeout: 900_000 }, async (t) => {
-    const kept = await keptScreen(t, engine, 9)
-    const { command, printed, close, folder } = kept
-    const ran = printed.join('')
-    assert.match(ran, /the value of a password field/, "the run's trace says the value is withheld")
-    const failing = await command('retest session try a failing value check', ['session', 'try', passwordCheck])
-    assert.equal(failing.code, 1, `${failing.stdout}${failing.stderr}`)
-    assert.match(failing.stdout, /the value of a password field/)
-    const passing = await command('retest session try a passing value check', ['session', 'try', "await expect(page.getByTestId('password')).not.toHaveValue('')"])
-    assert.equal(passing.code, 0, `${passing.stdout}${passing.stderr}`)
-    const read = await command('retest session try a read', ['session', 'try', "console.log('read:', await page.getByTestId('password').inputValue())"])
-    assert.equal(read.code, 1, `the read is refused\n${read.stdout}${read.stderr}`)
-    const look = await command('retest session look', ['session', 'look'])
-    assert.equal(look.code, 0, look.stderr)
-    assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'the tree says the value is withheld')
-    assert.equal((await command('retest session look --trace', ['session', 'look', '--trace'])).code, 0)
-    const run = runFolderOf(folder)
-    assert.equal((await command('retest inspect', ['inspect', run])).code, 0)
-    assert.equal((await command('retest inspect --json', ['inspect', run, '--json'])).code, 0)
-
-    // The other door, on the same screen: a failing check and a look through `retest mcp`.
-    const client = new McpClient(kept)
-    t.after(() => client.child.kill('SIGKILL'))
-    await client.result('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'the integration test', version: '1.0.0' } })
-    client.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
-    assert.match(await client.tool('try', { session: 's1', line: passwordCheck }), /the value of a password field/)
-    await client.tool('look', { session: 's1' })
-    client.child.stdin.end()
-    assert.equal(await client.exited, 0, 'the server ends with 0 when its input ends')
-
-    await close()
-    const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
-    assert.equal([...printed, ...client.answers].some((text) => textHolds(text, tryPassword)), false, "nothing either door printed or returned holds the password field's value in any form")
-    assert.deepEqual(filesHolding(folder, tryPassword, locked), [], "no file of the project holds the password field's value, the run folder and the holder's files included")
-  })
-}
 
 // D206: a fill whose field takes none of its text fails, and no fill failure holds the text it typed. A door's try goes
 // through the same driver, so the run's red fill and the same fill tried on its kept screen answer alike, and neither
@@ -644,7 +633,7 @@ for (const engine of engines) {
   test(`a fill the field takes none of fails through the door as in a run, and nothing holds its text, on ${engine}`, { timeout: 900_000 }, async (t) => {
     // On Firefox the guard hears no text arrive, as the driver's own case expects there, so Retest cannot tell what
     // received the text: the run's verdict is ERROR, and the screen is kept as for a failure.
-    const kept = await keptScreen(t, engine, 15, engine === 'firefox' ? 'ERROR' : 'FAIL')
+    const kept = await keptScreen(t, engine, 9, engine === 'firefox' ? 'Error' : 'Failed')
     const { command, printed, close, folder } = kept
     const words = (text: string): string => text.replace(/\s+/g, ' ')
     const expected = engine === 'firefox' ? notReached : notTaken

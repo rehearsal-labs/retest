@@ -5,7 +5,7 @@ import type { PageSession } from './session.ts'
 import { DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
 
-// Lane D6 (C-065, C-068): a wait for a load state of the page's document, as Playwright's `waitForLoadState` keeps it:
+// C-065, C-068: a wait for a load state of the page's document, as Playwright's `waitForLoadState` keeps it:
 // `domcontentloaded`, `load`, or `networkidle`, no request for half a second, of the main frame's current document. A
 // document that is there has committed, so `commit` holds at once. The runner sends it once no other document is on its
 // way (C-054), so the document waited on is the one the page went to; Playwright, asked while one is on its way, answers

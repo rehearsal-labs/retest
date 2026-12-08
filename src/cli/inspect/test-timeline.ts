@@ -1,5 +1,4 @@
 import type { FailureDetail } from '../../protocol/failures.ts'
-import type { NavigationCause } from '../../protocol/page-facts.ts'
 import type { TestResult } from '../../protocol/result.ts'
 import type { EventOfType } from '../../reporters/run-record.ts'
 import type { Style } from '../../reporters/style.ts'
@@ -18,12 +17,13 @@ import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
 import { describeRouteChange } from '../../reporters/routes.ts'
-import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describePage, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
+import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describeLooksCount, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStart, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
 import { describeLeaseParts } from '../../runner/resources.ts'
 import { describeHostCheck, hostCheckPage } from '../../reporters/host-checks.ts'
 import { visibleLength } from '../../reporters/style.ts'
 import { describeVariant } from '../../reporters/targets.ts'
-import { describeObserved, timelineEntries } from './looks.ts'
+import { timelineEntries } from './looks.ts'
+import { describeLook, describeLooks, describeNavigation } from '../../reporters/html/timeline-view.ts'
 
 export type TimelineOptions = { style: Style; runFolder: string; targets: RunTargets }
 
@@ -55,7 +55,7 @@ export function renderTimeline(test: TestResult, events: TimelineEvent[], option
   const rule = isWarned(test) ? testWarning(test) : undefined
   const ruleLines = rule === undefined ? [] : messageLines(rule.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
   const advisory = isWarned(test) ? (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [`  ${style.yellow('!')} ${printable(record.warning)}`])) : []
-  // Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
+  // A test that used raw Playwright access, whatever its status, and what it lost.
   const raw = test.rawAccess === undefined ? [] : [`  ${style.yellow(rawPassMark)} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(test.rawAccess))}`]
   const warned = [...ruleLines, ...advisory, ...raw]
   const start = events[0]?.elapsedMs ?? 0
@@ -93,13 +93,9 @@ function isPageEvent(event: TimelineEvent): boolean {
     case 'diagnostics.finished':
     case 'recording.started':
     case 'recording.finished':
-    case 'capture.withheld':
-    case 'capture.resumed':
-    case 'capture.native_entry':
     case 'dialog':
     case 'popup.opened':
     case 'popup.closed':
-    case 'capture.masked_entry':
     case 'download':
     case 'baseline.written':
     case 'route':
@@ -125,7 +121,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'native.ended':
       return ['native session ended', ...(event.unknownOutcomes.length === 0 ? [] : [`${event.unknownOutcomes.length} unknown outcomes were retained`])]
     case 'test.started':
-      return ['started']
+      return [describeStart(event)]
     case 'lock.acquired':
       return [describeLocks(event)]
     case 'session.reserved':
@@ -143,7 +139,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'cleanup.finished':
       return [describeCleanup(event.cleanup)]
     case 'step.started':
-      return [`${style.marks.step} ${event.name}`]
+      return [`${style.marks.step} ${event.name}${event.hook === undefined ? '' : ` (${event.hook})`}`]
     case 'step.finished': {
       const mark = event.status === 'passed' ? style.green(style.marks.passed) : style.red(style.marks.failed)
       return [`${mark} ${stepNames.get(event.stepId) ?? event.stepId}  ${style.dim(formatDuration(event.durationMs))}`]
@@ -197,7 +193,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'diagnostics.started':
       return [style.dim('diagnostics capture started')]
     case 'diagnostics.finished':
-      return [style.dim(`diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}`)]
+      return [style.dim(`diagnostics ${describeConsole(event.diagnostics.console)} · ${describeNetwork(event.diagnostics.network)}`), ...(event.diagnostics.path === undefined ? [] : [`file ${join(options.runFolder, event.diagnostics.path)}`])]
     case 'recording.started':
       return [`recording ${event.number} started: ${event.source}, ${event.mode}, ${event.fps} fps`, `session ${event.sessionId}`, `output ${join(options.runFolder, event.path)}`]
     case 'recording.finished': {
@@ -217,13 +213,10 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'baseline.written':
       return [`baseline ${event.replaced ? 'replaced' : 'written'} for ${JSON.stringify(event.name)}: ${event.path}`, `${event.width} by ${event.height} pixels${event.scale === undefined ? '' : ` at scale ${event.scale}`}, from look ${event.observationId}`]
     case 'capture.withheld':
-      return [style.yellow(`capture withheld for ${secretPlaceholder(event.secret)}: ${event.cause}`), `session ${event.sessionId}, from ${event.fromUs} us`, ...(event.exposedFromUs === undefined ? [] : [`possible exposure from ${event.exposedFromUs} us`])]
     case 'capture.resumed':
-      return [`capture resumed for ${secretPlaceholder(event.secret)}: ${event.reason ?? event.endedBy}`, `session ${event.sessionId}, withheld from ${event.fromUs} to ${event.untilUs} us`]
     case 'capture.native_entry':
-      return [`${event.branch}: ${secretPlaceholder(event.secret)}`, `session ${event.sessionId}, at ${event.atUs} us`]
     case 'capture.masked_entry':
-      return [`capture continued during masked entry of ${secretPlaceholder(event.secret)}`, `session ${event.sessionId}, at ${event.atUs} us`, ...(event.readBack === undefined ? [] : ['secure masked read-back: length_matched'])]
+      return [event.type]
     case 'artifact.removal_requested':
       return [`retention removal requested: ${event.kind} ${event.path}`, `${event.reason}, ${event.moment}, ${event.bytes} bytes`]
     case 'artifact.removed':
@@ -268,14 +261,6 @@ function describeAction(event: ActionEvent): string {
   return `${describeWrittenAction(event) ?? `${event.command}${target}`}${typed(event)}${notes.join('')}${page}`
 }
 
-const causes: Record<NavigationCause, string> = { goto: 'by goto', action: 'by an action', page: 'by the page' }
-
-// A run from before titles and causes has neither, and the line claims neither.
-function describeNavigation(event: EventOfType<'navigation'>): string {
-  const cause = event.cause === undefined ? '' : `, ${causes[event.cause]}`
-  return `navigated to ${describePage(event.url, event.title)}${cause}`
-}
-
 type AssertionEvent = EventOfType<'assertion.passed'> | EventOfType<'assertion.failed'>
 
 // A locator assertion's looks go on the line under it, ending with the one its verdict rested on. A pass the test
@@ -284,37 +269,30 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
   const passed = event.type === 'assertion.passed'
   const mark = passed ? style.green(style.marks.passed) : style.red(style.marks.failed)
   const target = event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`
+  // A passed check prints no count of looks that gave no answer.
+  const unanswered = passed ? 0 : (event.unanswered ?? 0)
   const facts = [
     formatDuration(event.durationMs),
-    ...(looks.length === 0 ? [plural(event.attempts, 'look')] : []),
+    ...(looks.length === 0 && unanswered === 0 ? [plural(event.attempts, 'look')] : []),
     ...(event.soft === true ? ['soft'] : []),
     ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : []),
   ]
   const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : ''
   const line = `${mark} ${event.matcher}${target}  ${style.dim(facts.join(', '))}${failed}`
-  if (looks.length === 0) return [line]
+  if (looks.length === 0 && unanswered === 0) return [line]
+  const looked = describeLooksCount(event.attempts, unanswered)
+  if (looks.length === 0) return [line, looked]
   const named = looks.find((look) => look.observationId === event.observationId)
-  const looked = `looked ${plural(looks.length, 'time')}`
   if (event.observationId === undefined) return [line, `${looked}, last ${describeLook(looks.at(-1))}`]
   const verdict = `${passed ? 'passed' : 'failed'} on ${named === undefined ? event.observationId : describeLook(named)}`
   return [line, `${looked}, ${verdict}`]
-}
-
-function describeLook(look: Look | undefined): string {
-  return look === undefined ? '' : `${look.observationId}: ${describeObserved(look.observed)}`
-}
-
-// Looks no assertion claimed, such as those of a check the run stopped while it looked.
-function describeLooks(looks: readonly Look[], last: Look): string {
-  const looked = `looked at ${describeLocator(last.locator)}`
-  return looks.length === 1 ? `${looked}, ${describeLook(last)}` : `${looked} ${plural(looks.length, 'time')}, last ${describeLook(last)}`
 }
 
 function hostCheckFacts(event: EventOfType<'host_check.passed'> | EventOfType<'host_check.failed'>): string {
   return `${formatDuration(event.durationMs)}, ${plural(event.attempts, 'look')}`
 }
 
-// The rule a failed step's refusal names, after its class, as "  R7 real-input" (lane C4), or nothing.
+// The rule a failed step's refusal names, after its class, as "  R7 real-input", or nothing.
 function ruleNamed(failure: { readonly details?: Record<string, FailureDetail> | undefined }): string {
   const rule = ruleOf(failure)
   return rule === undefined ? '' : `  ${ruleTitle(rule)}`

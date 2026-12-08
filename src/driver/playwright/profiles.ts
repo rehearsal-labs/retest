@@ -5,15 +5,14 @@ import { join } from 'node:path'
 import { makeLaunchFolder, removeAtExit as removeLaunchAtExit, removeLaunchFolder } from './runtime-folders.ts'
 
 const ownershipFile = '.retest-profile-owner.json'
-// The profiles this process made that no process has been started on yet. Nothing runs in them, so the process removes
-// them as it exits, however it exits, as when a second Ctrl+C lands while a launch opens its log; the process started
-// on one takes it over with an exit hook of its own, which removes it once that process is shown gone.
-const unstarted = new Set<string>()
+// The profiles this process made and has not discarded. The process removes them as it exits, however it exits, as
+// when a second Ctrl+C lands while a launch opens its log.
+const madeHere = new Set<string>()
 let removedAtExit = false
 
 /**
- * Creates an exclusive temporary profile and records its owner before any app can use it. Until `profileStarted` hands
- * it to the process started on it, this process removes it as it exits.
+ * Creates an exclusive temporary profile and records its owner before any app can use it. This process removes it as
+ * it exits.
  */
 export async function createTemporaryProfile(folder: string, pid: number = process.pid): Promise<string> {
   const root = await realpath(folder)
@@ -28,25 +27,20 @@ export async function createTemporaryProfile(folder: string, pid: number = proce
   }
 }
 
-/** Hands a temporary profile to the process just started on it, whose own exit hook removes it from now on. */
-export function profileStarted(path: string): void {
-  unstarted.delete(path)
-}
-
-/** Removes a temporary profile no process was started on. */
+/** Removes a temporary profile this process made. */
 export async function discardProfile(path: string): Promise<void> {
   await rm(path, { recursive: true, force: true, maxRetries: 3 })
-  unstarted.delete(path)
+  madeHere.delete(path)
 }
 
 function removeAtExit(path: string): void {
-  unstarted.add(path)
+  madeHere.add(path)
   if (removedAtExit) return
   removedAtExit = true
   process.on('exit', () => {
-    for (const unused of unstarted) {
+    for (const profile of madeHere) {
       try {
-        rmSync(unused, { recursive: true, force: true, maxRetries: 3 })
+        rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
       } catch {
         // Throwing here would replace the exit code Retest chose, and skip the profiles after this one.
       }

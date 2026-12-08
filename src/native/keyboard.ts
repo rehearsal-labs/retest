@@ -7,7 +7,7 @@ import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { quoteText } from '../protocol/text.ts'
 import { appWindow } from './actionability.ts'
 import { alertsOf } from './alerts.ts'
-import { pressSubject } from './input.ts'
+import { notSent, pressSubject } from './input.ts'
 import { attribute, isWithin, textOf } from './locators.ts'
 import { notSupported } from '../driver/capabilities.ts'
 import { mac2Capabilities } from './capabilities.ts'
@@ -241,8 +241,4 @@ async function waitUntil(port: NativePort, done: (tree: NativeTree) => boolean, 
     if (finalRead || signal.aborted) return failed
     await waitBeforeRead(deadline, 100, signal).catch(() => undefined)
   }
-}
-
-function notSent(failure: Failure): DispatchedRequest {
-  return { result: { ok: false, failure: { ...failure, details: { ...failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }
 }

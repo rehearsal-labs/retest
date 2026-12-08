@@ -28,13 +28,13 @@ export type ParsedContextSettings = {
 const neverWritten = 'Retest keeps its own record of every step and request in the run folder'
 const refusedKeys: Readonly<Record<string, string>> = {
   recordHar: `is refused: a HAR file keeps every request and answer, a typed secret among them, in a file Retest does not redact (R1). ${neverWritten}`,
-  recordVideo: 'is refused: Playwright would record the page with nothing held back, a typed secret among it (R1). Set recording: { record: true } in the config, and Retest records the run with secrets held back',
+  recordVideo: 'is refused: Retest records the run itself. Set recording: { record: true } in the config instead',
   tracesDir: `is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). ${neverWritten}`,
   tracing: `is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). ${neverWritten}`,
   trace: `is refused: Playwright's trace keeps what a test typed, a secret among it, in a file Retest does not redact (R1). ${neverWritten}`,
-  ignoreHTTPSErrors: 'is refused: Retest never ignores certificate errors (R1), since an app with a broken certificate would pass and a secret could reach a server nobody checked. Fix the certificate, or trust its authority on this machine',
+  ignoreHTTPSErrors: 'is refused: an app with a broken certificate must not pass. Fix the certificate, or trust its authority on this machine',
   extraHTTPHeaders: 'is refused for now: Playwright sends extra headers to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Leave out extraHTTPHeaders',
-  clientCertificates: 'is refused for now: Playwright answers with a client certificate through a proxy of its own that makes the browser accept every site\'s certificate, and Retest never ignores certificate errors (R1). Leave out clientCertificates',
+  clientCertificates: 'is refused for now: with it, Playwright makes the browser accept every certificate. Leave out clientCertificates',
   headlessShell: 'is no longer needed: Playwright picks the headless build of Chromium itself. Leave out headlessShell',
 }
 

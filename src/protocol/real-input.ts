@@ -1,7 +1,7 @@
 import type { Failure, FailureDetail } from './failures.ts'
 import { ruleRefusal } from './rules.ts'
 
-// Lane C4: the failure for input to an element a person could not reach, in one place for every web driver and the
+// The failure for input to an element a person could not reach, in one place for every web driver and the
 // runner's look, so a test reads the same words whichever driver ran it. The driver or the look says which check the
 // element failed, and why in its own words; whether R7 names it, and what to do, come from here. R7 names only input
 // Retest itself refuses or stops (decision D151): a cover at the element, a field that did not keep the keyboard focus,
@@ -99,8 +99,8 @@ export type Unreached = {
  * The failure for an element a person could not reach. It is R7's refusal only where Retest itself refused or stopped
  * the input (D151): a cover at which its guard stopped a press, and which stayed; a field that did not keep the keyboard
  * focus; and a key or the focus whatever the check, all but `attached`, which says the page changed under the action. Any
- * other is a wait failing, Playwright's or Retest's own, a cover it found included, in the same words with no rule
- * (review 3, finding 7). The class is `not_actionable` either way.
+ * other is a wait failing, Playwright's or Retest's own, a cover it found included, in the same words with no rule.
+ * The class is `not_actionable` either way.
  *
  * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, stopped: true, waitedMs: 500, details: {} }).message.split('\n')[0] // 'Refused: R7 real-input'
  * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, waitedMs: 500, details: {} }).message // "Could not click getByTestId('pay') within 500 ms: another element, <div>, covers its centre."

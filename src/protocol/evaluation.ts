@@ -6,7 +6,7 @@ import { failureSchema, sourceLocationSchema } from './failures.ts'
 import { captureSourceNameSchema } from './identity.ts'
 import { isName } from './names.ts'
 import { describeValue, formatPath, isArray, isPlainObject, parse, s, type Schema } from './schema.ts'
-import { maxTimeout } from './timeouts.ts'
+import { isBudget, maxTimeout } from './timeouts.ts'
 
 /**
  * How a check's verdict counts. A `required` check keeps its test from passing unless it passes; an `advisory` one
@@ -149,7 +149,7 @@ export type FrameNotSentRecord = { frameId: string; captureUs: number; fate: 'pe
 export type EvidenceStatus = 'complete' | 'partial' | 'unavailable'
 
 /** What one diagnostics part held when a check took it: its capture state, and why when it was not complete. */
-export type DiagnosticsPartRecord = { state: 'complete' | 'partial' | 'unavailable' | 'disabled'; reason?: string }
+export type DiagnosticsPartRecord = { state: 'complete' | 'partial' | 'unavailable' | 'not_captured' | 'disabled'; reason?: string }
 
 /**
  * One piece of evidence as a record keeps it: what identifies it, never its bytes or its text. `id` is how the judge
@@ -383,7 +383,7 @@ const frameStretchRecordSchema: Schema<FrameStretchRecord> = s.object({
 const frameNotSentRecordSchema: Schema<FrameNotSentRecord> = s.object({ frameId: s.string(), captureUs: count, fate: s.enum(['pending', 'unprocessed']) })
 
 const diagnosticsPartRecordSchema: Schema<DiagnosticsPartRecord> = s.object({
-  state: s.enum(['complete', 'partial', 'unavailable', 'disabled']),
+  state: s.enum(['complete', 'partial', 'unavailable', 'not_captured', 'disabled']),
   reason: s.optional(s.string()),
 })
 
@@ -490,11 +490,11 @@ export const hostEvaluationRecordSchema: Schema<HostEvaluationRecord> = s.object
 
 /**
  * The keys of an AI check's parts that hold text a person, a page or a provider wrote: a criterion's requirement, the
- * context, evidence text and labels, the judge's justification, a reason, a warning, and what the evaluator says of the
+ * context, evidence text, labels and steps, the judge's justification, a reason, a warning, and what the evaluator says of the
  * model. A host writes criteria with the run's secrets at hand, and a provider may echo a key into any string it
  * returns, so each is free text wherever a check is recorded.
  */
-export const evaluationTextKeys: ReadonlySet<string> = new Set(['requirement', 'context', 'text', 'label', 'justification', 'reason', 'warning', 'provider', 'model', 'modelRevision'])
+export const evaluationTextKeys: ReadonlySet<string> = new Set(['requirement', 'context', 'text', 'label', 'step', 'justification', 'reason', 'warning', 'provider', 'model', 'modelRevision'])
 
 /**
  * Whether an object is one of an AI check's parts, as an event, a result or `run.started` records it.
@@ -688,10 +688,6 @@ function diagnosticsProblem(diagnostics: unknown, path: Path, add: AddProblem): 
 
 function defined(value: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined))
-}
-
-function isBudget(value: unknown): boolean {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxTimeout
 }
 
 function isEvidenceList(evidence: HostEvaluation['evidence']): evidence is readonly HostEvidence[] {

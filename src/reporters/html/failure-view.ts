@@ -10,16 +10,18 @@ import {
   callLocator,
   callName,
   callNotes,
+  cardText,
+  describeAttempts,
   describeWait,
-  messageRepeatsValues,
   recordedValues,
   unshownDetails,
   type FailureCard,
   type RecordedValues,
 } from '../failure-card.ts'
-import { describePage, failureLabel, formatDetail, formatDuration, statusLabel } from '../format.ts'
+import { describePage, failureLabel, formatDetail, formatDuration } from '../format.ts'
 import { describeHostCheck, describeHostCheckWait, hostCheckExpectation, hostCheckHeading, hostCheckMessageRepeats, hostCheckPage } from '../host-checks.ts'
 import { html, join } from './markup.ts'
+import { headline } from '../human-card.ts'
 
 /** One labelled line of a check: what it names, and what it says. */
 type Line = [label: string, value: Part]
@@ -33,7 +35,8 @@ type Line = [label: string, value: Part]
  */
 export function failureView(card: FailureCard): Markup {
   const lead = card.hostCheck === undefined ? callBlock(card) : hostCheckBlock(card.hostCheck)
-  const details = unshownDetails(card).map(([key, value]): Line => [key, formatDetail(value)])
+  const attempts = describeAttempts(card.test)
+  const details = [...unshownDetails(card).map(([key, value]): Line => [key, formatDetail(value)]), ...(attempts === undefined ? [] : [['Attempts', attempts] satisfies Line])]
   const others = card.alsoFailedChecks.map((check) => hostCheckBlock(check))
   const notRun = card.notRunChecks.map(({ check, app }): Line => ['Not run', `host check ${describeHostCheck(check, app)}`])
   const cleanups = card.cleanupFailures.map((failure) => failureBlock(failure))
@@ -41,24 +44,21 @@ export function failureView(card: FailureCard): Markup {
 }
 
 function callBlock(card: FailureCard): Markup {
-  const { failure, call } = card
+  const { call } = card
   const values = recordedValues(call)
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
-  const message = failure !== undefined && !messageRepeatsValues(card) ? messageBlock(failure.message) : undefined
+  const { message: text, hint } = cardText(card)
+  const message = text === undefined ? undefined : messageBlock(text)
   const rows: Line[] = []
   if (locator !== undefined) rows.push(['Locator', html`<code class="words">${describeLocator(locator)}</code>`])
   if (call?.pageUrl !== undefined) rows.push(['Page', html`<span class="words">${describePage(call.pageUrl, call.pageTitle)}</span>`])
   if (values !== undefined) rows.push(...valueLines(values))
-  if (call?.type === 'assertion.failed' && call.comparison !== undefined) rows.push(['Compared', call.comparison])
+  if (hint !== undefined) rows.push(['Hint', hint])
+  if (values !== undefined && call?.type === 'assertion.failed' && call.comparison !== undefined) rows.push(['Compared', call.comparison])
   if (call !== undefined) rows.push(['Waited', describeWait(call, formatDuration)])
   const diff = values === undefined ? undefined : diffView(values)
   return html`<div class="check"><p><span class="check-name">${headline(card)}</span> ${name === '' ? '' : html`<code class="words">${name}</code>`}</p>${message}${lines(rows)}${diff}</div>`
-}
-
-function headline(card: FailureCard): string {
-  if (card.failure !== undefined) return failureLabel(card.failure.class)
-  return card.test === undefined ? failureLabel('collection_failed') : statusLabel(card.test.status)
 }
 
 function hostCheckBlock(check: FailedHostCheck): Markup {
@@ -73,7 +73,7 @@ function failureBlock(failure: Failure): Markup {
   return html`<div class="check"><p><span class="check-name">${failureLabel(failure.class)}</span></p>${messageBlock(failure.message)}</div>`
 }
 
-// A failure's message, with a rule's first line, "Refused: R7 real-input", in bold (lane C4).
+// A failure's message, with a rule's first line, "Refused: R7 real-input", in bold.
 function messageBlock(message: string): Markup {
   if (ruleInMessage(message) === undefined) return html`<pre class="words">${message}</pre>`
   const [first = '', ...rest] = message.split('\n')
@@ -120,7 +120,9 @@ function lines(rows: readonly Line[]): Markup | undefined {
 export function codeFrameView(context: ReportContext, location: SourceLocation): Markup {
   const where = html`<p class="small"><code class="words">${formatLocation(location)}</code></p>`
   const frame = context.sourceFrames.get(`${location.file}:${location.line}`)
-  if (frame === undefined) return html`${where}<p class="muted small">The code is not shown: no approved source from the run's loaded test bundle and redactor is available.</p>`
+  // Only the run knows the secrets to hide in the code, and it shows only the test files it loaded.
+  const why = context.input.source === 'run' ? 'the run did not load this file as a test file' : 'this report was written after the run'
+  if (frame === undefined) return html`${where}<p class="muted small">The code is not shown, because ${why}.</p>`
   if (!frame.ok) return html`${where}<p class="muted small">The code is not shown: ${frame.problem}.</p>`
   const width = String(frame.lines.at(-1)?.number ?? location.line).length
   const rows = frame.lines.map((line) => {

@@ -43,7 +43,7 @@ export type RegisteredTest = {
   skip?: true
   only?: true
   locks?: string[]
-  /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
+  /** The test asked for raw Playwright access with `{ raw: true }`. */
   raw?: true
 }
 
@@ -58,9 +58,9 @@ export type CheckAnswer = { ok: true } | { ok: false; failure: Failure; soft?: t
  * order the test declared them; a test that declared none has its default app, or `singleAppName`. `variant`
  * is the target of each app, when the run has a config. `run.addresses` gives, for each app whose page's driver tells
  * its whole address (the Playwright driver), that address as the test starts, redacted; `page-address` gives it again
- * each time the page commits another, and `page.url()` reads it at once (lane D6, C-066). A page missing from
+ * each time the page commits another, and `page.url()` reads it at once (C-066). A page missing from
  * `addresses` reads its address with a look, as before. `end-heard` tells the child the parent heard a test's end, and
- * asks it to say so back (review 3, finding 2).
+ * asks it to say so back.
  */
 export type ParentMessage =
   | { type: 'collect'; file: string; rootDir: string }
@@ -84,11 +84,13 @@ export type ParentMessage =
  * A message from the child to the parent. A command names the app whose page takes it, and carries the step
  * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, or its
  * page's default time, which the parent gives it in place of its own budget for the action, cut to what the test has
- * left (C-169). `process-error` is an error thrown while no test was running,
- * sent just before the process ends. `finished` answers the parent's `close`: everything the process had queued has
- * run, and it is about to exit with code 0. `modules` on `collected` and `test-finished` names every project module the
- * process has loaded so far, by its path from the root; the parent reads and hashes each file itself. `end-heard` answers
- * the parent's: messages arrive in the order they were sent, so everything the process sent before it is in by then.
+ * left (C-169). `process-error` is an error thrown while no test was running, sent just before the process ends, or a
+ * failure of an `afterAll` hook, which fails the file and not the test it ran before. `after-all-due` names the blocks
+ * whose `afterAll` hooks have still to run, each time that changes. `finished` answers the parent's `close`: everything
+ * the process had queued has run, and it is about to exit with code 0. `modules` on `collected` and `test-finished`
+ * names every project module the process has loaded so far, by its path from the root; the parent reads and hashes each
+ * file itself. `end-heard` answers the parent's: messages arrive in the order they were sent, so everything the process
+ * sent before it is in by then.
  */
 export type ChildMessage =
   | { type: 'collected'; tests: RegisteredTest[]; modules?: string[] }
@@ -113,7 +115,7 @@ export type ChildMessage =
    */
   | { type: 'check'; testId: string; attemptId: string; id: number; app: string; check: CheckRecord; locator?: LocatorRecipe; timeoutMs: number; soft?: true; location?: SourceLocation; stepId?: string }
   /**
-   * A read of an app's page or of an element, or a wait (lane D6): the parent looks itself, through looks it serves and
+   * A read of an app's page or of an element, or a wait: the parent looks itself, through looks it serves and
    * records, until it can answer or `timeoutMs` runs out, and answers with the value alone.
    */
   | { type: 'read'; testId: string; attemptId: string; id: number; app: string; request: ReadRequest; timeoutMs: number; location?: SourceLocation; stepId?: string }
@@ -142,7 +144,7 @@ export type ChildMessage =
    */
   | { type: 'route'; testId: string; attemptId: string; id: number; app: string; request: RouteRequest; timeoutMs: number; location?: SourceLocation; stepId?: string }
   /**
-   * Lane D9: `page.raw()`, in a test with raw Playwright access. The parent shares the browser it launched for the test
+   * `page.raw()`, in a test with raw Playwright access. The parent shares the browser it launched for the test
    * alone, and answers with where the test's process connects to it, or why it refused, within `timeoutMs`.
    */
   | { type: 'raw'; testId: string; attemptId: string; id: number; app: string; timeoutMs: number; location?: SourceLocation; stepId?: string }
@@ -155,9 +157,12 @@ export type ChildMessage =
       assertionCount: number
       durationMs: number
       modules?: string[]
+      /** The test is in a block whose `beforeAll` failed in this process, and failed by that failure. */
+      blockFailed?: true
     }
   | { type: 'end-heard'; testId: string; attemptId: string }
   | { type: 'process-error'; failure: Failure }
+  | { type: 'after-all-due'; blocks: string[] }
   | { type: 'finished' }
 
 const count = s.number({ integer: true, min: 0 })
@@ -319,8 +324,10 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     assertionCount: count,
     durationMs: s.number({ min: 0 }),
     modules: s.optional(s.array(s.string())),
+    blockFailed: s.optional(s.literal(true)),
   }),
   s.object({ type: s.literal('end-heard'), testId: s.string(), attemptId: s.string() }),
   s.object({ type: s.literal('process-error'), failure: failureSchema }),
+  s.object({ type: s.literal('after-all-due'), blocks: s.array(s.string()) }),
   s.object({ type: s.literal('finished') }),
 ])

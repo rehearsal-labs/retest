@@ -8,7 +8,7 @@ The founder publishes the first version, 0.1.0, by hand. Every later version goe
 
 1. Choose a commit on `main`. Write down its full 40-character SHA.
 2. Choose a version above every version on npm, written `X.Y.Z`. Retest publishes no prereleases.
-3. When the commit changes the door for coding agents, run its hand test, `examples/door-sample/HAND-TEST.md`, in Claude Code and in Codex.
+3. When the commit changes the coding-agent flow (`--keep`, `session`, `mcp`, `guide` or the skill), run the hand test in Claude Code and Codex before promoting: pack the build (`npm run build && npm pack`), install the tarball into two fresh copies of `examples/door-sample`, run `npx retest init --yes` and remove `tests/example.retest.ts`, configure `retest mcp` (`.mcp.json` for Claude Code; `~/.codex/config.toml` with `tool_timeout_sec = 600` for Codex), and prompt each agent with `"The checkout test fails. Fix it."`. When finished, `npx retest run tests/checkout.retest.ts` must pass, `git diff --stat` must touch only app code (nothing under `tests/`), and `npx retest session list` must report no open sessions.
 4. Open Actions, choose Promote, run it from `main`, and enter the commit and the version.
 
 From a terminal:
@@ -35,12 +35,13 @@ GitHub keeps a receipt for 30 days. Leave `gates_run` empty and the promotion ru
 
 ## What a promotion does
 
-It runs four jobs in order. Each starts only when the one before it passed.
+It runs five jobs. The first three run in order, and the last two start once publish succeeds.
 
 1. **Check the commit and the version.** The run stops here if it was started from a branch other than `main`, or if the commit is not a full SHA on `main`. It also stops if `package.json` at that commit is marked private or names another package. The version must be `X.Y.Z` and above every version npm has, and a package npm has never published counts as 0.0.0. The tag `vX.Y.Z` must not exist yet.
 2. **Gates.** It calls `ci.yml` on the commit, and every Linux, macOS and Windows gate must pass. The gates are `ci.yml` as it is on `main`, and the code they check is the commit's. When the first job accepted a `gates_run`, this job is left out: that run was the same gates on the same commit.
 3. **Publish to npm.** It checks out the commit and writes the version into `package.json` with `npm version X.Y.Z --no-git-tag-version`. It runs `npm ci` and `npm run build`, checks that `retest --version` prints the version, and runs `npm publish --provenance --access public`. npm publishes as the run's OIDC identity and signs a provenance statement that links the package to the commit. The job then writes a receipt with the name, version, tag and commit. The receipt is in the run summary and in the `release-receipt-<attempt>` artifact, kept for 90 days.
 4. **Tag and release.** It waits up to five minutes for npm to serve the version. Then it tags the commit `vX.Y.Z` and makes a GitHub release for the tag. This is the only job that can write to the repository. A tag the workflow makes starts no workflow.
+5. **Deploy the docs site.** It runs in the `docs` GitHub environment. If `CF_API_TOKEN` and `CF_ACCOUNT_ID` are missing, or if npm `latest` does not match the promoted version, it skips with a notice. Otherwise it stamps the version and builds `site/` with `npm ci --no-audit --no-fund --ignore-scripts && npm run generate`. Then it runs `npx --no-install wrangler deploy --env production --tag "$TAG"` to deploy to `https://retest.rehearsal.dev`.
 
 One promotion runs at a time. A second one waits for the first to end. If a third is started while the second waits, GitHub cancels the second.
 
@@ -77,60 +78,57 @@ gh workflow run ci.yml --ref main -f ref=<branch, tag or full SHA>
 
 The first job turns the ref into one commit, inventories the unit and integration test files, and assigns each file exactly once per platform. Every job checks that commit. A promotion always requests the full matrix.
 
-- Build, TypeScript and consumer type checks report independently on Linux x64, Linux arm64, macOS arm64 and Windows x64. Unit files run in shards of about 150 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
-- Linux integration runs in shards of about 300 seconds of tests per architecture through `docker/linux/run.sh`, with Chrome's sandbox on. The image holds Google Chrome, Debian's Chromium, Playwright's Chromium, headless shell, Firefox and WebKit with their system libraries, Rust 1.88.0, a linker, ffmpeg and ffprobe. On x64 it fetches the locked media dependencies, builds the release binary offline and runs the media reply tests: `retest-media` records phone and Mac apps, Android among them on Linux. Native files remain assigned on Linux, including their portable controls and explicit platform skips. Linux arm64 still has no verified media target.
-- On the standard `macos-26` arm64 runner it uses Node.js 24.12.0, the oldest version `package.json` allows. The media reply tests use locked Rust dependencies and run offline. Integration uses the runner's Google Chrome, Playwright's Chromium, headless shell, Firefox and WebKit, and Electron 44.5.1.
-- `scripts/ci/prepare-macos-integration.ts` downloads the pinned Electron archive through Retest's downloader and checks its size and SHA-256 against `src/cli/install/builds.ts`. It keeps a copy for the installer tests and seeds the product installer's download cache. The built `retest install chromium firefox webkit electron media` command then installs Playwright's browsers through Playwright's installer, installs that Electron copy, verifies its files and notices, and builds retest-media 0.1.0 from the checked commit's pinned source with `cargo build --release --locked`. `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
-- Each macOS integration shard installs Rust 1.88.0, the oldest version the media crate supports, through rustup and ffmpeg with ffprobe through Homebrew. It exports the installed browser paths and both the test and product media paths. Setup prints the OS, architecture, default Xcode, exported paths and tool versions, and verifies the installed files before integration tests.
-- Setup restores two caches: npm's downloads and the Electron archive. npm checks each package against the lock file's integrity hash. `scripts/ci/macos-cache-keys.ts` reads the archive cache key and the Rust version from the product's pins; the key names the archive's address, size and SHA-256, so a changed pin starts a new cache. A cached archive is used only when its size and SHA-256 match the pin; anything else is downloaded again. The archive cache is saved as soon as it is made, so a shard whose tests fail still leaves it; setup-node saves npm's cache only when the job succeeds. The Rust toolchain and the media builds are made fresh in every shard.
-- macOS browser integration runs in shards of about 360 seconds of tests. The files that use the desktop or simulator run in their own native shards, also of 360 seconds. Every shard runs one file at a time on its own machine, preserving test assertions, deadlines and shared-resource isolation. All integration files remain assigned. Native tests retain their exact Xcode checks and existing skips; the workflow leaves the default Xcode selected and installs no native executor.
+- The `checks` job runs `npm run build` on Linux x64, Linux arm64, macOS arm64 and Windows x64, and runs `npm run typecheck` and `npm run test:types` on Linux x64. A `site` job on `ubuntu-24.04` builds and type-checks `site/`, and a `rust` job on `windows-2025` builds `retest-supervisor` with Rust `1.88.0` and `stable`, unless `suite` is `unit` or `integration`. Unit files run in shards of about 300 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards cache and build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
+- Linux integration runs in shards of about 540 seconds of tests per architecture through `docker/linux/run.sh`, with Chrome's sandbox on. The image holds Google Chrome, Debian's Chromium, Playwright's Chromium, headless shell, Firefox and WebKit with their system libraries, and `ffmpeg` and `ffprobe` for reading recordings back in tests. Native files remain assigned on Linux, including their portable controls and explicit platform skips.
+- On the standard `macos-26` arm64 runner it uses Node.js 24.12.0, the oldest version `package.json` allows. Integration uses the runner's Google Chrome, Playwright's Chromium, headless shell, Firefox and WebKit, and Electron 44.5.1.
+- `.github/actions/setup-macos-integration/action.yml` installs `ffmpeg` through Homebrew so recording tests can decode videos with `ffmpeg` and `ffprobe`, and `scripts/ci/prepare-macos-integration.ts` exports their paths to the tests. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with `ditto`, and caches the zip under `electron-44.5.1-darwin-arm64`. It runs `retest install chromium firefox webkit` through Playwright's installer, and `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
+- Before running tests, macOS setup prints the OS, architecture, default Xcode and tool versions, and checks installed builds with `retest install --list --verify`.
+- Setup restores caches for npm downloads, the Electron 44.5.1 zip (`electron-44.5.1-darwin-arm64`) and Playwright browsers. npm checks each package against the lock file's integrity hash. Each cached Electron zip is still verified against its SHA-256 before unpacking, and the zip cache is saved as soon as it is downloaded.
+- macOS browser integration runs in shards of about 540 seconds of tests. The files that use the desktop or simulator run in their own native shards, of about 360 seconds. Every shard runs one file at a time on its own machine, preserving test assertions, deadlines and shared-resource isolation. All integration files remain assigned. macOS setup selects Xcode 26.5 (17F42), the Xcode the native executors are pinned to, when the runner has it. A native shard also clones WebDriverAgent and appium-mac2-driver at their pinned commits, builds them with `retest install webdriveragent mac2`, caches the builds under a key made of the pins in `src/native/executors.ts`, and builds TaskPhone and TaskDesk. The Mac-app tests run on the runner's desktop. The iOS simulator tests skip on Macs with fewer than 4 cores: on this runner's 3, a booting simulator made one reading of the process table take up to 80 seconds.
 - The assignment uses `scripts/ci/test-durations.json`: for each file, its slowest passing time on each platform, rounded up to whole seconds, from CI runs of October and November 2026, with the macOS times corrected from run 46598984924. The Firefox and WebKit files that skipped on a system before Playwright drove them there weigh their macOS time until a full run measures them. Each platform plans a file by its own time. A file with no time on a platform counts the largest time another platform has; a file no passing run has timed counts 20 seconds for integration and 1 for unit. These are balancing weights, not promised CI timings. A new file is included automatically. Each shard writes file results and actual elapsed times to a seven-day metadata artifact. TAP prints failure details immediately. Native screenshots and recordings are not included in these metadata artifacts.
-- Windows integration runs in shards of about 300 seconds of tests through `.github/actions/setup-windows-integration`: Rust 1.88.0 through rustup and ffmpeg with ffprobe through Chocolatey, which the tests read recordings with, the pinned Electron archive from a cache keyed by its pin, then `retest install supervisor chromium firefox webkit electron` and a verification of every installed file. The browser files run on the runner image's own Google Chrome, as on macOS; Playwright's Chromium is the second browser.
+- Windows integration runs in shards of about 540 seconds of tests through `.github/actions/setup-windows-integration`: Rust 1.88.0 through rustup for `retest-supervisor`, and `ffmpeg` with `ffprobe` through Chocolatey, which the tests read recordings with. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with Windows `tar.exe`, and caches it under `electron-44.5.1-win32-x64`. Then it runs `retest install supervisor chromium firefox webkit` and checks installed builds with `retest install --list --verify`. The browser files run on the runner image's own Google Chrome, as on macOS; Playwright's Chromium is the second browser.
 - Integration jobs start once build and types pass on every platform. They do not wait for the unit shards, and a failed unit shard still fails the final job.
-- Job limits are 15 minutes for build/types, 20 for unit shards, 20 for Linux integration, 25 for macOS browser integration, 75 for macOS native integration and 30 for Windows integration. No shard is planned past two thirds of its limit, set-up included: the longest, `diagnostics-engines` alone on macOS, is about 500 seconds of tests after about six minutes of set-up. A run of every suite on every platform plans 151 jobs. A final job refuses a missing, failed or cancelled requested job. The full matrix remains required for promotion.
+- Job limits are 5 minutes for `commit` and `result`, 15 for `checks` and `site`, 20 for `rust` and `unit`, 25 for `linux` integration and `macos` browser integration, 75 for `macos` native integration, and 30 for `windows` integration. The longest macOS browser shard is planned at 538 seconds of tests. A run of every suite on every platform plans 50 jobs. The `result` job refuses a missing, failed or cancelled requested job. The full matrix remains required for promotion.
 
 For a failed file, choose its suite and platform instead of repeating the full matrix:
 
 ```sh
 gh workflow run ci.yml --ref main -f ref=<full SHA> \
   -f suite=integration -f platform=linux-x64 \
-  -f files=tests/integration/browser-state.test.ts
+  -f files=tests/integration/browser-lifecycle-state-secrets.test.ts
 ```
 
 Multiple file paths can be passed as one quoted, space-separated value. Unknown paths, duplicates and files from the wrong suite are refused before any test job starts. `suite=checks` runs build and type checks only. A focused run is labelled as focused and cannot replace the full promotion gates. A new manual run cancels an older manual run from the same workflow branch, suite and platform; promotion calls are never cancelled by that rule.
 
-`suite=fast` is a quick first look at what fails. It runs build, types and unit files on the selected platforms. When macOS is selected, it also runs the integration files that took under 60 seconds on macOS or that no run has timed yet; it runs no integration on Linux. With every platform selected, the current durations give 8 macOS browser shards and 1 native shard: about 104 macOS minutes, so at least 21 minutes at 5 macOS jobs at a time. Like a focused run, it says that it does not establish release coverage.
+`suite=fast` is a quick first look at what fails. It runs build, types and unit files on the selected platforms. When macOS is selected, it also runs the integration files that took under 60 seconds on macOS or that no run has timed yet; it runs no integration on Linux. With every platform selected, the current durations give 2 macOS browser shards of about 470 seconds of tests each and 1 native shard, beside 3 macOS unit shards of about 240 seconds. Like a focused run, it says that it does not establish release coverage.
 
 Every third-party action is pinned by its full commit SHA, with the version in a comment. To update an action, change both.
 
 ## How long a full run takes
 
-Each lane on each platform gets as many shards as its recorded time there needs: the lane's total divided by its target, rounded up. The targets are 360 seconds of tests for a macOS browser or native shard, 300 for a Linux shard and 150 for a unit shard. Files go largest first into the emptiest shard, so no shard ends more than its largest file past its target. With the current durations the full matrix has these shards:
+Each suite on each platform gets as many shards as its recorded time there needs: the suite's total divided by its target, rounded up. The targets are 540 seconds of tests for a browser integration shard (macOS, Linux and Windows), 360 for a macOS native shard and 300 for a unit shard. Files go largest first into the emptiest shard, so no shard ends more than its largest file past its target. With the current durations the full matrix has 50 jobs (`commit`, `site` and `result` run once each on `ubuntu-24.04`, plus these platform jobs):
 
-| Lane | macOS arm64 | Linux x64 | Linux arm64 | Windows x64 |
+| Suite | macOS arm64 | Linux x64 | Linux arm64 | Windows x64 |
 | --- | --- | --- | --- | --- |
-| Build and types | 1 | 1 | 1 | 1 |
-| Unit | 9 | 6 | 6 | 8 |
-| Browser integration | 16 | 8 | 7 | 20 |
-| Native integration | 1 | | | |
+| Build and types (`checks`) | 1 | 1 | 1 | 1 |
+| Rust builds (`rust`) | | | | 1 |
+| Unit (`unit`) | 3 | 2 | 2 | 3 |
+| Browser integration (`macos`/`linux`/`windows`) | 10 | 5 | 5 | 11 |
+| Native integration (`macos`) | 1 | | | |
 
-The organization is on GitHub's free plan. At most 20 jobs run at once, Linux and macOS together, and at most 5 of them on macOS, so macOS sets the pace. In run 38176885689 a macOS integration shard spent about 4 minutes on setup before its first test, from 3.3 to 4.4. A unit shard spent about half a minute, and build and types took 71 seconds. By the planner's estimates, which round each file up to a whole second, the full matrix holds about 177 macOS job-minutes:
+By the planner's recorded test durations (each file rounded up to a whole second, excluding job setup time), the full matrix holds these planned test times:
 
-| Part | macOS minutes |
-| --- | --- |
-| Browser tests | 89 |
-| Setup of 15 browser shards | 59 |
-| 8 unit shards | 23 |
-| Native shard | 4 |
-| Build and types | 1 |
+| Lane | Shards | Planned test time |
+| --- | --- | --- |
+| macOS browser integration | 10 | 88 min (5,263 s; max shard 538 s) |
+| macOS unit | 3 | 12 min (718 s) |
+| macOS native integration | 1 | 3 min (178 s) |
+| Linux browser integration (each arch) | 5 | 41 min (2,458 s) |
+| Linux unit (each arch) | 2 | 8 min (458 s) |
+| Windows browser integration | 11 | 93 min (5,600 s) |
+| Windows unit | 3 | 12 min (719 s) |
 
-At 5 jobs at a time, a full run cannot end sooner than about 35 minutes after its first job. Run 38176885689 had 4 browser shards: 128 macOS minutes, a floor of 26 minutes. It took 35 minutes. Integration waited 5 minutes for the unit shards, and each browser shard ran 20 to 28 minutes.
-
-More shards do not shorten the run, because each one pays its setup again. They make each job short: a browser shard takes about 10 minutes with its setup. A failed shard reruns in 10 minutes rather than 28, and the 20-minute limit stops a stuck one. Shorter setup is what shortens the run. Each minute saved in setup saves about 3 minutes of the run: 16 macOS integration shards, 5 at a time.
-
-The caches save little of the 4 minutes. In the two shards of run 38176885689 whose logs were read, the four archive downloads took 5 to 9 seconds, and the archive cache mostly spares each shard four downloads from four publishers. The largest setup steps were building retest-media, 48 to 71 seconds, and its reply tests, 46 to 60 seconds. Installing Firefox took 36 to 39 seconds.
-
-That floor holds only while Linux leaves 5 of the 20 job slots free for macOS. Linux has 27 jobs: 2 for build and types, 12 unit shards of about 2.5 minutes and 13 integration shards of 6 to 7 minutes, about 119 job-minutes. Linux wants more than 15 slots only in the first minutes, while its unit shards and its integration shards overlap. Then it runs within 15 slots, and its last shard ends about 10 minutes in, well before macOS. A plan that gives Linux more shards takes slots macOS needs.
+On GitHub's free plan, at most 20 jobs run at once across Linux and macOS, and at most 5 on macOS. Each shard also pays its own checkout, cache restore and setup time. More shards shorten individual jobs and failed-shard reruns without reducing total setup time across the matrix. Linux uses 16 platform jobs (2 `checks`, 4 `unit`, 10 `linux`) beside `commit`, `site` and `result`.
 
 ## Refresh the durations
 
@@ -161,7 +159,7 @@ npm lets a package name a trusted publisher only once the package exists, so 0.1
   npm pkg delete private
   ```
 
-  In the same commit, change the line in `docs/guide.md` that says the package is not published and is marked private. Leave the version at 0.0.0. Push the commit to `main`.
+  Leave the version at 0.0.0. Push the commit to `main`.
 
 - [ ] **3. Choose the commit and run the gates on it.** Take that commit or any later one on `main`, and write down its full SHA. Run CI on it and wait for every job to pass:
 
@@ -213,11 +211,30 @@ npm lets a package name a trusted publisher only once the package exists, so 0.1
 
 From then on every release is a promotion.
 
+## Docs site
+
+The docs site under `site/` renders the markdown pages from `docs/` as static files for `https://retest.rehearsal.dev`.
+
+Preview it locally from `site/`:
+
+```sh
+npm ci --ignore-scripts && npm run dev
+```
+
+Preview the generated static output with Wrangler from `site/`:
+
+```sh
+npm ci --ignore-scripts && npm run generate && npx --no-install wrangler dev --env production
+```
+
+- **Release setup:** create a GitHub environment named `docs` (allowing only `main`) with `CF_API_TOKEN` and `CF_ACCOUNT_ID`. Until those secrets exist, the promotion's docs job skips with a notice.
+- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `site/shared/docs-source.ts`. Add any new user page there, to the 17-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
+
 ## The published manifest
 
 npm publishes the root `package.json` of the promoted commit, with the version written in.
 
-- `files` ships `dist`, the media crate manifest, lock, build script and Rust sources, `LICENSE`, and the installer media notices and licence files. npm also adds `package.json` and `README.md`.
+- `files` ships `dist`, the shipped user pages under `docs/`, `skill/`, the `supervisor` Rust crate sources, lock file and `supervisor/NOTICES`, `LICENSE` and `NOTICE`. npm also adds `package.json` and `README.md`.
 - `bin` is `dist/cli/main.js`, with no leading `./`. npm 11 removes a bin path written with `./` when it publishes, and the package then installs no `retest` command.
 - `repository` names `rehearsal-labs/retest`. npm rejects a provenance statement whose repository differs from the manifest's.
 - `publishConfig` sets public access and provenance. A publish from a laptop fails unless it passes `--provenance=false`.

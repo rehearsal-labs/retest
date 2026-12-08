@@ -8,7 +8,7 @@ import type { NativeInputKind } from '../actionability.ts'
 import type { AlertAnswer } from '../alerts.ts'
 import type { NativeLook } from '../assertions.ts'
 import type { NativeSecretField } from '../input.ts'
-import type { CaptureClearance, InputRecord, NativeCommand, NativeInteraction, NativeUnknownOutcome, SecretEntryObserver, UnknownInput } from '../interaction-session.ts'
+import type { InputRecord, NativeCommand, NativeInteraction, NativeUnknownOutcome, UnknownInput } from '../interaction-session.ts'
 import type { KeyboardState } from '../keyboard.ts'
 import type { NativeElement, NativeTree } from '../locators.ts'
 import type { CaptureSource, NativeCapture, NativeReference, ProcessReading, UnknownOutcome } from '../session.ts'
@@ -18,23 +18,20 @@ import type { ReadTree } from './tree.ts'
 import { waitBeforeRead, waitUntilDeadline } from '../../assertions/wait-before-read.ts'
 import { ScreenshotLoopSource } from '../../media/capture.ts'
 import { Deadline } from '../../protocol/deadline.ts'
-import { failureSchema } from '../../protocol/failures.ts'
 import { parseKey } from '../../protocol/keys.ts'
 import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
-import { parse } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { quoteText } from '../../protocol/text.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
-import { steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
+import { describeFrame, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
 import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
-import { nativeSecretField, secureFieldPixels } from '../input.ts'
+import { nativeSecretField, notSent, secureReadBack, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
 import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
-import { SecureFieldMemory } from '../secure-fields.ts'
-import { NativeError, SerialLane } from '../session.ts'
+import { NativeError, SerialLane, stopFailure } from '../session.ts'
 import { buildTree, readSnapshot } from './tree.ts'
 import { declares, notSupported } from '../../driver/capabilities.ts'
 
@@ -87,7 +84,6 @@ type Target = { readonly element: NativeElement; readonly tree: NativeTree; read
 type Look = { readonly ok: true; readonly read: ReadTree; readonly reference: NativeReference; readonly generation: number | undefined; readonly appBundleId: string | undefined } | { readonly ok: false; readonly failure: Failure }
 type Unready = { readonly kind: 'missing'; readonly detail: string } | { readonly kind: 'blocked'; readonly check: string; readonly detail: string } | { readonly kind: 'timeout'; readonly failure: Failure }
 type Sent = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly failure: Failure; readonly input: InputDispatch; readonly retry: boolean }
-type HeldField = { readonly testId: string | undefined; readonly cleared: (change: CaptureClearance) => void }
 
 // agent-device refuses an action, sending nothing, when the screen moved on since the snapshot whose ref it was given, or
 // the element is not where a tap can land yet. Each of these is a reason to look again within the action's time.
@@ -109,12 +105,9 @@ export class AgentDeviceInteraction implements NativeInteraction {
   readonly #lane = new SerialLane()
   readonly #cancel = new AbortController()
   readonly #instance = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  // R1 (D143): the secure text fields this session's snapshots showed, so a password toggle does not let a value out.
-  readonly #secureFields = new SecureFieldMemory()
   readonly #inputs: InputRecord[] = []
   readonly #unknown: UnknownInput[] = []
   readonly #lifecycle: UnknownOutcome[] = []
-  readonly #held = new Set<HeldField>()
   #pending: InputRecord | undefined
   #inputCount = 0
   #lifecycleCount = 0
@@ -123,7 +116,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
   #open = false
   #lost: Failure | undefined
   #disposed = false
-  #nextSecretEntry: SecretEntryObserver | undefined
 
   constructor(options: AgentDeviceInteractionOptions) {
     this.#options = options
@@ -189,7 +181,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
         }
         return looked
       }
-      const observed = observeTree(looked.read.tree, locator, this.#secureFields)
+      const observed = observeTree(looked.read.tree, locator)
       if (!observed.ok) return observed
       return { ok: true, look: { observation: observed.observation, matches: observed.matches, reference: looked.reference, tree: looked.read.tree } }
     })
@@ -201,8 +193,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
       if (!looked.ok) return { result: { ok: false, failure: looked.failure }, input: 'not_sent' }
       return { result: { ok: true, kind: 'observe', observation: looked.look.observation, observationId: looked.look.reference.observationId, sessionId: this.sessionId }, input: 'not_sent' }
     }
-    const observer = command.kind === 'fill' && command.secret !== undefined ? this.#nextSecretEntry : undefined
-    if (observer !== undefined) this.#nextSecretEntry = undefined
+    let field: NativeSecretField | undefined
     const done = await this.#act(timeoutMs, signal, (deadline, combined) => {
       switch (command.kind) {
         case 'tap':
@@ -210,14 +201,14 @@ export class AgentDeviceInteraction implements NativeInteraction {
         case 'click':
           return Promise.resolve(notSent(notSupported(this.capabilities, { capability: 'click' })))
         case 'fill':
-          return this.#fill(command.locator, command.value, command.secret, observer, deadline, combined)
+          return this.#fill(command.locator, command.value, command.secret, deadline, combined, (read) => { field = read })
         case 'press':
           return this.#press(command.locator, command.key, deadline, combined)
         case 'scroll':
           return this.#scroll(command.locator, command.x, command.y, deadline, combined)
       }
     })
-    return { result: done.result.ok ? { ok: true, kind: command.kind } : { ok: false, failure: done.result.failure }, input: done.input }
+    return { result: done.result.ok ? { ok: true, kind: command.kind, ...(command.kind === 'fill' && command.secret !== undefined ? { masks: field === 'secure' } : {}) } : { ok: false, failure: done.result.failure }, input: done.input }
   }
 
   gesture(gesture: Gesture, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedRequest> {
@@ -278,10 +269,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
     return undefined
   }
 
-  prepareSecretEntry(observer: SecretEntryObserver): void {
-    this.#nextSecretEntry = observer
-  }
-
   cancel(reason: Failure): void {
     if (!this.#cancel.signal.aborted) this.#cancel.abort(reason)
   }
@@ -338,8 +325,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
     if (snapshot.truncated) return { ok: false, failure: { class: 'not_actionable', message: "agent-device cut the app's tree short, so Retest cannot count what it holds.", details: { check: 'tree' } } }
     if (snapshot.appBundleId !== undefined && snapshot.appBundleId !== this.bundleId) return { ok: false, failure: { class: 'not_actionable', message: this.#redact(`The screen agent-device read belongs to ${snapshot.appBundleId}, not ${this.bundleId}.`), details: { check: 'tree' } } }
     const tree = buildTree(snapshot, this.platform, this.#options.redact)
-    this.#secureFields.note(tree.tree)
-    this.#clearHeldFields(tree)
     return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId }
   }
 
@@ -432,43 +417,29 @@ export class AgentDeviceInteraction implements NativeInteraction {
     }
   }
 
-  async #fill(locator: LocatorRecipe, text: string, secret: string | undefined, observer: SecretEntryObserver | undefined, deadline: Deadline, signal: AbortSignal): Promise<DispatchedRequest> {
+  async #fill(locator: LocatorRecipe, text: string, secret: string | undefined, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<DispatchedRequest> {
     const subject = describeLocator(locator)
     const shown = secret === undefined ? quoteText(text) : secretPlaceholder(secret)
     if (secret !== undefined && !declares(this.capabilities, 'secretFill')) return notSent(notSupported(this.capabilities, { capability: 'secretFill', details: { field: subject } }))
-    // The capture policy hears of a secret's entry once, just before its first send, and of its end once.
-    let begun = false
-    const end = (input: InputDispatch, verified: boolean): void => {
-      if (begun) observer?.end(input, verified)
-    }
     for (;;) {
       const ready = await this.#ready(locator, 'fill', true, deadline, signal)
-      if (!ready.ok) {
-        end('not_sent', false)
-        return notSent(ready.failure)
-      }
+      if (!ready.ok) return notSent(ready.failure)
       const { element } = ready.target
       if (!fieldTypes.has(element.type)) return notSent({ class: 'unsupported', message: `Could not fill ${subject}: it is ${describeElement(element, this.platform)}, and fill takes a text field, a secure field, a search field or a text view.`, details: { field: element.type } })
       if (element.type !== 'TextView' && /[\n\r]/.test(text)) return notSent({ class: 'unsupported', message: `Could not fill ${subject} with ${shown}: it is a ${element.type}, which holds one line. Use a text view for text with \\n or \\r.`, details: { field: element.type } })
       if (secret !== undefined && ready.target.appBundleId !== this.bundleId) {
-        end('not_sent', false)
         return notSent({ class: 'not_actionable', message: this.#redact(`Retest typed no secret into ${subject}: agent-device ${ready.target.appBundleId === undefined ? 'did not say which app the screen it read belongs to' : `read a screen of ${ready.target.appBundleId}`}, and a secret goes only into ${this.bundleId}.`), details: { check: 'destination' } })
       }
-      const field: NativeSecretField = nativeSecretField(element, this.platform)
-      if (observer !== undefined && !begun) {
-        begun = true
-        observer.begin(field)
-      }
+      // The field is read before its keys and again after them: only a secure field masks what is typed.
+      read(nativeSecretField(element, this.platform))
       const options = { ref: pinned(ready.target), text, ...(secret === undefined ? {} : { textStdin: true }) }
       const sent = await this.#sendOnce('keys', 'interactions.fill', options, ready.target.reference, `Typing ${shown} into ${subject}`, deadline, signal)
       if (!sent.ok) {
         if (sent.retry && !deadline.reached) continue
-        end(sent.input, false)
         return { result: { ok: false, failure: sent.failure }, input: sent.input }
       }
-      if (secret !== undefined && observer?.cleared !== undefined && field !== 'secure') this.#held.add({ testId: element.testIds?.verified[0], cleared: observer.cleared })
-      const checked = await this.#readBack(locator, text, shown, secret !== undefined, deadline, signal)
-      end('sent', checked === undefined)
+      // A field that is no longer a secure field after the keys shows them, as one the page switched would.
+      const checked = await this.#readBack(locator, text, shown, secret !== undefined, deadline, signal, (after) => { if (after !== 'secure') read(after) })
       if (checked !== undefined) return { result: { ok: false, failure: { ...checked, details: { ...checked.details, inputSent: 'sent' } } }, input: 'sent' }
       return { result: { ok: true }, input: 'sent' }
     }
@@ -476,7 +447,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
 
   // The read-back is the fill's only evidence of what the field holds: a plain field must hold the text, and a secure
   // field one masking character for each character typed. The value is read privately and never reaches a message.
-  async #readBack(locator: LocatorRecipe, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal): Promise<Failure | undefined> {
+  async #readBack(locator: LocatorRecipe, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<Failure | undefined> {
     const subject = describeLocator(locator)
     const unverified = (why: string): Failure => ({ class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and ${why}, so Retest could not verify what it holds. The input was sent; Retest typed nothing more.`, details: { check: 'read-back' } })
     for (;;) {
@@ -490,8 +461,9 @@ export class AgentDeviceInteraction implements NativeInteraction {
         if (reading.kind === 'placeholder') return unverified('the field reads back as its placeholder, which an empty field shows too')
         if (reading.kind !== 'read') return unverified('agent-device reported no value for the field')
         const value = looked.read.rawValues.get(element) ?? ''
+        read(nativeSecretField(element, this.platform))
         if (element.type === 'SecureTextField') {
-          if (secureFieldPixels(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
+          if (secureReadBack(value) === 'unmasked') return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field reads back as something other than masking characters, so Retest cannot tell what it holds. It typed nothing more.`, details: { check: 'read-back' } }
           const read = [...value].length
           const expected = [...text].length
           if (read !== expected) return { class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and the secure field shows ${read} character(s) where ${expected} were typed. Retest typed nothing more.`, details: { check: 'read-back' } }
@@ -621,28 +593,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
     if (record !== undefined) this.#inputs[index] = { ...record, readBack }
   }
 
-  // A field that took a secret while capture was withheld for it clears once it is gone from the screen, or masks or
-  // holds nothing while it no longer has the focus. A field with no test id of its own cannot be told gone.
-  #clearHeldFields(read: ReadTree): void {
-    for (const held of this.#held) {
-      const matches = held.testId === undefined ? undefined : read.tree.elements.filter((element) => element.testIds?.verified.includes(held.testId ?? '') === true)
-      if (matches === undefined) continue
-      const [field, ...others] = matches
-      if (field === undefined) {
-        this.#held.delete(held)
-        held.cleared('gone')
-        continue
-      }
-      if (others.length > 0 || read.focused.has(field)) continue
-      const value = read.rawValues.get(field)
-      if (value === undefined) continue
-      const pixels = field.type === 'SecureTextField' ? secureFieldPixels(value) : value === '' ? 'empty' : 'unmasked'
-      if (pixels === 'unmasked') continue
-      this.#held.delete(held)
-      held.cleared(pixels)
-    }
-  }
-
   // ---- Turns and calls ----
 
   async #lifecycleRequest(kind: UnknownOutcome['kind'], timeoutMs: number, signal: AbortSignal | undefined, work: (deadline: Deadline, signal: AbortSignal) => Promise<DispatchedRequest>): Promise<DispatchedRequest> {
@@ -759,16 +709,6 @@ function elementKey(element: NativeElement): string {
   return JSON.stringify([element.type, element.testIds?.verified ?? [], element.attributes['label'] ?? ''])
 }
 
-// Within half a point is the same frame, as agent-device rounds nothing and a layout settles on fractions.
-function sameFrame(first: Rect, second: Rect): boolean {
-  const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.5
-  return near(first.x, second.x) && near(first.y, second.y) && near(first.width, second.width) && near(first.height, second.height)
-}
-
-function describeFrame(frame: Rect): string {
-  return `${frame.x},${frame.y} ${frame.width}x${frame.height}`
-}
-
 const becauseOf: Readonly<Record<string, string>> = {
   tree: "Retest could not read the app's tree",
   visible: 'it is not visible',
@@ -786,20 +726,3 @@ function unreadyFailure(last: Unready | undefined, verb: string, subject: string
   return { class: 'not_actionable', message: `Could not ${verb} ${subject} within ${waitedMs} ms: ${becauseOf[last.check] ?? last.check}: ${last.detail}.`, details: { check: last.check, waitedMs } }
 }
 
-
-function notSent(failure: Failure): DispatchedRequest {
-  return { result: { ok: false, failure: { ...failure, details: { ...failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }
-}
-
-function worst(first: InputDispatch, second: InputDispatch): InputDispatch {
-  if (first === 'unknown' || second === 'unknown') return 'unknown'
-  return first === 'sent' || second === 'sent' ? 'sent' : 'not_sent'
-}
-
-// A stop takes its class from the signal's reason when that is a failure, and counts as a timeout otherwise.
-function stopFailure(reason: unknown, input: InputDispatch): Failure {
-  const parsed = parse(failureSchema, reason)
-  const cause: Failure = parsed.ok ? parsed.value : { class: 'timeout', message: 'The time for the request ran out.' }
-  const said = input === 'not_sent' ? 'Retest stopped before it sent the request.' : 'The request had gone; it is not taken back, so it may have taken effect.'
-  return { class: cause.class, message: `${cause.message} ${said}`, details: { ...cause.details, inputSent: input } }
-}

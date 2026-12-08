@@ -14,6 +14,7 @@ import { answerPart, collectPart, lookEngineName, newRequest, readAnswer } from 
 import { frameWindow } from './finders-viewport.ts'
 import { checkJoined, orIn, ownPartIn } from './joined-selector.ts'
 import { buildSteps } from './locators.ts'
+import { firstLine } from './input-state.ts'
 
 // How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
 // found one document at a time, and the refusals a look makes before it reads anything. Every call here runs in
@@ -49,7 +50,7 @@ export function pageOfAnswer(answer: EngineAnswer): PageFacts {
  * whether a frame on the way is hidden, so that nothing inside it reads as shown; or, when one of the frames is not
  * there, which one, as the empty step a look reports. `page` is the page's own address and title, read in the page's
  * document with the first frame's element. A frame's element that matches several elements, or one that holds no frame,
- * is refused at once, by a `Refusal` the command words. With `view`, for `toBeInViewport` (lane D2), each frame's element
+ * is refused at once, by a `Refusal` the command words. With `view`, for `toBeInViewport`, each frame's element
  * is read for the part of the frame its parent shows, and `window` is the part of the innermost frame's viewport a person
  * could see, in that frame's own coordinates (finders-viewport.ts).
  */
@@ -275,9 +276,4 @@ function unreadable(step: SelectorStep, recipe: LocatorRecipe): Refusal {
     message: `Could not ${command}: the page cannot read the ${kind} in ${selector}. ${stringLiteral(written)} ${valid}.`,
     details: { selector },
   }))
-}
-
-function firstLine(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  return message.split('\n')[0] ?? ''
 }

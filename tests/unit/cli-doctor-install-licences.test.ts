@@ -1,22 +1,19 @@
-import type { Server } from 'node:http'
 import type { TestContext } from 'node:test'
-import type { BuildInspection, BuildPin, PinnedLicences } from '../../src/cli/install/builds.ts'
+import type { BuildInspection, BuildPin } from '../../src/cli/install/builds.ts'
 import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { PlaywrightLaunch } from '../../src/driver/choice.ts'
 import type { AppServerOptions } from '../../src/runner/app-server.ts'
 import type { FakeOptions } from './cli-fixtures.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { dirname, join, sep } from 'node:path'
-import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, test } from 'node:test'
 import { listLicencePins, readCheckedNotice, readLicenceNotices } from '../../src/cli/commands/licences.ts'
 import { describeBrowserInstall, installerOf } from '../../src/cli/install/browser-install.ts'
 import { buildFolder, buildPlatform, cacheFolders, cacheVariable, findPin, pinnedBuilds } from '../../src/cli/install/builds.ts'
-import { renderMediaListing } from '../../src/cli/install/media-report.ts'
-import { describeResult, installLicenceText, renderInspections } from '../../src/cli/install/report.ts'
-import { app, chrome, chromium, env } from '../../src/config/define.ts'
+import { installLicenceText, renderInspections } from '../../src/cli/install/report.ts'
+import { app, chrome, chromium, env, firefox } from '../../src/config/define.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { installAdvice } from '../../src/driver/playwright/runtime.ts'
 import { createStyle } from '../../src/reporters/style.ts'
@@ -27,14 +24,11 @@ import { unpinnedBuilds } from '../support/unpinned-host.ts'
 import {
   escapePattern,
   homeEnvironment,
-  installStandIn,
-  listeningPort,
-  standInLicence,
-  standInPin,
+  standInExecutorPin,
   temporaryCache,
-  writeEntries,
+  writeExecutorStandIn,
 } from './builds-fixtures.ts'
-import { fakeBrowser, fakeCli, loadedConfig } from './cli-fixtures.ts'
+import { fakeBrowser, fakeCli, loadedConfig, type StandIn } from './cli-fixtures.ts'
 import { temporaryFolder } from './reporters-fixtures.ts'
 
 describe('doctor', () => {
@@ -187,19 +181,63 @@ describe('doctor', () => {
     assert.match(silent.stdout, /✗ did not answer\n {40}Start the app, or add start to the config so Retest starts it\.\n/)
   })
 
-  test('targets that share a browser launch it once, and each is listed with its call', async () => {
+  test('targets that share a browser launch it once, an emulated phone gets its own, and each is listed with its call', async () => {
     const config = loadedConfig(project, {
       apps: {
-        web: app({ targets: { chromium: chromium(), pixel: chromium({ emulate: 'Pixel 9' }), headed: chromium({ headless: false }) } }),
+        web: app({ targets: { chromium: chromium(), again: chromium(), pixel: chromium({ emulate: 'Pixel 9' }), headed: chromium({ headless: false }) } }),
       },
     })
     const { code, stdout, calls } = await doctor({ config })
     assert.equal(code, 0)
-    assert.equal(calls.launches.length, 2, 'once headless, once headed')
+    assert.equal(calls.launches.length, 3, 'chromium and again share a launch; the phone and the headed window have their own, as in a run')
     assert.match(stdout, /\n {2}web {3}chromium\(\) {32}✓ Chrome/)
+    assert.match(stdout, /\n {8}again: chromium\(\) {25}✓ Chrome/)
     assert.match(stdout, /\n {8}pixel: chromium\(\{ emulate: 'Pixel 9' \}\) {3}✓ Chrome/)
     assert.match(stdout, /\n {8}headed: chromium\(\{ headless: false \}\) {5}✓ Chrome/)
-    assert.match(stdout, /\n {2}Ready\. 1 app, 3 targets\.\n$/)
+    assert.match(stdout, /\n {2}Ready\. 1 app, 4 targets\.\n$/)
+  })
+
+  // A browser that draws no frame starts, then no click lands: the probe waits out the action timeout, here 50 ms.
+  test('a browser whose click never lands is a problem with another browser to try, and its log is kept', async () => {
+    const browsers: ReturnType<typeof fakeBrowser>[] = []
+    const launchBrowser: FakeOptions['launchBrowser'] = async (launch) => {
+      writeLog(launch.logFile)
+      browsers.push(fakeBrowser(launch.executablePath ?? chromePath, 'Chrome', undefined, { click: 'never' }))
+      return browsers.at(-1) ?? assert.fail()
+    }
+    const targets = { chrome: chrome(), pixel: chromium({ emulate: 'Pixel 9' }), fox: firefox({ emulate: 'Pixel 9' }) }
+    const config = loadedConfig(project, { timeouts: { action: 50 }, apps: { web: app({ targets }) } })
+    const { code, stdout } = await doctor({ config, launchBrowser })
+    assert.equal(code, 2)
+    const advice = (others: string, name: string): string => `Try ${others} for this app, or install it again with npx retest install ${name}.`
+    assert.ok(stdout.includes(`✗ Chrome 154.0.7195.41 started, but a click on a blank page did not land within 0.05 s. Tests on this browser will time out. ${advice('chromium() or firefox()', 'chrome')}\n`), stdout)
+    assert.ok(stdout.includes(`✗ Chrome 154.0.7195.41 started, but a tap on a blank page did not land within 0.05 s. Tests on this browser will time out. ${advice('chrome() or webkit()', 'chromium')}\n`), stdout)
+    assert.ok(stdout.includes('✗ Not supported: mobileLayout. The Playwright driver on Firefox cannot lay a page out as a phone does'), stdout)
+    assert.equal(browsers.length, 2, 'Firefox, which cannot lay a page out as a phone does, is refused before it starts')
+    const logs = [...stdout.matchAll(/The browser's log is at (\S+)\.\n/g)].map((found) => found[1] ?? '')
+    assert.equal(logs.length, 2, stdout)
+    assert.ok(logs.every((log) => existsSync(log)), 'the logs a fix points to are kept')
+    assert.deepEqual(browsers[0]?.probe.routes, ['http://retest.invalid/'], "the probe's own page, from a route, and never the app's")
+    assert.deepEqual(browsers[0]?.probe.commands, [{ kind: 'goto', url: 'http://retest.invalid/' }, { kind: 'click', locator: { by: 'role', role: 'button' } }])
+    assert.equal(browsers[1]?.probe.options[0]?.emulation?.touch, true, 'the phone target probes a page that emulates its touch screen')
+    assert.deepEqual(browsers.map((browser) => browser.closed), [1, 1])
+  })
+
+  test('a probe that fails at once says which step failed, in the driver\'s words', async () => {
+    const steps: [StandIn, string][] = [
+      [{ route: 'refused' }, 'a blank page did not open: The page refused the route.'],
+      [{ open: 'fails' }, 'a blank page did not open: The browser lost the page as it opened.'],
+      [{ click: 'unheard' }, 'a blank page did not hear a click on its button.'],
+      [{ picture: 'empty' }, 'a picture of a blank page came back empty.'],
+    ]
+    for (const [standIn, said] of steps) {
+      const browsers: ReturnType<typeof fakeBrowser>[] = []
+      const launchBrowser: FakeOptions['launchBrowser'] = async () => browsers[browsers.push(fakeBrowser(chromePath, 'Chrome', undefined, standIn)) - 1] ?? assert.fail()
+      const { code, stdout } = await doctor({ config: loadedConfig(project, { apps: { web: chrome() } }), launchBrowser })
+      assert.equal(code, 2)
+      assert.ok(stdout.includes(`✗ Chrome 154.0.7195.41 started, but ${said} Try chromium() or firefox() for this app, or install it again with npx retest install chrome.\n`), stdout)
+      if (standIn.route === 'refused') assert.deepEqual(browsers[0]?.probe.commands, [], 'no goto follows a refused route')
+    }
   })
 
   test("names each target's proxy, which only a page's context uses, so the launch never checks it", async () => {
@@ -363,37 +401,16 @@ describe('doctor', () => {
 
 describe('retest install', () => {
   // `retest install` through the command line with a home folder of its own. Real downloads never happen here: the
-  // global fetch fails the test unless a case points the mirror at the stand-in server on this machine.
+  // global fetch fails the test.
   const cwd = tempFolder('retest-install-cwd-')
   let fetches = 0
-  let allowFetch = false
   const realFetch = globalThis.fetch
-  const requests: string[] = []
-  let server: Server
-  let mirror = ''
-
-  before(async () => {
-    server = createServer((request, response) => {
-      requests.push(request.url ?? '')
-      response.setHeader('content-length', '11')
-      response.end('not a build')
-    })
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    mirror = `http://127.0.0.1:${listeningPort(server)}`
-  })
-
-  after(async () => {
-    server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
-  })
 
   beforeEach(() => {
     fetches = 0
-    allowFetch = false
-    globalThis.fetch = async (input, init) => {
+    globalThis.fetch = async () => {
       fetches += 1
-      if (!allowFetch) throw new Error('this case must not touch the network')
-      return realFetch(input, init)
+      throw new Error('this case must not touch the network')
     }
   })
 
@@ -414,15 +431,14 @@ describe('retest install', () => {
     return false
   }
 
-  test('documents its engines, the cache, and the mirror variable', async () => {
+  test('documents its engines and the cache', async () => {
     const fake = fakeCli({ cwd })
     assert.equal(await fake.cli(['help', 'install']), 0)
     const help = fake.stdout.text
     assert.match(help, /^Usage\n {2}retest install \[engine\.\.\.\] \| --list \[options\]\n/)
     assert.match(help, /Installs each browser named, chromium, firefox, webkit, chrome or msedge, with the installer of Playwright 1\.65\.1,\nthe release Retest drives, where that installer puts it\. With no engine named, installs chromium\./)
-    assert.match(help, /Engines: chromium, firefox, webkit, chrome, msedge, electron, webdriveragent, mac2, media, supervisor\./)
+    assert.match(help, /Engines: chromium, firefox, webkit, chrome, msedge, webdriveragent, mac2, supervisor\./)
     assert.match(help, /--with-deps +With a browser, install the system libraries it needs too/)
-    assert.match(help, /RETEST_DOWNLOAD_MIRROR names a mirror/)
     assert.match(help, /run, doctor and --list never download/)
     const general = fakeCli({ cwd })
     await general.cli(['--help'])
@@ -434,10 +450,11 @@ describe('retest install', () => {
     assert.equal(typo.code, 2)
     assert.match(typo.stderr, /Unknown engine firefx\. Did you mean firefox\?/)
     const unknown = await install(['safari'])
-    assert.match(unknown.stderr, /Unknown engine safari\. The engines are chromium, firefox, webkit, chrome, msedge, electron, webdriveragent, mac2, media and supervisor\./)
-    assert.match((await install(['electron', '--json'])).stderr, /--verify and --json go with --list\./)
-    assert.match((await install(['--list', 'electron'])).stderr, /--list takes no engines, received electron\./)
-    assert.match((await install(['electron', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)
+    assert.match(unknown.stderr, /Unknown engine safari\. The engines are chromium, firefox, webkit, chrome, msedge, webdriveragent, mac2 and supervisor\./)
+    assert.match((await install(['media'])).stderr, /Retest records with Playwright's ffmpeg, so there is no media to install\. Run npx retest install chromium, which installs ffmpeg beside the browser\./)
+    assert.match((await install(['mac2', '--json'])).stderr, /--verify and --json go with --list\./)
+    assert.match((await install(['--list', 'mac2'])).stderr, /--list takes no engines, received mac2\./)
+    assert.match((await install(['mac2', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)
     assert.match((await install(['--list', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)
     assert.equal(fetches, 0)
   })
@@ -464,8 +481,7 @@ describe('retest install', () => {
     assert.equal(listed.code, 0, listed.stderr)
     const lines = listed.stdout.split('\n').map((line) => line.trim().replaceAll(/ {2,}/g, ' | '))
     assert.ok(lines.includes(`Pinned builds for macOS arm64, in ${join(home, 'Library/Caches/retest')}`), listed.stdout)
-    assert.ok(lines.includes('electron | Electron 44.5.1 | - not installed · npx retest install electron'), listed.stdout)
-    assert.ok(lines.includes('MIT and BSD, notices kept with the build'), listed.stdout)
+    assert.ok(lines.includes('BSD and Apache 2.0, notices kept with the build'), listed.stdout)
     assert.doesNotMatch(listed.stdout, /Licence licenses\/|SHA-256|Source https:|Patches https:|chromium|firefox|webkit/)
     for (const line of [
       'webdriveragent | WebDriverAgent 16.13.6 | - not installed · npx retest install webdriveragent',
@@ -480,16 +496,14 @@ describe('retest install', () => {
     if (!onMac(t)) return
     const listed = await install(['--list', '--json'])
     assert.equal(listed.code, 0)
-    const document = JSON.parse(listed.stdout) as { schemaVersion: number; platform: string; builds: { engine: string; state: string; pinnedSha256: string | null; licences?: PinnedLicences; install: { command?: string; refused?: string; missingNotices?: string[] } }[] }
+    const document = JSON.parse(listed.stdout) as { schemaVersion: number; platform: string; builds: { engine: string; state: string; pinnedSha256: string | null; licences?: BuildPin['licences']; install: { command?: string; refused?: string; missingNotices?: string[] } }[] }
     assert.equal(document.schemaVersion, 1)
     assert.equal(document.platform, 'mac-arm64')
-    assert.deepEqual(document.builds.map((build) => [build.engine, build.state]), [['electron', 'missing'], ['webdriveragent', 'missing'], ['mac2', 'missing'], ['media', 'missing']])
+    assert.deepEqual(document.builds.map((build) => [build.engine, build.state]), [['webdriveragent', 'missing'], ['mac2', 'missing']])
     const byEngine = new Map(document.builds.map((build) => [build.engine, build]))
-    assert.deepEqual(byEngine.get('electron')?.install, { command: 'npx retest install electron' })
-    assert.equal(byEngine.get('electron')?.pinnedSha256, '1d75703019bb16461ae65f3081d7e6f5c0b11e901d0ccb5c343bcf7bcdd6435c')
-    const electron = findPin('electron', 'mac-arm64')
-    assert.ok(electron?.kind === 'archive' && electron.licences.inspected)
-    assert.deepEqual(byEngine.get('electron')?.licences, electron.licences)
+    assert.deepEqual(byEngine.get('webdriveragent')?.install, { command: 'npx retest install webdriveragent' })
+    assert.equal(byEngine.get('webdriveragent')?.pinnedSha256, null)
+    assert.deepEqual(byEngine.get('webdriveragent')?.licences, findPin('webdriveragent', 'mac-arm64')?.licences)
     assert.equal(fetches, 0)
   })
 
@@ -497,95 +511,23 @@ describe('retest install', () => {
     if (!onMac(t)) return
     const home = tempFolder('retest-install-home-')
     const folders = cacheFolders(homeEnvironment(home))
-    const pin = findPin('electron', 'mac-arm64')
+    const pin = findPin('mac2', 'mac-arm64')
     assert.ok(folders !== undefined && pin !== undefined)
     await mkdir(buildFolder(folders, pin), { recursive: true })
     const listed = await install(['--list'], { ...homeEnvironment(home), NO_COLOR: '1' })
     assert.equal(listed.code, 2)
-    assert.match(listed.stdout, /electron +Electron 44\.5\.1 +✗ not as recorded in .+electron-44\.5\.1-mac-arm64\n +.+ holds no build\.json, so nothing records what is in it\.\n +Remove the folder and run npx retest install electron again\./)
+    assert.match(listed.stdout, /mac2 +WebDriverAgentMac \(appium-mac2-driver\) 4\.3\.6 +✗ not as recorded in .+mac2-4\.3\.6-[^\n]+\n +.+ holds no build\.json, so nothing records a finished build in it\.\n +Remove the folder and run npx retest install mac2 again\./)
     assert.match(listed.stdout, /One build does not match its record\./)
-    const refused = await install(['electron'], { ...homeEnvironment(home), NO_COLOR: '1' })
+    const refused = await install(['mac2'], { ...homeEnvironment(home), NO_COLOR: '1' })
     assert.equal(refused.code, 2)
-    assert.match(refused.stdout, /✗ electron +Electron 44\.5\.1 is in .+, but not as recorded: .+ Remove .+ and run the install again\./)
+    assert.match(refused.stdout, /✗ mac2 +WebDriverAgentMac \(appium-mac2-driver\) 4\.3\.6 is in .+, but not as recorded: .+ Remove .+ to build it again/)
     assert.equal(fetches, 0)
-  })
-
-  test('downloads Electron from a mirror only when asked, and stops at a size that is not the pinned one', async (t) => {
-    if (!onMac(t)) return
-    allowFetch = true
-    const home = tempFolder('retest-install-home-')
-    const beforeCount = requests.length
-    const result = await install(['electron'], { ...homeEnvironment(home), NO_COLOR: '1', RETEST_DOWNLOAD_MIRROR: mirror })
-    assert.equal(result.code, 2)
-    assert.deepEqual(requests.slice(beforeCount), ['/github.com/electron/electron/releases/download/v44.5.1/electron-v44.5.1-darwin-arm64.zip'])
-    assert.ok(result.stdout.includes(`  Downloading Electron 44.5.1 for macOS arm64 from ${mirror}/github.com/electron/electron/releases/download/v44.5.1/electron-v44.5.1-darwin-arm64.zip (124.2 MiB)\n`), result.stdout)
-    assert.ok(result.stdout.includes(`✗ electron         127.0.0.1:${new URL(mirror).port} offers 11 bytes, and the pinned archive is 130259261 bytes. Nothing was installed.`), result.stdout)
-    const browsers = join(home, 'Library/Caches/retest/browsers')
-    assert.deepEqual(readdirSync(join(browsers, 'downloads')), [], 'no partial archive is left')
-    assert.deepEqual(readdirSync(browsers).sort(), ['downloads'])
-  })
-
-  test('rejects a hand-written cache record that disagrees with the archive pin, and exits 2', async (t) => {
-    if (!onMac(t)) return
-    const home = tempFolder('retest-install-home-')
-    const folders = cacheFolders(homeEnvironment(home))
-    const pin = findPin('electron', 'mac-arm64')
-    assert.ok(folders !== undefined && pin?.kind === 'archive')
-    const folder = buildFolder(folders, pin)
-    // A hand-written record that claims everything, as the review's hand-filled cache did.
-    await mkdir(join(folder, 'build'), { recursive: true })
-    await writeFile(join(folder, 'build.json'), JSON.stringify({ schemaVersion: 1, engine: 'electron', version: pin.version, platform: 'mac-arm64', source: pin.archive.url, fetchedFrom: 'hand', archive: { size: 1, sha256: 'not-an-archive' }, executable: { path: pin.executable.path, sha256: pin.executable.sha256 }, files: [], licences: [], tree: { sha256: 'x' }, installedAt: '2026-10-05T00:00:00.000Z', installedBy: 'hand' }))
-    for (const args of [['--list'], ['--list', '--verify']]) {
-      const listed = await install(args, { ...homeEnvironment(home), NO_COLOR: '1' })
-      assert.equal(listed.code, 2, args.join(' '))
-      const lines = listed.stdout.split('\n').map((line) => line.trim().replaceAll(/ {2,}/g, ' | '))
-      assert.ok(lines.includes(`electron | Electron 44.5.1 | ✗ not as recorded in ${folder}`), listed.stdout)
-      assert.ok(lines.includes('Remove the folder and run npx retest install electron again.'), listed.stdout)
-      assert.ok(lines.includes(`It was installed from an archive with SHA-256 not-an-archive, not the pinned ${pin.archive.sha256}.`), listed.stdout)
-      assert.ok(lines.includes('One build does not match its record.'), listed.stdout)
-      assert.ok(!/electron .*✓/.test(listed.stdout), 'it is never listed as installed')
-    }
-    const document = JSON.parse((await install(['--list', '--json'], homeEnvironment(home))).stdout) as { builds: { engine: string; state: string; executablePath?: string }[] }
-    const electron = document.builds.find((build) => build.engine === 'electron')
-    assert.deepEqual([electron?.state, electron?.executablePath], ['damaged', undefined])
-    assert.equal(fetches, 0)
-  })
-
-  test('refuses a mirror with a query or a fragment by name, before anything is fetched, and never prints it back', { skip: unpinnedBuilds }, async () => {
-    for (const [given, named] of [['https://mirror.example.com/?token=mirror-secret', 'a query'], ['https://mirror.example.com/builds#mirror-secret', 'a fragment'], ['https://mirror.example.com/?', 'a query']] as const) {
-      const result = await install(['electron'], { ...homeEnvironment(tempFolder('retest-install-home-')), RETEST_DOWNLOAD_MIRROR: given })
-      assert.equal(result.code, 2, given)
-      assert.match(result.stderr, new RegExp(`^error: RETEST_DOWNLOAD_MIRROR carries ${named}, which Retest neither sends to a mirror nor records\\. Give the mirror's address without it\\.`), given)
-      assert.ok(!result.stderr.includes('mirror-secret') && !result.stdout.includes('mirror-secret'), 'the mirror is not printed back')
-    }
-    assert.equal(fetches, 0)
-  })
-
-  test('refuses a mirror that is not https or this machine, before anything is fetched', { skip: unpinnedBuilds }, async () => {
-    for (const given of ['http://mirror.example.com', 'ftp://127.0.0.1', 'https://user:password@mirror.example.com', 'not an address']) {
-      const result = await install(['electron'], { ...homeEnvironment(tempFolder('retest-install-home-')), RETEST_DOWNLOAD_MIRROR: given })
-      assert.equal(result.code, 2, given)
-      assert.match(result.stderr, /^error: RETEST_DOWNLOAD_MIRROR/, given)
-      assert.ok(!result.stderr.includes('password'), 'the mirror is not printed back with its credentials')
-    }
-    assert.equal(fetches, 0)
-  })
-
-  test('says how a target runs the Electron build it installed', () => {
-    const style = createStyle(false)
-    const installed = (engine: 'electron'): string => {
-      const pin = findPin(engine, 'mac-arm64')
-      assert.ok(pin?.kind === 'archive')
-      const inspection: BuildInspection = { pin, folder: `/cache/${engine}`, state: 'installed', problems: [], executablePath: `/cache/${engine}/build/${pin.executable.path}`, sha256: 'a'.repeat(64) }
-      return describeResult(engine, { ok: true, action: 'installed', inspection }, style).trimEnd().split('\n').at(-1)?.trim() ?? ''
-    }
-    assert.equal(installed('electron'), 'An electron() target runs it once its executablePath names this path.')
   })
 
   test('exits as interrupted when stopped before it starts', { skip: unpinnedBuilds }, async () => {
     const controller = new AbortController()
     controller.abort()
-    const result = await install(['electron'], homeEnvironment(tempFolder('retest-install-home-')), controller.signal)
+    const result = await install(['mac2'], homeEnvironment(tempFolder('retest-install-home-')), controller.signal)
     assert.equal(result.code, 130)
     assert.equal(fetches, 0)
   })
@@ -604,7 +546,6 @@ describe('licences and notice wording', () => {
   const signal = (): AbortSignal => new AbortController().signal
   const style = createStyle(false)
   const summaries = [
-    'MIT and BSD, notices kept with the build',
     'BSD and Apache 2.0, notices kept with the build',
     'Apache 2.0 and BSD, notices kept with the build',
   ]
@@ -613,7 +554,6 @@ describe('licences and notice wording', () => {
 
   test('install notice wording is exact', () => {
     const expected = [
-      ['electron', 'Electron is open source; its licence notices are kept with the build, and `retest licences electron` prints them.'],
       ['webdriveragent', 'WebDriverAgent is open source; its licence notices are kept with the build, and `retest licences webdriveragent` prints them.'],
       ['mac2', 'The macOS executor is open source; its licence notices are kept with the build, and `retest licences mac2` prints them.'],
     ] as const
@@ -631,7 +571,7 @@ describe('licences and notice wording', () => {
     assert.ok(platform !== undefined)
     const { home, folders } = temporaryCache()
     const pins = pinnedBuilds.filter((pin) => pin.platform === platform)
-    // Each folder is deliberately damaged before the install, so no archive or source build can start.
+    // Each folder is deliberately damaged before the install, so no build can start.
     for (const pin of pins) await mkdir(buildFolder(folders, pin), { recursive: true })
     const fake = fakeCli({ cwd: tempFolder('retest-notice-cli-'), env: { ...homeEnvironment(home), NO_COLOR: '1' } })
     assert.equal(await fake.cli(['install', ...pins.flatMap((pin) => [pin.engine, pin.engine])]), 2)
@@ -652,36 +592,15 @@ describe('licences and notice wording', () => {
     const text = renderInspections({ platform: 'mac-arm64', folders, inspections, json: false, style })
     assert.deepEqual(text.split('\n').filter((line) => line.includes('notices kept')).map((line) => line.trim()), summaries)
     assert.doesNotMatch(text, /Licence |SHA-256|[a-f0-9]{64}|licenses\/|Source https:/)
-    for (const pin of pins) if (pin.licences.inspected) for (const file of pin.licences.files) assert.ok(!text.includes(file.path))
+    for (const pin of pins) for (const file of pin.licences.files) assert.ok(!text.includes(file.path))
   })
 
-  test('the Windows list names the licences of the one Windows build, Electron', () => {
+  test('the Windows list names no pinned build, since Retest pins none for Windows', () => {
     const folders = { browsers: '/cache/browsers', executors: '/cache/executors' }
-    const pins = pinnedBuilds.filter((pin) => pin.platform === 'win-x64')
-    const inspections: BuildInspection[] = pins.map((pin) => ({ pin, folder: buildFolder(folders, pin), state: 'missing', problems: [] }))
-    const text = renderInspections({ platform: 'win-x64', folders, inspections, json: false, style })
+    const text = renderInspections({ platform: 'win-x64', folders, inspections: [], json: false, style })
     assert.match(text, /^ {2}Pinned builds for Windows x64, in /m)
-    assert.deepEqual(text.split('\n').filter((line) => line.includes('notices kept')).map((line) => line.trim()), ['MIT and BSD, notices kept with the build'])
-  })
-
-  test('the JSON list retains every notice fact when media is appended', () => {
-    const folders = { browsers: '/cache/browsers', executors: '/cache/executors' }
-    const pins = pinnedBuilds.filter((pin) => pin.platform === 'mac-arm64')
-    const inspections: BuildInspection[] = pins.map((pin) => ({ pin, folder: buildFolder(folders, pin), state: 'missing', problems: [] }))
-    const text = renderInspections({ platform: 'mac-arm64', folders, inspections, json: true, style })
-    const media = { engine: 'media', version: '0.1.0', protocol: 2, target: 'aarch64-apple-darwin', state: 'missing', folder: '/cache/media', executablePath: '/cache/media/retest-media', problems: [] } as const
-    const merged = renderMediaListing(text, media, true)
-    const document = JSON.parse(merged) as { builds: { engine: string; licences?: BuildPin['licences'] }[] }
-    assert.equal(document.builds.length, pins.length + 1)
-    for (const pin of pins) {
-      const build = document.builds.find((entry) => entry.engine === pin.engine)
-      assert.deepEqual(build?.licences, pin.licences)
-    }
-    const malformed = JSON.parse(text) as { builds: { licences: { files: { sha256: string }[] } }[] }
-    const first = malformed.builds[0]?.licences.files[0]
-    assert.ok(first !== undefined)
-    Object.assign(first, { sha256: 42 })
-    assert.throws(() => renderMediaListing(JSON.stringify(malformed), media, true), /versioned document/)
+    assert.ok(!text.includes('\n\n\n'), 'one blank line between the heading and the closing line')
+    assert.deepEqual(text.split('\n').filter((line) => line.includes('notices kept')), [])
   })
 
   test('licences alone lists notice-bearing pins and explains the read command, without reading a cache', async () => {
@@ -690,7 +609,7 @@ describe('licences and notice wording', () => {
     assert.equal(fake.stderr.text, '')
     assert.equal(fake.stdout.text, listLicencePins(pinnedBuilds))
     assert.match(fake.stdout.text, /^Licence notices are kept with these pinned builds:\n/)
-    assert.match(fake.stdout.text, /  electron \(mac-arm64\)  Electron 44\.5\.1: MIT and BSD, notices kept with the build\n/)
+    assert.match(fake.stdout.text, /  webdriveragent \(mac-arm64\)  WebDriverAgent 16\.13\.6: BSD and Apache 2\.0, notices kept with the build\n/)
     assert.match(fake.stdout.text, /Run `retest licences <engine>` to read them\.\n$/)
     assert.doesNotMatch(fake.stdout.text, /SHA-256|[a-f0-9]{64}|licenses\//)
     assert.equal(fake.runs.length, 0)
@@ -698,49 +617,43 @@ describe('licences and notice wording', () => {
   })
 
   test('notices are named when the build is not installed, with the install command and where its source is published', async () => {
-    const real = findPin('electron', 'mac-arm64')
-    assert.ok(real?.kind === 'archive' && real.licences.inspected)
+    const real = findPin('webdriveragent', 'mac-arm64')
+    assert.ok(real !== undefined)
     const { folders } = temporaryCache()
     const result = await readLicenceNotices(real, folders, signal())
     assert.equal(result.complete, false)
     for (const file of real.licences.files) assert.ok(result.text.includes(`${file.path}: notice text is available only with the installed build.`))
     assert.doesNotMatch(result.text, /^--- /m)
-    assert.ok(result.text.endsWith(`Run \`retest install electron\` to install the pinned build.\n\nSource ${real.archive.url}\n`), result.text)
+    assert.ok(result.text.endsWith(`Run \`retest install webdriveragent\` to install the pinned build.\n\nSource ${real.repository}/tree/${real.commit}\n`), result.text)
   })
 
   test('an installed notice prints its exact text, and a missing or changed installed notice refuses reading', async () => {
     const { folders } = temporaryCache()
-    const pin = standInPin({ sha256: 'a'.repeat(64) })
-    const { folder } = await installStandIn(folders, pin, { size: 7, sha256: 'a'.repeat(64) })
+    const pin = standInExecutorPin('mac2')
+    const folder = await writeExecutorStandIn(folders, pin)
     const result = await readLicenceNotices(pin, folders, signal())
-    assert.deepEqual(result, { complete: true, text: `Licence notices for Stand-in 1.0.0 (mac-arm64)\n\n--- LICENSE (MIT) ---\n${standInLicence}\nSource https://example.invalid/releases/stand-in-1.0.0.zip\n` })
-    await writeFile(join(folder, 'build/LICENSE'), 'different notice text')
+    assert.deepEqual(result, { complete: true, text: `Licence notices for WebDriverAgentMac (appium-mac2-driver) 4.3.6 (mac-arm64)\n\n--- licenses/Stand-in-LICENSE.txt (BSD-3-Clause) ---\nlicence text\n\nSource ${pin.repository}/tree/${pin.commit}\n` })
+    await writeFile(join(folder, 'licenses/Stand-in-LICENSE.txt'), 'different notice text')
     const changed = await readLicenceNotices(pin, folders, signal())
     assert.equal(changed.complete, false)
     assert.match(changed.text, /LICENSE.*SHA-256/)
     assert.ok(!changed.text.includes('different notice text'))
-    await rm(join(folder, 'build/LICENSE'))
+    await rm(join(folder, 'licenses/Stand-in-LICENSE.txt'))
     const missing = await readLicenceNotices(pin, folders, signal())
     assert.equal(missing.complete, false)
-    assert.match(missing.text, /LICENSE is missing\./)
+    assert.match(missing.text, /Stand-in-LICENSE\.txt is missing\./)
   })
 
-  test("an installed notice of any size prints whole once its checksum holds, as Electron's 20 MB Chromium licence page on each platform's pin", async () => {
-    for (const platform of ['mac-arm64', 'win-x64'] as const) {
-      const electron = findPin('electron', platform)
-      assert.ok(electron?.kind === 'archive' && electron.licences.inspected)
-      // Notices of the sizes Electron's are, standing in for their bytes: its page is past the 16 MiB a notice was once held to.
-      // LICENSE is the stand-in build's own, which installStandIn writes.
-      const texts = new Map(electron.licences.files.map((file) => [file.path, file.path === 'LICENSES.chromium.html' ? `<html>${'licence text, '.repeat(1_600_000)}</html>\n` : standInLicence]))
-      assert.ok((texts.get('LICENSES.chromium.html') ?? '').length > 20 * 1024 * 1024)
-      const { folders } = temporaryCache()
-      const pin = standInPin({ sha256: 'f'.repeat(64) }, { platform, licences: { inspected: true, files: electron.licences.files.map((file) => ({ ...file, sha256: sha256Hex(texts.get(file.path) ?? '') })) } })
-      await writeEntries(join(buildFolder(folders, pin), 'build'), Object.fromEntries(texts))
-      await installStandIn(folders, pin, { size: 7, sha256: 'f'.repeat(64) })
-      const result = await readLicenceNotices(pin, folders, signal())
-      assert.equal(result.complete, true, result.text.slice(-500))
-      for (const file of electron.licences.files) assert.ok(result.text.includes(`--- ${file.path} (${file.licence}) ---\n${texts.get(file.path) ?? ''}`), `${platform} ${file.path} is printed whole`)
-    }
+  test('an installed notice of any size prints whole once its checksum holds, as a 20 MB licence page', async () => {
+    // A notice past the 16 MiB a notice was once held to.
+    const page = `<html>${'licence text, '.repeat(1_600_000)}</html>\n`
+    assert.ok(page.length > 20 * 1024 * 1024)
+    const { folders } = temporaryCache()
+    const pin = standInExecutorPin('mac2', page)
+    await writeExecutorStandIn(folders, pin, page)
+    const result = await readLicenceNotices(pin, folders, signal())
+    assert.equal(result.complete, true, result.text.slice(-500))
+    assert.ok(result.text.includes(`--- licenses/Stand-in-LICENSE.txt (BSD-3-Clause) ---\n${page}`), 'the page is printed whole')
   })
 
   describe('reading a notice against its checksum', () => {
@@ -790,12 +703,12 @@ describe('licences and notice wording', () => {
 
   test('a notice symlink refuses reading instead of following it', async () => {
     const { folders } = temporaryCache()
-    const pin = standInPin({ sha256: 'c'.repeat(64) })
-    const { folder } = await installStandIn(folders, pin, { size: 7, sha256: 'c'.repeat(64) })
+    const pin = standInExecutorPin('mac2')
+    const folder = await writeExecutorStandIn(folders, pin)
     const outside = join(tempFolder('retest-notice-outside-'), 'secret.txt')
     await writeFile(outside, 'outside contents must not be printed')
-    await rm(join(folder, 'build/LICENSE'))
-    await symlink(outside, join(folder, 'build/LICENSE'))
+    await rm(join(folder, 'licenses/Stand-in-LICENSE.txt'))
+    await symlink(outside, join(folder, 'licenses/Stand-in-LICENSE.txt'))
     const result = await readLicenceNotices(pin, folders, signal())
     assert.equal(result.complete, false)
     assert.match(result.text, /LICENSE.*link/)
@@ -811,8 +724,8 @@ describe('licences and notice wording', () => {
       assert.doesNotMatch(fake.stdout.text, /--json|--install/)
     }
     for (const [args, message] of [
-      [['licences', 'electron', 'mac2'], 'licences takes one engine at most.'],
-      [['licences', 'electorn'], 'Unknown engine electorn. Did you mean electron?'],
+      [['licences', 'webdriveragent', 'mac2'], 'licences takes one engine at most.'],
+      [['licences', 'mca2'], 'Unknown engine mca2. Did you mean mac2?'],
       [['licences', '--json'], 'Unknown option --json.'],
     ] as const) {
       const fake = fakeCli({ cwd: tempFolder('retest-licences-usage-') })
@@ -826,11 +739,11 @@ describe('licences and notice wording', () => {
     const platform = buildPlatform()
     assert.ok(platform !== undefined)
     const { home, folders } = temporaryCache()
-    const pin = findPin('electron', platform) ?? findPin('electron', 'mac-arm64')
+    const pin = findPin('mac2', platform) ?? findPin('mac2', 'mac-arm64')
     assert.ok(pin !== undefined)
     await mkdir(buildFolder(folders, pin), { recursive: true })
     const fake = fakeCli({ cwd: tempFolder('retest-licences-cache-'), env: homeEnvironment(home) })
-    assert.equal(await fake.cli(['licences', 'electron']), 2)
+    assert.equal(await fake.cli(['licences', 'mac2']), 2)
     assert.ok(fake.stdout.text.includes(buildFolder(folders, pin)))
     assert.match(fake.stdout.text, /holds no build\.json/)
     assert.doesNotMatch(fake.stdout.text, /^--- /m)
@@ -841,7 +754,7 @@ describe('licences and notice wording', () => {
   test('licences returns interrupted before reading or printing when already cancelled', async () => {
     const controller = new AbortController()
     controller.abort()
-    for (const args of [['licences'], ['licences', 'electron']]) {
+    for (const args of [['licences'], ['licences', 'mac2']]) {
       const fake = fakeCli({ cwd: tempFolder('retest-licences-cancelled-'), signal: controller.signal })
       assert.equal(await fake.cli(args), 130)
       assert.equal(fake.stdout.text, '')

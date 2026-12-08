@@ -140,7 +140,7 @@ export class PageFileChoosers {
   // Pickers nobody armed for, closed and not yet told of by a command.
   #unexpected = 0
   #lostReason: string | undefined
-  // Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone.
+  // How the page's browser stands with raw access, when it was launched for one raw test alone.
   readonly #raw: RawState | undefined
 
   constructor(raw?: RawState) {
@@ -149,7 +149,7 @@ export class PageFileChoosers {
 
   /**
    * A file picker the page opened: handed to the arm that waits for one, or closed unanswered and counted. Once a raw
-   * test holds the page, one nothing of Retest's armed for is the test's own to take, and is only noted (lane D9).
+   * test holds the page, one nothing of Retest's armed for is the test's own to take, and is only noted.
    */
   opened(chooser: FileChooser): void {
     const arm = this.#arm
@@ -241,7 +241,7 @@ export class PageFileChoosers {
   /**
    * How many file pickers the page opened that nobody waited for since an action last took them, each closed
    * unanswered, and takes them, so the next action does not fail for them too. The runner asks once as a test's body
-   * ends, for pickers opened after its last action (R8, finding 5 of the phase B review).
+   * ends, for pickers opened after its last action (R8).
    */
   takeUnexpected(): number {
     return this.#take()

@@ -26,10 +26,11 @@ import { isOurs, testStatus } from '../../src/runner/outcome.ts'
 import { inState, readFacts, readRefusal, runRead } from '../../src/runner/reads.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
-import { abortGraceMs, RunningTest } from '../../src/runner/running-test.ts'
+import { abortGraceMs, RunningTest, staleCheck, type PassedElementCheck } from '../../src/runner/running-test.ts'
+import { ServedObservations } from '../../src/runner/observations.ts'
 import { TestFileProcess } from '../../src/runner/test-file-process.ts'
 import { askUnasked, pickersAfterBody } from '../../src/runner/unasked.ts'
-import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
+import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { fakeCapabilities, fakeLauncher } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
 import { tempProject } from '../support/project.ts'
@@ -157,6 +158,35 @@ describe('locator observations and parent judgement', () => {
       await run.finish()
       assert.equal(answer.ok && answer.kind === 'observe' ? answer.observation.text : undefined, '{{password}}')
       assert.equal(bodies(run, 'observation')[0]?.observed.text?.text, '{{password}}')
+    })
+
+    test("a check and a read through a locator that holds a secret's value run, and every failure and record names the secret", async () => {
+      const redactor = new Redactor()
+      redactor.learn('password', 'hunter2-7391')
+      const gate = Promise.withResolvers<void>()
+      const looked: string[] = []
+      const run = await scriptedTest({ redactor, fake: { onCommand: (command) => looked.push(JSON.stringify(command)), holdAnswer: (command) => (command.kind === 'click' ? gate.promise : Promise.resolve()) } })
+      const { testId, attemptId } = run
+      const secretText: LocatorRecipe = { by: 'text', text: 'hunter2-7391' }
+      const check = (id: number): void => run.process.deliver({ type: 'check', testId, attemptId, id, app: scriptedApp, check: { matcher: 'toBeVisible' }, locator: secretText, timeoutMs: 300 })
+      const read = (id: number): void => run.process.deliver({ type: 'read', testId, attemptId, id, app: scriptedApp, request: { kind: 'element', locator: secretText, read: { method: 'textContent' } }, timeoutMs: 300 })
+      const answers = (): Failure[] => run.process.sent.flatMap((message) => ((message.type === 'check-result' || message.type === 'read-result') && !message.answer.ok ? [message.answer.failure] : []))
+      // While a click holds the page, each is refused in words that name its locator; once it is done, each goes to the page.
+      const clicked = run.command(1, { kind: 'click', locator: title })
+      while (!looked.some((command) => command.includes('"click"'))) await delay(1)
+      check(2)
+      read(3)
+      gate.resolve()
+      await clicked
+      check(4)
+      read(5)
+      while (answers().length < 4) await delay(1)
+      const report = await run.finish()
+      assert.ok(looked.some((command) => command.includes('hunter2-7391')), 'the page was asked for the locator as the test wrote it')
+      const written = run.events.map(({ body }) => redactor.redactFields(retestEventSchema, { schemaVersion: 1, runId: 'run', sequence: 0, time: '', elapsedMs: 0, origin: 'parent', ...body }))
+      const heard = JSON.stringify(answers())
+      assert.ok(heard.includes('{{password}}') && !heard.includes('hunter2'), heard)
+      assert.ok(!JSON.stringify([written, report.failure]).includes('hunter2'), 'no record holds the value')
     })
   })
 
@@ -362,35 +392,6 @@ describe('locator observations and parent judgement', () => {
       const written = await judgedAfterLearning(typed, { matcher: 'toHaveText', texts: [typed] }, value)
       assert.ok(written?.type === 'assertion.passed')
       assert.deepEqual([written.expected?.text, written.actual?.text], ['["Welcome {{password}}"]', '["Welcome {{password}}"]'])
-    })
-  })
-
-  // A locator's text is matched against the page as it is, not redacted. A locator that holds a whole value never goes
-  // to the page, and the refusal never repeats it. Part of a value is not refused: refusing it would answer, without any
-  // page, which texts are part of a secret.
-  describe('a locator whose text or name holds a secret', () => {
-    test('is refused as usage before the page is asked, and the refusal never quotes it', async () => {
-      const redactor = new Redactor()
-      redactor.learn('password', 'hunter2-7391')
-      const run = await scriptedTest({ redactor })
-      await run.command(1, { kind: 'goto', url: '/tasks' })
-      const refused = [
-        await run.command(2, { kind: 'observe', locator: { by: 'text', text: 'Signed in as hunter2-7391' } }),
-        await run.command(3, { kind: 'click', locator: { by: 'role', role: 'button', name: 'Forget HUNTER2-7391', exact: false } }),
-        await run.command(4, { kind: 'fill', locator: { by: 'label', text: ' hunter2-7391 ' }, value: 'new' }),
-      ]
-      // The fake page finds only test ids, so these fail there; what matters is that they reached it.
-      await run.command(5, { kind: 'observe', locator: { by: 'text', text: 'hunter', exact: false } })
-      await run.command(6, { kind: 'observe', locator: { by: 'role', role: 'button', name: 'HUNTER2-7391' } })
-      await run.finish()
-      for (const answer of refused) {
-        assert.ok(!answer.ok, JSON.stringify(answer))
-        assert.equal(answer.failure.class, 'usage')
-        assert.match(answer.failure.message, /holds the value of a secret/)
-        assert.ok(!answer.failure.message.includes('unter2') && !answer.failure.message.includes('Signed in'), answer.failure.message)
-      }
-      assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto', 'observe', 'observe'], 'part of a value, and an exact name in another case, still go to the page')
-      assert.deepEqual(bodies(run, 'action.failed').map((event) => [event.command, event.failure.class]), [['click', 'usage'], ['fill', 'usage']])
     })
   })
 
@@ -914,21 +915,6 @@ describe('reads and waits', () => {
       const waited = await runRead({ kind: 'waitFor', locator: status, state: 'detached' }, 300, { look: waiting.look, time: fakeTime() })
       assert.ok(!waited.ok)
       assert.equal(waited.failure.message, "getByTestId('status').waitFor({ state: 'detached' }) ran out of its 300 ms: its element is still there.")
-    })
-
-    test('R1: a withheld value fails the read by name, saying why, and gives nothing', async () => {
-      for (const [why, words] of [['password', 'a password field, which may hold a secret'], ['secret', 'a field Retest typed a secret into']] as const) {
-        const page = pageAnswering([seen(one(''), { withheld: why })])
-        const answer = await runRead({ kind: 'element', locator: status, read: { method: 'inputValue' } }, 500, { look: page.look, time: fakeTime() })
-        assert.deepEqual(answer, {
-          ok: false,
-          failure: {
-            class: 'usage',
-            message: `Refused: R1 secret-stays-out\ngetByTestId('status').inputValue() does not read ${words}.\nCheck what the page shows instead, such as a message beside the field.`,
-            details: { withheld: why, rule: 'R1' },
-          },
-        })
-      }
     })
 
     test('an element that cannot give the read fails as usage: no HTML element, no field, nothing to tick', async () => {
@@ -1458,3 +1444,94 @@ describe('steps that went with no guard on input', () => {
     assert.deepEqual(steps.map((event) => [event.command, event.guardErased, event.unguarded]), [['fill', true, undefined], ['click', true, undefined]])
   })
 })
+
+describe('a check that passed before the app answered (R2)', () => {
+  const count: LocatorRecipe = { by: 'testId', value: 'count' }
+  const at: SourceLocation = { file: 'tests/cart.retest.ts', line: 8, column: 3 }
+  const passed = (fields: Partial<PassedElementCheck> = {}): PassedElementCheck => ({ app: 'web', check: { matcher: 'toHaveText', text: '0' }, locator: count, location: at, inputs: 1, ...fields })
+  type Answer = { readonly method: string; readonly path: string } | undefined
+  const open = (fields: { inputs?: number; answered?: Promise<Answer>; path?: string } = {}): OwnedPage['inputRequests'] => ({
+    inputs: fields.inputs ?? 1,
+    open: new Map([[{}, {}]]),
+    unanswered: true,
+    answered: () => fields.answered ?? Promise.resolve({ method: 'POST', path: fields.path ?? '/api/cart' }),
+  })
+  const none: OwnedPage['inputRequests'] = { inputs: 1, open: new Map(), unanswered: false, answered: () => assert.fail('nothing open is waited for') }
+  const never = new Promise<never>(() => {})
+  const base = { timeoutMs: 1000, stop: never, redact: (text: string) => text }
+  // Looks that show each text in turn, the last one from then on, on a clock that moves 60 ms a look.
+  const looks = (texts: readonly string[], served = new ServedObservations(), redactor?: Redactor) => {
+    let now = 0
+    const seen: (ObserveAfter | undefined)[] = []
+    const look = async ({ check, locator }: PassedElementCheck, after: ObserveAfter | undefined): Promise<{ failure: Failure | undefined; changes: number }> => {
+      seen.push(after)
+      now += 60
+      const observation = observationOf([{ text: texts[Math.min(seen.length, texts.length) - 1] ?? '', visible: true }])
+      return { failure: served.elementFailure(check, { locator, observation: redactor?.redactObservation(observation) ?? observation }), changes: seen.length }
+    }
+    return { seen, look, clock: () => now }
+  }
+
+  test('nothing is waited for or looked at with no request open, no tracker, or no check after the last input', async () => {
+    const shown = looks(['1'])
+    const started = performance.now()
+    assert.equal(await staleCheck({ ...base, pages: [['web', none]], passed: [passed()], ...shown }), undefined)
+    assert.equal(await staleCheck({ ...base, pages: [['web', undefined]], passed: [passed()], ...shown }), undefined)
+    assert.equal(await staleCheck({ ...base, pages: [['web', open({ inputs: 2, answered: never })]], passed: [passed()], ...shown }), undefined, 'the check came before the last input')
+    assert.deepEqual(shown.seen, [])
+    assert.ok(performance.now() - started < 50)
+  })
+
+  test('a check that fails after the answer warns in the words of a failed check; one that holds, or redraws for a frame, does not', async () => {
+    const stale = looks(['1'])
+    const warning = await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...stale })
+    assert.deepEqual([warning?.rule, warning?.reason, warning?.location, warning?.details], ['R2', 'stale_check', at, { request: 'POST /api/cart' }])
+    assert.equal(warning?.message, "Warning: R2 must-check\nThe check toHaveText (tests/cart.retest.ts:8) passed before the app answered POST /api/cart. After the answer: getByTestId('count') has text \"1\", expected \"0\". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.\nCheck for what the answer changes.")
+    assert.deepEqual(stale.seen, [undefined, { changes: 1, waitMs: 100 }, { changes: 2, waitMs: 100 }, { changes: 3, waitMs: 100 }], 'it kept looking for 150 ms, each look waiting for the page to change')
+    const holds = looks(['0'])
+    assert.equal(await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...holds }), undefined)
+    assert.deepEqual(holds.seen, [undefined, { changes: 1, waitMs: 100 }], 'a check that holds is looked at once more, after a change')
+    for (const texts of [['', '0'], ['0', '', '0']]) assert.equal(await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...looks(texts) }), undefined, `a redraw: ${texts.join(', ')}`)
+    assert.equal((await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...looks(['0', '1']) }))?.reason, 'stale_check', 'a page that changes a moment after the answer')
+  })
+
+  test("an answer that does not come within the check's time, or one second, a failed request, or a stop, leave the test as it was", async () => {
+    const shown = looks(['1'])
+    const started = performance.now()
+    assert.equal(await staleCheck({ ...base, timeoutMs: 30, pages: [['web', open({ answered: never })]], passed: [passed()], ...shown }), undefined)
+    assert.equal(await staleCheck({ ...base, pages: [['web', open({ answered: Promise.resolve(undefined) })]], passed: [passed()], ...shown }), undefined, 'every request failed, or the page closed')
+    let reads = 0
+    // The clock reads 990 ms past the deadline's start, so only a wait cut to one second ends at once.
+    const late = (): number => (reads++ === 0 ? 0 : 990)
+    assert.equal(await staleCheck({ ...base, timeoutMs: 60_000, pages: [['web', open({ answered: never })]], passed: [passed()], look: shown.look, clock: late }), undefined)
+    assert.equal(await staleCheck({ ...base, timeoutMs: 60_000, stop: Promise.resolve(), pages: [['web', open({ answered: never })]], passed: [passed()], ...shown }), undefined)
+    assert.deepEqual(shown.seen, [])
+    assert.ok(performance.now() - started < 300)
+  })
+
+  test('a look again is judged and worded as the test process receives a look, so no secret reaches the warning', async () => {
+    const redactor = new Redactor()
+    redactor.learn('password', 'lamp"light-42')
+    redactor.learn('code', "lamp'dark-42")
+    const served = new ServedObservations(redactor)
+    const greeting = passed({ check: { matcher: 'toHaveText', text: 'Hi {{password}}' }, locator: { by: 'testId', value: 'greeting' } })
+    assert.equal(await staleCheck({ ...base, pages: [['web', open()]], passed: [greeting], ...looks(['Hi lamp"light-42'], served, redactor) }), undefined, 'the placeholder holds on the page that shows the value')
+    const listed = passed({ check: { matcher: 'toHaveText', texts: ['lamp"light-42 sold out'] } })
+    const named = passed({ check: { matcher: 'toHaveText', text: 'Hi' }, locator: { by: 'text', text: "Hi lamp'dark-42" } })
+    for (const check of [listed, named]) {
+      const warning = await staleCheck({ ...base, pages: [['web', open({ path: "/api/lamp'dark-42" })]], passed: [check], redact: (text) => redactor.redact(text), ...looks(['Lamp is back'], served, redactor) })
+      assert.equal(warning?.reason, 'stale_check')
+      assert.doesNotMatch(JSON.stringify(warning), /light-42|dark-42/)
+    }
+  })
+
+  test("an app's checks are looked at again only for that app's own requests", async () => {
+    const shown = looks(['1'])
+    const admin = passed({ app: 'admin' })
+    assert.equal(await staleCheck({ ...base, pages: [['web', open({ inputs: 2 })], ['admin', none]], passed: [passed(), admin], ...shown }), undefined)
+    assert.deepEqual(shown.seen, [], "a POST of web's says nothing of admin's check, nor of a check web made before its last input")
+    const warning = await staleCheck({ ...base, pages: [['admin', none], ['web', open({ inputs: 2, path: '/api/orders' })]], passed: [admin, passed({ inputs: 2, location: { ...at, line: 12 } })], ...looks(['1']) })
+    assert.match(warning?.message ?? '', /The check toHaveText \(tests\/cart\.retest\.ts:12\) passed before the app answered POST \/api\/orders\. After/)
+  })
+})
+

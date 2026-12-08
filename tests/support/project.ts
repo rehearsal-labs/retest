@@ -44,7 +44,7 @@ export type ProjectRunOptions = {
   timeouts?: Partial<Timeouts>
   reporters?: Reporter[]
   signal?: AbortSignal
-} & Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'testEnvironment' | 'workers' | 'browsers' | 'forbidOnly'>
+} & Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'testEnvironment' | 'workers' | 'browsers' | 'forbidOnly' | 'strict'>
 
 export type ProjectRecord = RunRecord & { root: string; config: LoadedConfig }
 

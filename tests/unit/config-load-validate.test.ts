@@ -498,11 +498,23 @@ describe('validateConfig: what it rejects', () => {
   })
 
   test('names the config path and the key in a one-problem message', () => {
-    const result = validateConfig({ apps: webApps, retries: 2 }, 'config/retest.config.ts')
+    const result = validateConfig({ apps: webApps, retry: 2 }, 'config/retest.config.ts')
     assert.deepEqual(result, {
       ok: false,
-      failure: { class: 'usage', message: 'config/retest.config.ts: retries: unknown key', details: { key: 'retries' } },
+      failure: { class: 'usage', message: 'config/retest.config.ts: retry: unknown key', details: { key: 'retry' } },
     })
+  })
+
+  test('retries is a whole number from 0 to 100, and 0 reads as no retries', () => {
+    const loaded = (retries: number): number | undefined => {
+      const result = validateConfig({ apps: webApps, retries }, 'retest.config.ts')
+      assert.ok(result.ok, JSON.stringify(result))
+      return result.config.retries
+    }
+    assert.deepEqual([loaded(2), loaded(0), loaded(100)], [2, undefined, 100])
+    for (const retries of [-1, 1.5, 101, Number.MAX_SAFE_INTEGER + 1, '2']) {
+      assert.deepEqual(problems({ apps: webApps, retries }), [`retries: expected a whole number from 0 to 100, received ${typeof retries === 'string' ? '"2"' : retries}`])
+    }
   })
 
   test('lists every problem, each with its key, when there are several', () => {
@@ -822,7 +834,7 @@ describe('recording and pixels settings', () => {
   describe('the recording block', () => {
     test('is absent unless written, and its defaults record nothing', () => {
       assert.equal(readRec(undefined).settings, undefined)
-      assert.deepEqual(readRec({}).settings, { record: false, nativeWithholding: false, apps: new Map(), required: false, keep: 'all', fps: 10, size: { width: 1280, height: 720 } })
+      assert.deepEqual(readRec({}).settings, { record: false, apps: new Map(), required: false, keep: 'all', fps: 10, size: { width: 1280, height: 720 } })
       assert.equal(defaultRecordingSettings.record, false)
       assert.equal(recordsApp(defaultRecordingSettings, 'web', allowed), false)
     })
@@ -883,30 +895,14 @@ describe('recording and pixels settings', () => {
   })
 
   describe('native withholding settings', () => {
-    test('keeps native pixels by default and validates the opt-in even with recording off', () => {
-      assert.equal(readRec({}).settings?.nativeWithholding, false)
-      assert.equal(defaultRecordingSettings.nativeWithholding, false)
-      assert.equal(readRec({ nativeWithholding: true }).settings?.nativeWithholding, true)
-      assert.deepEqual(readRec({ nativeWithholding: 'true' }).issues, ['recording.nativeWithholding: expected boolean, received "true"'])
-    })
-
-    test('the environment overrides the selected recording block and refuses invalid values', () => {
-      for (const [value, expected] of [['true', true], ['false', false]] as const) {
-        const resolved = resolveRecording(undefined, readRec({ record: true, nativeWithholding: !expected }).settings, recordingApps, allowed, { RETEST_NATIVE_WITHHOLDING: value })
-        assert.ok(resolved.ok)
-        assert.equal(resolved.settings.nativeWithholding, expected)
-        assert.equal(resolved.settings.record, true)
-      }
-      const enabled = resolveRecording(undefined, undefined, recordingApps, allowed, { RETEST_NATIVE_WITHHOLDING: 'true' })
-      assert.ok(enabled.ok)
-      assert.equal(enabled.settings.record, false)
-      assert.equal(enabled.settings.nativeWithholding, true)
-      for (const value of ['', 'on', 'off', '1', 'TRUE']) {
-        const refused = resolveRecording(undefined, undefined, recordingApps, allowed, { RETEST_NATIVE_WITHHOLDING: value })
-        assert.ok(!refused.ok)
-        assert.equal(refused.failure.class, 'usage')
-        assert.equal(refused.failure.details?.['key'], 'RETEST_NATIVE_WITHHOLDING')
-      }
+    test('nativeWithholding is refused in one sentence, and RETEST_NATIVE_WITHHOLDING is no longer read', (t) => {
+      assert.deepEqual(readRec({ nativeWithholding: true }).issues, ['recording.nativeWithholding: is no longer read, so remove it'])
+      const before = process.env['RETEST_NATIVE_WITHHOLDING']
+      t.after(() => { if (before === undefined) delete process.env['RETEST_NATIVE_WITHHOLDING']; else process.env['RETEST_NATIVE_WITHHOLDING'] = before })
+      process.env['RETEST_NATIVE_WITHHOLDING'] = 'on'
+      const resolved = resolveRecording(undefined, undefined, recordingApps, allowed)
+      assert.ok(resolved.ok)
+      assert.deepEqual(resolved.settings, defaultRecordingSettings)
     })
   })
 

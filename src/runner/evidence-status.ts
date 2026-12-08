@@ -11,13 +11,11 @@ export type RecordingPlace = { identity: RecordIdentity; sequence: number; recor
 
 /**
  * What the run knows of a recording besides `recordSource`'s report: the video and the partial file as references in
- * the run folder, the frames the pixel policy withheld before the source handed them over, and whether the media
- * process that held it was lost.
+ * the run folder, and whether the media process that held it was lost.
  */
 export type RecordingFacts = {
   path?: string | undefined
   partialPath?: string | undefined
-  withheldBeforeSending: number
   mediaLost: boolean
 }
 
@@ -34,15 +32,15 @@ export function unstartedRecording(place: RecordingPlace, code: EvidenceGapCode,
 
 /**
  * A recording as it ended, from `recordSource`'s report and what the run knows of it. A video that the media process
- * finished is `complete` or `partial`, by its own evidence and by what the runner lost or withheld on the way; anything
+ * finished is `complete` or `partial`, by its own evidence and by what the runner lost on the way; anything
  * else is `unavailable`, with why. Superseded frames are no loss: the video shows one frame per tick. A recording whose
  * capture ended before the attempt did is partial even when its video is whole, since the session went on unseen.
  *
- * @example endedRecording(place, report, { withheldBeforeSending: 0, mediaLost: false }).status // 'complete'
+ * @example endedRecording(place, report, { mediaLost: false }).status // 'complete'
  */
 export function endedRecording(place: RecordingPlace, report: SourceRecording, facts: RecordingFacts): RecordingRecord {
   const { identity } = place
-  const frames = framesOf(report, facts.withheldBeforeSending)
+  const frames = framesOf(report)
   const described = {
     ...head(place),
     source: report.source,
@@ -52,7 +50,6 @@ export function endedRecording(place: RecordingPlace, report: SourceRecording, f
       ...(report.capture.captureMs === undefined ? {} : { captureMs: { ...report.capture.captureMs } }),
     } }),
     frames,
-    ...(report.gaps.withheldStretches === 0 ? {} : { withheld: { stretches: report.gaps.withheldStretches, durationUs: report.gaps.withheldUs } }),
     ...(report.stoppedBy === undefined ? {} : { stoppedBy: report.stoppedBy === 'signal' ? 'attempt_ended' as const : report.stoppedBy }),
   }
   const { ended } = report
@@ -128,10 +125,10 @@ function gap(code: EvidenceGapCode, message: string, identity: RecordIdentity): 
   return { code, message, app: identity.app, sessionId: identity.sessionId }
 }
 
-function framesOf(report: SourceRecording, withheldBeforeSending: number): RecordingFrames {
+function framesOf(report: SourceRecording): RecordingFrames {
   const { frames } = report
   const refused = Object.values(frames.refused).reduce((sum, value) => sum + value, 0)
-  return { delivered: frames.delivered + withheldBeforeSending, sent: frames.sent, dropped: frames.dropped, notSent: frames.notSent, withheld: frames.withheld + withheldBeforeSending, refused }
+  return { delivered: frames.delivered, sent: frames.sent, dropped: frames.dropped, notSent: frames.notSent, refused }
 }
 
 // A recording with no finished video: why, from the most specific fact the run has.
@@ -149,21 +146,17 @@ function unavailableGaps(report: SourceRecording, facts: RecordingFacts, identit
   return reasons.map((code) => gap(code, mediaMessage(code, ended), identity))
 }
 
-// What a finished video lacks: the media process's own reasons, and what the runner lost or withheld before sending.
+// What a finished video lacks: the media process's own reasons, and what the runner lost before sending.
 function videoGaps(report: SourceRecording, ended: Frozen<Ended>, frames: RecordingFrames, identity: RecordIdentity): EvidenceGap[] {
   const gaps: EvidenceGap[] = []
   const captureProblems = [...(report.capture?.problems ?? []), ...report.problems]
   if ((report.capture?.dropped ?? 0) > 0 || report.gaps.notSent > 0 || report.gaps.refused > 0 || captureProblems.length > 0) {
     gaps.push(gap('capture_incomplete', `Capture lost ${report.capture?.dropped ?? 0} frames; ${report.gaps.notSent} capture gaps were not sent and ${report.gaps.refused} were refused.${captureProblems.length === 0 ? '' : ` ${captureProblems.join(' ')}`}`, identity))
   }
-  const withheldStretches = report.gaps.withheldStretches
-  const otherGaps = Math.max(0, Math.max(report.gaps.sent, ended.captureGapsReported) - withheldStretches)
+  const otherGaps = Math.max(report.gaps.sent, ended.captureGapsReported)
   for (const reason of ended.evidence.reasons) {
     if (reason !== 'capture_gaps') gaps.push(gap(reason, mediaMessage(reason, ended), identity))
-    else if (otherGaps > 0 || withheldStretches === 0) gaps.push(gap('capture_gaps', `The capture reported ${otherGaps} ${otherGaps === 1 ? 'stretch' : 'stretches'} in which it could hand over no frame.`, identity))
-  }
-  if (withheldStretches > 0 || frames.withheld > 0) {
-    gaps.push(gap('pixels_withheld', `The pixel capture policy withheld ${frames.withheld} ${frames.withheld === 1 ? 'frame' : 'frames'} over ${withheldStretches} ${withheldStretches === 1 ? 'stretch' : 'stretches'} while a secret may have been on screen; the video holds the frame before each stretch until the next one kept.`, identity))
+    else gaps.push(gap('capture_gaps', `The capture reported ${otherGaps} ${otherGaps === 1 ? 'stretch' : 'stretches'} in which it could hand over no frame.`, identity))
   }
   if (frames.dropped > 0 && !gaps.some((each) => each.code === 'frames_dropped')) gaps.push(gap('frames_dropped', `${frames.dropped} ${frames.dropped === 1 ? 'frame was' : 'frames were'} dropped because the pipe to the media process was full.`, identity))
   if (frames.notSent > 0) gaps.push(gap('frames_not_sent', `${frames.notSent} ${frames.notSent === 1 ? 'frame was' : 'frames were'} not sent, because the recording was not taking frames when ${frames.notSent === 1 ? 'it' : 'they'} came.`, identity))

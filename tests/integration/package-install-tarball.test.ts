@@ -4,7 +4,7 @@ import type { TaskApp, TaskAppOptions } from '../../fixtures/task-app/server.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { HostRun, Packed, StartedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,6 +21,7 @@ import {
   assertSucceeded,
   childLog,
   compilers,
+  environmentOutsideJob,
   eventsOf,
   filesHolding,
   finishHost,
@@ -384,12 +385,20 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     }
   })
 
+  test('no file the build writes in dist is larger than 1 MB', () => {
+    assert.ok(packed !== undefined, 'the package was built')
+    const dist = join(repositoryRoot, 'dist')
+    const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+    const large = files.map((entry) => join(entry.parentPath, entry.name)).filter((path) => statSync(path).size > 1024 * 1024)
+    assert.deepEqual(large.map((path) => `${relativePosixPath(dist, path)} ${statSync(path).size} bytes`), [])
+  })
+
   test('init --yes --no-install in an empty folder writes the config, an example, a tsconfig, package.json and .gitignore', async () => {
     const tools = await ensureConsumer()
     const empty = join(root, 'empty')
     await mkdir(empty)
     const [retest, ...before] = installedRetest(tools)
-    const init = await runProgram(retest, [...before, 'init', '--yes', '--no-install'], empty, { ...process.env, NO_COLOR: '1' })
+    const init = await runProgram(retest, [...before, 'init', '--yes', '--no-install'], empty, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(init, 'retest init --yes --no-install')
     assert.deepEqual(
       Object.keys(snapshot(empty)),
@@ -427,7 +436,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     const app = await openApp(t)
     const initialized = await project('initialized', {})
     const [bin, ...before] = installedRetest(initialized)
-    const first = await runProgram(bin, [...before, 'init', '--yes', '--no-install', '--ci', 'github'], initialized, { ...process.env, NO_COLOR: '1' })
+    const first = await runProgram(bin, [...before, 'init', '--yes', '--no-install', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(first, 'retest init --yes --no-install --ci github')
     for (const path of ['retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json', '.github/workflows/retest.yml', '.gitignore']) {
       assert.match(first.stdout, new RegExp(`created +${path.replaceAll('.', '\\.')}`))
@@ -440,7 +449,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     assert.match(config, /web: chrome\(\{\n {6}baseUrl: 'http:\/\/localhost:3000',/)
 
     const written = snapshot(initialized)
-    const second = await runProgram(bin, [...before, 'init', '--yes', '--ci', 'github'], initialized, { ...process.env, NO_COLOR: '1' })
+    const second = await runProgram(bin, [...before, 'init', '--yes', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(second, 'a second retest init')
     assert.deepEqual(snapshot(initialized), written)
     assert.doesNotMatch(second.stdout, /created|updated/)
@@ -455,7 +464,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     assert.equal(testNamed(run, 'shows the home page').status, 'passed')
 
     await writeFiles(initialized, { 'tests/governed.retest.ts': `import { test } from '${packageName}'\nimport { gone } from './gone'\n\ntest('never loads', async () => {\n  gone()\n})\n` })
-    const listed = await runProgram(bin, [...before, 'list', 'tests/governed.retest.ts'], initialized, { ...process.env, NO_COLOR: '1' })
+    const listed = await runProgram(bin, [...before, 'list', 'tests/governed.retest.ts'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assert.equal(listed.code, 2, listed.stdout)
     assert.ok(listed.stderr.includes(`Imports from that file follow ${join(realpathSync(initialized), 'tests/tsconfig.json')}.`), listed.stderr)
   })

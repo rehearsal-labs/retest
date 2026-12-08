@@ -1,7 +1,7 @@
 import type { LoadedConfig } from '../config/loaded.ts'
 import type { DiagnosticsConfig, RecordingConfig, SecretContext } from '../config/types.ts'
 import type { HostEvaluation } from '../protocol/evaluation.ts'
-import type { CollectedTest } from '../protocol/events.ts'
+import type { CollectedTest, Shard } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheck } from '../protocol/host-check.ts'
 import type { LastRunTest } from '../protocol/last-run.ts'
@@ -30,7 +30,7 @@ export type StopReason = StopSignal | Failure
 
 /**
  * Milestone 1's mode, from `--browser`: one app, named `page`, on one browser, with no config. The browser is the
- * Chromium or Chrome at `browserPath`, or, from lane D5's `--browser chromium`, `firefox` or `webkit`, the engine
+ * Chromium or Chrome at `browserPath`, or, from `--browser chromium`, `firefox` or `webkit`, the engine
  * `browserName` names, found as a config's target of that engine is.
  */
 export type SingleApp = { kind: 'browser'; baseUrl?: string } & ({ browserPath: string; browserName?: undefined } | { browserName: SingleBrowserName; browserPath?: undefined })
@@ -118,6 +118,8 @@ export type RunOptions = {
    * or the files that use it. Absent: one browser for each worker that has a file to run.
    */
   browsers?: number
+  shard?: Shard
+  repeatEach?: number
   /**
    * Refuses a run whose files mark any test or block with `only`, as a usage failure before any test runs. The text
    * says why, and ends the failure's message: the command line refuses `only` when CI is set, unless `--allow-only`
@@ -132,10 +134,9 @@ export type RunOptions = {
   /**
    * A strict run counts only clean proof. A test that passed with a rule's warning, as when it checked nothing on the page,
    * stops the run: the run fails with its own failure, `no_assertions` with `details.rule` naming the rules, and exit code
-   * 2, while every test keeps its status; an advisory AI check's warning stays advisory. A test that asks for raw
-   * Playwright access is refused before it starts. Given, it decides whatever the config's `strict` says. Absent: the
-   * config's, and without one a run with warnings and no failure passes with exit code 0, its warnings printed under each
-   * test and again at the end.
+   * 2, or 1 when a test failed. Every test keeps its status; an advisory AI check's warning stays advisory. Given, it
+   * decides whatever the config's `strict` says. Absent: the config's, and strict without one. False: a run with warnings and no failure passes with exit code 0, its warnings
+   * printed under each test and again at the end.
    */
   strict?: boolean
   /**
@@ -143,6 +144,12 @@ export type RunOptions = {
    * `/playwright` subpath, relative imports may leave out their extension, and the run says so in `run.started`.
    */
   playwright?: true
+  /**
+   * How many times a test that failed or ended in an error runs again, from 0 to 100. A test that passes on a retry is
+   * unsteady, never passed, and keeps its first failure. Given, it decides whatever the config's `retries` says. Absent:
+   * the config's, and 0 without one. A run that keeps a page runs no retry.
+   */
+  retries?: number
   /** Aborted to stop the run. Its reason is a `StopReason`: 'SIGINT', 'SIGTERM' or a `Failure` that says why. */
   signal: AbortSignal
   /** Receives each test file's stdout and stderr as it arrives. The run folder keeps a copy either way. */
@@ -204,16 +211,14 @@ export type RunOptions = {
    */
   recording?: RecordingConfig
   /**
-   * The media process a recording run starts. Absent: the binary `RETEST_MEDIA_BINARY` names and the ffmpeg
-   * `RETEST_FFMPEG` names, or the one on `PATH`. A recording run without a binary records nothing and says why in every
-   * recording's evidence; no test's outcome changes.
+   * Where a stand-in recorder is, for a test that passes its own start. A run records with Playwright's own ffmpeg,
+   * and one without it records nothing and says why in every recording's evidence; no test's outcome changes.
    */
   media?: MediaLocation
 }
 
 /**
- * Where the media process is: the `retest-media` binary, and the ffmpeg it runs, the one on `PATH` when absent. A run
- * that records nothing never reads it.
+ * Where the recorder's ffmpeg is: `ffmpeg`, or `executable` when absent. A run that records nothing never reads it.
  */
 export type MediaLocation = { readonly executable: string; readonly ffmpeg?: string }
 

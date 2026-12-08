@@ -284,7 +284,7 @@ function readSampling(value: unknown): EvaluatorIdentity['sampling'] | string {
   return Object.freeze(sampling)
 }
 
-function abortedPromise(signal: AbortSignal): Promise<void> {
+export function abortedPromise(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve()
   return new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
 }

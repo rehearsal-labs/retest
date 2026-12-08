@@ -1,4 +1,4 @@
-import { truncateText, type SourceLocation, type TruncatedText } from '../protocol/failures.ts'
+import { truncateText, type Failure, type FailureDetail, type SourceLocation, type TruncatedText } from '../protocol/failures.ts'
 import { formatLocation } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { ruleInMessage } from '../protocol/rules.ts'
@@ -9,9 +9,10 @@ import {
   callLocator,
   callName,
   callNotes,
+  cardText,
+  describeAttempts,
   describeFileProblem,
   describeWait,
-  messageRepeatsValues,
   recordedValues,
   unshownDetails,
   type FailureCard,
@@ -43,6 +44,8 @@ export type HumanCardOptions = {
   runFolder: string
   /** The run's root directory, which the code frame reads from. Without it there is no code frame. */
   rootDir: string | undefined
+  /** Hides each secret's value in the code frame, as the run's redactor does. */
+  redact?: ((text: string) => string) | undefined
 }
 
 const indent = '    '
@@ -59,7 +62,7 @@ export function renderCard(card: FailureCard, options: HumanCardOptions): string
   const { style } = options
   const lines = [heading(card, style), '', ...summary(card, style)]
   if (card.location !== undefined && options.rootDir !== undefined) {
-    lines.push('', ...frame(options.rootDir, card.location, style))
+    lines.push('', ...frame(options.rootDir, card.location, style, options.redact))
   }
   lines.push('', ...closing(card, options))
   return `${lines.join('\n')}\n`
@@ -68,13 +71,15 @@ export function renderCard(card: FailureCard, options: HumanCardOptions): string
 function heading(card: FailureCard, style: Style): string {
   const after = card.test === undefined ? describeFileProblem(card.fileProblem) : formatDuration(card.test.durationMs)
   const variant = card.variant === undefined ? '' : `  ${style.cyan(card.variant)}`
-  return `  ${style.red(style.marks.failed)} ${style.bold(card.title)}${variant}  ${style.dim(after)}`
+  return `  ${style.red(style.marks.failed)} ${style.bold(card.title)}${card.test?.repeat === undefined ? '' : ` ${style.dim(`(repeat ${card.test.repeat})`)}`}${variant}  ${style.dim(after)}`
 }
 
 // The failure first, then each other host check that failed, then the host checks that never ran.
 function summary(card: FailureCard, style: Style): string[] {
   const lines = card.hostCheck === undefined ? callLines(card, style) : hostCheckLines(card.hostCheck, style)
-  for (const [key, value] of unshownDetails(card)) lines.push(field(key, formatDetail(value)))
+  for (const [key, value] of unshownDetails(card)) if (!saysAgain(card.failure, key, value, recordedValues(card.call))) lines.push(field(key, formatDetail(value)))
+  const attempts = describeAttempts(card.test)
+  if (attempts !== undefined) lines.push(field('Attempts', attempts))
   for (const check of card.alsoFailedChecks) lines.push('', ...hostCheckLines(check, style))
   if (card.notRunChecks.length > 0) lines.push('')
   for (const { check, app } of card.notRunChecks) lines.push(field('Not run', `host check ${describeHostCheck(check, app)}`))
@@ -83,17 +88,33 @@ function summary(card: FailureCard, style: Style): string[] {
   return lines
 }
 
+// Fields the failure's sentence or the Warnings block says in words, and a lost server's process.
+const saidAbove: ReadonlySet<string> = new Set(['inputSent', 'pid', 'member', 'warned'])
+
+/** Whether the terminal leaves out a failure's detail the lines above say already. result.json and the events keep it. */
+export function saysAgain(failure: Failure | undefined, key: string, value: FailureDetail, values?: RecordedValues): boolean {
+  if (saidAbove.has(key)) return true
+  // An app or a server's address is left out only when the sentence names it: a run can have several.
+  if (key === 'app' || key === 'server') return typeof value === 'string' && (failure?.message ?? '').includes(value)
+  if (key === 'rule') return failure?.details?.['warned'] !== undefined || ruleInMessage(failure?.message ?? '') !== undefined
+  if (key === 'also') return value === `${failure?.class}: ${failure?.message}`
+  const shown = key === 'expected' ? values?.expected : key === 'received' ? values?.actual : undefined
+  return shown !== undefined && typeof value === 'object' && value?.text === shown.text
+}
+
 function callLines(card: FailureCard, style: Style): string[] {
-  const { failure, call } = card
+  const { call } = card
   const values = recordedValues(call)
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
+  const { message, hint } = cardText(card)
   const lines = [field(style.red(style.bold(headline(card))), name)]
-  if (failure !== undefined && !messageRepeatsValues(card)) lines.push(...ruledLines(failure.message, style))
+  if (message !== undefined) lines.push(...ruledLines(message, style))
   if (locator !== undefined) lines.push(field('Locator', describeLocator(locator)))
   if (call?.pageUrl !== undefined) lines.push(field('Page', describePage(call.pageUrl, call.pageTitle)))
   if (values !== undefined) lines.push(...valueLines(values, style))
-  if (call?.type === 'assertion.failed' && call.comparison !== undefined) lines.push(field('Compared', call.comparison))
+  if (hint !== undefined) lines.push(field('Hint', hint))
+  if (values !== undefined && call?.type === 'assertion.failed' && call.comparison !== undefined) lines.push(field('Compared', call.comparison))
   if (call !== undefined) lines.push(field('Waited', describeWait(call, formatDuration)))
   return lines
 }
@@ -112,7 +133,7 @@ function indented(message: string): string[] {
   return messageLines(message).map((line) => indent + line)
 }
 
-// A failure's message as the card prints it, with a rule's first line, "Refused: R7 real-input", in bold (lane C4).
+// A failure's message as the card prints it, with a rule's first line, "Refused: R7 real-input", in bold.
 function ruledLines(message: string, style: Style): string[] {
   const lines = indented(message)
   if (ruleInMessage(message) === undefined) return lines
@@ -120,8 +141,8 @@ function ruledLines(message: string, style: Style): string[] {
   return [`${indent}${style.bold(first.slice(indent.length))}`, ...rest]
 }
 
-function headline(card: FailureCard): string {
-  if (card.failure !== undefined) return failureLabel(card.failure.class)
+export function headline(card: FailureCard): string {
+  if (card.failure !== undefined) return failureLabel(card.failure)
   return card.test === undefined ? failureLabel('collection_failed') : statusLabel(card.test.status)
 }
 
@@ -152,9 +173,9 @@ function cutNote(label: string, value: TruncatedText, style: Style): string[] {
   return [style.dim(`${indent}${label} shows ${shownLength} of ${value.length} characters.`)]
 }
 
-function frame(rootDir: string, location: SourceLocation, style: Style): string[] {
+function frame(rootDir: string, location: SourceLocation, style: Style, redact: ((text: string) => string) | undefined): string[] {
   const where = `${indent}${style.dim(formatLocation(location))}`
-  const code = readCodeFrame(rootDir, location)
+  const code = readCodeFrame(rootDir, location, redact)
   if (!code.ok) return [`${where}  ${style.dim(`(${code.problem})`)}`]
   const width = String(code.lines.at(-1)?.number ?? location.line).length
   const lines = code.lines.map((line) => {
@@ -176,7 +197,7 @@ function closing(card: FailureCard, options: HumanCardOptions): string[] {
     lines.push(field(options.style.red(failureLabel(failure.class)), messageLines(failure.message).join('\n')))
   }
   if (card.rerun !== undefined) lines.push(field('Rerun', card.rerun))
-  const inspect = formatInspectCommand({ runFolder: options.runFolder, testId: card.test?.testId, targets: card.test?.targets })
+  const inspect = formatInspectCommand({ runFolder: options.runFolder, testId: card.test?.testId, targets: card.test?.targets, repeat: card.test?.repeat })
   lines.push(field('Inspect', inspect))
   return lines
 }

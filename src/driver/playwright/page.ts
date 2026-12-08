@@ -1,13 +1,13 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
 import type { PictureRequest, TakenPicture } from '../screenshot.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { FrameSource } from '../../media/capture.ts'
-import type { SecretFieldWatch } from '../../media/policy.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import { describeCommand as describeTestCommand } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
@@ -28,6 +28,7 @@ import { describeOptionChoice, describeOptionChoices } from '../../protocol/opti
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
 import { check, click, fill, heardFocus, hover, reasonForTimeout, tap, touchScreen } from './actions.ts'
+import { clockCommand, mouseCommand, requestCommand, storageCommand } from './actions-calls.ts'
 import { dragTo } from './actions-drag.ts'
 import { focusCommand } from './actions-focus.ts'
 import { setInputFiles } from './actions-files.ts'
@@ -40,14 +41,13 @@ import { frameSource, observeLayout, screenshot, takePicture } from './capture.t
 import { connectionEnded, failureFromPlaywright, withInputSaid } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
-import { markSecretField } from './finders-reads.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
-import { addRouteIn, collectDiagnostics, followProxy, madeUpDocumentsOf, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
+import { InputRequestTracker } from './input-requests.ts'
+import { addRouteIn, collectDiagnostics, followProxy, madeUpDocumentsOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { waitForLoadState } from './runtime-load-states.ts'
-import { watchNextFill } from './pictures-fields.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 import { typeSequentially } from './actions-typing.ts'
 import { readTree } from './tree.ts'
@@ -62,7 +62,7 @@ import { readTree } from './tree.ts'
 export const pageOpener: PageOpener = {
   refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
   contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options), ...browsersContextOptions(options) }),
-  // Lane D5: a context the browser would not open for one of the page's settings says which.
+  // A context the browser would not open for one of the page's settings says which.
   openFailure: (error, options, engine) => browsersOpenFailure(error, options.context, engine),
   open: (opened) => new PlaywrightPage(opened),
 }
@@ -80,18 +80,19 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // The session this page is, once the runner has named it, as a frozen copy of who holds it.
   #named: { readonly sessionId: string; readonly owner: Readonly<SessionOwner> } | undefined
   #disposing: Promise<void> | undefined
-  // Lane B6: the guard on input goes into the page's context before its first command, so it is in every document the
+  // The guard on input goes into the page's context before its first command, so it is in every document the
   // page opens, before that document's own scripts (guard.ts).
   readonly #guarded: Promise<void>
-  // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
+  // The runner looks before every action and holds it to one match (src/runner/before-action.ts).
   readonly runnerLooks = true as const
+  get inputRequests(): InputRequestTracker { return this.#session.inputs }
 
-  /** Lane C4, review finding 2: whether the page's context emulates a touch screen, a popup's as its opener's. */
+  /** Whether the page's context emulates a touch screen, a popup's as its opener's. */
   emulatesTouch(timeoutMs: number): Promise<boolean> {
     return touchScreen(this.#session, new Call({ timeoutMs }))
   }
 
-  /** Lane C2 and B2: what the guard on input did for the command whose answer `result` is, for the step's record. */
+  /** What the guard on input did for the command whose answer `result` is, for the step's record. */
   inputGuardOf(result: CommandResult): InputGuardFacts | undefined {
     return inputGuardFactsOf(result)
   }
@@ -107,7 +108,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   madeUpResponses(): number {
     return madeUpDocumentsOf(this.#session).responses()
   }
-  /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
+  /** A wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
   readonly waitsForEvents = true
 
   /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
@@ -124,13 +125,13 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       proxy: opened.proxy,
       channel: opened.channel,
       navigation,
+      inputs: new InputRequestTracker(opened.page),
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
-      madeUpReader: madeUpReaderOf(opened),
     }
     followProxy(opened.context, opened.proxy)
-    // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
-    // Lane B8: the windows of one Electron app share their context's events, the first window's included.
+    // A popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
+    // The windows of one Electron app share their context's events, the first window's included.
     const context = popupIn ?? opened.contextEvents ?? contextEvents()
     this.#kind = popupIn === undefined ? 'page' : 'popup'
     this.#events = new PageEvents(this.#session, {
@@ -140,18 +141,18 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       onBrowserLost: opened.onBrowserLost,
       context,
       openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
-      // Lane B8: R8's window part asks the kind of target; a browser's page blocks a window no input opened.
+      // R8's window part asks the kind of target; a browser's page blocks a window no input opened.
       unasked: opened.unaskedWindows ?? browserWindows,
-      // Lane D9: once the browser is shared with a raw test, its dialogs, windows and pickers are the test's to take too.
+      // Once the browser is shared with a raw test, its dialogs, windows and pickers are the test's to take too.
       raw: opened.raw,
     })
-    // Lane D9: in a browser launched for a raw test, the guard lets the test's own typing through Playwright reach its page
+    // In a browser launched for a raw test, the guard lets the test's own typing through Playwright reach its page
     // once the browser is shared with the test's process, and not before.
     this.#guarded = installGuard(opened.context, opened.raw !== undefined)
     this.#guarded.catch(() => undefined)
   }
 
-  /** Lane B8: the page a popup of this page becomes. A window of an Electron app makes a window of the same app. */
+  /** The page a popup of this page becomes. A window of an Electron app makes a window of the same app. */
   popupPage(opened: OpenedPage, context: ContextEvents): WebSession {
     return new PlaywrightPage(opened, context)
   }
@@ -165,7 +166,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.url
   }
 
-  /** Lane D6: the main frame's whole address, as Playwright's `page.url()` gives it, which the test's `page.url()` reads (C-066). */
+  /** The main frame's whole address, as Playwright's `page.url()` gives it, which the test's `page.url()` reads (C-066). */
   get address(): string {
     return this.#session.page.url()
   }
@@ -185,7 +186,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
     const described = describeCommand(command, this.#session.baseUrl)
     // A navigation whose beforeunload the test dismissed will not happen: Playwright's Firefox and WebKit wait it out to
-    // its time, so it is stopped then, and the page's events say the page stayed (lane B3's `around`).
+    // its time, so it is stopped then, and the page's events say the page stayed (`around`).
     const kept = new AbortController()
     const leaving = command.kind === 'goto' || command.kind === 'reload' || command.kind === 'goBack' || command.kind === 'goForward'
     const stayed: Failure = { class: 'not_actionable', message: 'The test dismissed the beforeunload dialog, so the page stayed where it was.' }
@@ -206,7 +207,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   }
 
   /**
-   * The runner's look before an action (review finding 7): `observe` of the element the action is for, held as every
+   * The runner's look before an action: `observe` of the element the action is for, held as every
    * look is, which also gives the key of each element it lists, so the action goes to the element the runner judged.
    */
   async lookToAct(recipe: LocatorRecipe, timeoutMs: number, signal?: AbortSignal): Promise<KeyedLook> {
@@ -230,10 +231,10 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   }
 
   /**
-   * Lane D6: a command added in step 2, run as every command is, within `timeoutMs`: `focus`, `blur` and
-   * `scrollIntoView` (actions-focus.ts), and the wait for a load state (runtime-load-states.ts). With `key`, the
-   * element the runner judged before the action (review finding 7), the command acts on that node or on none, as
-   * `dispatchTo` holds an action to it.
+   * A command only a capable driver takes, run as every command is, within `timeoutMs`: `focus`, `blur` and
+   * `scrollIntoView` (actions-focus.ts), the wait for a load state (runtime-load-states.ts), and the mouse, the clock
+   * and a request (actions-calls.ts). With `key`, the element the runner judged before the action, the command acts on
+   * that node or on none, as `dispatchTo` holds an action to it.
    */
   async executeAdded(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number, key?: string): Promise<CommandResult> {
     const described = describeAdded(command)
@@ -245,18 +246,18 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
     const session = this.#session
     const stand = wrappedAs(command)
-    const run = (): Promise<CommandResult> => (command.kind === 'observeLoadState' ? waitForLoadState(session, command, call) : focusCommand(session, command, call))
+    const run = (): Promise<CommandResult> => runAdded(session, command, call, described)
     const work = async (): Promise<CommandResult> => withInputSaid(command.kind, await this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run)), { input: call.input, stopped: call.signal?.aborted === true })
     if (key === undefined) return work()
     return (await dispatchPinned(stand, key, async () => ({ result: await work(), input: call.input }))).result
   }
 
-  /** Element identity's keyed read (lane B1, finders.ts). */
+  /** Element identity's keyed read (finders.ts). */
   readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
     return readElements(this.#session, locators, timeoutMs, signal)
   }
 
-  /** Element identity's pinned dispatch (lane B1, finders-identity.ts): `dispatch`, acting on the node `key` names or on none. */
+  /** Element identity's pinned dispatch (finders-identity.ts): `dispatch`, acting on the node `key` names or on none. */
   dispatchTo(command: BrowserCommand, key: string, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
     return dispatchPinned(command, key, () => this.dispatch(command, timeoutMs, signal, commandToken))
   }
@@ -266,7 +267,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   }
 
   readPage(queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading> {
-    // A dialog the test was given and has not answered holds the page, as it holds every command (lane B3).
+    // A dialog the test was given and has not answered holds the page, as it holds every command.
     const held = this.#events.heldDialog()
     if (held !== undefined) return Promise.reject(new BrowserError(heldByDialog('read the page', held, false)))
     return readPage(this.#session, queries, timeoutMs)
@@ -276,7 +277,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.onNavigation(listener)
   }
 
-  /** Lane D6: the main frame's whole address each time it changes (C-066). */
+  /** The main frame's whole address each time it changes (C-066). */
   onAddress(listener: (address: string) => void): () => void {
     return this.#navigation.onAddress(listener)
   }
@@ -289,7 +290,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return captureState(this.#session, timeoutMs)
   }
 
-  /** Lane D5: the viewport's width and height, changed on the open page. */
+  /** The viewport's width and height, changed on the open page. */
   setViewportSize(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult> {
     return setViewportSize(this.#session, size, timeoutMs, signal)
   }
@@ -298,12 +299,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return takePicture(this.#session, request, timeoutMs, signal)
   }
 
-  /** Lane D7 (C-063, C-064): the next secret fill reads its field with `watch`, before its first key and after its last. */
-  watchSecretFill(watch: SecretFieldWatch): void {
-    watchNextFill(this.#session, watch)
-  }
-
-  /** Frames of this page for the session `identity` names, for the recorder and for live frames (lane B5). */
+  /** Frames of this page for the session `identity` names, for the recorder and for live frames. */
   frameSource(identity: RecordIdentity): FrameSource {
     const named = this.#named
     const own = named === undefined ? undefined : { testId: named.owner.testId, attemptId: named.owner.attemptId, app: named.owner.app, sessionId: named.sessionId }
@@ -334,17 +330,17 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return onRouteRefused(this.#session, listener)
   }
 
-  /** The page as a short tree of roles and names, for the door's look, with no password field's value (tree.ts). */
+  /** The page as a short tree of roles and names, for the door's look (tree.ts). */
   readTree(request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> {
     return readTree(this.#session, request, timeoutMs, signal)
   }
 
-  /** Lane D4: a route by Playwright's rules, of the page or of its browser context (C-041, C-042). */
+  /** A route by Playwright's rules, of the page or of its browser context (C-041, C-042). */
   addRouteIn(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
     return addRouteIn(this.#session, scope, pattern, answer, timeoutMs)
   }
 
-  /** Lane D4: takes away the routes of the page or of its browser context added with `pattern`, or every one of them. */
+  /** Takes away the routes of the page or of its browser context added with `pattern`, or every one of them. */
   removeRoutesIn(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
     return removeRoutesIn(this.#session, scope, pattern, timeoutMs)
   }
@@ -372,14 +368,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   dispose(timeoutMs: number): Promise<void> {
     this.#disposing ??= this.#dispose(timeoutMs)
     return this.#disposing
-  }
-
-  // Lane D6: the field a secret went into is noted in its document's look engine, so no read gives it to the test (R1).
-  async #fillSecret(command: ResolvedFill, call: Call): Promise<CommandResult> {
-    const result = await fillSecret(this.#session, command, call)
-    if (!result.ok) return result
-    const unmarked = await markSecretField(this.#session, command)
-    return unmarked === undefined ? result : { ok: false, failure: unmarked }
   }
 
   async #dispose(timeoutMs: number): Promise<void> {
@@ -434,8 +422,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       case 'click':
         return click(session, command, call)
       case 'fill':
-        if (isSecretFill(command)) return this.#fillSecret(command, call)
-        // Lane D3: typed key by key at the caret, as pressSequentially types it (C-023).
+        if (isSecretFill(command)) return fillSecret(session, command, call)
+        // Typed key by key at the caret, as pressSequentially types it (C-023).
         return command.sequentially === true ? typeSequentially(session, command, call) : fill(session, command, call)
       case 'tap':
         return tap(session, command, call)
@@ -463,7 +451,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 }
 
 /**
- * Lane D6: an added command as failures name it: "focus getByTestId('title')", "wait for the page's load state".
+ * An added command as failures name it: "focus getByTestId('title')", "wait for the page's load state".
  *
  * @example describeAdded({ kind: 'blur', locator: { by: 'testId', value: 'title' } }) // "blur getByTestId('title')"
  */
@@ -476,14 +464,32 @@ export function describeAdded(command: AddedCommand): string {
       return `scroll ${describeLocator(command.locator)} into view`
     case 'observeLoadState':
       return `wait for the page's ${JSON.stringify(command.state)} state`
+    case 'mouse':
+    case 'clock':
+    case 'request':
+    case 'storage':
+      return `call ${describeTestCommand(command)}`
   }
 }
 
+function runAdded(session: PageSession, command: AddedCommand, call: Call, described: string): Promise<CommandResult> {
+  if (command.kind === 'observeLoadState') return waitForLoadState(session, command, call)
+  if (command.kind === 'mouse') return mouseCommand(session, command, call, described)
+  if (command.kind === 'clock') return clockCommand(session, command, call, described)
+  if (command.kind === 'request') return requestCommand(session, command, call, described)
+  if (command.kind === 'storage') return storageCommand(session, command, call, described)
+  return focusCommand(session, command, call)
+}
+
 // The page's events read only whether a command acts and whether its input is a gesture: moving the focus or scrolling
-// an element into view acts as a hover does, with no gesture, and a wait for a load state only looks, as a look at the
-// page does.
+// an element into view acts as a hover does, with no gesture, and so do the clock, cookies and storage, and a mouse
+// that moves, lets its button up or turns its wheel, which pass as a scroll. A mouse press is a gesture, as a key is. A
+// wait for a load state and a request only look, as a look at the page does.
 function wrappedAs(command: AddedCommand): BrowserCommand {
-  return command.kind === 'observeLoadState' ? { kind: 'observePage' } : { kind: 'hover', locator: command.locator }
+  if (command.kind === 'observeLoadState' || command.kind === 'request') return { kind: 'observePage' }
+  if (command.kind === 'mouse' && (command.method === 'down' || command.method === 'click' || command.method === 'dblclick')) return { kind: 'press', key: '' }
+  if (command.kind === 'mouse' || command.kind === 'clock' || command.kind === 'storage') return { kind: 'scroll', x: 0, y: 0 }
+  return { kind: 'hover', locator: command.locator }
 }
 
 /**
@@ -515,7 +521,7 @@ export function describeCommand(command: BrowserCommand, baseUrl: string | undef
     case 'fill':
       return `fill ${describeLocator(command.locator)}${command.secret === undefined ? '' : ` with ${secretPlaceholder(command.secret)}`}`
     case 'press': {
-      // Lane D3: text typed on the page's keyboard is named by its length, never by its text (C-023).
+      // Text typed on the page's keyboard is named by its length, never by its text (C-023).
       const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
       return command.locator === undefined ? verb : `${verb} on ${describeLocator(command.locator)}`
     }

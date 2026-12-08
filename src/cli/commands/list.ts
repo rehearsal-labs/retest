@@ -4,7 +4,7 @@ import type { Command } from '../command.ts'
 import { formatLocation } from '../../protocol/location.ts'
 import { defaultTimeouts, mergeTimeouts } from '../../protocol/timeouts.ts'
 import { variantKey } from '../../protocol/variant.ts'
-import { plural, titleWithin } from '../../reporters/format.ts'
+import { plural, testsAndSetups, titleWithin } from '../../reporters/format.ts'
 import { createStyle, visibleLength, type Style } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { listWords } from '../../shared/list-words.ts'
@@ -77,7 +77,8 @@ function renderList(collected: CollectResult, style: Style): string {
     runs += file.tests.reduce((sum, test) => sum + Math.max(1, test.variants?.length ?? 0), 0)
   }
   const withTargets = runs > tests ? `, ${runs} runs with their targets` : ''
-  lines.push(`${plural(tests, 'test')} in ${plural(collected.files.length, 'file')}${withTargets}`)
+  const counted = testsAndSetups(collected.files.flatMap((file) => (file.collection === 'failed' ? [] : file.tests)))
+  lines.push(`${counted} in ${plural(collected.files.length, 'file')}${withTargets}`)
   return `${lines.join('\n')}\n`
 }
 

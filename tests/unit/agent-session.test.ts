@@ -281,36 +281,8 @@ describe('secrets', () => {
     assert.equal(JSON.stringify(echoed).includes('correct horse'), false)
   })
 
-  test("R1 (D143): a look never hands the door a password field's value, whatever the page put there", async (t) => {
-    const { session, page } = await openSession(t)
-    page.show([{ testId: 'password', text: '', value: 'pw-canary-4471-xj', password: true }, { testId: 'name', text: '', value: 'Ada' }])
-    const password = await session.observe({ by: 'testId', value: 'password' })
-    assert.ok(password.ok)
-    assert.deepEqual([password.look.observation.value, password.look.observation.valueWithheld], [null, 'password'])
-    assert.equal(JSON.stringify(password).includes('pw-canary'), false)
-    const name = await session.observe({ by: 'testId', value: 'name' })
-    assert.ok(name.ok)
-    assert.equal(name.look.observation.value, 'Ada', 'a plain field keeps its value')
-  })
-
-  test('a locator holding a secret never reaches the page', async (t) => {
-    const { session, page } = await openSession(t, { host: { secrets } })
-    const look = await session.observe({ by: 'text', text: 'correct horse battery staple' })
-    assert.ok(!look.ok)
-    assert.match(look.failure.message, /holds the value of a secret/)
-    assert.deepEqual(page.commands, [])
-  })
-
-  test('a locator whose frame is found by a secret never reaches the page either', async (t) => {
-    const { session, page } = await openSession(t, { host: { secrets } })
-    const look = await session.observe({ by: 'testId', value: 'pay', frame: [{ by: 'css', selector: 'iframe[title="correct horse battery staple"]' }] })
-    assert.ok(!look.ok)
-    assert.match(look.failure.message, /holds the value of a secret/)
-    assert.deepEqual(page.commands, [])
-  })
-
   // Lane D1: the door refuses what the runner refuses, by the same check, so a string is refused the same way on every path.
-  test("a selector Playwright would read as more than CSS, a form Retest's own drivers lack, and a secret in a filter never reach the page", async (t) => {
+  test("a selector Playwright would read as more than CSS, and a form Retest's own drivers lack, never reach the page", async (t) => {
     const { session, page } = await openSession(t, { host: { secrets } })
     for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'p>>text=Saved']) {
       const look = await session.observe({ by: 'css', selector })
@@ -330,18 +302,35 @@ describe('secrets', () => {
     assert.ok(!action.result.ok)
     assert.equal(action.input, 'not_sent')
     assert.match(action.result.failure.message, /^Not supported: locatorForms\n.+ cannot find with getByAltText\(\)\./)
-    const held = await session.observe({ by: 'filter', hasText: 'correct horse battery staple', within: [{ by: 'role', role: 'paragraph' }] })
-    assert.ok(!held.ok)
-    assert.match(held.failure.message, /holds the value of a secret/)
     // Every locator an action carries is checked, the frames it is inside included (commandLocators).
     const framed = await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: '_react=Pay' }] } })
     assert.ok(!framed.result.ok)
     assert.equal(framed.input, 'not_sent')
     assert.match(framed.result.failure.message, /^locator\(\) takes a CSS or XPath selector, received "_react=Pay"/)
-    const secretFrame = await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: 'iframe[title="correct horse battery staple"]' }] } })
-    assert.ok(!secretFrame.result.ok)
-    assert.match(secretFrame.result.failure.message, /holds the value of a secret/)
     assert.deepEqual(page.commands, [])
+  })
+
+  test("a look, an action and a recipe through a locator that holds a secret's value answer with the secret's name", async (t) => {
+    const value = 'correct horse battery staple'
+    const { session, page } = await openSession(t, { host: { secrets } })
+    page.show([{ role: 'button', name: 'Copy', text: value }])
+    const held = { by: 'text', text: value } as const
+    const named = { by: 'text', text: '{{password}}' }
+    const observed = await session.observe(held)
+    assert.ok(observed.ok)
+    const ref = observed.look.elements[0]?.ref
+    assert.ok(ref !== undefined)
+    const clicked = await session.act({ kind: 'click', locator: held })
+    const recipe = await session.recipe(ref, held)
+    assert.deepEqual([observed.look.locator, clicked.result.ok, clicked.locator, recipe], [named, true, named, { ok: true, locator: named, described: "getByText('{{password}}')" }])
+    const refused = [
+      await session.observe({ by: 'css', selector: `_react=${value}` }),
+      (await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: `_react=${value}` }] } })).result,
+      await session.recipe(ref, { ...held, pick: 0 }),
+    ].map((answer) => (answer.ok ? undefined : answer.failure.message))
+    assert.ok(refused.every((message) => message?.includes('{{password}}') === true), JSON.stringify(refused))
+    assert.equal(JSON.stringify([observed, clicked, recipe, refused]).includes('correct horse'), false)
+    assert.ok(page.commands.some((command) => JSON.stringify(command).includes(value)), 'the page is asked for the locator as it was written')
   })
 
   test('a session without secrets refuses a secret fill by name', async (t) => {
@@ -370,6 +359,64 @@ describe('frames', () => {
     await session.end()
     assert.ok(page instanceof AgentFramedPage)
     assert.equal(page.sources[0]?.stopped, 1)
+  })
+
+  test('a secret typed into a field that shows its text, as the driver says, ends the frames of the session, live ones too', async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { value: 'correct horse battery staple' } } } }, fake: { frameSource: true, fillMasks: false } })
+    page.show([{ testId: 'password', text: '' }])
+    const granted = session.frameSource()
+    assert.ok(granted.ok && page instanceof AgentFramedPage)
+    const delivered: number[] = []
+    assert.ok((await granted.source.start({ fps: 1, clock: () => 0, deliver: (frame) => void delivered.push(frame.timestampUs), ended: () => undefined, timeoutMs: 1000 })).ok)
+    const frame = { identity: granted.source.identity, timestampUs: 1, format: 'png' as const, bytes: Uint8Array.of(1) }
+    page.sources[0]?.started?.deliver(frame)
+    assert.ok((await session.frame()).ok, 'the host gets frames before the secret')
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    assert.ok((await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })).result.ok)
+    page.sources[0]?.started?.deliver({ ...frame, timestampUs: 2 })
+    const refused = await session.frame()
+    assert.ok(!refused.ok)
+    assert.equal(refused.failure.message, 'Retest took no picture of owner because a secret it typed may show there.')
+    assert.deepEqual(delivered, [1], 'no live frame goes on after the secret')
+  })
+
+  test('a secret fill marks the session before its first key, and a field that masks its text takes the mark off', async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { value: 'correct horse battery staple' } } } }, fake: { frameSource: true, fillMasks: true, hold: 'fill' } })
+    page.show([{ testId: 'password', text: '' }])
+    const granted = session.frameSource()
+    assert.ok(granted.ok && page instanceof AgentFramedPage)
+    const delivered: number[] = []
+    assert.ok((await granted.source.start({ fps: 1, clock: () => 0, deliver: (frame) => void delivered.push(frame.timestampUs), ended: () => undefined, timeoutMs: 1000 })).ok)
+    const frame = { identity: granted.source.identity, timestampUs: 1, format: 'png' as const, bytes: Uint8Array.of(1) }
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const filling = session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })
+    await heldCommand(page, 'fill')
+    page.sources[0]?.started?.deliver(frame)
+    assert.equal((await session.frame()).ok, false, 'no picture while the fill is out')
+    page.release()
+    assert.ok((await filling).result.ok)
+    page.sources[0]?.started?.deliver({ ...frame, timestampUs: 2 })
+    assert.ok((await session.frame()).ok, 'the field masks its text, so frames go on')
+    assert.deepEqual(delivered, [2])
+  })
+
+  test('a secret fill whose failure does not say its input went unsent keeps the mark, and a frame refused for the mark names R1', async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { value: 'correct horse battery staple' } } } }, fake: { fillMasks: true } })
+    page.show([{ testId: 'password', text: '' }])
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const missed = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'gone' }, value: { secret: 'password' } })
+    assert.deepEqual([missed.result.ok, missed.input], [false, 'unknown'])
+    const frame = await session.frame()
+    assert.deepEqual(frame.ok ? undefined : [frame.failure.class, frame.failure.details?.['rule']], ['unsupported', 'R1'])
+  })
+
+  test("an action's locator is shown with the secrets its own command taught, so a value the fill read first reads as its name", async (t) => {
+    const value = 'correct horse battery staple'
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { read: () => Promise.resolve(value) } } } } })
+    page.show([{ role: 'textbox', name: value, text: '' }])
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const filled = await session.act({ kind: 'fill', locator: { by: 'role', role: 'textbox', name: value }, value: { secret: 'password' } })
+    assert.deepEqual(filled.locator, { by: 'role', role: 'textbox', name: '{{password}}' })
   })
 
   test('a driver with no live frame source is refused by name', async (t) => {

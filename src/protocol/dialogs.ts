@@ -1,6 +1,6 @@
 import { failureSchema, type Failure } from './failures.ts'
 import { s, type Schema } from './schema.ts'
-import { quoteText } from './text.ts'
+import { capitalize, quoteText } from './text.ts'
 import { ruleMessage } from './rules.ts'
 
 /** The kinds of JavaScript dialog a page can open. */
@@ -96,7 +96,7 @@ export function unwaitedDialogMessage(parts: UnwaitedDialogParts): string {
   const opened = `${who} ${article(type)} ${type} dialog${says(parts.text)} ${when}.`
   if (agent) return `${opened} ${capitalize(answeredWords(parts))}.`
   const fix = popup === true ? 'To answer it, take that page with page.popup() and wrap its action in dialog().' : command === undefined ? 'To answer it, wrap the action that opens it in page.dialog().' : 'To answer it, wrap the action in page.dialog().'
-  // R8's form for a test (lane C4); an agent reads the two sentences alone, and the rule in the failure's details.
+  // R8's form for a test; an agent reads the two sentences alone, and the rule in the failure's details.
   return ruleMessage('R8', 'refused', { happened: `${opened} ${capitalize(answeredWords(parts))}.`, todo: fix })
 }
 
@@ -149,10 +149,6 @@ function says(text: string | undefined): string {
   return text === undefined || text === '' ? '' : ` that says ${quoteText(text)}`
 }
 
-function capitalize(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
-}
-
-function article(word: string): string {
+export function article(word: string): string {
   return /^[aeiou]/.test(word) ? 'an' : 'a'
 }

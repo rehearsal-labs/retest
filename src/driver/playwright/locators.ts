@@ -123,7 +123,7 @@ export function buildStepList<L extends Matches<L>>(scope: FinderScope<L>, list:
   for (const step of list) {
     const matched = stepIn(within, last, step, context)
     const kept = withPick(matched, step.pick)
-    // What Playwright will read of the selector is what Retest joined (third review, finding 2): a finder after the scope
+    // What Playwright will read of the selector is what Retest joined: a finder after the scope
     // it looks in, any other step after the matches it works on, each with its pick.
     checkJoined(isFinder(step) ? within : last, kept, [...stepEngines(step, context.dialect), ...(step.pick === undefined ? [] : ['nth'])])
     steps.push({ kept, matched, pick: step.pick })

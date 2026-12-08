@@ -425,9 +425,9 @@ describe('a check, uncheck, select or scroll in a failure card', () => {
     const { human } = renderBoth(checkIgnoredRun(preferences))
     assert.match(
       human,
-      /\n {4}Not actionable {3}getByLabel\('Remember me'\)\.check\(\), clicked its label\n {4}Retest clicked it once, and it stayed unchecked\. Retest does not click again\.\n {4}Page {13}"Preferences" at http:\/\/127\.0\.0\.1:4173\/preferences\n {4}Waited {11}5s for check\n {4}check {12}"state"\n {4}inputSent {8}true\n/,
+      /\n {4}Not actionable {3}getByLabel\('Remember me'\)\.check\(\), clicked its label\n {4}Retest clicked it once, and it stayed unchecked\. Retest does not click again\.\n {4}Page {13}"Preferences" at http:\/\/127\.0\.0\.1:4173\/preferences\n {4}Waited {11}5s for check\n {4}check {12}"state"\n\n/,
     )
-    assert.doesNotMatch(human, /Locator/)
+    assert.doesNotMatch(human, /Locator|inputSent/)
   })
 
   test('the agent line names the call once, with how it reached the control', () => {
@@ -605,12 +605,16 @@ describe('action guard facts', () => {
   // D28, D46, D127: what the guard on input did for an action, as a report says it beside the action.
   const base = { type: 'action.completed', schemaVersion: 1, runId: 'run-1', sequence: 3, time: '2026-11-30T18:00:00.000Z', elapsedMs: 40, origin: 'parent', testId: 'tests/a.retest.ts > fills', attemptId: 'a1', durationMs: 12 } as const
 
-  test("an action's notes say how many input events the guard stopped, and that it went unguarded", () => {
+  test("an action's notes say how many input events the guard stopped, and that it went unguarded, and why", () => {
     const held: ActionEvent = { ...base, command: 'click', locator: { by: 'testId', value: 'save' }, stoppedEvents: 2 }
     assert.deepEqual(actionNotes(held), ['the guard stopped 2 input events the page never heard'])
     const unguarded: ActionEvent = { ...base, command: 'fill', locator: { by: 'testId', value: 'field' }, valueLength: 3, unguarded: true }
     assert.deepEqual(actionNotes(unguarded), ["went unguarded: Retest's guard on input was not in place in the page"])
     assert.equal(describeActionCall(unguarded), "fill getByTestId('field')")
+    const moved: ActionEvent = { ...base, command: 'mouse', call: { method: 'move', x: 20, y: 30 }, unguarded: true }
+    assert.deepEqual(actionNotes(moved), ["went unguarded: Retest's guard on input does not judge a mouse move, a release or a wheel"])
+    assert.equal(describeActionCall(moved), 'page.mouse.move(20, 30)')
+    assert.deepEqual(actionNotes({ ...moved, call: { method: 'click', x: 20, y: 30 } }), ["went unguarded: Retest's guard on input was not in place in the page"], 'a press the guard missed keeps the first reason')
     const plain: ActionEvent = { ...base, command: 'click', locator: { by: 'testId', value: 'save' } }
     assert.deepEqual(actionNotes(plain), [])
   })

@@ -3,14 +3,14 @@ import type { ReportContext, ReportInput } from './report-context.ts'
 import type { TestEntry } from './test-view.ts'
 import { readReportCodeFrame, type CodeFrame } from '../code-frame.ts'
 import { failureCards, testCard } from '../failure-card.ts'
-import { recordEvents } from '../run-record.ts'
+import { isCarded, recordEvents } from '../run-record.ts'
 import { runTargets } from '../targets.ts'
 import { ArtifactFiles } from './artifact-files.ts'
 import { testEvidence } from './evidence-status.ts'
 import { folderView } from './folder-view.ts'
 import { dataBlock, html } from './markup.ts'
 import { page } from './page.ts'
-import { fileProblemView, overviewView, runStatusWord, runSummaryView } from './summary-view.ts'
+import { fileProblemView, overviewView, runStatusWords, runSummaryView } from './summary-view.ts'
 import { passedWithRawAccess, rawPassedSentence } from '../../protocol/raw-access.ts'
 import { countRuleWarned, isWarned, proofNote } from '../../protocol/warnings.ts'
 import { failingTestView, otherTestView, rawPassedTestView, warnedTestView } from './test-view.ts'
@@ -36,9 +36,8 @@ export async function buildReport(input: ReportInput): Promise<string> {
   const context: ReportContext = { input, record, targets, rootDir: record.started?.rootDir, files: new ArtifactFiles(input.directory), sourceFrames: new Map() }
   const cardOptions = { record, runFolder: input.shown, targets }
   const entries: TestEntry[] = input.result.files.flatMap((file) => file.tests).map((test, index) => {
-    const events = record.test(test.testId, test.variantKey)?.events ?? []
-    const failing = test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive'
-    return { test, id: `test-${index + 1}`, events, card: failing ? testCard(test, cardOptions) : undefined, evidence: testEvidence(test, events, context.files) }
+    const events = record.test(test.testId, test.variantKey, test.repeat)?.events ?? []
+    return { test, id: `test-${index + 1}`, events, card: isCarded(test.status) ? testCard(test, cardOptions) : undefined, evidence: testEvidence(test, events, context.files) }
   })
   const cards = failureCards(input.result, cardOptions)
   const sources = new Map<string, CodeFrame>()
@@ -64,12 +63,12 @@ export async function buildReport(input: ReportInput): Promise<string> {
   // A test that passed with a warning is shown open, under its own heading, never among the clean passes.
   const note = proofNote({ ruleWarned: countRuleWarned(warnedEntries.map((entry) => entry.test)), warned: warnedEntries.length })
   const warnings = warnedEntries.length === 0 ? undefined : html`<section aria-labelledby="warnings"><h2 id="warnings">Warnings</h2>${note === undefined ? undefined : html`<p>${note}</p>`}${warnedEntries.map((entry) => warnedTestView(entry, context))}</section>`
-  // Lane D9 (D151): a test that passed with raw access is shown open under its own heading too, with what it lost.
+  // D151: a test that passed with raw access is shown open under its own heading too, with what it lost.
   const raw = rawEntries.length === 0 ? undefined : html`<section aria-labelledby="raw-access"><h2 id="raw-access">Passed with raw access</h2><p>${rawPassedSentence(rawEntries.length)}</p>${rawEntries.map((entry) => rawPassedTestView(entry, context))}</section>`
   const rest = others.length === 0 ? undefined : html`<section aria-labelledby="other-tests"><h2 id="other-tests">Other tests</h2>${others}</section>`
   const { result } = input
   const body = html`<main data-run-id="${result.runId}" data-status="${result.status}" data-exit-code="${result.exitCode}" data-complete="${String(result.complete)}" data-source="${input.source}">${runSummaryView(entries, context)}${failures}${warnings}${raw}<section aria-labelledby="all-tests"><h2 id="all-tests">All tests</h2>${overviewView(entries, context)}</section>${rest}${folderView(context)}</main>`
-  return page({ title: `Retest run ${result.runId}: ${runStatusWord(result.status)}`, body, data: [dataBlock('retest-outcome', outcomeData(input, entries)), dataBlock('retest-recording-clocks', recordingClocks(entries))] })
+  return page({ title: `Retest run ${result.runId}: ${runStatusWords(result).word}`, body, data: [dataBlock('retest-outcome', outcomeData(input, entries)), dataBlock('retest-recording-clocks', recordingClocks(entries))] })
 }
 
 /** Recording clocks and identities are data only. Generated element ids avoid selectors made from run text. */
@@ -104,7 +103,7 @@ function recordingClocks(entries: readonly TestEntry[]): JsonValue {
  */
 function outcomeData(input: ReportInput, entries: readonly TestEntry[]): JsonValue {
   const { result, source } = input
-  const { passed, failed, error, notRun, inconclusive, skipped } = result.counts
+  const { passed, failed, error, notRun, inconclusive, skipped, unsteady } = result.counts
   return {
     version: outcomeDataVersion,
     runId: result.runId,
@@ -112,11 +111,12 @@ function outcomeData(input: ReportInput, entries: readonly TestEntry[]): JsonVal
     exitCode: result.exitCode,
     complete: result.complete,
     source,
-    counts: { passed, failed, error, notRun, inconclusive, ...(skipped === undefined ? {} : { skipped }) },
+    counts: { passed, failed, error, notRun, inconclusive, ...(skipped === undefined ? {} : { skipped }), ...(unsteady === undefined ? {} : { unsteady }) },
     tests: entries.map(({ test, evidence }) => ({
       testId: test.testId,
       name: test.name,
       ...(test.variantKey === undefined ? {} : { variantKey: test.variantKey }),
+      ...(test.repeat === undefined ? {} : { repeat: test.repeat }),
       status: test.status,
       ...(test.failure === undefined ? {} : { failureClass: test.failure.class }),
       ...(isWarned(test) ? { warned: true } : {}),

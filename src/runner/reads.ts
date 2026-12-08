@@ -10,15 +10,13 @@ import { playwrightRouteMatches } from '../driver/playwright/network-patterns.ts
 import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeRead, readWaitsForOne } from '../protocol/reads.ts'
-import { ruleRefusal } from '../protocol/rules.ts'
 
-// Lane D6 (C-065 to C-069): the runner's side of a read or a wait the test asked for. The runner looks itself, through
+// C-065 to C-069: the runner's side of a read or a wait the test asked for. The runner looks itself, through
 // looks it serves and records (R6), each held while a document is on its way (C-054) and kept inside the read's time,
 // which is already cut to the test's. A read that waits for one element looks until exactly one matches: several fail
 // at once as `ambiguous`, none as `not_found` once the time is up, as before an action. What it gives the test is read
-// from the look in Playwright's own world, redacted as page text is; a password field's value, and the value of a field
-// a secret was typed into, are never read (R1). A wait for the page's address matches the address as the test may see
-// it, redacted, by Playwright's own rules for a glob, a regular expression or a URL pattern.
+// from the look in Playwright's own world, redacted as page text is. A wait for the page's address matches the address
+// as the test may see it, redacted, by Playwright's own rules for a glob, a regular expression or a URL pattern.
 
 /** One look the runner sends for a read, as it sends a check's: answered to the read alone, within `timeoutMs`. */
 export type ReadLook = (command: PageCommand, timeoutMs: number) => Promise<CommandResult>
@@ -69,7 +67,7 @@ export async function runRead(request: ReadRequest, timeoutMs: number, context: 
 
 /**
  * The facts a read's look must read besides what every look reads, by the method the test called: none for `count`,
- * `isVisible`, `isEnabled` and `isChecked`, which every look reads.
+ * `isVisible`, `isHidden`, `isEnabled`, `isDisabled` and `isChecked`, which every look reads.
  *
  * @example readFacts({ method: 'getAttribute', name: 'href' }) // { attribute: 'href' }
  */
@@ -87,6 +85,10 @@ export function readFacts(read: ElementRead): LookFacts | undefined {
       return { box: true }
     case 'allTextContents':
       return { texts: true }
+    case 'allInnerTexts':
+      return { texts: 'inner' }
+    case 'isEditable':
+      return { editable: true }
     default:
       return undefined
   }
@@ -119,26 +121,26 @@ async function readNow(request: Extract<ReadRequest, { kind: 'element' }>, read:
   if (!looked.ok) return looked
   const { observation } = looked
   if (read.method === 'count') return { ok: true, value: observation.count }
-  if (read.method === 'allTextContents') {
+  if (read.method === 'allTextContents' || read.method === 'allInnerTexts') {
     const texts = observation.facts?.texts
-    if (observation.facts?.withheld !== undefined) return { ok: false, failure: withheld(request, observation.facts.withheld) }
+    if (observation.facts?.innerText === null) return { ok: false, failure: unfit(request, noInnerText) }
     return texts === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: texts }
   }
   if (observation.count > 1) return { ok: false, failure: ambiguous(request, observation.count) }
-  return { ok: true, value: observation.count === 1 && observation.visible === true }
+  const visible = observation.count === 1 && observation.visible === true
+  return { ok: true, value: read.method === 'isHidden' ? !visible : visible }
 }
 
 // The value a look with exactly one match gives a read, a failure the element itself gives, or, for a box the page took
 // away between the look and its measure, another look.
 function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: ElementRead, observation: Observation): ReadAnswer | 'look again' {
   const facts: ObservedFacts = observation.facts ?? {}
-  if (facts.withheld !== undefined) return { ok: false, failure: withheld(request, facts.withheld) }
   switch (read.method) {
     case 'textContent':
       return facts.textContent === undefined ? { ok: false, failure: unread(request) } : { ok: true, value: facts.textContent }
     case 'innerText':
       if (facts.innerText === undefined) return { ok: false, failure: unread(request) }
-      return facts.innerText === null ? { ok: false, failure: unfit(request, 'is not an HTML element, so it has no innerText') } : { ok: true, value: facts.innerText }
+      return facts.innerText === null ? { ok: false, failure: unfit(request, noInnerText) } : { ok: true, value: facts.innerText }
     case 'inputValue':
       if (facts.inputValue === undefined) return { ok: false, failure: unread(request) }
       return facts.inputValue === null ? { ok: false, failure: unfit(request, 'is not an <input>, a <textarea> or a <select>, nor the label of one') } : { ok: true, value: facts.inputValue }
@@ -147,7 +149,11 @@ function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: Eleme
     case 'boundingBox':
       return facts.box === undefined ? 'look again' : { ok: true, value: facts.box }
     case 'isEnabled':
-      return { ok: true, value: observation.enabled === true }
+    case 'isDisabled':
+      return { ok: true, value: (observation.enabled === true) === (read.method === 'isEnabled') }
+    case 'isEditable':
+      if (facts.editable === undefined) return { ok: false, failure: unread(request) }
+      return facts.editable === null ? { ok: false, failure: unfit(request, 'is not an <input>, a <textarea>, a <select> or an editable element') } : { ok: true, value: facts.editable === 'editable' }
     case 'isChecked':
       return observation.checked === null ? { ok: false, failure: unfit(request, 'is not a checkbox, a radio button or an element with a checkable role') } : { ok: true, value: observation.checked }
     default:
@@ -254,15 +260,12 @@ function notFound(request: Extract<ReadRequest, { kind: 'element' }>, observatio
   return { class: 'not_found', message: `${describeRead(request)} found no element within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs } }
 }
 
-function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string): Failure {
-  return { class: 'usage', message: `${describeRead(request)} cannot read ${describeLocator(request.locator)}: its element ${why}.` }
-}
+const noInnerText = 'is not an HTML element, so it has no innerText'
 
-// R1: a password field's value, and what a field a secret was typed into holds, never leave the page; refused in the
-// rule's form (lane C4).
-function withheld(request: Extract<ReadRequest, { kind: 'element' }>, why: 'password' | 'secret'): Failure {
-  const field = why === 'password' ? 'a password field, which may hold a secret' : 'a field Retest typed a secret into'
-  return ruleRefusal('R1', { class: 'usage', happened: `${describeRead(request)} does not read ${field}.`, todo: 'Check what the page shows instead, such as a message beside the field.', details: { withheld: why } })
+// A read of every match names one of them, which may be any.
+function unfit(request: Extract<ReadRequest, { kind: 'element' }>, why: string): Failure {
+  const element = request.read.method === 'allInnerTexts' ? 'a matched element' : 'its element'
+  return { class: 'usage', message: `${describeRead(request)} cannot read ${describeLocator(request.locator)}: ${element} ${why}.` }
 }
 
 // A look on a page that reads facts always answers the facts it was asked for, so one without them is Retest's own fault.

@@ -10,7 +10,7 @@ import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { openingCapabilities, undeclared } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
-// Lane B7, a page's browser context: the screen it emulates and the sign-in state it starts from, as Playwright's
+// A page's browser context: the screen it emulates and the sign-in state it starts from, as Playwright's
 // context options, what of either the driver refuses, and saving the state again. Playwright applies both before the
 // page loads anything: the screen to every document, and the state's cookies in the context and each origin's
 // localStorage before that origin's own scripts run. Neither reading nor restoring the state sends the site a request.
@@ -63,7 +63,7 @@ export async function captureState(session: PageSession, timeoutMs: number): Pro
   if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
   const call = new Call({ timeoutMs })
   try {
-    // Lane D5: IndexedDB with the rest (C-084).
+    // IndexedDB with the rest (C-084).
     const saved = await call.within(session.context.storageState({ indexedDB: true }))
     return {
       cookies: saved.cookies.map(storedCookie),
@@ -113,7 +113,7 @@ function playwrightState(state: StorageState): PlaywrightState {
   }
 }
 
-// Lane D5: an origin's IndexedDB goes back beside its localStorage. Playwright's types leave it out of a state, though
+// An origin's IndexedDB goes back beside its localStorage. Playwright's types leave it out of a state, though
 // Playwright restores it, so the origin is built whole first and handed over as the narrower type.
 function playwrightOrigin({ origin, localStorage, indexedDB }: StorageState['origins'][number]): PlaywrightState['origins'][number] {
   const restored = { origin, localStorage: localStorage.map(({ name, value }) => ({ name, value })), ...(indexedDB === undefined ? {} : { indexedDB: playwrightDatabases(indexedDB) }) }

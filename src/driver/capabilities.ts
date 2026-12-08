@@ -16,13 +16,13 @@ import { newerFinder } from '../protocol/locator.ts'
 
 /** Every capability a driver may declare, by group, as SURFACE.md part 5 names them. */
 export const capabilityGroups = {
-  actions: ['click', 'doubleClick', 'clickAt', 'tap', 'longPress', 'hover', 'fill', 'press', 'holdKeys', 'typeKeys', 'selectOption', 'check', 'scroll', 'swipe', 'dragTo', 'setInputFiles', 'focus'],
+  actions: ['click', 'doubleClick', 'clickAt', 'tap', 'longPress', 'hover', 'fill', 'press', 'holdKeys', 'typeKeys', 'selectOption', 'check', 'scroll', 'swipe', 'dragTo', 'setInputFiles', 'focus', 'mouse'],
   navigation: ['navigate', 'address', 'title', 'loadStates', 'referer'],
   finding: ['locatorForms'],
   pageOpens: ['dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots'],
-  network: ['routes', 'proxy', 'consoleRecords', 'networkRecords'],
+  network: ['routes', 'proxy', 'consoleRecords', 'networkRecords', 'requests'],
   environment: ['emulation', 'touch', 'mobileLayout', 'savedState', 'clock'],
-  secrets: ['secretFill', 'secretFieldMask', 'keyGuard'],
+  secrets: ['secretFill', 'keyGuard'],
   capture: ['elementPicture', 'fullPagePicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'pdf', 'liveFrames', 'layout', 'pageTree', 'elementIdentity', 'elementReads'],
   apps: ['install', 'launch', 'reset', 'alerts', 'keyboard'],
   raw: ['raw'],
@@ -42,15 +42,6 @@ export type Capability = NamedCapability | ExtraCapability
 
 /** Every named capability, in the order part 5 lists them. */
 export const capabilityNames: readonly NamedCapability[] = Object.values(capabilityGroups).flat()
-
-/**
- * Whether a text names a capability: one the contract names, or `extra.` and a name.
- *
- * @example isCapability('swipe') // true
- */
-export function isCapability(text: string): text is Capability {
-  return capabilityNames.some((name) => name === text) || /^extra\.[A-Za-z][A-Za-z0-9]*$/.test(text)
-}
 
 /** The drivers that declare capabilities: the Playwright driver, and the native drivers. */
 export type DriverId = 'playwright' | 'webdriveragent' | 'mac2' | 'agent-device'
@@ -133,7 +124,7 @@ export function undeclared(declaration: DriverDeclaration, needed: readonly Capa
 
 /**
  * The one error for a locator that uses a form a driver without `locatorForms` does not find, such as `filter()` or
- * XPath, naming the member that needs it (lane D1); undefined when the driver declared it, or no locator uses one.
+ * XPath, naming the member that needs it; undefined when the driver declared it, or no locator uses one.
  *
  * @example locatorFormUndeclared(mac2Capabilities, [{ by: 'altText', text: 'Logo' }])?.message // "Not supported: locatorForms\nRetest's macOS app driver cannot find with getByAltText().\n…"
  */
@@ -146,17 +137,11 @@ export function locatorFormUndeclared(declaration: DriverDeclaration, locators: 
   return undefined
 }
 
-/** Whether a failure is the one error, for a capability. */
-export function isNotSupported(failure: Failure): boolean {
-  const capability = failure.details?.['capability']
-  return failure.class === 'unsupported' && typeof capability === 'string' && typeof failure.details?.['driver'] === 'string'
-}
-
 /**
  * The capabilities a page command needs from the driver, the commands every driver must take needing none: a look, and
  * a picture of the whole screen. A command whose locator is inside a frame also needs `frames`, and a fill of a secret or
  * an inbox's code `secretFill`. A navigation that waits for a load state other than `load` needs `loadStates`, one that
- * sends a `Referer` needs `referer`, and a look that reads facts for a read of the test's needs `elementReads` (lane D6).
+ * sends a `Referer` needs `referer`, and a look that reads facts for a read of the test's needs `elementReads`.
  *
  * @example commandCapabilities({ kind: 'dragTo', locator: card, target: column }) // ['dragTo']
  */
@@ -176,7 +161,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'goForward':
       return ['navigate', ...navigationOptions(command)]
     case 'fill': {
-      // Lane D3: typed key by key, as pressSequentially types it (C-023), with a wait before each release.
+      // Typed key by key, as pressSequentially types it (C-023), with a wait before each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
         [typeof command.value !== 'string', 'secretFill'],
         [command.sequentially === true, 'typeKeys'],
@@ -193,12 +178,19 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       return ['scroll']
     case 'observeLoadState':
       return ['loadStates']
+    case 'mouse':
+    case 'clock':
+      return [command.kind]
+    case 'request':
+      return ['requests']
+    case 'storage':
+      return ['savedState']
     case 'click':
     case 'tap':
     case 'hover':
       return [command.kind, ...pointerCapabilities(command)]
     case 'press': {
-      // Lane D3: every key Playwright names (C-022), a key held down or let up and text typed on the page's keyboard
+      // Every key Playwright names (C-022), a key held down or let up and text typed on the page's keyboard
       // (C-023), and a wait before each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
         [command.typed === undefined && needsEveryKey(command.key), everyKeyCapability],
@@ -214,11 +206,11 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'setInputFiles':
       return [command.kind]
     case 'select':
-      // Lane D3: Playwright's forms of selectOption and the values it chose (C-020).
+      // Playwright's forms of selectOption and the values it chose (C-020).
       return command.method === 'selectOption' ? ['selectOption', selectOptionFormsCapability] : ['selectOption']
     case 'check':
     case 'uncheck': {
-      // Lane D3: setChecked() is a member of its own, which only a driver that declares it takes (C-018).
+      // setChecked() is a member of its own, which only a driver that declares it takes (C-018).
       const setChecked: readonly Capability[] = command.method === 'setChecked' ? [setCheckedCapability] : []
       return ['check', ...pointerCapabilities(command), ...setChecked]
     }
@@ -250,7 +242,7 @@ function navigationOptions(command: Extract<PageCommand, { kind: 'goto' | 'reloa
   return command.kind === 'goto' && command.referer !== undefined ? [...waits, 'referer'] : waits
 }
 
-// What a picture for a comparison needs beyond the viewport (lane D7, C-061): one element, masks painted over it,
+// What a picture for a comparison needs beyond the viewport (C-061): one element, masks painted over it,
 // animations stopped or the caret hidden, and CSS scale. An option that asks what every driver's picture already is
 // (`animations: 'allow'`, `caret: 'initial'`, `scale: 'device'`) needs nothing.
 function pictureCapabilities(command: Extract<PageCommand, { kind: 'observeScreenshot' }>): NamedCapability[] {
@@ -398,8 +390,9 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   mobileLayout: { cannot: 'lay a page out as a phone does', instead: 'Give this target a screen with isMobile false.' },
   savedState: { cannot: 'save or restore a sign-in state' },
   clock: { cannot: 'set the clock' },
+  mouse: { cannot: 'use the mouse at a point on the page' },
+  requests: { cannot: "send requests from the page's context" },
   secretFill: { cannot: 'type a secret', instead: 'Fill the field with text that is not a secret, or run this test on a target that types secrets.' },
-  secretFieldMask: { cannot: 'tell which fields hide what is typed' },
   keyGuard: { cannot: 'stop a key that would land on another element' },
   elementPicture: { cannot: 'take a picture of one element', instead: 'Compare the whole page instead.' },
   fullPagePicture: { cannot: 'take a picture of the whole page' },

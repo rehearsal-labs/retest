@@ -5,7 +5,6 @@ import type { Failure, TruncatedText } from '../protocol/failures.ts'
 import type { LocatorCheck, LocatorCheckRecord } from '../protocol/locator-checks.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { NativeElement, NativeTree, StateReading } from './locators.ts'
-import type { SecureFieldMemory } from './secure-fields.ts'
 import type { NativeReference } from './session.ts'
 import { hostTime } from '../api/run-time.ts'
 import { pollDelay } from '../assertions/look-until.ts'
@@ -17,6 +16,7 @@ import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
 import { unverifiedSentence } from './actionability.ts'
 import { checkedReading, describeElement, enabledReading, fieldTypes, labelAsText, locate, platformName, readValue, selectedReading, textReading, valueReading, visibilityReading } from './locators.ts'
+import { nullableText } from '../assertions/check-loop.ts'
 
 // Native checks, judged from the session's own scoped tree, as the parent judges the web's: each look reads the tree,
 // finds the locator's elements and builds an observation of the same shape the web's checks read, with a selected
@@ -43,7 +43,7 @@ export type NativeLook = { readonly observation: NativeObservation; readonly mat
  *
  * @example observeTree(tree, { by: 'testId', value: 'created-task-state' }).ok // true
  */
-export function observeTree(tree: NativeTree, recipe: LocatorRecipe, secureFields?: SecureFieldMemory): { readonly ok: true; readonly observation: NativeObservation; readonly matches: readonly NativeElement[] } | { readonly ok: false; readonly failure: Failure } {
+export function observeTree(tree: NativeTree, recipe: LocatorRecipe): { readonly ok: true; readonly observation: NativeObservation; readonly matches: readonly NativeElement[] } | { readonly ok: false; readonly failure: Failure } {
   const located = locate(tree, recipe)
   if (!located.ok) return located
   const { matches } = located
@@ -64,10 +64,6 @@ export function observeTree(tree: NativeTree, recipe: LocatorRecipe, secureField
     items,
     itemsTruncated: matches.length > observedItemLimit,
     ...(located.emptyStep === undefined ? {} : { emptyStep: located.emptyStep }),
-    // R1 (D143): a secure text field's value is withheld from every record whatever the platform gave for it, plain
-    // text, bullets or nothing, and so is the value of a field that was one at an earlier look of the session, which a
-    // password toggle turned into an ordinary field (secure-fields.ts); the check is judged on it as it is.
-    ...(single !== undefined && (single.type === 'SecureTextField' || secureFields?.wasSecure(single, tree) === true) ? { valueWithheld: 'secure' as const } : {}),
   }
   return { ok: true, observation, matches }
 }
@@ -76,7 +72,7 @@ export function observeTree(tree: NativeTree, recipe: LocatorRecipe, secureField
  * The rule a native check polls with and is judged by: the web's own for the matchers the web has, and for
  * `toBeSelected` the same rule on one element, which a negation does not pass on none.
  */
-export function nativeCheck(record: NativeCheckRecord): LocatorCheck {
+function nativeCheck(record: NativeCheckRecord): LocatorCheck {
   if (record.matcher !== 'toBeSelected') return locatorCheck(record)
   const negated = record.not === true
   return {
@@ -305,8 +301,4 @@ function lookedTooLong(check: LocatorCheck, recipe: LocatorRecipe, last: NativeL
   const [element] = last?.matches ?? []
   const named = element === undefined ? {} : { element: describeElement(element, platform) }
   return { class: 'check_failed', message: `${check.mismatch(observation, locator)} ${looked}`, details: { ...details, ...named } }
-}
-
-function nullableText(text: string | null): TruncatedText | null {
-  return text === null ? null : truncateText(text)
 }

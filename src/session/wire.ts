@@ -104,8 +104,6 @@ export type BrowserFacts = { product: string; version: string; processIds: numbe
 /** How a session ended, as `AgentSession` says it. */
 export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost' | 'run'
 
-export const endingKinds: readonly EndingKind[] = ['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run']
-
 /** Where a kept screen came from: the run folder of the run that kept it, and the file and line of its test's failure. */
 export type KeptFrom = { runFolder: string; file: string; line: number }
 
@@ -175,13 +173,12 @@ export type TraceAnswer = { runFolder: string; exitCode: ExitCode; trace: ShortT
 export type EndAnswer = { pid: number; sessions: EndedSession[] }
 
 /**
- * One line of a look's tree: a node's role and name, how deep it sits, the value it shows, its states, and for a
- * password field or a field Retest typed a secret into `valueWithheld`, with no value at all, filled or not (R1, D143).
- * `unread` marks a field whose value was not shown, since Retest could not tell whether it was a password field.
+ * One line of a look's tree: a node's role and name, how deep it sits, the value it shows and its states.
+ * `valueWithheld` and `unread` were written by 0.6.0 and earlier and stay readable for older `steps.json` files.
  */
 export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password' | 'secret'; unread?: true }
 
-/** The page's tree as a look read it, at most sixty lines and how many more there were; or why it was not read. */
+/** The page's tree as a look read it, at most 60 elements and 40 lines of text, rows and the test ids under them, and how many more elements, texts and rows there were; or why it was not read. */
 export type LookTree = { state: 'read'; lines: TreeLine[]; left: number } | { state: 'not-read'; reason: string }
 
 /** A console error a look found: its text, and where the page says it came from. */
@@ -202,7 +199,7 @@ export type LookSince = 'opened' | 'kept' | 'look'
 /**
  * `look`'s answer: the session, its app, and the run that kept it when a run did; the page's address, cut to its origin
  * and path, and its title; the part of the page it looked inside; the tree; the dialogs Retest answered; and the console
- * errors and failed requests, each since `since`. Every text is redacted, and no password field's value is in it.
+ * errors and failed requests, each since `since`. Every text is redacted.
  */
 export type LookAnswer = {
   session: string
@@ -331,7 +328,7 @@ const treeLineSchema: Schema<TreeLine> = s.object({
   unread: s.optional(s.literal(true)),
 })
 
-const lookTreeSchema: Schema<LookTree> = s.discriminatedUnion('state', [
+export const lookTreeSchema: Schema<LookTree> = s.discriminatedUnion('state', [
   s.object({ state: s.literal('read'), lines: s.array(treeLineSchema), left: s.number({ integer: true, min: 0 }) }),
   s.object({ state: s.literal('not-read'), reason: s.string() }),
 ])

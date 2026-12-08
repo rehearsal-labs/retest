@@ -1,8 +1,8 @@
 import type { Dirent } from 'node:fs'
 import { readFileSync, readlinkSync, rmSync } from 'node:fs'
-import { lstat, mkdtemp, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readdir, readFile, readlink, realpath, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import os, { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { errorMessage } from '../../protocol/failures.ts'
 import { errorCode } from '../../shared/error-code.ts'
@@ -54,7 +54,7 @@ export async function holdsProfile(folder: LaunchFolder): Promise<boolean> {
 /**
  * Who owns a folder Retest makes for a run: this process, on this host, and on Linux in this process-id namespace since
  * this boot. A process id says nothing of a process in another container that shares the temporary folder, or of one
- * before the machine started again (review finding 9), so the sweep asks for all of them (`ownedHere`).
+ * before the machine started again, so the sweep asks for all of them (`ownedHere`).
  */
 export type FolderOwner = { readonly version: 1; readonly pid: number; readonly host: string; readonly pidNamespace?: string; readonly boot?: string }
 
@@ -123,7 +123,7 @@ export function launchingInto<T>(folder: LaunchFolder, launch: () => Promise<T>)
 
 /**
  * Runs `work` while no launch points `tmpdir()` of Node's `os` module at its folder: after the launches before it, and
- * before those after it. Lane D9 binds a browser shared for raw access so, since Playwright reads that call for the
+ * before those after it. A browser shared for raw access is bound so, since Playwright reads that call for the
  * folder of the browser's socket as it binds.
  */
 export function outsideLaunches<T>(work: () => Promise<T>): Promise<T> {
@@ -225,6 +225,47 @@ export async function removeLaunchFolder(folder: LaunchFolder): Promise<string[]
   // exits, and a run killed outright leaves it to the next launch.
   if (kept) removeAtExit(folder)
   return problems
+}
+
+// The folder a Chromium browser makes in the temporary folder for its profile's socket, named after the browser and six
+// random characters: as Chrome 158 and Chrome for Testing name it on macOS, and Chrome 158 and Chromium on Linux. A
+// folder of any other name, Edge's among them, is left alone.
+const singletonName = /^(?:com\.google\.Chrome|com\.google\.chrome\.for\.testing|org\.chromium\.Chromium)\.[A-Za-z0-9]{6}$/
+
+/**
+ * The folder a Chromium browser made in the temporary folder for its profile's socket, read from the link it keeps in
+ * the profile while it runs, or undefined when there is none or it is not such a folder. The browser removes the folder
+ * as it exits by itself, and leaves it when it is ended first.
+ */
+export async function singletonFolder(folder: LaunchFolder): Promise<string | undefined> {
+  const profile = (await readdir(folder.path).catch(() => [])).find((name) => name.startsWith('playwright_chromiumdev_profile-'))
+  if (profile === undefined) return undefined
+  const socket = await readlink(join(folder.path, profile, 'SingletonSocket')).catch(() => undefined)
+  if (socket === undefined || !isAbsolute(socket) || basename(socket) !== 'SingletonSocket') return undefined
+  return (await isSingletonFolder(dirname(socket))) ? dirname(socket) : undefined
+}
+
+/**
+ * Removes the two entries a Chromium browser makes in its socket's folder, then the folder if nothing else is in it.
+ * Removes nothing from a path without such a folder's name, or from a link to a folder.
+ */
+export async function removeSingletonFolder(path: string): Promise<string[]> {
+  if (!(await isSingletonFolder(path))) return []
+  const unlessGone = (error: unknown): void => {
+    if (errorCode(error) !== 'ENOENT') throw error
+  }
+  try {
+    for (const name of ['SingletonSocket', 'SingletonCookie']) await unlink(join(path, name)).catch(unlessGone)
+    await rmdir(path).catch(unlessGone)
+    return []
+  } catch (error) {
+    return [`Could not remove ${path}, the folder the browser made for its socket: ${errorMessage(error)}. Remove it once the browser is gone.`]
+  }
+}
+
+// Whether `path` has the name of a browser's socket folder and is a folder itself, not a link to one.
+async function isSingletonFolder(path: string): Promise<boolean> {
+  return singletonName.test(basename(path)) && (await lstat(path).then((stat) => stat.isDirectory(), () => false))
 }
 
 /**

@@ -5,7 +5,7 @@ import type { NativeTools } from './processes.ts'
 import { join } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject } from '../protocol/schema.ts'
-import { folderChecksum } from './executors.ts'
+import { folderChecksum, refused } from './executors.ts'
 import { describeCommand, runCommand } from './processes.ts'
 
 // What a native result must name so a reader knows exactly what ran: the app build, from its own Info.plist and its
@@ -173,8 +173,4 @@ export function runtimeIdentity(identity: NativeExecutionIdentity, processIds: r
   if (identity.platform === 'macos') return { kind: 'macos', bundleId: app.bundleId, ...version, appPath: app.path, processIds: [...processIds] }
   if (identity.platform === 'android') return { kind: 'android', bundleId: app.bundleId, ...version, appPath: app.path, device: identity.android?.name ?? 'unknown', processIds: [...processIds] }
   return { kind: 'ios-simulator', bundleId: app.bundleId, ...version, appPath: app.path, device: identity.device?.type ?? 'unknown', runtime: `${identity.os.name} ${identity.os.version} (${identity.os.build})`, processIds: [...processIds] }
-}
-
-function refused(message: string): { readonly ok: false; readonly failure: Failure } {
-  return { ok: false, failure: { class: 'setup_failed', message } }
 }

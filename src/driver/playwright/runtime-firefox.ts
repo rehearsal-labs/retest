@@ -2,9 +2,9 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-// Lane B7, Firefox's own records of what a page did (R1). Playwright's Firefox keeps the address a page shows in its
+// Firefox's own records of what a page did (R1). Playwright's Firefox keeps the address a page shows in its
 // history and its session store, on disk in the browser's profile, for as long as the browser runs, so a page that puts
-// a typed secret into its address left the value there, percent-encoded (lane B6's secret gate, on all three systems).
+// a typed secret into its address left the value there, percent-encoded (as measured on all three systems).
 // Chromium and WebKit keep neither. These preferences, written into the profile as the browser starts, keep Firefox
 // from writing either, and from keeping what a field held. None changes what a page can do or see, except that a link
 // to a page already visited no longer shows as visited. Playwright's own preferences already turn the session store's
