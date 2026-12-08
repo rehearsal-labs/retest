@@ -1,19 +1,12 @@
-import type { SessionIdentity } from '../../src/driver/contract.ts'
-import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GapTally, MediaRecorder, RecordingTarget, RecordSourceOptions, SourceGap, SourceRecording, StartCapture } from '../../src/media/capture.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GapTally, MediaRecorder, RecordingTarget, RecordSourceOptions, SourceRecording, StartCapture } from '../../src/media/capture.ts'
 import type { Frame, FrameOutcome } from '../../src/media/client.ts'
 import type { CaptureGap, Ended, RecordingIdentity, StartRecording, Started } from '../../src/media/protocol.ts'
-import type { NativeCaptureSession, NativeTargetProblem } from '../../src/native/capture.ts'
 import type { CaptureSourceName, RecordIdentity } from '../../src/protocol/identity.ts'
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { describe, test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
-import { CaptureSuspension, microsecondsSince, recordSource, ScreenshotLoopSource } from '../../src/media/capture.ts'
+import { microsecondsSince, recordSource } from '../../src/media/capture.ts'
 import { MAX_FRAME_BYTES } from '../../src/media/protocol.ts'
-import { defaultAppPixelRules, PixelCapturePolicy } from '../../src/media/policy.ts'
-import { nativeFrameSource, sessionFrameSource, simulatorDisplayFrameSource } from '../../src/native/capture.ts'
-import { systemTools } from '../../src/native/processes.ts'
-import { PolicedSource } from '../../src/runner/policed-source.ts'
 
 const identity: RecordIdentity = { testId: 'tests/tasks.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }
 const recordingIdentity: RecordingIdentity = { runId: 'run-7', testId: identity.testId, attemptId: identity.attemptId, app: identity.app, sessionId: identity.sessionId }
@@ -235,7 +228,7 @@ async function recordBriefly(source: FakeSource, media: MediaRecorder, overrides
 }
 
 const noneRefused = { identity: 0, timestamp: 0, clock: 0, outOfOrder: 0, outOfRange: 0, tooLarge: 0, empty: 0 }
-const noGaps: GapTally = { reported: 0, sent: 0, notSent: 0, refused: 0, withheldStretches: 0, withheldUs: 0 }
+const noGaps: GapTally = { reported: 0, sent: 0, notSent: 0, refused: 0 }
 
 describe('recordSource sends what the media protocol accepts and counts every frame once', () => {
   test('frames outside the bounds or clock rules, or of another session, are refused before they are sent', async () => {
@@ -262,7 +255,7 @@ describe('recordSource sends what the media protocol accepts and counts every fr
     source.deliver(frame(1000 + 2000 * 1000 + 1))
     stop.abort()
     const report = await running
-    assert.deepEqual(report.frames, { delivered: 10, sent: 3, dropped: 0, notSent: 0, withheld: 0, refused: { ...noneRefused, identity: 1, timestamp: 2, outOfOrder: 1, outOfRange: 1, tooLarge: 1, empty: 1 } })
+    assert.deepEqual(report.frames, { delivered: 10, sent: 3, dropped: 0, notSent: 0, refused: { ...noneRefused, identity: 1, timestamp: 2, outOfOrder: 1, outOfRange: 1, tooLarge: 1, empty: 1 } })
     assert.deepEqual(recording.sent.map((each) => each.timestampUs), [1000, 2000, 4000], 'a frame naming its own look in the same session is sent')
     assert.deepEqual(recording.sent.map((each) => [each.frameId, each.observationId]), [['1', undefined], ['2', 'o4'], ['9', undefined]], 'each frame keeps its place in the delivery order as its id, and its look id')
     assert.equal(report.status, 'ended')
@@ -372,7 +365,7 @@ describe('recordSource sends what the media protocol accepts and counts every fr
     stop.abort()
     const report = await running
     assert.deepEqual(recording.sent.map((each) => each.timestampUs), Array.from({ length: 16 }, (_, index) => index + 5))
-    assert.deepEqual(report.frames, { delivered: 20, sent: 16, dropped: 0, notSent: 4, withheld: 0, refused: noneRefused })
+    assert.deepEqual(report.frames, { delivered: 20, sent: 16, dropped: 0, notSent: 4, refused: noneRefused })
     assert.deepEqual(recording.sent.map((each) => each.frameId), Array.from({ length: 16 }, (_, index) => String(index + 5)), 'a frame keeps the id it was given when it came, however long it waited')
   })
 })
@@ -453,110 +446,6 @@ describe('recordSource names the recording and every frame, and reports what cap
     assert.deepEqual(recording.gaps, [{ fromUs: 100, toUs: 300, reason: 'capture_failed' }])
     assert.deepEqual(recording.calls, ['gap capture_failed', 'finish'])
     assert.deepEqual(report.gaps, { ...noGaps, reported: 1, notSent: 1 })
-  })
-
-  test('a suspension withholds every frame, however late it comes, and the recording is told of the stretch', async () => {
-    const recording = new FakeRecording()
-    const clock = new TestClock()
-    const suspension = new CaptureSuspension()
-    const stop = new AbortController()
-    const source = new FakeSource()
-    const running = recordSource(source, FakeMedia.starting(recording), options(stop.signal, { suspension }, clock))
-    await captureStarted(source)
-    clock.now = 1000
-    source.deliver(frame(1000))
-    clock.now = 2000
-    suspension.suspend()
-    clock.now = 2500
-    source.deliver(frame(2100), frame(2500))
-    suspension.suspend()
-    clock.now = 3000
-    suspension.resume()
-    suspension.resume()
-    clock.now = 3500
-    // Stamped inside the stretch and handed over after it, as a source that held a frame back for its cadence would.
-    source.deliver(frame(2900), frame(3500))
-    stop.abort()
-    const report = await running
-    assert.deepEqual(recording.sent.map((each) => [each.frameId, each.timestampUs]), [['1', 1000], ['5', 3500]])
-    assert.deepEqual(report.frames, { delivered: 5, sent: 2, dropped: 0, notSent: 0, withheld: 3, refused: noneRefused })
-    assert.deepEqual(recording.gaps, [{ fromUs: 2000, toUs: 3000, reason: 'pixels_withheld' }])
-    assert.deepEqual(report.gaps, { ...noGaps, reported: 1, sent: 1, withheldStretches: 1, withheldUs: 1000 })
-    assert.deepEqual(recording.calls, ['frame 1', 'gap pixels_withheld', 'frame 5', 'finish'])
-  })
-
-  test('a policy timestamp starts withholding even when the suspension listener runs later', async () => {
-    const recording = new FakeRecording()
-    const clock = new TestClock()
-    const suspension = new CaptureSuspension()
-    const stop = new AbortController()
-    const source = new FakeSource()
-    const running = recordSource(source, FakeMedia.starting(recording), options(stop.signal, { suspension }, clock))
-    await captureStarted(source)
-    clock.now = 1000
-    source.deliver(frame(1000))
-    // The policy began at 2000; its notification reaches capture only once the clock reads 7000.
-    clock.now = 7000
-    suspension.suspend(2000)
-    source.deliver(frame(3000))
-    clock.now = 8000
-    suspension.resume()
-    clock.now = 9000
-    source.deliver(frame(7500), frame(9000))
-    stop.abort()
-    const report = await running
-    assert.deepEqual(recording.sent.map((each) => [each.frameId, each.timestampUs]), [['1', 1000], ['4', 9000]])
-    assert.deepEqual(report.frames, { delivered: 4, sent: 2, dropped: 0, notSent: 0, withheld: 2, refused: noneRefused })
-    assert.deepEqual(recording.gaps, [{ fromUs: 2000, toUs: 8000, reason: 'pixels_withheld' }])
-    assert.deepEqual(report.gaps, { ...noGaps, reported: 1, sent: 1, withheldStretches: 1, withheldUs: 6000 })
-    assert.deepEqual(recording.calls, ['frame 1', 'gap pixels_withheld', 'frame 4', 'finish'])
-  })
-
-  test('a read begun before suspension stays withheld after resume when its pixel interval overlaps the stretch', async () => {
-    const recording = new FakeRecording()
-    const clock = new TestClock()
-    const suspension = new CaptureSuspension()
-    const stop = new AbortController()
-    const source = new FakeSource()
-    const running = recordSource(source, FakeMedia.starting(recording), options(stop.signal, { suspension }, clock))
-    await captureStarted(source)
-    clock.now = 2000
-    suspension.suspend()
-    clock.now = 3000
-    suspension.resume()
-    clock.now = 4000
-    source.deliver(frame(4000, { earliestUs: 1000 }))
-    source.deliver(frame(4000, { earliestUs: -1 }), frame(4000, { earliestUs: 4001 }))
-    source.deliver(frame(4000, { earliestUs: 3500 }))
-    stop.abort()
-    const report = await running
-    assert.deepEqual(recording.sent.map((each) => each.frameId), ['4'])
-    assert.equal(report.frames.withheld, 1)
-    assert.equal(report.frames.dropped, 0)
-    assert.deepEqual(report.frames.refused, { ...noneRefused, clock: 2 })
-    assert.deepEqual(recording.gaps, [{ fromUs: 2000, toUs: 3000, reason: 'pixels_withheld' }])
-  })
-
-  test('a suspension still on when capture stops ends there, and reaches the recording before it is finished', async () => {
-    const recording = new FakeRecording()
-    const clock = new TestClock()
-    const suspension = new CaptureSuspension()
-    suspension.suspend()
-    clock.now = 100
-    const stop = new AbortController()
-    const source = new FakeSource()
-    const running = recordSource(source, FakeMedia.starting(recording), options(stop.signal, { suspension }, clock))
-    await captureStarted(source)
-    clock.now = 4000
-    source.deliver(frame(2000))
-    stop.abort()
-    const report = await running
-    assert.deepEqual(recording.gaps, [{ fromUs: 100, toUs: 4000, reason: 'pixels_withheld' }], 'a suspension already on starts the stretch when capture was asked to start')
-    assert.deepEqual(recording.calls, ['gap pixels_withheld', 'finish'])
-    assert.deepEqual([report.frames.withheld, report.frames.sent, report.gaps.withheldStretches, report.gaps.withheldUs], [1, 0, 1, 3900])
-    suspension.resume()
-    suspension.suspend()
-    assert.equal(recording.gaps.length, 1, 'a suspension after the report changes nothing in it')
   })
 
   test('a frame the recording throws on is not sent and is named, and the capture goes on', async () => {
@@ -832,7 +721,7 @@ describe('a source that cannot capture says so, and nothing pretends it recorded
       identity,
       status: 'unavailable',
       reason: 'The page is gone, so Chrome cannot capture it: target closed.',
-      frames: { delivered: 0, sent: 0, dropped: 0, notSent: 0, withheld: 0, refused: noneRefused },
+      frames: { delivered: 0, sent: 0, dropped: 0, notSent: 0, refused: noneRefused },
       gaps: noGaps,
       problems: [],
     })
@@ -933,213 +822,4 @@ test('the run clock counts whole microseconds from its start, and a reading befo
   assert.equal(clock(), 12_346)
   now = 999
   assert.equal(clock(), -1000)
-})
-
-// Pixel withholding on the frame sources Retest keeps beside the Playwright driver's own, whose stream
-// driver-playwright-capture proves in a real browser: the native sources, a Mac window crop under the display policy
-// every session shares, the loop of screenshots and the policed source.
-describe('pixel withholding across frame sources', () => {
-  const withholdIdentity = { testId: 'withhold', attemptId: 'a1', app: 'web', sessionId: 'a1:web' }
-  const png = Uint8Array.of(137, 80, 78, 71)
-  function run(suspension: CaptureSuspension, frames: CapturedFrame[] = [], gaps: SourceGap[] = []): StartCapture & { onWithholdingChange: (listener: (held: boolean) => void) => () => void } {
-    return {
-      fps: 100,
-      clock: microsecondsSince(performance.now()),
-      timeoutMs: 100,
-      deliver: (captured) => frames.push(captured),
-      ended: () => undefined,
-      gap: (gap) => gaps.push(gap),
-      withheld: () => suspension.suspended,
-      onWithholdingChange: (listener) => suspension.listen(listener),
-    }
-  }
-  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
-
-  function nativeSession(platform: 'ios-simulator' | 'macos', asked: () => void): NativeCaptureSession {
-    const runtime: SessionIdentity['runtime'] = platform === 'ios-simulator'
-      ? { kind: platform, bundleId: 'fixture', appPath: '/fixture.app', device: 'phone', runtime: '26', processIds: [] }
-      : { kind: platform, bundleId: 'fixture', appPath: '/fixture.app', processIds: [] }
-    return {
-      identity: { sessionId: withholdIdentity.sessionId, owner: { runId: 'r', ...withholdIdentity }, runtime },
-      ended: false,
-      cancelled: false,
-      appStatus: { generation: 1, expectedRunning: true },
-      capture: async () => {
-        asked()
-        return { ok: true, capture: { png, source: 'window-crop', width: 1, height: 1, capturedAt: '', reference: { sessionId: withholdIdentity.sessionId, instance: 'i', generation: 1, observationId: 'o' } } }
-      },
-    }
-  }
-
-  for (const platform of ['ios-simulator', 'macos'] as const) {
-    test(`${platform} rechecks withholding between its target check and pixel request`, async () => {
-      let requests = 0
-      const checked = Promise.withResolvers<NativeTargetProblem | undefined>()
-      const suspension = new CaptureSuspension()
-      const source = nativeFrameSource(nativeSession(platform, () => requests++), withholdIdentity, async () => {
-        requests++
-        return { status: 'answered', value: png, durationMs: 0 }
-      }, () => checked.promise)
-      const starting = source.start(run(suspension))
-      suspension.suspend()
-      checked.resolve(undefined)
-      try {
-        await starting
-        assert.equal(requests, 0, 'the target check returning cannot authorize pixels after withholding opened')
-      } finally {
-        await source.stop(100)
-      }
-    })
-  }
-
-  test('a Mac window crop asks the shared display policy before pixels when another session is withheld', async () => {
-    let requests = 0
-    const session = nativeSession('macos', () => requests++)
-    const policy = new PixelCapturePolicy({ rules: () => defaultAppPixelRules, clock: microsecondsSince(performance.now()) })
-    const source = new PolicedSource({
-      open: () => nativeFrameSource(session, withholdIdentity, async () => { throw new Error('Mac must use crop') }, async () => undefined),
-      judge: policy,
-      suspension: new CaptureSuspension(),
-      clock: microsecondsSince(performance.now()),
-      stopTimeoutMs: 100,
-    })
-    const suspension = new CaptureSuspension()
-    try {
-      assert.equal((await source.start(run(suspension))).ok, true)
-      policy.beginSecretEntry({ identity: { ...withholdIdentity, app: 'other', sessionId: 'a1:other' }, secret: 'named', field: 'f', fact: { kind: 'unread', reason: 'no field read' } })
-      const before = requests
-      await delay(65)
-      assert.equal(requests, before, 'a crop on the shared display must ask for no images while any session is withheld')
-    } finally {
-      await source.stop(100)
-    }
-  })
-
-  for (const route of ['screenshot-loop', 'executor-screen', 'window-crop', 'simulator-display'] as const) {
-    test(`${route} asks for no images on withheld ticks`, async () => {
-      let requests = 0
-      const session = nativeSession('ios-simulator', () => requests++)
-      const source = route === 'executor-screen' || route === 'window-crop'
-        ? sessionFrameSource(session, withholdIdentity, route)
-        : route === 'simulator-display'
-          ? simulatorDisplayFrameSource({ session, udid: 'stand-in', format: 'png', tools: { ...systemTools, get xcrun() { requests++; return '/never-called' } } }, withholdIdentity)
-          : new ScreenshotLoopSource({ name: 'chromium', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: async () => { requests++; return { ok: true, format: 'png', bytes: png } } })
-      const suspension = new CaptureSuspension()
-      suspension.suspend()
-      try {
-        assert.equal((await source.start(run(suspension))).ok, true)
-        await delay(45)
-        assert.equal(requests, 0)
-      } finally {
-        const stopped = await source.stop(100)
-        assert.equal(stopped.captureMs, undefined, 'withheld ticks attempt no grabs')
-        assert.deepEqual(stopped.problems, [])
-      }
-    })
-  }
-
-  test('an in-flight screenshot arriving after a closed withheld stretch is discarded and named withheld', async () => {
-    const answer = Promise.withResolvers<{ ok: true; format: 'png'; bytes: Uint8Array }>()
-    const source = new ScreenshotLoopSource({ name: 'firefox', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
-    const suspension = new CaptureSuspension()
-    const frames: CapturedFrame[] = []
-    const gaps: SourceGap[] = []
-    const starting = source.start(run(suspension, frames, gaps))
-    suspension.suspend()
-    suspension.resume()
-    answer.resolve({ ok: true, format: 'png', bytes: png })
-    try {
-      await starting
-      assert.deepEqual(frames, [])
-      assert.ok(gaps.some((gap) => gap.reason === 'pixels_withheld'))
-    } finally {
-      await source.stop(100)
-    }
-  })
-
-  test('withholding does not hide an in-flight target-loss failure', async () => {
-    const answer = Promise.withResolvers<{ ok: false; problem: string; lost: true }>()
-    const source = new ScreenshotLoopSource({ name: 'firefox', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
-    const suspension = new CaptureSuspension()
-    const reasons: string[] = []
-    const starting = source.start({ ...run(suspension), ended: (reason) => reasons.push(reason) })
-    suspension.suspend()
-    answer.resolve({ ok: false, problem: 'target connection lost', lost: true })
-    try {
-      assert.equal((await starting).ok, false)
-      assert.match(reasons.join(' '), /target connection lost/)
-    } finally {
-      assert.match((await source.stop(100)).endedEarly ?? '', /target connection lost/)
-    }
-  })
-
-  test('PolicedSource sends the source stop as withholding opens, before resume is requested', async () => {
-    let stops = 0
-    const source = new PolicedSource({
-      open: () => ({
-        name: 'chromium',
-        identity: withholdIdentity,
-        availability: () => ({ available: true, mode: 'screencast' }),
-        start: async () => ({ ok: true, mode: 'screencast' }),
-        stop: async () => {
-          stops++
-          return { mode: 'screencast', requestedFps: 10, delivered: 0, dropped: 0, superseded: 0, problems: [] }
-        },
-      }),
-      suspension: new CaptureSuspension(),
-      clock: () => 0,
-      stopTimeoutMs: 100,
-    })
-    await source.start(run(new CaptureSuspension()))
-    source.withhold()
-    try {
-      assert.equal(stops, 1, 'stop dispatch cannot wait until resume')
-    } finally {
-      await source.stop(100)
-    }
-  })
-
-  test('a refused withheld-gap callback is retained without delivering the in-flight pixels', async () => {
-    const answer = Promise.withResolvers<{ ok: true; format: 'png'; bytes: Uint8Array }>()
-    const source = new ScreenshotLoopSource({ name: 'firefox', identity: withholdIdentity, unavailable: () => undefined, grabTimeoutMs: 100, grab: () => answer.promise })
-    const suspension = new CaptureSuspension()
-    const frames: CapturedFrame[] = []
-    const starting = source.start({ ...run(suspension, frames), gap: () => { throw new Error('gap receiver unavailable') } })
-    suspension.suspend()
-    answer.resolve({ ok: true, format: 'png', bytes: png })
-    assert.equal((await starting).ok, true)
-    const stopped = await source.stop(100)
-    assert.deepEqual(frames, [])
-    assert.match(stopped.problems.join(' '), /gap receiver unavailable/)
-  })
-
-  test('an in-flight Mac crop rejected by another session’s closed stretch records a withheld gap', async () => {
-    const session = nativeSession('macos', () => undefined)
-    const image = Promise.withResolvers<Awaited<ReturnType<NativeCaptureSession['capture']>>>()
-    const original = session.capture.bind(session)
-    session.capture = () => image.promise
-    const clock = microsecondsSince(performance.now())
-    const policy = new PixelCapturePolicy({ rules: () => defaultAppPixelRules, clock })
-    const source = new PolicedSource({
-      open: () => nativeFrameSource(session, withholdIdentity, async () => { throw new Error('must crop') }, async () => undefined),
-      judge: policy,
-      suspension: new CaptureSuspension(),
-      clock,
-      stopTimeoutMs: 100,
-    })
-    const frames: CapturedFrame[] = []
-    const gaps: SourceGap[] = []
-    const starting = source.start({ ...run(new CaptureSuspension(), frames, gaps), clock })
-    await turn()
-    const entry = policy.beginSecretEntry({ identity: { ...withholdIdentity, app: 'other', sessionId: 'a1:other' }, secret: 'named', field: 'f', fact: { kind: 'unread', reason: 'no field read' } })
-    policy.endSecretEntry(entry, { fact: { kind: 'unread', reason: 'no field read' }, input: 'not_sent' })
-    image.resolve(await original(100, {}))
-    try {
-      assert.equal((await starting).ok, true)
-      assert.deepEqual(frames, [], 'the overlapping crop is never handed to retention')
-      assert.ok(gaps.some((gap) => gap.reason === 'pixels_withheld'), 'the rejected capture cannot leave an unexplained missing interval')
-    } finally {
-      await source.stop(100)
-    }
-  })
 })

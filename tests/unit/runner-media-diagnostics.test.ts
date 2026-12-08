@@ -404,8 +404,8 @@ describe('evidence status and recording records', () => {
     return {
       source: 'chromium', identity, status: 'ended', stoppedBy: 'signal', started, ended: ended(),
       capture: { mode: 'screencast', requestedFps: 10, delivered: 51, superseded: 21, dropped: 0, problems: [] },
-      frames: { delivered: 30, sent: 30, dropped: 0, notSent: 0, withheld: 0, refused: { identity: 0, timestamp: 0, clock: 0, outOfOrder: 0, outOfRange: 0, tooLarge: 0, empty: 0 } },
-      gaps: { reported: 0, sent: 0, notSent: 0, refused: 0, withheldStretches: 0, withheldUs: 0 }, problems: [], ...overrides,
+      frames: { delivered: 30, sent: 30, dropped: 0, notSent: 0, refused: { identity: 0, timestamp: 0, clock: 0, outOfOrder: 0, outOfRange: 0, tooLarge: 0, empty: 0 } },
+      gaps: { reported: 0, sent: 0, notSent: 0, refused: 0 }, problems: [], ...overrides,
     }
   }
 
@@ -414,7 +414,7 @@ describe('evidence status and recording records', () => {
   function withoutCapture(value: SourceRecording): SourceRecording { const { capture: _capture, ...rest } = value; return rest }
   function withoutPath(value: Ended): Ended { const { path: _path, ...rest } = value; return rest }
 
-  const facts = { path: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4', withheldBeforeSending: 0, mediaLost: false }
+  const facts = { path: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4', mediaLost: false }
 
   function valid(record: RecordingRecord): RecordingRecord {
     const parsed = parse(recordingRecordSchema, record)
@@ -435,13 +435,13 @@ describe('evidence status and recording records', () => {
       assert.equal(record.mode, 'screencast')
     })
 
-    test('superseded frames are no loss, and frames the policy withheld make the video partial, never dropped', () => {
-      const withheld = report({ frames: { ...report().frames, delivered: 40, withheld: 10 }, gaps: { reported: 1, sent: 1, notSent: 0, refused: 0, withheldStretches: 1, withheldUs: 900_000 }, ended: ended({ evidence: { status: 'partial', reasons: ['capture_gaps'] }, captureGapsReported: 1 }) })
-      const record = valid(endedRecording(place, withheld, { ...facts, withheldBeforeSending: 3 }))
+    test('superseded frames are no loss, and a stretch the capture could not hand over makes the video partial', () => {
+      const gapped = report({ gaps: { reported: 1, sent: 1, notSent: 0, refused: 0 }, ended: ended({ evidence: { status: 'partial', reasons: ['capture_gaps'] }, captureGapsReported: 1 }) })
+      const record = valid(endedRecording(place, gapped, facts))
       assert.equal(record.status, 'partial')
-      assert.deepEqual(record.gaps.map((gap) => gap.code), ['pixels_withheld'])
-      assert.deepEqual(record.frames, { delivered: 43, sent: 30, dropped: 0, notSent: 0, withheld: 13, refused: 0 })
-      assert.deepEqual(record.withheld, { stretches: 1, durationUs: 900_000 })
+      assert.deepEqual(record.gaps.map((gap) => gap.code), ['capture_gaps'])
+      assert.deepEqual(record.frames, { delivered: 30, sent: 30, dropped: 0, notSent: 0, refused: 0 })
+      assert.equal(record.withheld, undefined)
       assert.equal(record.media?.dropped, 0)
     })
 

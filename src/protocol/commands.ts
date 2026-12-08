@@ -238,9 +238,10 @@ export type CommandResult =
    * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, month,
    * week, range or colour field, which the step's record then says, and `field` the input's type, as the page names it,
    * which the runner judges against the exception. The runner refuses a script on any other field,
-   * on a fill that names none, and on any other action, as no real input.
+   * on a fill that names none, and on any other action, as no real input. `masks` says whether the field a secret was
+   * typed into masks its text; the runner reads an answer without it as one that masks.
    */
-  | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; page?: PageFacts }
+  | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; masks?: boolean; page?: PageFacts }
   | { ok: true; kind: 'focus' | 'blur' | 'scrollIntoView' | 'mouse' | 'clock'; page?: PageFacts }
   | { ok: true; kind: 'request'; response: ApiResponseRecord; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; values?: string[]; page?: PageFacts }
@@ -444,7 +445,7 @@ const apiResponseSchema = s.object({ url: s.string(), status: s.number({ integer
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page, stayed: s.optional(s.literal(true)) }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'clear', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), field: s.optional(s.string()), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'clear', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), field: s.optional(s.string()), masks: s.optional(s.boolean()), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['focus', 'blur', 'scrollIntoView', 'mouse', 'clock']), page }),
   s.object({ ok: s.literal(true), kind: s.literal('request'), response: apiResponseSchema, page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), values: s.optional(s.array(s.string())), page }),
