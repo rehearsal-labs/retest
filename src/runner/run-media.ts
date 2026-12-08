@@ -1,7 +1,7 @@
 import type { OwnedPage, RuntimeIdentity, WebSession } from '../driver/contract.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { AttemptRecording, AttemptRecordings, StepSpan } from '../evaluation/frames.ts'
-import type { FrameSource, MediaRecorder, SourceRecording } from '../media/capture.ts'
+import type { CaptureStart, FrameSource, MediaRecorder, SourceRecording, StartCapture } from '../media/capture.ts'
 import type { MediaExit } from '../media/client.ts'
 import type { EncoderProbe, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, Started } from '../media/protocol.ts'
 import type { EventBody } from '../protocol/events.ts'
@@ -11,10 +11,9 @@ import type { EvidenceGapCode, LeftoverRecord, RecordingRecord } from '../protoc
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactSequences } from '../store/artifacts.ts'
 import type { MediaLocation } from './contract.ts'
-import type { FrameJudge } from './policed-source.ts'
 import type { AppPage } from './test-pages.ts'
 import { join } from 'node:path'
-import { CaptureSuspension, recordSource } from '../media/capture.ts'
+import { recordSource } from '../media/capture.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { eventsFile } from '../protocol/run-folder.ts'
@@ -22,7 +21,6 @@ import { checkArtifact, createArtifactFolder, portableReference, recordingOutput
 import { bounded } from './bounded.ts'
 import { endedRecording, unstartedRecording } from './evidence-status.ts'
 import { outputPath, ownStartTime, processRuns, unfinishedRuns } from './media-leftovers.ts'
-import { PolicedSource } from './policed-source.ts'
 
 /** What a run needs of its recorder. `PlaywrightMedia` is one; tests pass a stand-in. */
 export type RunMediaProcess = MediaRecorder & {
@@ -332,8 +330,9 @@ export type AttemptRecorderOptions = {
   readonly records: (app: string) => boolean
   /** Why the app's frames are kept from AI checks, when its pixel rules forbid recordings. */
   readonly withheldFrom: (app: string) => string | undefined
-  readonly judge?: FrameJudge | undefined
-  /** Stops every running source after run cancellation; a dispatched grab is reconciled and its image discarded. */
+  /** When each marked session's mark began, on the run's clock: its frames from then go to no judge. */
+  readonly marks: ReadonlyMap<string, number>
+  /** Stops every running source after run cancellation. */
   readonly runSignal?: AbortSignal | undefined
   /** The run's clock in whole microseconds, the clock every event's `elapsedMs` counts. */
   readonly clock: () => number
@@ -349,7 +348,7 @@ type Active = {
   sequence: number
   recordingId: string
   output: string
-  source: PolicedSource
+  source: FrameSource & { readonly began: Promise<CaptureStart> }
   controller: AbortController
   report: Promise<SourceRecording>
   start: number
@@ -418,7 +417,7 @@ export class AttemptRecorder implements AttemptRecordings {
     if (active.started === undefined) return { state: 'failed', reason: 'The recording had not begun.' }
     if (!this.#options.keepFrames) return { state: 'failed', reason: 'This run keeps no frames of its recordings: it has no judge to give them to.' }
     const { process: media, recordingId } = active
-    return { state: 'recording', store: { frames: (request, timeoutMs) => media.frames(recordingId, request, timeoutMs) }, source: active.source.name }
+    return { state: 'recording', store: { frames: (request, timeoutMs) => media.frames(recordingId, request, timeoutMs) }, source: active.source.name, markedFromUs: this.#options.marks.get(active.identity.sessionId) }
   }
 
   step(name: string): StepSpan | undefined {
@@ -437,16 +436,6 @@ export class AttemptRecorder implements AttemptRecordings {
       const span = this.#steps.get(body.stepId)
       if (span !== undefined) span.toUs = this.#options.clock()
     }
-  }
-
-  /** Withholds the session's frames, as a stretch of the pixel policy begins. */
-  withhold(sessionId: string, fromUs: number): void {
-    for (const active of this.#active.values()) if (active.identity.sessionId === sessionId) active.source.withhold(fromUs)
-  }
-
-  /** Lets the session's frames through again and starts its capture afresh, once its stretch has ended. */
-  resume(sessionId: string): Promise<unknown> {
-    return Promise.all([...this.#active.values()].filter((active) => active.identity.sessionId === sessionId).map((active) => active.source.resume()))
   }
 
   /**
@@ -501,9 +490,10 @@ export class AttemptRecorder implements AttemptRecordings {
 
   #begin(input: { page: AppPage; place: { identity: RecordIdentity; sequence: number; recordingId: string }; open: () => FrameSource; output: string; absolute: string; media: RunMedia; acquired: Extract<AcquiredMedia, { ok: true }> }): void {
     const { place, acquired, output, media } = input
-    const { settings, timeouts, clock, judge, runId, keepFrames } = this.#options
-    const suspension = new CaptureSuspension()
-    const source = new PolicedSource({ open: input.open, judge, suspension, clock, stopTimeoutMs: timeouts.stop, runSignal: this.#options.runSignal })
+    const { settings, timeouts, clock, runId, keepFrames } = this.#options
+    // A source answers its start once its first frame came, so no action comes before the recording shows the page.
+    const opened = input.open(), began = Promise.withResolvers<CaptureStart>()
+    const source = { name: opened.name, identity: opened.identity, began: began.promise, availability: () => opened.availability(), stop: (timeoutMs: number) => opened.stop(timeoutMs), start: (capture: StartCapture) => opened.start(capture).then((started) => { began.resolve(started); return started }) }
     const controller = new AbortController()
     const active: Omit<Active, 'report'> = { ...place, output, source, controller, start: acquired.start, media, process: acquired.process }
     const recorder: MediaRecorder = {
@@ -530,12 +520,10 @@ export class AttemptRecorder implements AttemptRecordings {
       stopTimeoutMs: timeouts.stop,
       finishTimeoutMs: timeouts.finish,
       signal: this.#options.runSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, this.#options.runSignal]),
-      suspension,
     })
     this.#active.set(input.page.app, Object.assign(active, { report }))
   }
 
-  // Waits for a permitted frame and capture's start reply, or an earlier report that it could not begin.
   async #began(app: string): Promise<void> {
     const active = this.#active.get(app)
     if (active === undefined) return
@@ -601,7 +589,6 @@ export class AttemptRecorder implements AttemptRecordings {
     return endedRecording(place, report, {
       path: video?.ok === true && checked?.ok === true && checked.artifact.size > 0 ? video.reference : undefined,
       partialPath: partial,
-      withheldBeforeSending: active.source.withheld,
       mediaLost: media.wasLost(active.start),
     })
   }

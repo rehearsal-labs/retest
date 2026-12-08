@@ -141,11 +141,11 @@ test('AI checks run in the parent against real screenshots, and decide the exit 
   assert.ok(evidencePath !== undefined && existsSync(evidencePath), 'inspect names the screenshot the judge saw')
 })
 
-// Part 2: CLI handovers — non-recording secret screenshot refusal and frozen bounded diagnostics views.
+// Part 2: CLI handovers: a non-recording screenshot check after a secret fill, and frozen bounded diagnostics views.
 
-test('non-recording CLI screenshot check refuses pixels after secret fill, and diagnostics handover freezes current bounded records', async (t) => {
+test('non-recording CLI screenshot check after a secret typed into a password field goes to the judge, and diagnostics handover freezes current bounded records', async (t) => {
   const app = await servePages(t, {
-    '/secret': '<!doctype html><title>Secret entry</title><input data-testid="entry"><p data-testid="ready">Ready</p>',
+    '/secret': '<!doctype html><title>Secret entry</title><input type="password" data-testid="entry"><p data-testid="ready">Ready</p>',
     '/': '<!doctype html><title>Diagnostics</title><p data-testid="ready">Ready</p><script>console.log("closeout diagnostic marker")</script>',
     '/later': '<!doctype html><title>Later diagnostics</title><p data-testid="ready">Later</p><script>console.log("closeout later marker")</script>',
   })
@@ -167,6 +167,7 @@ test('non-recording CLI screenshot check refuses pixels after secret fill, and d
       test('secret screenshot', async ({ page }) => {
         await page.goto('/secret')
         await page.getByTestId('entry').fill(secret('password'))
+        await expect(page.getByTestId('ready')).toHaveText('Ready')
         await test.evaluate({ judge: 'fakeImages', requirement: { pass: 'The page shows a ready state.' }, evidence: { capture: 'screenshot' } })
       })
       test('diagnostics selected', async ({ page }) => {
@@ -184,19 +185,16 @@ test('non-recording CLI screenshot check refuses pixels after secret fill, and d
     env: { RETEST_CLOSEOUT_PASSWORD: secretValue },
     timeouts: budgets({ test: 30_000, action: defaultTimeouts.action }),
   })
-  assert.equal(run.exit.code, 2, `${run.stdout}\n${run.stderr}`)
+  assert.equal(run.exit.code, 0, `${run.stdout}\n${run.stderr}`)
 
-  // Secret screenshot refusal without recording.
+  // A field that masks its text marks nothing: the check's screenshot is saved and judged, without recording.
   const secretResult = testNamed(run, 'secret screenshot')
   const secretEval = secretResult.evaluations?.[0]
-  assert.equal(secretEval?.verdict, 'error')
-  assert.match(secretEval?.failure?.message ?? '', /withheld|secret/i)
-  assert.equal(secretEval?.evidence[0]?.path, undefined, 'no evaluation screenshot is saved')
-  assert.deepEqual(secretResult.evidence, [], 'no failure screenshot is saved during withholding')
-  assert.equal(eventsOf(run.events, 'capture.withheld').length, 1)
+  assert.equal(secretEval?.verdict, 'pass')
+  assert.ok(secretEval?.evidence[0]?.path !== undefined, 'the evaluation screenshot is saved')
   assert.equal(eventsOf(run.events, 'recording.started').length, 0, 'recording remains off')
   const imageCalls = existsSync(imageLog) ? readFileSync(imageLog, 'utf8').split('\n').filter((line) => line.includes('"call"')) : []
-  assert.equal(imageCalls.length, 0, 'no pixels reach the judge')
+  assert.equal(imageCalls.length, 1, 'the judge was given the screenshot')
   assert.deepEqual(filesHolding(run.output, secretValue), [], 'the secret reaches no text artifact')
 
   // Diagnostics handover freezes current bounded records without ending collection.
