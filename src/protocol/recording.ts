@@ -11,7 +11,7 @@ import { s, type Schema } from './schema.ts'
  * - `capture_unavailable`: the target's frame source said it could not capture, or its capture did not start.
  * - `capture_ended_early`: the capture ended before the attempt did, as when the page's browser was lost.
  * - `capture_incomplete`: source frames or gap reports were lost, capture cleanup failed, or the media ending lacked its reason.
- * - `pixels_withheld`: the pixel capture policy withheld frames while a secret may have been on screen.
+ * - `pixels_withheld`: written by 0.6.0 and earlier, when the pixel capture policy withheld frames.
  * - `not_allowed`: the app's pixel rules do not allow recordings, or screenshots.
  * - `media_unavailable`: the media process could not be started, or speaks another protocol.
  * - `encoder_unavailable` (also the media process's): its ffmpeg cannot record.
@@ -85,10 +85,9 @@ export type RunEvidenceStatus = EvidenceStatus & {
 
 /**
  * Every frame a recording's source delivered, and what the runner did with it: `sent` to the media process, `dropped`
- * because the pipe was full, `notSent` because the recording was not taking frames, `withheld` by the pixel capture
- * policy, or `refused` before sending for breaking a rule of the media protocol. `delivered` is the sum of the rest.
+ * because the pipe was full, `notSent` because the recording was not taking frames, `withheld` by 0.6.0's pixel policy, or `refused` before sending for breaking a rule of the media protocol. `delivered` is the sum of the rest.
  */
-export type RecordingFrames = { delivered: number; sent: number; dropped: number; notSent: number; withheld: number; refused: number }
+export type RecordingFrames = { delivered: number; sent: number; dropped: number; notSent: number; withheld?: number; refused: number }
 
 /** What became of the frames that reached the media process, as its ending counts them. */
 export type MediaFrameCounts = {
@@ -136,8 +135,8 @@ export type RecordingVideo = { codec: 'h264' | 'vp8' | 'vp9'; container: 'mp4' |
  * `recordingId` is unique in the run. `status` and `gaps` are its evidence. `path` is the video, a reference relative to
  * the run folder, present only when a usable file exists; `partialPath` names a partial file the media process kept
  * instead. `source` and `mode` say what captured the frames, `frames` what the runner did with them and `media` what the
- * media process did with those that reached it. `withheld` counts the stretches the pixel policy withheld and their
- * length in all. `clock` lays the run's events over the video. `stoppedBy` says what ended the capture. `removed` says
+ * media process did with those that reached it. `withheld`, from 0.6.0 and earlier, counts the stretches the pixel policy
+ * withheld and their length in all. `clock` lays the run's events over the video. `stoppedBy` says what ended the capture. `removed` says
  * retention removed the video once its attempt passed, as a config that keeps only failures asks; `path` says where it
  * was, and an `artifact.removed` event confirmed it went. `removalPending` names a request with no completion.
  */
@@ -218,7 +217,7 @@ export const recordingRecordSchema: Schema<RecordingRecord> = s.object({
       placedBy: s.optional(s.enum(['link', 'copy'])),
     }),
   ),
-  frames: s.optional(s.object({ delivered: count, sent: count, dropped: count, notSent: count, withheld: count, refused: count })),
+  frames: s.optional(s.object({ delivered: count, sent: count, dropped: count, notSent: count, withheld: s.optional(count), refused: count })),
   media: s.optional(
     s.object({ received: count, shown: count, superseded: count, dropped: count, outOfOrder: count, outOfRange: count, undecodable: count, duplicate: count, unprocessed: count }),
   ),

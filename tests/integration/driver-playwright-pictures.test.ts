@@ -2,7 +2,6 @@ import type { TestContext } from 'node:test'
 import type { WebEngine } from '../../src/driver/contract.ts'
 import type { EventOf, FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -226,7 +225,6 @@ test('chromium: toHaveScreenshot scrolls, masks, stops animations, hides the car
 
 // --- Element screenshots inside frames (C-037, Chromium) ---
 
-const frameSecretValue = 'Fz6t Lq9v-Rw2m 8Kp4'
 const frameHtml = (body: string): string => `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#fff">${body}</body>`
 const iframeTag = (id: string, src: string, size: string): string => `<iframe id="${id}" src="${src}" style="position:absolute;${size};border:0"></iframe>`
 const swatchDiv = (where: string): string => `<div data-testid="swatch" style="position:absolute;${where};width:120px;height:80px;background:rgb(217,79,48)"></div>`
@@ -245,12 +243,9 @@ const framedPages: Record<string, string> = {
   '/masked-frame': frameHtml(iframeTag('outer', '/clocked', 'left:20px;top:20px;width:300px;height:200px')),
   '/clocked': frameHtml(`<div data-testid="card" style="position:absolute;left:20px;top:20px;width:200px;height:100px;background:rgb(43,93,138)"><p data-testid="clock" style="margin:10px;font:24px monospace;color:#fff"></p></div><script>document.querySelector('[data-testid=clock]').textContent = String(Math.random()).slice(2, 10)</script>`),
   '/cross-frame': frameHtml(`<script>document.write('<iframe id="outer" src="' + location.href.replace('localhost', '127.0.0.1').replace('/cross-frame', '/inner') + '" style="position:absolute;left:20px;top:20px;width:300px;height:200px;border:0"></iframe>')</script>`),
-  '/secret-frames': frameHtml(`${iframeTag('field-frame', '/field', 'left:0;top:0;width:300px;height:60px')}${iframeTag('outer', '/inner', 'left:0;top:80px;width:300px;height:200px')}`),
-  '/field': frameHtml('<label>Name <input></label>'),
-  '/secret-page': frameHtml(`<label style="position:absolute;left:0;top:0">Name <input></label>${iframeTag('outer', '/inner', 'left:0;top:80px;width:300px;height:200px')}`),
 }
 
-const framedTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const framedTests = `import { expect, test } from '@rehearsal-labs/retest'
 
 test('an element in a frame matches its baseline', async ({ page }) => {
   await page.goto('/framed')
@@ -282,18 +277,6 @@ test('an element in a frame of another site matches its baseline', async ({ page
   await page.goto('/cross-frame')
   await expect(page.frameLocator('#outer').getByTestId('swatch')).toHaveScreenshot('cross')
 })
-
-test("a secret typed in one frame keeps the picture of another frame's element", async ({ page }) => {
-  await page.goto('/secret-frames')
-  await page.frameLocator('#field-frame').getByLabel('Name').fill(secret('password'))
-  await expect(page.frameLocator('#outer').getByTestId('swatch')).toHaveScreenshot('secret')
-})
-
-test("a secret typed in the page keeps the picture of a frame's element", async ({ page }) => {
-  await page.goto('/secret-page')
-  await page.getByLabel('Name').fill(secret('password'))
-  await expect(page.frameLocator('#outer').getByTestId('swatch')).toHaveScreenshot('secret-page')
-})
 `
 
 async function serveAllInterfaces(t: TestContext, pages: Readonly<Record<string, string>>): Promise<string> {
@@ -316,21 +299,15 @@ async function serveAllInterfaces(t: TestContext, pages: Readonly<Record<string,
 test("chromium: toHaveScreenshot of an element inside frames, measured in the top page's coordinates", { timeout: 300_000 }, async (t) => {
   const baseUrl = await serveAllInterfaces(t, framedPages)
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(baseUrl)}, viewport: { width: 400, height: 300 } }) }, secrets: { password: env('RETEST_FRAMES_PASSWORD') } }`),
+    'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(baseUrl)}, viewport: { width: 400, height: 300 } }) } }`),
     'tests/frames.retest.ts': framedTests,
   })
-  const env = { RETEST_FRAMES_PASSWORD: frameSecretValue }
   const baseline = (name: string): ReturnType<typeof readPng> => readPng(readFileSync(join(root, `tests/__screenshots__/frames.retest.ts/${name}-chromium-${platform}.png`)))
-  const assertWithheld = (run: FinishedRun, name: string): void => {
-    const result = testNamed(run, name)
-    assert.deepEqual([result.status, result.failure?.class], ['error', 'unsupported'], JSON.stringify(result.failure))
-    assert.match(result.failure?.message ?? '', /the secret "password" was typed into a field that shows its text/)
-  }
 
-  const written = await runProject(t, root, { timeouts, env, args: ['--grep', '/baseline/', '--update-screenshots'] })
+  const written = await runProject(t, root, { timeouts, args: ['--grep', '/baseline/', '--update-screenshots'] })
   const notWritten = resultOf(written).files.flatMap((each) => each.tests).filter((each) => each.status !== 'passed')
   assert.deepEqual(notWritten.map((each) => `${each.name}: ${each.failure?.message ?? each.status}`), [], 'every baseline was written')
-  const run = await runProject(t, root, { timeouts, env })
+  const run = await runProject(t, root, { timeouts })
 
   await t.test('each baseline is its element, whole', () => {
     assert.deepEqual(eventsOf(written.events, 'baseline.written').map((event) => [event.name, event.width, event.height]).toSorted(), [
@@ -364,14 +341,6 @@ test("chromium: toHaveScreenshot of an element inside frames, measured in the to
   await t.test("an element in a frame of another site is pictured as one of the page's own", () => {
     assert.equal(pixelShare(baseline('cross'), isSwatchRgb), 1)
     passedScreenshot(run, 'an element in a frame of another site matches its baseline')
-  })
-
-  await t.test("a secret typed in one frame withholds the picture of another frame's element", () => {
-    assertWithheld(run, "a secret typed in one frame keeps the picture of another frame's element")
-  })
-
-  await t.test("a secret typed in the page withholds the picture of a frame's element", () => {
-    assertWithheld(run, "a secret typed in the page keeps the picture of a frame's element")
   })
 })
 
@@ -581,18 +550,8 @@ const fieldPages = {
 }
 
 type FieldCaseKey = 'passwordReveal' | 'textFill' | 'styledFill' | 'textSeq' | 'passwordSeq' | 'autoReveal'
-type FieldCaseSpec = {
-  readonly name: string
-  readonly code: string
-  readonly expected: { readonly withheld: readonly string[]; readonly resumed: readonly string[]; readonly masked: number }
-  readonly hasYellow: boolean
-  readonly hasGreen: boolean
-}
-
-const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
-  passwordReveal: {
-    name: 'a password field is recorded while it masks the secret, and withheld while it shows it',
-    code: `test('a password field is recorded while it masks the secret, and withheld while it shows it', async ({ page }) => {
+const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
+  passwordReveal: `test('a password field shows the secret for a while, then masks it again', async ({ page }) => {
   await page.goto('/password')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -605,13 +564,7 @@ const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-    expected: { withheld: ['text'], resumed: ['field_masked'], masked: 1 },
-    hasYellow: true,
-    hasGreen: true,
-  },
-  textFill: {
-    name: 'a text field is withheld until it leaves the page, and the rest of the test is recorded',
-    code: `test('a text field is withheld until it leaves the page, and the rest of the test is recorded', async ({ page }) => {
+  textFill: `test('a text field takes the secret, then leaves the page', async ({ page }) => {
   await page.goto('/text')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -620,13 +573,7 @@ const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-    expected: { withheld: ['text'], resumed: ['field_gone'], masked: 0 },
-    hasYellow: false,
-    hasGreen: true,
-  },
-  styledFill: {
-    name: 'a text field styled to look masked is withheld as a text field',
-    code: `test('a text field styled to look masked is withheld as a text field', async ({ page }) => {
+  styledFill: `test('a text field styled to look masked takes the secret', async ({ page }) => {
   await page.goto('/styled')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -635,13 +582,7 @@ const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-    expected: { withheld: ['text'], resumed: ['field_gone'], masked: 0 },
-    hasYellow: false,
-    hasGreen: true,
-  },
-  textSeq: {
-    name: 'a secret typed key by key into a text field is withheld until it leaves the page',
-    code: `test('a secret typed key by key into a text field is withheld until it leaves the page', async ({ page }) => {
+  textSeq: `test('a secret is typed key by key into a text field', async ({ page }) => {
   await page.goto('/text')
   await pause(500)
   await page.getByLabel('Password').pressSequentially(secret('password'), { delay: 40 })
@@ -650,13 +591,7 @@ const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-    expected: { withheld: ['text'], resumed: ['field_gone'], masked: 0 },
-    hasYellow: false,
-    hasGreen: true,
-  },
-  passwordSeq: {
-    name: 'a secret typed key by key into a password field is recorded as dots',
-    code: `test('a secret typed key by key into a password field is recorded as dots', async ({ page }) => {
+  passwordSeq: `test('a secret is typed key by key into a password field', async ({ page }) => {
   await page.goto('/password')
   await pause(500)
   await page.getByLabel('Password').pressSequentially(secret('password'), { delay: 40 })
@@ -665,13 +600,7 @@ const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-    expected: { withheld: [], resumed: [], masked: 1 },
-    hasYellow: true,
-    hasGreen: false,
-  },
-  autoReveal: {
-    name: 'a password field the page itself switches to text is withheld from that moment',
-    code: `test('a password field the page itself switches to text is withheld from that moment', async ({ page }) => {
+  autoReveal: `test('a password field the page itself switches to text', async ({ page }) => {
   await page.goto('/reveal')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -680,27 +609,12 @@ const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-    expected: { withheld: ['text'], resumed: ['field_gone'], masked: 1 },
-    hasYellow: false,
-    hasGreen: true,
-  },
 }
 
 const fieldCasesByEngine: Readonly<Record<WebEngine, readonly FieldCaseKey[]>> = {
   chromium: ['passwordReveal', 'textFill', 'styledFill', 'textSeq', 'passwordSeq', 'autoReveal'],
   firefox: ['passwordReveal', 'textFill', 'autoReveal'],
   webkit: ['passwordReveal', 'styledFill', 'autoReveal'],
-}
-
-type Colour = readonly number[]
-const isRedFrame = ([red = 0, green = 0, blue = 0]: Colour): boolean => red > green + blue + 80
-const isYellowFrame = ([red = 0, green = 0, blue = 0]: Colour): boolean => red > blue + 80 && green > blue + 80
-const isGreenFrame = ([red = 0, green = 0, blue = 0]: Colour): boolean => green > red + blue + 80
-const machineFfmpeg = process.env['RETEST_TEST_FFMPEG'] ?? ['/usr/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].find((candidate) => existsSync(candidate))
-
-function framesOf(path: string, ffmpeg: string): Colour[] {
-  const rgb = execFileSync(ffmpeg, ['-v', 'error', '-xerror', '-i', path, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
-  return Array.from({ length: rgb.length / 3 }, (_, index) => [...rgb.subarray(index * 3, index * 3 + 3)])
 }
 
 function writtenSecretForms(secretValue: string): Buffer[] {
@@ -719,32 +633,14 @@ function filesHoldingFieldSecret(folder: string): string[] {
   })
 }
 
-function fieldColours(run: FinishedRun, name: string, ffmpeg: string): Colour[] {
-  const result = testNamed(run, name)
-  assert.equal(result.status, 'passed', JSON.stringify(result.failure))
-  const [recording] = result.recordings ?? []
-  assert.ok(recording?.path !== undefined, `${name}: the test was recorded: ${JSON.stringify(recording)}`)
-  return framesOf(join(run.output, recording.path), ffmpeg)
-}
-
-function fieldStretchesOf(run: FinishedRun, name: string): { withheld: unknown[]; resumed: unknown[]; masked: number } {
-  const { attemptId } = testNamed(run, name)
-  const mine = <T extends { attemptId?: string }>(events: T[]): T[] => events.filter((event) => event.attemptId === attemptId)
-  return {
-    withheld: mine(eventsOf(run.events, 'capture.withheld')).map((event) => event.cause),
-    resumed: mine(eventsOf(run.events, 'capture.resumed')).map((event) => event.endedBy),
-    masked: mine(eventsOf(run.events, 'capture.masked_entry')).length,
-  }
-}
-
 for (const engine of allEngines) {
-  test(`${engine}: the frames around a secret are kept where the field hides it, and withheld while it could show it`, { timeout: 240_000 }, async (t) => {
+  test(`${engine}: a secret typed into each kind of field, with its frames recorded, is in no file of the run`, { timeout: 240_000 }, async (t) => {
     const selected = fieldCasesByEngine[engine].map((key) => fieldCases[key])
     const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-${selected.map((spec) => spec.code).join('\n\n')}
+${selected.join('\n\n')}
 `
     const site = await servePages(t, fieldPages)
     const target = engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(site.url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(site.url)} }`
@@ -753,20 +649,6 @@ ${selected.map((spec) => spec.code).join('\n\n')}
       'tests/fields.retest.ts': source,
     })
     const run = await runRetest(t, { files: [], cwd: root, browser: false, reporter: 'human', args: ['--no-agent'], env: { RETEST_FIELDS_PASSWORD: fieldSecretValue }, timeouts: 'action=5000,test=30000' })
-
-    await t.test('the policy read each field and ended each stretch when the field stopped showing the secret', () => {
-      for (const spec of selected) assert.deepEqual(fieldStretchesOf(run, spec.name), spec.expected, spec.name)
-    })
-
-    await t.test('no frame of any video shows the secret, and the frames around it are kept', { skip: machineFfmpeg === undefined ? 'unverified: no ffmpeg of the machine to decode the videos with' : false }, () => {
-      assert.ok(machineFfmpeg !== undefined)
-      for (const spec of selected) {
-        const frames = fieldColours(run, spec.name, machineFfmpeg)
-        assert.deepEqual(frames.filter(isRedFrame), [], `${spec.name}: no frame shows the field's text`)
-        if (spec.hasYellow) assert.ok(frames.some(isYellowFrame), `${spec.name}: frames of the password field holding dots were kept`)
-        if (spec.hasGreen) assert.ok(frames.some(isGreenFrame), `${spec.name}: frames after the sign-in were kept`)
-      }
-    })
 
     await t.test('no file of the run and nothing it printed holds the value', () => {
       assert.deepEqual(filesHoldingFieldSecret(run.output), [])

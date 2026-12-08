@@ -655,6 +655,7 @@ export type EventBody =
          * longer running named in its own events are ever looked at.
          */
         | { type: 'media.leftovers'; previousRunId: string; folder: string; reference: string; status: 'ok' | 'in_use' | 'invalid' | 'unconfirmed'; removed: LeftoverRecord[]; skipped: number; problem?: string }
+        // The four capture events below were written by 0.6.0 and earlier, when Retest withheld pixels; they stay readable.
         /** A stretch the pixel capture policy withheld captures of one session around a secret, from `fromUs` on the run's clock. */
         | (AttemptScope & { type: 'capture.withheld'; sessionId: string; secret: string; nativeField?: 'secure' | 'plain' | 'unreadable'; cause: 'text' | 'typed_characters' | 'unknown' | 'unmasked_while_typed'; fromUs: number; exposedFromUs?: number })
         /** The end of a withheld stretch: what ended it and its span on the run's clock. */

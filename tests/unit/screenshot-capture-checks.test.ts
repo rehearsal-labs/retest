@@ -353,16 +353,15 @@ describe('screenshot loop capture', () => {
     }
   }
 
-  type Run = { start: StartCapture; frames: CapturedFrame[]; gaps: SourceGap[]; ended: string[]; clock: { now: number }; withheld: { now: boolean } }
+  type Run = { start: StartCapture; frames: CapturedFrame[]; gaps: SourceGap[]; ended: string[]; clock: { now: number } }
 
   function run(fps = 10): Run {
     const frames: CapturedFrame[] = []
     const gaps: SourceGap[] = []
     const ended: string[] = []
     const clock = { now: 0 }
-    const withheld = { now: false }
-    const start: StartCapture = { fps, clock: () => clock.now, deliver: (frame) => frames.push(frame), ended: (reason) => ended.push(reason), timeoutMs: 1000, gap: (gap) => gaps.push(gap), withheld: () => withheld.now }
-    return { start, frames, gaps, ended, clock, withheld }
+    const start: StartCapture = { fps, clock: () => clock.now, deliver: (frame) => frames.push(frame), ended: (reason) => ended.push(reason), timeoutMs: 1000, gap: (gap) => gaps.push(gap) }
+    return { start, frames, gaps, ended, clock }
   }
 
   // Lets the loop's promises settle.
@@ -491,23 +490,6 @@ describe('screenshot loop capture', () => {
       const stats = await source.stop(100)
       assert.equal(stats.skippedTicks, 2, 'ticks at 200 and 300 ms passed wholly while the capture was out; 400 ms was served late')
       assert.equal(stats.delivered, 3)
-    })
-
-    test('while frames are withheld no capture is asked for, and the ticks are counted apart', async (t) => {
-      const target = new FakeTarget()
-      const capture = run(10)
-      const source = await started(t, target, capture)
-      capture.withheld.now = true
-      await advance(t, capture, 100)
-      await advance(t, capture, 100)
-      assert.equal(target.waiting, 0)
-      capture.withheld.now = false
-      await advance(t, capture, 100)
-      assert.equal(target.waiting, 1)
-      target.answer()
-      await settle()
-      const stats = await source.stop(100)
-      assert.deepEqual([stats.withheldTicks, stats.skippedTicks, stats.delivered], [2, 0, 2])
     })
   })
 
