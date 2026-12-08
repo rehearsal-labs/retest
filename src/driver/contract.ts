@@ -406,6 +406,8 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * test's own route answered proves nothing about the app (R2).
    */
   madeUpDocument?(): MadeUpDocument | undefined
+  /** How many inputs the page was sent, the requests its last input action sent that are open, and a wait for none: the one answered, if any (R2). */
+  readonly inputRequests?: { readonly inputs: number; readonly open: ReadonlyMap<unknown, unknown>; readonly unanswered: boolean; answered(): Promise<{ readonly method: string; readonly path: string } | undefined> }
   /** How many documents, of any frame, a route of the test answered in the page's browser context so far. */
   madeUpDocuments?(): number
   /** How many requests of any kind, documents included, a route of the test answered in the page's browser context so far. */

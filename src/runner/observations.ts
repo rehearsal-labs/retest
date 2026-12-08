@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
 import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText, pageCheck } from '../protocol/locator-checks.ts'
-import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
+import { describeEmptyStep, describeLocator, locatorRecipeSchema } from '../protocol/locator.ts'
 import { formatObservationId } from '../protocol/observation-record.ts'
 import { cleanTitle, recordedTitle } from '../protocol/page-facts.ts'
 import { screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
@@ -266,13 +266,19 @@ export class ServedObservations {
       const shown = { ...look, url: look.url === null ? null : this.#redactText(look.url), title: look.title === null ? null : this.#redactText(look.title) }
       return { ...failure('check_failed', recorded.mismatch(shown)), details: judgedDetails(recorded.expected, recorded.actual(shown), recorded.comparison) }
     }
-    if (!('locator' in served) || locatorCheck(check).passes(served.observation)) return undefined
+    return 'locator' in served ? this.elementFailure(check, served) : undefined
+  }
+
+  /** `lookFailure` on a look at an element as the test process receives one, which Retest also takes on its own (R2). */
+  elementFailure(check: LocatorCheckRecord, served: { readonly locator: LocatorRecipe; readonly observation: Observation }): Failure | undefined {
+    if (locatorCheck(check).passes(served.observation)) return undefined
     const recorded = locatorCheck(this.#redactLocatorCheck(check))
     const observation = this.#redactor?.redactObservation(served.observation) ?? served.observation
-    const locator = describeLocator(served.locator)
+    const shown = this.#redactor?.redactFields(locatorRecipeSchema, served.locator) ?? served.locator
+    const locator = describeLocator(shown)
     const details = judgedDetails(recorded.expected, recorded.actual(observation), recorded.comparison)
     if (recorded.single && observation.count === 0) {
-      const step = observation.emptyStep === undefined ? undefined : describeEmptyStep(served.locator, observation.emptyStep)
+      const step = observation.emptyStep === undefined ? undefined : describeEmptyStep(shown, observation.emptyStep)
       return { ...failure('not_found', `${locator} matched no element.${step === undefined ? '' : ` ${step}`}`), details }
     }
     if (recorded.single && observation.count > 1) return { ...failure('ambiguous', `${locator} matched ${observation.count} elements, and ${recorded.matcher} needs exactly one.`), details }

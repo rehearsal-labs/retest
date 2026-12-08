@@ -9,6 +9,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { EDIT_HEADING, HELD_PATH, TELL_PATH } from '../../fixtures/task-app/leaving-page.ts'
 import { hasElementIdentity } from '../../src/agent/identity.ts'
@@ -46,6 +47,7 @@ import {
   finishRun,
   hostScript,
   resultOf,
+  resultsNamed,
   runCli,
   runHost,
   runProject,
@@ -751,6 +753,218 @@ test('a heading seen, then gone', async ({ page }) => {
     const lines = run.stdout.split('\n').filter((line) => line.includes('No match'))
     assert.equal(lines.length, 1, run.stdout)
     assert.match(lines[0] ?? '', /^ {2}No match +1 check passed with a locator that matched nothing in its test$/)
+  })
+})
+
+describe('checks before the app answered', () => {
+  const password = 'say "lamp" 7Kq2xW9vB'
+  const code = "it's lamp 4Rt8zP1mC"
+  const late = 'plum-harbor-77'
+  // One button that sends one request by the query's method to /api/<click>, unless `frame` hands it to a frame of the
+  // page. The count shows the answer, at once too with `optimistic` or from the second click, and blank for two frames
+  // first with `flicker`; a typed name shows at once, and as saved after the answer. With `slow` the first click's request
+  // is never answered and the count waits for every answer. `background` sends a request every 100 ms, and one at load
+  // the server never answers. 250 ms after the click, `leave` opens another page.
+  const page = `<!doctype html><input aria-label="Name"><button>Go</button><p data-testid="count">0</p><ul><li>none</li></ul><p data-testid="greeting">Hi ${code}</p><script>
+const query = new URLSearchParams(location.search)
+const [count, item, greeting, field] = ['[data-testid="count"]', 'li', '[data-testid="greeting"]', 'input'].map((selector) => document.querySelector(selector))
+let clicks = 0
+if (query.has('background')) setInterval(() => fetch('/beat', { method: 'POST' }), 100), fetch('/poll', { method: 'POST' })
+if (query.has('frame')) document.body.append(Object.assign(document.createElement('iframe'), { src: '/frame' }))
+document.querySelector('button').addEventListener('click', async () => {
+  const shown = String(++clicks)
+  if (query.has('optimistic') || (clicks > 1 && !query.has('slow'))) count.textContent = shown
+  if (field.value !== '') [item.textContent, greeting.textContent] = [field.value, 'Hi ' + field.value]
+  if (query.has('frame')) return frames[0].fetch('/api/1?wait=300', { method: 'POST' }).then(() => (count.textContent = '1'))
+  if (query.has('leave')) setTimeout(() => location.assign('/frame'), 250)
+  const sent = fetch('/api/' + clicks + '?' + (clicks === 1 && query.has('slow') ? 'never' : query), { method: query.get('method') ?? 'POST' })
+  const body = await sent.then((answer) => answer.text(), () => undefined)
+  if (body === undefined) return void (count.textContent = 'lost')
+  if (query.has('flicker')) count.textContent = ''
+  await new Promise((resolve) => (query.has('flicker') ? requestAnimationFrame(() => requestAnimationFrame(resolve)) : setTimeout(resolve, Number(query.get('later') ?? 0))))
+  count.textContent = query.has('show') ? body : shown
+  item.textContent = field.value === '' ? 'none' : 'saved ' + field.value
+  if (query.has('bye')) greeting.textContent = 'Bye'
+})
+</script>`
+  const frame = '<!doctype html><p>Frame</p>'
+  const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test('stale', async ({ page }) => {
+  await page.goto('/?wait=300')
+  await expect(page.getByTestId('count')).toHaveText('0')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('0')
+})
+
+const cases = [['correct', 'wait=300', '1'], ['optimistic', 'wait=150&optimistic', '1'], ['get', 'wait=300&method=GET', '0'], ['background', 'wait=100&background', '1'], ['frame', 'frame', '0'], ['redraw', 'wait=150&optimistic&flicker', '1'], ['body later', 'wait=200&body=80', '0'], ['page later', 'wait=200&later=60', '0'], ['navigation abort', 'never&leave', '0'], ['destroyed socket', 'wait=250&destroy', '0']]
+for (const [name, query, count] of cases) {
+  test(name, async ({ page }) => {
+    await page.goto('/?' + query)
+    await page.getByRole('button', { name: 'Go' }).click()
+    await expect(page.getByTestId('count')).toHaveText(count)
+  })
+}
+
+for (const [name, last] of [['two steps', '2'], ['two steps stale', '0']]) {
+  test(name, async ({ page }) => {
+    await page.goto('/?wait=100&slow')
+    await page.getByRole('button', { name: 'Go' }).click()
+    await expect(page.getByTestId('count')).toHaveText('0')
+    await page.getByRole('button', { name: 'Go' }).click()
+    await expect(page.getByTestId('count')).toHaveText(last)
+  })
+}
+
+test('two checks', async ({ page }) => {
+  await page.goto('/?wait=150')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('1')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('2')
+})
+
+test('secret', async ({ page }) => {
+  await page.goto('/?wait=150')
+  await page.getByLabel('Name').fill(secret('password'))
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('greeting')).toHaveText('Hi {{password}}')
+})
+
+test('secret list', async ({ page }) => {
+  await page.goto('/?wait=150')
+  await page.getByLabel('Name').fill(secret('password'))
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByRole('listitem')).toHaveText(['{{password}}'])
+})
+
+test('secret locator', async ({ page }) => {
+  await page.goto('/?wait=150&bye')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByText(${JSON.stringify(`Hi ${code}`)})).toBeVisible()
+})
+`
+
+  // The site of every case: its page, a frame page, and /api, which answers with headers after `wait` and the body `body`
+  // ms after them, never with `never`, or ends the connection with no answer after `wait` with `destroy`. `heard` hears
+  // each request to /api.
+  const serve = async (t: TestContext, heard?: (address: URL) => void): Promise<number> => {
+    const server = createServer((request, response) => {
+      const address = new URL(request.url ?? '/', 'http://127.0.0.1')
+      if (address.pathname.startsWith('/api')) heard?.(address)
+      const wait = Number(address.searchParams.get('wait') ?? 0)
+      if (address.pathname === '/poll') return
+      if (address.pathname === '/beat') return response.end()
+      if (!address.pathname.startsWith('/api')) return response.writeHead(200, { 'content-type': 'text/html' }).end(address.pathname === '/frame' ? frame : page)
+      if (address.searchParams.has('never')) return
+      if (address.searchParams.has('destroy')) return setTimeout(() => request.socket.destroy(), wait)
+      setTimeout(() => {
+        response.writeHead(200, { 'content-type': 'text/plain' }).flushHeaders()
+        setTimeout(() => response.end(address.searchParams.has('show') ? `Server: ${late}` : '{}'), Number(address.searchParams.get('body') ?? 0))
+      }, wait)
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const address = server.address()
+    assert.ok(address !== null && typeof address === 'object')
+    return address.port
+  }
+
+  test('a check that passed before the app answered its last input warns once the answer changes what it read, and no other check does', async (t) => {
+    const port = await serve(t)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: 'http://127.0.0.1:${port}' }) }, secrets: { password: env('RETEST_STALE_PASSWORD'), code: env('RETEST_STALE_CODE') } }`),
+      'tests/answers.retest.ts': source,
+    })
+    const run = await runProject(t, root, { timeouts: budgets({ assertion: 2000 }), args: ['--repeat-each', '5'], env: { RETEST_STALE_PASSWORD: password, RETEST_STALE_CODE: code } })
+    assert.equal(run.exit.code, 2, 'a strict run fails on the warning')
+    const outcomes = (name: string): string => [...new Set(resultsNamed(run, name).map((result) => `${result.status} ${result.warning?.reason ?? 'clean'}`))].join(' or ')
+    const stale = ['stale', 'body later', 'page later', 'two steps stale', 'secret list', 'secret locator']
+    const clean = ['correct', 'optimistic', 'get', 'background', 'frame', 'redraw', 'navigation abort', 'destroyed socket', 'two steps', 'two checks', 'secret']
+    assert.deepEqual(Object.fromEntries([...stale, ...clean].map((name) => [name, outcomes(name)])), Object.fromEntries([...stale.map((name) => [name, 'passed stale_check']), ...clean.map((name) => [name, 'passed clean'])]), 'each case ends the same way in all five runs')
+    assert.deepEqual([...stale, ...clean].map((name) => resultsNamed(run, name).length), [...stale, ...clean].map(() => 5))
+    const said = (name: string): string | undefined => resultsNamed(run, name)[0]?.warning?.message.split('\n')[1]
+    assert.equal(said('stale'), `The check toHaveText (tests/answers.retest.ts:7) passed before the app answered POST /api/1. After the answer: getByTestId('count') has text "1", expected "0". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.`)
+    assert.match(said('two steps stale') ?? '', /^The check toHaveText \(tests\/answers\.retest\.ts:\d+\) passed before the app answered POST \/api\/2\. After the answer: getByTestId\('count'\) has text "2", expected "0"\./)
+    // A request the page sent on its own, or an earlier input's, is never waited for: each would hold its test for the
+    // one second the wait may last.
+    const durations = (name: string): number[] => resultsNamed(run, name).map((result) => result.durationMs)
+    for (const name of ['background', 'two steps']) assert.ok(Math.max(...durations(name)) < 1000, `${name} ${durations(name).join(', ')} ms`)
+    for (const value of [password, code]) {
+      assert.deepEqual(filesHolding(run.output, value, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file the run wrote holds the value in any form')
+      assert.ok(!textHolds(run.stdout, value) && !textHolds(run.stderr, value), 'nor does what the run printed')
+    }
+  })
+
+  test("the terminal names a warning as the test ends and words it once the run is over, so a secret a later test read stays hidden; a wait lasts the check's time at most", async (t) => {
+    const port = await serve(t)
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: 'http://127.0.0.1:${port}' }) }, secrets: { late: () => process.env['RETEST_LATE_SECRET'] ?? '' } }`),
+      'tests/late.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test('shows the server', async ({ page }) => {
+  await page.goto('/?wait=100&show')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('0')
+})
+
+test('reads the secret', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Name').fill(secret('late'))
+  await expect(page.getByRole('button', { name: 'Go' })).toBeVisible()
+})
+
+test('never answered', async ({ page }) => {
+  await page.goto('/?never')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('0')
+})
+`,
+    })
+    const run = await runProject(t, root, { timeouts: budgets({ assertion: 300 }), reporter: 'human', args: ['--workers', '1', '--no-agent'], env: { RETEST_LATE_SECRET: late } })
+    assert.equal(run.exit.code, 2, run.stdout)
+    assert.ok(!textHolds(run.stdout, late) && !textHolds(run.stderr, late), run.stdout)
+    assert.match(run.stdout, /! shows the server {2}[^\n]+? {2}passed with a warning\n {6}Warning: R2 must-check\n {4}✓ reads the secret/)
+    assert.match(run.stdout, /\n {2}Warnings {2}1 test passed with a warning[^\n]*\n {4}! tests\/late\.retest\.ts › shows the server {2}tests\/late\.retest\.ts:3\n {6}Warning: R2 must-check\n {6}The check toHaveText \(tests\/late\.retest\.ts:6\) passed before the app answered POST \/api\/1\. After the answer: getByTestId\('count'\) has text "Server: \{\{late\}\}", expected "0"\./)
+    // The answer that never comes is waited for 300 ms, the check's time, and the test passes clean.
+    const [never] = /✓ never answered {2}(\d+) ms/.exec(run.stdout)?.slice(1) ?? []
+    assert.ok(Number(never) >= 300 && Number(never) < 1000, `never answered took ${never} ms`)
+  })
+
+  test('a page lost while the answer to its click is awaited ends the wait at once', async (t) => {
+    const asked = Promise.withResolvers<void>()
+    const port = await serve(t, (address) => (address.searchParams.has('lost') ? asked.resolve() : undefined))
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: 'http://127.0.0.1:${port}' }) } }`),
+      'tests/lost.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+
+test('lost', async ({ page }) => {
+  await page.goto('/?never&lost')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('0')
+})
+`,
+    })
+    const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ assertion: 2000 }) })
+    const browser = await started.retest.waitForEvent('browser.started')
+    await asked.promise
+    // The check passes at once, and Retest waits for the answer to the click; the browser goes during that wait. A page
+    // whose browser is gone fires no requestfailed, so only its close ends the wait.
+    await sleep(250)
+    if (launchesHeldByJob) killBrowserFromOutside(started.retest.pid, browser.pid)
+    else {
+      const launched = new OwnedProcessGroup(started.retest.pid)
+      launched.capture()
+      assert.deepEqual(launched.groupFor(browser.pid)?.signalReport('SIGKILL').problems, [], 'the browser the run launched was killed')
+    }
+    const run = await finishRun(started)
+    const [lost] = resultsNamed(run, 'lost')
+    assert.ok(lost !== undefined && lost.durationMs < 1000, `the test took ${lost?.durationMs} ms`)
+    assert.equal(lost.warning, undefined)
   })
 })
 
