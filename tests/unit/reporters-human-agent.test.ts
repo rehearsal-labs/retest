@@ -119,7 +119,7 @@ describe('human reporter', () => {
     return { stdout: stdout.text, stderr: stderr.text }
   }
 
-  test('a JSONL reconstruction names every interrupted recording gap exactly', () => {
+  test('a JSONL reconstruction keeps every interrupted recording gap, its code in the result and its reason in the terminal', () => {
     const complete = recordedRun(root)
     const stopped = complete.slice(0, complete.findIndex((event) => event.type === 'recording.finished'))
     const result = rebuildResult(stopped)
@@ -128,7 +128,7 @@ describe('human reporter', () => {
     assert.equal(recording.gaps[0]?.code, 'run_stopped')
     const { stdout } = render(stopped, { result })
     for (const gap of recording.gaps) {
-      assert.ok(stdout.includes(gap.code), 'terminal identifies the exact gap code')
+      assert.ok(!stdout.includes(gap.code), 'the result keeps the code, and the terminal says the reason in words')
       assert.ok(stdout.includes(gap.message), 'terminal preserves the exact gap reason')
     }
     assert.ok(stdout.includes('unavailable'))
@@ -148,8 +148,9 @@ describe('human reporter', () => {
     const { stdout } = render(events, { result })
     for (const gap of [...gaps, ...(result.evidenceStatus.gaps ?? [])]) {
       assert.equal(stdout.split(gap.message).length - 1, 1)
-      assert.ok(stdout.includes(`${gap.code}: ${gap.message}`))
+      assert.ok(!stdout.includes(`${gap.code}:`), 'the terminal gives the reason in words, without its code')
     }
+    assert.match(stdout, /\n {2}Evidence +1 partial\n/, 'a state every attempt shares is said once')
   })
 
   test('a passing run lists each test and a summary, with no card', () => {
