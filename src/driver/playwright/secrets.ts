@@ -85,11 +85,14 @@ async function typeSecret(session: PageSession, command: ResolvedFill, call: Cal
     // A document the page began to open meanwhile decides where the text may go, so the field is looked for there.
     if (session.navigation.opening() !== undefined) continue
     let masks = false
+    // Whether the field is one password input; a failed read counts as a field that shows its text. Edge draws a button
+    // in a password field that shows its text.
+    const masking = async (): Promise<boolean> => session.channel?.startsWith('msedge') !== true && (await call.within(located.locator.and(session.page.locator('input[type="password" i]')).count()).catch(() => 0)) === 1
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async (between) => {
-      // The one read of whether the field hides its text; a failed read counts as a field that shows it. Edge draws a
-      // button in a password field that shows its text.
-      masks = session.channel?.startsWith('msedge') !== true && (await call.within(located.locator.and(session.page.locator('input[type="password" i]')).count()).catch(() => 0)) === 1
-      return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
+      // Read before the keys and again after them, so a field the page switches on focus or on a key shows its text.
+      masks = await masking()
+      await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
+      masks &&= await masking()
     }).catch((error: unknown) => {
       // A secret typed key by key that the field could take no more of, named by its placeholder alone.
       if (error instanceof StoppedBetweenKeys) return { ok: false as const, failure: stoppedTyping(error, { into: describeLocator(recipe), text: { secret: shownOf(command.secret) } }) }
