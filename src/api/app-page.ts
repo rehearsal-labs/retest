@@ -17,7 +17,7 @@ import { failure, withLocation } from '../protocol/failures.ts'
 import { pressProblem, readPressKey } from '../protocol/press-keys.ts'
 import { framePathOf, innerStepsOf, sameFramePath } from '../protocol/locator.ts'
 import { titleReadLimit } from '../protocol/page-facts.ts'
-import { rawAccessHas, rawTestSecret } from '../protocol/raw-access.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
@@ -95,8 +95,6 @@ export class AppPage implements Page<true> {
     const location = this.#run.location()
     const { command, call } = navigationOptions(this.#run, 'goto', options)
     const link = inboxLinkReference(url)
-    // A link from an inbox can carry a token, and a test with raw access could read it from the page's address.
-    if (link !== undefined && this.#run.raw) throw this.#run.fail(withLocation(rawTestSecret('goto() of a link from an inbox'), location))
     if (link !== undefined) return this.#run.action(this.#app, { kind: 'goto', url: link, ...command }, location, call)
     if (typeof url !== 'string') throw misuse(`goto() takes a URL string, received ${formatValue(url)}.`, this.#run)
     return this.#run.action(this.#app, { kind: 'goto', url, ...command }, location, call)
@@ -456,10 +454,7 @@ export class AppLocator implements Locator<true> {
     const location = run.location()
     // A code from an inbox is a secret too, so it is told apart first.
     const code = inboxCodeReference(value)
-    // A test with raw access holds Playwright's page and could read the field, so it is typed no secret (R1).
-    if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("fill() of an inbox message's code"), location))
     if (code !== undefined) return run.action(app, { kind: 'fill', locator: recipe, value: code }, location, options)
-    if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`fill() of secret(${JSON.stringify(value.name)})`), location))
     if (value instanceof Secret) return run.action(app, { kind: 'fill', locator: recipe, value: { secret: value.name } }, location, options)
     if (typeof value !== 'string') throw misuse(`fill() takes a string, received ${formatValue(value)}.`, run)
     return run.action(app, { kind: 'fill', locator: recipe, value }, location, options)
@@ -574,8 +569,6 @@ export class AppLocator implements Locator<true> {
     const { run, app, recipe } = this.#target
     const location = run.location()
     const code = inboxCodeReference(value)
-    if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("pressSequentially() of an inbox message's code"), location))
-    if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`pressSequentially() of secret(${JSON.stringify(value.name)})`), location))
     const typed = code ?? (value instanceof Secret ? { secret: value.name } : typeof value === 'string' ? value : undefined)
     if (typed === undefined) throw misuse(`pressSequentially() takes a string or a secret(), received ${formatValue(value)}.`, run)
     const read = readActionOptions('pressSequentially', options, ['delay'])

@@ -8,7 +8,6 @@ import { notSupported } from '../driver/capabilities.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../driver/playwright/capabilities.ts'
 import { nativeCapabilities } from '../native/capabilities.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { ruleRefusal } from '../protocol/rules.ts'
 
 // The runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
 // with `{ raw: true }`. Before anything starts, the runner refuses such a test where raw access cannot keep its
@@ -91,16 +90,9 @@ export function rawNotShareable(): Failure {
   return { class: 'unsupported', message, details: { capability: 'raw' } }
 }
 
-// Only the Playwright driver declares raw access, on a browser's engine; an Electron app and a native app refuse it with
-// the one error. HTTP credentials are a secret the test's process could reach through the context it joins.
 function targetRefusal(app: string, target: LoadedTarget): Failure | undefined {
   const declaration = targetDeclaration(target)
   if (!declaration.capabilities.has('raw')) return notSupported(declaration, { capability: 'raw', details: { app, target: target.name } })
-  if ('platform' in target || target.browser === 'electron') return undefined
-  if (target.context?.httpCredentials !== undefined) {
-    const happened = `Not run: the target ${target.name} of the app ${app} gives its pages HTTP credentials from a secret, and a test with raw Playwright access is typed no secret.`
-    return ruleRefusal('R1', { class: 'unsupported', happened, todo: 'Take { raw: true } out of the test, or use a target without httpCredentials.', details: { app, target: target.name } })
-  }
   return undefined
 }
 

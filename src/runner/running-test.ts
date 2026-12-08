@@ -53,7 +53,7 @@ import { tapRefusal } from './touch-pointer.ts'
 import { pointerOptionsOf, pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
-import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
+import { rawNotDeclared, rawPopupRefusal } from '../protocol/raw-access.ts'
 import { isScriptedField } from '../protocol/real-input.ts'
 import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord, withValueWithheld } from '../protocol/observation-record.ts'
@@ -878,23 +878,17 @@ export class RunningTest {
     return { ok: true, kind: 'observeScreenshot', observation: taken.look, ...(taken.page === undefined ? {} : { page: taken.page }) }
   }
 
-  // A secret is read by the run's secrets, and a code by the run's inboxes; either says why it may not be typed. A test
-  // with raw access is typed neither, before anything is read: its process holds the page and can read any field.
   #resolveFill(locator: LocatorRecipe, value: SecretRef | InboxCodeRef, context: SecretFillContext): Promise<FillResolution> {
-    const { fillSecret, inbox, raw } = this.#options
-    if (raw !== undefined) return Promise.resolve({ ok: false, failure: rawTestSecret('secret' in value ? `fill() of secret(${JSON.stringify(value.secret)})` : "fill() of an inbox message's code") })
+    const { fillSecret, inbox } = this.#options
     if ('secret' in value) return fillSecret === undefined ? Promise.resolve({ ok: false, failure: noSecrets(value.secret) }) : fillSecret({ kind: 'fill', locator, value }, context)
     return inbox === undefined ? Promise.resolve({ ok: false, failure: noInboxes(value.inbox) }) : inbox.fillCode({ kind: 'fill', locator, value }, context)
   }
 
-  // R1: a request carries a secret only to an address the secret may go to, and follows no redirect, which could take
-  // it elsewhere. A test with raw access is sent no secret, since its process can read the request.
   async #withSecrets(app: string, command: Extract<AddedCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<AddedCommand | { failure: Failure }> {
     const { secrets = [], ...options } = command.options ?? {}
     const [first] = secrets
     if (first === undefined) return command
-    const { requestSecret, raw } = this.#options
-    if (raw !== undefined) return { failure: rawTestSecret(`a request with secret(${JSON.stringify(first.secret)})`) }
+    const { requestSecret } = this.#options
     if (requestSecret === undefined) return { failure: noSecrets(first.secret) }
     for (const { part, name, secret } of secrets) {
       const value = await requestSecret(app, secret, command, call)
@@ -905,9 +899,7 @@ export class RunningTest {
   }
 
   #openLink(reference: InboxLinkRef): LinkResolution {
-    const { inbox, raw } = this.#options
-    // A link can carry a token in its address, which a test with raw access could read from the page.
-    if (raw !== undefined) return { ok: false, failure: rawTestSecret('goto() of a link from an inbox') }
+    const { inbox } = this.#options
     return inbox === undefined ? { ok: false, failure: noInboxes(reference.inbox) } : inbox.openLink(reference)
   }
 

@@ -3,7 +3,6 @@ import type { TestStatus } from './events.ts'
 import type { Failure } from './failures.ts'
 import { failureSchema } from './failures.ts'
 import { s, type Schema } from './schema.ts'
-import { ruleRefusal, trustRules } from './rules.ts'
 import { isWarned, type TestWarning } from './warnings.ts'
 
 // Raw Playwright access: a test declared with `{ raw: true }` takes Playwright's own page with `page.raw()`. Retest leaves
@@ -24,21 +23,6 @@ export type RawAccessHas<What extends string> = `Raw Playwright access has ${Wha
  */
 export function rawAccessHas<const What extends string>(what: What): RawAccessHas<What> {
   return `Raw Playwright access has ${what}: ${rawAccessHowTo}.`
-}
-
-/** The rule a secret in a test with raw access would break, as `details.rule` names it. */
-export const rawSecretRule: 'R1' = trustRules.R1.id
-
-/**
- * The refusal of a secret, an inbox's code or a link that carries a token, in a test with raw Playwright access: such a
- * test holds Playwright's page and can read every field and address, so Retest types and opens none of them there (R1).
- * `what` names it as the test wrote it. Refused before any value is read.
- *
- * @example rawTestSecret("secret('password')").message // "secret('password') is refused: this test has raw Playwright access, …"
- */
-export function rawTestSecret(what: string): Failure {
-  const happened = `${what} is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.`
-  return ruleRefusal(rawSecretRule, { class: 'usage', happened, todo: 'Type it in a test without { raw: true }.' })
 }
 
 /**
@@ -80,7 +64,7 @@ export const rawAnswerSchema: Schema<RawAnswer> = s.union([
  * What a test that used raw Playwright access loses (D32): `R7`, since its own typing through Playwright reaches the page
  * with no guard of Retest's behind it; `R8`, since the test can answer a dialog, keep a window or take a file picker
  * itself before Retest does; `calls`, since Retest records what the page did, not each call the test made through
- * Playwright; and `secrets`, since it is typed no secret.
+ * Playwright; and `secrets`, written by 0.6.0 and earlier and no longer written.
  */
 export type RawAccessLoss = 'R7' | 'R8' | 'calls' | 'secrets'
 
@@ -94,11 +78,9 @@ export const rawAccessRecordSchema: Schema<RawAccessRecord> = s.object({ loses: 
 
 /**
  * The stamp every test that used raw access carries: it loses all three.
- *
- * @example rawAccessStamp() // { loses: ['R7', 'R8', 'calls', 'secrets'] }
  */
 export function rawAccessStamp(): RawAccessRecord {
-  return { loses: ['R7', 'R8', 'calls', 'secrets'] }
+  return { loses: ['R7', 'R8', 'calls'] }
 }
 
 /** The first line every report shows under a test that used raw access. */
@@ -113,8 +95,6 @@ const lossWords: Readonly<Record<RawAccessLoss, string>> = {
 
 /**
  * What a test that used raw access lost, in one sentence for a report.
- *
- * @example describeRawAccess(rawAccessStamp()) // "R7's guard let the test's own typing through Playwright reach the page; R8 is not enforced for the dialogs, windows and file pickers the test took itself; Retest recorded what the page did, not each call the test made through Playwright; and the test was typed no secret."
  */
 export function describeRawAccess(record: RawAccessRecord): string {
   const words = record.loses.map((loss) => lossWords[loss])
