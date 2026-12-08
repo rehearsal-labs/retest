@@ -49,7 +49,7 @@ Run `npx retest install chromium`, which installs Playwright's `ffmpeg` beside t
 
 ## `retest list` options
 
-Arguments may name files or folders. A folder stands for every test file in it and below it; an empty folder is a usage error, a file inside a named folder is kept once, and a missing path says `<path> does not exist.`
+Arguments may name files or folders. A folder stands for every test file in it and below it; a folder with no test file is a usage error, a file inside a named folder runs once and whole, and a missing path says `<path> does not exist.`
 
 - `--config <path>`: config file (default `retest.config.ts`).
 - `--grep <text | /pattern/flags>`: keep tests whose full title contains `<text>` or matches `/pattern/flags`.

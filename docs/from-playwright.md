@@ -71,7 +71,7 @@ Still refused under `--playwright`:
 3. **Timeouts.** Default test timeout is 60 s and action timeout is 10 s (Playwright defaults to 30 s test and no action limit). Timeouts of `0` are refused.
 4. **Select and date inputs.** `select()` / `selectOption()` uses keyboard input on `<select>` elements, refuses ambiguous option matches, and sends nothing if already selected. Date/time/range/colour fills read back the field and fail if the browser rejected the value.
 5. **Close and properties.** `page.close()` always runs `beforeunload` handlers (`runBeforeUnload` is refused). `download.suggestedFilename` and `chooser.multiple` are properties, not methods.
-6. **Sign-in state and storage.** Use `test.setup('signed-in', ...)` and `{ state: 'signed-in' }` instead of `playwright.config.ts` project dependencies and `test.use({ storageState })`. For direct reads and writes on browsers in `.retest.ts` files, `page.context().cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `page.localStorage` and `page.sessionStorage` work without `secret()` ([Cookies and storage](reference/test-api.md#cookies-and-storage)).
+6. **Sign-in state and storage.** Use `test.setup('signed-in', ...)` and `{ state: 'signed-in' }` instead of `playwright.config.ts` project dependencies and `test.use({ storageState })`. For direct reads and writes on browsers in `.retest.ts` files, `page.context().cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `page.localStorage` and `page.sessionStorage` read and write browser state, and take no `secret()` ([Cookies and storage](reference/test-api.md#cookies-and-storage)).
 7. **Block hooks and fixtures.**
    `test.beforeAll`, `test.afterAll` and `test.extend` work in `.retest.ts` and `--playwright` files.
    Block hooks take no arguments.
@@ -84,7 +84,7 @@ Still refused under `--playwright`:
     Selector reads fail on several matches where Playwright reads the first, and `textContent()` never returns `null`.
     `page.mouse` refuses off-viewport points and presses on frames under R7.
     `page.request` restricts secrets under R1 and returns `set-cookie` and `set-cookie2` in `headers()`.
-    `page.touchscreen`, `context.clock` and `innerHTML` stay refused.
+    `page.touchscreen`, `context.clock` and `innerHTML` are refused.
     See [Test API reference](reference/test-api.md#mouse).
 
 ## Raw Playwright access

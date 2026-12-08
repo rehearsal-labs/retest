@@ -37,7 +37,8 @@ A test can combine one macOS app, one iOS simulator app and any number of web ap
 
 ### Prerequisites and build
 
-- macOS arm64 with the pinned Xcode and iOS simulator runtime installed. iOS simulator tests need a Mac with at least 4 CPU cores and skip on Macs with fewer (such as GitHub's 3-core `macos-26` runner, where a booting simulator slows process-table reads to up to 80 seconds). Mac-app tests run on macOS arm64, including GitHub's `macos-26` native CI shard.
+- macOS arm64 with the pinned Xcode and iOS simulator runtime installed.
+- Retest's own Mac-app tests run on GitHub's `macos-26` runner. Its own iOS simulator tests skip on Macs with fewer than 4 CPU cores: on that 3-core runner, a booting simulator made one reading of the process table take up to 80 seconds.
 - For macOS apps: Automation Mode enabled without interactive prompts, and Screen Recording permission granted to the terminal or agent running Retest (checked by `retest doctor`).
 - Build the pinned native executors locally from their checkouts with `npx retest install webdriveragent` and `npx retest install mac2`.
 - On Windows, iOS and macOS targets are refused at setup by name while web targets continue.

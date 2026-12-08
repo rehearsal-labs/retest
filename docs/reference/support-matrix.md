@@ -50,8 +50,8 @@ See [Conformance](../compatibility/conformance.md), [Firefox differences](../com
 
 | Platform | Status | Notes |
 | --- | --- | --- |
-| iOS simulator (WebDriverAgent) | Checked on iOS 26.5 simulator (macOS arm64) | Needs a Mac with at least 4 CPU cores (skips on 3-core CI runners); `swipe`, `keyboard.*` and `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real simulator |
-| iOS simulator (`agent-device` 0.21.36) | Checked on iOS 26.5 simulator (macOS arm64) | Needs a Mac with at least 4 CPU cores (skips on 3-core CI runners); R8 `dialog` not enforced (`notEnforced`); recording not built yet |
+| iOS simulator (WebDriverAgent) | Checked on iOS 26.5 simulator (macOS arm64) | Retest's own simulator tests skip on Macs with fewer than 4 CPU cores, such as 3-core CI runners; `swipe`, `keyboard.*` and `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real simulator |
+| iOS simulator (`agent-device` 0.21.36) | Checked on iOS 26.5 simulator (macOS arm64) | Retest's own simulator tests skip on Macs with fewer than 4 CPU cores, such as 3-core CI runners; R8 `dialog` not enforced (`notEnforced`); recording not built yet |
 | macOS apps (`appium-mac2-driver`) | Checked on macOS arm64 | Runs in CI on `macos-26`; `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
 | Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; `page.mouse`, `page.clock`, `page.request`, `page.localStorage` and `page.sessionStorage` refused by name; mocked responses, frames, Linux and packaged apps not yet checked |
 | Android (`agent-device` 0.21.36) | **Not yet checked** | Built and unit-tested against a stand-in only; never run on an emulator or device in the test suite; `secret()` refused under R1 |

@@ -84,7 +84,7 @@ Each session diagnostics artifact is JSONL (`capture.started`, records in arriva
 
 ## Pictures and secrets
 
-Retest writes known secrets as `{{name}}` in text files, never in pictures or video. Retest keeps every frame of a sign-in recording, and step pictures continue for people.
+Retest writes known secrets as `{{name}}` in text files. Pictures and videos show the screen as it was. A recording keeps every frame of a sign-in, and step pictures go on, for people.
 
 - **Per-app rules (`pixels.<app>`):** `screenshots: 'allowed' | 'never'` and `recordings: 'allowed' | 'never'`. Refused captures are omitted and recorded. An AI check whose picture or frames are refused ends `error`.
 - **The guard on pictures:** a secret fill turns the guard on for its session before the first key. It comes off only if this fill turned it on (and no later secret fill began) and the driver proves the field hides its text or no input was sent. A driver that says nothing counts as showing it. A fill that fails after keys were sent keeps the guard on.
@@ -93,5 +93,5 @@ Retest writes known secrets as `{{name}}` in text files, never in pictures or vi
 - **Evidence and AI checks:** keeping a failure picture out for this guard leaves attempt evidence `complete`. An AI check refused its screenshot or recording frames ends with verdict `error` and `Retest took no picture of <app> because a secret it typed may show there.` A one-time code from an inbox does not turn the guard on.
 - **Removed settings:** `recording.nativeWithholding` is refused (`is no longer read because Retest withholds no pixels now, so remove it`), and `RETEST_NATIVE_WITHHOLDING` is no longer read.
 - **Step pictures:** in recorded runs, a failed attempt keeps the picture and page tree for up to its last 200 steps whenever `pixels.<app>.screenshots` allows screenshots.
-- **0.6.0 run folders:** Retest no longer writes `capture.withheld`, `capture.resumed`, `capture.masked_entry`, `capture.native_entry`, the `pixels_withheld` gap reason, `frames.withheld`, `withheld` stretch counts, `valueWithheld`, `textWithheld`, `unread` (on trees) or read `details.withheld`. Run folders written by 0.6.0 still read, and `retest inspect` still prints `"its value withheld"` for them.
+- **0.6.0 run folders:** Retest no longer writes `capture.withheld`, `capture.resumed`, `capture.masked_entry`, `capture.native_entry`, the `pixels_withheld` gap reason, `frames.withheld`, `withheld` stretch counts, `valueWithheld`, `textWithheld`, `unread` (on trees) or `details.withheld` on an agent's refused frame. Run folders written by 0.6.0 still read, and `retest inspect` still prints `"its value withheld"` for them.
 - **Limits:** Retest does not hide secrets drawn on screen in videos or step pictures. Keep run folders where secrets can be stored safely.

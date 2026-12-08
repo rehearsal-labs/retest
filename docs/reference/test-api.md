@@ -234,7 +234,7 @@ await page.context().setStorageState('states/saved.json')
   - Invalid JSON: `page.context().setStorageState() could not read <path>: the file is not JSON.`
   - Non-object JSON: `page.context().setStorageState() could not read <path>: the file does not hold a state object.`
   - Write failure: `page.context().storageState() could not write <path>: <reason>.`
-- Saved sign-in states (`test.setup()`, `{ state }`) did not change.
+- To start a test signed in, save a state with `test.setup()` and pass `{ state }` ([Sign-in state](../write.md#sign-in-state)).
 
 ## Reads and waits
 

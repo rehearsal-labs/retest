@@ -73,7 +73,6 @@ A file whose tests each have one target stays in one process.
 Module state in a test file is not shared between targets.
 A run takes about as long as its slowest browser.
 Measured on one Mac with a shop app's five tests: one browser took 8.7 s and three browsers took 12.1 s.
-Before 0.7 the three browsers took about 28 s.
 
 ```ts
 // retest.config.ts
@@ -225,7 +224,7 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 - `--output <dir>`: write the run folder to `<dir>` (must be empty or new) instead of `.retest/runs/<time>`.
 - `--update-screenshots`: rewrite baselines for every `toHaveScreenshot()` check in the run.
 
-The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, adding a `Setups` row when the run has setups. `result.json`, `events.jsonl` and `junit.xml` still count setups with tests.
+The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, adding a `Setups` row when the run has setups. `result.json`, `events.jsonl` and `junit.xml` count setups with tests.
 
 ## Strict runs and warnings
 

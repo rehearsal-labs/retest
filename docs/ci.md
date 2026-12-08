@@ -15,7 +15,7 @@ This writes `.github/workflows/retest.yml`. It checks out the repository, sets u
 Before pushing that workflow to GitHub:
 
 1. **Pass secrets in `env:`** for every `env('VAR')` secret and judge credential declared in `retest.config.ts`. Missing secret variables stop the run with exit 2 before any test starts.
-2. **Strict mode is on by default.** Any test that passed with a rule warning exits 2. `{ raw: true }` tests still run and are listed apart as "passed with raw access". Pass `--no-strict` or set `strict: false` in `retest.config.ts` only if you want warned runs to exit 0.
+2. **Strict mode is on by default.** Any test that passed with a rule warning exits 2. `{ raw: true }` tests run too, and are listed apart as "passed with raw access". Pass `--no-strict` or set `strict: false` in `retest.config.ts` only if you want warned runs to exit 0.
 3. **Keep the AppArmor step on Ubuntu 24.04** when running `chromium()` outside Docker (added by `init --ci github`), or run inside Docker with the seccomp profile below.
 
 Example workflow with secrets:
