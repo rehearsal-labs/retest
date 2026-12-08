@@ -100,8 +100,8 @@ Arguments may name files or folders. A folder stands for every test file in it a
 | Code | Meaning |
 | --- | --- |
 | `0` | Passed or unsteady, and cleaned up (or read/installed/listed cleanly). |
-| `1` | One or more tests failed a check, host check, required AI check, strict diagnostics rule or `session try` line. |
-| `2` | Usage error, invalid config, missing secret, missing browser/build, collection/setup/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). |
+| `1` | One or more tests failed a check, host check, required AI check, strict diagnostics rule or `session try` line, or called a Retest API wrongly (a `usage` failure inside a test, such as a `secret()` where none may go). |
+| `2` | Usage error on the command line, invalid config, a test's call to an API Retest leaves out (`unsupported`, such as `page.evaluate()`), missing secret, missing browser/build, collection/setup/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). |
 | `130` | Interrupted by SIGINT (Ctrl+C) or programmatic stop. |
 | `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
 
