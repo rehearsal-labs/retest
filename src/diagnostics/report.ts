@@ -39,8 +39,9 @@ export function diagnosticsCardLines(summaries: readonly DiagnosticsSummary[], r
 /**
  * The run's diagnostics in a few counts, across every test: what the pages did that is worth a look (runtime errors,
  * console errors, HTTP error responses, failed requests), the sessions whose capture was partial or unavailable, the
- * pages Retest does not capture, such as popups, and the records cut to their limit. Undefined when there is nothing to tell, so a run whose every capture is complete and
- * quiet prints nothing here, and one whose driver collects nothing says so.
+ * pages Retest does not capture, such as popups, and the records cut to their limit. Undefined when there is nothing to
+ * tell, so a run whose every capture is complete and quiet prints nothing here, and one whose driver collects nothing
+ * says so.
  *
  * @example diagnosticsTotals(tests) // ['1 runtime error', '2 HTTP errors', '1 partial capture']
  */

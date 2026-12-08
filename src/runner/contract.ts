@@ -218,8 +218,7 @@ export type RunOptions = {
 }
 
 /**
- * Where the recorder's ffmpeg is: `ffmpeg`, or `executable` when absent. A run
- * that records nothing never reads it.
+ * Where the recorder's ffmpeg is: `ffmpeg`, or `executable` when absent. A run that records nothing never reads it.
  */
 export type MediaLocation = { readonly executable: string; readonly ffmpeg?: string }
 

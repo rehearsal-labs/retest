@@ -85,7 +85,8 @@ export type RunEvidenceStatus = EvidenceStatus & {
 
 /**
  * Every frame a recording's source delivered, and what the runner did with it: `sent` to the media process, `dropped`
- * because the pipe was full, `notSent` because the recording was not taking frames, `withheld` by 0.6.0's pixel policy, or `refused` before sending for breaking a rule of the media protocol. `delivered` is the sum of the rest.
+ * because the pipe was full, `notSent` because the recording was not taking frames, `withheld` by 0.6.0's pixel policy,
+ * or `refused` before sending for breaking a rule of the media protocol. `delivered` is the sum of the rest.
  */
 export type RecordingFrames = { delivered: number; sent: number; dropped: number; notSent: number; withheld?: number; refused: number }
 
@@ -132,13 +133,14 @@ export type RecordingVideo = { codec: 'h264' | 'vp8' | 'vp9'; container: 'mp4' |
 /**
  * One recording of one app session in one attempt, as it ended. Its identity is the run's (the event's `runId`), the
  * attempt's, the test's, the app's and the session's; `sequence` numbers the session's recordings from 1, and
- * `recordingId` is unique in the run. `status` and `gaps` are its evidence. `path` is the video, a reference relative to
- * the run folder, present only when a usable file exists; `partialPath` names a partial file the media process kept
- * instead. `source` and `mode` say what captured the frames, `frames` what the runner did with them and `media` what the
- * media process did with those that reached it. `withheld`, from 0.6.0 and earlier, counts the stretches the pixel policy
- * withheld and their length in all. `clock` lays the run's events over the video. `stoppedBy` says what ended the capture. `removed` says
- * retention removed the video once its attempt passed, as a config that keeps only failures asks; `path` says where it
- * was, and an `artifact.removed` event confirmed it went. `removalPending` names a request with no completion.
+ * `recordingId` is unique in the run. `status` and `gaps` are its evidence. `path` is the video, a reference relative
+ * to the run folder, present only when a usable file exists; `partialPath` names a partial file the media process kept
+ * instead. `source` and `mode` say what captured the frames, `frames` what the runner did with them and `media` what
+ * the media process did with those that reached it. `withheld`, from 0.6.0 and earlier, counts the stretches the pixel
+ * policy withheld and their length in all. `clock` lays the run's events over the video. `stoppedBy` says what ended
+ * the capture. `removed` says retention removed the video once its attempt passed, as a config that keeps only failures
+ * asks; `path` says where it was, and an `artifact.removed` event confirmed it went. `removalPending` names a request
+ * with no completion.
  */
 export type RecordingRecord = {
   recordingId: string

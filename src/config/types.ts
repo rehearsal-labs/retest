@@ -400,7 +400,8 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  * - `pixels` says, by app, whether screenshots and recordings may be taken at all.
  * - `strict`: the run counts only clean proof. A test that passed with a rule's warning, as one that checked nothing on
  *   the page does, stops the run with exit code 2; an advisory AI check's warning stays advisory. True by default.
- *   False lets a warned run pass, its warnings printed under each test and at the end. It is not the diagnostics block's `strict`, which names what fails a test.
+ *   False lets a warned run pass, its warnings printed under each test and at the end. It is not the diagnostics
+ *   block's `strict`, which names what fails a test.
  * - `retries`: how many times a test that failed or ended in an error runs again; 0 by default. A test that passes on a
  *   retry is unsteady, never passed: it keeps its first failure and does not fail the run.
  */

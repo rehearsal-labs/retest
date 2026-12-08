@@ -229,10 +229,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   /**
    * A command only a capable driver takes, run as every command is, within `timeoutMs`: `focus`, `blur` and
-   * `scrollIntoView` (actions-focus.ts), the wait for a load state (runtime-load-states.ts), and the mouse, the clock and
-   * a request (actions-calls.ts). With `key`, the
-   * element the runner judged before the action, the command acts on that node or on none, as
-   * `dispatchTo` holds an action to it.
+   * `scrollIntoView` (actions-focus.ts), the wait for a load state (runtime-load-states.ts), and the mouse, the clock
+   * and a request (actions-calls.ts). With `key`, the element the runner judged before the action, the command acts on
+   * that node or on none, as `dispatchTo` holds an action to it.
    */
   async executeAdded(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number, key?: string): Promise<CommandResult> {
     const described = describeAdded(command)
