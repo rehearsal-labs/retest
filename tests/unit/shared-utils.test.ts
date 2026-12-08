@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { Session } from '../../fixtures/cross-platform/service/accounts.ts'
-import type { SyncPolicy, TaskView } from '../../fixtures/cross-platform/service/store.ts'
+import type { Session } from '../fixtures/cross-platform/service/accounts.ts'
+import type { SyncPolicy, TaskView } from '../fixtures/cross-platform/service/store.ts'
 import type { OutputRedactor } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/native/processes.ts'
 import type { RgbaImage } from '../../src/shared/png.ts'
@@ -27,7 +27,7 @@ import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
 import { crc32, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
-import { TaskStore } from '../../fixtures/cross-platform/service/store.ts'
+import { TaskStore } from '../fixtures/cross-platform/service/store.ts'
 import { CliError } from '../../src/cli/errors.ts'
 import { readSkill, readTopic, skillFolder, topicNames } from '../../src/cli/init/skill.ts'
 import { compilerErrorLines } from '../../src/cli/install/compiler-errors.ts'
@@ -197,7 +197,7 @@ describe('png', () => {
   })
 
   test('real screenshots from Chrome, Firefox and WebKit read as the native decoder reads them, and survive a round trip', () => {
-    const folder = new URL('../../fixtures/evaluation-corpus/captures/screenshots/', import.meta.url)
+    const folder = new URL('../fixtures/evaluation-corpus/captures/screenshots/', import.meta.url)
     for (const name of ['chromium-saved.png', 'firefox-saved.png', 'webkit-saved.png']) {
       const bytes = readFileSync(new URL(name, folder))
       const picture = readPng(bytes)

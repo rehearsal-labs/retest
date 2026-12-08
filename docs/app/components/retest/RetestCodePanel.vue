@@ -122,7 +122,7 @@ test('saves a task', async ({ page }) => {
 
 // What `npx retest run tests/task.retest.ts` printed when the browser test
 // passed: Retest 0.7.0, the quick start's config (`web: chrome()`), headless
-// Google Chrome and the task app from fixtures/task-app, on 9 December 2026.
+// Google Chrome and the task app from tests/fixtures/task-app, on 9 December 2026.
 // Its text and spacing are the reporter's, unchanged. The times are that one
 // run's, not a benchmark figure, and the run folder is shortened where the
 // README shortens it. The blank line Retest prints before the header and the

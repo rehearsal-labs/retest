@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { startTaskApp } from '../fixtures/task-app/server.ts'
+import { startTaskApp } from '../tests/fixtures/task-app/server.ts'
 import { configFileName, loadConfig } from '../src/config/load.ts'
 import { capturedCounts } from '../src/protocol/diagnostics.ts'
 import { defaultTimeouts } from '../src/protocol/timeouts.ts'

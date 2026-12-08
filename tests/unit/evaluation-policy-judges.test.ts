@@ -587,7 +587,7 @@ test('a test', async () => {
 
 describe('evaluation secret pixel policy', () => {
   const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
-  const png = readFileSync(new URL('../../fixtures/evaluation-corpus/captures/screenshots/chromium-saved.png', import.meta.url))
+  const png = readFileSync(new URL('../fixtures/evaluation-corpus/captures/screenshots/chromium-saved.png', import.meta.url))
 
   for (const masks of [true, false] as const) {
     test(`a secret typed into a field that ${masks ? 'masks its text leaves the screenshot to the judge' : 'shows its text gives the judge no screenshot'}`, async (t) => {

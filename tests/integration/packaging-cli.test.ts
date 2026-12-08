@@ -346,7 +346,7 @@ describe('cli harness', () => {
 
 describe('packed package and consumer loading', () => {
   const packageName = '@rehearsal-labs/retest'
-  const consumerFixtures = join(repositoryRoot, 'fixtures/consumers')
+  const consumerFixtures = join(repositoryRoot, 'tests/fixtures/consumers')
   const consumerNames = ['everyday', 'plain', 'unsupported'] as const
   const collectionTimeouts = 'collection=15000'
   const tar = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
@@ -611,7 +611,7 @@ test('checks a locator like a value', async ({ page }) => {
       assert.equal(app.submissions(), 1)
       const { timeouts: runBudgets } = onlyEvent(run.events, 'run.started').options
       assert.deepEqual([runBudgets.action, runBudgets.assertion, runBudgets.test], [5000, 3000, 30_000])
-      assertSucceeded(checked, 'TypeScript 6 on fixtures/consumers/everyday')
+      assertSucceeded(checked, 'TypeScript 6 on tests/fixtures/consumers/everyday')
     })
 
     test('a failed check and a thrown error name the TypeScript line, column and stack of the file they happened in', async (t) => {

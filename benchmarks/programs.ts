@@ -109,7 +109,7 @@ export type Service = {
  * Starts a server program and waits for the address it prints on its first line. The server is ended when the
  * harness exits, however it exits.
  *
- * @example const app = await startService(process.execPath, ['fixtures/task-app/cli.ts'], '/work')
+ * @example const app = await startService(process.execPath, ['tests/fixtures/task-app/cli.ts'], '/work')
  */
 export function startService(file: string, args: readonly string[], cwd: string): Promise<Service> {
   return new Promise((resolve, reject) => {

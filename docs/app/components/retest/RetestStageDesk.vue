@@ -1,5 +1,5 @@
 <template>
-  <!-- TaskDesk, the fixture's Mac app (fixtures/cross-platform/macos/TaskDesk/
+  <!-- TaskDesk, the fixture's Mac app (tests/fixtures/cross-platform/macos/TaskDesk/
        DeskView.swift), in its window: the sign-in form, then a field for a
        task's id, Show, the task shown with its state, and the account's tasks
        under it, listed only where the window is wide enough to keep their

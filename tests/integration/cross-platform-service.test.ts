@@ -1,8 +1,8 @@
 import type { ChildProcess } from 'node:child_process'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { TestContext } from 'node:test'
-import type { RequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
-import type { TaskView } from '../../fixtures/cross-platform/service/store.ts'
+import type { RequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
+import type { TaskView } from '../fixtures/cross-platform/service/store.ts'
 import type { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -13,9 +13,9 @@ import { createServer, request as httpRequest } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { formatRequestLine, parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
-import { ASSIGNED_ID_PATTERN, SEEDED_TASKS } from '../../fixtures/cross-platform/service/store.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { formatRequestLine, parseRequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
+import { ASSIGNED_ID_PATTERN, SEEDED_TASKS } from '../fixtures/cross-platform/service/store.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { consolesDetached, holdLaunch, launchesHeldByJob, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -27,13 +27,13 @@ import { endService } from './service-teardown.ts'
 // tasks by id, the sync delay, broken sync for every client or one, merged changes, reset, the state file, both
 // request logs and the guards against other sites. Then the Swift both native apps compile, built and run on macOS,
 // and Retest on real Chrome against the service's web front end. The apps themselves are built and launched by hand,
-// as fixtures/cross-platform/README.md describes.
+// as tests/fixtures/cross-platform/README.md describes.
 
-const serverScript = join(repositoryRoot, 'fixtures/cross-platform/service/server.ts')
-const webTests = 'fixtures/cross-platform/tests/web-tasks.retest.ts'
-const raceTests = 'fixtures/cross-platform/tests/web-save-race.retest.ts'
-const webConfig = 'fixtures/cross-platform/tests/retest.config.ts'
-const swiftFiles = ['ServiceSettings.swift', 'TaskServiceClient.swift', 'WindowFrame.swift', 'checks/main.swift'].map((file) => join(repositoryRoot, 'fixtures/cross-platform/shared', file))
+const serverScript = join(repositoryRoot, 'tests/fixtures/cross-platform/service/server.ts')
+const webTests = 'tests/fixtures/cross-platform/tests/web-tasks.retest.ts'
+const raceTests = 'tests/fixtures/cross-platform/tests/web-save-race.retest.ts'
+const webConfig = 'tests/fixtures/cross-platform/tests/retest.config.ts'
+const swiftFiles = ['ServiceSettings.swift', 'TaskServiceClient.swift', 'WindowFrame.swift', 'checks/main.swift'].map((file) => join(repositoryRoot, 'tests/fixtures/cross-platform/shared', file))
 const passwordVariable = 'RETEST_CROSS_PLATFORM_PASSWORD'
 
 /** How long any one answer, start or stop may take before the test fails naming it. */

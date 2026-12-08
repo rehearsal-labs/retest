@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
 import { AttemptEvaluations } from '../../src/evaluation/attempt.ts'
 import { CallBudget, defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
 import { sha256 } from '../../src/evaluation/evidence.ts'
@@ -37,7 +37,7 @@ const out = resolve(process.env['RETEST_NATIVE_DIAGNOSTICS_OUT'] ?? '/tmp/retest
 await mkdir(out, { recursive: true })
 
 async function service(folder: string): Promise<{ url: string; stop(): Promise<void> }> {
-  const child = spawn(process.execPath, ['--conditions=retest-source', 'fixtures/cross-platform/service/server.ts', '--port', '0', '--network-log', join(folder, 'service-network.jsonl')], { cwd: resolve('.'), env: {}, stdio: ['ignore', 'pipe', 'ignore'] })
+  const child = spawn(process.execPath, ['--conditions=retest-source', 'tests/fixtures/cross-platform/service/server.ts', '--port', '0', '--network-log', join(folder, 'service-network.jsonl')], { cwd: resolve('.'), env: {}, stdio: ['ignore', 'pipe', 'ignore'] })
   const address = new Promise<string>((resolve, reject) => { let line = ''; child.stdout.setEncoding('utf8').on('data', (chunk: string) => { if (line.includes('\n')) return; line += chunk; if (line.includes('\n')) { const url = line.split('\n')[0] ?? ''; /^http:\/\/127\.0\.0\.1:\d+$/.test(url) ? resolve(url) : reject(new Error('The fixture service gave no address.')) } }); child.once('error', () => reject(new Error('The fixture service did not start.'))); child.once('exit', () => reject(new Error('The fixture service ended.'))) })
   if (child.pid === undefined) throw new Error('The fixture service launch names no pid.')
   const reading = await commandOf(systemTools, child.pid)

@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { RequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import type { RequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
@@ -10,9 +10,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { CLIENT_HEADER } from '../../fixtures/cross-platform/service/clients.ts'
-import { parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { CLIENT_HEADER } from '../fixtures/cross-platform/service/clients.ts'
+import { parseRequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import { nativePins } from '../../src/native/executors.ts'
 import { listSimulators } from '../../src/native/ios-simulator.ts'
 import { systemTools } from '../../src/native/processes.ts'
@@ -31,8 +31,8 @@ import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp, within } fr
 // the heavy-gate lock.
 
 const unverified = (await nativeSkipReason('ios-simulator')) ?? (await nativeSkipReason('macos'))
-const serverScript = join(repositoryRoot, 'fixtures/cross-platform/service/server.ts')
-const flowFile = join(repositoryRoot, 'fixtures/cross-platform/tests/reference-flow.retest.ts')
+const serverScript = join(repositoryRoot, 'tests/fixtures/cross-platform/service/server.ts')
+const flowFile = join(repositoryRoot, 'tests/fixtures/cross-platform/tests/reference-flow.retest.ts')
 const flowName = 'creates a task on the phone, marks that task done on the web and sees it done on the desk, by its id'
 const taskDeskExecutable = '/TaskDesk.app/Contents/MacOS/TaskDesk'
 const runnerApp = nativePins.executors.webdriveragent.runnerApp

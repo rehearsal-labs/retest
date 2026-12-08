@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { readCorpus } from '../fixtures/evaluation-corpus/runner/cases.ts'
-import { runCorpus } from '../fixtures/evaluation-corpus/runner/run.ts'
-import { describeSummary, summarize } from '../fixtures/evaluation-corpus/runner/score.ts'
+import { readCorpus } from '../tests/fixtures/evaluation-corpus/runner/cases.ts'
+import { runCorpus } from '../tests/fixtures/evaluation-corpus/runner/run.ts'
+import { describeSummary, summarize } from '../tests/fixtures/evaluation-corpus/runner/score.ts'
 import { loadConfig } from '../src/config/load.ts'
 import { Judges } from '../src/evaluation/judges.ts'
 import { Redactor } from '../src/runner/redactor.ts'
@@ -14,7 +14,7 @@ import { Redactor } from '../src/runner/redactor.ts'
 // gates of the evaluation contract. The judge is loaded as a run loads it: its adapter from the config, its credentials
 // from the environment this command runs in, never from a file. From the Retest root:
 //
-//   node --conditions=retest-source scripts/run-evaluation-corpus.ts --config fixtures/evaluation-corpus/judges/retest.config.ts --judge perfect
+//   node --conditions=retest-source scripts/run-evaluation-corpus.ts --config tests/fixtures/evaluation-corpus/judges/retest.config.ts --judge perfect
 //
 // Exit status: 0 when both gates are met, 1 when either is not, 2 when the corpus could not be run at all. A met gate
 // is provisional while any label awaits the founder's review, and the summary says so.

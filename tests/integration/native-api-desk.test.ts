@@ -4,8 +4,8 @@ import { cp, mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { startTaskService } from '../fixtures/cross-platform/service/task-service.ts'
 import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { budgets, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, processesWith, taskDeskApp } from './native-harness.ts'
@@ -17,7 +17,7 @@ async function runDesk(t: TestContext, paired: boolean) {
   t.after(() => service.close())
   const account = SEEDED_ACCOUNTS.find((entry) => entry.id === 'ada')
   assert.ok(account !== undefined)
-  const source = await readFile(join(repositoryRoot, `fixtures/cross-platform/tests/${paired ? 'native-desk-web' : 'native-desk'}.retest.ts`), 'utf8')
+  const source = await readFile(join(repositoryRoot, `tests/fixtures/cross-platform/tests/${paired ? 'native-desk-web' : 'native-desk'}.retest.ts`), 'utf8')
   const root = await writeProject(t, {
     'desk.retest.ts': source,
     'retest.config.ts': `import { chrome, defineConfig, env } from '@rehearsal-labs/retest'

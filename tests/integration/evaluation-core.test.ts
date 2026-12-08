@@ -1,4 +1,4 @@
-import type { Judgment, Summary } from '../../fixtures/evaluation-corpus/runner/score.ts'
+import type { Judgment, Summary } from '../fixtures/evaluation-corpus/runner/score.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { readCorpus } from '../../fixtures/evaluation-corpus/runner/cases.ts'
+import { readCorpus } from '../fixtures/evaluation-corpus/runner/cases.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
@@ -226,7 +226,7 @@ test('non-recording CLI screenshot check after a secret typed into a password fi
 
 const runExec = promisify(execFile)
 const repoRoot = resolve(import.meta.dirname, '..', '..')
-const corpusConfig = join(repoRoot, 'fixtures', 'evaluation-corpus', 'judges', 'retest.config.ts')
+const corpusConfig = join(repoRoot, 'tests', 'fixtures', 'evaluation-corpus', 'judges', 'retest.config.ts')
 const corpus = readCorpus()
 const labels = new Map(corpus.cases.map((each) => [each.id, each.label]))
 const corpusScratch = mkdtempSync(join(tmpdir(), 'retest-corpus-test-'))

@@ -1,6 +1,6 @@
 import { app, chrome, chromium, defineConfig, env } from '@rehearsal-labs/retest'
 
-// Every app opens the task app from fixtures/task-app. Start it with `node fixtures/task-app/cli.ts` and put
+// Every app opens the task app from tests/fixtures/task-app. Start it with `node tests/fixtures/task-app/cli.ts` and put
 // the address it prints in TASK_APP_URL.
 const baseUrl = process.env['TASK_APP_URL'] ?? 'http://127.0.0.1:4173'
 

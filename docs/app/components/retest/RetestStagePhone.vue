@@ -1,6 +1,6 @@
 <template>
   <!-- TaskPhone on an iPhone simulator, as the fixture app draws itself
-       (fixtures/cross-platform/ios/TaskPhone/PhoneView.swift): one form of
+       (tests/fixtures/cross-platform/ios/TaskPhone/PhoneView.swift): one form of
        grouped rows under the app's name. Signed out it asks for the account
        and the password; signed in it takes a new task's title and shows the
        task it created. Below the widest layout the signed-in rows are left

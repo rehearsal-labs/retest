@@ -73,7 +73,7 @@ function processesNaming(path: string): string {
 
 // Part 1: Electron popups.
 
-const windowsFixtureApp = join(repositoryRoot, 'fixtures/electron-windows')
+const windowsFixtureApp = join(repositoryRoot, 'tests/fixtures/electron-windows')
 const addressOf = (name: string): string => pathToFileURL(join(windowsFixtureApp, 'renderer', name)).href
 const popupPassword = 'electron-popup-secret-3f9a'
 
@@ -289,7 +289,7 @@ test('page.popup() gives a test the windows an Electron app opens, from its docu
 
 // Part 2: Electron downloads.
 
-const downloadsFixtureApp = join(repositoryRoot, 'fixtures/electron-downloads')
+const downloadsFixtureApp = join(repositoryRoot, 'tests/fixtures/electron-downloads')
 const csv = 'id,title\nt1,Release checklist\nt2,Write notes\n'
 const downloadToken = 'tok-electron-download-3b9e71c4'
 const downloadId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.crdownload)?$/

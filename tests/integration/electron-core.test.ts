@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { RequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import type { RequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import type { WindowsRecord } from '../../src/driver/electron.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
@@ -10,8 +10,8 @@ import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { parseRequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
@@ -37,7 +37,7 @@ const reachUnverified =
     ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), so no Electron app was run'
     : unverified
 const missingBinary = `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary.`
-const fixtureApp = join(repositoryRoot, 'fixtures/electron')
+const fixtureApp = join(repositoryRoot, 'tests/fixtures/electron')
 const firstPage = pathToFileURL(join(fixtureApp, 'renderer/index.html')).href
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
 const judgeKey = 'judge-key-for-the-electron-run-5c2e'
@@ -548,7 +548,7 @@ test("an Electron app's first window is captured and recorded, a second window i
 
 // Electron + Web cross-app flow against the cross-platform fixture service.
 
-const serverScript = join(repositoryRoot, 'fixtures/cross-platform/service/server.ts')
+const serverScript = join(repositoryRoot, 'tests/fixtures/cross-platform/service/server.ts')
 const [ada] = SEEDED_ACCOUNTS
 assert.ok(ada !== undefined && ada.id === 'ada')
 const flowPassword = ada.password

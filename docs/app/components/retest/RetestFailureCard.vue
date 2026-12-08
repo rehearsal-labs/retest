@@ -7,7 +7,7 @@ import { colourCardLine } from './RetestTerminalLines.vue';
 
 // What `npx retest run examples/task.retest.ts` printed for the README's task
 // test with Retest 0.7.0, the quick start's config (`web: chrome()`) and
-// headless Google Chrome, against fixtures/task-app in its broken mode, which
+// headless Google Chrome, against tests/fixtures/task-app in its broken mode, which
 // drops the last letter of the saved title. The inspect view beside it reads
 // this run's folder. The header and the test's line above the card are left
 // out; the rest is Retest's text and spacing, unchanged. The page only colours

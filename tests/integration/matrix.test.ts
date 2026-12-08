@@ -373,7 +373,7 @@ test('empty selection: a missing file stops before any run starts, exits 2 and n
   const run = await runRetest(t, { files: [scenario('does-not-exist')] })
 
   assert.equal(run.exit.code, 2)
-  assert.match(run.stderr, /fixtures\/tests\/does-not-exist\.retest\.ts does not exist\./)
+  assert.match(run.stderr, /tests\/fixtures\/tests\/does-not-exist\.retest\.ts does not exist\./)
   assert.equal(run.stdout, '')
   assert.equal(existsSync(run.output), false, 'no run folder was made')
 })

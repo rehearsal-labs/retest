@@ -11,7 +11,7 @@ import { homedir, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE } from '../../fixtures/task-app/files-page.ts'
+import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE } from '../fixtures/task-app/files-page.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { inspectorFuseOff, launchElectron, packagedAppRefusal } from '../../src/driver/playwright/electron.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
@@ -37,7 +37,7 @@ const unverified =
     : process.platform !== 'darwin' && givenBinary === undefined
       ? `unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build on ${process.platform}, so no Electron app was run`
       : false
-const fixtureApp = join(repositoryRoot, 'fixtures/electron')
+const fixtureApp = join(repositoryRoot, 'tests/fixtures/electron')
 const firstPage = pathToFileURL(join(fixtureApp, 'renderer/index.html')).href
 const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'latin1')
 
@@ -361,7 +361,7 @@ test('a window the main process makes goes to a wait once an action reached the 
 
 test("a window an Electron window's document opens with window.open goes to the wait its click armed", { timeout: 120_000, skip: unverified }, async (t) => {
   const folder = await scratchFolder(t, 'retest-b8-open-')
-  const windowsApp = join(repositoryRoot, 'fixtures/electron-windows')
+  const windowsApp = join(repositoryRoot, 'tests/fixtures/electron-windows')
   const app = await launched(t, launchOptions(folder, { appPath: windowsApp }))
   const page = await app.newPage({}, defaultTimeouts.setup)
   assert.ok(page.armPopup !== undefined)
@@ -384,7 +384,7 @@ test("a window an Electron window's document opens with window.open goes to the 
 
 test('a first window in a session of its own refuses a wait for its downloads by name', { timeout: 120_000, skip: unverified }, async (t) => {
   const folder = await scratchFolder(t, 'retest-b8-partition-')
-  const downloadsApp = join(repositoryRoot, 'fixtures/electron-downloads')
+  const downloadsApp = join(repositoryRoot, 'tests/fixtures/electron-downloads')
   const app = await launched(t, launchOptions(folder, { appPath: downloadsApp, args: ['--files=http://127.0.0.1:9', '--partition=retest-b8'] }))
   const downloads = join(folder, 'downloads')
   mkdirSync(downloads)

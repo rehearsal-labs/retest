@@ -77,7 +77,7 @@
     "node_modules/**",
     ".retest/**",
     ".claude/**",
-    "fixtures/**",
+    "tests/fixtures/**",
     "examples/**",
     "media/**",
     "supervisor/**",

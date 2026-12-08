@@ -6,9 +6,9 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { layoutPage } from '../../fixtures/layout/page.ts'
-import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
-import { startTaskApp } from '../../fixtures/task-app/server.ts'
+import { layoutPage } from '../fixtures/layout/page.ts'
+import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../fixtures/task-app/files-page.ts'
+import { startTaskApp } from '../fixtures/task-app/server.ts'
 import { resultFile } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { readPng } from '../../src/shared/png.ts'
@@ -703,7 +703,7 @@ export default defineConfig({
   test('an Electron window refuses a locator inside a frame by name, and sends it nothing', { skip: noElectron }, async (t) => {
     const config = `import { defineConfig, electron } from '@rehearsal-labs/retest'
 
-export default defineConfig({ apps: { desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(repositoryRoot, 'fixtures/electron'))} }) } })
+export default defineConfig({ apps: { desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(repositoryRoot, 'tests/fixtures/electron'))} }) } })
 `
     const tests = `import { test } from '@rehearsal-labs/retest'
 

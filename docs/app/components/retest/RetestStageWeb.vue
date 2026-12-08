@@ -1,6 +1,6 @@
 <template>
   <!-- The tasks web app in a Chrome window, as the fixture serves it
-       (fixtures/cross-platform/web): a blank tab until the test opens the app,
+       (tests/fixtures/cross-platform/web): a blank tab until the test opens the app,
        then the sign-in form, the account's tasks with their ids, and the task
        page with its Done box and Save. Titles repeat on purpose, so the test
        opens the one task whose id the service assigned, and reads that id

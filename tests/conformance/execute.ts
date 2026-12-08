@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { TaskApp } from '../../fixtures/task-app/server.ts'
+import type { TaskApp } from '../fixtures/task-app/server.ts'
 import type { ExitCode, RetestEvent, RunStatus, TestStatus } from '../../src/protocol/events.ts'
 import type { FailureClass } from '../../src/protocol/failures.ts'
 import type { TestResult } from '../../src/protocol/result.ts'
@@ -12,11 +12,11 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { conformanceVariables } from '../../fixtures/conformance/config.ts'
-import { HELD_ENABLE_PATH } from '../../fixtures/task-app/lookup-routes.ts'
-import { startTaskApp } from '../../fixtures/task-app/server.ts'
-import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { WORKFLOW_PASSWORD, WORKFLOW_SESSION_COOKIE } from '../../fixtures/task-app/workflow-sign-in-page.ts'
+import { conformanceVariables } from '../fixtures/conformance/config.ts'
+import { HELD_ENABLE_PATH } from '../fixtures/task-app/lookup-routes.ts'
+import { startTaskApp } from '../fixtures/task-app/server.ts'
+import { TASK_APP_PASSWORD } from '../fixtures/task-app/sign-in.ts'
+import { WORKFLOW_PASSWORD, WORKFLOW_SESSION_COOKIE } from '../fixtures/task-app/workflow-sign-in-page.ts'
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { conformanceDifferences } from '../integration/engine-differences.ts'
@@ -42,11 +42,11 @@ import { engineNames, engineSetup, targetNames } from './engines.ts'
 import { assertNothingLeft, endRun, RunProcess } from './process.ts'
 
 // Runs the fixed conformance cases on one engine: each group of `cases.ts` as one run of its folder under
-// `fixtures/conformance/`, through Retest's CLI from source or a host program, against a task app or app server this
+// `tests/fixtures/conformance/`, through Retest's CLI from source or a host program, against a task app or app server this
 // process starts, then reads each run's own record and compares every case with its declared outcome. Nothing here
 // judges a case from what a test printed: only the run folder, the run's events and the apps' own counters.
 
-const fixturesRoot = join(repositoryRoot, 'fixtures/conformance')
+const fixturesRoot = join(repositoryRoot, 'tests/fixtures/conformance')
 
 /** Behavior cases use the public defaults. Deadline cases specify their shorter budget on the operation itself. */
 const runBudgets = defaultTimeouts

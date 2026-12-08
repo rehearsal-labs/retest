@@ -18,7 +18,8 @@
     "tests/support/**/*.retest.ts",
     "tests/support/inherited-stderr-fixture.ts",
     "tests/types/fixtures/**",
-    "tests/native/**"
+    "tests/native/**",
+    "tests/fixtures/**"
   ],
   "ignoreDependencies": [
     "agent-device"

@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { RequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import type { RequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import type { DiagnosticLine, DiagnosticsSummary } from '../../src/protocol/diagnostics.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { TestResult } from '../../src/protocol/result.ts'
@@ -14,8 +14,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { parseRequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import { readArtifact } from '../../src/diagnostics/artifact.ts'
 import { nativePins } from '../../src/native/executors.ts'
 import { listSimulators } from '../../src/native/ios-simulator.ts'
@@ -36,8 +36,8 @@ import { assertNativeNetworkLockLocation } from './native-network-lock-fixture.t
 // desktop, so it runs only under the heavy-gate lock.
 
 const unverified = (await nativeSkipReason('ios-simulator')) ?? (await nativeSkipReason('macos'))
-const serverScript = join(repositoryRoot, 'fixtures/cross-platform/service/server.ts')
-const testsFile = join(repositoryRoot, 'fixtures/cross-platform/tests/native-diagnostics.retest.ts')
+const serverScript = join(repositoryRoot, 'tests/fixtures/cross-platform/service/server.ts')
+const testsFile = join(repositoryRoot, 'tests/fixtures/cross-platform/tests/native-diagnostics.retest.ts')
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
 const pairName = 'the phone and the desk keep their own log lines and network records, and the judge sees the phone'
 const plainName = 'TaskDesk with no declared source keeps its standard output and has no network source'

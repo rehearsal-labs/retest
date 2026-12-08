@@ -4,8 +4,8 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { zstdDecompressSync } from 'node:zlib'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { startTaskService } from '../fixtures/cross-platform/service/task-service.ts'
 import { agentDeviceVersion, loadAgentDevice } from '../../src/native/agent-device/package.ts'
 import { listSimulatorRuntimes, listSimulators } from '../../src/native/ios-simulator.ts'
 import { runCommand, systemTools } from '../../src/native/processes.ts'
@@ -28,7 +28,7 @@ test('TaskPhone through agent-device: secret sign-in, a created task, a preserve
   assert.ok(account !== undefined)
   const simulatorsBefore = await simulatorIds()
   const foldersBefore = await stateFolders()
-  const source = await readFile(join(repositoryRoot, 'fixtures/cross-platform/tests/agent-device-phone.retest.ts'), 'utf8')
+  const source = await readFile(join(repositoryRoot, 'tests/fixtures/cross-platform/tests/agent-device-phone.retest.ts'), 'utf8')
   const root = await writeProject(t, {
     'phone.retest.ts': source,
     'retest.config.ts': `import { defineConfig, env } from '@rehearsal-labs/retest'

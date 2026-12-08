@@ -45,9 +45,9 @@ export const sourceCommand: readonly string[] = [
 /** The example from the brief, run by most checks. */
 export const exampleFile = 'examples/task.retest.ts'
 
-/** A scenario file in `fixtures/tests`, relative to the repository root. */
+/** A scenario file in `tests/fixtures/tests`, relative to the repository root. */
 export function scenario(name: string): string {
-  return `fixtures/tests/${name}.retest.ts`
+  return `tests/fixtures/tests/${name}.retest.ts`
 }
 
 // The budgets users get. A step that works ends as soon as the browser says it is done, so a budget costs a passing test
@@ -1045,7 +1045,7 @@ export async function answersAt(url: string): Promise<boolean> {
   }
 }
 
-const appServerScript = join(repositoryRoot, 'fixtures/app-server/cli.ts')
+const appServerScript = join(repositoryRoot, 'tests/fixtures/app-server/cli.ts')
 
 export type AppServerFlags = { delayMs?: number; neverListen?: boolean; ignoreTerm?: boolean; child?: boolean; printEnv?: string }
 
@@ -1063,7 +1063,7 @@ function appServerArgs(port: number, flags: AppServerFlags): string[] {
 }
 
 /**
- * The shell command that starts `fixtures/app-server` on `port`, for a config's `start.command`: quoted for `sh`, or on
+ * The shell command that starts `tests/fixtures/app-server` on `port`, for a config's `start.command`: quoted for `sh`, or on
  * Windows for `cmd.exe`, which runs an app's start command there and reads only double quotes.
  */
 export function appServerCommand(port: number, flags: AppServerFlags = {}): string {
@@ -1076,7 +1076,7 @@ export function appServerCommand(port: number, flags: AppServerFlags = {}): stri
 }
 
 /**
- * The lines of `ps` for `fixtures/app-server` on `port`, and for the child process it starts with `--child`. The server's
+ * The lines of `ps` for `tests/fixtures/app-server` on `port`, and for the child process it starts with `--child`. The server's
  * command line names the port as `--port 4310`, or on Windows, where `appServerCommand` quotes every word for cmd.exe,
  * as `"--port" "4310"`; its child's, which Node quotes only where a word needs it, as `--port 4310` everywhere.
  */
@@ -1086,7 +1086,7 @@ export async function appServersOn(port: number): Promise<string[]> {
 }
 
 /**
- * Starts `fixtures/app-server` on `port` as a process group of this test's own, and waits until it listens.
+ * Starts `tests/fixtures/app-server` on `port` as a process group of this test's own, and waits until it listens.
  * It is killed after the test if it is still there, through the record this test made of its launch.
  */
 export async function startAppServerFixture(t: TestContext, port: number): Promise<{ pid: number; url: string }> {

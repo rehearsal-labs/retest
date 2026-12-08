@@ -104,16 +104,16 @@ runs:
         path: ${{ steps.native-sources.outputs.cache }}
         key: ${{ steps.native-cache.outputs.cache-primary-key }}
     # TaskPhone and TaskDesk, the fixture apps the native tests drive, built where the tests look for them, as
-    # fixtures/cross-platform/README.md builds them.
+    # tests/fixtures/cross-platform/README.md builds them.
     - name: Build TaskPhone and TaskDesk
       if: ${{ inputs.native == 'true' }}
       shell: bash
       run: |
         set -euo pipefail
         derived="$HOME/Library/Caches/retest-proofs/derived"
-        xcodebuild build -quiet -project fixtures/cross-platform/ios/TaskPhone/TaskPhone.xcodeproj -scheme TaskPhone -configuration Debug \
+        xcodebuild build -quiet -project tests/fixtures/cross-platform/ios/TaskPhone/TaskPhone.xcodeproj -scheme TaskPhone -configuration Debug \
           -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived/taskphone" COMPILER_INDEX_STORE_ENABLE=NO
-        xcodebuild build -quiet -project fixtures/cross-platform/macos/TaskDesk/TaskDesk.xcodeproj -scheme TaskDesk -configuration Debug \
+        xcodebuild build -quiet -project tests/fixtures/cross-platform/macos/TaskDesk/TaskDesk.xcodeproj -scheme TaskDesk -configuration Debug \
           -destination 'platform=macOS' -derivedDataPath "$derived/taskdesk" COMPILER_INDEX_STORE_ENABLE=NO
     - name: Install ripgrep, with which the native secret tests search the files a run kept
       if: ${{ inputs.native == 'true' }}
