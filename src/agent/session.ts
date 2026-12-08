@@ -36,7 +36,7 @@ import { defaultAppPixelRules, PixelCapturePolicy, refusedNow } from '../media/p
 import { PolicedSource } from '../runner/policed-source.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { parseKey } from '../protocol/keys.ts'
-import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem } from '../protocol/locator.ts'
 import { withValueWithheld } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
@@ -450,7 +450,7 @@ export class AgentSession {
       // A click twice fast or at a point (C-024, C-025), a drag and files (C-111) each need their driver's capability,
       // refused by name without it, as a test's are: never a single click at the centre in its place.
       const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
-      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
+      const problem = commandProblem(pageCommand) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
       if (problem !== undefined) return notSent(problem)
       const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
       if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
@@ -507,7 +507,7 @@ export class AgentSession {
    */
   recipe(ref: ElementRef, locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentRecipe> {
     return this.#inLane<AgentRecipe>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
-      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
+      const problem = durableRecipeProblem(locator) ?? this.#newerFinderProblem([locator])
       if (problem !== undefined) return { ok: false, failure: problem }
       const deadline = new Deadline(this.#budget(this.#host.timeouts.action, options))
       const resolved = this.#looks.resolve(ref)
@@ -905,19 +905,12 @@ export class AgentSession {
   }
 
   #locatorProblem(locator: LocatorRecipe): Failure | undefined {
-    return locatorProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
+    return locatorProblem(locator) ?? this.#newerFinderProblem([locator])
   }
 
   // A locator form the page's driver did not declare never reaches its page: the one error, as the runner gives it.
   #newerFinderProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
     return locatorFormUndeclared(this.#page.capabilities, locators)
-  }
-
-  // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.
-  #secretLocatorProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
-    const held = locators.flatMap(locatorTexts).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
-    if (held === undefined) return undefined
-    return ruleRefusal('R1', { class: 'usage', happened: `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret.`, todo: 'Find the element by its test id, or by text that holds no secret.' })
   }
 
   #redactedPage(page: PageFacts): PageFacts {

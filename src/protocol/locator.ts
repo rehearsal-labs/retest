@@ -560,52 +560,6 @@ function newerMember(step: LocatorStep): string | undefined {
 }
 
 /**
- * One text a locator matches against the page, and how: a name, a description, a text, a pattern's source, which may
- * ignore case, or a CSS or XPath selector, which matches attributes and text as written.
- */
-export type LocatorText = { readonly text: string; readonly exact: boolean; readonly named: 'text' | 'name' | 'description' | 'pattern' | 'selector' }
-
-/**
- * Every text a recipe matches against the page, in its frames, its steps and the locators they hold: what a guard that
- * keeps a secret's value from reaching the page as a locator reads. A string a step matches whole is exact, and one it
- * matches as any part is not.
- *
- * @example locatorTexts({ by: 'filter', hasText: 'Paid', within: [{ by: 'role', role: 'row' }] }) // [{ text: 'Paid', exact: true, named: 'text' }]
- */
-export function locatorTexts(recipe: LocatorRecipe): LocatorText[] {
-  return everyStep(recipe).flatMap(stepTexts)
-}
-
-function stepTexts(step: LocatorStep): LocatorText[] {
-  switch (step.by) {
-    case 'testId':
-    case 'pick':
-    case 'and':
-    case 'or':
-      return []
-    case 'css':
-    case 'xpath':
-      return [{ text: step.selector, exact: true, named: 'selector' }]
-    case 'role':
-      return [
-        ...(step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]),
-        ...(step.description === undefined ? [] : [textOf(step.description, step.exact, 'description')]),
-      ]
-    case 'filter':
-      return [
-        ...(step.hasText === undefined ? [] : [textOf(step.hasText, undefined, 'text')]),
-        ...(step.hasNotText === undefined ? [] : [textOf(step.hasNotText, undefined, 'text')]),
-      ]
-    default:
-      return [textOf(step.text, step.exact, 'text')]
-  }
-}
-
-function textOf(text: TextMatch, exactness: boolean | undefined, named: 'text' | 'name' | 'description'): LocatorText {
-  return typeof text === 'string' ? { text, exact: exactness !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
-}
-
-/**
  * What the test process and the parent both refuse, as `usage`, in a recipe before it reaches the page, in its own
  * steps, in those of its frames and in the locators they hold: a recipe or held locator that does not start with a
  * finder, a held locator with no steps, a pattern that is not a regular expression, `exact` beside nothing but

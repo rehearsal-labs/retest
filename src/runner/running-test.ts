@@ -55,7 +55,7 @@ import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
 import { isScriptedField } from '../protocol/real-input.ts'
-import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem } from '../protocol/locator.ts'
 import { observedRecord, withValueWithheld } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
@@ -749,7 +749,7 @@ export class RunningTest {
     // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
     // a locator form it lacks is named by the member that needs it.
     const forms = locatorFormUndeclared(page.capabilities, commandLocators(command))
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor)
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command))
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -1901,22 +1901,6 @@ function commandProblem(command: PageCommand): Failure | undefined {
     default:
       return undefined
   }
-}
-
-/**
- * A command whose locator, in any of its steps, holds a whole value the run has read in its text, name, pattern or
- * CSS selector, which the parent refuses before the page is asked: the page matches a locator against its own text
- * and attributes, unredacted, so such a locator could find a value the page shows. The refusal never quotes the text.
- * Part of a value is not refused, since refusing it would itself say which texts are part of a secret.
- *
- * @example secretLocatorProblem({ kind: 'click', locator: { by: 'role', role: 'button', name: 'hunter2' } }, redactor)?.details // { rule: 'R1' }
- */
-export function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
-  if (redactor === undefined) return undefined
-  const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
-  if (held === undefined) return undefined
-  const happened = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret.`
-  return ruleRefusal('R1', { class: 'usage', happened, todo: 'Find the element by its test id, or by text that holds no secret.' })
 }
 
 type ActionDetails = Pick<
