@@ -15,6 +15,7 @@ import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-b
 import { untakenText } from './actions-text-held.ts'
 import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
+import { isTimeout } from './errors.ts'
 import { armingFailure, runGuarded } from './guard.ts'
 import { locate } from './locators.ts'
 
@@ -59,12 +60,12 @@ const longestPauseMs = 200
  */
 export async function fillSecret(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   let unreached: CommandResult | undefined
-  // The time can run out while a field whose guard was not reached is looked for again. With nothing typed, the fill
-  // then ends in that refusal, which says why, and not in a bare timeout.
+  // The time can run out while a field whose guard was not reached is looked for again, at Retest's bound or at a
+  // Playwright read's own. With nothing typed, the fill then ends in that refusal, which says why, and not in a bare timeout.
   return typeSecret(session, command, call, (refused) => {
     unreached = refused
   }).catch((error: unknown) => {
-    if (error instanceof DeadlineReached && unreached !== undefined && !call.inputSent) return unreached
+    if (isTimeout(error) && unreached !== undefined && !call.inputSent) return unreached
     throw error
   })
 }
