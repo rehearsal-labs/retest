@@ -6,9 +6,9 @@ import type { Reporter } from './reporter.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { countEvaluations } from '../evaluation/report.ts'
 import { formatLine } from '../protocol/location.ts'
-import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassedSentence, rawPassMark, rawPassWords, type RawAccessRecord } from '../protocol/raw-access.ts'
+import { describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassedSentence, rawPassMark, rawPassWords, type RawAccessRecord } from '../protocol/raw-access.ts'
 import { variantKey } from '../protocol/variant.ts'
-import { countRuleWarned, countWarned, isWarned, proofNote, testWarning, type TestWarning } from '../protocol/warnings.ts'
+import { countRuleWarned, isWarned, proofNote, testWarning, type TestWarning } from '../protocol/warnings.ts'
 import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
 import { createChildEcho } from './child-output.ts'
 import {
@@ -370,8 +370,7 @@ type SummaryContext = { checks: CheckCounts; targets: RunTargets; runFolder: str
 function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
   const summaries = targetSummaries(result, context.targets)
-  const tests = result.files.flatMap((file) => file.tests)
-  const rows = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, acrossTargets(summaries.length))
+  const rows = testsRows(result, acrossTargets(summaries.length))
   const checks = countChecks(context.checks)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   if (result.neverMatchedChecks !== undefined) rows.push(['No match', describeNeverMatched(result.neverMatchedChecks)])

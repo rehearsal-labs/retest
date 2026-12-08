@@ -540,7 +540,7 @@ test("an Electron app's first window is captured and recorded, a second window i
   assert.equal(captured.includes('main process line'), false)
   const log = readFileSync(join(run.output, targetBrowserLogFile(variantKey({ desk: 'electron' }))), 'utf8')
   assert.ok(log.includes('main process line: a window was made'))
-  assert.deepEqual(summaries.slice(1).map((summary) => [sessionOf(summary.sessionId), summary.console.state]), [['desk/popup-1', 'unavailable']])
+  assert.deepEqual(summaries.slice(1).map((summary) => [sessionOf(summary.sessionId), summary.console.state]), [['desk/popup-1', 'not_captured']])
 
   const compared = testNamed(run, reachNames.compared)
   assert.deepEqual([compared.status, compared.failure?.class, compared.failure?.message], ['error', 'unsupported', 'Retest compares pictures of browser pages, and not of an Electron window yet, so it took no picture.'])

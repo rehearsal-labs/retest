@@ -131,7 +131,7 @@ export function browserInstallCommand(browser: BrowserName | undefined): string 
  * Ubuntu 24.04, Chrome's sandbox starts only when an AppArmor profile names the browser, so a step loads one for each
  * of Playwright's Chromium programs, as Retest's own error prints it (docs/ci.md).
  */
-export function workflowSource(browser: BrowserName | undefined): string {
+export function workflowSource(browser: BrowserName | undefined, secretVariables: readonly string[] = []): string {
   return [
     'name: Retest',
     'on: [pull_request]',
@@ -147,14 +147,20 @@ export function workflowSource(browser: BrowserName | undefined): string {
     ...(browser === undefined || browser === 'chromium' ? appArmorStep : []),
     '      - run: npm run typecheck:e2e',
     '      - run: npm run test:e2e',
-    "        # Each env() secret in the config needs its variable here, from the repository's secrets:",
-    '        # env:',
-    '        #   APP_PASSWORD: ${{ secrets.APP_PASSWORD }}',
+    ...workflowSecretLines(secretVariables),
     '      - uses: actions/upload-artifact@v4',
     '        if: always()',
     '        with: { name: retest-runs, path: .retest/runs }',
     '',
   ].join('\n')
+}
+
+function workflowSecretLines(secretVariables: readonly string[]): string[] {
+  const comment = secretVariables.length === 0
+    ? '        # Example: add each env() secret from the config here, from repository secrets:'
+    : "        # Each env() secret in the config needs its variable here, from the repository's secrets:"
+  const names = secretVariables.length === 0 ? ['APP_PASSWORD'] : secretVariables
+  return [comment, '        # env:', ...names.map((name) => `        #   ${name}: \${{ secrets.${name} }}`)]
 }
 
 const appArmorStep = [

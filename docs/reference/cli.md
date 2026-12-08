@@ -12,8 +12,8 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 | `retest doctor [options]` | Verify Node, browsers, app servers, secrets, pinned builds and macOS permissions without running tests |
 | `retest install [engine...]` | Install Playwright browsers or Retest pinned builds (`webdriveragent`, `mac2`, `supervisor`) |
 | `retest licences [engine]` | Print verified licence notices kept with installed pinned builds |
-| `retest list [files...]` | Collect and list tests with lines, tags, apps and targets without opening a browser |
-| `retest run [files...]` | Run `.retest.ts` files (or `.spec.*` with `--playwright`) |
+| `retest list [files...]` | Collect and list tests from files or folders with lines, tags, apps and targets without opening a browser |
+| `retest run [files...]` | Run `.retest.ts` files or folders (or `.spec.*` with `--playwright`) |
 | `retest inspect <run-folder>` | Inspect a run folder or one test's timeline without running anything |
 | `retest report <run-folder>` | Write self-contained `report.html` into a run folder, or merge the run folders of a run's shares with `report merge <folder>...` |
 | `retest guide [topic]` | Print the coding-agent skill, a skill topic, or a documentation page |

@@ -843,7 +843,7 @@ describe('inspect a run with several targets', () => {
     const { code, stdout } = await inspect([finished])
     assert.equal(code, 0)
     assert.match(stdout, /✗ tasks › saves a task {2}web=pixel \(emulated\) {2}5\.6s/)
-    assert.match(stdout, /Tests {3}1 failed · 3 passed across 2 targets/)
+    assert.match(stdout, /Tests {3}1 failed · 1 passed across 2 targets\n {2}Setups {2}2 passed/)
   })
 
   test('a test that ran on several targets needs --target, and says which there were', async () => {

@@ -49,9 +49,9 @@ export function evidenceLabel(state: EvidenceState): string {
 /**
  * A test's evidence: each screenshot its record names, read from the run folder, and what its diagnostics captures, AI
  * check evidence and recordings kept and lost. A loss is never left out: a screenshot the run could not save, a file
- * that is not where its record says, a capture or a recording that is partial or unavailable with each gap the run
- * named, any other gap in the run's own evidence status of the attempt, and an artifact that cannot be read are each a
- * reason.
+ * that is not where its record says, a capture or a recording that is partial, unavailable or not captured with each
+ * gap the run named, any other gap in the run's own evidence status of the attempt, and an artifact that cannot be
+ * read are each a reason.
  *
  * @example testEvidence(test, record.events, files).status.state // 'partial'
  */
@@ -75,7 +75,7 @@ export function testEvidence(test: TestResult, events: readonly TestEvent[], fil
     const kinds: [string, { state: CaptureState; reason?: string }][] = [['console', summary.console], ['network', summary.network]]
     for (const [kind, capture] of kinds) {
       if (capture.state === 'complete' || capture.state === 'partial') kept += 1
-      if (capture.state === 'partial' || capture.state === 'unavailable') reasons.push(`the ${kind} capture${of} is ${capture.state}: ${capture.reason ?? 'no reason was recorded'}`)
+      if (capture.state !== 'complete' && capture.state !== 'disabled') reasons.push(`the ${kind} capture${of} is ${capture.state.replaceAll('_', ' ')}: ${capture.reason ?? 'no reason was recorded'}`)
     }
     if (summary.path === undefined) continue
     const file = files.diagnostics(summary.path)
@@ -200,7 +200,7 @@ export function evaluationEvidenceReasons(evidence: EvidenceRecord, subject: str
   if ((evidence.recordsOmitted ?? 0) > 0) reasons.push(`${subject}: ${evidence.recordsOmitted} records omitted`)
   for (const kind of ['console', 'network'] as const) {
     const part = evidence[kind]
-    if (part !== undefined && part.state !== 'complete') reasons.push(`${subject}: ${kind} is ${part.state}, ${part.reason ?? 'no reason was recorded'}`)
+    if (part !== undefined && part.state !== 'complete') reasons.push(`${subject}: ${kind} is ${part.state.replaceAll('_', ' ')}, ${part.reason ?? 'no reason was recorded'}`)
   }
   return reasons
 }

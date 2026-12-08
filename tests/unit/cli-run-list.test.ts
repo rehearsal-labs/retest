@@ -115,6 +115,23 @@ describe('run without a config', () => {
     test('takes an empty existing folder', async () => {
       assert.equal((await run([file, ...browser, '--output', 'empty'])).runs.length, 1)
     })
+
+    test('expands a folder argument to every test file in it and below it, skipping dot folders and node_modules', async () => {
+      const tree = tempFolder('folder-arg-')
+      for (const path of [
+        'tests/b.retest.ts',
+        'tests/sub/a.retest.ts',
+        'tests/notes.ts',
+        'tests/.hidden/skip.retest.ts',
+        'tests/node_modules/pkg/skip.retest.ts',
+      ]) {
+        mkdirSync(dirname(join(tree, path)), { recursive: true })
+        writeFileSync(join(tree, path), '')
+      }
+      const { runs, code } = await run(['tests', ...browser], { cwd: tree })
+      assert.equal(code, 1)
+      assert.deepEqual(runs[0]?.options.files, ['tests/b.retest.ts', 'tests/sub/a.retest.ts'])
+    })
   })
 
   describe('run usage errors', () => {
@@ -130,11 +147,23 @@ describe('run without a config', () => {
       assert.match(await rejected(['nowhere/a.retest.ts', ...browser]), /nowhere\/a\.retest\.ts does not exist\.\n/)
     })
 
-    test('takes files, not folders, and lists the test files inside', async () => {
-      const stderr = await rejected(['examples', ...browser])
-      assert.match(stderr, /examples is a folder\. Pass files, not folders/)
-      assert.match(stderr, new RegExp(`Test files in it: ${escapePattern(join('examples', 'other.retest.ts'))}, ${escapePattern(join('examples', 'task.retest.ts'))}\\.`))
-      assert.match(await rejected(['examples/nested.retest.ts', ...browser]), /is a folder\. Pass files, not folders/)
+    test('a folder with no test file is a usage error, and a folder cannot take a line', async () => {
+      const emptyError = await rejected(['empty', ...browser])
+      assert.match(emptyError, /No test files found in empty\. Test files end in \.retest\.ts\./)
+      assert.match(emptyError, /See retest help run/)
+      assert.match(await rejected(['examples/nested.retest.ts', ...browser]), /No test files found in examples\/nested\.retest\.ts\. Test files end in \.retest\.ts\./)
+      assert.match(await rejected(['examples/nested.retest.ts:7', ...browser]), /examples\/nested\.retest\.ts is a folder, so it cannot take a line\./)
+    })
+
+    test('a file a named folder holds runs once and whole, and a file the person names twice is refused', async () => {
+      const whole = (await run(['examples', ...browser])).runs[0]?.options
+      assert.equal(whole?.files.filter((each) => each === file).length, 1)
+      for (const args of [['examples', file], [file, 'examples'], ['examples', `${file}:7`], ['examples', 'examples/']]) {
+        const options = (await run([...args, ...browser])).runs[0]?.options
+        assert.deepEqual([options?.files.toSorted(), options?.selection], [whole?.files, undefined], args.join(' '))
+      }
+      assert.match(await rejected([file, file, ...browser]), /examples\/task\.retest\.ts is named twice\./)
+      assert.match(await rejected([file, `${file}:7`, ...browser]), /examples\/task\.retest\.ts is named on its own and with a line\. Name it one way\./)
     })
 
     test('takes only files that end in .retest.ts', async () => {
@@ -142,7 +171,8 @@ describe('run without a config', () => {
         await rejected(['examples/notes.ts', ...browser]),
         /examples\/notes\.ts is not a test file\. Test files end in \.retest\.ts\./,
       )
-      assert.match(await rejected(['missing.test.ts', ...browser]), /is not a test file/)
+      assert.match(await rejected(['missing.test.ts', ...browser]), /missing\.test\.ts does not exist\./)
+      assert.match(await rejected(['missing', ...browser]), /missing does not exist\./)
     })
 
     test('rejects a file named twice, however it is spelt', async () => {
@@ -939,6 +969,10 @@ describe('test files in a run of Playwright files', () => {
     assert.deepEqual(readFileArguments(root, ['tests/a.spec.ts:7', 'tests/b.test.ts'], playwrightFileSuffixes), {
       files: ['tests/a.spec.ts', 'tests/b.test.ts'],
       locations: [{ file: 'tests/a.spec.ts', line: 7 }],
+    })
+    assert.deepEqual(readFileArguments(root, ['tests'], playwrightFileSuffixes, playwrightSpecSuffixes), {
+      files: ['tests/a.spec.ts', 'tests/deep/d.spec.mjs'],
+      locations: [],
     })
   })
 

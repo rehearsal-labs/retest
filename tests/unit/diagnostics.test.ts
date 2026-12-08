@@ -11,6 +11,7 @@ import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { DiagnosticsConfig, RunOptions } from '../../src/runner/contract.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -24,6 +25,8 @@ import { AttemptBudget, SessionCapture } from '../../src/diagnostics/session-cap
 import { defaultDiagnosticLimits } from '../../src/protocol/diagnostics.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { ArtifactFiles } from '../../src/reporters/html/artifact-files.ts'
+import { testEvidence } from '../../src/reporters/html/evidence-status.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
@@ -324,6 +327,43 @@ describe('diagnostics policy and attempt reporting', () => {
       assert.deepEqual(summaries[0]?.console, { state: 'unavailable', reason: 'Retest could not save the diagnostics artifact: the disk is full' })
       assert.equal(summaries[0]?.path, undefined)
       assert.equal(failure?.class, 'host_check_failed')
+    })
+
+    test('a page Retest does not capture is marked not_captured, fails no strict run and is never silent, while a lost capture still fails', async () => {
+      const strict = { runtimeErrors: true, consoleErrors: false, transportFailures: false, httpErrors: false, allow: [] }
+      const { diagnostics } = attempt({ strict, requireComplete: true })
+      const scripted = scriptedPage()
+      await diagnostics.start([{ app: 'web', page: scripted.page, session: session('web') }], 10)
+      diagnostics.notCaptured('web/popup-1', session('web/popup-1'), 'popups are not captured')
+      const { summaries, failure } = diagnostics.finish('attempt_ended')
+      assert.equal(failure, undefined)
+      const popup = summaries.find((summary) => summary.app === 'web/popup-1')
+      assert.deepEqual(popup, {
+        app: 'web/popup-1',
+        sessionId: 'k3v9q0x2mb:web/popup-1',
+        console: { state: 'not_captured', reason: 'popups are not captured' },
+        network: { state: 'not_captured', reason: 'popups are not captured' },
+      })
+      assert.deepEqual(diagnosticsCardLines(popup === undefined ? [] : [popup], 'run'), [
+        { label: 'Diagnostics', value: 'web/popup-1: console not captured: popups are not captured · network not captured: popups are not captured' },
+      ])
+      const makeTest = (items: DiagnosticsSummary[]) => ({
+        testId: 't', name: 't', file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, attemptId: 'a', status: 'passed' as const, durationMs: 1, assertionCount: 1, evidence: [], diagnostics: items,
+      })
+      assert.deepEqual(diagnosticsTotals([makeTest(summaries)]), ['1 page not captured'])
+      const evidence = testEvidence(makeTest(summaries), [], new ArtifactFiles(tmpdir())).status
+      assert.equal(evidence.state, 'partial', 'the report never calls this evidence complete')
+      assert.deepEqual(evidence.reasons.filter((reason) => reason.includes('popups')), ['the console capture is not captured: popups are not captured', 'the network capture is not captured: popups are not captured'])
+
+      const lost = attempt({ strict })
+      const lostPage = scriptedPage()
+      await lost.diagnostics.start([{ app: 'web', page: lostPage.page, session: session('web') }], 10)
+      lost.diagnostics.notCaptured('web/popup-1', session('web/popup-1'), 'popups are not captured')
+      lostPage.sink().lost({ kind: 'page_crashed', reason: 'the page crashed', time: Date.parse(time) })
+      const ended = lost.diagnostics.finish('attempt_ended')
+      assert.equal(ended.failure?.class, 'reporting_failed')
+      assert.match(ended.failure?.message ?? '', /k3v9q0x2mb:web console was partial: the page crashed/)
+      assert.doesNotMatch(ended.failure?.message ?? '', /popup-1/)
     })
 
     test('redacts an artifact again in place, record by record, and leaves a line it cannot read as it was', () => {

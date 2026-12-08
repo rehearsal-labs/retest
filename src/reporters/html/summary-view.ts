@@ -58,7 +58,7 @@ function countsView(context: ReportContext): Markup {
   const { result } = context.input
   const tests = result.files.flatMap((file) => file.tests)
   const summaries = targetSummaries(result, context.targets)
-  const rows = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, summaries.length > 1 ? ` across ${summaries.length} targets` : '')
+  const rows = testsRows(result, summaries.length > 1 ? ` across ${summaries.length} targets` : '')
   const checks = countChecks(context)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   const hostChecks = countHostChecks(tests)

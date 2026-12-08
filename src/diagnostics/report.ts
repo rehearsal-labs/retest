@@ -38,19 +38,20 @@ export function diagnosticsCardLines(summaries: readonly DiagnosticsSummary[], r
 
 /**
  * The run's diagnostics in a few counts, across every test: what the pages did that is worth a look (runtime errors,
- * console errors, HTTP error responses, failed requests), the sessions whose capture was partial or unavailable, and
- * the records cut to their limit. Undefined when there is nothing to tell, so a run whose every capture is complete and
+ * console errors, HTTP error responses, failed requests), the sessions whose capture was partial or unavailable, the
+ * pages Retest does not capture, such as popups, and the records cut to their limit. Undefined when there is nothing to tell, so a run whose every capture is complete and
  * quiet prints nothing here, and one whose driver collects nothing says so.
  *
  * @example diagnosticsTotals(tests) // ['1 runtime error', '2 HTTP errors', '1 partial capture']
  */
 export function diagnosticsTotals(tests: readonly TestResult[]): string[] | undefined {
-  const totals = { runtimeErrors: 0, errors: 0, httpErrors: 0, failed: 0, partial: 0, unavailable: 0, cut: 0 }
+  const totals = { runtimeErrors: 0, errors: 0, httpErrors: 0, failed: 0, partial: 0, unavailable: 0, notCaptured: 0, cut: 0 }
   for (const summary of tests.flatMap((test) => test.diagnostics ?? [])) {
     // A session counts once for each state either of its kinds is in.
     const states = new Set([summary.console.state, summary.network.state])
     if (states.has('partial')) totals.partial += 1
     if (states.has('unavailable')) totals.unavailable += 1
+    if (states.has('not_captured')) totals.notCaptured += 1
     const consoleCounts = capturedCounts(summary.console)
     const networkCounts = capturedCounts(summary.network)
     totals.runtimeErrors += consoleCounts?.runtimeErrors ?? 0
@@ -66,6 +67,7 @@ export function diagnosticsTotals(tests: readonly TestResult[]): string[] | unde
     counted(totals.failed, 'failed request', 'failed requests'),
     counted(totals.partial, 'partial capture', 'partial captures'),
     counted(totals.unavailable, 'unavailable capture', 'unavailable captures'),
+    counted(totals.notCaptured, 'page not captured', 'pages not captured'),
     counted(totals.cut, 'record cut', 'records cut'),
   ].flat()
   return parts.length === 0 ? undefined : parts
@@ -126,7 +128,7 @@ function withState(kind: string, body: string, capture: ConsoleCapture | Network
 }
 
 function stateOnly(kind: string, capture: ConsoleCapture | NetworkCapture): string {
-  if (capture.state === 'unavailable') return `${kind} unavailable: ${shortReason(capture.reason)}`
+  if (capture.state === 'unavailable' || capture.state === 'not_captured') return `${kind} ${capture.state.replaceAll('_', ' ')}: ${shortReason(capture.reason)}`
   return `${kind} ${capture.state}`
 }
 
