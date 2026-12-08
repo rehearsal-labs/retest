@@ -44,6 +44,9 @@ const writtenKeys: readonly { keys: ReadonlySet<string>; holds: (record: Record<
 // A page's title reaches the parent as the page has it, and is cleaned and cut only once it is redacted.
 const titleKeys: ReadonlySet<string> = new Set(['title', 'pageTitle'])
 
+/** The characters of a page's text a step record keeps before the cut mark. */
+export const recordCut = 200
+
 // Counts every value any redactor in this process learns, as it learns it. Text redacted while the count stood where it
 // stands now holds no value any redactor here knows, so a store reads again only what was written before the count moved.
 let valuesLearned = 0
@@ -68,7 +71,6 @@ export function learnedSoFar(): number {
 export class Redactor {
   readonly #names = new Map<string, string>()
   readonly #placeholders = new Set<string>()
-  readonly #plain = new Map<string, string>()
   /** Values and their placeholders by the value's first character, longest value first. */
   #byFirst = new Map<string, Known[]>()
 
@@ -80,7 +82,6 @@ export class Redactor {
   learn(name: string, value: string): void {
     if (value === '' || this.#names.get(value) === name) return
     valuesLearned += 1
-    this.#plain.set(value, name)
     for (const form of writtenForms(value)) this.#names.set(form, name)
     this.#placeholders.add(secretPlaceholder(name))
     const known = [...this.#names].map(([each, owner]) => ({ value: each, placeholder: secretPlaceholder(owner) }))
@@ -89,16 +90,18 @@ export class Redactor {
   }
 
   redact(text: string): string {
-    return this.#cutStart(this.active ? this.#scan(text, false).text : text)
+    return this.active ? this.#scan(text, false).text : text
   }
 
-  // A text cut inside a value keeps no start of it: three characters or more before the cut mark that start a value are its placeholder.
-  #cutStart(text: string): string {
-    if (!text.endsWith('…')) return text
-    for (const [value, name] of this.#plain) {
-      for (let length = value.length; length >= 3; length -= 1) if (text.endsWith(`${value.slice(0, length)}…`)) return `${text.slice(0, -length - 1)}${secretPlaceholder(name)}…`
-    }
-    return text
+  /**
+   * `redact` for a text of a step record, cut at `recordCut` characters and the cut mark, maybe inside a value learned
+   * since: the longest start of a value its end keeps, three characters or more, is the value's placeholder.
+   */
+  redactCut(text: string): string {
+    if (text.length <= recordCut || !text.endsWith('…') || [...this.#placeholders].some((each) => text.endsWith(`${each}…`))) return this.redact(text)
+    const { text: kept, held } = this.scan(text.slice(0, -1), true)
+    const owner = held.length < 3 ? undefined : [...this.#names].find(([form]) => form.startsWith(held))?.[1]
+    return `${kept}${owner === undefined ? held : secretPlaceholder(owner)}…`
   }
 
   /**

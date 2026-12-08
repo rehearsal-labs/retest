@@ -102,6 +102,26 @@ const casesPage = `<!doctype html><title>Cases · Tree test</title>
 <p style="position: absolute; left: -9999px">Away ${hiddenSecret}</p>
 <p>Saved</p><button>Saved</button><p data-testid="status">Saved</p>`
 
+// The second review's pages: a row with no reference and a row with a password field in a shadow root (2), a list's
+// option and what has a line of its own inside a line (3), a region whose name holds a secret (5), a slot's content (8b),
+// text after many hidden lines (7), and text in a region past the element limit (9).
+const reviewCanaries = { pointerless: 'canary-pe-8841x', shadow: 'canary-shpw-8841', option: 'canary-lb-8841x', region: 'canary-rg-8841x' } as const
+const reviewPage = `<!doctype html><title>Review · Tree test</title>
+<h1>Review</h1>
+<table><tr style="pointer-events: none"><td>PERow</td><td><input type="password" aria-label="PE key" value="${reviewCanaries.pointerless}"></td></tr>
+<tr><td>ShadowPWRow</td><td><pw-box></pw-box></td></tr></table>
+<table><tr><td>Pick <div role="listbox" aria-label="Choice"><div role="option" aria-selected="true">Chosen</div><div role="option" data-testid="unselected-opt">${reviewCanaries.option}</div></div></td></tr></table>
+<p>State <output data-testid="out">ready</output></p>
+<p>Do <span role="button" data-testid="rbtn">Act</span> now</p>
+<section aria-label="Sec ${reviewCanaries.region}"><p>Inside text</p><button>Go</button></section>
+<x-slot><span data-testid="slotted">Inner</span></x-slot>
+<script>
+customElements.define('pw-box', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<input type="password" aria-label="Shadow key" value="${reviewCanaries.shadow}">' } })
+customElements.define('x-slot', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<p>Before <slot></slot> After</p>' } })
+</script>`
+const ghostsPage = `<!doctype html><title>Ghosts</title><h1>Ghosts</h1>${'<p style="opacity: 0">Ghost</p>'.repeat(45)}<p>Seen after the ghosts</p>`
+const latePage = `<!doctype html><title>Late</title><button>First</button><button>Second</button><section aria-label="Late part"><p>Late text</p></section><p>Last text</p>`
+
 const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}${Array.from({ length: 50 }, (_, index) => `<p>Note <b data-testid="note-${index + 1}">${index + 1}</b></p>`).join('')}`
 
 const signUpPage = `<!doctype html><title>Sign up · Try test</title>
@@ -328,7 +348,7 @@ test('an opened session gives back no check that passed on a locator nothing in 
 
 for (const engine of engines) {
   test(`the page's tree on the Playwright driver, ${engine}`, async (t) => {
-    const site = await servePages(t, { '/form': treeForm, '/many': manyPage, '/cases': casesPage })
+    const site = await servePages(t, { '/form': treeForm, '/many': manyPage, '/cases': casesPage, '/review': reviewPage, '/ghosts': ghostsPage, '/late': latePage })
     const folder = await browserScratchFolder(t)
     const program = engine === 'chromium' ? { executablePath: browserPath() } : {}
     const browser = await launchPlaywright({ engine, ...program, headless: true, logFile: join(folder, 'browser.log') }, setupMs)
@@ -409,7 +429,8 @@ for (const engine of engines) {
         'text "Key: {{split}}"',
         '  text [testId=key-a]',
         '  text [testId=key-b]',
-        'row "Pass Small"',
+        // A row with a password field gives no field's text, as the snapshot does not say which field it is.
+        'row "Pass"',
         'row "Order 1"',
         'row "Floor lamp $47" [testId=order-2]',
         '  text "$47" [testId=price-2]',
@@ -437,13 +458,44 @@ for (const engine of engines) {
       assert.deepEqual(counts, [...texts, ...testIds, ...rows].map(() => 1), `each locator finds one element: ${JSON.stringify(counts)}`)
     })
 
+    await t.test("fails closed where the page gives no read, lists nothing a list or a status already shows, and keeps a region's lines", async (sub) => {
+      const page = await newPage(sub)
+      const redactor = new Redactor()
+      redactor.learn('region', reviewCanaries.region)
+      const watch = await ScreenWatch.start(page, (each) => redactor.redact(each), 10_000)
+      sub.after(() => watch.stop())
+      assertOk(await goto(page, '/review'))
+      const answer = await lookAt({ id: 's1', app: 'web', page, redactor, readWithinMs: 10_000, watch, looked: false }, {}, undefined)
+      assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+      const look = parse(lookAnswerSchema, answer.answer)
+      assert.ok(look.ok && look.value.tree.state === 'read')
+      const lines = look.value.tree.lines.map(treeLine)
+      sub.diagnostic(lines.join('\n'))
+      for (const expected of ['row "PERow"', 'row "ShadowPWRow"', 'row "Pick Chosen"', 'text "State ready"', 'region "Sec {{region}}"', '  text "Inside text"', '  button "Go"', 'text "Before After"', '  text "Inner" [testId=slotted]']) {
+        assert.ok(lines.includes(expected), `the look holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
+      }
+      // A password field's own line shows its value, as every field's does; no text or row line holds it.
+      const texts = lines.filter((each) => /^ *(text|row)\b/.test(each))
+      for (const value of Object.values(reviewCanaries)) assert.equal(texts.some((each) => textHolds(each, value)), false, `no text or row line holds ${value}`)
+      for (const value of [reviewCanaries.option, reviewCanaries.region]) assert.equal(textHolds(JSON.stringify(look.value), value), false, `no line holds ${value}`)
+      assert.equal(lines.some((each) => each.includes('[testId=out]') || each.includes('[testId=rbtn]')), false, 'an output and a button made of a span have lines of their own, and no test id line under the text')
+      assertOk(await goto(page, '/ghosts'))
+      const ghosts = await page.readTree({ limit: 60, texts: 40 }, 10_000)
+      assert.ok(ghosts.ok, ghosts.ok ? '' : ghosts.failure.message)
+      assert.deepEqual(ghosts.tree.nodes.map(treeLine), ['heading "Ghosts" [level=1]', 'text "Seen after the ghosts"'], 'hidden lines take none of the limit')
+      assertOk(await goto(page, '/late'))
+      const late = await page.readTree({ limit: 2, texts: 40 }, 10_000)
+      assert.ok(late.ok, late.ok ? '' : late.failure.message)
+      assert.deepEqual([late.tree.nodes.map(treeLine), late.tree.left], [['button "First"', 'button "Second"', 'text "Late text"', 'text "Last text"'], 1], 'the text of a region past the limit moves up with it')
+    })
+
     await t.test('is cut at its limit with a count of the rest, and narrowed to one part, which must match one element', async (sub) => {
       const page = await newPage(sub)
       assertOk(await goto(page, '/many'))
       const cut = await page.readTree({ limit: 60, texts: 40 }, 10_000)
       assert.ok(cut.ok, cut.ok ? '' : cut.failure.message)
-      // 50 notes, a test id under each: 20 kept with theirs, 20 more read and counted with theirs, 10 not read counted alone.
-      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [100, 66], 'a heading and 75 links: 60 kept, 16 counted; the notes: 40 lines kept, 50 counted')
+      // 50 notes, a test id under each: 20 kept with theirs, the other 30 counted without theirs.
+      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [100, 46], 'a heading and 75 links: 60 kept, 16 counted; the notes: 40 lines kept, 30 counted')
       assert.deepEqual(cut.tree.nodes.slice(-2).map(treeLine), ['text "Note 20"', '  text "20" [testId=note-20]'])
       assertOk(await goto(page, '/form'))
       const part = await page.readTree({ within: { by: 'role', role: 'region', name: 'Cookies' }, limit: 60, texts: 40 }, 10_000)

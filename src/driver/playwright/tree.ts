@@ -16,8 +16,8 @@ import { locate } from './locators.ts'
 // The page as a short tree of roles and names, for the door's look: what a person can act on and what announces
 // itself, read once, on the Playwright driver only. The tree is Playwright's own: its accessibility snapshot of the page
 // or of one part of it, in Playwright's "ai" form, which names each element a person can reach by a reference. Retest
-// keeps only the roles below, and the text no node of them shows, in document order, up to the caller's limits, then
-// reads each text's element in one call. A frame's content is not read: a frame is listed alone.
+// keeps the roles below and the lines of text and rows in document order, up to the caller's limits, then reads each
+// line's element in one call: its text as getByText reads it, whether it shows, and its test ids. A frame is listed alone.
 
 /** What a look reads: the whole page, or the one element `within` finds; the most nodes and texts it keeps; and the test id attribute. */
 export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: number; readonly texts: number; readonly testIdAttribute?: string }
@@ -174,8 +174,9 @@ type Listed = { readonly node: AriaNode; readonly depth: number; readonly value:
 const partRoles: ReadonlySet<string> = new Set(['generic', 'strong', 'emphasis', 'code', 'time', 'mark', 'subscript', 'superscript', 'deletion', 'insertion'])
 
 // Every node of a listed role, in document order, with its depth among the listed nodes that hold others; and each other
-// node with text of its own, and each table row, as a line with what it holds under it. The text inside a node that
-// shows it as its name or value, as a button does, is not read again, nor a part of a line's text or a row's cell.
+// node with text of its own, or named by it as a summary is, and each table row, as a line with what it holds under it.
+// The text inside a node that shows it as its name or value, as a button does, is not read again, nor a part of a line's
+// text or a row's cell.
 function listNodes(nodes: readonly AriaNode[]): Listed[] {
   const listed: Listed[] = []
   const visit = (node: AriaNode, depth: number, quiet: boolean): void => {
@@ -183,7 +184,7 @@ function listNodes(nodes: readonly AriaNode[]): Listed[] {
     const lists = node.role === 'iframe' || holds || actingRoles.has(node.role) || announcingRoles.has(node.role)
     if (lists) listed.push({ node, depth, value: valueOf(node) })
     const silent = quiet || (lists && !holds)
-    const line = silent ? undefined : node.role === 'row' ? 'row' : node.text !== undefined || node.children.some((child) => typeof child === 'string') ? 'text' : undefined
+    const line = silent ? undefined : node.role === 'row' ? 'row' : node.text !== undefined || node.children.some((child) => typeof child === 'string') || (node.role === 'generic' && node.name !== '' && node.children.length === 0) ? 'text' : undefined
     if (line !== undefined) listed.push({ node, depth: holds ? depth + 1 : depth, value: undefined, line })
     if (closedRoles.has(node.role)) return
     const inner = holds || line !== undefined ? depth + 1 : depth
@@ -193,39 +194,43 @@ function listNodes(nodes: readonly AriaNode[]): Listed[] {
   return listed
 }
 
-// The nodes a look keeps: the first `limit` elements, and the first `texts` lines in document order, an element's test id
-// under one a line of its own. A line a person cannot see is left out, as is one an element kept shows unless a test id is on it.
+// The nodes a look keeps: the first `limit` elements, and the first `texts` lines in document order, each test id inside
+// a line's element a line of its own. A line a person cannot see, and one an element kept shows unless a test id is on it,
+// takes none of the limit, so up to three times as many are read; a line of text or a row the limit leaves out is counted.
 async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequest, call: Call): Promise<PageTree> {
   const elements = listed.filter(({ line }) => line === undefined)
   const printed = new Set(elements.slice(0, request.limit).flatMap(({ node, value }) => [node.name, value]))
   const lines = listed.filter(({ line }) => line !== undefined)
-  const reads = await readLines(page, lines.slice(0, request.texts), request.testIdAttribute ?? defaultTestIdAttribute, call)
+  const reading = 3 * request.texts
+  const reads = await readLines(page, lines.slice(0, reading), request.testIdAttribute ?? defaultTestIdAttribute, call)
   const nodes: TreeNode[] = []
-  // The depths of the lines left out around the node now, whose nodes move up one level each.
+  // The depths of the nodes left out around the node now, whose nodes move up one level each.
   const out: number[] = []
-  // The lines read that a look would show, test ids under them included, past the limit too.
-  let [element, place, found] = [0, 0, 0]
+  let [element, place, kept, left] = [0, 0, 0, 0]
   for (const { node, depth: listedDepth, value, line } of listed) {
     while ((out.at(-1) ?? -1) >= listedDepth) out.pop()
     const depth = listedDepth - out.length
     if (line === undefined) {
       if (element++ < request.limit) nodes.push({ role: node.role, name: node.name, depth, states: node.states, ...(value === undefined ? {} : { value }) })
+      else out.push(listedDepth)
       continue
     }
-    const read = place < request.texts ? (reads[place++] ?? null) : undefined
-    const text = read === undefined ? undefined : nonEmpty(line === 'row' ? node.name || textOf(node, read?.password !== true) : (read?.text ?? textOf(node)))
+    const read = place < reading ? (reads[place++] ?? null) : undefined
+    // Unless the page says no password field is in it, a line holds nothing of a field, nor a row's name, which counts one.
+    const text = read === undefined ? undefined : nonEmpty(line === 'row' ? (read?.password === false && node.name) || textOf(node, read?.password === false) : (read?.text ?? textOf(node, false)))
     const id = read?.id ?? null
     const ids = read?.ids ?? []
     if (text === undefined || !(read?.shown ?? node.seen) || (id === null && ids.length === 0 && printed.has(text))) {
       out.push(listedDepth)
       continue
     }
-    const shown = [{ role: line, name: text, depth, states: id === null ? [] : [`testId=${id}`] }, ...ids.map((each) => ({ role: 'text', name: each.text, depth: depth + 1, states: [`testId=${each.id}`] }))].slice(0, Math.max(0, request.texts - found))
+    const shown = [{ role: line, name: text, depth, states: id === null ? [] : [`testId=${id}`] }, ...ids.map((each) => ({ role: 'text', name: each.text, depth: depth + 1, states: [`testId=${each.id}`] }))].slice(0, request.texts - kept)
     if (shown.length === 0) out.push(listedDepth)
+    left += shown.length === 0 ? 1 : 0
     nodes.push(...shown)
-    found += 1 + ids.length
+    kept += shown.length
   }
-  return { nodes, left: Math.max(0, elements.length - request.limit) + Math.max(0, lines.length - request.texts) + Math.max(0, found - request.texts) }
+  return { nodes, left: Math.max(0, elements.length - request.limit) + Math.max(0, lines.length - reading) + left }
 }
 
 const linesSchema = s.array(s.nullable(s.object({ text: s.string(), shown: s.boolean(), id: s.nullable(s.string()), ids: s.array(s.object({ id: s.string(), text: s.string() })), password: s.boolean() })))
@@ -270,14 +275,14 @@ function ownText(node: AriaNode): string | undefined {
 }
 
 // All the text inside a node, as a person reads it: its own text, each child's name, or its text for a field, whose
-// name is its label. A frame gives nothing, a list its chosen options, a field nothing unless `fields` (a row's, with
-// no password field, as the snapshot does not say which field is one).
+// name is its label. A frame gives nothing and a list its chosen options. Without `fields`, as the snapshot does not say
+// which field is a password field, a field gives nothing, nor the name of a node that holds others, which counts one.
 function textOf(node: AriaNode, fields = true): string {
   if (node.role === 'iframe' || (!fields && fieldRoles.has(node.role))) return ''
   if (node.role === 'combobox' || node.role === 'listbox') return node.text ?? chosen(node) ?? ''
   if (node.text !== undefined) return node.text
   return node.children
-    .map((child) => (typeof child === 'string' ? child : (!fieldRoles.has(child.role) && child.name) || textOf(child, fields)))
+    .map((child) => (typeof child === 'string' ? child : (!fieldRoles.has(child.role) && (fields || child.children.length === 0) && child.name) || textOf(child, fields)))
     .filter((part) => part !== '')
     .join(' ')
 }

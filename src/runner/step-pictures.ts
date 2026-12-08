@@ -42,12 +42,14 @@ export class AttemptSteps {
   readonly #pages: readonly AppPage[]
   readonly #recorded: ReadonlySet<string>
   readonly #taken: Taken[] = []
+  readonly #redactCut: (text: string) => string
   readonly #testIdAttribute: string | undefined
 
-  constructor(context: PagesContext, pages: readonly AppPage[], recorded: ReadonlySet<string>, testIdAttribute?: string) {
+  constructor(context: PagesContext, pages: readonly AppPage[], recorded: ReadonlySet<string>, redactCut: (text: string) => string, testIdAttribute?: string) {
     this.#context = context
     this.#pages = pages
     this.#recorded = recorded
+    this.#redactCut = redactCut
     this.#testIdAttribute = testIdAttribute
   }
 
@@ -83,13 +85,13 @@ export class AttemptSteps {
 
   /**
    * Writes each step that has its event: its picture, and `steps.json` beside them, with every text hidden again with
-   * the secrets known now.
+   * the secrets known now, the start of one a cut text ends in included.
    */
   write(): void {
     const { store, testId, attemptId, redact } = this.#context
     const steps = this.#taken.flatMap(({ sequence, app, answeredMs, tree, kept }, index): StepRecord[] => {
       if (sequence === undefined) return []
-      const hidden = tree === undefined ? undefined : redactTree(tree, redact)
+      const hidden = tree === undefined ? undefined : redactTree(tree, this.#redactCut)
       const step = { sequence, app, answeredMs, ...(hidden === undefined ? {} : { tree: hidden }) }
       if ('noPicture' in kept) return [{ ...step, noPicture: redact(kept.noPicture) }]
       const path = stepFile(testId, attemptId, `${index + 1}.png`)

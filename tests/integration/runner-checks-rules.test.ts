@@ -1432,6 +1432,7 @@ test(${JSON.stringify(names.r1Steps)}, async ({ page }) => {
   })
 
   const stepsKey = 'steps-W4k9Lr2 Tq7xZ5mVb'
+  const plainKey = 'plain-H7v2Nq9Kw4Rz8'
   const stepsPage = (body: string): string => `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Steps</title><link rel="icon" href="data:,"></head>
@@ -1451,6 +1452,7 @@ test(${JSON.stringify(names.r1StepsCut)}, { apps: ['web'] }, async ({ web }) => 
 test(${JSON.stringify(names.r1StepsLate)}, { apps: ['web'] }, async ({ web }) => {
   await web.goto('/key-shown')
   await web.getByLabel('Token').fill(secret('apiKey'))
+  await web.getByLabel('Token').fill(secret('plainKey'))
   await expect(web.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
 })
 
@@ -1473,8 +1475,11 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
     const site = await servePages(t, {
       '/key-shown': stepsPage(`<h1>Key ${stepsKey}</h1><label>Token <input data-testid="token"></label>`),
       // The key from the 106th character on, across where a look cuts a text, before the next test first reads it, and
-      // again from the 195th, where a record cuts a text at the first space from the 200th: between the key's two words.
-      '/key-long': stepsPage(`<p>${'Lamp '.repeat(21)}${stepsKey} ${'Lamp '.repeat(13)}${stepsKey} ${'and more words '.repeat(12)}</p>`),
+      // again from the 188th, so the record's cut at 200 falls between its two words; the key with no space from the
+      // 191st; and a word of 50,000 characters.
+      '/key-long': stepsPage(
+        `<p>${'Lamp '.repeat(21)}${stepsKey} ${'Lamp '.repeat(8)}${'Lamps '.repeat(3)}${stepsKey} ${'and more words '.repeat(12)}</p><p>${'Lamp '.repeat(38)}${plainKey} and more</p><p>${'W'.repeat(50_000)}</p>`,
+      ),
       '/shown': shownPage,
       '/seen': stepsPage(`<h1>Token ${password}</h1>`),
       '/web': stepsPage('<h1>Web</h1><button>Web</button>'),
@@ -1484,7 +1489,7 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{
   apps: { web: ${target}, admin: ${target} },
-  secrets: { password: env('RETEST_RULES_PASSWORD'), apiKey: () => ${JSON.stringify(stepsKey)} },
+  secrets: { password: env('RETEST_RULES_PASSWORD'), apiKey: () => ${JSON.stringify(stepsKey)}, plainKey: () => ${JSON.stringify(plainKey)} },
   recording: { record: true, fps: 10, size: { width: 320, height: 240 } },
 }`),
       'tests/steps.retest.ts': stepsTests,
@@ -1503,15 +1508,17 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
 
     await t.test(names.r1StepsCut, async () => {
       const [opened] = await stepsOf(names.r1StepsCut)
-      const long = opened?.tree?.state === 'read' ? opened.tree.lines.find((line) => line.role === 'text' && line.name.startsWith('Lamp')) : undefined
-      assert.ok(long !== undefined && long.name.includes('{{apiKey}} Lamp') && long.name.endsWith('{{apiKey}}…'), `the record hides the key whole, and the start of the one it was cut inside: ${JSON.stringify(long)}`)
+      const texts = opened?.tree?.state === 'read' ? opened.tree.lines.filter((line) => line.role === 'text').map((line) => line.name) : []
+      const [spaced, plain] = texts.filter((each) => each.startsWith('Lamp'))
+      assert.ok(spaced?.includes('{{apiKey}} Lamp') === true && spaced.endsWith('Lamps {{apiKey}}…'), `the record hides the key whole, and the first word of the one it was cut inside: ${spaced}`)
+      assert.ok(plain?.endsWith('Lamp {{plainKey}}…') === true, `the record hides the start of a key with no space it was cut inside: ${plain}`)
+      assert.ok(texts.includes(`${'W'.repeat(200)}…`), 'a word of 50,000 characters is kept as 200 characters and the cut mark')
       const noteLocked = (paths: readonly string[]): void => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)
-      assert.deepEqual(filesHolding(run.output, stepsKey, noteLocked), [], 'no file of the run holds the value or a part of it')
-      assert.deepEqual(filesHolding(run.output, `${stepsKey.split(' ')[0]}…`, noteLocked), [], 'no file of the run holds the first word of the value next to the cut mark')
+      for (const value of [stepsKey, plainKey, `${stepsKey.split(' ')[0]}…`]) assert.deepEqual(filesHolding(run.output, value, noteLocked), [], `no file of the run holds ${value} or a part of it`)
     })
 
     await t.test(names.r1StepsLate, async () => {
-      assert.equal((await stepsOf(names.r1StepsLate)).length, 3, 'one step for the goto, one for the fill and one for the check')
+      assert.equal((await stepsOf(names.r1StepsLate)).length, 4, 'one step for the goto, one for each fill and one for the check')
       assert.ok(existsSync(join(run.output, 'report.html')), 'the HTML report was written, and is searched with the rest')
       assert.deepEqual(filesHolding(run.output, stepsKey, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run or its report holds the value')
     })

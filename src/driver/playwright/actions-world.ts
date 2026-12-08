@@ -410,8 +410,14 @@ const engineSource = String.raw`(() => {
   const element = (root) => (root.nodeType === 9 ? root.documentElement : root)
   // A look's lines: each one's element noted under the look's query, then all read in the same call (tree.ts).
   const noted = new Map()
-  // A box a person can see: a size, not fully transparent, not left of or above the page. Clipped text still counts.
-  const seen = (each) => isVisible(each) && (typeof each.checkVisibility !== 'function' || each.checkVisibility({ opacityProperty: true })) && each.getBoundingClientRect().right + scrollX > 0 && each.getBoundingClientRect().bottom + scrollY > 0
+  // A box a person can see, one with display: contents as the element around it shows. Clipped text still counts.
+  const seen = (each) => {
+    const style = getComputedStyle(each)
+    if (style.display === 'contents') return each.parentElement !== null && seen(each.parentElement)
+    const box = each.getBoundingClientRect()
+    return style.visibility === 'visible' && each.checkVisibility?.({ opacityProperty: true }) !== false && box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0
+  }
+  const holdsPassword = (node) => node.querySelector('input[type="password"]') !== null || [...node.querySelectorAll('*')].some((each) => each.shadowRoot !== null && holdsPassword(each.shadowRoot))
   // An element's text as Playwright's getByText reads it, with only the chosen options of a list.
   const lineText = (node) => {
     if (node.nodeType === 3) return node.nodeValue
@@ -421,14 +427,15 @@ const engineSource = String.raw`(() => {
   }
   const lines = (request) => {
     const roots = noted.get(request.query) ?? []
-    noted.delete(request.query)
+    const lined = new Set(roots)
+    noted.clear()
     const idOf = (each) => (request.attribute === null ? null : each.getAttribute(request.attribute) || null)
-    // The elements with a test id inside a line's, but for another line's and what a person acts on, which names itself.
-    const idsIn = (node) => [...node.children, ...(node.shadowRoot?.children ?? [])].flatMap((child) => {
-      if (roots.includes(child) || child.matches('a[href], button, input, select, textarea')) return []
+    // The test ids inside a line's element and a slot's content, but for another line's, and what has a line of its own.
+    const idsIn = (node) => [...(named(node, 'slot') ? node.assignedElements({ flatten: true }) : [...node.children, ...(node.shadowRoot?.children ?? [])])].flatMap((child) => {
+      if (lined.has(child) || child.matches('a[href], button, input, select, textarea, output, iframe, [role="listbox"], [role="combobox"], [role="status"], [role="alert"], [role="button"], [role="link"]')) return []
       return [...(idOf(child) !== null && seen(child) ? [{ id: idOf(child), text: normalize(lineText(child)) }] : []), ...idsIn(child)]
     })
-    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root), id: idOf(root), ids: idsIn(root), password: root.querySelector('input[type="password"]') !== null })
+    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root), password: holdsPassword(root) })
     return Array.from({ length: request.count }, (_, index) => (roots[index] === undefined ? null : lineOf(roots[index])))
   }
   const read = (root, request) => {

@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { retestEventSchema } from '../../src/protocol/events.ts'
 import { failure } from '../../src/protocol/failures.ts'
+import { locatorCheck } from '../../src/protocol/locator-checks.ts'
 import { pageTitleLimit, titleReadLimit } from '../../src/protocol/page-facts.ts'
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { learnedSoFar, Redactor } from '../../src/runner/redactor.ts'
@@ -690,6 +691,28 @@ describe('redaction', () => {
         kind: 'click',
         page: { url: 'http://127.0.0.1:4173/', title: 'x'.repeat(pageTitleLimit) },
       })
+    })
+
+    test("leaves a page's text that ends with the cut mark as it is, so a check judges what the page showed", () => {
+      const redactor = taught({ password: 'password123' })
+      const shown = 'Enter your password…'
+      assert.equal(redactor.redact(shown), shown)
+      const observed = redactor.redactCommandResult({ ok: true, kind: 'observe', observation: { count: 1, visible: true, text: shown, value: null, checked: null, enabled: true, items: [], itemsTruncated: false } })
+      assert.ok(observed.ok && observed.kind === 'observe')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: shown }).passes(observed.observation), true, 'the right check passes')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: shown, not: true }).passes(observed.observation), false, 'its negation fails')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: 'Enter your {{password}}…' }).passes(observed.observation), false, 'a check of the placeholder fails')
+    })
+
+    test("hides in a step record's text cut past 200 characters the longest start of a value its end keeps, and nothing in a shorter one", () => {
+      const redactor = taught({ s1: 'bor-999999', s2: 'harbor-777777', password: 'password123', tricky: '{{password}}!' })
+      const long = (end: string): string => `${'Lamp '.repeat(40)}${end}…`
+      assert.equal(redactor.redactCut(long('Token harbor')), long('Token {{s2}}'), 'the longest start wins')
+      assert.equal(redactor.redactCut(long('Token har')), long('Token {{s2}}'), 'three characters are a start')
+      assert.equal(redactor.redactCut(long('Token ha')), long('Token ha'), 'two are not')
+      assert.equal(redactor.redactCut(long('Signed in as password123')), long('Signed in as {{password}}'), 'a whole value is hidden as everywhere')
+      assert.equal(redactor.redactCut(long('Enter your {{password}}')), long('Enter your {{password}}'), 'an end that is a placeholder is left as it is')
+      for (const short of ['Token harbor…', 'Enter your password…', 'pass…']) assert.equal(redactor.redactCut(short), short, `${short} is under 200 characters`)
     })
 
     test('returns the same value while it knows no secret', () => {
