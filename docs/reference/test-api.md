@@ -238,7 +238,14 @@ await page.context().setStorageState('states/saved.json')
 
 ## Reads and waits
 
-All run in Retest's own process, redact known secrets, wait out in-flight navigations, and refuse reading password or secret-filled fields under R1:
+All run in Retest's own process, write known secrets as `{{name}}`, wait out in-flight navigations, and answer on password fields and fields Retest typed a secret into:
+
+```ts
+await page.getByLabel('Password').fill(secret('password'))
+expect(await page.getByLabel('Password').inputValue()).toBe('{{password}}')
+```
+
+A plain password typed without `secret()` reads as itself. A locator may hold a secret's value, and Retest writes it as `{{name}}` in every record.
 
 - Page: `page.url()` (sync, whole redacted URL), `await page.title()`, `page.waitForURL(glob | RegExp | URLPattern, { waitUntil?, timeout? })`, `page.waitForLoadState('domcontentloaded' | 'load' | 'networkidle', { timeout? })`, `page.waitForTimeout(ms)`.
 - Page by selector: `getAttribute(selector, name, options?)`, `textContent(selector, options?)`, `innerText(selector, options?)`, `inputValue(selector, options?)`, `isVisible(selector, options?)`, `isHidden(selector, options?)`, `isEnabled(selector, options?)`, `isDisabled(selector, options?)`, `isEditable(selector, options?)`, `isChecked(selector, options?)`.
@@ -251,7 +258,7 @@ All run in Retest's own process, redact known secrets, wait out in-flight naviga
 
 - `locator.setInputFiles(files)`: path (relative to calling test file), `{ name, mimeType?, content | buffer }`, array, or `[]` to clear. Content uploads capped at 50 MiB total per call; folders refused.
 - `page.fileChooser(action, { timeout? })` returns `{ multiple, setFiles(files) }`.
-- `page.download(action, { timeout? })` returns `{ suggestedFilename, path({ timeout? }), saveAs(path) }`. Downloads containing a known secret are deleted and withheld.
+- `page.download(action, { timeout? })` returns `{ suggestedFilename, path({ timeout? }), saveAs(path) }`. Downloads containing a known secret are removed and not kept.
 - `page.dialog(action, { timeout? })` returns `{ type, message, defaultValue, accept(text?), dismiss() }`.
 - `page.popup(action, { timeout? })` returns a new `Page` handle (`popup.close()` closes it).
 - `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download', { timeout? })`: arm before the triggering action; predicates refused under R6.

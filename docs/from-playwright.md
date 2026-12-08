@@ -104,7 +104,7 @@ test('reads raw page state when needed', { raw: true }, async ({ page }) => {
 ```
 
 - Runs on Chromium, Firefox and WebKit in a dedicated browser for that test. Refused on Electron and native apps.
-- No secret (`secret()`, inbox code or inbox link) may be used in a `{ raw: true }` test (R1). Sign in once in `test.setup()` and start the raw test from that state with `{ state }`.
+- No secret (`secret()`, inbox code or inbox link) may be used in a `{ raw: true }` test (R1). Sign in once in `test.setup()` and start the raw test from that state with `{ state }`. Or type it in a test without `{ raw: true }`.
 - Runs in a strict run too. Records `rawAccess: { loses: ['R7', 'R8', 'calls', 'secrets'] }`, lists passing raw tests apart as `~` ("passed with raw access") without failing the run, and fails the run when a raw test fails. In `report.html`, a run whose every passed test used raw access is headed `~ Passed with raw access`.
 
 See [Test API reference](reference/test-api.md#refused-playwright-members) for the full list of Playwright members refused by name.

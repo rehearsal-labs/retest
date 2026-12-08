@@ -24,7 +24,7 @@ Retest claims a capability works only where a test in this repository exercises 
 | Mouse, clock, API requests, cookies and storage (`page.mouse`, `page.clock`, `page.request`, `context.cookies`, `storageState`, `localStorage`, `sessionStorage`) | Checked (zoomed phone pages and secret requests from a held page not yet checked) | Checked | Checked |
 | Block hooks and fixtures (`test.beforeAll`, `test.afterAll`, `test.extend`) | Checked | Not yet checked | Not yet checked |
 | Mocked responses (`page.route`, `context.route`) | Checked | Checked | Checked (refuses made-up 3xx redirects) |
-| Frames (cross-site route & R1 secret checks) | Checked | Checked | Checked |
+| Frames (cross-site routes) | Checked | Checked | Checked |
 | Frames (full frame actions, layout & element screenshots) | Checked | Not yet checked | Not yet checked |
 | Dialogs (`alert`, `confirm`, `prompt`, `beforeunload`) | Checked | Arming checked; full dialog acceptance/dismissal not yet checked | Arming checked; full dialog acceptance/dismissal not yet checked |
 | Layout matchers (`toOverlap`, `toOverflowViewport`, `toHaveClippedText`, `toScrollHorizontally`, `toBeMisaligned`) | Checked | Not yet checked | Not yet checked |

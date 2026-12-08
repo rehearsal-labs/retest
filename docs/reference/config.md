@@ -21,7 +21,7 @@ After this page you can configure every key in `retest.config.ts`, including tar
 | `evaluation` | AI check judges, `defaultJudge`, `timeoutMs` and `limits` |
 | `diagnostics` | Console/network capture, `strict`, `requireComplete` and `limits` |
 | `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`) |
-| `pixels` | Per-app pixel capture rules (`{ screenshots?: 'allowed' \| 'never', recordings?: 'allowed' \| 'never' }`) |
+| `pixels` | Per-app picture and recording rules (`{ screenshots?: 'allowed' \| 'never', recordings?: 'allowed' \| 'never' }`) |
 | `strict` | Default `true`: exits 2 on rule warnings. Set `false` to let warned runs exit 0. `{ raw: true }` tests run either way |
 | `retries` | Whole number from `0` to `100` (default `0`): how many times a test that failed or ended in an error runs again ([Retries](../run.md#retries)) |
 

@@ -65,7 +65,7 @@ npx retest inspect .retest/runs/<time> --test "tests/tasks.retest.ts > saves a t
 With `--test`, `inspect` prints the step-by-step timeline: navigations with their cause (`goto`, `action` or `page`), every action and duration, every check with the same look count as the failure card, console messages and network requests on the same clock, the full diagnostics scope paragraph under `Diagnostics`, screenshots, downloads and AI checks. Add `--repeat <k>` to open one repeat from a `--repeat-each` run.
 For a retried test, `inspect` marks each retry `started retry <n>` and prints `file <path>` for each attempt's diagnostics.
 
-`retest inspect` does not hide a secret in its code frame. The terminal card printed during `retest run` does.
+`retest inspect` does not hide a secret in its code frame. The terminal card printed during `retest run` does. For a run folder written by 0.6.0, `retest inspect` still prints `"its value withheld"` for recorded password or secret fields.
 
 ## Open the HTML report
 

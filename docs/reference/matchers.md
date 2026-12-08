@@ -21,9 +21,9 @@ All locator and page matchers run in Retest's own process, retry until they pass
 | `toBeLoaded({ timeout? })` | Visible `<img>` (or `<picture>`'s `<img>`) finished loading with non-zero natural size; lazy images far offscreen fail both ways until scrolled (web only) |
 | `toHaveText(text \| RegExp \| list, { ignoreCase?, timeout? })` | Whole text equals string (zero-width spaces/soft hyphens stripped, whitespace collapsed) or matches `RegExp` raw; array checks all matches in order |
 | `toContainText(text \| RegExp \| list, { ignoreCase?, timeout? })` | Text contains non-empty string or non-universal `RegExp` (empty strings and `/.*/` are refused as `usage`) |
-| `toHaveValue(text \| RegExp, { timeout? })` | Exact field value (follows `<label>` to its control; judges secret/password fields inside Retest) |
+| `toHaveValue(text \| RegExp, { timeout? })` | Exact field value (follows `<label>` to its control; writes known secrets as `{{name}}` in records) |
 | `toHaveCount(n, { timeout? })` | Exactly `n` matches (visible or hidden) |
-| `toHaveAttribute(name, value?, { ignoreCase?, timeout? })` | Attribute exists and optionally matches value (web only; `value` on password fields refused under R1) |
+| `toHaveAttribute(name, value?, { ignoreCase?, timeout? })` | Attribute exists and optionally matches value (web only) |
 | `toHaveClass(text \| RegExp \| list, { timeout? })` | Whole `class` attribute matches (web only) |
 | `toHaveCSS(name, value \| RegExp, { timeout? })` | Computed CSS property matches (web only) |
 | `toHaveId(id \| RegExp, { timeout? })` | Element `id` matches (web only) |
@@ -68,7 +68,7 @@ await expect(page.getByTestId('chart')).toHaveScreenshot('chart', {
 - Baselines live at `__screenshots__/<test-file>/<name>-<engine>-<platform>.png`. Update baselines with `retest run --update-screenshots` (waits 1 second of stability before writing).
 - Compares after pixels stay identical for 100 ms. Retest paints masks in its own process on isolated-world boxes and scrolls elements into view first.
 - Missing baselines fail rather than silently passing. Failed comparisons save `<name>-<look>-expected.png`, `-actual.png` and `-diff.png` under `artifacts/<attempt>/<app>/`.
-- Checked on Chromium, Firefox and WebKit (elements inside frames checked on Chromium; Firefox and WebKit frame screenshots not yet checked). Refused on Electron and native apps, and when `pixels.<app>.screenshots: 'never'`. `.not`, `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are refused.
+- Checked on Chromium, Firefox and WebKit (elements inside frames checked on Chromium; Firefox and WebKit frame screenshots not yet checked). Refused on Electron and native apps, and when `pixels.<app>.screenshots: 'never'`. While the guard on pictures is on, a failed comparison attaches no expected, actual or diff picture. `.not`, `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are refused.
 
 ## Value matchers and `expect.poll`
 
@@ -97,6 +97,6 @@ await test.evaluate({
 
 - **Evidence types:** `{ capture: 'screenshot', app? }`, `{ text, label? }`, `{ recording: { step } | { lastMs }, app? }` (requires `accepts: ['frames']` and recording enabled), `{ diagnostics: 'console' | 'network' | ['console', 'network'], app? }` (requires `accepts: ['text']`).
 - **Frame criteria kinds:** `{ kind: 'state' | 'seen' | 'never', requirement }`. Partial frame capture never allows a pass (becomes `inconclusive`); `seen` without a witnessed frame is always `inconclusive`.
-- **Verdicts:** required `fail` exits 1 (`evaluation_failed`); required `inconclusive` or `error` exits 2; advisory non-pass adds a warning and never stops a run. An AI check whose screenshot or recording frames are blocked because a secret was typed into a field that shows its text ends `error` (`Retest took no picture of <app>: a secret was typed into a field there that shows its text.`). A passed AI check never satisfies R2/R3 on its own.
+- **Verdicts:** required `fail` exits 1 (`evaluation_failed`); required `inconclusive` or `error` exits 2; advisory non-pass adds a warning and never stops a run. An AI check whose screenshot or recording frames are blocked by the guard on pictures ends `error` (`Retest took no picture of <app> because a secret it typed may show there.`). A passed AI check never satisfies R2/R3 on its own.
 - **Built-in adapter:** `@rehearsal-labs/retest/evaluation/ai-sdk` (optional peers `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`). Options: `provider` (`'anthropic' | 'openai' | 'azure'`), `model`, `baseURL?` (or `resourceName` for Azure), `temperature?`, `topP?`. Credentials: `{ apiKey: env('...') }`. Custom adapters export a default `EvaluatorFactory`.
 - Checked against local provider stand-ins for Anthropic, OpenAI and Azure, and one live Azure AI Foundry deployment; live Anthropic and OpenAI calls are not yet checked.

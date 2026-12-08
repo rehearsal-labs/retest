@@ -63,7 +63,7 @@ desk: {
 - **Finders:** `getByTestId` (accessibility identifier), `getByRole`, `getByLabel`, `getByText`, chaining, `first`, `last`, `nth`. CSS, placeholders, frames and web navigation are refused.
 - **Actions:** `tap` (iOS), `click` (macOS), `fill`, `press`, `scroll`. iOS also exposes `swipe`, `keyboard.wait()`, `keyboard.dismiss()`, `keyboard.dismissFirstRunCard()`, and both expose `alert.accept(label)` and `alert.dismiss(label)` (these helpers are tested against a stand-in only, not yet checked on real targets).
 - **Matchers:** `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toHaveText`, `toHaveValue`, `toBeSelected`, `toHaveCount` (with `.not`). Text checks on editable fields are refused; use `toHaveValue`.
-- **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values are withheld from native tools and app environments.
+- **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values stay out of native tools and app environments. An iPhone secure field shows the last typed character for a moment; Retest treats the field as hidden.
 - **Isolation:** each iOS test creates and deletes its own fresh simulator. macOS apps keep their app data and keychain; pass `-reset` if your app supports it.
 
 ## Phones through `agent-device`
