@@ -90,6 +90,8 @@ export type CommandOptions = {
   readonly redact?: ((text: string) => string) | undefined
   /** How long the command gets to end after SIGTERM before SIGKILL; `terminationGraceMs` unless given. */
   readonly graceMs?: number | undefined
+  /** How long the readings that confirm the command's processes ended may take past its grace; 15 s unless given. */
+  readonly readingMs?: number | undefined
 }
 
 /**
@@ -110,6 +112,10 @@ export function childEnvironment(added: Readonly<Record<string, string>> | undef
 
 /** How long a group gets to end after SIGTERM before it is sent SIGKILL. */
 export const terminationGraceMs = 2000
+
+// Each reading is bounded on its own; this lets them finish on a loaded Mac, where `ps` takes seconds, as on GitHub's
+// macos-26 runner while a simulator boots.
+const endReadingMs = 15_000
 
 // simctl's device list is about 100 KB; nothing the driver reads is near this.
 const outputLimit = 16 * 1024 * 1024
@@ -143,7 +149,7 @@ export async function runCommand(command: string, args: readonly string[], optio
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
     if (output.stderr.length < outputLimit) output.stderr += chunk
   })
-  const group = new GroupGuard(child, options.ownershipSystem)
+  const group = new GroupGuard(child, options.ownershipSystem, options.readingMs)
   const graceMs = options.graceMs ?? terminationGraceMs
   let started = false
   child.once('spawn', () => {
@@ -388,6 +394,7 @@ class GroupGuard {
   // The readings behind the ledger; absent when the caller supplied a stand-in host, which reads for itself.
   readonly #table: ProcessTable | undefined
   readonly #initial: Promise<readonly string[]>
+  readonly #readingMs: number
   readonly #problems = new Set<string>()
   readonly #identityRefusals = new Set<string>()
   readonly #lastResort: () => void
@@ -400,8 +407,9 @@ class GroupGuard {
   #exited = false
   #outputClosed = false
 
-  constructor(child: ChildProcess, system?: ProcessOwnershipSystem) {
+  constructor(child: ChildProcess, system?: ProcessOwnershipSystem, readingMs = endReadingMs) {
     this.#child = child
+    this.#readingMs = readingMs
     this.#table = system === undefined && !launchesHeldByJob ? new ProcessTable() : undefined
     // Where a job holds each launch, the job is its table; the process table `ps` reads exists only on Unix.
     const owner = child.pid === undefined ? undefined : system === undefined && launchesHeldByJob ? holdLaunch(child) : new OwnedProcessGroup(child.pid, process.pid, system ?? this.#table)
@@ -485,7 +493,7 @@ class GroupGuard {
 
   async #end(graceMs: number, caller?: Deadline): Promise<void> {
     if (this.#owner === undefined) return
-    const deadline = caller ?? new Deadline(Math.min(maxTimeout, graceMs + 2000))
+    const deadline = caller ?? new Deadline(Math.min(maxTimeout, graceMs + this.#readingMs))
     if (!(await this.remains(deadline))) { await this.release(); return }
     await this.#signal('SIGTERM', deadline)
     if (!(await this.#endsWithin(new Deadline(graceMs), deadline))) {
@@ -600,7 +608,12 @@ export async function readProcessTable(deadline?: Deadline): Promise<readonly Ow
   // else pending would end in the middle of a reading, cleanup included; this timer holds it until the answer.
   const holding = setInterval(() => undefined, 1000)
   try {
-    return parseProcessTable(await readMetadataProcessAsync({ ...tableQuery, deadline }))
+    // A loaded Mac's `ps` can miss one reading's bound and answer the next; a reading fails only once a second one has.
+    const text = await readMetadataProcessAsync({ ...tableQuery, deadline }).catch((error: unknown) => {
+      if (deadline?.reached === true || deadline?.signal?.aborted === true) throw error
+      return readMetadataProcessAsync({ ...tableQuery, deadline })
+    })
+    return parseProcessTable(text)
   } finally {
     clearInterval(holding)
   }
