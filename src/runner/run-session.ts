@@ -1422,7 +1422,7 @@ export class RunSession {
     const { context, pages, diagnostics, recorder } = opened
     const evaluations = this.#evaluations.attempt({ context, pages, hostChecks: described.hostEvaluations, runSignal: this.#options.signal, diagnostics: Object.freeze({ snapshot: (app: string) => diagnostics.snapshot(app) }), ...(recorder === undefined ? {} : { recordings: recorder }) })
     // A run that records keeps a picture and the tree of each step of the pages it records, for a test that fails.
-    const steps = recorder === undefined ? undefined : new AttemptSteps(context, pages, new Set(pages.flatMap(({ app }) => (recordsApp(this.#recording, app, this.#pixels) ? [app] : []))))
+    const steps = recorder === undefined ? undefined : new AttemptSteps(context, pages, new Set(pages.flatMap(({ app }) => (recordsApp(this.#recording, app, this.#pixels) ? [app] : []))), this.#testIdAttribute().testIdAttribute)
     const { report, running, popups } = await this.#runBody(child, pages, described, planned.config, evaluations, steps)
     let checked: CheckedPages | undefined
     try {

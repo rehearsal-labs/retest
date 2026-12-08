@@ -4,25 +4,28 @@ import type { Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../shared/page-url.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { describeLocator } from '../../protocol/locator.ts'
-import { isArray, isPlainObject } from '../../protocol/schema.ts'
+import { defaultTestIdAttribute, describeLocator } from '../../protocol/locator.ts'
+import { isArray, isPlainObject, s } from '../../protocol/schema.ts'
+import { readInPlaywrightWorld } from './actions-world.ts'
 import { Call } from './call.ts'
-import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
+import { connectionEnded, failureFromPlaywright, isBetweenDocuments, isTimeout } from './errors.ts'
 import { locate } from './locators.ts'
 
 // The page as a short tree of roles and names, for the door's look: what a person can act on and what announces
 // itself, read once, on the Playwright driver only. The tree is Playwright's own: its accessibility snapshot of the page
 // or of one part of it, in Playwright's "ai" form, which names each element a person can reach by a reference. Retest
-// keeps only the roles below, in document order, and cuts the list at the caller's limit.
+// keeps only the roles below, and the text no node of them shows, in document order, each cut at the caller's limit.
 // A frame's content is not read: a frame is listed alone.
 
-/** What a look reads: the whole page, or the one element `within` finds; and the most nodes it keeps. */
-export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: number }
+/** What a look reads: the whole page, or the one element `within` finds; the most nodes and texts it keeps; and the test id attribute. */
+export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: number; readonly texts: number; readonly testIdAttribute?: string }
 
 /**
  * One node of the tree: its role and its accessible name, as Playwright computes them; how deep it sits among the
  * listed nodes that hold others (a dialog, a region, a form, a navigation); the value a field holds, or the text an
  * element that announces itself shows; and its states, as Playwright writes them (`checked`, `disabled`, `level=1`).
+ * A `text` node's name is the text, and a `row` node's its cells' text; its states are its test ids: `testId=total`,
+ * or `testId=total "$12"` for an element inside it that shows part of the text.
  */
 export type TreeNode = {
   readonly role: string
@@ -32,7 +35,7 @@ export type TreeNode = {
   readonly states: readonly string[]
 }
 
-/** The tree a look read: its nodes, at most the limit asked for, and how many more there were. */
+/** The tree a look read: its nodes and texts, at most the limits asked for, and how many more there were. */
 export type PageTree = { readonly nodes: readonly TreeNode[]; readonly left: number }
 
 export type TreeReading = { readonly ok: true; readonly tree: PageTree } | { readonly ok: false; readonly failure: Failure }
@@ -88,8 +91,18 @@ async function readWithin(session: PageSession, request: TreeRequest, described:
       if (!scope.ok) return scope
       const json: unknown = scope.locator === undefined ? await session.page.ariaSnapshotJSON({ mode: 'ai', ...call.limits }) : await scope.locator.ariaSnapshotJSON({ mode: 'ai', ...call.limits })
       const listed = listNodes(readNodes(json))
-      const kept = listed.slice(0, request.limit)
-      return { ok: true, tree: { nodes: kept.map(({ node, depth, value }) => ({ role: node.role, name: node.name, depth, states: node.states, ...(value === undefined ? {} : { value }) })), left: listed.length - kept.length } }
+      // A text a listed node already shows, as its name or its value, is not listed again.
+      const shown = new Set(listed.flatMap(({ node, value, text }) => (text === undefined ? [node.name, value] : [])))
+      const elements = listed.filter(({ text }) => text === undefined)
+      const texts = listed.filter(({ text }) => text !== undefined && !shown.has(text))
+      const kept = new Set([...elements.slice(0, request.limit), ...texts.slice(0, request.texts)])
+      const attribute = request.testIdAttribute ?? defaultTestIdAttribute
+      const nodes = await Promise.all(listed.filter((each) => kept.has(each)).map(async ({ node, depth, value, text }) => {
+        if (text === undefined) return { role: node.role, name: node.name, depth, states: node.states, ...(value === undefined ? {} : { value }) }
+        const ids = node.ref === undefined ? [] : await testIds(session.page.locator(`aria-ref=${node.ref}`), text, attribute, Math.min(testIdsWithinMs, call.deadline.commandTimeoutMs))
+        return { role: node.role === 'row' ? 'row' : 'text', name: text, depth, states: ids }
+      }))
+      return { ok: true, tree: { nodes, left: elements.length + texts.length - nodes.length } }
     } catch (error) {
       // A document that commits while the tree is read takes Playwright's references with it; the read starts again.
       if (!isBetweenDocuments(error) || call.deadline.reached) throw error
@@ -114,6 +127,7 @@ async function scopeOf(page: Page, within: LocatorRecipe | undefined, call: Call
 type AriaNode = {
   readonly role: string
   readonly name: string
+  readonly ref?: string
   readonly text: string | undefined
   readonly states: readonly string[]
   readonly children: readonly (string | AriaNode)[]
@@ -134,6 +148,7 @@ function readNode(value: unknown): AriaNode | string {
   return {
     role: value['role'],
     name: typeof value['name'] === 'string' ? value['name'] : '',
+    ...(typeof value['ref'] === 'string' ? { ref: value['ref'] } : {}),
     text: typeof value['text'] === 'string' ? value['text'] : undefined,
     states: statesOf(value),
     children: isArray(children) ? children.map(readNode) : [],
@@ -157,20 +172,43 @@ function statesOf(node: Readonly<Record<string, unknown>>): string[] {
   return states
 }
 
-// A node the look keeps, before its value is checked: the node, how deep it sits, and the value it would show.
-type Listed = { readonly node: AriaNode; readonly depth: number; readonly value: string | undefined }
+// A node the look keeps, before its value is checked: the node, how deep it sits, and the value or the text it shows.
+type Listed = { readonly node: AriaNode; readonly depth: number; readonly value: string | undefined; readonly text?: string }
 
-// Every node of a listed role, in document order, with its depth among the listed nodes that hold others.
+// Every node of a listed role, in document order, with its depth among the listed nodes that hold others; and as a text
+// line, the text each other node shows of its own, and a table row's cells as one line. The text inside a node that
+// shows it as its name or value, as a button or a heading does, is not read; a part that holds others shows only its
+// name, so its text is.
 function listNodes(nodes: readonly AriaNode[]): Listed[] {
   const listed: Listed[] = []
-  const visit = (node: AriaNode, depth: number): void => {
+  const visit = (node: AriaNode, depth: number, quiet: boolean): void => {
     const holds = holdingRoles.has(node.role)
-    if (node.role === 'iframe' || holds || actingRoles.has(node.role) || announcingRoles.has(node.role)) listed.push({ node, depth, value: valueOf(node) })
+    const lists = node.role === 'iframe' || holds || actingRoles.has(node.role) || announcingRoles.has(node.role)
+    if (lists) listed.push({ node, depth, value: valueOf(node) })
+    const silent = quiet || (lists && !holds)
+    const text = silent ? undefined : nonEmpty(node.text ?? ownText(node) ?? (node.role === 'row' ? textOf(node) : ''))
+    if (text !== undefined) listed.push({ node, depth: holds ? depth + 1 : depth, value: undefined, text })
     if (closedRoles.has(node.role)) return
-    for (const child of node.children) if (typeof child !== 'string') visit(child, holds ? depth + 1 : depth)
+    for (const child of node.children) if (typeof child !== 'string') visit(child, holds ? depth + 1 : depth, silent || node.role === 'row')
   }
-  for (const node of nodes) visit(node, 0)
+  for (const node of nodes) visit(node, 0, false)
   return listed
+}
+
+const testIdsSchema = s.array(s.object({ id: s.string(), text: s.nullable(s.string()) }))
+// How long the read of a text's test ids waits for its element, which the snapshot found a moment before.
+const testIdsWithinMs = 250
+
+// The test ids of a text line's element, found by the snapshot's reference, and of each element inside it that shows
+// part of its text, read in Playwright's utility world. An element gone since the snapshot has none to give.
+async function testIds(element: Locator, text: string, attribute: string, timeoutMs: number): Promise<string[]> {
+  try {
+    const found = await readInPlaywrightWorld({ locator: element }, { read: 'test-ids', attribute }, testIdsSchema, timeoutMs)
+    return found.flatMap(({ id, text: shows }) => (shows === null || shows === text ? [`testId=${id}`] : shows !== '' && text.includes(shows) ? [`testId=${id} ${JSON.stringify(shows)}`] : []))
+  } catch (error) {
+    if (isTimeout(error)) return []
+    throw error
+  }
 }
 
 // What a node shows beside its name: a field's value, the chosen option of a list, or, for a node with no name, the

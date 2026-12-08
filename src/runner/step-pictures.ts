@@ -3,7 +3,7 @@ import type { AppPage, PagesContext } from './test-pages.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { stepFile } from '../protocol/run-folder.ts'
 import { s, type Schema } from '../protocol/schema.ts'
-import { pageTree, redactTree } from '../session/look.ts'
+import { cutTexts, pageTree, redactTree } from '../session/look.ts'
 import { lookTreeSchema } from '../session/wire.ts'
 import { bounded } from './bounded.ts'
 import { runStoppedNoPicture } from './running-test.ts'
@@ -42,11 +42,13 @@ export class AttemptSteps {
   readonly #pages: readonly AppPage[]
   readonly #recorded: ReadonlySet<string>
   readonly #taken: Taken[] = []
+  readonly #testIdAttribute: string | undefined
 
-  constructor(context: PagesContext, pages: readonly AppPage[], recorded: ReadonlySet<string>) {
+  constructor(context: PagesContext, pages: readonly AppPage[], recorded: ReadonlySet<string>, testIdAttribute?: string) {
     this.#context = context
     this.#pages = pages
     this.#recorded = recorded
+    this.#testIdAttribute = testIdAttribute
   }
 
   /**
@@ -71,7 +73,7 @@ export class AttemptSteps {
     const page = this.#pages.find((each) => each.app === app)
     if (page === undefined) return { kept: { noPicture: 'Retest keeps no step pictures of a popup or another window.' } }
     if (!this.#recorded.has(app)) return { kept: { noPicture: `The run does not record ${app}, so Retest keeps no picture of it.` } }
-    const read = await bounded(Promise.all([stepPicture(this.#context, page, stepBudgetMs), pageTree(page.page, this.#context.redact, stepBudgetMs)]), 3 * stepBudgetMs, this.#context.stopped)
+    const read = await bounded(Promise.all([stepPicture(this.#context, page, stepBudgetMs), pageTree(page.page, this.#context.redact, stepBudgetMs, this.#testIdAttribute)]), 3 * stepBudgetMs, this.#context.stopped)
     if (read.status === 'stopped') return { kept: { noPicture: runStoppedNoPicture } }
     if (read.status === 'failed') return { kept: { noPicture: `Retest could not take the step picture: ${errorMessage(read.error)}. Run the test again.` } }
     if (read.status === 'timed_out') return { kept: { noPicture: `Retest could not take the step picture within ${3 * stepBudgetMs} ms. Run the test again.` } }
@@ -87,7 +89,7 @@ export class AttemptSteps {
     const { store, testId, attemptId, redact } = this.#context
     const steps = this.#taken.flatMap(({ sequence, app, answeredMs, tree, kept }, index): StepRecord[] => {
       if (sequence === undefined) return []
-      const hidden = tree === undefined ? undefined : redactTree(tree, redact)
+      const hidden = tree === undefined ? undefined : cutTexts(redactTree(tree, redact))
       const step = { sequence, app, answeredMs, ...(hidden === undefined ? {} : { tree: hidden }) }
       if ('noPicture' in kept) return [{ ...step, noPicture: redact(kept.noPicture) }]
       const path = stepFile(testId, attemptId, `${index + 1}.png`)

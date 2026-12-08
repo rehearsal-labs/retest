@@ -262,9 +262,9 @@ function shown(t: TestContext, what: string, text: string): void {
   for (const line of text.trimEnd().split('\n')) t.diagnostic(line)
 }
 
-function assertFitsScreen(what: string, text: string): string[] {
+function assertFitsScreen(what: string, text: string, most = 24): string[] {
   const lines = text.trimEnd().split('\n')
-  assert.ok(lines.length <= 24, `${what} fits on one screen: ${lines.length} lines`)
+  assert.ok(lines.length <= most, `${what} fits in ${most} lines: ${lines.length} lines`)
   for (const line of lines) assert.ok([...line].length < 80, `${what}: a line shorter than 80 columns: ${line}`)
   return lines
 }
@@ -331,12 +331,14 @@ test(`the lamp shop door and fix loop: CLI and MCP parity (run --keep, look, try
     const look = await retest(shop, ['session', 'look'])
     shown(t, 'retest session look', look.stdout)
     assert.equal(look.code, 0, look.stderr)
-    const lookLines = assertFitsScreen('session look', look.stdout)
+    // A look lists the page's text too: here the order's rows and totals beside the form.
+    const lookLines = assertFitsScreen('session look', look.stdout, 30)
     assert.match(lookLines[0] ?? '', new RegExp(`^Session s\\d+, shop, kept by the run of ${redTest.replaceAll('.', '\\.')}:${checkLine}$`))
     assert.equal(lookLines[1], `  page     http://127.0.0.1:${shop.port}/checkout  "Checkout · Lamp shop"`, 'the look is of the checkout page')
     assert.match(look.stdout, /\n {2}tree {5}/, "the look lists the page's tree")
     assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *alert: Card declined\n/, 'the tree holds the alert the failed check saw')
     assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *button "Pay now"\n/, 'and the button the test pressed')
+    assert.match(look.stdout, /\n {13}row "Desk lamp \$32\.00 1 \$32\.00"\n/, "and the order's rows, one line each")
     assert.match(look.stdout, /\n {2}dialogs {2}none since the screen was kept\n/)
     said['look'] = look.stdout
     exits['look'] = look.code

@@ -12,6 +12,7 @@ import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { ariaRoles } from '../protocol/aria-role.ts'
 import { withTestIdAttribute } from '../protocol/locator.ts'
 import { printable } from '../reporters/format.ts'
+import { cut } from './answer-text.ts'
 import { refusal } from './wire.ts'
 
 // The look: one read of a session's open screen, for the door. The page's address and title, the page as a short
@@ -22,6 +23,10 @@ import { refusal } from './wire.ts'
 
 /** The most lines of the tree a look shows, so it fits one screen. */
 export const treeLimit = 60
+
+/** The most lines of the page's text a look shows besides the tree's, and the most characters of each it keeps. */
+const textLimit = 40
+const textWidth = 120
 
 /**
  * A session's screen as a look reads it: its id and app, its page, the redactor that knows every value it may type,
@@ -77,7 +82,7 @@ export async function lookAt(screen: LookScreen, args: LookArgs, signal: AbortSi
     address: url === null || url === '' ? null : redact(sanitizeUrl(url)),
     title: title === null || title === '' ? null : redact(title),
     ...(args.in === undefined ? {} : { within: redact(args.in) }),
-    tree: redactTree(tree.tree, redact),
+    tree: cutTexts(redactTree(tree.tree, redact)),
     dialogs: [...records.dialogs],
     console: records.console,
     network: records.network,
@@ -101,7 +106,7 @@ function cleaned({ dialogs, console: logged, network }: WatchedRecords, redact: 
 async function treeOf(screen: LookScreen, recipe: LocatorRecipe | undefined, signal: AbortSignal | undefined): Promise<{ readonly ok: true; readonly tree: LookTree } | { readonly ok: false; readonly failure: Failure }> {
   const { page } = screen
   if (!hasTree(page)) return { ok: true, tree: { state: 'not-read', reason: noTreeReason } }
-  const read = await page.readTree({ ...(recipe === undefined ? {} : { within: recipe }), limit: treeLimit }, screen.readWithinMs, signal)
+  const read = await page.readTree({ ...(recipe === undefined ? {} : { within: recipe }), limit: treeLimit, texts: textLimit, ...(screen.testIdAttribute === undefined ? {} : { testIdAttribute: screen.testIdAttribute }) }, screen.readWithinMs, signal)
   if (read.ok) return { ok: true, tree: treeLines(read.tree) }
   if (recipe !== undefined && (read.failure.class === 'not_found' || read.failure.class === 'ambiguous' || read.failure.class === 'usage')) return read
   if (read.failure.class === 'session_lost' || read.failure.class === 'interrupted') return read
@@ -113,9 +118,9 @@ async function treeOf(screen: LookScreen, recipe: LocatorRecipe | undefined, sig
  *
  * @example await pageTree(page, (text) => redactor.redact(text), 1000) // { state: 'read', lines: [...], left: 0 }
  */
-export async function pageTree(page: OwnedPage, redact: (text: string) => string, timeoutMs: number): Promise<LookTree> {
+export async function pageTree(page: OwnedPage, redact: (text: string) => string, timeoutMs: number, testIdAttribute?: string): Promise<LookTree> {
   if (!hasTree(page)) return { state: 'not-read', reason: noTreeReason }
-  const read = await page.readTree({ limit: treeLimit }, timeoutMs)
+  const read = await page.readTree({ limit: treeLimit, texts: textLimit, ...(testIdAttribute === undefined ? {} : { testIdAttribute }) }, timeoutMs)
   return redactTree(read.ok ? treeLines(read.tree) : { state: 'not-read', reason: read.failure.message }, redact)
 }
 
@@ -133,10 +138,16 @@ function lineOf(node: TreeNode): TreeLine {
   }
 }
 
-/** A tree with every name, value and reason passed through `redact`. */
+/** A tree with every name, value, state and reason passed through `redact`. */
 export function redactTree(tree: LookTree, redact: (text: string) => string): LookTree {
   if (tree.state === 'not-read') return { state: 'not-read', reason: redact(tree.reason) }
-  return { ...tree, lines: tree.lines.map((line) => ({ ...line, name: redact(line.name), ...(line.value === undefined ? {} : { value: redact(line.value) }) })) }
+  return { ...tree, lines: tree.lines.map((line) => ({ ...line, name: redact(line.name), states: line.states.map(redact), ...(line.value === undefined ? {} : { value: redact(line.value) }) })) }
+}
+
+/** A redacted tree whose text and row lines are cut to 120 characters: cut only after redaction, so no cut splits a secret. */
+export function cutTexts(tree: LookTree): LookTree {
+  if (tree.state === 'not-read') return tree
+  return { ...tree, lines: tree.lines.map((line) => (line.role === 'text' || line.role === 'row' ? { ...line, name: cut(line.name, textWidth), states: line.states.map((state) => cut(state, textWidth)) } : line)) }
 }
 
 // The kinds a part is named by, besides a role: as the short trace writes a locator.

@@ -227,17 +227,19 @@ export function treeOfLook(look: Pick<LookAnswer, 'tree' | 'within'>, hint = ` L
   const { tree } = look
   if (tree.state === 'not-read') return wrapLabelled('tree', `not read. ${tree.reason}`, 3)
   if (tree.lines.length === 0) return [labelled('tree', look.within === undefined ? 'nothing a person can act on, and nothing that announces itself' : 'nothing a person can act on in this part')]
-  const lines = tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line)}`, traceWidth))
+  const lines = tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line, traceWidth - under.length - 2 * line.depth)}`, traceWidth))
   if (tree.left > 0) lines.push(`${under}and ${tree.left} more.${hint}`)
   return lines
 }
 
-// One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
-function treeLine(line: TreeLine): string {
-  const name = line.name === '' ? '' : ` ${JSON.stringify(line.name)}`
+// One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value. A text or a
+// row is cut to the `room` its line has, so its test ids stay in view.
+function treeLine(line: TreeLine, room: number): string {
   // A tree 0.6.0 and earlier wrote names a withheld value among its states, and nothing of the value.
   const states = line.valueWithheld === undefined ? line.states : [...line.states, line.valueWithheld]
   const shownStates = states.length === 0 ? '' : ` [${states.join(', ')}]`
+  const text = line.role === 'text' || line.role === 'row' ? cut(line.name, Math.max(20, room - [...`${line.role} ""${shownStates}`].length)) : line.name
+  const name = text === '' ? '' : ` ${JSON.stringify(text)}`
   const value = line.valueWithheld !== undefined ? ': value withheld' : line.unread === true ? ': not shown, since Retest could not tell whether it is a password field' : line.value === undefined ? '' : `: ${line.value}`
   return `${line.role}${name}${shownStates}${value}`
 }
@@ -309,8 +311,8 @@ function wrapped(text: string, width: number): string[] {
   return [...lines, left]
 }
 
-// Text cut to `width` characters, its end replaced by an ellipsis.
-function cut(text: string, width: number): string {
+/** Text cut to `width` characters, its end replaced by an ellipsis. */
+export function cut(text: string, width: number): string {
   const characters = [...text]
   return characters.length <= width ? text : `${characters.slice(0, Math.max(0, width - 1)).join('')}…`
 }

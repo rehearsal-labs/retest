@@ -118,6 +118,36 @@ npx retest session try s1 'await expect(page.getByTestId("total")).toHaveText("$
 npx retest session close s1
 ```
 
+`look` lists what a person can act on, by role and name, and the page's text between them. On a shop's failed cart test it prints:
+
+```text
+Session s1, web, kept by the run of tests/cart.retest.ts:25
+  page     http://127.0.0.1:3000/shop  "Lamp shop"
+  tree     heading "Lamp shop" [level=1]
+           text "Signed in as sam."
+           link "Help"
+           text "Desk lamp, $47"
+           button "Add Desk lamp to cart"
+           text "Floor lamp, $120"
+           button "Add Floor lamp to cart"
+           text "Bulb, $6"
+           button "Add Bulb to cart"
+           heading "Cart" [level=2]
+           text "Items: 2" [testId=count "2"]
+           text "Total: $12" [testId=total "$12"]
+           heading "Receipt" [level=2]
+           button "Upload a receipt"
+  dialogs  none since the screen was kept
+  console  none since the screen was kept
+  network  no failed requests since the screen was kept
+```
+
+- A `text` line gives the text and its test ids. `[testId=total "$12"]` means the element with test id `total` shows `$12` of it, and `[testId=intro]` means the whole text is that element's. Write `getByTestId('total')` or `getByText('Total: $12')` from it.
+- A table row is one `row` line with its cells' text, such as `row "Desk lamp $32.00 1 $32.00"`, as `getByRole('row', { name })` reads it.
+- Text a listed element already shows, such as a button's name, a heading, or a field's label or value, is not listed again. Hidden text and a frame's content are not listed.
+- A look lists at most 60 elements and 40 texts or rows, and counts the rest. Each text is cut at 120 characters, and in the terminal to fit the line. Narrow a long page with `--in`.
+- The step viewer's trees and the MCP `look` tool list the same lines.
+
 - Put the tried line in single quotes in a shell, or pass `--from file.txt` (`--from -` for stdin), so the shell does not expand `$` values.
 - Every `try` runs under Retest's rules and prints the same not-found message as a run (including test-id suggestions and longer-text matches). A passing `try` never counts as a passing test; run `retest run` after fixing the app.
 - See [Coding agents](coding-agents.md) for the full session loop and MCP tools.

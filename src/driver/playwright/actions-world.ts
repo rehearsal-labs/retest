@@ -408,6 +408,8 @@ const engineSource = String.raw`(() => {
     return { width: innerWidth, height: innerHeight, frame: frame ? describe(found) : null }
   }
   const element = (root) => (root.nodeType === 9 ? root.documentElement : root)
+  // The test id of a look's text line's element, and of each visible element in it with the text it shows.
+  const testIds = (root, attribute) => [root, ...root.querySelectorAll('[' + attribute + ']')].filter((each) => each.hasAttribute(attribute) && (each === root || isVisible(each))).map((each) => ({ id: each.getAttribute(attribute), text: each === root ? null : normalize(each.textContent) }))
   const read = (root, request) => {
     switch (request.read) {
       case 'fit-fill':
@@ -439,6 +441,8 @@ const engineSource = String.raw`(() => {
         return pageView()
       case 'point':
         return pointView(request.x, request.y)
+      case 'test-ids':
+        return testIds(element(root), request.attribute)
     }
     throw new Error('Retest asked its selector engine for a read it does not know: ' + String(request.read))
   }
@@ -490,6 +494,7 @@ export type ActionRead =
   | { readonly read: 'text-held' }
   | { readonly read: 'page' }
   | { readonly read: 'point'; readonly x: number; readonly y: number }
+  | { readonly read: 'test-ids'; readonly attribute: string }
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled

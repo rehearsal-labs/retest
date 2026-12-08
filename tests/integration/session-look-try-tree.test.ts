@@ -60,6 +60,11 @@ const treeForm = `<!doctype html><html><head><title>Sign in · Tree test</title>
 <main>
 <h1>Sign in</h1>
 <p role="alert">Wrong password</p>
+<p>Items: <span data-testid="count">2</span></p>
+<p data-testid="who">Signed in as <b data-testid="user">${treeEmail}</b></p>
+<p hidden>Hidden note</p>
+<p>${'A long note. '.repeat(20)}</p>
+<table><tr><th>Lamp</th><th>Price</th></tr><tr data-testid="row-1"><td>Desk</td><td data-testid="price">$47</td></tr></table>
 <form aria-label="Sign in">
 <label>Email <input name="email" value="${treeEmail}"></label>
 <label>Password <input id="password" type="password" name="password" value="${canaryPassword}"></label>
@@ -71,7 +76,7 @@ const treeForm = `<!doctype html><html><head><title>Sign in · Tree test</title>
 <iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
 </main></body></html>`
 
-const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}`
+const manyPage = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}${Array.from({ length: 50 }, (_, index) => `<p>Note ${index + 1}</p>`).join('')}`
 
 const signUpPage = `<!doctype html><title>Sign up · Try test</title>
 <h1>Sign up</h1>
@@ -310,10 +315,10 @@ for (const engine of engines) {
       return page
     }
 
-    await t.test('lists what a person can act on and what announces itself, and reads no frame', async (sub) => {
+    await t.test('lists what a person can act on, what announces itself and the text none of them shows, and reads no frame', async (sub) => {
       const page = await newPage(sub)
       assertOk(await goto(page, '/form'))
-      const read = await page.readTree({ limit: 60 }, 10_000)
+      const read = await page.readTree({ limit: 60, texts: 40 }, 10_000)
       assert.ok(read.ok, read.ok ? '' : read.failure.message)
       const lines = read.tree.nodes.map(treeLine)
       sub.diagnostic(lines.join('\n'))
@@ -322,6 +327,10 @@ for (const engine of engines) {
         '  link "Home"',
         'heading "Sign in" [level=1]',
         'alert: Wrong password',
+        'text "Items: 2" [testId=count "2"]',
+        `text "Signed in as ${treeEmail}" [testId=who, testId=user "${treeEmail}"]`,
+        'row "Lamp Price"',
+        'row "Desk $47" [testId=row-1, testId=price "$47"]',
         'form "Sign in"',
         `  textbox "Email": ${treeEmail}`,
         `  textbox "Password": ${canaryPassword}`,
@@ -333,6 +342,7 @@ for (const engine of engines) {
       for (const expected of expectedLines) {
         assert.ok(lines.includes(expected), `the tree holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
       }
+      assert.deepEqual(lines.filter((each) => /^ *text "(Email|Password|Remember me|Hidden note)"/.test(each)), [], 'a label is not listed again, and hidden text not at all')
       assert.ok(lines.some((each) => each.startsWith('iframe')), 'a frame is listed')
       assert.equal(lines.some((each) => each.includes('Frame secret') || each.includes('Help"')), false, "a frame's content is not read")
       assert.equal(JSON.stringify(read).includes(framePassword), false, `no line holds ${framePassword}`)
@@ -342,16 +352,16 @@ for (const engine of engines) {
     await t.test('is cut at its limit with a count of the rest, and narrowed to one part, which must match one element', async (sub) => {
       const page = await newPage(sub)
       assertOk(await goto(page, '/many'))
-      const cut = await page.readTree({ limit: 60 }, 10_000)
+      const cut = await page.readTree({ limit: 60, texts: 40 }, 10_000)
       assert.ok(cut.ok, cut.ok ? '' : cut.failure.message)
-      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [60, 16], 'a heading and 75 links: 60 kept, 16 counted')
+      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [100, 26], 'a heading and 75 links: 60 kept, 16 counted; 50 notes: 40 kept, 10 counted')
       assertOk(await goto(page, '/form'))
-      const part = await page.readTree({ within: { by: 'role', role: 'region', name: 'Cookies' }, limit: 60 }, 10_000)
+      const part = await page.readTree({ within: { by: 'role', role: 'region', name: 'Cookies' }, limit: 60, texts: 40 }, 10_000)
       assert.ok(part.ok, part.ok ? '' : part.failure.message)
       assert.deepEqual(part.tree.nodes.map(treeLine), ['region "Cookies"', '  button "Only necessary cookies"', '  button "Accept all cookies"'])
-      const none = await page.readTree({ within: { by: 'role', role: 'dialog' }, limit: 60 }, 10_000)
+      const none = await page.readTree({ within: { by: 'role', role: 'dialog' }, limit: 60, texts: 40 }, 10_000)
       assert.deepEqual(none.ok ? undefined : none.failure.class, 'not_found')
-      const several = await page.readTree({ within: { by: 'role', role: 'button' }, limit: 60 }, 10_000)
+      const several = await page.readTree({ within: { by: 'role', role: 'button' }, limit: 60, texts: 40 }, 10_000)
       assert.deepEqual(several.ok ? undefined : several.failure.class, 'ambiguous')
     })
 
@@ -371,7 +381,7 @@ for (const engine of engines) {
       assert.equal(unnamed.ok ? undefined : unnamed.failure.class, 'not_found', 'with no attribute a test id is data-testid, which the page does not have')
     })
 
-    await t.test('the look a door prints of the page: the tree, a secret replaced by its name, and why there are no records yet', async (sub) => {
+    await t.test('the look a door prints of the page: the tree and the text, a secret replaced by its name, and why there are no records yet', async (sub) => {
       const page = await newPage(sub)
       const redactor = new Redactor()
       redactor.learn('email', treeEmail)
@@ -387,6 +397,9 @@ for (const engine of engines) {
       for (const each of text.split('\n')) sub.diagnostic(each)
       assert.match(text, /\n {2}page {5}http:\/\/127\.0\.0\.1:\d+\/form {2}"Sign in · Tree test"\n/)
       assert.match(text, /\n {13}textbox "Email": \{\{email\}\}\n/)
+      assert.match(text, /\n {11}text "Signed in as \{\{email\}\}" \[testId=who, testId=user "\{\{email\}\}"\]\n/)
+      const long = look.value.tree.state === 'read' ? look.value.tree.lines.find((each) => each.name.startsWith('A long note.')) : undefined
+      assert.deepEqual([[...(long?.name ?? '')].length, long?.name.endsWith('…')], [120, true], 'a text is cut at 120 characters, with a mark')
       assert.match(text, new RegExp(`\\n {13}textbox "Password": ${canaryPassword}\\n`))
       for (const value of [framePassword, treeEmail]) assert.equal(text.includes(value) || JSON.stringify(look.value satisfies LookAnswer).includes(value), false, `the look holds nothing of ${value}`)
       for (const each of text.split('\n')) assert.ok([...each].length < 80, `shorter than 80 columns: ${each}`)
