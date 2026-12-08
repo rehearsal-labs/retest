@@ -1,11 +1,11 @@
 import { NativePageAdapter } from './native-pool.ts'
 import { NativeError } from '../native/session.ts'
 import type { NewPageOptions, OwnedBrowser, OwnedPage, RuntimeIdentity, SessionIdentity } from '../driver/contract.ts'
-import type { PixelDecision, PixelRequest, ScreenshotUse } from '../media/policy.ts'
+import type { PixelDecision, ScreenshotUse } from '../media/policy.ts'
 import type { EventBody } from '../protocol/events.ts'
 import type { EvidenceReference } from '../protocol/evidence.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
-import type { CaptureSourceName } from '../protocol/identity.ts'
+import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
 import type { Evidence } from '../protocol/result.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { RunStore } from '../store/run-store.ts'
@@ -44,15 +44,13 @@ export type PagesContext = {
   redact: (text: string) => string
   testId: string
   attemptId: string
-  /**
-   * The run's pixel capture policy, when the run has one: a screenshot is asked about before it is taken, and one the policy withholds is never written.
-   */
+  /** Whether a screenshot may be taken, asked before it is taken; a refused one is never written. */
   pixels?: PixelJudge
 }
 
-/** What a screenshot asks of the pixel capture policy: may it be taken. */
+/** Whether a screenshot of a session for a use may be taken, by the app's rules and the session's mark. */
 export type PixelJudge = {
-  decide(request: PixelRequest): PixelDecision
+  decide(identity: RecordIdentity, use: ScreenshotUse): PixelDecision
 }
 
 /** Opens a page within the setup budget; one the run gave up on is disposed when it arrives. */
@@ -210,11 +208,11 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   return [resultEvidence(reference, named || popup === true)]
 }
 
-// The policy's refusal of a screenshot, or undefined when it may be taken; none when the run has no policy.
-function withheldBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, use: ScreenshotUse): Extract<PixelDecision, { capture: false }> | undefined {
+// Why a screenshot may not be taken, or undefined when it may; a run that asks nothing takes it.
+function withheldBy(context: PagesContext, identity: RecordIdentity, use: ScreenshotUse): Extract<PixelDecision, { capture: false }> | undefined {
   const { pixels } = context
   if (pixels === undefined) return undefined
-  const decision = pixels.decide({ identity, use })
+  const decision = pixels.decide(identity, use)
   return decision.capture ? undefined : decision
 }
 

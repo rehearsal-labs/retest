@@ -486,6 +486,8 @@ export type RecordSourceOptions = {
   readonly stopTimeoutMs: number
   readonly finishTimeoutMs: number
   readonly signal: AbortSignal
+  /** Told the capture's start answer, or undefined when none came in time or the run stopped first. */
+  readonly began?: (start: CaptureStart | undefined) => void
 }
 
 /**
@@ -629,12 +631,14 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   }
   const failedStart = (problem: string): CaptureStart => ({ ok: false, reason: `The ${source.name} capture failed to start: ${problem}` })
   const starting = attempt(() => source.start(capture), (problem) => Promise.resolve(failedStart(problem))).catch((error: unknown) => failedStart(errorMessage(error)))
-  const begin = await within(starting, options.startTimeoutMs)
+  // A run's abort does not wait out the start.
+  const begin = await Promise.race([within(starting, options.startTimeoutMs), stopping.promise.then((by) => (by === 'signal' ? undefined : starting))])
+  options.began?.(begin)
   if (begin === undefined || !begin.ok) {
     // Nothing the source delivers from now on is recorded, so an unavailable capture never leaves a video behind.
     sender.close()
     options.signal.removeEventListener('abort', onAbort)
-    const reason = begin === undefined ? `The ${source.name} capture did not start within ${options.startTimeoutMs} ms.` : begin.reason
+    const reason = begin !== undefined ? begin.reason : options.signal.aborted ? `The run stopped before the ${source.name} capture started.` : `The ${source.name} capture did not start within ${options.startTimeoutMs} ms.`
     // A start that answers late must not leave a capture running that nobody stops.
     const stats = await stopCapture(source, options.stopTimeoutMs, report.problems)
     const finished = await finishRecording(recording, options, undefined)
@@ -647,6 +651,8 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   sender.open()
   const stoppedBy = await stopping.promise
   options.signal.removeEventListener('abort', onAbort)
+  // After a run's abort, a capture still out when it came is not written.
+  if (stoppedBy === 'signal') sender.endFrames()
   const stats = await stopCapture(source, options.stopTimeoutMs, report.problems)
   sender.close()
   const finished = await finishRecording(recording, options, sender.endTimestamp(options.clock()))
@@ -694,8 +700,8 @@ type HeldFrame = { frame: CapturedFrame; frameId: string }
 /**
  * Sends a source's frames and gaps to one recording, refusing what the media process would refuse or what would end
  * it, and counts each once. Frames and gaps wait until the capture's start
- * answers: `open` sends them, and `close` counts them as not sent, as it does every one after it. After `detach`,
- * nothing is counted at all: the report is final.
+ * answers: `open` sends them, and `close` counts them as not sent, as it does every one after it. `endFrames` counts
+ * every later frame as not sent while gaps still go. After `detach`, nothing is counted at all: the report is final.
  */
 class FrameSender {
   readonly #options: SenderOptions
@@ -703,6 +709,8 @@ class FrameSender {
   readonly #heldGaps: CaptureGap[] = []
   readonly #noted = new Set<string>()
   #state: 'waiting' | 'open' | 'closed' | 'detached' = 'waiting'
+  // After a run's abort, frames are counted and not sent; gaps still go, so the recording knows what it misses.
+  #framesEnded = false
   #firstUs: number | undefined
   #lastUs: number | undefined
 
@@ -720,7 +728,7 @@ class FrameSender {
       tally.refused[refusal] += 1
       return
     }
-    if (this.#state === 'closed') {
+    if (this.#state === 'closed' || this.#framesEnded) {
       tally.notSent += 1
       return
     }
@@ -744,6 +752,10 @@ class FrameSender {
     this.#state = 'open'
     for (const held of this.#held.splice(0)) this.#forward(held)
     for (const gap of this.#heldGaps.splice(0)) this.#forwardGap(gap)
+  }
+
+  endFrames(): void {
+    this.#framesEnded = true
   }
 
   close(): void {

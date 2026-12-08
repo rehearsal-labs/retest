@@ -468,7 +468,8 @@ describe('frames that cannot be judged', () => {
     ['a run that records nothing', undefined, 'error', /The run does not record web, so the check has no frames of it\./],
     ['a run that does not record the app', recordingsOf(undefined), 'error', /The run does not record web/],
     ['a recording that failed', recordingsOf({ state: 'failed', reason: 'ffmpeg exited 1' }), 'inconclusive', /The recording of web failed, so the check has no frames of it: ffmpeg exited 1/],
-    ['frames the pixel policy withholds', recordingsOf({ state: 'withheld', reason: 'the app shows a password field' }), 'error', /The pixel capture policy withholds the frames of web from judges: the app shows a password field/],
+    ['frames the config keeps from judges', recordingsOf({ state: 'withheld', reason: 'the config does not allow recordings of web' }), 'error', /Retest sends no frame of web to a judge: the config does not allow recordings of web/],
+    ['frames that end at the mark', recordingsOf({ state: 'recording', store: frameStore({ frames: heldFrames(), frameIntervalUs: 100_000 }), markedFromUs: 1_900_000 }, { save: { fromUs: 1_000_000, toUs: 1_900_000 } }), 'error', /^Retest took no picture of web because a secret it typed may show there\.$/],
     ['a step the attempt has not started', recordingsOf({ state: 'recording', store: frameStore({ frames: heldFrames(), frameIntervalUs: 100_000 }) }), 'error', /names the step "save", which this attempt has not started/],
   ]
   for (const [what, recordings, verdict, reason] of unavailable) {
@@ -631,13 +632,13 @@ describe('a requirement that something does not appear, over frames', () => {
 describe('the pixel policy for evaluation screenshots', () => {
   for (const afterCapture of [false, true]) {
     test(`a screenshot refused ${afterCapture ? 'by a mark set while it was taken' : 'before capture'} is never saved or sent`, async (t) => {
-      const requests: Parameters<NonNullable<PagesContext['pixels']>['decide']>[0][] = []
+      const requests: Parameters<NonNullable<PagesContext['pixels']>['decide']>[] = []
       let captures = 0
       const { evaluations, calls, store, budget } = await harness(t, { screenshot: async () => {
         captures++
         return new Uint8Array(readFileSync(join(import.meta.dirname, '../../fixtures/evaluation-corpus/captures/frames/error-flash/004.png')))
       }, pixels: {
-        decide: (request) => {
+        decide: (...request) => {
           requests.push(request)
           return afterCapture && requests.length === 1 ? { capture: true } : { capture: false, withheld: afterCapture ? 'secret_entry' : 'app_rules', message: 'The pixel policy withheld this screenshot.' }
         },
@@ -648,7 +649,7 @@ describe('the pixel policy for evaluation screenshots', () => {
       assert.ok(!existsSync(join(store.directory, 'artifacts')) || readdirSync(join(store.directory, 'artifacts')).length === 0)
       assert.equal(requests.length, afterCapture ? 2 : 1)
       assert.equal(captures, afterCapture ? 1 : 0)
-      assert.deepEqual(requests[0], { identity: { testId: 'frames.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }, use: 'evaluation' })
+      assert.deepEqual(requests[0], [{ testId: 'frames.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }, 'evaluation'])
     })
   }
 })

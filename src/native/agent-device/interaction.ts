@@ -7,6 +7,7 @@ import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { NativeInputKind } from '../actionability.ts'
 import type { AlertAnswer } from '../alerts.ts'
 import type { NativeLook } from '../assertions.ts'
+import type { NativeSecretField } from '../input.ts'
 import type { InputRecord, NativeCommand, NativeInteraction, NativeUnknownOutcome, UnknownInput } from '../interaction-session.ts'
 import type { KeyboardState } from '../keyboard.ts'
 import type { NativeElement, NativeTree } from '../locators.ts'
@@ -25,7 +26,7 @@ import { maxTimeout } from '../../protocol/timeouts.ts'
 import { describeFrame, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
 import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
-import { notSent, secureFieldPixels, worst } from '../input.ts'
+import { nativeSecretField, notSent, secureFieldPixels, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
 import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
@@ -195,6 +196,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
       if (!looked.ok) return { result: { ok: false, failure: looked.failure }, input: 'not_sent' }
       return { result: { ok: true, kind: 'observe', observation: looked.look.observation, observationId: looked.look.reference.observationId, sessionId: this.sessionId }, input: 'not_sent' }
     }
+    let field: NativeSecretField | undefined
     const done = await this.#act(timeoutMs, signal, (deadline, combined) => {
       switch (command.kind) {
         case 'tap':
@@ -202,14 +204,14 @@ export class AgentDeviceInteraction implements NativeInteraction {
         case 'click':
           return Promise.resolve(notSent(notSupported(this.capabilities, { capability: 'click' })))
         case 'fill':
-          return this.#fill(command.locator, command.value, command.secret, deadline, combined)
+          return this.#fill(command.locator, command.value, command.secret, deadline, combined, (read) => { field = read })
         case 'press':
           return this.#press(command.locator, command.key, deadline, combined)
         case 'scroll':
           return this.#scroll(command.locator, command.x, command.y, deadline, combined)
       }
     })
-    return { result: done.result.ok ? { ok: true, kind: command.kind } : { ok: false, failure: done.result.failure }, input: done.input }
+    return { result: done.result.ok ? { ok: true, kind: command.kind, ...(command.kind === 'fill' && command.secret !== undefined ? { masks: field === 'secure' } : {}) } : { ok: false, failure: done.result.failure }, input: done.input }
   }
 
   gesture(gesture: Gesture, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedRequest> {
@@ -419,7 +421,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
     }
   }
 
-  async #fill(locator: LocatorRecipe, text: string, secret: string | undefined, deadline: Deadline, signal: AbortSignal): Promise<DispatchedRequest> {
+  async #fill(locator: LocatorRecipe, text: string, secret: string | undefined, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<DispatchedRequest> {
     const subject = describeLocator(locator)
     const shown = secret === undefined ? quoteText(text) : secretPlaceholder(secret)
     if (secret !== undefined && !declares(this.capabilities, 'secretFill')) return notSent(notSupported(this.capabilities, { capability: 'secretFill', details: { field: subject } }))
@@ -432,6 +434,8 @@ export class AgentDeviceInteraction implements NativeInteraction {
       if (secret !== undefined && ready.target.appBundleId !== this.bundleId) {
         return notSent({ class: 'not_actionable', message: this.#redact(`Retest typed no secret into ${subject}: agent-device ${ready.target.appBundleId === undefined ? 'did not say which app the screen it read belongs to' : `read a screen of ${ready.target.appBundleId}`}, and a secret goes only into ${this.bundleId}.`), details: { check: 'destination' } })
       }
+      // The field is read once, before its keys: only a secure field masks what is typed.
+      read(nativeSecretField(element, this.platform))
       const options = { ref: pinned(ready.target), text, ...(secret === undefined ? {} : { textStdin: true }) }
       const sent = await this.#sendOnce('keys', 'interactions.fill', options, ready.target.reference, `Typing ${shown} into ${subject}`, deadline, signal)
       if (!sent.ok) {

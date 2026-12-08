@@ -575,14 +575,14 @@ describe('native input', { concurrency: 4 }, () => {
 
   for (const platform of ['macos', 'ios-simulator'] as const) {
     for (const type of ['secure', 'plain', 'unreadable'] as const) {
-      test(`${platform} reads ${type} secret field type from the owned target before secret keys`, macDriver, async t => {
+      test(`${platform} answers whether a ${type} field masks the secret typed into it`, macDriver, async t => {
         const value = randomBytes(18).toString('hex')
         const { app, interaction } = await openFake(t, { platform, screen: platform === 'macos' ? deskSignIn : phoneSignIn, redact: text => text.replaceAll(value, '{{password}}') })
         const field = app.find('password-field')
         if (type === 'plain') field.type = 'TextField'
         if (type === 'unreadable') field.omit = [platform === 'macos' ? 'elementType' : 'type']
         const filled = await interaction.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value, secret: 'password' }, 4000)
-        assert.equal(filled.result.ok, true)
+        assert.equal(filled.result.ok && filled.result.kind === 'fill' && filled.result.masks, type === 'secure')
         assert.equal(interaction.inputs.at(-1)?.readBack, type === 'plain' ? 'matched' : 'length_matched')
         assert.equal(JSON.stringify(interaction.inputs).includes(value), false)
         noRepeatingRoute(app)

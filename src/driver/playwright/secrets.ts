@@ -79,6 +79,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (session.navigation.opening() !== undefined) continue
     const madeUp = await madeUpRefusal(session, command, located.locator, call)
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
+    let masks = false
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async (between) => {
       const frame = await fieldFrame(session, command.locator, located.locator, call)
       // D150: from this moment no route serves a made-up document of the field's site to this page's group of
@@ -89,6 +90,9 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
         withdraw()
         throw new RefusedAtTyping(late)
       }
+      // The one read of whether the field hides its text; a failed read counts as a field that shows it. Edge draws a
+      // button in a password field that shows its text.
+      masks = session.channel?.startsWith('msedge') !== true && (await call.within(located.locator.and(session.page.locator('input[type="password" i]')).count()).catch(() => 0)) === 1
       return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
     }).catch((error: unknown) => {
       if (error instanceof RefusedAtTyping) return { ok: false as const, failure: error.failure }
@@ -100,7 +104,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
       // A field the guard did not see change is read back, compared here and never shown (actions-text-held.ts).
       // An empty text sends nothing at all: the runner refuses an empty secret, and an empty text bound to origins types none.
       const untaken = command.value === '' ? undefined : await untakenText(session, call, { recipe, located: located.locator, value: command.value, kind: { bound: true, secret: command.secret }, guard: typed.guard, fieldInput: typed.fieldInput })
-      return untaken === undefined ? { ok: true, kind: 'fill', page: typed.page ?? found.page } : { ok: false, failure: untaken }
+      return untaken === undefined ? { ok: true, kind: 'fill', ...(command.secret === undefined ? {} : { masks }), page: typed.page ?? found.page } : { ok: false, failure: untaken }
     }
     // A field the page removed between the look and the arming is looked for again while time is left.
     if (typed.failure.details?.['guard'] !== 'unreached' || call.deadline.reached) return typed

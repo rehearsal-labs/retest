@@ -704,7 +704,20 @@ describe('agent-device interaction sessions', () => {
     const [fill] = device.sent('interactions.fill')
     assert.equal(fill?.options['text'], 'hunter-2-secret')
     assert.equal(fill?.options['textStdin'], true)
+    assert.equal(filled.result.kind === 'fill' && filled.result.masks, true, 'a secure field masks the secret')
     assert.deepEqual(session.inputs.map((record) => [record.kind, record.readBack]), [['keys', 'length_matched']])
+  })
+
+  test('a secret typed into a plain field is answered as one the field does not mask', async () => {
+    const device = new StandIn(signInScreen())
+    device.handlers.set('interactions.fill', (options, standIn) => {
+      standIn.update('account-field', { value: String(options['text']) })
+      return answered({ text: '[REDACTED]' })
+    })
+    const { session } = await opened(device)
+    const filled = await session.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'account-field' }, value: 'hunter-2-secret', secret: 'password' }, 5000)
+    assert.ok(filled.result.ok, filled.result.ok ? '' : filled.result.failure.message)
+    assert.equal(filled.result.kind === 'fill' && filled.result.masks, false)
   })
 
   test('a secret is typed only into a screen of the app the config allows', async () => {

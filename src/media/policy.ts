@@ -1,5 +1,5 @@
+import type { InputDispatch } from '../driver/contract.ts'
 import type { CommandResult } from '../protocol/commands.ts'
-import type { RecordIdentity } from '../protocol/identity.ts'
 import { s, type Schema } from '../protocol/schema.ts'
 
 // The pixel capture policy. Text redaction hides a secret's value in every text Retest writes, but never in pixels: a
@@ -53,23 +53,21 @@ export type WithheldReason = 'app_rules' | 'secret_entry'
 export type PixelDecision = { readonly capture: true } | { readonly capture: false; readonly withheld: WithheldReason; readonly message: string }
 
 /**
- * One capture to decide on. `identity` is the session it shows, `use` what the capture is for.
+ * Whether a capture of `app` for `use` may be taken: never when the app's rules allow no screenshots. A marked session,
+ * one a typed secret may show in, sends no picture to a judge and keeps no failure picture.
  */
-export type PixelRequest = { readonly identity: RecordIdentity; readonly use: ScreenshotUse }
-
-/**
- * Whether a capture may be taken: never when the app's rules allow no screenshots. A secret typed into a field that does
- * not mask its text marks its session until it ends, and then no picture goes to a judge and no failure picture is kept.
- */
-export function decidePixels(rules: AppPixelRules, marked: boolean, { identity, use }: PixelRequest): PixelDecision {
-  if (rules.screenshots === 'never') return { capture: false, withheld: 'app_rules', message: `The config does not allow screenshots of ${identity.app}, so Retest took none.` }
-  return marked && (use === 'failure' || use === 'evaluation') ? { capture: false, withheld: 'secret_entry', message: markMessage(identity.app) } : { capture: true }
+export function decidePixels(rules: AppPixelRules, marked: boolean, app: string, use: ScreenshotUse): PixelDecision {
+  if (rules.screenshots === 'never') return { capture: false, withheld: 'app_rules', message: `The config does not allow screenshots of ${app}, so Retest took none.` }
+  return marked && (use === 'failure' || use === 'evaluation') ? { capture: false, withheld: 'secret_entry', message: markMessage(app) } : { capture: true }
 }
 
-/** Whether a secret's fill marks its session: the driver says its field does not mask. A failed fill says nothing. */
-export function secretShown(result: CommandResult): boolean {
-  return result.ok && result.kind === 'fill' && result.masks === false
+/**
+ * Whether a secret fill's answer takes off the mark set before it: the driver says the field masks its text, or that no
+ * input was sent. Any other answer, one without `masks` too, leaves the session marked.
+ */
+export function secretHidden(result: CommandResult, input: InputDispatch | undefined): boolean {
+  return result.ok ? result.kind === 'fill' && result.masks === true : input === 'not_sent'
 }
 
 /** Why Retest took no picture of a marked session's app. */
-export const markMessage = (app: string): string => `Retest took no picture of ${app}: a secret was typed into a field there that shows its text.`
+export const markMessage = (app: string): string => `Retest took no picture of ${app} because a secret it typed may show there.`

@@ -5,7 +5,7 @@ import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
-import type { FieldRead } from './input.ts'
+import type { FieldRead, NativeSecretField } from './input.ts'
 import type { InputRecordDraft, NativeInputKind, NativePort, TreeLook } from './actionability.ts'
 import type { AlertAnswer, AlertReading } from './alerts.ts'
 import type { NativeAssertionResult, NativeCheckRecord, NativeLook } from './assertions.ts'
@@ -21,7 +21,7 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { locatorSubject, waitUntilActionable } from './actionability.ts'
 import { answerAlert, readAlert } from './alerts.ts'
 import { pollNative, observeTree } from './assertions.ts'
-import { clickOnce, performAction } from './input.ts'
+import { clickOnce, nativeSecretField, performAction } from './input.ts'
 import { dismissFirstRunCard, dismissKeyboard, readKeyboard, waitForKeyboard } from './keyboard.ts'
 import { locate, parseNativeTree, valueReading } from './locators.ts'
 import { nativeCapabilities } from './capabilities.ts'
@@ -260,8 +260,11 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
       return { result, input: 'not_sent' }
     }
     const action = command.kind === 'fill' ? { kind: 'fill' as const, locator: command.locator, text: command.value, ...(command.secret === undefined ? {} : { secret: command.secret }) } : command
-    const done = await this.#act(timeoutMs, signal, (deadline, combined) => performAction(this.#port, action, deadline, combined))
-    return { result: done.result.ok ? { ok: true, kind: command.kind } : { ok: false, failure: done.result.failure }, input: done.input }
+    // A secret's field is read once, before its first key: only a secure field masks what is typed.
+    const secret = command.kind === 'fill' && command.secret !== undefined
+    let field: NativeSecretField | undefined
+    const done = await this.#act(timeoutMs, signal, (deadline, combined) => performAction(this.#port, action, deadline, combined, secret ? (target) => { field = nativeSecretField(target.element, this.platform) } : undefined))
+    return { result: done.result.ok ? { ok: true, kind: command.kind, ...(secret ? { masks: field === 'secure' } : {}) } : { ok: false, failure: done.result.failure }, input: done.input }
   }
 
   /**

@@ -275,6 +275,8 @@ export class AttemptScreenshots implements ScreenshotAccess {
   // A failed comparison leaves the picture, and, when there is a baseline to compare it with, the baseline and the
   // difference between them; a picture with no baseline is the candidate `--update-screenshots` would write.
   #attach(judged: JudgedPicture, app: string, look: ScreenshotLook, decoded: PngPicture, threshold: number): SettledAssertion {
+    // A marked session keeps no failure picture, so its failed comparison attaches none.
+    if (this.#context.pixels?.decide(this.#identity(app), 'failure').capture === false) return {}
     const folder = posix.dirname(artifactPath({ kind: 'screenshot', identity: this.#identity(app), purpose: 'failure', sequence: 1, format: 'png' }))
     const named = `${folder}/${judged.check.name}-${judged.observationId}`
     const pictures: [Attachment['name'], RgbaImage][] = [['actual', decoded]]
@@ -328,11 +330,11 @@ export class AttemptScreenshots implements ScreenshotAccess {
     return { kind: 'compared', expected, differentPixels: comparePixels(read.picture, decoded, threshold).differentPixels }
   }
 
-  // The policy's refusal of a picture about to be asked for: the config's own rules, in their plain words.
+  // Why a picture about to be asked for may not be taken: the config's own rules, in their plain words.
   #withheld(identity: RecordIdentity): Failure | undefined {
     const { pixels } = this.#context
     if (pixels === undefined) return undefined
-    const decision = pixels.decide({ identity, use: 'comparison' })
+    const decision = pixels.decide(identity, 'comparison')
     return decision.capture ? undefined : failure('unsupported', this.#context.redact(decision.message))
   }
 
