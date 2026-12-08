@@ -4,9 +4,11 @@
        home to this site. The chevron and the name are drawn in the lockup's own
        frame, 404 units tall at the same height, so the name stands on the
        wordmark's baseline wherever the browser rounds its text. Each link
-       wraps its own drawing so each gets the page's focus ring. -->
+       wraps its own drawing so each gets the page's focus ring. The top bar
+       shows the name alone; the footer shows the whole lockup. -->
   <div :class="cn('flex items-start', props.class)">
     <NuxtLink
+      v-if="!props.nameOnly"
       aria-label="Rehearsal home"
       class="inline-flex rounded-sm"
       to="https://rehearsal.dev"
@@ -18,6 +20,7 @@
       />
     </NuxtLink>
     <svg
+      v-if="!props.nameOnly"
       aria-hidden="true"
       class="block h-7 w-auto shrink-0"
       fill="none"
@@ -64,7 +67,7 @@ import type { HTMLAttributes } from 'vue';
 import { cn } from '~/lib/utils';
 import { LOCKUP_UNITS, MARK_UNITS, WORDMARK_BOX } from '~/lib/rehearsal-mark';
 
-const props = defineProps<{ class?: HTMLAttributes['class'] }>();
+const props = defineProps<{ class?: HTMLAttributes['class']; nameOnly?: boolean }>();
 
 // Everything below is in the lockup's units: the mark is 404 tall, and the
 // wordmark's paths in WORDMARK are drawn in the same frame.

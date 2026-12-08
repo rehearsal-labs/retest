@@ -12,7 +12,7 @@
     :class="scrolled ? 'border-border bg-background/80 backdrop-blur-md' : 'border-transparent'"
   >
     <div class="site-container relative flex h-16 items-center justify-between gap-4">
-      <RetestNavLockup class="relative z-10" />
+      <RetestNavLockup class="relative z-10" nameOnly />
 
       <nav
         aria-label="Retest"
@@ -62,7 +62,7 @@
           >
             <div class="site-container">
               <div class="flex h-16 items-center justify-between gap-4">
-                <RetestNavLockup />
+                <RetestNavLockup nameOnly />
 
                 <div class="flex items-center gap-1">
                   <RetestThemeToggle />
