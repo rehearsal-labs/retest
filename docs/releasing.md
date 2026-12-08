@@ -100,7 +100,7 @@ gh workflow run ci.yml --ref main -f ref=<full SHA> \
 
 Multiple file paths can be passed as one quoted, space-separated value. Unknown paths, duplicates and files from the wrong suite are refused before any test job starts. `suite=checks` runs build and type checks only. A focused run is labelled as focused and cannot replace the full promotion gates. A new manual run cancels an older manual run from the same workflow branch, suite and platform; promotion calls are never cancelled by that rule.
 
-`suite=fast` is a quick first look at what fails. It runs build, types and unit files on the selected platforms. When macOS is selected, it also runs the integration files that took under 60 seconds on macOS or that no run has timed yet; it runs no integration on Linux. With every platform selected, the current durations give 8 macOS browser shards and 1 native shard: about 104 macOS minutes, so at least 21 minutes at 5 macOS jobs at a time. Like a focused run, it says that it does not establish release coverage.
+`suite=fast` is a quick first look at what fails. It runs build, types and unit files on the selected platforms. When macOS is selected, it also runs the integration files that took under 60 seconds on macOS or that no run has timed yet; it runs no integration on Linux. With every platform selected, the current durations give 2 macOS browser shards of about 470 seconds of tests each and 1 native shard, beside 3 macOS unit shards of about 240 seconds. Like a focused run, it says that it does not establish release coverage.
 
 Every third-party action is pinned by its full commit SHA, with the version in a comment. To update an action, change both.
 
@@ -133,7 +133,7 @@ The caches save little of the 4 minutes.
 In that earlier run (before 0.7 removed the Rust recorder and its reply tests), the largest setup steps were building that recorder (48 to 71 seconds) and running its reply tests (46 to 60 seconds).
 Installing Firefox took 36 to 39 seconds.
 
-That floor holds only while Linux leaves 5 of the 20 job slots free for macOS. Linux has 27 jobs: 2 for build and types, 12 unit shards of about 2.5 minutes and 13 integration shards of 6 to 7 minutes, about 119 job-minutes. Linux wants more than 15 slots only in the first minutes, while its unit shards and its integration shards overlap. Then it runs within 15 slots, and its last shard ends about 10 minutes in, well before macOS. A plan that gives Linux more shards takes slots macOS needs.
+That floor holds only while Linux leaves 5 of the 20 job slots free for macOS. Linux has 16 jobs: 2 for build and types, 4 unit shards of about 4 minutes and 10 integration shards of about 8 minutes, about 100 job-minutes. Linux wants more than 15 slots only in the first minutes, while its unit shards and its integration shards overlap. Then it runs within 15 slots, and its last shard ends about 10 minutes in, well before macOS. A plan that gives Linux more shards takes slots macOS needs.
 
 ## Refresh the durations
 
