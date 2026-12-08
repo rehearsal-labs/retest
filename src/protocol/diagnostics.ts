@@ -220,8 +220,8 @@ export type NetworkFailedRecord = DiagnosticIdentity & NativeNetworkProvenance &
   /**
    * The failure was the test's own: a route of the page refused the request. `route` is its pattern, `routeScope` is
    * `context` for a route of the page's browser context, and `routeRefused` the browser's reason when it refused the
-   * route's answer, so Retest failed the request in its place, or `R1` when Retest withheld the answer itself, after a
-   * secret was typed on the page's site.
+   * route's answer, so Retest failed the request in its place. 0.6.0 and earlier also wrote `R1` there, when Retest
+   * withheld the answer itself after a secret was typed on the page's site; it stays readable.
    */
   mocked?: true
   route?: string

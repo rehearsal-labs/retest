@@ -372,8 +372,8 @@ export type RecordingConfig = {
 
 /**
  * What may be captured as pixels, by app: `screenshots` covers every single capture (a failure screenshot, an AI check's
- * screenshot, an agent's frame) and `recordings` every frame of a recording or a live view, each `allowed` (the default)
- * or `never`. The capture policy applies once a run records anything or an app states its rules here.
+ * screenshot, a screenshot comparison, a step's picture) and `recordings` every frame of a recording or a live view,
+ * each `allowed` (the default) or `never`.
  */
 export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'allowed' | 'never' | undefined; readonly recordings?: 'allowed' | 'never' | undefined }>>
 

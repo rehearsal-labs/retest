@@ -94,7 +94,7 @@ export type RawAccessRecord = { loses: RawAccessLoss[] }
 export const rawAccessRecordSchema: Schema<RawAccessRecord> = s.object({ loses: s.array(s.enum(['R7', 'R8', 'calls', 'secrets'])) })
 
 /**
- * The stamp every test that used raw access carries: it loses all three.
+ * The stamp every test that used raw access carries: it loses all four.
  *
  * @example rawAccessStamp() // { loses: ['R7', 'R8', 'calls', 'secrets'] }
  */
