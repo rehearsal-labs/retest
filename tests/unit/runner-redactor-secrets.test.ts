@@ -715,6 +715,14 @@ describe('redaction', () => {
       for (const short of ['Token harbor…', 'Enter your password…', 'pass…']) assert.equal(redactor.redactCut(short), short, `${short} is under 200 characters`)
     })
 
+    test('hides the start of a value at the end of a cut text a placeholder made shorter, or that a placeholder sits inside', () => {
+      const redactor = taught({ k1: 'alpha-long-key-0123456789', k2: 'bravo-cut-val-9876543210', knownA: 'known-a-value-11', fp: 'fp3mid-{{knownA}}-8833' })
+      const shortened = `P {{k1}} ${'m'.repeat(170)} bravo-cut-…`
+      assert.ok(shortened.length < 200)
+      assert.equal(redactor.redactCut(shortened), `P {{k1}} ${'m'.repeat(170)} {{k2}}…`)
+      assert.equal(redactor.redactCut(`${'Lamp '.repeat(40)}fp3mid-{{knownA}}…`), `${'Lamp '.repeat(40)}{{fp}}…`)
+    })
+
     test('returns the same value while it knows no secret', () => {
       const result = runResult({})
       assert.equal(new Redactor().redactFields(runResultSchema, result), result)

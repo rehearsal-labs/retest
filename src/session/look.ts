@@ -83,7 +83,7 @@ export async function lookAt(screen: LookScreen, args: LookArgs, signal: AbortSi
     address: url === null || url === '' ? null : redact(sanitizeUrl(url)),
     title: title === null || title === '' ? null : redact(title),
     ...(args.in === undefined ? {} : { within: redact(args.in) }),
-    tree: cutTexts(redactTree(tree.tree, redact), (text) => cut(text, textWidth)),
+    tree: redactTree(tree.tree, redact, textWidth),
     dialogs: [...records.dialogs],
     console: records.console,
     network: records.network,
@@ -123,8 +123,7 @@ async function treeOf(screen: LookScreen, recipe: LocatorRecipe | undefined, sig
 export async function pageTree(page: OwnedPage, redact: (text: string) => string, timeoutMs: number, testIdAttribute?: string): Promise<LookTree> {
   if (!hasTree(page)) return { state: 'not-read', reason: noTreeReason }
   const read = await page.readTree({ limit: treeLimit, texts: textLimit, ...(testIdAttribute === undefined ? {} : { testIdAttribute }) }, timeoutMs)
-  const tree = redactTree(read.ok ? treeLines(read.tree) : { state: 'not-read', reason: read.failure.message }, redact)
-  return cutTexts(tree, (text) => cut(text, recordCut + 1))
+  return redactTree(read.ok ? treeLines(read.tree) : { state: 'not-read', reason: read.failure.message }, redact, recordCut + 1)
 }
 
 function treeLines(tree: PageTree): LookTree {
@@ -141,24 +140,18 @@ function lineOf(node: TreeNode): TreeLine {
   }
 }
 
-/** A tree with every text passed through `redact`; the text lines under a text or a row it changed keep only their states. */
-export function redactTree(tree: LookTree, redact: (text: string) => string): LookTree {
+/** A tree with every text passed through `redact`, then each text and row cut to `width` characters, so no cut splits a known secret; the lines under a text or a row it changed keep only their roles and states. */
+export function redactTree(tree: LookTree, redact: (text: string) => string, width: number = Infinity): LookTree {
   if (tree.state === 'not-read') return { state: 'not-read', reason: redact(tree.reason) }
   let changed = Infinity
   const lines = tree.lines.map(({ value, ...line }) => {
     if (line.depth <= changed) changed = Infinity
-    if (line.depth > changed && line.role === 'text') return { ...line, name: '', states: line.states.map(redact) }
-    const hidden = { ...line, name: redact(line.name), states: line.states.map(redact), ...(value === undefined ? {} : { value: redact(value) }) }
-    if ((line.role === 'text' || line.role === 'row') && hidden.name !== line.name) changed = line.depth
-    return hidden
+    if (line.depth > changed) return { ...line, name: '', states: line.states.map(redact) }
+    const [name, textual] = [redact(line.name), line.role === 'text' || line.role === 'row']
+    if (textual && name !== line.name) changed = line.depth
+    return { ...line, name: textual ? cut(name, width) : name, states: line.states.map(redact), ...(value === undefined ? {} : { value: redact(value) }) }
   })
   return { ...tree, lines }
-}
-
-// A redacted tree with each text and row cut by `cutText`, after redaction, so no cut splits a known secret.
-function cutTexts(tree: LookTree, cutText: (text: string) => string): LookTree {
-  if (tree.state === 'not-read') return tree
-  return { ...tree, lines: tree.lines.map((line) => (line.role === 'text' || line.role === 'row' ? { ...line, name: cutText(line.name) } : line)) }
 }
 
 // The kinds a part is named by, besides a role: as the short trace writes a locator.
