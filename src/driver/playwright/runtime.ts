@@ -38,7 +38,7 @@ import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts
 import { contextRefusal, noteContextOptions } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
 import { withoutConsole } from './runtime-console.ts'
-import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
+import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, removeSingletonFolder, singletonFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
 import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
@@ -107,6 +107,11 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
 // What a close keeps back from its whole allowance, after the wait for a Windows job, for the removal of the browser's
 // folder and its notes, so the close ends inside what its caller allows.
 const folderRemovalMs = 250
+
+// How long a close waits for the browser to exit once asked, before it ends the group. Chromium and WebKit exit within
+// about 100 ms; Google Chrome on macOS can sit idle for seconds first. A test browser has nothing to save by then:
+// Retest writes every file of the run itself.
+const exitGraceMs = 500
 
 /**
  * Starts a browser of `options.engine` on the Playwright driver within `timeoutMs`: the program `executablePath` names,
@@ -214,7 +219,8 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     const started = options.channel !== undefined || options.engine === 'chromium'
     const executablePath = options.executablePath ?? (started ? child.spawnfile : type.executablePath())
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
-    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, held, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
+    const singleton = await singletonFolder(folder)
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, held, executablePath, note, opener, folder, singleton, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
   } catch (error) {
     await server.kill().catch(() => undefined)
     await leaveFolder()
@@ -238,6 +244,8 @@ type BrowserParts = BrowserReading & {
   readonly opener: PageOpener
   /** The folder Playwright made the browser's profile and artifacts folders in, which the close removes. */
   readonly folder: LaunchFolder
+  /** Chrome's singleton folder in the temporary folder, which a close that ends Chrome removes (runtime-folders.ts). */
+  readonly singleton: string | undefined
   /** The browser was launched for one raw test alone, and shares itself through this type's `connect`. */
   readonly shareWith?: BrowserType
   /** The channel the browser was started from, when one was named. */
@@ -263,6 +271,7 @@ export class PlaywrightBrowser implements WebRuntime {
   readonly #note: (line: string) => void
   readonly #opener: PageOpener
   readonly #folder: LaunchFolder
+  readonly #singleton: string | undefined
   readonly #held: OwnedProcessGroup
   readonly #channel: string | undefined
   readonly #losses: Listeners<string>
@@ -287,6 +296,7 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#note = parts.note
     this.#opener = parts.opener
     this.#folder = parts.folder
+    this.#singleton = parts.singleton
     this.#held = parts.held
     this.#channel = startedChannel(parts.engine, parts.channel, parts.executablePath)
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
@@ -359,11 +369,11 @@ export class PlaywrightBrowser implements WebRuntime {
 
   /**
    * Closes the browser and ends its process group: Playwright's own close first, which ends the browser and removes its
-   * profile, then every process left in the group. Firefox is ended at once instead of asked to quit: as it quits it
-   * writes its session, the addresses of the pages it was closing among it on Linux and Windows, into its profile
-   * (R1, runtime-firefox.ts), and a test browser has nothing to save. Waits up to `closeGraceMs` for the group to go,
-   * however small the budget is, and on Windows what is left of both for the processes the browser started, before its
-   * folder is removed. A second call waits for the first.
+   * profile, given `exitGraceMs` at most, then every process left in the group. Firefox is ended at once instead of
+   * asked to quit: as it quits it writes its session, the addresses of the pages it was closing among it on Linux and
+   * Windows, into its profile (R1, runtime-firefox.ts), and a test browser has nothing to save. Waits up to
+   * `closeGraceMs` for the group to go, however small the budget is, and on Windows what is left of both for the
+   * processes the browser started, before its folder is removed. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -384,10 +394,12 @@ export class PlaywrightBrowser implements WebRuntime {
     if (this.#raw !== undefined) await settledWithin(this.#raw.share.close(), budget.remainingMs)
     const graceful = this.#engine !== 'firefox'
     if (graceful) await settledWithin(this.#browser.close(), budget.remainingMs)
-    const closed = graceful ? await settledWithin(this.#server.close(), budget.remainingMs) : 'ended'
+    const closed = graceful ? await settledWithin(this.#server.close(), Math.min(budget.remainingMs, exitGraceMs)) : 'ended'
+    if (closed === 'timed_out') this.#note(`The browser had not exited ${exitGraceMs} ms after Retest asked it to close, so Retest ended it.`)
     await this.#endProcesses()
     if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
     const ended = await groupEnded(this.pid, closeGraceMs)
+    if (ended && this.#singleton !== undefined) for (const problem of await removeSingletonFolder(this.#singleton)) this.#note(problem)
     // The browser's profile and artifacts folders go once nothing of it can write there (D118).
     if (ended && (await this.#jobEmptied(whole.remainingMs))) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')

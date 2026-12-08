@@ -4,7 +4,7 @@ import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
@@ -336,6 +336,15 @@ async function contentProcesses(engine: WebEngine, browserPid: number): Promise<
   return table.filter((entry) => entry.pid !== browserPid && descendants.has(entry.pid) && content.test(entry.command.trim())).map((entry) => entry.pid)
 }
 
+// The folder of Chrome's singleton socket in the temporary folder, from the link in the profile the browser was started
+// with; Windows and a headless shell have none.
+function singletonOf(pid: number): string | undefined {
+  if (process.platform === 'win32') return undefined
+  const profile = /--user-data-dir=(\S+)/.exec(execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)]).toString())?.[1]
+  assert.ok(profile !== undefined, `browser ${pid} was started with a profile folder`)
+  return existsSync(join(profile, 'SingletonSocket')) ? dirname(readlinkSync(join(profile, 'SingletonSocket'))) : undefined
+}
+
 async function stopAnswering(pid: number): Promise<void> {
   if (process.platform !== 'win32') {
     process.kill(-pid, 'SIGSTOP')
@@ -387,20 +396,22 @@ for (const engine of engines) {
     assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
   })
 
-  test(`${engine}: a browser that stops answering lets a look answer within its time, and the close ends it within its own`, { timeout: 60_000 }, async (t) => {
+  test(`${engine}: a browser that stops answering lets a look answer within its time, and the close ends it after a short wait`, { timeout: 60_000 }, async (t) => {
     const site = await servePages(t, { '/': hereHtml })
     const browser = await freshRuntime(t, engine)
     const page = await openedPage(t, browser, site.url)
     assertOk(await goto(page, '/'))
     assert.equal((await observe(page, 'text')).text, 'Here')
+    const singleton = engine === 'chromium' ? singletonOf(browser.pid) : undefined
     await stopAnswering(browser.pid)
     const look = await timed(page.execute({ kind: 'observe', locator: { by: 'testId', value: 'text' } }, 1000))
     assert.equal(failureOf(look.value).class, 'timeout')
     assert.ok(look.ms < 3000, `the look answered ${look.ms} ms into its 1000 ms`)
     const closing = await timed(browser.close(closeMs))
     t.diagnostic(`${engine}: the close of a browser that stopped answering took ${Math.round(closing.ms)} ms of its ${closeMs} ms`)
-    assert.ok(closing.ms < closeMs + 3000, `the close took ${closing.ms} ms`)
+    assert.ok(closing.ms < 4000, `the close took ${closing.ms} ms`)
     assert.equal(groupAlive(browser.pid), false, `process group ${browser.pid} is gone once the close returned`)
+    if (singleton !== undefined) assert.equal(existsSync(singleton), false, `Chrome's singleton folder ${singleton} is gone`)
   })
 
   test(`${engine}: a page whose content process crashes fails the look waiting on it at once, and every later command, while the browser goes on`, { skip: contentProcessSkip(engine) }, async (t) => {

@@ -1,8 +1,8 @@
 import type { Dirent } from 'node:fs'
 import { readFileSync, readlinkSync, rmSync } from 'node:fs'
-import { lstat, mkdtemp, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, readdir, readFile, readlink, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import os, { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { errorMessage } from '../../protocol/failures.ts'
 import { errorCode } from '../../shared/error-code.ts'
@@ -225,6 +225,29 @@ export async function removeLaunchFolder(folder: LaunchFolder): Promise<string[]
   // exits, and a run killed outright leaves it to the next launch.
   if (kept) removeAtExit(folder)
   return problems
+}
+
+/**
+ * The folder Chrome made in the temporary folder for its profile's singleton socket, read from the link it keeps in the
+ * profile while it runs, or undefined when there is none. Chrome removes the folder as it exits by itself, and leaves it
+ * when it is ended first.
+ */
+export async function singletonFolder(folder: LaunchFolder): Promise<string | undefined> {
+  const profile = (await readdir(folder.path).catch(() => [])).find((name) => name.startsWith('playwright_chromiumdev_profile-'))
+  if (profile === undefined) return undefined
+  const socket = await readlink(join(folder.path, profile, 'SingletonSocket')).catch(() => undefined)
+  return socket === undefined || !isAbsolute(socket) ? undefined : dirname(socket)
+}
+
+/** Removes the two entries Chrome makes in its singleton folder, then the folder if nothing else is in it. */
+export async function removeSingletonFolder(path: string): Promise<string[]> {
+  try {
+    for (const name of ['SingletonSocket', 'SingletonCookie']) await rm(join(path, name), { force: true })
+    await rmdir(path)
+    return []
+  } catch (error) {
+    return errorCode(error) === 'ENOENT' ? [] : [`Could not remove Chrome's folder ${path}: ${errorMessage(error)}`]
+  }
 }
 
 /**
