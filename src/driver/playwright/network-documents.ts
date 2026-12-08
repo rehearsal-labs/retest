@@ -102,16 +102,13 @@ export class ContextDocuments {
     page.on('framenavigated', (frame) => this.#guard(() => this.#committed(frame)))
   }
 
-  // A frame's standing as its own page tells it: from the latest commit Retest heard, or else from the navigation that
-  // brought its document, or from nothing Retest can tell.
+  // A main frame's standing: from the latest commit Retest heard, or else from the navigation that brought its document,
+  // or from nothing Retest can tell.
   #localStanding(frame: Frame): Standing {
     const url = frame.url()
     const shown = this.#shown.get(frame)
     if (shown !== undefined && shown.url === url) return shown
-    if (unaddressed.test(url)) {
-      const parent = frame.parentFrame()
-      return inherited(url, shown ?? (parent === null ? undefined : this.#localStanding(parent)))
-    }
+    if (unaddressed.test(url)) return inherited(url, shown)
     // A document a script made, heard arriving or not, is never a move within the one before it.
     if (created.test(url)) return { url }
     const arriving = this.#arriving.get(frame)
@@ -144,8 +141,8 @@ export class ContextDocuments {
   }
 
   // A commit whose address is the navigation that arrived brings that navigation's document. A commit with no address of
-  // its own brings a document the one before it, or the parent's, wrote. Any other commit is a move within the document,
-  // or the first commit Retest hears of a frame, which stands as the navigation that arrived for it.
+  // its own brings a document the one before it wrote. Any other commit is a move within the document, or the first
+  // commit Retest hears of a frame, which stands as the navigation that arrived for it.
   #committed(frame: Frame): void {
     this.#place()
     const url = frame.url()
@@ -160,11 +157,7 @@ export class ContextDocuments {
       this.#shown.set(frame, standingOf(url, arriving))
       return
     }
-    if (unaddressed.test(url)) {
-      const parent = frame.parentFrame()
-      this.#shown.set(frame, inherited(url, previous ?? (parent === null ? undefined : this.#localStanding(parent))))
-      return
-    }
+    if (unaddressed.test(url)) return void this.#shown.set(frame, inherited(url, previous))
     if (previous !== undefined) return void this.#shown.set(frame, { ...previous, url })
     this.#shown.set(frame, arriving === undefined ? { url } : { ...standingOf(arriving.url, arriving), url })
   }
