@@ -31,7 +31,6 @@ import { coveringKeyboard } from '../keyboard.ts'
 import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
-import { SecureFieldMemory } from '../secure-fields.ts'
 import { NativeError, SerialLane, stopFailure } from '../session.ts'
 import { buildTree, readSnapshot } from './tree.ts'
 import { declares, notSupported } from '../../driver/capabilities.ts'
@@ -107,8 +106,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
   readonly #lane = new SerialLane()
   readonly #cancel = new AbortController()
   readonly #instance = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  // R1 (D143): the secure text fields this session's snapshots showed, so a password toggle does not let a value out.
-  readonly #secureFields = new SecureFieldMemory()
   readonly #inputs: InputRecord[] = []
   readonly #unknown: UnknownInput[] = []
   readonly #lifecycle: UnknownOutcome[] = []
@@ -187,7 +184,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
         }
         return looked
       }
-      const observed = observeTree(looked.read.tree, locator, this.#secureFields)
+      const observed = observeTree(looked.read.tree, locator)
       if (!observed.ok) return observed
       return { ok: true, look: { observation: observed.observation, matches: observed.matches, reference: looked.reference, tree: looked.read.tree } }
     })
@@ -336,7 +333,6 @@ export class AgentDeviceInteraction implements NativeInteraction {
     if (snapshot.truncated) return { ok: false, failure: { class: 'not_actionable', message: "agent-device cut the app's tree short, so Retest cannot count what it holds.", details: { check: 'tree' } } }
     if (snapshot.appBundleId !== undefined && snapshot.appBundleId !== this.bundleId) return { ok: false, failure: { class: 'not_actionable', message: this.#redact(`The screen agent-device read belongs to ${snapshot.appBundleId}, not ${this.bundleId}.`), details: { check: 'tree' } } }
     const tree = buildTree(snapshot, this.platform, this.#options.redact)
-    this.#secureFields.note(tree.tree)
     this.#clearHeldFields(tree)
     return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId }
   }
