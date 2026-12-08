@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 import { checkElectronFiles, readElectronVersion } from '../../driver/electron.ts'
 import { playwrightCapabilities } from '../../driver/playwright/capabilities.ts'
-import { judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
+import { environmentCredential, judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer } from '../../loader/node.ts'
 import { systemTools } from '../../native/processes.ts'
 import { Deadline } from '../../protocol/deadline.ts'
@@ -59,7 +59,8 @@ type EnvironmentSecret = { name: string; variable: string; resolved: ResolvedSec
 
 /**
  * Checks Node, then every target of every app, then each app's address, then the pinned builds, whether a macOS app's
- * window may be captured, the media tools, and the secrets read from the environment. Node is listed only when it falls
+ * window may be captured, the media tools, the secrets read from the environment, and the judges' credentials read from
+ * the environment, which an AI check needs. Node is listed only when it falls
  * short: older than Retest's minimum, or unable to load TypeScript as test files load it. Each browser is launched once
  * for each screen it emulates, as a run launches it, tried with a click and a picture, and closed; a server `doctor`
  * starts is stopped again, and one that was already running is left alone. The secrets
@@ -89,6 +90,7 @@ export async function runChecks(config: LoadedConfig, context: CheckContext): Pr
   checks.push(...(await checkScreenRecording(config, { tools: { ...(context.tools ?? systemTools), ...hidden }, signal: context.dependencies.signal })))
   checks.push(...await checkMedia(config, context.dependencies.env))
   checks.push(...checkSecrets(secrets))
+  checks.push(...checkJudgeCredentials(config, context.dependencies.env))
   return redactChecks(checks, redactor)
 }
 
@@ -299,6 +301,18 @@ function checkSecrets(secrets: readonly EnvironmentSecret[]): Check[] {
     const check = { group: 'secrets', subject: name }
     return resolved.ok ? { ...check, ok: true, text: `${variable} is set` } : { ...check, ok: false, text: resolved.failure.message }
   })
+}
+
+// Doctor loads the config and no test file, so it cannot tell which tests make an AI check: every judge the config
+// declares is checked. A credential is read as a check reads it, without calling the model; a function's credential is
+// read only when a check uses its judge, so it is left to a run.
+function checkJudgeCredentials(config: LoadedConfig, env: CheckDependencies['env']): Check[] {
+  return [...(config.evaluation?.judges.values() ?? [])].flatMap((judge) => [...judge.credentials].flatMap(([name, source]) => {
+    if (!('env' in source)) return []
+    const read = environmentCredential({ judge: judge.name, name, variable: source.env }, env)
+    const check = { group: 'judges', subject: `${judge.name}.${name}` }
+    return [typeof read === 'string' ? { ...check, ok: true, text: `${source.env} is set` } : { ...check, ok: false, text: read.problem }]
+  }))
 }
 
 /**

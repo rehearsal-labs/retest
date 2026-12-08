@@ -42,6 +42,19 @@ export function judgeVariables(evaluation: LoadedEvaluation | undefined): string
 }
 
 /**
+ * A judge's credential read from an environment variable, as a check reads it before its judge is made: the value, or
+ * why it cannot be used. No problem quotes a value.
+ *
+ * @example environmentCredential({ judge: 'visual', name: 'apiKey', variable: 'ANTHROPIC_API_KEY' }, {}) // { ok: false, problem: 'The credential apiKey of the judge "visual" reads ANTHROPIC_API_KEY, which is not set. …' }
+ */
+export function environmentCredential({ judge, name, variable }: { judge: string; name: string; variable: string }, env: Readonly<Record<string, string | undefined>>): string | { ok: false; problem: string } {
+  const label = `The credential ${name} of the judge ${JSON.stringify(judge)}`
+  const value = Object.hasOwn(env, variable) ? env[variable] : undefined
+  if (value === undefined || value === '') return { ok: false, problem: `${label} reads ${variable}, which is ${value === undefined ? 'not set' : 'empty'}. Set it in the environment that runs Retest.` }
+  return value.length < minCredentialLength ? { ok: false, problem: `${label}, read from ${variable}, is shorter than ${minCredentialLength} characters, too short to redact safely.` } : value
+}
+
+/**
  * Teaches the redactor every judge credential an environment variable holds, named `<judge>.<credential>`. A
  * function's credential is taught only when it is read, as a check reads it.
  *
@@ -164,12 +177,8 @@ export class Judges {
 
   // A value is checked before it is used; no message ever quotes one.
   async #credential(judge: string, name: string, source: LoadedSecretSource, timeoutMs: number): Promise<string | { ok: false; problem: string }> {
+    if ('env' in source) return environmentCredential({ judge, name, variable: source.env }, this.#env)
     const label = `The credential ${name} of the judge ${JSON.stringify(judge)}`
-    if ('env' in source) {
-      const value = Object.hasOwn(this.#env, source.env) ? this.#env[source.env] : undefined
-      if (value === undefined || value === '') return { ok: false, problem: `${label} reads ${source.env}, which is ${value === undefined ? 'not set' : 'empty'}. Set it in the environment that runs Retest.` }
-      return value.length < minCredentialLength ? { ok: false, problem: `${label}, read from ${source.env}, is shorter than ${minCredentialLength} characters, too short to redact safely.` } : value
-    }
     const reading = new AbortController()
     const read = await bounded(
       Promise.resolve().then(() => source.read({ signal: reading.signal })),
