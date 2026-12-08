@@ -11,7 +11,7 @@ import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { AppPage, PagesContext } from '../../src/runner/test-pages.ts'
 import type { EngineName, TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -34,7 +34,7 @@ import { Redactor } from '../../src/runner/redactor.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 import { closeMs, groupExists, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { budgets, configSource, eventsOf, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
+import { budgets, configSource, eventsOf, filesHolding, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 
 // Cross-engine AI evaluation over real browser screenshots and real recordings (Chrome, Firefox and WebKit).
@@ -237,6 +237,47 @@ if (pinnedEngine === undefined) {
       await judged(t, engine)
     })
   }
+
+  // The driver reads the field once at the fill: a plain field marks the session, a password field marks nothing.
+  test('a secret typed into a plain field marks the session on every engine, and one typed into a password field marks nothing', async (t) => {
+    const site = await servePages(t, {
+      '/plain': '<!doctype html><title>Plain</title><input data-testid="entry"><p data-testid="ready">Ready</p>',
+      '/password': '<!doctype html><title>Password</title><input type="password" data-testid="entry"><p data-testid="ready">Ready</p>',
+    })
+    for (const engine of allEngines) {
+      const log = join(await scratchFolder(t, 'retest-mark-'), 'judge.jsonl')
+      const root = await writeProject(t, {
+        'retest.config.ts': configSource(`{
+  apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} },
+  secrets: { password: env('RETEST_MARK_PASSWORD') },
+  recording: { record: true },
+  evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { log: ${JSON.stringify(log)} }, accepts: ['images'] } } },
+}`),
+        'tests/mark.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+for (const field of ['plain', 'password']) {
+  test(field, async ({ page }) => {
+    await page.goto('/' + field)
+    await page.getByTestId('entry').fill(secret('password'))
+    await test.evaluate({ judge: 'fake', requirement: { pass: 'The page is ready.' }, evidence: { capture: 'screenshot' } })
+    await expect(page.getByTestId('ready')).toHaveText('Gone', { timeout: 500 })
+  })
+}
+`,
+      })
+      const value = randomUUID()
+      const run = await runProject(t, root, { env: { ...engine.environment, RETEST_MARK_PASSWORD: value }, timeouts: budgets({ test: 30_000 }) })
+      const [plain, password] = [testNamed(run, 'plain'), testNamed(run, 'password')]
+      assert.equal(plain.evaluations?.[0]?.verdict, 'error', engine.name)
+      assert.match(plain.evaluations?.[0]?.failure?.message ?? '', /because a secret it typed may show there/, engine.name)
+      const refused = eventsOf(run.events, 'evidence.failed').filter((event) => event.attemptId === plain.attemptId)
+      assert.deepEqual(refused.map((event) => event.withheld), ['secret_entry'], `${engine.name}: the failure picture is not kept`)
+      const [video] = plain.recordings ?? []
+      assert.ok(video?.status === 'complete' && (video.media?.shown ?? 0) > 0, `${engine.name}: the video keeps its frames`)
+      assert.deepEqual([password.evaluations?.[0]?.verdict, password.failure?.class, password.evidence.length], ['pass', 'check_failed', 1], engine.name)
+      assert.equal(readFileSync(log, 'utf8').split('\n').filter((line) => line.includes('"call"')).length, 1, `${engine.name}: the judge got the password page's picture alone`)
+      assert.deepEqual(filesHolding(run.output, value), [], engine.name)
+    }
+  })
 }
 
 // Part 2: Frame-sequence checks over a real recording on Playwright's ffmpeg.
