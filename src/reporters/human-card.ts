@@ -88,12 +88,14 @@ function summary(card: FailureCard, style: Style): string[] {
   return lines
 }
 
-// Fields the failure's sentence or the Warnings block says in words, and a lost server's address and process.
-const saidAbove: ReadonlySet<string> = new Set(['inputSent', 'app', 'server', 'pid', 'member', 'warned'])
+// Fields the failure's sentence or the Warnings block says in words, and a lost server's process.
+const saidAbove: ReadonlySet<string> = new Set(['inputSent', 'pid', 'member', 'warned'])
 
 /** Whether the terminal leaves out a failure's detail the lines above say already. result.json and the events keep it. */
 export function saysAgain(failure: Failure | undefined, key: string, value: FailureDetail, values?: RecordedValues): boolean {
   if (saidAbove.has(key)) return true
+  // An app or a server's address is left out only when the sentence names it: a run can have several.
+  if (key === 'app' || key === 'server') return typeof value === 'string' && (failure?.message ?? '').includes(value)
   if (key === 'rule') return failure?.details?.['warned'] !== undefined || ruleInMessage(failure?.message ?? '') !== undefined
   if (key === 'also') return value === `${failure?.class}: ${failure?.message}`
   const shown = key === 'expected' ? values?.expected : key === 'received' ? values?.actual : undefined
