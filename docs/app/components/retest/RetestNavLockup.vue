@@ -5,7 +5,8 @@
        frame, 404 units tall at the same height, so the name stands on the
        wordmark's baseline wherever the browser rounds its text. Each link
        wraps its own drawing so each gets the page's focus ring. The top bar
-       shows the name alone; the footer shows the whole lockup. -->
+       shows the mark and Retest's name, the name as far from the mark as the
+       wordmark is in the lockup; the footer shows the whole lockup. -->
   <div :class="cn('flex items-start', props.class)">
     <NuxtLink
       v-if="!props.nameOnly"
@@ -37,13 +38,18 @@
     </svg>
     <NuxtLink
       aria-label="Retest"
-      class="block shrink-0 rounded-sm text-foreground transition-opacity hover:opacity-70"
+      class="flex shrink-0 items-start rounded-sm text-foreground transition-opacity hover:opacity-70"
       to="/"
     >
+      <RehearsalLogo
+        v-if="props.nameOnly"
+        aria-hidden="true"
+        class="h-7 w-auto"
+      />
       <svg
         aria-hidden="true"
         class="block h-7 w-auto overflow-visible"
-        :viewBox="`0 0 ${RETEST_INK_WIDTH} ${MARK_UNITS}`"
+        :viewBox="`${-nameLead} 0 ${RETEST_INK_WIDTH + nameLead} ${MARK_UNITS}`"
         xmlns="http://www.w3.org/2000/svg"
       >
         <text
@@ -103,6 +109,9 @@ const RETEST_FONT_WEIGHT = 690;
 const RETEST_R_TO_E = -6.1;
 const RETEST_INK_LEFT = 20.63;
 const RETEST_INK_WIDTH = 868.44;
+
+/** Beside the mark alone, the name starts where the wordmark starts in the lockup. */
+const nameLead = props.nameOnly ? WORDMARK_BOX.x - MARK_UNITS : 0;
 
 // The chevron is Lucide's chevron-right at the size it was drawn before,
 // arms at 45 degrees, centred on the middle of the wordmark's lowercase
