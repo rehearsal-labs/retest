@@ -74,7 +74,7 @@
   },
   "scripts": {
     "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/write-schemas.ts",
-    "lint": "npx --yes oxlint",
+    "lint": "oxlint",
     "check:docs": "node scripts/ci/check-agent-docs.ts",
     "check:knip": "npx --yes knip",
     "check:changed": "node scripts/ci/check-changed.ts",
@@ -116,6 +116,7 @@
   "devDependencies": {
     "@types/node": "24.19.0",
     "agent-device": "0.21.36",
+    "oxlint": "1.97.0",
     "typescript": "6.0.3",
     "typescript-7": "npm:typescript@7.0.2"
   }

@@ -1,18 +1,14 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
-    "src/index.ts",
-    "src/runner/index.ts",
-    "src/protocol/index.ts",
-    "src/playwright/index.ts",
-    "src/agent/index.ts",
-    "src/evaluation/ai-sdk.ts",
-    "src/cli/main.ts",
+    "src/runner/child.ts",
+    "src/session/holder-main.ts",
     "scripts/**/*.ts",
-    "benchmarks/run.ts",
+    "tests/conformance/run.ts",
     "tests/unit/**/*.test.ts",
     "tests/integration/**/*.test.ts",
-    "tests/types/run.ts"
+    "tests/unit/engine-expectations-suite.ts",
+    "tests/unit/media-client-worker.ts"
   ],
   "project": [
     "src/**/*.ts",
@@ -20,14 +16,15 @@
     "tests/**/*.ts"
   ],
   "ignore": [
-    "dist/**",
-    ".retest/**",
-    ".claude/**",
-    "fixtures/**",
-    "examples/**",
-    "proofs/**",
-    "media/**",
-    "supervisor/**",
+    "tests/support/**/*.retest.ts",
+    "tests/support/inherited-stderr-fixture.ts",
     "tests/types/fixtures/**"
+  ],
+  "ignoreDependencies": [
+    "agent-device"
+  ],
+  "ignoreBinaries": [
+    "taskkill.exe",
+    "firefox.exe"
   ]
 }

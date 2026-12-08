@@ -14,10 +14,10 @@ type Options = {
   readonly paths: readonly string[];
   readonly dryRun: boolean;
   readonly skipDocs: boolean;
+  readonly skipLint: boolean;
   readonly skipTypecheck: boolean;
   readonly skipUnit: boolean;
   readonly skipTypes: boolean;
-  readonly runLint: boolean;
   readonly runIntegration: boolean;
 };
 
@@ -28,10 +28,10 @@ type RunResult = {
 function parseArguments(argv: readonly string[]): Options {
   let dryRun = false;
   let skipDocs = false;
+  let skipLint = false;
   let skipTypecheck = false;
   let skipUnit = false;
   let skipTypes = false;
-  let runLint = false;
   let runIntegration = false;
   const paths: string[] = [];
 
@@ -43,22 +43,23 @@ function parseArguments(argv: readonly string[]): Options {
     }
     if (arg === '--dry-run') dryRun = true;
     else if (arg === '--no-docs') skipDocs = true;
+    else if (arg === '--no-lint') skipLint = true;
     else if (arg === '--no-typecheck') skipTypecheck = true;
     else if (arg === '--no-unit') skipUnit = true;
     else if (arg === '--no-types') skipTypes = true;
-    else if (arg === '--lint') runLint = true;
+    else if (arg === '--lint') skipLint = false;
     else if (arg === '--integration') runIntegration = true;
     else if (arg === '--help' || arg === '-h') {
       process.stdout.write([
         'Usage: npm run check:changed -- [options] [paths...]',
         '',
-        'Runs local checks for Retest: agent docs, typecheck (TS 6 + TS 7 under lock),',
+        'Runs local checks for Retest: agent docs, Oxlint, typecheck (TS 6 + TS 7 under lock),',
         'unit tests, type tests, and any changed integration test files.',
         '',
         'Options:',
-        '  --lint            Also run Oxlint (npm run lint)',
         '  --integration     Run full integration suite (under lock)',
         '  --no-docs         Skip AGENTS.md budget and link check',
+        '  --no-lint         Skip Oxlint (npm run lint)',
         '  --no-typecheck    Skip npm run typecheck',
         '  --no-unit         Skip npm run test:unit',
         '  --no-types        Skip npm run test:types',
@@ -75,7 +76,7 @@ function parseArguments(argv: readonly string[]): Options {
     }
   }
 
-  return { paths, dryRun, skipDocs, skipTypecheck, skipUnit, skipTypes, runLint, runIntegration };
+  return { paths, dryRun, skipDocs, skipLint, skipTypecheck, skipUnit, skipTypes, runIntegration };
 }
 
 async function git(args: readonly string[]): Promise<string | null> {
@@ -169,12 +170,12 @@ async function main(): Promise<void> {
   const docsOnly = changedPaths.length > 0 && changedPaths.every(item => (
     item.endsWith('.md') || item === 'LICENSE' || item === 'NOTICE' || item.startsWith('docs/') || item.startsWith('skill/')
   ));
-  if (docsOnly && !options.runLint && !options.runIntegration) {
+  if (docsOnly && !options.runIntegration) {
     process.stdout.write('\nOnly documentation changed; skipping code gates.\n');
     return;
   }
 
-  if (options.runLint) {
+  if (!options.skipLint) {
     const code = await runStep('Oxlint', 'npm', ['run', 'lint'], false, options.dryRun);
     if (code !== 0) {
       process.exitCode = code;

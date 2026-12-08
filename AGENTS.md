@@ -9,7 +9,7 @@ Retest is a separate project beside Rehearsal. Read `README.md`, `CONTRIBUTING.m
 - Browsers, Node.js, and operating-system APIs are explicit platform prerequisites. `retest install` runs Playwright's installer for a browser, and installs Retest's own pinned builds only for Electron, the native executors, `retest-media` (phone and Mac apps, on macOS and Linux), and the Windows supervisor.
 - Start with one package. Keep modules internal until a real independent consumer or deployment requires another package.
 - A claim that a browser or platform works today needs it exercised and verified; anything not yet verified is labelled as planned.
-- Do not copy code, secrets, environment files, customer data, or private product logic from the sibling Rehearsal or Gruvi repositories. Public upstream code requires its license and attribution obligations to be respected.
+- Do not copy code, secrets, environment files, customer data, or private product logic from sibling repositories (such as Rehearsal). Public upstream code requires its license and attribution obligations to be respected.
 - Local use must not require Rehearsal credentials or cloud services.
 
 ## Implementation
@@ -36,7 +36,7 @@ Heavy checks (`typecheck`, `test:integration`) share one machine lock at `/tmp/r
 
 ```sh
 npm run check:docs
-npm run check:changed          # docs, typecheck (through lock), test:unit, test:types, changed integration files
+npm run check:changed          # docs, Oxlint, typecheck (through lock), test:unit, test:types, changed integration files
 npm run lint                   # Oxlint (.oxlintrc.json)
 npm run check:knip             # Dead code and unused exports (knip.jsonc)
 lockf -t 0 /tmp/retest-heavy-gate.lock npm run typecheck
