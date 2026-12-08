@@ -41,7 +41,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 - **JUnit and GitHub Actions reports.** `--reporter junit` writes `<run>/junit.xml`, and `GITHUB_ACTIONS` and `GITHUB_STEP_SUMMARY` emit annotations and a summary table ([CI and containers](docs/ci.md#reports-and-github-actions)).
 - **Updated `retest init --ci github` workflow.** The generated workflow sets up Node `^24.12`, adds an Ubuntu AppArmor step for Chromium, and names each `env()` variable the config reads for secrets and judges' credentials as commented `env:` lines (or writes one example line without a readable config) ([CI and containers](docs/ci.md#github-actions)).
 - **Shorter failure cards and updated skill.** Cards drop the long `Scope` block (except for Electron), hide secrets in terminal code frames and add an R5 note for caught failures. Near test ids and longer-text hints appear in cards and `retest session try`, and `skill/SKILL.md` opens with the write, run and read loop ([Fix failures](docs/fix.md#read-a-failure-card), [Coding agents](docs/coding-agents.md)).
-- **Docs site and split pages.** The guide is split into focused pages under `docs/`, readable through `retest guide docs` and built as a static site under `site/`.
+- **Docs site and split pages.** The guide is split into focused pages under `docs/`, readable through `retest guide docs` and built as a static site from the same folder.
 
 ### Changed
 

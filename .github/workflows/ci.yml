@@ -142,7 +142,7 @@ jobs:
         with:
           node-version: 24.12.0
       - name: Build and typecheck the docs site
-        working-directory: site
+        working-directory: docs
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund --ignore-scripts

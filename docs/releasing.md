@@ -41,7 +41,7 @@ It runs five jobs. The first three run in order, and the last two start once pub
 2. **Gates.** It calls `ci.yml` on the commit, and every Linux, macOS and Windows gate must pass. The gates are `ci.yml` as it is on `main`, and the code they check is the commit's. When the first job accepted a `gates_run`, this job is left out: that run was the same gates on the same commit.
 3. **Publish to npm.** It checks out the commit and writes the version into `package.json` with `npm version X.Y.Z --no-git-tag-version`. It runs `npm ci` and `npm run build`, checks that `retest --version` prints the version, and runs `npm publish --provenance --access public`. npm publishes as the run's OIDC identity and signs a provenance statement that links the package to the commit. The job then writes a receipt with the name, version, tag and commit. The receipt is in the run summary and in the `release-receipt-<attempt>` artifact, kept for 90 days.
 4. **Tag and release.** It waits up to five minutes for npm to serve the version. Then it tags the commit `vX.Y.Z` and makes a GitHub release for the tag. This is the only job that can write to the repository. A tag the workflow makes starts no workflow.
-5. **Deploy the docs site.** It runs in the `docs` GitHub environment. If `CF_API_TOKEN` and `CF_ACCOUNT_ID` are missing, or if npm `latest` does not match the promoted version, it skips with a notice. Otherwise it stamps the version and builds `site/` with `npm ci --no-audit --no-fund --ignore-scripts && npm run generate`. Then it runs `npx --no-install wrangler deploy --env production --tag "$TAG"` to deploy to `https://retest.rehearsal.dev`.
+5. **Deploy the docs site.** It runs in the `docs` GitHub environment. If `CF_API_TOKEN` and `CF_ACCOUNT_ID` are missing, or if npm `latest` does not match the promoted version, it skips with a notice. Otherwise it stamps the version and builds `docs/` with `npm ci --no-audit --no-fund --ignore-scripts && npm run generate`. Then it runs `npx --no-install wrangler deploy --env production --tag "$TAG"` to deploy to `https://retest.rehearsal.dev`.
 
 One promotion runs at a time. A second one waits for the first to end. If a third is started while the second waits, GitHub cancels the second.
 
@@ -78,7 +78,7 @@ gh workflow run ci.yml --ref main -f ref=<branch, tag or full SHA>
 
 The first job turns the ref into one commit, inventories the unit and integration test files, and assigns each file exactly once per platform. Every job checks that commit. A promotion always requests the full matrix.
 
-- The `checks` job runs `npm run build` on Linux x64, Linux arm64, macOS arm64 and Windows x64, and runs `npm run typecheck` and `npm run test:types` on Linux x64. A `site` job on `ubuntu-24.04` builds and type-checks `site/`, and a `rust` job on `windows-2025` builds `retest-supervisor` with Rust `1.88.0` and `stable`, unless `suite` is `unit` or `integration`. Unit files run in shards of about 300 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards cache and build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
+- The `checks` job runs `npm run build` on Linux x64, Linux arm64, macOS arm64 and Windows x64, and runs `npm run typecheck` and `npm run test:types` on Linux x64. A `site` job on `ubuntu-24.04` builds and type-checks the docs site in `docs/`, and a `rust` job on `windows-2025` builds `retest-supervisor` with Rust `1.88.0` and `stable`, unless `suite` is `unit` or `integration`. Unit files run in shards of about 300 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards cache and build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
 - Linux integration runs in shards of about 540 seconds of tests per architecture through `docker/linux/run.sh`, with Chrome's sandbox on. The image holds Google Chrome, Debian's Chromium, Playwright's Chromium, headless shell, Firefox and WebKit with their system libraries, and `ffmpeg` and `ffprobe` for reading recordings back in tests. Native files remain assigned on Linux, including their portable controls and explicit platform skips.
 - On the standard `macos-26` arm64 runner it uses Node.js 24.12.0, the oldest version `package.json` allows. Integration uses the runner's Google Chrome, Playwright's Chromium, headless shell, Firefox and WebKit, and Electron 44.5.1.
 - `.github/actions/setup-macos-integration/action.yml` installs `ffmpeg` through Homebrew so recording tests can decode videos with `ffmpeg` and `ffprobe`, and `scripts/ci/prepare-macos-integration.ts` exports their paths to the tests. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with `ditto`, and caches the zip under `electron-44.5.1-darwin-arm64`. It runs `retest install chromium firefox webkit` through Playwright's installer, and `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
@@ -213,22 +213,22 @@ From then on every release is a promotion.
 
 ## Docs site
 
-The docs site under `site/` renders the markdown pages from `docs/` as static files for `https://retest.rehearsal.dev`.
+The docs site is a Nuxt project in `docs/`, beside the markdown pages it renders as static files for `https://retest.rehearsal.dev`.
 
-Preview it locally from `site/`:
+Preview it locally from `docs/`:
 
 ```sh
 npm ci --ignore-scripts && npm run dev
 ```
 
-Preview the generated static output with Wrangler from `site/`:
+Preview the generated static output with Wrangler from `docs/`:
 
 ```sh
 npm ci --ignore-scripts && npm run generate && npx --no-install wrangler dev --env production
 ```
 
 - **Release setup:** create a GitHub environment named `docs` (allowing only `main`) with `CF_API_TOKEN` and `CF_ACCOUNT_ID`. Until those secrets exist, the promotion's docs job skips with a notice.
-- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `site/shared/docs-source.ts`. Add any new user page there, to the 17-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
+- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `docs/shared/docs-source.ts`. Add any new user page there, to the 17-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
 
 ## The published manifest
 

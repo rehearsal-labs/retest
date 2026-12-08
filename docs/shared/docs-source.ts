@@ -103,7 +103,8 @@ type LoadedSite = {
 
 let cachedSite: LoadedSite | null = null;
 
-const REPO_ROOT = existsSync(join(process.cwd(), 'docs')) ? process.cwd() : resolve(process.cwd(), '..');
+// Nuxt runs from docs/, so the repository is the folder above.
+const REPO_ROOT = resolve(process.cwd(), '..');
 
 export function readPackageFacts(): PackageFacts {
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
@@ -118,11 +119,14 @@ export function readPackageFacts(): PackageFacts {
   };
 }
 
+// The site's own Nuxt project shares the docs folder with the pages.
+const SITE_FOLDERS = new Set(['node_modules', 'app', 'server', 'shared', 'public']);
+
 function walkMarkdown(dir: string): string[] {
   if (!existsSync(dir)) return [];
   const files: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue;
+    if (entry.name.startsWith('.') || SITE_FOLDERS.has(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...walkMarkdown(full));

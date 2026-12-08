@@ -83,6 +83,6 @@
     "supervisor/**",
     "coverage/**",
     "tests/types/fixtures/**",
-    "site/**"
+    "docs/**"
   ]
 }

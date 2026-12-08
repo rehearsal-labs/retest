@@ -9,7 +9,7 @@ Retest is a separate project beside Rehearsal. Read `README.md`, `CONTRIBUTING.m
 - Browsers, Node.js, and operating-system APIs are explicit platform prerequisites. `retest install` runs Playwright's installer for a browser, and installs Retest's own pinned builds only for the native executors and the Windows supervisor. Recording uses the ffmpeg Playwright installs beside Chromium.
 - Start with one package. Keep modules internal until a real independent consumer or deployment requires another package.
 - A claim that a browser or platform works today needs it exercised and verified; anything not yet verified is labelled as planned.
-- Do not copy code, secrets, environment files, customer data, or private product logic from sibling repositories (such as Rehearsal), except the docs site code under `site/`. Public upstream code requires its license and attribution obligations to be respected.
+- Do not copy code, secrets, environment files, customer data, or private product logic from sibling repositories (such as Rehearsal), except the docs site code under `docs/`. Public upstream code requires its license and attribution obligations to be respected.
 - Local use must not require Rehearsal credentials or cloud services.
 
 ## Implementation
