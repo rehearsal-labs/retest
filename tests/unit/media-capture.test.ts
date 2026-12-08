@@ -1,11 +1,11 @@
-import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GapTally, MediaRecorder, RecordingTarget, RecordSourceOptions, SourceRecording, StartCapture } from '../../src/media/capture.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, FrameSource, GapTally, GrabbedImage, MediaRecorder, RecordingTarget, RecordSourceOptions, SourceRecording, StartCapture } from '../../src/media/capture.ts'
 import type { Frame, FrameOutcome } from '../../src/media/client.ts'
 import type { CaptureGap, Ended, RecordingIdentity, StartRecording, Started } from '../../src/media/protocol.ts'
 import type { CaptureSourceName, RecordIdentity } from '../../src/protocol/identity.ts'
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { describe, test } from 'node:test'
-import { microsecondsSince, recordSource } from '../../src/media/capture.ts'
+import { microsecondsSince, recordSource, ScreenshotLoopSource } from '../../src/media/capture.ts'
 import { MAX_FRAME_BYTES } from '../../src/media/protocol.ts'
 
 const identity: RecordIdentity = { testId: 'tests/tasks.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }
@@ -480,6 +480,40 @@ describe('recordSource names the recording and every frame, and reports what cap
 })
 
 describe('recordSource stops on time, whatever the source does', () => {
+  const realClock = (): number => Math.floor(performance.now() * 1000)
+  const loop = (grab: () => Promise<GrabbedImage>, name = 'session'): ScreenshotLoopSource => new ScreenshotLoopSource({ name: 'firefox', identity: { ...identity, sessionId: name }, unavailable: () => undefined, grabTimeoutMs: 1000, grab })
+
+  test('a run abort stops every screenshot loop before another capture, and a start still out at once', async () => {
+    const stop = new AbortController()
+    const grabs = [0, 0]
+    const loops = grabs.map((_, index) => loop(async () => { grabs[index] = (grabs[index] ?? 0) + 1; return { ok: true, format: 'png', bytes: Uint8Array.of(1) } }, `session-${index}`))
+    const starting = new FakeSource({ start: () => new Promise<CaptureStart>(() => undefined) })
+    const running = [...loops, starting].map((source) => recordSource(source, FakeMedia.starting(new FakeRecording()), options(stop.signal, { fps: 50, clock: realClock, startTimeoutMs: 60_000, runSignal: stop.signal })))
+    while (grabs.some((count) => count < 2)) await new Promise((resolve) => setTimeout(resolve, 5))
+    const atAbort = [...grabs]
+    stop.abort()
+    const [, , stillStarting] = await Promise.all(running)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.deepEqual(grabs, atAbort, 'no capture was asked for after the abort')
+    assert.deepEqual([stillStarting?.status, stillStarting?.reason], ['unavailable', 'The run stopped before the chromium capture started.'])
+  })
+
+  test('a screenshot already out at a run abort is not written, and one out when a test ends is', async () => {
+    for (const runAborts of [true, false]) {
+      const stop = new AbortController()
+      const out = Promise.withResolvers<void>()
+      const arrived = Promise.withResolvers<GrabbedImage>()
+      let grabs = 0
+      const recording = new FakeRecording()
+      const running = recordSource(loop(() => { if (++grabs === 1) return Promise.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(1) }); out.resolve(); return arrived.promise }), FakeMedia.starting(recording), options(stop.signal, { fps: 50, clock: realClock, stopTimeoutMs: 1000, ...(runAborts ? { runSignal: stop.signal } : {}) }))
+      await out.promise
+      stop.abort()
+      setTimeout(() => arrived.resolve({ ok: true, format: 'png', bytes: Uint8Array.of(2) }), 20)
+      const report = await running
+      assert.deepEqual([recording.sent.length, report.frames.notSent], runAborts ? [1, 1] : [2, 0], runAborts ? 'the capture that came back after the abort was counted, not written' : 'the capture that came back as the test ended was written')
+    }
+  })
+
   test('aborting stops the capture, then finishes the recording with its last frame held until the capture stopped', async () => {
     const recording = new FakeRecording()
     const source = new FakeSource()
@@ -523,7 +557,7 @@ describe('recordSource stops on time, whatever the source does', () => {
     await captureStarted(source)
     const gap = { captureUs: 1000, shortenedByUs: 500 }
     const stderr = ['frame=    1']
-    const captureGap = { fromUs: 10, toUs: 20, reason: 'pixels_withheld' }
+    const captureGap = { fromUs: 10, toUs: 20, reason: 'capture_failed' }
     const entry = { frameId: '1', captureUs: 10, fate: 'shown' as const, videoUs: 0, outputFrames: 1 }
     const reasons: Ended['evidence']['reasons'] = ['capture_gaps']
     const ending: Ended = { ...ended('ok'), gaps: [gap], captureGaps: [captureGap], frameMap: [entry], evidence: { status: 'partial', reasons }, encoder: { exitCode: 0, signal: null, stderr, lines: 1 } }
@@ -542,7 +576,7 @@ describe('recordSource stops on time, whatever the source does', () => {
     assert.deepEqual(report.capture?.problems, ['Chrome did not take a frame’s acknowledgement'])
     assert.deepEqual(report.ended?.gaps, [{ captureUs: 1000, shortenedByUs: 500 }])
     assert.deepEqual(report.ended?.encoder?.stderr, ['frame=    1'])
-    assert.deepEqual(report.ended?.captureGaps, [{ fromUs: 10, toUs: 20, reason: 'pixels_withheld' }])
+    assert.deepEqual(report.ended?.captureGaps, [{ fromUs: 10, toUs: 20, reason: 'capture_failed' }])
     assert.equal(report.ended?.frameMap[0]?.videoUs, 0)
     assert.deepEqual(report.ended?.evidence.reasons, ['capture_gaps'])
     assert.equal(report.ended?.frames.received, 0)

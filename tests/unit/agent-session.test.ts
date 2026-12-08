@@ -387,8 +387,28 @@ describe('frames', () => {
     page.sources[0]?.started?.deliver({ ...frame, timestampUs: 2 })
     const refused = await session.frame()
     assert.ok(!refused.ok)
-    assert.equal(refused.failure.message, 'Retest took no picture of owner: a secret was typed into a field there that shows its text.')
+    assert.equal(refused.failure.message, 'Retest took no picture of owner because a secret it typed may show there.')
     assert.deepEqual(delivered, [1], 'no live frame goes on after the secret')
+  })
+
+  test('a secret fill marks the session before its first key, and a field that masks its text takes the mark off', async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { value: 'correct horse battery staple' } } } }, fake: { frameSource: true, fillMasks: true, hold: 'fill' } })
+    page.show([{ testId: 'password', text: '' }])
+    const granted = session.frameSource()
+    assert.ok(granted.ok && page instanceof AgentFramedPage)
+    const delivered: number[] = []
+    assert.ok((await granted.source.start({ fps: 1, clock: () => 0, deliver: (frame) => void delivered.push(frame.timestampUs), ended: () => undefined, timeoutMs: 1000 })).ok)
+    const frame = { identity: granted.source.identity, timestampUs: 1, format: 'png' as const, bytes: Uint8Array.of(1) }
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const filling = session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })
+    await heldCommand(page, 'fill')
+    page.sources[0]?.started?.deliver(frame)
+    assert.equal((await session.frame()).ok, false, 'no picture while the fill is out')
+    page.release()
+    assert.ok((await filling).result.ok)
+    page.sources[0]?.started?.deliver({ ...frame, timestampUs: 2 })
+    assert.ok((await session.frame()).ok, 'the field masks its text, so frames go on')
+    assert.deepEqual(delivered, [2])
   })
 
   test('a driver with no live frame source is refused by name', async (t) => {

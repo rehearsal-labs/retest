@@ -199,7 +199,7 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
 function pixelRefusal(context: PagesContext, identity: RecordIdentity): string | undefined {
   const { pixels } = context
   if (pixels === undefined) return undefined
-  const decision = pixels.decide({ identity, use: 'evaluation' })
+  const decision = pixels.decide(identity, 'evaluation')
   if (decision.capture) return undefined
   return context.redact(decision.message)
 }

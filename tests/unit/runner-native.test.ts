@@ -1276,13 +1276,13 @@ describe('native runner wiring', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Native secure-field entries and read-back failure handling
+// Native secret fields of every kind and read-back failure handling
 // ---------------------------------------------------------------------------
 
-describe('native secure-field entries', nativeApps, () => {
+describe('native secret fields and the mark', nativeApps, () => {
   const fields = ['secure', 'plain', 'unreadable'] as const
 
-  test('native secure, plain and unreadable entries keep their failure screenshots and preserve required failures', async (t) => {
+  test('a secret typed into a secure field keeps the failure picture, and one typed into a plain or unreadable field marks the session', async (t) => {
     const value = randomBytes(18).toString('hex')
     let launchIndex = 0
     const requestStarts: number[] = []
@@ -1316,7 +1316,8 @@ describe('native secure-field entries', nativeApps, () => {
       assert.equal(result.status, 'failed', field)
       assert.equal(result.failure?.class, 'check_failed', field)
       const events = run.events.filter((event) => 'attemptId' in event && event.attemptId === result.attemptId)
-      assert.equal(events.filter((event) => event.type === 'evidence.captured').length, 1, field)
+      assert.equal(events.filter((event) => event.type === 'evidence.captured').length, field === 'secure' ? 1 : 0, field)
+      assert.equal(events.some((event) => event.type === 'evidence.failed' && event.withheld === 'secret_entry'), field !== 'secure', field)
       const completed = events.find((event) => event.type === 'action.completed' && event.command === 'fill')
       assert.ok(completed?.type === 'action.completed', field)
       const slice = run.app.requests.slice(requestStarts[index], requestStarts[index + 1])
@@ -1328,7 +1329,7 @@ describe('native secure-field entries', nativeApps, () => {
 
   const problems = ['type-changed', 'missing-value', 'unknown-input'] as const
 
-  test('native secure read-back failures preserve failures and keep selected pixels', async (t) => {
+  test('a secret fill whose read-back fails after its keys keeps the failure and marks the session', async (t) => {
     const value = randomBytes(18).toString('hex')
     let launchIndex = 0
     const requestStarts: number[] = []
@@ -1368,8 +1369,7 @@ describe('native secure-field entries', nativeApps, () => {
       const failed = events.find((event) => event.type === 'action.failed' && event.command === 'fill')
       assert.ok(failed?.type === 'action.failed', problem)
       assert.equal(failed.failure.class, problem === 'unknown-input' ? 'outcome_unknown' : 'not_actionable', problem)
-      assert.equal(events.filter((event) => event.type === 'evidence.captured').length, problem === 'unknown-input' ? 0 : 1, problem)
-      assert.equal(events.some((event) => event.type === 'evidence.failed' && event.message.includes('withheld')), false, problem)
+      assert.equal(events.filter((event) => event.type === 'evidence.captured').length, 0, problem)
       const slice = run.app.requests.slice(requestStarts[index], requestStarts[index + 1])
       assert.equal(slice.filter((request) => request.route === 'POST /session/:session/wda/keys' && request.body.includes(value)).length, 1, problem)
     }

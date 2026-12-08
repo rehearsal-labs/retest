@@ -20,7 +20,6 @@ import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
 import { locate } from './locators.ts'
 import { documentsOf } from './network-documents.ts'
-import { foundField, readFields } from './pictures-fields.ts'
 
 // Secrets (R1): a fill that carries a secret, or that is bound to the origins it may be typed on. The runner
 // reads the secret's value and decides where it may go; the driver is handed the text and those origins, and checks the
@@ -91,6 +90,7 @@ async function typeSecret(session: PageSession, command: ResolvedFill, call: Cal
     if (session.navigation.opening() !== undefined) continue
     const madeUp = await madeUpRefusal(session, command, located.locator, call)
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
+    let masks = false
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async (between) => {
       const frame = await fieldFrame(session, command.locator, located.locator, call)
       // D150: from this moment no route serves a made-up document of the field's site to this page's group of
@@ -101,17 +101,10 @@ async function typeSecret(session: PageSession, command: ResolvedFill, call: Cal
         withdraw()
         throw new RefusedAtTyping(late)
       }
-      // The field the guard armed is read for the pixel policy just before the first key, and from the last key on, read
-      // again and again while the policy asks. A secret typed key by key (pressSequentially) is read the same way, before
-      // its first character and from its last on, so its frames follow the fill's rule. The page's looks are told what
-      // is typed, by digest, so a field the browser later puts it back into is found.
-      const typedSecret = { text: command.value, secret: command.secret ?? codePlaceholderName, origins: command.allowedOrigins }
-      const watched = await foundField(session, { locator: located.locator, frame: async () => frame }, typedSecret, call)
-      try {
-        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
-      } finally {
-        if (watched !== undefined) readFields(session, watched)
-      }
+      // The one read of whether the field hides its text; a failed read counts as a field that shows it. Edge draws a
+      // button in a password field that shows its text.
+      masks = session.channel?.startsWith('msedge') !== true && (await call.within(located.locator.and(session.page.locator('input[type="password" i]')).count()).catch(() => 0)) === 1
+      return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
     }).catch((error: unknown) => {
       if (error instanceof RefusedAtTyping) return { ok: false as const, failure: error.failure }
       // A secret typed key by key that the field could take no more of, named by its placeholder alone.
@@ -122,7 +115,7 @@ async function typeSecret(session: PageSession, command: ResolvedFill, call: Cal
       // A field the guard did not see change is read back, compared here and never shown (actions-text-held.ts).
       // An empty text sends nothing at all: the runner refuses an empty secret, and an empty text bound to origins types none.
       const untaken = command.value === '' ? undefined : await untakenText(session, call, { recipe, located: located.locator, value: command.value, kind: { bound: true, secret: command.secret }, guard: typed.guard, fieldInput: typed.fieldInput })
-      return untaken === undefined ? { ok: true, kind: 'fill', page: typed.page ?? found.page } : { ok: false, failure: untaken }
+      return untaken === undefined ? { ok: true, kind: 'fill', ...(command.secret === undefined ? {} : { masks }), page: typed.page ?? found.page } : { ok: false, failure: untaken }
     }
     // A field the page removed between the look and the arming is looked for again while time is left.
     if (typed.failure.details?.['guard'] !== 'unreached' || call.deadline.reached) return typed

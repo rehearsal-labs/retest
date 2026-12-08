@@ -5,7 +5,6 @@ import { registerGuardEngine } from './guard.ts'
 import { loadPlaywright } from './library.ts'
 import { pageOpener } from './page.ts'
 import { registerFilesFinder } from './page-events-files.ts'
-import { registerFieldFinder } from './pictures-fields.ts'
 import { registerMaskFinder } from './pictures-mask.ts'
 import { startBrowser } from './runtime.ts'
 
@@ -26,10 +25,9 @@ export { nearestDevice, playwrightDevice } from './browsers-context.ts'
 export async function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
   // Retest's finder of a file input's files is in every document of every page, so it is registered first.
   await registerFilesFinder()
-  // The layout measure, the guard on input and the read of the field a secret is typed into, for the same reason.
+  // The layout measure and the guard on input, for the same reason.
   await registerMeasureEngine()
   await registerGuardEngine()
-  await registerFieldFinder()
   await registerMaskFinder()
   return startBrowser(options, timeoutMs, pageOpener)
 }

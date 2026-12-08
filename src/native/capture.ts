@@ -86,7 +86,7 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
   const generation = session.appStatus.generation
   return new ScreenshotLoopSource({
     name, identity: own, unavailable: () => refused ?? sessionOver(session, generation), grabTimeoutMs: nativeCaptureTimeoutMs,
-    grab: async (timeoutMs, signal, withheld) => {
+    grab: async (timeoutMs, signal) => {
       const started = performance.now()
       // No step of the window route starts once its commands' time is spent, so an image that runs over settles as a
       // dropped frame inside the time the capture was given, and the next tick asks again.
@@ -100,7 +100,6 @@ export function nativeFrameSource(session: NativeCaptureSession, identity: Recor
       if (overBefore !== undefined) return { ok: false, problem: overBefore, lost: true }
       if (before !== undefined) return { ok: false, problem: before.problem, ...(signal.aborted ? {} : { retryAtStart: true as const }) }
       if (signal.aborted) return { ok: false, problem: `The ${name} capture was cancelled before asking for pixels.` }
-      if (withheld()) return { ok: false, problem: 'Pixels were withheld while the target check was pending.', withheld: true }
       const late = spent('asking for pixels')
       if (late !== undefined) return late
       const answer = await image(bounds())
@@ -155,10 +154,9 @@ export function sessionFrameSource(session: NativeCaptureSession, identity: Reco
     name: source,
     identity: own,
     unavailable: () => refused ?? sessionOver(session, generation),
-    grab: async (timeoutMs, signal, withheld) => {
+    grab: async (timeoutMs, signal) => {
       const over = sessionOver(session, generation)
       if (over !== undefined) return { ok: false, problem: over, lost: true }
-      if (withheld()) return { ok: false, problem: 'Pixels are withheld before the session capture request.', withheld: true }
       const taken = await session.capture(Math.min(timeoutMs, nativeCaptureTimeoutMs - nativeCaptureReplyMarginMs), { source, signal })
       const ended = sessionOver(session, generation)
       if (ended !== undefined) return { ok: false, problem: ended, lost: true }

@@ -149,7 +149,7 @@ describe('driver capabilities contract', () => {
   test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
     assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
     assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-    assert.equal(capabilityNames.length, 61)
+    assert.equal(capabilityNames.length, 60)
   })
 
   test('a missing capability is one error: unsupported, named, with the driver, in three lines, and nothing sent', () => {

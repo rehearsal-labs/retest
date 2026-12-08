@@ -6,7 +6,6 @@ import type { RouteRefusal, RouteRemoval } from '../routes.ts'
 import type { PictureRequest, TakenPicture } from '../screenshot.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { FrameSource } from '../../media/capture.ts'
-import type { SecretFieldWatch } from '../../media/policy.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import { describeCommand as describeTestCommand } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -49,7 +48,6 @@ import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { waitForLoadState } from './runtime-load-states.ts'
-import { watchNextFill } from './pictures-fields.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 import { typeSequentially } from './actions-typing.ts'
 import { readTree } from './tree.ts'
@@ -299,11 +297,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {
     return takePicture(this.#session, request, timeoutMs, signal)
-  }
-
-  /** C-063, C-064: the next secret fill reads its field with `watch`, before its first key and after its last. */
-  watchSecretFill(watch: SecretFieldWatch): void {
-    watchNextFill(this.#session, watch)
   }
 
   /** Frames of this page for the session `identity` names, for the recorder and for live frames. */

@@ -15,10 +15,10 @@ import { browserPath } from '../support/test-browser.ts'
 import { closeMs, scratchFolder, servePages, setupMs } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, resultOf, runProject, runRetest, testNamed, writeProject } from './cli-harness.ts'
 
-// Playwright driver screenshots, frames, shadow-root animations, opening-document capture, and R1
-// recorded-video pixel withholding on secret fields.
+// Playwright driver screenshots, frames, shadow-root animations, opening-document capture, and R1's text redaction of
+// secrets typed into fields while the test records.
 // Pure Retest screenshot/masking/animation/coordinate logic runs on Chromium; engine-specific capture
-// during navigation and R1 recorded-video pixel withholding run across Chromium, Firefox, and WebKit.
+// during navigation and the typed secrets run across Chromium, Firefox, and WebKit.
 
 const allEngines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const timeouts = budgets()
@@ -515,7 +515,7 @@ test('runs out of time while the page opens another document', async ({ page }) 
   t.diagnostic(`chromium: the picture came ${pictureMs} ms after the test ran out of time; the run took ${Math.round(tookMs)} ms`)
 })
 
-// --- R1 pixel withholding on secret fields across all three engines (C-063, C-064) ---
+// --- R1: a secret typed into fields of every kind, while the test records, on all three engines ---
 
 const fieldSecretValue = 'Mv4q Hx8t-Lp3w 7Rk2'
 
@@ -550,8 +550,12 @@ const fieldPages = {
 }
 
 type FieldCaseKey = 'passwordReveal' | 'textFill' | 'styledFill' | 'textSeq' | 'passwordSeq' | 'autoReveal'
-const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
-  passwordReveal: `test('a password field shows the secret for a while, then masks it again', async ({ page }) => {
+type FieldCaseSpec = { readonly name: string; readonly code: string }
+
+const fieldCases: Readonly<Record<FieldCaseKey, FieldCaseSpec>> = {
+  passwordReveal: {
+    name: 'a secret typed into a password field that is shown and hidden again',
+    code: `test('a secret typed into a password field that is shown and hidden again', async ({ page }) => {
   await page.goto('/password')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -564,7 +568,10 @@ const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-  textFill: `test('a text field takes the secret, then leaves the page', async ({ page }) => {
+  },
+  textFill: {
+    name: 'a secret typed into a text field',
+    code: `test('a secret typed into a text field', async ({ page }) => {
   await page.goto('/text')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -573,7 +580,10 @@ const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-  styledFill: `test('a text field styled to look masked takes the secret', async ({ page }) => {
+  },
+  styledFill: {
+    name: 'a secret typed into a text field styled to look masked',
+    code: `test('a secret typed into a text field styled to look masked', async ({ page }) => {
   await page.goto('/styled')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -582,7 +592,10 @@ const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-  textSeq: `test('a secret is typed key by key into a text field', async ({ page }) => {
+  },
+  textSeq: {
+    name: 'a secret typed key by key into a text field',
+    code: `test('a secret typed key by key into a text field', async ({ page }) => {
   await page.goto('/text')
   await pause(500)
   await page.getByLabel('Password').pressSequentially(secret('password'), { delay: 40 })
@@ -591,7 +604,10 @@ const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-  passwordSeq: `test('a secret is typed key by key into a password field', async ({ page }) => {
+  },
+  passwordSeq: {
+    name: 'a secret typed key by key into a password field',
+    code: `test('a secret typed key by key into a password field', async ({ page }) => {
   await page.goto('/password')
   await pause(500)
   await page.getByLabel('Password').pressSequentially(secret('password'), { delay: 40 })
@@ -600,7 +616,10 @@ const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
-  autoReveal: `test('a password field the page itself switches to text', async ({ page }) => {
+  },
+  autoReveal: {
+    name: 'a secret typed into a password field the page switches to text',
+    code: `test('a secret typed into a password field the page switches to text', async ({ page }) => {
   await page.goto('/reveal')
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
@@ -609,6 +628,7 @@ const fieldCases: Readonly<Record<FieldCaseKey, string>> = {
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
 })`,
+  },
 }
 
 const fieldCasesByEngine: Readonly<Record<WebEngine, readonly FieldCaseKey[]>> = {
@@ -634,13 +654,13 @@ function filesHoldingFieldSecret(folder: string): string[] {
 }
 
 for (const engine of allEngines) {
-  test(`${engine}: a secret typed into each kind of field, with its frames recorded, is in no file of the run`, { timeout: 240_000 }, async (t) => {
+  test(`${engine}: a secret typed into fields of every kind, while the test records, reaches no file of the run and nothing it printed`, { timeout: 240_000 }, async (t) => {
     const selected = fieldCasesByEngine[engine].map((key) => fieldCases[key])
     const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-${selected.join('\n\n')}
+${selected.map((spec) => spec.code).join('\n\n')}
 `
     const site = await servePages(t, fieldPages)
     const target = engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(site.url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(site.url)} }`
@@ -649,10 +669,12 @@ ${selected.join('\n\n')}
       'tests/fields.retest.ts': source,
     })
     const run = await runRetest(t, { files: [], cwd: root, browser: false, reporter: 'human', args: ['--no-agent'], env: { RETEST_FIELDS_PASSWORD: fieldSecretValue }, timeouts: 'action=5000,test=30000' })
-
-    await t.test('no file of the run and nothing it printed holds the value', () => {
-      assert.deepEqual(filesHoldingFieldSecret(run.output), [])
-      for (const form of writtenSecretForms(fieldSecretValue)) assert.ok(!Buffer.from(run.stdout).includes(form) && !Buffer.from(run.stderr).includes(form))
-    })
+    for (const spec of selected) {
+      const result = testNamed(run, spec.name)
+      assert.equal(result.status, 'passed', `${spec.name}: ${JSON.stringify(result.failure)}`)
+      assert.ok(result.recordings?.[0]?.path !== undefined, `${spec.name}: the test was recorded: ${JSON.stringify(result.recordings)}`)
+    }
+    assert.deepEqual(filesHoldingFieldSecret(run.output), [])
+    for (const form of writtenSecretForms(fieldSecretValue)) assert.ok(!Buffer.from(run.stdout).includes(form) && !Buffer.from(run.stderr).includes(form))
   })
 }

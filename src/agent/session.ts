@@ -30,7 +30,7 @@ import { commandLocators, describeCommand, pageCommandSchema } from '../protocol
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { dragProblem } from '../protocol/drag.ts'
-import { markMessage, secretShown } from '../media/policy.ts'
+import { markMessage, secretHidden } from '../media/policy.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
@@ -266,7 +266,8 @@ export class AgentSession {
   readonly #hold: Deadline
   readonly #running = new Set<Running>()
   readonly #sources = new Set<FrameSource>()
-  // Whether a secret went into a field of the page that shows its text: from then no frame of the page is handed over.
+  // Whether a secret may show on the page: set before a secret fill's first key, and kept when its field shows its text.
+  // From then no frame of the page is handed over.
   #shown = false
   readonly #listeners: (() => void)[] = []
   // Every dialog Retest answered on the session's page, and those not named in an answer yet.
@@ -447,8 +448,12 @@ export class AgentSession {
       if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
       if (!browserCommand.ok) return { ...notSent(browserCommand.failure), ...located }
+      // A secret fill marks the session before its first key. A mark it set goes when the driver says the field masks
+      // its text, or that no input was sent.
+      const marks = browserCommand.command.kind === 'fill' && browserCommand.command.secret !== undefined && !this.#shown
+      this.#shown ||= marks
       const answer = pin === undefined ? await this.#call(browserCommand.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(browserCommand.command, pin, deadline.commandTimeoutMs, signal)
-      this.#shown ||= browserCommand.command.kind === 'fill' && browserCommand.command.secret !== undefined && secretShown(answer.result)
+      if (marks && secretHidden(answer.result, answer.input)) this.#shown = false
       // A picker nobody waited for is answered with the action that waits for one.
       const advised = withPickerAdvice(answer.result, pickerAdvice)
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }

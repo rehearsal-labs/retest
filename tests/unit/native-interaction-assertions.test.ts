@@ -575,24 +575,14 @@ describe('native input', { concurrency: 4 }, () => {
 
   for (const platform of ['macos', 'ios-simulator'] as const) {
     for (const type of ['secure', 'plain', 'unreadable'] as const) {
-      test(`${platform} reads ${type} secret field type from the owned target before secret keys`, macDriver, async t => {
+      test(`${platform} answers whether a ${type} field masks the secret typed into it`, macDriver, async t => {
         const value = randomBytes(18).toString('hex')
         const { app, interaction } = await openFake(t, { platform, screen: platform === 'macos' ? deskSignIn : phoneSignIn, redact: text => text.replaceAll(value, '{{password}}') })
         const field = app.find('password-field')
         if (type === 'plain') field.type = 'TextField'
         if (type === 'unreadable') field.omit = [platform === 'macos' ? 'elementType' : 'type']
-        const facts: object[] = []
-        interaction.prepareSecretEntry({
-          begin: read => {
-            assert.equal(app.requests.some(request => request.route === keysRoute && request.body.includes(value)), false, 'the exact field type is read before the secret is typed')
-            assert.equal(read, type)
-            facts.push({ type: read })
-          },
-          end: (input, verified) => facts.push({ input, verified }),
-        })
         const filled = await interaction.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value, secret: 'password' }, 4000)
-        assert.equal(filled.result.ok, true)
-        assert.deepEqual(facts, [{ type }, { input: 'sent', verified: true }])
+        assert.equal(filled.result.ok && filled.result.kind === 'fill' && filled.result.masks, type === 'secure')
         assert.equal(interaction.inputs.at(-1)?.readBack, type === 'plain' ? 'matched' : 'length_matched')
         assert.equal(JSON.stringify(interaction.inputs).includes(value), false)
         noRepeatingRoute(app)
@@ -607,12 +597,9 @@ describe('native input', { concurrency: 4 }, () => {
         else app.once(sourceRoute, changeAfterTyping)
       }
       app.once(sourceRoute, changeAfterTyping)
-      const facts: object[] = []
-      interaction.prepareSecretEntry({ begin: type => facts.push({ type }), end: (input, verified) => facts.push({ input, verified }) })
       const fill = await interaction.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value, secret: 'password' }, 4000)
       assert.equal(fill.result.ok, false)
       assert.equal(fill.input, 'sent')
-      assert.deepEqual(facts, [{ type: 'secure' }, { input: 'sent', verified: false }])
       assert.equal(JSON.stringify(fill).includes(value), false)
       noRepeatingRoute(app)
     })
@@ -622,11 +609,8 @@ describe('native input', { concurrency: 4 }, () => {
       const { app, interaction } = await openFake(t, { platform, screen: platform === 'macos' ? deskSignIn : phoneSignIn, redact: text => text.replaceAll(value, '{{password}}') })
       const field = app.find('password-field')
       field.onClick = () => { field.type = 'TextField' }
-      const facts: object[] = []
-      interaction.prepareSecretEntry({ begin: type => facts.push({ type }), end: (input, verified) => facts.push({ input, verified }) })
       const fill = await interaction.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value, secret: 'password' }, 4000)
       assert.equal(fill.result.ok, false, 'an originally secure fill still requires its masked read-back')
-      assert.deepEqual(facts, [{ type: 'plain' }, { input: 'sent', verified: false }])
       assert.equal(JSON.stringify(fill).includes(value), false)
       noRepeatingRoute(app)
     })
@@ -642,49 +626,10 @@ describe('native input', { concurrency: 4 }, () => {
         else app.once(sourceRoute, changeAfterTyping)
       }
       app.once(sourceRoute, changeAfterTyping)
-      const facts: object[] = []
-      interaction.prepareSecretEntry({ begin: type => facts.push({ type }), end: (input, verified) => facts.push({ input, verified }) })
       const fill = await interaction.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value, secret: 'password' }, 4000)
       assert.equal(fill.result.ok, false, 'the secure branch requires masked read-back even when the earlier field was plain')
-      assert.deepEqual(facts, [{ type: 'secure' }, { input: 'sent', verified: false }])
       assert.equal(JSON.stringify(fill).includes(value), false)
       noRepeatingRoute(app)
-    })
-
-    test(`${platform} field disappearance after an unverified fill keeps capture withheld`, macDriver, async t => {
-      const secretValue = randomBytes(18).toString('hex')
-      const { app, interaction } = await openFake(t, { platform, screen: platform === 'macos' ? deskSignIn : phoneSignIn, redact: text => text.replaceAll(secretValue, '{{password}}') })
-      const field = app.find('password-field')
-      field.showsNothing = true
-      if (platform === 'ios-simulator') app.behaviours.set(keysRoute, { answer: null })
-      const cleared: string[] = []
-      interaction.withholdSecretEntry(change => cleared.push(change))
-      const fill = await interaction.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value: secretValue, secret: 'password' }, 3000)
-      assert.equal(fill.result.ok, false)
-      assert.equal(fill.input, 'sent')
-      app.elements = app.elements.filter(element => element !== field)
-      app.focused = undefined
-      app.keyboardShown = false
-      const next = await interaction.dispatch({ kind: platform === 'macos' ? 'click' : 'tap', locator: { by: 'testId', value: 'sign-in-button' } }, 2000)
-      assert.equal(next.result.ok, true)
-      assert.deepEqual(cleared, [])
-    })
-
-    test(`${platform} field disappearance without a verified identifier keeps capture withheld`, macDriver, async t => {
-      const secretValue = randomBytes(18).toString('hex')
-      const { app, interaction } = await openFake(t, { platform, screen: platform === 'macos' ? deskSignIn : phoneSignIn, redact: text => text.replaceAll(secretValue, '{{password}}') })
-      const field = app.find('password-field')
-      field.identifier = ''
-      field.label = 'Password'
-      const cleared: string[] = []
-      interaction.withholdSecretEntry(change => cleared.push(change))
-      const fill = await interaction.dispatch({ kind: 'fill', locator: { by: 'label', text: 'Password' }, value: secretValue, secret: 'password' }, 3000)
-      assert.equal(fill.result.ok, true)
-      app.elements = app.elements.filter(element => element !== field)
-      app.focused = undefined
-      app.keyboardShown = false
-      await interaction.dispatch({ kind: platform === 'macos' ? 'click' : 'tap', locator: { by: 'testId', value: 'sign-in-button' } }, 2000)
-      assert.deepEqual(cleared, [])
     })
   }
 })

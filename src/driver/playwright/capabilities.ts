@@ -24,7 +24,7 @@ const everyEngine: readonly Capability[] = [
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords', 'requests', 'mouse', 'clock',
   'emulation', 'touch', 'savedState',
-  'secretFill', 'secretFieldMask', 'keyGuard',
+  'secretFill', 'keyGuard',
   'elementPicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'liveFrames', 'layout', 'elementIdentity', 'elementReads',
 ]
 
