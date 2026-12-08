@@ -730,7 +730,7 @@ describe('terminal, JSONL and HTML agree on a run folder', async () => {
     return { exitLine: `Exit ${row('Exit')}`, testsLine: row('Tests'), lines, notRun }
   }
 
-  const terminalMarks: Record<TestStatus, string> = { passed: '✓', failed: '✗', error: '!', not_run: '-', inconclusive: '?', skipped: '○', unsteady: '~' }
+  const terminalMarks: Record<TestStatus, string> = { passed: '✓', failed: '✗', error: '✗', not_run: '-', inconclusive: '?', skipped: '○', unsteady: '~' }
 
   for (const { name, folder } of folders()) {
     test(name, async () => {
