@@ -29,7 +29,7 @@ import { describeOptionChoice, describeOptionChoices } from '../../protocol/opti
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
 import { check, click, fill, heardFocus, hover, reasonForTimeout, tap, touchScreen } from './actions.ts'
-import { clockCommand, mouseCommand, requestCommand } from './actions-calls.ts'
+import { clockCommand, mouseCommand, requestCommand, storageCommand } from './actions-calls.ts'
 import { dragTo } from './actions-drag.ts'
 import { focusCommand } from './actions-focus.ts'
 import { setInputFiles } from './actions-files.ts'
@@ -473,6 +473,7 @@ export function describeAdded(command: AddedCommand): string {
     case 'mouse':
     case 'clock':
     case 'request':
+    case 'storage':
       return `call ${describeTestCommand(command)}`
   }
 }
@@ -482,17 +483,18 @@ function runAdded(session: PageSession, command: AddedCommand, call: Call, descr
   if (command.kind === 'mouse') return mouseCommand(session, command, call, described)
   if (command.kind === 'clock') return clockCommand(session, command, call, described)
   if (command.kind === 'request') return requestCommand(session, command, call, described)
+  if (command.kind === 'storage') return storageCommand(session, command, call, described)
   return focusCommand(session, command, call)
 }
 
 // The page's events read only whether a command acts and whether its input is a gesture: moving the focus or scrolling
-// an element into view acts as a hover does, with no gesture, and so do the clock and a mouse that moves, lets its
-// button up or turns its wheel, which pass as a scroll. A mouse press is a gesture, as a key is. A wait for a load
-// state and a request only look, as a look at the page does.
+// an element into view acts as a hover does, with no gesture, and so do the clock, cookies and storage, and a mouse
+// that moves, lets its button up or turns its wheel, which pass as a scroll. A mouse press is a gesture, as a key is. A
+// wait for a load state and a request only look, as a look at the page does.
 function wrappedAs(command: AddedCommand): BrowserCommand {
   if (command.kind === 'observeLoadState' || command.kind === 'request') return { kind: 'observePage' }
   if (command.kind === 'mouse' && (command.method === 'down' || command.method === 'click' || command.method === 'dblclick')) return { kind: 'press', key: '' }
-  if (command.kind === 'mouse' || command.kind === 'clock') return { kind: 'scroll', x: 0, y: 0 }
+  if (command.kind === 'mouse' || command.kind === 'clock' || command.kind === 'storage') return { kind: 'scroll', x: 0, y: 0 }
   return { kind: 'hover', locator: command.locator }
 }
 

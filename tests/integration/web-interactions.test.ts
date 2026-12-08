@@ -859,7 +859,7 @@ async function signalAlerting() {
     assert.deepEqual(failedCheck.map((event) => [event.session, event.sessionId?.endsWith(':web/popup-1')]), [['web/popup-1', true]])
 
     const popupDiagnostics = linked.diagnostics?.find((summary) => summary.sessionId.endsWith(':web/popup-1'))
-    assert.deepEqual([popupDiagnostics?.console, popupDiagnostics?.network], [{ state: 'unavailable', reason: 'popups are not captured' }, { state: 'unavailable', reason: 'popups are not captured' }])
+    assert.deepEqual([popupDiagnostics?.console, popupDiagnostics?.network], [{ state: 'not_captured', reason: 'popups are not captured' }, { state: 'not_captured', reason: 'popups are not captured' }])
     assert.equal(linked.diagnostics?.find((summary) => summary.sessionId.endsWith(':web'))?.console.state, 'complete')
 
     const answered = testNamed(run, 'closes a popup whose beforeunload Retest answers')
@@ -963,8 +963,8 @@ test('refuses a secret on a popup whose origin the secret does not allow', async
     assert.equal(nested.evidenceStatus?.state, recordings[0]?.status === 'complete' ? 'partial' : 'unavailable')
     assert.deepEqual(nested.diagnostics?.map((summary) => [summary.sessionId.slice(summary.sessionId.indexOf(':') + 1), summary.console.state]), [
       ['web', 'complete'],
-      ['web/popup-1', 'unavailable'],
-      ['web/popup-1/popup-1', 'unavailable'],
+      ['web/popup-1', 'not_captured'],
+      ['web/popup-1/popup-1', 'not_captured'],
     ])
 
     const allowed = testNamed(run, 'types a secret on a popup whose origin the secret allows')

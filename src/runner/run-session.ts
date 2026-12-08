@@ -4,8 +4,7 @@ import type { LoadedContextSettings, LoadedTarget } from '../config/loaded.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { DiagnosticsPolicy } from '../diagnostics/policy.ts'
 import type { AttemptEvaluations, AttemptHostCheck } from '../evaluation/attempt.ts'
-import type { AppPixelRules, PixelPolicyRecord, PixelRequest, SecretEntry } from '../media/policy.ts'
-import type { NativeSecretField } from '../native/input.ts'
+import type { AppPixelRules } from '../media/policy.ts'
 import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { DiagnosticsSummary } from '../protocol/diagnostics.ts'
 import type { EvaluationRecord } from '../protocol/evaluation.ts'
@@ -14,7 +13,6 @@ import type { EventBody, EventOrigin, LeasePart, Shard, TestStatus } from '../pr
 import type { BundleRecord, CleanupRecord, ExecutionRecord, ModuleRecord, PreparationRecord, RequirementCheck } from '../protocol/execution.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheckResult } from '../protocol/host-check.ts'
-import type { RecordIdentity } from '../protocol/identity.ts'
 import type { EvidenceGap, EvidenceStatus, RecordingRecord } from '../protocol/recording.ts'
 import type { Evidence, FileResult, Narrowed, RunResult, TestResult } from '../protocol/result.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
@@ -36,7 +34,6 @@ import type { RunJudges } from './fingerprint.ts'
 import type { HostPreparations, TestPreparation } from './preparation.ts'
 import type { AcquiredStage, HeldApp, ResourceLease, ResourceNeed } from './resources.ts'
 import type { DiscoverMedia, StartMedia } from './run-media.ts'
-import type { SecretEntryEnd } from './running-test.ts'
 import type { SessionLease } from './sessions.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
 import type { FilesPage } from './files.ts'
@@ -54,7 +51,7 @@ import { countsAsAssertion } from '../evaluation/policy.ts'
 import { unenforcedRuleParts } from '../driver/capabilities.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
-import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
+import { decidePixels, defaultAppPixelRules, secretShown } from '../media/policy.ts'
 import { discoverPlaywrightMedia, startPlaywrightMedia } from '../media/playwright-media.ts'
 import { describeCommand } from '../protocol/commands.ts'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
@@ -77,7 +74,7 @@ import { retestVersion } from '../version.ts'
 import { AppServers } from './app-servers.ts'
 import { newAttemptId } from './attempt-id.ts'
 import { bounded } from './bounded.ts'
-import { NativeBrowserAdapter, NativePageAdapter, NativePool } from './native-pool.ts'
+import { NativeBrowserAdapter, NativePool } from './native-pool.ts'
 import type { LaunchWithLogs, ReadyNativeTarget, StartNative } from './native-pool.ts'
 import { BrowserPool } from './browser-pool.ts'
 import { collectionWorkers, defaultBrowsers, defaultWorkers, mapInWorkers, runInWorkers } from './workers.ts'
@@ -416,15 +413,14 @@ export class RunSession {
   readonly #pixels: ReadonlyMap<string, AppPixelRules>
   /** Whether any app of the run is recorded; only then is a media process ever started, or evidence written. */
   readonly #recordsApps: boolean
-  /** The pixel capture policy, once the run records anything or an app states its pixel rules. */
-  readonly #policy: PixelCapturePolicy | undefined
+  /** When each marked session's mark began, on the run's clock: a secret went into a field there that shows its text. */
+  readonly #marks = new Map<string, number>()
   /** The run's one recorder, in a run that records, started when the first session is recorded. */
   readonly #media: RunMedia | undefined
   /** The run's clock in whole microseconds, the clock frames are stamped with and every event's `elapsedMs` counts. */
   readonly #clockUs: () => number
-  /** Each running attempt's recordings, by attempt id, and each attempt by its id for the policy's records. */
+  /** Each running attempt's recordings, by attempt id. */
   readonly #recorders = new Map<string, AttemptRecorder>()
-  readonly #attempts = new Map<string, Described>()
   /** When each running attempt started, in milliseconds since 1970: a message its inboxes received before then is not its. */
   readonly #attemptStarts = new Map<string, number>()
   readonly #sequences = new ArtifactSequences()
@@ -436,10 +432,6 @@ export class RunSession {
   readonly #recordingReferences: ArtifactReference[] = []
   /** Recordings retention removed, by path, and why. */
   readonly #partialReferences: ArtifactReference[] = []
-  #secretEntries = 0
-  /** The native fact accompanying the policy's synchronous stretch-close record. */
-  #nativeResumeReason: { sessionId: string; secret: string; reason: NonNullable<Extract<EventBody, { type: 'capture.resumed' }>['reason']> } | undefined
-  #nativeEntryField: { sessionId: string; secret: string; field: NativeSecretField; exposedFromUs?: number } | undefined
   #mediaReleased = false
 
   constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
@@ -548,9 +540,7 @@ export class RunSession {
     const diagnostics = resolveDiagnostics(options.diagnostics, apps.kind === 'config' ? apps.config.diagnostics : undefined)
     this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
     if (!diagnostics.ok) this.#hostProblems.push(diagnostics.failure)
-    // Recording is off unless asked. Secret entry still needs the pixel policy for screenshot checks, even when no
-    // app records or states pixel rules, and so does an inbox, whose code is typed as a secret is (C-162). A run that
-    // records nothing starts no media process and writes no evidence status.
+    // Recording is off unless asked. A run that records nothing starts no media process and writes no evidence status.
     const pixels = apps.kind === 'config' ? (apps.config.pixels ?? new Map<string, AppPixelRules>()) : new Map<string, AppPixelRules>()
     const recording = resolveRecording(options.recording, apps.kind === 'config' ? apps.config.recording : undefined, appNames, pixels)
     if (!recording.ok) this.#hostProblems.push(recording.failure)
@@ -558,8 +548,6 @@ export class RunSession {
     this.#recording = recording.ok ? recording.settings : defaultRecordingSettings
     this.#recordsApps = appNames.some((app) => recordsApp(this.#recording, app, pixels))
     this.#clockUs = microsecondsSince(this.#start)
-    const inboxes = apps.kind === 'config' ? (apps.config.inboxes?.size ?? 0) : 0
-    this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 || inboxes > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
     // A web page, a simulator's display or a Mac app records in Retest's own process over Playwright's ffmpeg.
     if (this.#recordsApps) {
       this.#media = new RunMedia({
@@ -708,7 +696,7 @@ export class RunSession {
       attempts: attempts.filter((attempt) => {
         const refusal =
           attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true }) ??
-          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), targets: attempt.targets, apps: planned.config.apps })
+          rawRefusal({ raw: attempt.test.registered.raw === true, targets: attempt.targets, apps: planned.config.apps })
         if (refusal === undefined) return true
         refused = true
         this.#record(file).tests.push(this.#notRun(this.#describe(attempt, planned), refusal))
@@ -1421,9 +1409,7 @@ export class RunSession {
     } finally {
       await recorder?.finish()
       this.#recorders.delete(described.attemptId)
-      for (const { session } of pages) this.#policy?.pageLeft(recordIdentity(described, session.owner.app, session.sessionId), 'session_ended')
-      // The policy records nothing more of an attempt whose pages are gone.
-      this.#attempts.delete(described.attemptId)
+      for (const { session } of pages) this.#marks.delete(session.sessionId)
     }
   }
 
@@ -1486,7 +1472,7 @@ export class RunSession {
       raw: described.test.registered.raw === true,
     })
     const { cleanupFailures, leftOpen } = await this.#closePages(context, [...popups.open(), ...pages].filter((page) => page !== kept))
-    for (const { session } of popups.all()) this.#policy?.pageLeft(recordIdentity(described, session.owner.app, session.sessionId), 'session_ended')
+    for (const { session } of popups.all()) this.#marks.delete(session.sessionId)
     const problem = verdict ?? unsaved
     if (problem !== undefined || cleanupFailures.length > 0) this.#writeSteps(steps)
     const hostChecks = checked === undefined ? {} : { checked: checked.results }
@@ -1790,7 +1776,7 @@ export class RunSession {
       ...(inbox === undefined ? {} : { inbox }),
       files,
       ...(this.#options.playwright === true ? { playwright: true as const } : {}),
-      ...(this.#policy === undefined ? {} : { secretEntry: (app: string, secret: string) => this.#secretEntry(described, [...pages, ...popups.open()], app, secret) }),
+      secretEntry: (app: string) => this.#secretEntry([...pages, ...popups.open()], app),
       screenshots,
       // Only a test that asked for raw access has a browser of its own to share, and is typed no secret.
       ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
@@ -1987,15 +1973,11 @@ export class RunSession {
     return sequence
   }
 
-  // What a run that records, or has a capture policy, reads of its attempts' events once they are written: steps for AI
-  // checks of a step's frames, a page that opened another document, which the policy hears of, and failure screenshots
-  // that were lost or withheld, for the attempt's evidence.
+  // What a run that records reads of its attempts' events once they are written: steps for AI checks of a step's frames,
+  // and failure screenshots that were lost or withheld, for the attempt's evidence.
   #observe(body: EventBody): void {
-    if (this.#policy === undefined || !('attemptId' in body)) return
+    if (!('attemptId' in body)) return
     this.#recorders.get(body.attemptId)?.noteEvent(body)
-    if (body.type === 'navigation' && body.document === 'new' && body.sessionId !== undefined && body.session !== undefined) {
-      this.#policy.newDocument({ testId: body.testId, attemptId: body.attemptId, app: body.session, sessionId: body.sessionId })
-    }
     if (body.type === 'evidence.failed' && this.#recordsApps) {
       const gaps = this.#screenshotGaps.get(body.attemptId) ?? []
       gaps.push({ code: body.withheld === undefined ? 'screenshot_failed' : 'screenshot_withheld', message: body.message, ...(body.session === undefined ? {} : { app: body.session }), ...(body.sessionId === undefined ? {} : { sessionId: body.sessionId }) })
@@ -2003,10 +1985,8 @@ export class RunSession {
     }
   }
 
-  // The attempt's recorder, in a run that records. The attempt is known by its id from now on, so the capture policy's
-  // records name its variant.
+  // The attempt's recorder, in a run that records.
   #recorderFor(described: Described): AttemptRecorder | undefined {
-    this.#attempts.set(described.attemptId, described)
     const media = this.#media
     if (media === undefined) return undefined
     const { cleanup, setup } = this.#options.timeouts
@@ -2019,7 +1999,7 @@ export class RunSession {
       settings: this.#recording,
       records: (app) => recordsApp(this.#recording, app, this.#pixels),
       withheldFrom: (app) => (this.#pixels.get(app)?.recordings === 'never' ? `The config does not allow recordings of ${app}, so Retest recorded none.` : undefined),
-      judge: this.#policy,
+      marks: this.#marks,
       runSignal: this.#options.signal,
       clock: this.#clockUs,
       sequences: this.#sequences,
@@ -2032,100 +2012,12 @@ export class RunSession {
     return recorder
   }
 
-  // The pixel policy's records, as events of the attempt they belong to, and the stretch's start and end, applied to the
-  // session's recording: a stretch withholds its frames; its end starts the capture afresh.
-  #policyRecord(record: PixelPolicyRecord): void {
-    const described = this.#attempts.get(record.attemptId)
-    const scope = { testId: record.testId, attemptId: record.attemptId, session: record.session, sessionId: record.sessionId }
-    const recorder = this.#recorders.get(record.attemptId)
-    if (record.type === 'capture.withheld') {
-      recorder?.withhold(record.sessionId, record.fromUs)
-      const native = this.#nativeEntryField
-      const field = native?.sessionId === record.sessionId && native.secret === record.secret ? { nativeField: native.field } : {}
-      const from = field.nativeField === 'secure' ? native?.exposedFromUs : record.exposedFromUs
-      const exposed = from === undefined ? {} : { exposedFromUs: from }
-      this.#emitFor(described ?? {}, { type: 'capture.withheld', ...scope, secret: record.secret, cause: from === undefined ? record.cause : 'unmasked_while_typed', fromUs: record.fromUs, ...exposed, ...field })
-      return
-    }
-    if (record.type === 'capture.resumed') {
-      const native = this.#nativeResumeReason
-      const reason = native?.sessionId === record.sessionId && native.secret === record.secret ? { reason: native.reason } : {}
-      this.#emitFor(described ?? {}, { type: 'capture.resumed', ...scope, secret: record.secret, endedBy: record.endedBy, ...reason, fromUs: record.fromUs, untilUs: record.untilUs })
-      void recorder?.resume(record.sessionId)
-      return
-    }
-    this.#emitFor(described ?? {}, { type: 'capture.masked_entry', ...scope, secret: record.secret, atUs: record.atUs })
-  }
-
-  // Native secret entry keeps pixels by default. The opt-in withholds plain or unreadable fields and uses guarded
-  // clearance. Secure fields always keep pixels, and their required masked read-back still judges the fill.
-  #secretEntry(described: Described, pages: readonly AppPage[], app: string, secret: string): SecretEntryEnd {
-    const policy = this.#policy
-    const page = pages.find((each) => each.app === app)
-    if (policy === undefined || page === undefined) return () => undefined
-    this.#secretEntries += 1
-    const fact = { kind: 'unread', reason: 'the driver does not report yet which field a secret is typed into' } as const
-    const identity = recordIdentity(described, app, page.session.sessionId)
-    const field = `fill-${this.#secretEntries}`
-    if (page.page instanceof NativePageAdapter) {
-      let entry: SecretEntry | undefined
-      let nativeField: NativeSecretField = 'unreadable'
-      let beganUs: number | undefined
-      const beginWithheld = (): SecretEntry => {
-        const previous = this.#nativeEntryField
-        const exposed = nativeField === 'secure' && beganUs !== undefined ? { exposedFromUs: beganUs } : {}
-        this.#nativeEntryField = { sessionId: page.session.sessionId, secret, field: nativeField, ...exposed }
-        try {
-          return policy.beginSecretEntry({ identity, secret, field, fact: { kind: 'unread', reason: nativeField === 'plain' ? 'the native field shows its text' : 'native secure masking could not be verified' } })
-        } finally {
-          this.#nativeEntryField = previous
-        }
-      }
-      const cleared = (change: 'gone' | 'empty' | 'masked'): void => {
-        const previous = this.#nativeResumeReason
-        this.#nativeResumeReason = { sessionId: page.session.sessionId, secret, reason: change === 'gone' ? 'the field that received the secret is gone' : 'the field reads back masked' }
-        try {
-          policy.fieldChanged(identity, field, change)
-        } finally {
-          this.#nativeResumeReason = previous
-        }
-      }
-      page.page.native.prepareSecretEntry({
-        begin: type => {
-          nativeField = type
-          beganUs = this.#clockUs()
-          const withheld = this.#recording.nativeWithholding && type !== 'secure'
-          const branch = type === 'secure' ? 'typed into a secure field' : type === 'plain' ? withheld ? 'typed into a plain field, pixels withheld' : 'typed into a plain field, pixels kept' : withheld ? 'field type unreadable, pixels withheld' : 'field type unreadable, pixels kept'
-          this.#emitFor(described, { type: 'capture.native_entry', testId: described.testId, attemptId: described.attemptId, session: app, sessionId: page.session.sessionId, secret, nativeField: type, branch, atUs: beganUs })
-          if (withheld) entry = beginWithheld()
-        },
-        end: (input, verified) => {
-          if (nativeField === 'secure' && verified && beganUs !== undefined) this.#emitFor(described, { type: 'capture.masked_entry', testId: described.testId, attemptId: described.attemptId, session: app, sessionId: page.session.sessionId, secret, nativeField, readBack: 'length_matched', atUs: beganUs })
-          // Failed read-back and unknown input remain failures; they do not change the selected pixel mode.
-          if (entry !== undefined) policy.endSecretEntry(entry, { fact, input })
-        },
-        ...(this.#recording.nativeWithholding ? { cleared } : {}),
-      })
-      return () => undefined
-    }
-    // A driver that reads the field a secret goes into says what it is just before the first key and reads it again
-    // after the last, so a password field's pictures are kept and a stretch ends when the field is gone, empty or masked.
-    // It also looks at the whole page from then on, for a field the browser puts back with a secret in it. Until the
-    // driver has read the field, and from then until it has looked at the page again, every capture of the session waits.
-    const watched = page.page.watchSecretFill
-    if (watched !== undefined && page.page.capabilities.capabilities.has('secretFieldMask')) {
-      const entry = policy.watchSecretEntry({ identity, secret, field })
-      watched.call(page.page, {
-        clock: this.#clockUs,
-        found: (found, readUs) => policy.fieldFound(entry, found, readUs),
-        read: (read) => policy.fieldRead(entry, read),
-        looking: () => policy.looksWanted(identity),
-        look: (look) => policy.pageLooked(identity, look),
-      })
-      return (input) => policy.endSecretEntry(entry, { fact, input })
-    }
-    const entry = policy.beginSecretEntry({ identity, secret, field, fact })
-    return (input) => policy.endSecretEntry(entry, { fact, input })
+  // A secret typed into a field that shows its text, as the driver says, marks its session from just before the first
+  // key: from then no picture of it goes to a judge, and no failure picture is kept.
+  #secretEntry(pages: readonly AppPage[], app: string): ReturnType<NonNullable<RunningTestOptions['secretEntry']>> {
+    const sessionId = pages.find((each) => each.app === app)?.session.sessionId
+    const fromUs = this.#clockUs()
+    return (result) => { if (sessionId !== undefined && secretShown(result) && !this.#marks.has(sessionId)) this.#marks.set(sessionId, fromUs) }
   }
 
   // An attempt's evidence, in a run that records: from its recordings, and from its failure screenshots when it recorded
@@ -2236,9 +2128,8 @@ export class RunSession {
   }
 
   #pagesContext(described: Described): PagesContext {
-    const policy = this.#policy
     return {
-      ...(policy === undefined ? {} : { pixels: { decide: (request: PixelRequest) => policy.decide(request), settle: (request: PixelRequest, timeoutMs: number) => policy.settle(request, timeoutMs), awaitClear: (request: PixelRequest, timeoutMs: number) => policy.awaitClear(request, timeoutMs), clock: this.#clockUs } }),
+      pixels: { decide: (request) => decidePixels(this.#pixels.get(this.#popupRoots.get(request.identity.app) ?? request.identity.app) ?? defaultAppPixelRules, this.#marks.has(request.identity.sessionId), request) },
 
       store: this.#store,
       timeouts: this.#options.timeouts,
@@ -2586,9 +2477,4 @@ function describeReporters(reporters: readonly Reporter[]): string {
 }
 
 function targetsName(targets: Variant, app: string): string { return targets[app] ?? app }
-
-// A session's record identity: the attempt that holds it, its app and its id.
-function recordIdentity({ testId, attemptId }: Pick<Described, 'testId' | 'attemptId'>, app: string, sessionId: string): RecordIdentity {
-  return { testId, attemptId, app, sessionId }
-}
 

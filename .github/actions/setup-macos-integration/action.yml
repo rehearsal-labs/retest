@@ -66,6 +66,12 @@ runs:
     - name: Name Playwright's Chromium and its headless shell to the tests
       shell: bash
       run: node scripts/ci/playwright-paths.ts
+    # The phone and Mac-app tests run only on the Xcode their executors were tested with, and skip on any other.
+    - name: Select Xcode 26.5 when the machine has it
+      shell: bash
+      run: |
+        ls -d /Applications/Xcode*.app
+        if [ -d /Applications/Xcode_26.5.app ]; then sudo xcode-select -s /Applications/Xcode_26.5.app; fi
     - name: Verify integration prerequisites
       shell: bash
       run: |

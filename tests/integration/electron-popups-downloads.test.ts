@@ -213,7 +213,7 @@ test('page.popup() gives a test the windows an Electron app opens, from its docu
     ],
   )
   assert.deepEqual(scoped(eventsOf(run.events, 'popup.closed'), opened.name), [])
-  const notCaptured = { state: 'unavailable', reason: 'popups are not captured' }
+  const notCaptured = { state: 'not_captured', reason: 'popups are not captured' }
   const popupDiagnostics = (opened.diagnostics ?? []).filter((summary) => !summary.sessionId.endsWith(':desktop'))
   assert.deepEqual(
     popupDiagnostics.map((summary) => [summary.sessionId.slice(summary.sessionId.indexOf(':') + 1), summary.console, summary.network]),

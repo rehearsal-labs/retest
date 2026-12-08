@@ -15,9 +15,9 @@ import type { KeyArgument } from './key-argument.ts'
 import type { PlaywrightPage } from './raw-page.ts'
 import type { GotoOptions, HistoryOptions, ReadOptions, WaitForOptions, WaitForURLOptions } from './reads.ts'
 import type { Secret } from './secret.ts'
-import type { APIResponse, Clock, Mouse } from 'playwright'
+import type { APIResponse, BrowserContext as PlaywrightContext, Clock, Mouse, WebStorage } from 'playwright'
 
-export type { Clock, Mouse }
+export type { Clock, Mouse, WebStorage }
 
 /**
  * What `getByRole` asks of an element besides its role. The accessible name and description match whole and
@@ -279,6 +279,10 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * @example const response = await page.request.post('/api/tasks', { data: { title: 'Milk' } })
    */
   readonly request: ApiRequest
+  /** The page's `localStorage` for its current origin, as Playwright's. A step names each item, never its value. */
+  readonly localStorage: WebStorage
+  /** The page's `sessionStorage` for its current origin, as Playwright's. A step names each item, never its value. */
+  readonly sessionStorage: WebStorage
   /**
    * Turns the mouse wheel once at the centre of the viewport, by `x` and `y` CSS pixels. It passes once the page
    * received the wheel, and does not wait for the page to finish moving.
@@ -372,7 +376,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * Playwright's own page for this page, in a test with raw Playwright access: the page Retest drives, typed with
    * Playwright's own declarations. Ask for it with `{ raw: true }` in the test's options. The test gets a browser of its
    * own and is typed no secret, and its result says raw access was used. The Playwright driver's; refused in an Electron
-   * app and in a strict run.
+   * app.
    *
    * @example
    * test('reads the cart total', { raw: true }, async ({ page }) => {
@@ -443,9 +447,10 @@ export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
 
 /**
  * The browser context of an app's page: the page and every page it and its popups open. Its routes answer every one of
- * them, a popup's first document included, after each page's own routes. The Playwright driver's.
+ * them, a popup's first document included, after each page's own routes. Its cookies and storage calls are Playwright's,
+ * and a step names each cookie, never its value. The Playwright driver's.
  */
-export interface BrowserContext {
+export interface BrowserContext extends Pick<PlaywrightContext, 'cookies' | 'addCookies' | 'clearCookies' | 'storageState' | 'setStorageState'> {
   /** The page's `request`: requests from this context, with its cookies. */
   readonly request: ApiRequest
   /**
@@ -610,7 +615,7 @@ export type RouteAnswer = RouteFulfil | RouteAbort
  * An Electron app's page in a test: the first window the app opens, or a window `popup()` gave the test. It finds, acts
  * and checks as a web page does, and reloads and moves through its history, but it has no address to go to.
  */
-export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent' | 'raw' | 'mouse' | 'clock' | 'request'> & {
+export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent' | 'raw' | 'mouse' | 'clock' | 'request' | 'localStorage' | 'sessionStorage'> & {
   readonly goto: RetestTypeError<'An Electron app has no address. Its page is the first window the app opens.'>
   /** Refused: Playwright has no way to share an Electron app with the test's process. */
   readonly raw: RetestTypeError<'Raw Playwright access is refused in an Electron app: Playwright has no way to share one.'>
@@ -636,6 +641,8 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
   readonly mouse: RetestTypeError<"Retest does not support page.mouse in an Electron app yet. Click an element with a locator's click().">
   readonly clock: RetestTypeError<"Retest does not support page.clock in an Electron app yet. Use page.clock on a browser's page.">
   readonly request: RetestTypeError<"Retest does not support page.request in an Electron app yet. Use page.request on a browser's page.">
+  readonly localStorage: RetestTypeError<"Retest does not support page.localStorage in an Electron app yet. Use page.localStorage on a browser's page.">
+  readonly sessionStorage: RetestTypeError<"Retest does not support page.sessionStorage in an Electron app yet. Use page.sessionStorage on a browser's page.">
 }
 
 /**

@@ -93,13 +93,9 @@ function isPageEvent(event: TimelineEvent): boolean {
     case 'diagnostics.finished':
     case 'recording.started':
     case 'recording.finished':
-    case 'capture.withheld':
-    case 'capture.resumed':
-    case 'capture.native_entry':
     case 'dialog':
     case 'popup.opened':
     case 'popup.closed':
-    case 'capture.masked_entry':
     case 'download':
     case 'baseline.written':
     case 'route':
@@ -217,13 +213,10 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'baseline.written':
       return [`baseline ${event.replaced ? 'replaced' : 'written'} for ${JSON.stringify(event.name)}: ${event.path}`, `${event.width} by ${event.height} pixels${event.scale === undefined ? '' : ` at scale ${event.scale}`}, from look ${event.observationId}`]
     case 'capture.withheld':
-      return [style.yellow(`capture withheld for ${secretPlaceholder(event.secret)}: ${event.cause}`), `session ${event.sessionId}, from ${event.fromUs} us`, ...(event.exposedFromUs === undefined ? [] : [`possible exposure from ${event.exposedFromUs} us`])]
     case 'capture.resumed':
-      return [`capture resumed for ${secretPlaceholder(event.secret)}: ${event.reason ?? event.endedBy}`, `session ${event.sessionId}, withheld from ${event.fromUs} to ${event.untilUs} us`]
     case 'capture.native_entry':
-      return [`${event.branch}: ${secretPlaceholder(event.secret)}`, `session ${event.sessionId}, at ${event.atUs} us`]
     case 'capture.masked_entry':
-      return [`capture continued during masked entry of ${secretPlaceholder(event.secret)}`, `session ${event.sessionId}, at ${event.atUs} us`, ...(event.readBack === undefined ? [] : ['secure masked read-back: length_matched'])]
+      return [event.type]
     case 'artifact.removal_requested':
       return [`retention removal requested: ${event.kind} ${event.path}`, `${event.reason}, ${event.moment}, ${event.bytes} bytes`]
     case 'artifact.removed':

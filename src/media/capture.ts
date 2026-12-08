@@ -85,8 +85,7 @@ export type StartCapture = {
  * can be above the request by one frame over that time at most, since the first frame goes at once. For a screencast it
  * follows how often Chrome sent a frame, never how often the page changed. `endedEarly` is why capture
  * stopped before `stop` was asked. `problems` names what went wrong without ending it, such as an acknowledgement the
- * target refused, oldest first and at most a few. For a screenshot loop, `withheldTicks` counts the ticks on which no
- * capture was asked because frames were being withheld, and `captureMs` how long the captures it asked for took to
+ * target refused, oldest first and at most a few. For a screenshot loop, `captureMs` is how long the captures it asked for took to
  * come back, answered or failed, which bounds where in that time the screen it shows was read.
  */
 export type CaptureStats = {
@@ -98,7 +97,6 @@ export type CaptureStats = {
   /** For a stream, the frames that were pictures Retest took because the stream sent none after the page changed. */
   readonly pictures?: number
   readonly skippedTicks?: number
-  readonly withheldTicks?: number
   readonly captureMs?: CaptureLatency
   readonly clockMapping?: CaptureClockMapping
   readonly startedAtUs?: number
@@ -142,8 +140,7 @@ export type CaptureLatency = { readonly count: number; readonly minMs: number; r
  * run outside that queue. A tick while an earlier grab is still pending counts in `skippedTicks`, never as a frame.
  * A capture that fails is counted in `dropped` with its failure among `problems`; loss of the session or its original
  * app launch ends capture with `ended`. Pixels are not redacted:
- * a capture shows what the window shows, secrets included, and the capture policy, not text redaction, decides whether
- * it is kept.
+ * a capture shows what the window shows, secrets included.
  */
 export interface FrameSource {
   readonly name: CaptureSourceName
@@ -185,14 +182,13 @@ type LoopState = 'idle' | 'starting' | 'running' | 'stopping' | 'ended' | 'stopp
  * screen between two captures is never seen, and a capture shows the screen at some moment between when it was asked
  * for and when it came back (`captureMs` in its stats). A capture is asked for on each tick of the cadence; when one
  * takes longer than a tick, the next is asked for as soon as it comes back, and each tick that passed wholly while it
- * was out is counted in `skippedTicks`, never as a frame. While frames are withheld, no capture is asked for and the
- * tick is counted in `withheldTicks`.
+ * was out is counted in `skippedTicks`, never as a frame.
  *
- * `start` asks for the first capture and answers `ok` only once it came back with an image, unless pixels are withheld.
+ * `start` asks for the first capture and answers `ok` only once it came back with an image.
  * A completed read timeout marked `retryAtStart` may be read again until the original start deadline. Earlier
  * capture durations do not predict whether a later capture can succeed. Its dropped
  * observation, problem and failed stretch remain. A grab that has not settled ends the source without another request.
- * A withheld start asks for no pixels and waits on its cadence until the policy resumes. A target that cannot be
+ * A target that cannot be
  * captured never starts an empty loop that looks like a working one; that first image is the first frame. A capture
  * that fails is counted in `dropped` with its failure among `problems`, and a run of failed captures is reported as a
  * `capture_failed` gap, from when the first was asked for to when the last came back. A capture that says the target
@@ -214,9 +210,6 @@ export class ScreenshotLoopSource implements FrameSource {
   #delivered = 0
   #dropped = 0
   #skippedTicks = 0
-  #withheldTicks = 0
-  #withholdingEpoch = 0
-  #withheldFromUs: number | undefined
   #startedAtUs: number | undefined
   #stoppedAtUs: number | undefined
   #firstUs: number | undefined
@@ -252,16 +245,7 @@ export class ScreenshotLoopSource implements FrameSource {
     this.#capture = capture
     this.#intervalUs = Math.round(1_000_000 / capture.fps)
     this.#startedAtUs = capture.clock()
-    if (capture.onWithholdingChange !== undefined) this.#listeners.push(capture.onWithholdingChange((held) => this.#withholding(held)))
     if (this.#options.onLost !== undefined) this.#listeners.push(this.#options.onLost((reason) => this.#end(reason)))
-    if (capture.withheld?.() === true) {
-      this.#withholding(true)
-      this.#state = 'running'
-      this.#withheldTicks += 1
-      this.#askedUs = this.#startedAtUs
-      this.#schedule()
-      return { ok: true, mode: 'screenshot-loop' }
-    }
     let first: GrabbedImage = deadline.reached
       ? { ok: false, problem: `The ${this.name} capture start exhausted its ${capture.timeoutMs} ms deadline before requesting an image.` }
       : await this.#grab(Math.min(capture.timeoutMs, this.#options.grabTimeoutMs), deadline)
@@ -330,14 +314,6 @@ export class ScreenshotLoopSource implements FrameSource {
     if (this.#state !== 'running' || capture === undefined) return
     const unavailable = this.#options.unavailable()
     if (unavailable !== undefined) return this.#end(unavailable)
-    if (capture.withheld?.() === true) {
-      this.#withholding(true)
-      this.#withheldTicks += 1
-      this.#askedUs = capture.clock()
-      this.#schedule()
-      return
-    }
-    this.#withholding(false)
     void this.#grab(this.#options.grabTimeoutMs).then(() => this.#schedule())
   }
 
@@ -346,8 +322,6 @@ export class ScreenshotLoopSource implements FrameSource {
     const capture = this.#capture
     if (capture === undefined) return { ok: false, problem: 'The capture has not started.' }
     const askedUs = capture.clock()
-    const epoch = this.#withholdingEpoch
-    const withheld = (): boolean => capture.withheld?.() === true || epoch !== this.#withholdingEpoch
     if (this.#askedUs !== undefined && askedUs - this.#askedUs > this.#intervalUs) this.#skippedTicks += Math.floor((askedUs - this.#askedUs) / this.#intervalUs) - 1
     this.#askedUs = askedUs
     const started = performance.now()
@@ -360,7 +334,7 @@ export class ScreenshotLoopSource implements FrameSource {
     this.#giveUp.signal.addEventListener('abort', onStop, { once: true })
     if (this.#giveUp.signal.aborted) onStop()
     try {
-      const grabbing = Promise.race([this.#options.grab(timeoutMs, AbortSignal.any([this.#giveUp.signal, gaveUp.signal]), withheld), cancelled.promise])
+      const grabbing = Promise.race([this.#options.grab(timeoutMs, AbortSignal.any([this.#giveUp.signal, gaveUp.signal]), () => false), cancelled.promise])
       const answer = await within(grabbing, timeoutMs, deadline)
       if (answer === undefined) {
         gaveUp.abort()
@@ -376,12 +350,6 @@ export class ScreenshotLoopSource implements FrameSource {
     this.#timed(performance.now() - started)
     const answeredUs = capture.clock()
     if (this.#state !== 'starting' && this.#state !== 'running' && this.#state !== 'stopping') return image
-    if ((image.ok && withheld()) || (!image.ok && image.withheld === true)) {
-      this.#withheldTicks += 1
-      try { capture.gap?.({ fromUs: askedUs, toUs: answeredUs, reason: 'pixels_withheld' }) }
-      catch (error) { this.#problem('Reporting withheld pixels failed: ' + errorMessage(error)) }
-      return { ok: false, problem: 'The capture overlapped a withheld stretch; no image was handed over.', withheld: true }
-    }
     if (image.ok && image.bytes.byteLength > 0) {
       this.#recovered()
       this.#handOver({ identity: this.identity, timestampUs: answeredUs, earliestUs: askedUs, format: image.format, bytes: image.bytes })
@@ -397,23 +365,6 @@ export class ScreenshotLoopSource implements FrameSource {
     this.#failingSinceUs ??= askedUs
     this.#failedUntilUs = answeredUs
     return image.ok ? { ok: false, problem } : image
-  }
-
-  #withholding(held: boolean): void {
-    const capture = this.#capture
-    if (capture === undefined) return
-    if (held) {
-      if (this.#withheldFromUs === undefined) {
-        this.#withholdingEpoch += 1
-        this.#withheldFromUs = capture.clock()
-      }
-      return
-    }
-    if (this.#withheldFromUs === undefined) return
-    const fromUs = this.#withheldFromUs
-    this.#withheldFromUs = undefined
-    try { capture.gap?.({ fromUs, toUs: capture.clock(), reason: 'pixels_withheld' }) }
-    catch (error) { this.#problem('Reporting withheld pixels failed: ' + errorMessage(error)) }
   }
 
   #handOver(frame: CapturedFrame): void {
@@ -456,7 +407,6 @@ export class ScreenshotLoopSource implements FrameSource {
   }
 
   #release(state: 'ended' | 'stopped'): void {
-    this.#withholding(false)
     this.#recovered()
     this.#state = state
     this.#clearTimer()
@@ -495,7 +445,6 @@ export class ScreenshotLoopSource implements FrameSource {
       superseded: 0,
       dropped: this.#dropped,
       skippedTicks: this.#skippedTicks,
-      withheldTicks: this.#withheldTicks,
       clockMapping: { timestamp: 'run-arrival', targetClock: 'not-used', imageRead: 'request-to-arrival' },
       ...(count === 0 ? {} : { captureMs: { count, minMs: tenth(minMs), meanMs: tenth(totalMs / count), maxMs: tenth(maxMs) } }),
       ...(started === undefined ? {} : { startedAtUs: started }),
@@ -527,8 +476,7 @@ export type MediaRecorder = {
  * `ended.gaps` lists. `clock` is the run's clock in whole microseconds. `startTimeoutMs` bounds starting the recording
  * and the capture, each; `stopTimeoutMs` bounds stopping the capture; `finishTimeoutMs` bounds waiting for the
  * recording's ending once it is finished, and may not be shorter than `deadlineMs`. Aborting `signal` stops capture,
- * and the recording is finished with the frames that came; a `signal` already aborted starts nothing. `suspension`,
- * when given, is how the pixel capture policy withholds frames from this recording for a while.
+ * and the recording is finished with the frames that came; a `signal` already aborted starts nothing.
  */
 export type RecordSourceOptions = {
   readonly recordingId: string
@@ -544,47 +492,6 @@ export type RecordSourceOptions = {
   readonly stopTimeoutMs: number
   readonly finishTimeoutMs: number
   readonly signal: AbortSignal
-  readonly suspension?: CaptureSuspension
-}
-
-/**
- * Withholds a source's frames from its recording while suspended, as the pixel capture policy decides; the policy, not
- * text redaction, decides which pixels are kept. While suspended, every frame the source delivers is counted as
- * withheld and never sent, and a frame stamped inside a suspended stretch stays withheld however late it comes. Each
- * stretch, from the suspend to the resume or to the end of capture, reaches the recording as a capture gap with the
- * reason `pixels_withheld`, so the video and its frame map say that frames were held back there, never that nothing
- * appeared. Suspending twice or resuming twice changes nothing. One suspension may serve one recording at a time.
- *
- * @example const suspension = new CaptureSuspension(); recordSource(source, media, { ...options, suspension }); suspension.suspend()
- */
-export class CaptureSuspension {
-  #suspended = false
-  readonly #listeners = new Set<(suspended: boolean, fromUs?: number) => void>()
-
-  /** Whether frames are being withheld now. */
-  get suspended(): boolean {
-    return this.#suspended
-  }
-
-  /** Withholds every frame until `resume`, from the policy's `fromUs` when supplied. */
-  suspend(fromUs?: number): void {
-    if (this.#suspended) return
-    this.#suspended = true
-    for (const listener of this.#listeners) listener(true, fromUs)
-  }
-
-  /** Lets frames through again from now. */
-  resume(): void {
-    if (!this.#suspended) return
-    this.#suspended = false
-    for (const listener of this.#listeners) listener(false)
-  }
-
-  /** Calls `listener` on every change until the returned function is called. `recordSource` is the one listener. */
-  listen(listener: (suspended: boolean, fromUs?: number) => void): () => void {
-    this.#listeners.add(listener)
-    return () => this.#listeners.delete(listener)
-  }
 }
 
 /**
@@ -600,22 +507,18 @@ export type RefusedFrames = { identity: number; timestamp: number; clock: number
  * Every frame the source delivered while the recording took frames, and what became of it: `sent` into the pipe to
  * the media process; `dropped` because the pipe already held as much as the client allows; `notSent` because capture
  * had not begun when the start failed, more frames came before it began than are held, or the recording was finishing,
- * over or its process gone; `withheld` because the pixel capture policy had suspended the recording, which is not a
- * loss of the capture; or refused, by reason. `delivered` is the sum of the rest. What reached the process is its own
+ * over or its process gone; or refused, by reason. `delivered` is the sum of the rest. What reached the process is its own
  * `ended.frames.received`. Each frame is sent with a frame id, its place in the order the source delivered it from 1,
  * so a frame id missing from the recording's frame map is a frame counted here.
  */
-export type FrameTally = { delivered: number; sent: number; dropped: number; notSent: number; withheld: number; refused: RefusedFrames }
+export type FrameTally = { delivered: number; sent: number; dropped: number; notSent: number; refused: RefusedFrames }
 
 /**
- * Every stretch without frames that reached the recording or was meant to: `reported` by the source or closed by the
- * suspension; `sent` to the media process as a capture gap; `notSent` because capture had not begun, more were held
+ * Every stretch without frames that reached the recording or was meant to: `reported` by the source; `sent` to the media process as a capture gap; `notSent` because capture had not begun, more were held
  * than are kept, or the recording was finishing, over or its process gone; `refused` because the stretch was not whole
- * microseconds in order on the recording's clock, or its reason was not a code. `withheldStretches` counts the
- * suspensions among them and `withheldUs` their length in all, each from the suspend to the resume or the end of
- * capture.
+ * microseconds in order on the recording's clock, or its reason was not a code.
  */
-export type GapTally = { reported: number; sent: number; notSent: number; refused: number; withheldStretches: number; withheldUs: number }
+export type GapTally = { reported: number; sent: number; notSent: number; refused: number }
 
 /** A value nothing can change: every object and array in it is read only, as a frozen report holds it. */
 export type Frozen<T> = T extends readonly (infer Item)[] ? readonly Frozen<Item>[] : T extends object ? { readonly [Key in keyof T]: Frozen<T[Key]> } : T
@@ -655,9 +558,6 @@ const defaultMaxDurationMs = 30 * 60 * 1000
 const heldFrames = 16
 // Gaps held while a capture's start has not answered, for the same reason.
 const heldGaps = 16
-// Closed withheld stretches remembered so a frame stamped inside one stays withheld when it comes late. A frame earlier
-// than the last frame sent is refused anyway, so only stretches after it matter; this bounds a policy that flips often.
-const rememberedStretches = 64
 // The same distinct failure of a call into the recording is named once in the report's problems, and only so many.
 const keptProblems = 8
 // A gap's reason as the media process takes it: a code, never free text.
@@ -681,7 +581,7 @@ export function microsecondsSince(startedAt: number, clock: Clock = monotonicClo
  * whole microseconds from 0, on the recording's clock, never earlier than the frame before, within the recording's
  * longest duration of its first frame, at most `MAX_FRAME_BYTES`, and from the source's own session. Each frame sent
  * gets a frame id, its place in the order the source delivered it, and the look id it carries. Gaps the source reports
- * and stretches the suspension withheld reach the recording as capture gaps, checked the same way. Every wait is
+ * reach the recording as capture gaps, checked the same way. Every wait is
  * bounded, nothing throws, whatever the source does, and a failure is in the report.
  *
  * @example const report = await recordSource(page.frameSource(identity), media, { recordingId, runId, output, width: 1280, height: 720, fps: 10, deadlineMs: 20_000, clock, startTimeoutMs: 5000, stopTimeoutMs: 2000, finishTimeoutMs: 25_000, signal })
@@ -720,9 +620,6 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   // finished rather than left running.
   if (options.signal.aborted) return final({ ...recorded, ...(await finishRecording(recording, options, undefined)), stoppedBy: 'signal' })
   const sender = new FrameSender({ identity: source.identity, recording, tally: report.frames, gaps: report.gaps, problems: report.problems, clock: options.clock, startUs: options.clock() })
-  const { suspension } = options
-  if (suspension?.suspended === true) sender.suspend(sender.startUs)
-  const unlisten = suspension?.listen((suspended, fromUs) => (suspended ? sender.suspend(fromUs ?? options.clock()) : sender.resume(options.clock())))
   const stopping = Promise.withResolvers<'signal' | 'source' | 'recording'>()
   const onAbort = (): void => stopping.resolve('signal')
   options.signal.addEventListener('abort', onAbort, { once: true })
@@ -735,16 +632,13 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
     ended: () => stopping.resolve('source'),
     timeoutMs: options.startTimeoutMs,
     gap: (gap) => sender.gap(gap),
-    withheld: () => sender.withholding,
-    ...(suspension === undefined ? {} : { onWithholdingChange: (listener: (held: boolean) => void) => suspension.listen(listener) }),
   }
   const failedStart = (problem: string): CaptureStart => ({ ok: false, reason: `The ${source.name} capture failed to start: ${problem}` })
   const starting = attempt(() => source.start(capture), (problem) => Promise.resolve(failedStart(problem))).catch((error: unknown) => failedStart(errorMessage(error)))
   const begin = await within(starting, options.startTimeoutMs)
   if (begin === undefined || !begin.ok) {
     // Nothing the source delivers from now on is recorded, so an unavailable capture never leaves a video behind.
-    unlisten?.()
-    sender.close(options.clock())
+    sender.close()
     options.signal.removeEventListener('abort', onAbort)
     const reason = begin === undefined ? `The ${source.name} capture did not start within ${options.startTimeoutMs} ms.` : begin.reason
     // A start that answers late must not leave a capture running that nobody stops.
@@ -760,9 +654,7 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   const stoppedBy = await stopping.promise
   options.signal.removeEventListener('abort', onAbort)
   const stats = await stopCapture(source, options.stopTimeoutMs, report.problems)
-  unlisten?.()
-  // A stretch still withheld ends where capture stopped, and reaches the recording before it is finished.
-  sender.close(options.clock())
+  sender.close()
   const finished = await finishRecording(recording, options, sender.endTimestamp(options.clock()))
   sender.detach()
   return final({ ...recorded, ...finished, stoppedBy, ...(stats === undefined ? {} : { capture: stats }) })
@@ -807,7 +699,7 @@ type HeldFrame = { frame: CapturedFrame; frameId: string }
 
 /**
  * Sends a source's frames and gaps to one recording, refusing what the media process would refuse or what would end
- * it, withholding what the suspension holds back, and counts each once. Frames and gaps wait until the capture's start
+ * it, and counts each once. Frames and gaps wait until the capture's start
  * answers: `open` sends them, and `close` counts them as not sent, as it does every one after it. After `detach`,
  * nothing is counted at all: the report is final.
  */
@@ -815,9 +707,6 @@ class FrameSender {
   readonly #options: SenderOptions
   readonly #held: HeldFrame[] = []
   readonly #heldGaps: CaptureGap[] = []
-  // Closed withheld stretches, in the order they ended, and the start of the one still open.
-  readonly #withheld: { fromUs: number; toUs: number }[] = []
-  #withholdingFrom: number | undefined
   readonly #noted = new Set<string>()
   #state: 'waiting' | 'open' | 'closed' | 'detached' = 'waiting'
   #firstUs: number | undefined
@@ -825,16 +714,6 @@ class FrameSender {
 
   constructor(options: SenderOptions) {
     this.#options = options
-  }
-
-  /** When capture was asked to start, on the recording's clock. */
-  get startUs(): number {
-    return this.#options.startUs
-  }
-
-  /** Whether the suspension is withholding frames now. */
-  get withholding(): boolean {
-    return this.#withholdingFrom !== undefined
   }
 
   send(frame: CapturedFrame): void {
@@ -847,17 +726,12 @@ class FrameSender {
       tally.refused[refusal] += 1
       return
     }
-    if (this.#withholds(frame.timestampUs, frame.earliestUs)) {
-      tally.withheld += 1
-      return
-    }
     if (this.#state === 'closed') {
       tally.notSent += 1
       return
     }
     this.#firstUs ??= frame.timestampUs
     this.#lastUs = frame.timestampUs
-    while (this.#withheld[0] !== undefined && this.#withheld[0].toUs < frame.timestampUs) this.#withheld.shift()
     if (this.#state === 'open') return this.#forward({ frame, frameId })
     this.#held.push({ frame, frameId })
     if (this.#held.length > heldFrames) {
@@ -871,27 +745,6 @@ class FrameSender {
     this.#report({ fromUs: gap.fromUs, toUs: gap.toUs, reason: gap.reason })
   }
 
-  // A clock reading that is not whole microseconds starts the stretch at the start of capture: withholding more is the
-  // side a pixel policy can take.
-  suspend(nowUs: number): void {
-    if (this.#state === 'closed' || this.#state === 'detached' || this.#withholdingFrom !== undefined) return
-    const { startUs } = this.#options
-    this.#withholdingFrom = Number.isSafeInteger(nowUs) ? Math.max(startUs, nowUs) : startUs
-  }
-
-  resume(nowUs: number): void {
-    const fromUs = this.#withholdingFrom
-    if (fromUs === undefined || this.#state === 'detached') return
-    this.#withholdingFrom = undefined
-    const toUs = Number.isSafeInteger(nowUs) && nowUs > fromUs ? nowUs : fromUs
-    this.#withheld.push({ fromUs, toUs })
-    if (this.#withheld.length > rememberedStretches) this.#withheld.shift()
-    const { gaps } = this.#options
-    gaps.withheldStretches += 1
-    gaps.withheldUs += toUs - fromUs
-    this.#report({ fromUs, toUs, reason: 'pixels_withheld' })
-  }
-
   open(): void {
     if (this.#state !== 'waiting') return
     this.#state = 'open'
@@ -899,10 +752,8 @@ class FrameSender {
     for (const gap of this.#heldGaps.splice(0)) this.#forwardGap(gap)
   }
 
-  // Ends a stretch still withheld at `nowUs`, and sends it while it can.
-  close(nowUs: number): void {
+  close(): void {
     if (this.#state === 'closed' || this.#state === 'detached') return
-    this.resume(nowUs)
     const { tally, gaps } = this.#options
     tally.notSent += this.#held.splice(0).length
     gaps.notSent += this.#heldGaps.splice(0).length
@@ -910,7 +761,7 @@ class FrameSender {
   }
 
   detach(): void {
-    this.close(this.#options.clock())
+    this.close()
     this.#state = 'detached'
   }
 
@@ -918,13 +769,6 @@ class FrameSender {
   endTimestamp(nowUs: number): number | undefined {
     if (!Number.isSafeInteger(nowUs) || nowUs < 0) return undefined
     return this.#lastUs === undefined || nowUs >= this.#lastUs ? nowUs : undefined
-  }
-
-  // A frame stamped inside a withheld stretch stays withheld, however late it comes, so a frame a source held back for
-  // its cadence never shows what the policy withheld.
-  #withholds(timestampUs: number, earliestUs = timestampUs): boolean {
-    if (this.#withholdingFrom !== undefined && timestampUs >= this.#withholdingFrom) return true
-    return this.#withheld.some((stretch) => timestampUs >= stretch.fromUs && earliestUs <= stretch.toUs)
   }
 
   #forward(held: HeldFrame): void {
@@ -1029,11 +873,11 @@ function protocolId(value: string): boolean {
 }
 
 function emptyTally(): FrameTally {
-  return { delivered: 0, sent: 0, dropped: 0, notSent: 0, withheld: 0, refused: { identity: 0, timestamp: 0, clock: 0, outOfOrder: 0, outOfRange: 0, tooLarge: 0, empty: 0 } }
+  return { delivered: 0, sent: 0, dropped: 0, notSent: 0, refused: { identity: 0, timestamp: 0, clock: 0, outOfOrder: 0, outOfRange: 0, tooLarge: 0, empty: 0 } }
 }
 
 function emptyGaps(): GapTally {
-  return { reported: 0, sent: 0, notSent: 0, refused: 0, withheldStretches: 0, withheldUs: 0 }
+  return { reported: 0, sent: 0, notSent: 0, refused: 0 }
 }
 
 // A copy of the report that nothing changes after it is returned, however late a source delivers. Every object in it is

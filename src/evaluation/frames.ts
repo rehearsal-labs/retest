@@ -25,7 +25,7 @@ export interface FrameStore {
  * failed, with why; or one whose frames the pixel capture policy withholds from judges, with why.
  */
 export type AttemptRecording =
-  | { readonly state: 'recording'; readonly store: FrameStore; readonly source?: CaptureSourceName }
+  | { readonly state: 'recording'; readonly store: FrameStore; readonly source?: CaptureSourceName; readonly markedFromUs?: number | undefined }
   | { readonly state: 'failed'; readonly reason: string }
   | { readonly state: 'withheld'; readonly reason: string }
 
@@ -96,6 +96,7 @@ export async function gatherFrames(options: FramesOptions): Promise<GatheredFram
   if (recording.state === 'withheld') return unavailable('refused', `The pixel capture policy withholds the frames of ${app} from judges: ${options.redact(recording.reason)}`)
   const interval = intervalOf(selector, recordings, options.store)
   if (typeof interval === 'string') return unavailable('refused', interval)
+  if (recording.markedFromUs !== undefined && interval.toUs >= recording.markedFromUs) return unavailable('refused', `A secret was typed into a field of ${app} that shows its text, so no frame after it goes to a judge.`, interval)
   const framesAsked = Math.min(options.framesLeft, options.limits.maxFrames, mediaFramesCap)
   if (framesAsked < 1) return unavailable('refused', `The check sends more than evaluation.limits.maxFrames of ${options.limits.maxFrames} frames.`, interval)
   const maxBytes = Math.min(options.bytesLeft, mediaBytesCap)

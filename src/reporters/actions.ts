@@ -12,9 +12,9 @@ export type ActionEvent = EventOfType<'action.completed'> | EventOfType<'action.
 /**
  * An action as the test wrote it, for the actions whose kind and locator do not say what they did: a press with its
  * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close, a
- * call of page.mouse, page.clock or page.request, and a click, a double click, a tap or a hover with the pointer
- * options it went with. Undefined for any other action, and for an event without what the call needs, which a report
- * then names by its kind and locator.
+ * call of page.mouse, page.clock, page.request, cookies or storage, and a click, a double click, a tap or a hover with
+ * the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which
+ * a report then names by its kind and locator.
  *
  * @example describeWrittenAction(event) // "getByLabel('Country').select('Canada')"
  */
@@ -60,8 +60,10 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
     }
     case 'mouse':
     case 'clock':
-    case 'request': {
-      const read = parse(pageCommandSchema, { kind: event.command, ...event.call })
+    case 'request':
+    case 'storage': {
+      // The names a storage step holds are its record's, not its command's.
+      const read = parse(pageCommandSchema, { kind: event.command, ...Object.fromEntries(Object.entries(event.call ?? {}).filter(([key]) => key !== 'names')) })
       return read.ok ? read.value : undefined
     }
     default:
@@ -76,13 +78,16 @@ const settled: Partial<Record<ActionKind, string>> = { select: 'selected', check
  * tapped the control's label, that it tapped, that its choice was set by script rather than by real input, or the
  * files an input held once it took them, that a drag reached the page through the browser's drag events, and what the
  * guard on input did: the input events it stopped before the page heard them, and that it was not in place, so the
- * action went unguarded. Each comes only from its event, so a run that recorded none of them shows none.
+ * action went unguarded, and the cookies or storage items a call gave or read, by name. Each comes only from its event,
+ * so a run that recorded none of them shows none.
  *
  * @example actionNotes(event) // ['clicked its label']
  */
 export function actionNotes(event: ActionEvent): string[] {
   if (event.changed === false) return [`already ${settled[event.command] ?? 'as asked'}, sent nothing`]
-  return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : []), ...guardNotes(event)]
+  const names = event.call?.names
+  const stored = names === undefined ? [] : [`${plural(names.length, event.call?.method.includes('.') === true ? 'item' : 'cookie')}: ${names.map(printable).join(', ')}`]
+  return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : []), ...stored, ...guardNotes(event)]
 }
 
 // The calls of page.mouse that the guard on input never judges, since they press nothing (R7).

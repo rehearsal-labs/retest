@@ -1,6 +1,6 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/driver/contract.ts'
-import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
@@ -41,6 +41,8 @@ export type AgentFakeOptions = {
   states?: WebRuntimeIdentity['engine']
   /** Pages give a frame source of their own. */
   frameSource?: boolean
+  /** What a fill's answer says of whether its field masks its text; absent, the answer says nothing. */
+  fillMasks?: boolean
   /** `newPage` waits for this before it opens a page. */
   holdOpening?: Promise<void>
   launchFails?: string
@@ -160,7 +162,8 @@ export class AgentFakePage implements OwnedPage, ElementIdentity {
     this.changes += 1
     if (command.kind === 'fill') {
       this.typed.push({ testId: element?.testId, value: command.value, ...(command.secret === undefined ? {} : { secret: command.secret }) })
-      return { ok: true, kind: 'fill' }
+      const { fillMasks } = this.browser.options
+      return { ok: true, kind: 'fill', ...(fillMasks === undefined ? {} : { masks: fillMasks }) }
     }
     if (command.kind === 'select' || command.kind === 'check' || command.kind === 'uncheck') return { ok: true, kind: command.kind, changed: true }
     if (element?.testId === 'sign-in') this.cookies = [{ name: 'session', value: `signed-in-${this.browser.pages.indexOf(this)}`, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }]
@@ -291,6 +294,8 @@ export class FakeFrameSource implements FrameSource {
   readonly name = 'chromium' as const
   readonly identity: RecordIdentity
   stopped = 0
+  /** The capture the source was started with, so a test can hand it frames. */
+  started: StartCapture | undefined
 
   constructor(identity: RecordIdentity) {
     this.identity = identity
@@ -300,7 +305,8 @@ export class FakeFrameSource implements FrameSource {
     return { available: true, mode: 'screencast' }
   }
 
-  async start(): Promise<CaptureStart> {
+  async start(capture: StartCapture): Promise<CaptureStart> {
+    this.started = capture
     return { ok: true, mode: 'screencast' }
   }
 

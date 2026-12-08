@@ -338,6 +338,25 @@ describe('frames', () => {
     assert.equal(page.sources[0]?.stopped, 1)
   })
 
+  test('a secret typed into a field that shows its text, as the driver says, ends the frames of the session, live ones too', async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { value: 'correct horse battery staple' } } } }, fake: { frameSource: true, fillMasks: false } })
+    page.show([{ testId: 'password', text: '' }])
+    const granted = session.frameSource()
+    assert.ok(granted.ok && page instanceof AgentFramedPage)
+    const delivered: number[] = []
+    assert.ok((await granted.source.start({ fps: 1, clock: () => 0, deliver: (frame) => void delivered.push(frame.timestampUs), ended: () => undefined, timeoutMs: 1000 })).ok)
+    const frame = { identity: granted.source.identity, timestampUs: 1, format: 'png' as const, bytes: Uint8Array.of(1) }
+    page.sources[0]?.started?.deliver(frame)
+    assert.ok((await session.frame()).ok, 'the host gets frames before the secret')
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    assert.ok((await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })).result.ok)
+    page.sources[0]?.started?.deliver({ ...frame, timestampUs: 2 })
+    const refused = await session.frame()
+    assert.ok(!refused.ok)
+    assert.equal(refused.failure.message, 'Retest took no picture of owner: a secret was typed into a field there that shows its text.')
+    assert.deepEqual(delivered, [1], 'no live frame goes on after the secret')
+  })
+
   test('a driver with no live frame source is refused by name', async (t) => {
     const { session } = await openSession(t)
     const granted = session.frameSource()

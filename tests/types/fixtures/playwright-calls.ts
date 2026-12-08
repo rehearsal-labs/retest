@@ -2,7 +2,7 @@ import { expect, secret, test, type ElectronPage } from '@rehearsal-labs/retest'
 
 // Part 4 of 0.7: page.mouse, page.clock and page.request take Playwright's own arguments, and the page and locator reads
 // Retest had refused. A secret goes in a request's headers, form or query parameters, and an Electron app's page has
-// none of the three calls.
+// none of the three calls. The context's cookies and storage, and the page's local and session storage, take no secret.
 
 test('moves and presses the mouse at points, and turns its wheel', async ({ page }) => {
   await page.mouse.move(10, 20, { steps: 5 })
@@ -48,6 +48,19 @@ test('reads values by selector and by locator', async ({ page }) => {
   expect({ heading, href, hidden, editable, disabled, texts }).toBeTruthy()
 })
 
+test('reads and sets cookies and storage', async ({ page }) => {
+  await page.context().addCookies([{ name: 'consent', value: 'yes', url: 'http://127.0.0.1:4173' }])
+  const names: string[] = (await page.context().cookies()).map((cookie) => cookie.name)
+  await page.context().clearCookies({ name: /^cons/ })
+  const state = await page.context().storageState({ path: 'state.json' })
+  await page.context().setStorageState(state)
+  await page.localStorage.setItem('theme', 'dark')
+  const theme: string | null = await page.sessionStorage.getItem('theme')
+  expect({ names, theme }).toBeTruthy()
+  await page.localStorage.setItem('token', secret('apiToken')) // type-error TS2345 Argument of type 'Secret' is not assignable to parameter of type 'string'.
+})
+
 export async function electronHasNoCalls(desktop: ElectronPage): Promise<void> {
   await desktop.mouse.click(1, 1) // type-error TS2339 Property 'click' does not exist on type 'RetestTypeError<"Retest does not support page.mouse in an Electron app yet. Click an element with a locator's click().">'.
+  await desktop.localStorage.getItem('theme') // type-error TS2339 Property 'getItem' does not exist on type 'RetestTypeError<"Retest does not support page.localStorage in an Electron app yet. Use page.localStorage on a browser's page.">'.
 }

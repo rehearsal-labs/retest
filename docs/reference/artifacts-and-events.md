@@ -58,7 +58,7 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 
 Each session diagnostics artifact is JSONL (`capture.started`, records in arrival order, `capture.finished`) with record types `console` (`c1`, ...), `runtime_error` (`e1`, ...), `network.request`, `network.response`, `network.finished`, `network.failed` and `network.pending` (`n1`, ...).
 
-- Capture states: `complete`, `partial` (limits hit, unreadable event or lost page), `unavailable` or `disabled`.
+- Capture states: `complete`, `partial` (limits hit, unreadable event or lost page), `unavailable`, `not_captured` (such as popups) or `disabled`.
 - Left out by design: request/response headers and bodies, shared workers, URL credentials, query strings (`?...`), fragments (`#...`) and token-like path segments (`...`).
 - Default limits per attempt (all apps combined): 1000 console entries in 1 MiB, 1000 request hops in 2 MiB, 4096 chars per text, 20 stack frames.
 - On Chromium, console and network cover top-level document, same-site and cross-site frames, dedicated workers and service workers. Firefox and WebKit cover the same except service workers.

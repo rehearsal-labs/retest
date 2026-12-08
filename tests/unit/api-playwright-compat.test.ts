@@ -67,7 +67,7 @@ describe('Playwright API member coverage contract', () => {
   }
 
   const selectorReads = ['getAttribute', 'textContent', 'innerText', 'inputValue', 'isVisible', 'isHidden', 'isEnabled', 'isDisabled', 'isEditable', 'isChecked']
-  const madeWithEach: Readonly<Record<string, readonly string[]>> = { Page: ['keyboard', 'mouse', 'clock', 'request', ...selectorReads], BrowserContext: ['request'] }
+  const madeWithEach: Readonly<Record<string, readonly string[]>> = { Page: ['keyboard', 'mouse', 'clock', 'request', 'localStorage', 'sessionStorage', ...selectorReads], BrowserContext: ['request', 'cookies', 'addCookies', 'clearCookies', 'storageState', 'setStorageState'] }
 
   const owners = [
     ['Page', AppPage.prototype],

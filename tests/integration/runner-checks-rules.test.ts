@@ -763,11 +763,9 @@ describe('trust rules (R1-R9)', () => {
     r1Browser: "R1: the browser lives only in Retest's process, never in the test's",
     r1Written: 'R1: a secret typed on its own origin and shown on the page is in no text of any file the run wrote, a failed check included',
     r1Late: 'R1: a secret read from a function after the page showed it is in no text of any file the run wrote, its report and its trace included',
-    r1Pictures: 'R1: a secret typed into a field that shows its text leaves no picture of it, and its recording is withheld from the fill on, as Retest records it',
-    r1Steps: 'R1: the steps of a failed test that typed a secret into a field that shows it keep no picture or tree of the value, and no file of its report holds it',
-    r1StepsLate: 'R1: a secret from a function that the page showed before its first use is in no file of the run, and the step before keeps no picture',
-    r1StepsApps: 'R1: a secret one app typed and a second app shows leaves no picture in the steps of the second app',
-    r1StepsCopied: 'R1: a secret the page copies from its field into its text leaves no picture in the steps from the copy on',
+    r1Steps: 'R1: the steps of a failed test that typed a secret into a field that shows it keep no tree of the value, and no text of its report holds it',
+    r1StepsLate: 'R1: a secret from a function that the page showed before its first use is in no text of any file of the run',
+    r1StepsApps: 'R1: a secret one app typed and a second app shows is in no text of the steps of the second app',
     stepsSideBySide: 'each action and check run side by side, on one app and on two, opens on the picture and tree of its own app',
     r2: "R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning",
     r3: "R3: a test whose only passed check is a model's passes with R2's warning, never as proof",
@@ -1389,14 +1387,14 @@ test(${JSON.stringify(names.r1Late)}, async ({ page }) => {
 
   const picturesTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
-test(${JSON.stringify(names.r1Pictures)}, async ({ page }) => {
+test(${JSON.stringify(names.r1Steps)}, async ({ page }) => {
   await page.goto('/shown')
   await page.getByLabel('Token').fill(secret('password'))
   await expect(page.getByTestId('status')).toHaveText('Signed in', { timeout: 500 })
 })
 `
 
-  test(`gate C: R1, the pictures of a field that shows a secret, on ${engine.label}`, { timeout: 240_000 }, async (t) => {
+  test(`gate C: R1, the steps of a field that shows a secret, on ${engine.label}`, { timeout: 240_000 }, async (t) => {
     const site = await servePages(t, { '/shown': shownPage })
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{
@@ -1408,38 +1406,15 @@ test(${JSON.stringify(names.r1Pictures)}, async ({ page }) => {
     })
     const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_PASSWORD: password } })
 
-    await t.test(names.r1Pictures, () => {
-      const result = testNamed(run, names.r1Pictures)
-      assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
-      const mine = <T extends { attemptId?: string }>(found: T[]): T[] => found.filter((event) => event.attemptId === result.attemptId)
-      const withheld = mine(eventsOf(run.events, 'capture.withheld'))
-      assert.deepEqual(withheld.map((event) => [event.secret, event.cause]), [['password', 'text']], 'one stretch was withheld, for a field that shows its text')
-      const fill = mine(eventsOf(run.events, 'action.completed')).find((event) => event.command === 'fill')
-      assert.ok(fill !== undefined && (withheld[0]?.fromUs ?? Infinity) <= fill.elapsedMs * 1000, 'the stretch began before the fill was done')
-      const failed = mine(eventsOf(run.events, 'assertion.failed'))
-      const pictureDue = failed[0]?.elapsedMs
-      assert.ok(pictureDue !== undefined, 'the failed check was written')
-      const resumed = mine(eventsOf(run.events, 'capture.resumed'))
-      assert.ok(resumed.every((event) => event.untilUs >= pictureDue * 1000), 'the stretch lasted past the failed check, so its picture was due inside it')
-      const kept = mine(eventsOf(run.events, 'evidence.failed')).filter((event) => event.kind === 'screenshot')
-      assert.deepEqual(kept.map((event) => event.withheld), ['secret_entry'], 'the failure picture was withheld for the secret')
-      assert.deepEqual(result.evidence.filter((item) => item.kind === 'screenshot'), [], 'no picture of the test was kept')
-      const [recording] = result.recordings ?? []
-      assert.ok(recording !== undefined, 'the test was recorded')
-      assert.equal(recording.withheld?.stretches, 1, `the recording says one stretch was withheld: ${JSON.stringify(recording)}`)
-      assert.ok((recording.withheld?.durationUs ?? 0) > 0, `the stretch the recording withheld has a length: ${JSON.stringify(recording.withheld)}`)
-      assert.ok(recording.gaps.some((gap) => gap.code === 'pixels_withheld'), `the recording names the gap it has for the secret: ${JSON.stringify(recording.gaps)}`)
-      assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no text of any file the run wrote holds the value')
-    })
-
     await t.test(names.r1Steps, async () => {
-      const result = testNamed(run, names.r1Pictures)
+      const result = testNamed(run, names.r1Steps)
+      assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
       const read = parse(stepsRecordSchema, JSON.parse(await readFile(join(run.output, stepFile(result.testId, result.attemptId, 'steps.json')), 'utf8')))
       assert.ok(read.ok, 'the failed attempt kept its steps')
       const [opened, filled, checked] = read.value.steps
       assert.equal(read.value.steps.length, 3, 'one step for the goto, the fill and the check')
       assert.ok(opened !== undefined && 'picture' in opened, `the page before the fill has its picture: ${JSON.stringify(opened)}`)
-      assert.ok(filled !== undefined && 'noPicture' in filled && checked !== undefined && 'noPicture' in checked, 'no picture was kept from the fill on, and each step without one says why')
+      assert.ok(filled !== undefined && checked !== undefined)
       for (const step of [filled, checked]) {
         const field = step.tree?.state === 'read' ? step.tree.lines.find((line) => line.role === 'textbox' && line.name === 'Token') : undefined
         assert.deepEqual([field?.valueWithheld, field?.value], [undefined, '{{password}}'], `the tree names the field and redacts its value: ${JSON.stringify(step?.tree)}`)
@@ -1478,13 +1453,6 @@ test(${JSON.stringify(names.r1StepsApps)}, { apps: ['web', 'admin'] }, async ({ 
   await expect(admin.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
 })
 
-test(${JSON.stringify(names.r1StepsCopied)}, { apps: ['web'] }, async ({ web }) => {
-  await web.goto('/copied')
-  await web.getByLabel('Token').fill(secret('password'))
-  await web.getByRole('button', { name: 'Copy' }).click()
-  await expect(web.getByTestId('status')).toHaveText('Signed in', { timeout: 300 })
-})
-
 test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async ({ web, admin }) => {
   await Promise.all([web.goto('/web'), admin.goto('/admin')])
   await Promise.all([expect(web.getByRole('heading')).toHaveText('Web'), expect(web.getByRole('button')).toHaveText('Web')])
@@ -1498,7 +1466,6 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
       '/key-shown': stepsPage(`<h1>Key ${stepsKey}</h1><label>Token <input data-testid="token"></label>`),
       '/shown': shownPage,
       '/seen': stepsPage(`<h1>Token ${password}</h1>`),
-      '/copied': stepsPage(`<h1 id="copy">Nothing</h1><label>Token <input id="token"></label><button onclick="copy.textContent = token.value; token.value = ''">Copy</button>`),
       '/web': stepsPage('<h1>Web</h1><button>Web</button>'),
       '/admin': stepsPage('<h1>Admin</h1>'),
     })
@@ -1520,16 +1487,11 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
       assert.ok(read.ok, `the failed attempt kept its steps: ${JSON.stringify(read)}`)
       return read.value.steps
     }
-    const reasons = (steps: StepsRecord['steps']): string[] => steps.map((step) => ('picture' in step ? 'picture' : step.noPicture))
-    const shown = 'The page showed a secret in its text, so Retest kept no picture.'
     const reported = await runCli(t, ['report', run.output], { env: { NO_COLOR: '1' } })
     assert.equal(reported.exit.code, 0, reported.stderr)
 
     await t.test(names.r1StepsLate, async () => {
-      const [opened, ...rest] = await stepsOf(names.r1StepsLate)
-      assert.deepEqual(reasons(opened === undefined ? [] : [opened]), ['The page showed a secret the run learned later, so Retest kept no picture.'], 'the step before the fill keeps no picture')
-      assert.equal(rest.length, 2, 'one step for the fill and one for the check')
-      assert.ok(rest.every((step) => 'noPicture' in step), `no step from the fill on keeps a picture: ${JSON.stringify(reasons(rest))}`)
+      assert.equal((await stepsOf(names.r1StepsLate)).length, 3, 'one step for the goto, one for the fill and one for the check')
       assert.ok(existsSync(join(run.output, 'report.html')), 'the HTML report was written, and is searched with the rest')
       assert.deepEqual(filesHolding(run.output, stepsKey, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run or its report holds the value')
     })
@@ -1537,16 +1499,7 @@ test(${JSON.stringify(names.stepsSideBySide)}, { apps: ['web', 'admin'] }, async
     await t.test(names.r1StepsApps, async () => {
       const steps = await stepsOf(names.r1StepsApps)
       assert.deepEqual(steps.map((step) => step.app), ['web', 'web', 'admin', 'admin'])
-      assert.ok('picture' in (steps[0] ?? {}), 'the page before the fill has its picture')
-      assert.deepEqual(reasons(steps.slice(2)), [shown, shown], 'the second app keeps no picture of the page that shows the secret')
       assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run or its report holds the value')
-    })
-
-    await t.test(names.r1StepsCopied, async () => {
-      const steps = await stepsOf(names.r1StepsCopied)
-      assert.equal(steps.length, 4, 'one step for the goto, the fill, the copy and the check')
-      assert.ok('picture' in (steps[0] ?? {}), 'the page before the fill has its picture')
-      assert.deepEqual(reasons(steps.slice(2)), [shown, shown], 'no step from the copy on keeps a picture')
     })
 
     await t.test(names.stepsSideBySide, async () => {

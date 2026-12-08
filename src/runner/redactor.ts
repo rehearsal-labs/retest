@@ -23,7 +23,7 @@ type Known = { value: string; placeholder: string }
 // a test asked an inbox for, are free text. Page titles are free text too, under `titleKeys`. Identifiers Retest makes
 // itself (ids, names, test ids, variants, file paths) are never rewritten. A config's lock names are written by a
 // person too, and travel with every attempt that holds them.
-const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer'])
+const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer', 'names'])
 
 // A host writes a check's text, name and path itself, and holds the run's secrets, so each is free text wherever
 // a check is recorded. The page is still asked for the text, and the path still matched, as written. A locator's
@@ -132,8 +132,8 @@ export class Redactor {
 
   /**
    * An answer for the test file's process with the page text in it redacted: an observation, an address, the page
-   * the command went to, whose title is also cleaned and cut to the length Retest records, a request's response, or a
-   * failure.
+   * the command went to, whose title is also cleaned and cut to the length Retest records, a request's response, what
+   * a call of cookies or storage returned, or a failure.
    */
   redactCommandResult(result: CommandResult): CommandResult {
     if (!result.ok) return { ok: false, failure: this.redactFailure(result.failure) }
@@ -149,6 +149,7 @@ export class Redactor {
       const response = { url: this.redact(url), status, statusText: this.redact(statusText), headers: redactedHeaders, body: this.redact(body) }
       return { ...result, response, ...page }
     }
+    if (result.kind === 'storage' && result.value !== undefined && this.active) return { ...result, value: JSON.stringify(JSON.parse(result.value, (_key, item: unknown) => (typeof item === 'string' ? this.redact(item) : item))), ...page }
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
   }
 

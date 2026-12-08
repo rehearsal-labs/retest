@@ -8,6 +8,7 @@ For every command and flag, see [CLI reference](reference/cli.md).
 
 ```sh
 npx retest run                              # every .retest.ts file under the current folder
+npx retest run tests                        # every .retest.ts file under a folder
 npx retest run tests/tasks.retest.ts        # one file
 npx retest run tests/tasks.retest.ts:22     # the test, test.for or test.describe on line 22
 npx retest run tests/tasks.retest.ts:22#2   # row 2 of a test.for (counted from 1)

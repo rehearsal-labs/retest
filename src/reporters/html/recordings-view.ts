@@ -54,13 +54,12 @@ function factsView(recording: RecordingRecord): Markup {
   const rows: [string, string][] = []
   const capture = [...(recording.source === undefined ? [] : [recording.source]), ...(recording.mode === undefined ? [] : [recording.mode])]
   if (capture.length > 0) rows.push(['Captured by', capture.join(', ')])
-  const { video, frames, withheld } = recording
+  const { video, frames } = recording
   if (video !== undefined) rows.push(['Video', `${video.codec} in ${video.container}, ${video.width}×${video.height}, ${video.fps} fps, ${video.outputFrames} frames, ${formatDuration(video.durationUs / 1000)}`])
   if (frames !== undefined) {
-    const lost = [`${frames.dropped} dropped`, `${frames.notSent} not sent`, `${frames.withheld} withheld by the pixel policy`, `${frames.refused} refused`].filter((part) => !part.startsWith('0 '))
+    const lost = [`${frames.dropped} dropped`, `${frames.notSent} not sent`, `${frames.refused} refused`].filter((part) => !part.startsWith('0 '))
     rows.push(['Frames', `${frames.delivered} delivered, ${frames.sent} sent${lost.length === 0 ? '' : `, ${lost.join(', ')}`}`])
   }
-  if (withheld !== undefined && withheld.stretches > 0) rows.push(['Withheld', `${withheld.stretches} ${withheld.stretches === 1 ? 'stretch' : 'stretches'}, ${formatDuration(withheld.durationUs / 1000)} in all, while a secret may have been on screen`])
   rows.push(['Session', recording.sessionId])
   return html`<dl class="check-lines">${rows.map(([label, value]) => html`<dt>${label}</dt><dd class="words">${value}</dd>`)}</dl>`
 }

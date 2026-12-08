@@ -160,7 +160,8 @@ function isUsable(state: DiagnosticsPartRecord | undefined): boolean {
 
 function describeState(state: DiagnosticsPartRecord | undefined): string {
   if (state === undefined) return 'not selected'
-  return state.reason === undefined ? state.state : `${state.state}, ${state.reason}`
+  const words = state.state.replaceAll('_', ' ')
+  return state.reason === undefined ? words : `${words}, ${state.reason}`
 }
 
 function partialReason(include: readonly DiagnosticsPart[], states: Built['states'], omitted: number): string {

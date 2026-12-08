@@ -82,7 +82,7 @@ const options = {
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
   strict: flag('Fail the run on a rule\'s warning, even when the config says strict: false.\nA run is strict by default'),
-  'no-strict': flag('Let a test with a rule\'s warning pass the run with exit 0.\nRun a test that asks for raw Playwright access'),
+  'no-strict': flag('Let a test with a rule\'s warning pass the run with exit 0'),
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
@@ -113,7 +113,7 @@ export const runCommand: Command = {
   options,
   notes: [
     'Exit codes: 0 every test passed or was unsteady, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
-    'A test that passed with a rule\'s warning fails the run with exit 2. A test that checked nothing on the page gets such a warning. A test that asks for raw Playwright access does not run. --no-strict, or strict: false in the config, lets such a run exit 0. The warnings are still printed. An advisory AI check\'s warning never stops a run.',
+    'A test that passed with a rule\'s warning fails the run with exit 2. A test that checked nothing on the page gets such a warning. --no-strict, or strict: false in the config, lets such a run exit 0. The warnings are still printed. A test with raw Playwright access runs too, and its pass is listed as passed with raw access. An advisory AI check\'s warning never stops a run.',
   ].join('\n'),
   async run(args, dependencies) {
     const parsed = parseArguments(options, args)
@@ -229,10 +229,10 @@ function recordingOverride(mode: string | undefined, configured: RecordingSettin
   if (mode === undefined) return undefined
   if (mode === 'off') {
     if (configured?.required === true) throw new UsageError('--record off cannot go with recording.required: true in the config. Remove --record off, or set recording.required to false.')
-    return configured === undefined ? { record: false } : { nativeWithholding: configured.nativeWithholding, record: false }
+    return { record: false }
   }
   const apps = configured === undefined || configured.apps.size === 0 ? {} : { apps: Object.fromEntries(configured.apps) }
-  const kept = configured === undefined ? {} : { nativeWithholding: configured.nativeWithholding, fps: configured.fps, size: configured.size, required: configured.required, ...apps }
+  const kept = configured === undefined ? {} : { fps: configured.fps, size: configured.size, required: configured.required, ...apps }
   return { ...kept, record: true, keep: mode === 'on-failure' ? 'failures' : 'all' }
 }
 
@@ -387,7 +387,7 @@ function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall 
   if (where === undefined || more.length > 0) throw new UsageError('--keep runs one test. Name its file and the line its test( starts on, such as tests/checkout.retest.ts:3.')
   const named = readFileArguments(cwd, [where])
   const [file] = named.files
-  if (file === undefined) throw new UsageError(`${where} names no test file.`)
+  if (file === undefined || named.files.length > 1) throw new UsageError('--keep runs one test. Name its file and the line its test( starts on, such as tests/checkout.retest.ts:3.')
   const [place] = named.locations
   const targets = parsed.list('target')
   // Each is read as an app=name pair here; the holder checks the pairs against the config it reads.
