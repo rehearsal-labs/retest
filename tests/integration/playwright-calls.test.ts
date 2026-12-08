@@ -22,6 +22,8 @@ const engine = engineUnderTest()
 const token = 'Api-Token-Q7m2Kx9w'
 const cookieValue = 'Consent-Cookie-7Qx'
 const itemValue = 'Theme-Dark-3Kd'
+// A state file that is not JSON, short enough that a JSON error would quote all of it.
+const badState = 'Qz-Cookie-9'
 
 const page = String.raw`<!doctype html><meta charset="utf-8"><title>Calls</title>
 <div data-testid="pad" style="position: absolute; left: 0; top: 0; width: 300px; height: 300px"></div>
@@ -183,6 +185,8 @@ test('reads and sets cookies and storage', async ({ page }) => {
   expect(await page.sessionStorage.items()).toEqual([{ name: 'tab', value: 'two' }])
   const state = await page.context().storageState({ path: 'states/saved.json' })
   expect(state.cookies.map((cookie) => cookie.value === '${cookieValue}')).toEqual([true])
+  await page.context().storageState({ path: '' })
+  await page.context().storageState(null)
   await page.context().clearCookies({ name: /^cons/ })
   await page.localStorage.removeItem('theme')
   await page.sessionStorage.clear()
@@ -195,9 +199,36 @@ test('reads and sets cookies and storage', async ({ page }) => {
   expect(await page.localStorage.getItem('theme') === '${itemValue}').toBe(true)
 })
 
-test('refuses a secret in a storage item', async ({ page }) => {
+test('refuses a secret in a session storage item', async ({ page }) => {
   await page.goto('/')
-  await page.localStorage.setItem('token', secret('apiToken'))
+  await page.sessionStorage.setItem('token', secret('apiToken'))
+})
+
+test('refuses a secret in a cookie', async ({ page }) => {
+  await page.goto('/')
+  await page.context().addCookies([{ name: 'token', value: secret('apiToken'), url: page.url() }])
+})
+
+test('refuses a secret in a state', async ({ page }) => {
+  await page.context().setStorageState({ cookies: [{ name: 'token', value: secret('apiToken'), domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }], origins: [] })
+})
+
+test('writes a cookie named as a secret by its placeholder', async ({ page }) => {
+  await page.goto('/')
+  await page.context().addCookies([{ name: '${token}', value: 'plain', url: page.url() }])
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+test('refuses a state file that is not there', async ({ page }) => {
+  await page.context().setStorageState('states/missing.json')
+})
+
+test('refuses a state file that is not JSON', async ({ page }) => {
+  await page.context().setStorageState('states/broken.json')
+})
+
+test('refuses a state Playwright cannot set', async ({ page }) => {
+  await page.context().setStorageState({ cookies: [{ name: 'a', value: 'b' }], origins: [] })
 })
 `
 
@@ -248,6 +279,7 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(url)}`)}, bare: ${engine.target()} }, defaultApp: 'web', secrets: { apiToken: env('RETEST_E2E_API_TOKEN') } }`),
     'tests/calls.retest.ts': tests,
+    'tests/states/broken.json': badState,
   })
   const run = await runProject(t, root, { env: { ...engine.environment, RETEST_E2E_API_TOKEN: token }, timeouts: budgets() })
 
@@ -296,15 +328,19 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
     assert.equal(said('refuses the innerText of an element that is not HTML'), "locator('#icon').allInnerTexts() cannot read locator('#icon'): a matched element is not an HTML element, so it has no innerText.")
   })
 
-  await t.test('a cookie or storage step names its cookies and items, never a value, and a secret goes in neither', () => {
-    const steps = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'storage')
-    const lines = steps.map((event) => [describeActionCall(event), ...actionNotes(event)].join(', '))
-    assert.deepEqual(lines, [
+  await t.test('a cookie or storage step names its cookies and items, never a value; a secret or a bad state file is refused in a sentence', () => {
+    const lines = (name: string): string[] => {
+      const steps = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'storage' && event.testId === testNamed(run, name).testId)
+      return steps.map((event) => [describeActionCall(event), ...actionNotes(event)].join(', '))
+    }
+    assert.deepEqual(lines('reads and sets cookies and storage'), [
       'page.context().addCookies(), 1 cookie: consent',
       'page.localStorage.setItem(), 1 item: theme',
       'page.sessionStorage.setItem(), 1 item: tab',
       'page.localStorage.getItem(), 1 item: theme',
       'page.sessionStorage.items(), 1 item: tab',
+      'page.context().storageState(), 1 cookie: consent',
+      'page.context().storageState(), 1 cookie: consent',
       'page.context().storageState(), 1 cookie: consent',
       'page.context().clearCookies()',
       'page.localStorage.removeItem(), 1 item: theme',
@@ -318,8 +354,19 @@ test(`the mouse, the clock, requests and reads run on a real page under the rule
     const locked = (paths: readonly string[]) => t.diagnostic(`locked: ${paths.join(', ')}`)
     assert.deepEqual(filesHolding(run.output, cookieValue, locked), [], 'no file of the run holds the cookie value')
     assert.deepEqual(filesHolding(run.output, itemValue, locked), [], 'no file of the run holds the item value')
-    const refused = failureOf(run, 'refuses a secret in a storage item')
-    assert.deepEqual([refused.class, refused.message], ['usage', 'page.localStorage.setItem() cannot take a secret(). Sign in once in test.setup(), and start the test from that state with { state }.'])
+    assert.deepEqual(lines('writes a cookie named as a secret by its placeholder'), ['page.context().addCookies(), 1 cookie: {{apiToken}}'])
+    const instead = 'Sign in once in test.setup(), and start the test from that state with { state }.'
+    const refusals = ['refuses a secret in a session storage item', 'refuses a secret in a cookie', 'refuses a secret in a state', 'refuses a state file that is not there', 'refuses a state file that is not JSON']
+    assert.deepEqual(refusals.map((name) => [failureOf(run, name).class, failureOf(run, name).message]), [
+      ['usage', `page.sessionStorage.setItem() cannot take a secret(). ${instead}`],
+      ['usage', `page.context().addCookies() cannot take a secret(). ${instead}`],
+      ['usage', `page.context().setStorageState() cannot take a secret(). ${instead}`],
+      ['usage', 'page.context().setStorageState() could not read states/missing.json: the file is not there.'],
+      ['usage', 'page.context().setStorageState() could not read states/broken.json: the file is not JSON.'],
+    ])
+    assert.deepEqual(filesHolding(run.output, badState, locked), [], "no file of the run holds the bad state file's content")
+    const unset = failureOf(run, 'refuses a state Playwright cannot set')
+    assert.match(`${unset.class} ${unset.message}`, /^usage Could not call page\.context\(\)\.setStorageState\(\): Error setting storage state: [^\n]*[^.\n]\.$/)
   })
 
   await t.test('R1: a secret goes only to its origin and never in data, and its value reaches no file of the run', () => {

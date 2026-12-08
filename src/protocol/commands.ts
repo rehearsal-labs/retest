@@ -31,10 +31,9 @@ export const typedAs = ['keys', 'text'] as const
 
 export type TypedAs = (typeof typedAs)[number]
 
-/** The members of Playwright's `page.mouse` and `page.clock` a test calls, by their own names. */
+/** The members of Playwright's `page.mouse`, `page.clock`, cookies and storage a test calls, by their own names. */
 export const mouseMethods = ['move', 'down', 'up', 'click', 'dblclick', 'wheel'] as const
 export const clockMethods = ['install', 'fastForward', 'runFor', 'pauseAt', 'resume', 'setFixedTime', 'setSystemTime'] as const
-/** The members of Playwright's context for cookies and storage, and of a page's `localStorage` and `sessionStorage`. */
 export const storageMethods = ['cookies', 'addCookies', 'clearCookies', 'storageState', 'setStorageState', 'localStorage.getItem', 'localStorage.setItem', 'localStorage.removeItem', 'localStorage.clear', 'localStorage.items', 'sessionStorage.getItem', 'sessionStorage.setItem', 'sessionStorage.removeItem', 'sessionStorage.clear', 'sessionStorage.items'] as const
 
 /** The options of `page.request`. `secrets` names each header, form field or query parameter the runner fills in. */
@@ -122,12 +121,11 @@ export type PageCommand =
   | { kind: 'focus'; locator: LocatorRecipe }
   | { kind: 'blur'; locator: LocatorRecipe }
   | { kind: 'scrollIntoView'; locator: LocatorRecipe }
-  /** `page.mouse`, `page.clock` and `page.request` as the test called them. A wheel's `x` and `y` are its distance. */
+  /** Playwright's mouse, clock, requests, cookies and storage as the test called them. A wheel's `x` and `y` are its distance. */
   | { kind: 'mouse'; method: (typeof mouseMethods)[number]; x?: number; y?: number; button?: MouseButton; clickCount?: number; delay?: number; steps?: number }
   | { kind: 'clock'; method: (typeof clockMethods)[number]; time?: number | string }
   | { kind: 'request'; method: string; url: string; options?: ApiRequestRecord }
-  /** A call of cookies or storage, with the test's arguments as JSON. `names` names what it gave or read, never a value. */
-  | { kind: 'storage'; method: (typeof storageMethods)[number]; args?: string; names?: string[] }
+  | { kind: 'storage'; method: (typeof storageMethods)[number]; args?: string }
   /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts; near?: true }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
@@ -248,7 +246,6 @@ export type CommandResult =
   | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; masks?: boolean; page?: PageFacts }
   | { ok: true; kind: 'focus' | 'blur' | 'scrollIntoView' | 'mouse' | 'clock'; page?: PageFacts }
   | { ok: true; kind: 'request'; response: ApiResponseRecord; page?: PageFacts }
-  /** What a call of cookies or storage returned, as JSON. */
   | { ok: true; kind: 'storage'; value?: string; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; values?: string[]; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
@@ -359,7 +356,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('mouse'), method: s.enum(mouseMethods), x: s.optional(s.number()), y: s.optional(s.number()), button: s.optional(mouseButtonSchema), ...mouseCounts }),
   s.object({ kind: s.literal('clock'), method: s.enum(clockMethods), time: s.optional(s.union([s.number(), s.string()])) }),
   s.object({ kind: s.literal('request'), method: s.string(), url: s.string(), options: s.optional(requestOptionsSchema) }),
-  s.object({ kind: s.literal('storage'), method: s.enum(storageMethods), args: s.optional(s.string()), names: s.optional(s.array(s.string())) }),
+  s.object({ kind: s.literal('storage'), method: s.enum(storageMethods), args: s.optional(s.string()) }),
   s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema), near: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
   s.object({

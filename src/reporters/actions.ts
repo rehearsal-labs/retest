@@ -4,7 +4,6 @@ import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { pointerOptionsOf } from '../protocol/pointer.ts'
 import { parse } from '../protocol/schema.ts'
-import { listWords } from '../shared/list-words.ts'
 import { plural, printable } from './format.ts'
 
 /** An action as the parent recorded it, whether it completed or failed. */
@@ -13,9 +12,9 @@ export type ActionEvent = EventOfType<'action.completed'> | EventOfType<'action.
 /**
  * An action as the test wrote it, for the actions whose kind and locator do not say what they did: a press with its
  * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close, a
- * call of page.mouse, page.clock or page.request, and a click, a double click, a tap or a hover with the pointer
- * options it went with. Undefined for any other action, and for an event without what the call needs, which a report
- * then names by its kind and locator.
+ * call of page.mouse, page.clock, page.request, cookies or storage, and a click, a double click, a tap or a hover with
+ * the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which
+ * a report then names by its kind and locator.
  *
  * @example describeWrittenAction(event) // "getByLabel('Country').select('Canada')"
  */
@@ -63,7 +62,8 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
     case 'clock':
     case 'request':
     case 'storage': {
-      const read = parse(pageCommandSchema, { kind: event.command, ...event.call })
+      // The names a storage step holds are its record's, not its command's.
+      const read = parse(pageCommandSchema, { kind: event.command, ...Object.fromEntries(Object.entries(event.call ?? {}).filter(([key]) => key !== 'names')) })
       return read.ok ? read.value : undefined
     }
     default:
@@ -85,8 +85,8 @@ const settled: Partial<Record<ActionKind, string>> = { select: 'selected', check
  */
 export function actionNotes(event: ActionEvent): string[] {
   if (event.changed === false) return [`already ${settled[event.command] ?? 'as asked'}, sent nothing`]
-  const names = event.call?.names ?? []
-  const stored = names.length === 0 ? [] : [`${plural(names.length, event.call?.method.includes('.') === true ? 'item' : 'cookie')}: ${listWords(names.map(printable), 'and')}`]
+  const names = event.call?.names
+  const stored = names === undefined ? [] : [`${plural(names.length, event.call?.method.includes('.') === true ? 'item' : 'cookie')}: ${names.map(printable).join(', ')}`]
   return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : []), ...stored, ...guardNotes(event)]
 }
 

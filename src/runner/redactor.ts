@@ -149,7 +149,7 @@ export class Redactor {
       const response = { url: this.redact(url), status, statusText: this.redact(statusText), headers: redactedHeaders, body: this.redact(body) }
       return { ...result, response, ...page }
     }
-    if (result.kind === 'storage' && result.value !== undefined) return { ...result, value: JSON.stringify(JSON.parse(result.value, (_key, item: unknown) => (typeof item === 'string' ? this.redact(item) : item))), ...page }
+    if (result.kind === 'storage' && result.value !== undefined && this.active) return { ...result, value: JSON.stringify(JSON.parse(result.value, (_key, item: unknown) => (typeof item === 'string' ? this.redact(item) : item))), ...page }
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
   }
 

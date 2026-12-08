@@ -6,7 +6,7 @@ import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
 import { pointerOptionsOf } from '../../protocol/pointer.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
-import { isPlainObject, s } from '../../protocol/schema.ts'
+import { isPlainObject, jsonOf, s } from '../../protocol/schema.ts'
 import { deliver, deliverUnguarded, pageFactsNow, sentFailure, thrownFailure } from './actions.ts'
 import { readInPlaywrightWorld } from './actions-world.ts'
 import { isTimeout, playwrightErrorText } from './errors.ts'
@@ -73,15 +73,7 @@ function sendMouse(mouse: Page['mouse'], command: CallCommand<'mouse'>): Promise
 export async function clockCommand(session: PageSession, command: CallCommand<'clock'>, call: Call, action: string): Promise<CommandResult> {
   const run = clockCall(session.page.clock, command)
   if (run === undefined) return { ok: false, failure: { class: 'usage', message: `Could not ${action}: give the call a time.` } }
-  try {
-    await call.handOver(() => call.within(run()))
-    return { ok: true, kind: 'clock' }
-  } catch (error) {
-    // Playwright's clock refuses a time or a state it cannot take, such as a time in the past, before it changes anything.
-    const failure = await thrownFailure(session, call, error, action, undefined)
-    if (failure.class !== 'outcome_unknown') return { ok: false, failure }
-    return { ok: false, failure: { class: 'usage', message: `Could not ${action}: ${playwrightErrorText(error)}. Check the time given to the clock.` } }
-  }
+  return handedOver({ session, call, action }, run, () => ({ ok: true, kind: 'clock' }), ' Check the time given to the clock.')
 }
 
 function clockCall(clock: Page['clock'], { method, time }: CallCommand<'clock'>): (() => Promise<void>) | undefined {
@@ -93,20 +85,30 @@ function clockCall(clock: Page['clock'], { method, time }: CallCommand<'clock'>)
 
 /**
  * Reads or sets the context's cookies and storage, or the page's local or session storage, as the test called it, with
- * the test's arguments, which Playwright checks. A clearCookies() filter's RegExp came as its pattern and flags.
+ * the test's arguments, which Playwright checks. A clearCookies() filter's RegExp came as its pattern and flags. The
+ * test's process reads and writes a state file, so the parent takes no path and touches no file.
  */
 export async function storageCommand(session: PageSession, { method, args = '[]' }: CallCommand<'storage'>, call: Call, action: string): Promise<CommandResult> {
-  const given: unknown[] = JSON.parse(args, (_key, value: unknown) => (method === 'clearCookies' && isPlainObject(value) && typeof value['pattern'] === 'string' && typeof value['flags'] === 'string' ? new RegExp(value['pattern'], value['flags']) : value))
-  const [area, member] = method.split('.')
+  const given = jsonOf(args, (_key, value: unknown) => (method === 'clearCookies' && isPlainObject(value) && typeof value['pattern'] === 'string' && typeof value['flags'] === 'string' ? new RegExp(value['pattern'], value['flags']) : value))
+  if (!Array.isArray(given) || (method === 'setStorageState' && typeof given[0] === 'string')) return { ok: false, failure: { class: 'usage', message: `Could not ${action}: its arguments did not come as the test's process sends them.` } }
+  if (method === 'storageState' && isPlainObject(given[0])) given[0] = { ...given[0], path: undefined }
+  const [area, member = method] = method.split('.')
   const owner = area === 'localStorage' || area === 'sessionStorage' ? session.page[area] : session.context
+  const answered = (value: unknown): CommandResult => ({ ok: true, kind: 'storage', ...(value === undefined ? {} : { value: JSON.stringify(value) }) })
+  return handedOver({ session, call, action }, async () => Reflect.apply(Reflect.get(owner, member), owner, given), answered)
+}
+
+// A call handed over to Playwright. Playwright refuses an argument it cannot take, such as a clock time in the past,
+// before it changes anything, so that fails as the test's usage, with the reason Playwright gave, which may be on its
+// second line. A call out of time stays unknown (R4).
+async function handedOver({ session, call, action }: { session: PageSession; call: Call; action: string }, work: () => Promise<unknown>, answered: (value: unknown) => CommandResult, todo = ''): Promise<CommandResult> {
   try {
-    const value: unknown = await call.handOver(() => call.within(Promise.resolve(Reflect.apply(Reflect.get(owner, member ?? method), owner, given))))
-    return { ok: true, kind: 'storage', ...(value === undefined ? {} : { value: JSON.stringify(value) }) }
+    return answered(await call.handOver(() => call.within(work())))
   } catch (error) {
-    // Playwright refuses an argument it cannot take before it changes anything. A call out of time stays unknown (R4).
     const failure = await thrownFailure(session, call, error, action, undefined)
-    if (failure.class !== 'outcome_unknown' || isTimeout(error)) return { ok: false, failure }
-    return { ok: false, failure: { class: 'usage', message: `Could not ${action}: ${playwrightErrorText(error)}.` } }
+    if (failure.class !== 'outcome_unknown') return { ok: false, failure }
+    const reason = playwrightErrorText(error instanceof Error ? new Error(error.message.replace(/^([^\n]*):\n/, '$1: ')) : error).replace(/\.$/, '')
+    return { ok: false, failure: { class: 'usage', message: `Could not ${action}: ${reason}.${todo}` } }
   }
 }
 
@@ -119,7 +121,7 @@ export async function requestCommand(session: PageSession, { method, url, option
     const response = await call.handOver((limits) => call.within(session.context.request.fetch(target.href, { ...given, method, timeout: limits.timeout })))
     try {
       if (failOnStatusCode === true && !response.ok()) return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: ${response.url().split(/[?#]/)[0]} answered ${response.status()} ${response.statusText()}.`, details: { inputSent: true } } }
-      // Cookies are credentials, so the test is never handed one the app sets.
+      // A response's cookies stay in the context, where page.context().cookies() reads them, not in its headers.
       const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => name !== 'set-cookie' && name !== 'set-cookie2'))
       return { ok: true, kind: 'request', response: { url: response.url(), status: response.status(), statusText: response.statusText(), headers, body: await call.within(response.text()) } }
     } finally {

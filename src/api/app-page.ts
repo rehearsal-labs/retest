@@ -33,7 +33,7 @@ import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
 import { leftOutForm, leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
-import { contextStorage, pageClock, pageMouse, pageRequest, pageStorage } from './page-calls.ts'
+import { pageClock, pageMouse, pageRequest, pageStorage, setStorageState, storageCall, storageState } from './page-calls.ts'
 import { route, unroute, unrouteAll } from './route.ts'
 import { Secret } from './secret.ts'
 import { waitForEvent } from './wait-for-event.ts'
@@ -353,11 +353,6 @@ export class AppPage implements Page<true> {
  */
 export class AppContext implements BrowserContext {
   readonly request: ApiRequest
-  readonly cookies: BrowserContext['cookies']
-  readonly addCookies: BrowserContext['addCookies']
-  readonly clearCookies: BrowserContext['clearCookies']
-  readonly storageState: BrowserContext['storageState']
-  readonly setStorageState: BrowserContext['setStorageState']
   readonly #run: TestRun
   readonly #app: string
 
@@ -365,13 +360,13 @@ export class AppContext implements BrowserContext {
     this.#run = run
     this.#app = app
     this.request = pageRequest({ run, app })
-    const storage = contextStorage({ run, app })
-    this.cookies = storage.cookies
-    this.addCookies = storage.addCookies
-    this.clearCookies = storage.clearCookies
-    this.storageState = storage.storageState
-    this.setStorageState = storage.setStorageState
   }
+
+  readonly cookies: BrowserContext['cookies'] = (urls) => storageCall({ run: this.#run, app: this.#app }, 'cookies', urls)
+  readonly addCookies: BrowserContext['addCookies'] = (cookies) => storageCall({ run: this.#run, app: this.#app }, 'addCookies', cookies)
+  readonly clearCookies: BrowserContext['clearCookies'] = (options) => storageCall({ run: this.#run, app: this.#app }, 'clearCookies', options)
+  readonly storageState: BrowserContext['storageState'] = (options) => storageState({ run: this.#run, app: this.#app }, options)
+  readonly setStorageState: BrowserContext['setStorageState'] = (state) => setStorageState({ run: this.#run, app: this.#app }, state)
 
   route(pattern: unknown, answer: unknown): Promise<void> {
     return route({ run: this.#run, app: this.#app, scope: 'context' }, pattern, answer)

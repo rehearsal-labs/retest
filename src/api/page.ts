@@ -279,14 +279,9 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * @example const response = await page.request.post('/api/tasks', { data: { title: 'Milk' } })
    */
   readonly request: ApiRequest
-  /**
-   * Reads and sets the page's `localStorage` for its current origin, as Playwright does. A step names each item, never
-   * its value.
-   *
-   * @example await page.localStorage.setItem('theme', 'dark')
-   */
+  /** The page's `localStorage` for its current origin, as Playwright's. A step names each item, never its value. */
   readonly localStorage: WebStorage
-  /** Reads and sets the page's `sessionStorage` for its current origin, as `localStorage` does. */
+  /** The page's `sessionStorage` for its current origin, as Playwright's. A step names each item, never its value. */
   readonly sessionStorage: WebStorage
   /**
    * Turns the mouse wheel once at the centre of the viewport, by `x` and `y` CSS pixels. It passes once the page
@@ -452,9 +447,10 @@ export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
 
 /**
  * The browser context of an app's page: the page and every page it and its popups open. Its routes answer every one of
- * them, a popup's first document included, after each page's own routes. The Playwright driver's.
+ * them, a popup's first document included, after each page's own routes. Its cookies and storage calls are Playwright's,
+ * and a step names each cookie, never its value. The Playwright driver's.
  */
-export interface BrowserContext extends Pick<PlaywrightContext, ContextStorage> {
+export interface BrowserContext extends Pick<PlaywrightContext, 'cookies' | 'addCookies' | 'clearCookies' | 'storageState' | 'setStorageState'> {
   /** The page's `request`: requests from this context, with its cookies. */
   readonly request: ApiRequest
   /**
@@ -648,12 +644,6 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
   readonly localStorage: RetestTypeError<"Retest does not support page.localStorage in an Electron app yet. Use page.localStorage on a browser's page.">
   readonly sessionStorage: RetestTypeError<"Retest does not support page.sessionStorage in an Electron app yet. Use page.sessionStorage on a browser's page.">
 }
-
-/**
- * Playwright's calls for the context's cookies and storage, with its arguments. A step names each cookie, never its
- * value. A cookie or a storage item takes no `secret()`.
- */
-export type ContextStorage = 'cookies' | 'addCookies' | 'clearCookies' | 'storageState' | 'setStorageState'
 
 /**
  * The options of a request, as Playwright names them. `data` is text, or a value Retest sends as JSON. A header, a form
