@@ -30,6 +30,8 @@ All locator and page matchers run in Retest's own process, retry until they pass
 | `expect(page).toHaveURL(url \| RegExp \| URLPattern, { ignoreCase?, timeout? })` | Whole redacted page URL matches (predicate functions refused under R6) |
 | `expect(page).toHaveTitle(title \| RegExp, { timeout? })` | Page title matches |
 
+A test reads a secret its run typed as the secret's name, so it checks a field that holds the secret `password` with `toHaveValue('{{password}}')`, never with the value.
+
 ### Negation and never-matched checks
 
 - `.not.toBeVisible()`, `.not.toBeAttached()`, `.not.toBeInViewport()`, `.not.toHaveCount(n)` and `.not.toHaveText([...])` pass when zero elements match. Every other `.not` matcher requires 1 match (0 fails `not_found`).

@@ -11,7 +11,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
-import { describeNotFoundNear, wholeTextHint } from '../shared/near-match.ts'
+import { describeNotFoundNear, secretHint, wholeTextHint } from '../shared/near-match.ts'
 import { plural, printable, quoteRecorded, statusLabel, titleWithin } from './format.ts'
 import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
 
@@ -501,7 +501,7 @@ function failureOf(call: FailedCall | undefined, failure: Failure | undefined): 
   if (call === undefined) return problem === undefined ? {} : { problem }
   const label = callLabel(call)
   if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) {
-    const hint = shown?.class === 'check_failed' && call.matcher === 'toHaveText' ? wholeTextHint(call.expected.text, call.actual.text, call.comparison) : undefined
+    const hint = shown?.class !== 'check_failed' ? undefined : (secretHint(call.matcher, call.expected, call.actual) ?? (call.matcher === 'toHaveText' ? wholeTextHint(call.expected.text, call.actual.text, call.comparison) : undefined))
     return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual), ...(hint === undefined ? {} : { hint: printable(hint) }) }
   }
   return problem === undefined ? { call: label } : { call: label, problem }

@@ -1772,6 +1772,13 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
     assert.doesNotMatch(checked.human + checked.agent + checked.trace, /toContainText|exact:\s*false|RegExp|these words/)
     assert.match(checked.trace, /hint: The received text holds the expected text/)
 
+    const secretValue = { ...checkAssertion, matcher: 'toHaveValue', locator: { by: 'label', text: 'Password' }, expected: truncateText('{{password}}'), actual: truncateText('{{password}}') } as const
+    const secretHint = `The field holds the secret "password", which a test reads as {{password}}. Check for '{{password}}'.`
+    const secret = renderBoth(cardEvents(secretValue))
+    assert.ok(secret.human.includes(`    Hint             ${secretHint}`), 'a check that compared a secret value says what to check for')
+    assert.ok(secret.agent.includes(`  hint ${secretHint}`) && secret.trace.includes('hint: The field holds the secret "password"'))
+    assert.doesNotMatch(renderBoth(cardEvents({ ...secretValue, matcher: 'not.toHaveValue' })).human, /Hint/)
+
     const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['Signed in as sam. Help', 'Lamp shop'] }
     assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Signed in as sam.' }, emptyLook), { longerText: 'Signed in as sam. Help' })
     const finderFailure: Failure = {
