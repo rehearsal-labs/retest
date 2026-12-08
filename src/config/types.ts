@@ -359,12 +359,9 @@ export type DiagnosticsConfig = {
  * - `keep`: `all` keeps every recording (the default); `failures` removes the recordings of an attempt that passed once it
  *   has finished.
  * - `fps`: the frames a second asked of the capture and given to the video, 1 to 30, 10 by default.
- * - `nativeWithholding`: withhold plain native secret fields and resume only after verified clearance; false by default.
- *   Secure native fields always keep pixels. Applies to screenshots too, even when recording is off.
  * - `size`: the video's width and height, even numbers from 16 to 4096, 1280 by 720 by default; frames are fitted inside.
  */
 export type RecordingConfig = {
-  readonly nativeWithholding?: boolean | undefined
   readonly record?: boolean | undefined
   readonly apps?: Readonly<Record<string, boolean>> | undefined
   readonly required?: boolean | undefined

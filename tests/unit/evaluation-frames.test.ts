@@ -630,18 +630,16 @@ describe('a requirement that something does not appear, over frames', () => {
 
 describe('the pixel policy for evaluation screenshots', () => {
   for (const afterCapture of [false, true]) {
-    test(`a screenshot withheld ${afterCapture ? 'while being captured' : 'before capture'} is never saved or sent`, async (t) => {
+    test(`a screenshot refused ${afterCapture ? 'by a mark set while it was taken' : 'before capture'} is never saved or sent`, async (t) => {
       const requests: Parameters<NonNullable<PagesContext['pixels']>['decide']>[0][] = []
-      let clocks = 0
       let captures = 0
       const { evaluations, calls, store, budget } = await harness(t, { screenshot: async () => {
         captures++
         return new Uint8Array(readFileSync(join(import.meta.dirname, '../../fixtures/evaluation-corpus/captures/frames/error-flash/004.png')))
       }, pixels: {
-        clock: () => 5_000_000 + clocks++ * 100,
         decide: (request) => {
           requests.push(request)
-          return afterCapture && requests.length === 1 ? { capture: true } : { capture: false, withheld: 'app_rules', message: 'The pixel policy withheld this screenshot.' }
+          return afterCapture && requests.length === 1 ? { capture: true } : { capture: false, withheld: afterCapture ? 'secret_entry' : 'app_rules', message: 'The pixel policy withheld this screenshot.' }
         },
       } })
       const record = await check(evaluations, [{ kind: 'screenshot', app: 'web' }])
@@ -650,8 +648,7 @@ describe('the pixel policy for evaluation screenshots', () => {
       assert.ok(!existsSync(join(store.directory, 'artifacts')) || readdirSync(join(store.directory, 'artifacts')).length === 0)
       assert.equal(requests.length, afterCapture ? 2 : 1)
       assert.equal(captures, afterCapture ? 1 : 0)
-      assert.deepEqual(requests[0], { identity: { testId: 'frames.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }, use: 'evaluation', source: 'chromium' })
-      if (afterCapture) assert.deepEqual(requests[1]?.span, { earliestUs: 5_000_000, arrivedUs: 5_000_100 })
+      assert.deepEqual(requests[0], { identity: { testId: 'frames.retest.ts > saves', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }, use: 'evaluation' })
     })
   }
 })

@@ -229,10 +229,10 @@ function recordingOverride(mode: string | undefined, configured: RecordingSettin
   if (mode === undefined) return undefined
   if (mode === 'off') {
     if (configured?.required === true) throw new UsageError('--record off cannot go with recording.required: true in the config. Remove --record off, or set recording.required to false.')
-    return configured === undefined ? { record: false } : { nativeWithholding: configured.nativeWithholding, record: false }
+    return { record: false }
   }
   const apps = configured === undefined || configured.apps.size === 0 ? {} : { apps: Object.fromEntries(configured.apps) }
-  const kept = configured === undefined ? {} : { nativeWithholding: configured.nativeWithholding, fps: configured.fps, size: configured.size, required: configured.required, ...apps }
+  const kept = configured === undefined ? {} : { fps: configured.fps, size: configured.size, required: configured.required, ...apps }
   return { ...kept, record: true, keep: mode === 'on-failure' ? 'failures' : 'all' }
 }
 

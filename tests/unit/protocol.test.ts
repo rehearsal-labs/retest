@@ -1425,6 +1425,16 @@ describe('result', () => {
     ],
   }
 
+  test('a run folder 0.6.0 wrote while it withheld pixels still reads: its capture.withheld event and its pixels_withheld gaps', () => {
+    const gap = { code: 'pixels_withheld', message: 'The pixel capture policy withheld 4 frames over 1 stretch.', app: 'web', sessionId: 'attempt-1:web' } as const
+    roundTrips(retestEventSchema, { ...stamp, sequence: 7, type: 'capture.withheld', ...scope, session: 'web', sessionId: 'attempt-1:web', secret: 'password', cause: 'text', fromUs: 1_200_000 })
+    const recording = { ...sample('recording.finished').recording, status: 'partial', gaps: [gap], frames: { delivered: 34, sent: 30, dropped: 0, notSent: 0, withheld: 4, refused: 0 }, withheld: { stretches: 1, durationUs: 400_000 } } as const
+    const [file] = result.files
+    assert.ok(file !== undefined)
+    const tests = file.tests.map((each, index) => (index === 1 ? { ...each, evidenceStatus: { state: 'partial', gaps: [gap] }, recordings: [recording] } : each))
+    roundTrips(runResultSchema, { ...result, files: [{ ...file, tests }, ...result.files.slice(1)] })
+  })
+
   test('a full result survives a JSON round trip, with or without a browser or a failure of its own', () => {
     roundTrips(runResultSchema, result)
     roundTrips(runResultSchema, { ...result, browser: null })

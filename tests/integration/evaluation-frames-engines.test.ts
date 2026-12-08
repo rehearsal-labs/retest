@@ -24,7 +24,7 @@ import { AttemptEvaluations } from '../../src/evaluation/attempt.ts'
 import { CallBudget, defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
 import { pngSize } from '../../src/evaluation/evidence.ts'
 import { Judges } from '../../src/evaluation/judges.ts'
-import { CaptureSuspension, microsecondsSince, recordSource } from '../../src/media/capture.ts'
+import { microsecondsSince, recordSource } from '../../src/media/capture.ts'
 import { discoverPlaywrightMedia, startPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { evaluationRecordSchema } from '../../src/protocol/evaluation.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
@@ -365,8 +365,7 @@ for (const engine of frameEngines) {
         return started
       },
     }
-    const suspension = new CaptureSuspension()
-    const delivered: { timestampUs: number; earliestUs: number | undefined; atUs: number; withheld: boolean }[] = []
+    const delivered: { timestampUs: number; earliestUs: number | undefined; atUs: number }[] = []
     const source = hasFrameSource(page) ? page.frameSource(identity) : assert.fail('the page gives frames of its own')
     const traced: FrameSource = {
       name: source.name,
@@ -376,7 +375,7 @@ for (const engine of frameEngines) {
       start: (options) => source.start({
         ...options,
         deliver: (frame) => {
-          delivered.push({ timestampUs: frame.timestampUs, earliestUs: frame.earliestUs, atUs: clockUs(), withheld: suspension.suspended })
+          delivered.push({ timestampUs: frame.timestampUs, earliestUs: frame.earliestUs, atUs: clockUs() })
           options.deliver(frame)
         },
       }),
@@ -395,7 +394,6 @@ for (const engine of frameEngines) {
       stopTimeoutMs: defaultTimeouts.cleanup,
       finishTimeoutMs: 30_000,
       signal: stop.signal,
-      suspension,
     })
     for (let waited = 0; held.started === undefined && waited < defaultTimeouts.setup / 100; waited++) await delay(100)
     assert.ok(held.started === true, 'the recording started')
@@ -464,43 +462,6 @@ for (const engine of frameEngines) {
       for (const id of pending) assert.ok(!sentIds.has(id), `the pending frame ${id} was not sent`)
       assert.notEqual(record.verdict, 'pass')
       if (calls.length > 0) assert.deepEqual([record.criteria[0]?.rule, record.criteria[0]?.judgeVerdict], ['frames_incomplete', 'pass'])
-    })
-
-    const hiddenFrom = clockUs()
-    await act(page, 'fill', 'Release checklist')
-    await act(page, 'click')
-    await delay(150)
-    suspension.suspend()
-    await delay(1500)
-    suspension.resume()
-    await delay(300)
-    spans['hidden'] = { fromUs: hiddenFrom, toUs: clockUs() }
-    await act(page, 'fill', 'Typed after hidden, with the resumed capture window')
-    await delay(600)
-    await act(page, 'fill', 'Another safe paint after resume')
-    await delay(600)
-
-    await t.test('fresh post-resume paints enter the store while frames crossing the closed withheld stretch stay refused', async () => {
-      const resumed = delivered.filter((frame) => frame.atUs > (spans['hidden']?.toUs ?? Infinity))
-      assert.ok(resumed.length > 0, 'the page delivered frames after resume')
-      const safe = resumed.filter((frame) => (frame.earliestUs ?? 0) > (spans['hidden']?.toUs ?? Infinity))
-      assert.ok(safe.length > 0, 'the possible paint window advances beyond the withheld stretch')
-      const direct = await recorded.frames({ fromUs: spans['hidden']?.toUs ?? 0, toUs: clockUs(), maxFrames: 64, maxWidth: 4096, maxHeight: 4096 }, 10_000)
-      assert.ok(direct.frames.some((frame) => safe.some((seen) => seen.timestampUs === frame.captureUs)), 'the media store kept a fresh safe post-resume frame')
-    })
-
-    await t.test("a stretch the pixel policy withheld keeps the judge's pass from counting, and says so", async (sub) => {
-      const { evaluations, calls } = frameHarness(sub, identity, appPage, recordings, clockMs)
-      const record = await checkFrames(evaluations, [{ kind: 'recording', app: 'web', step: 'hidden' }])
-      const [evidence] = record.evidence
-      assert.ok(evidence !== undefined)
-      assert.equal(evidence.status, 'partial')
-      assert.ok((evidence.stretches ?? []).some((stretch) => stretch.captureGaps.includes('pixels_withheld')), JSON.stringify(evidence.stretches))
-      assert.match(evidence.reason ?? '', /with a gap the capture reported/)
-      assert.equal(calls.length, 1)
-      assert.ok(calls[0]?.frames?.[0]?.stretches.some((stretch) => stretch.why.includes('the capture reported a gap (pixels_withheld)')))
-      assert.deepEqual([record.verdict, record.criteria[0]?.verdict, record.criteria[0]?.rule, record.criteria[0]?.judgeVerdict], ['inconclusive', 'inconclusive', 'frames_incomplete', 'pass'])
-      assert.equal(record.failure?.class, 'evaluation_inconclusive')
     })
 
     await t.test("a judge's absence pass over frames is inconclusive, however complete they are", async (sub) => {
