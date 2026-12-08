@@ -1,6 +1,7 @@
-# Retest's own checks on Linux: Node.js 24 on Debian 13 with Google Chrome, Debian's Chromium and Playwright's builds,
-# run as a non-root user with Chrome's sandbox on. Start it with docker/linux/run.sh, which passes the seccomp profile,
-# --init and --cap-drop ALL; docs/guide.md explains them.
+# Retest's own test image, for Retest's checks on Linux: Node.js 24 on Debian 13 with Google Chrome, Debian's Chromium
+# and Playwright's builds, run as a non-root user with Chrome's sandbox on. It is not a base for a project's tests; the
+# Dockerfile for those is in docs/ci.md, "Run in a Docker container", which also explains the seccomp profile, --init
+# and --cap-drop ALL. In Retest's repository, docker/linux/run.sh builds this image and starts it with those three.
 FROM node:24-trixie-slim
 
 # Google Chrome is the browser chrome() finds, and Debian's Chromium is the second, plain Chromium build the
