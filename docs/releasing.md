@@ -234,7 +234,7 @@ npm ci --ignore-scripts && npm run generate && npx --no-install wrangler dev --e
 
 npm publishes the root `package.json` of the promoted commit, with the version written in.
 
-- `files` ships `dist`, the shipped user pages under `docs/`, `skill/`, the `supervisor` Rust crate sources, lock file and `supervisor/NOTICES`, `LICENSE` and `NOTICE`. npm also adds `package.json` and `README.md`.
+- `files` ships `dist`, the shipped user pages under `docs/`, `skill/`, the `crates/supervisor` Rust crate sources, lock file and `crates/supervisor/NOTICES`, `LICENSE` and `NOTICE`. npm also adds `package.json` and `README.md`.
 - `bin` is `dist/cli/main.js`, with no leading `./`. npm 11 removes a bin path written with `./` when it publishes, and the package then installs no `retest` command.
 - `repository` names `rehearsal-labs/retest`. npm rejects a provenance statement whose repository differs from the manifest's.
 - `publishConfig` sets public access and provenance. A publish from a laptop fails unless it passes `--provenance=false`.

@@ -36,8 +36,8 @@ import { checkMedia } from '../../src/cli/install/media-doctor.ts'
 import { rustAtLeast } from '../../src/cli/install/media-tools.ts'
 import { readMachine } from '../../src/cli/install/process-start.ts'
 import { installSupervisor } from '../../src/cli/install/supervisor-install.ts'
-import { minimumSupervisorRust } from '../../src/cli/install/supervisor-pins.ts'
-import { inspectSupervisor } from '../../src/cli/install/supervisor-record.ts'
+import { minimumSupervisorRust, supervisorSourceDigest } from '../../src/cli/install/supervisor-pins.ts'
+import { checkSupervisorSource, inspectSupervisor, supervisorPackageRoot } from '../../src/cli/install/supervisor-record.ts'
 import { chromium } from '../../src/config/define.ts'
 import { writeRedactedLog } from '../../src/driver/playwright/redacted-log.ts'
 import { takeDesktopLock } from '../../src/native/desktop-lock.ts'
@@ -1501,5 +1501,10 @@ describe('install compiler errors', () => {
     for (const version of ['rustc 1.81.0', 'rustc 1.87.9', 'rustc 1.88.0-nightly', 'not rustc']) assert.equal(rustAtLeast(version, minimumSupervisorRust), false, version)
     assert.equal(rustAtLeast('rustc 1.88.0 (abc 2025-06-26)', minimumSupervisorRust), true)
     assert.equal(rustAtLeast('cargo 1.98.1 (abc 2026-09-30)', minimumSupervisorRust), true)
+  })
+
+  test("the package's supervisor source matches its pins under the digest supervisors installed by 0.3.0 to 0.6.0 recorded", async () => {
+    assert.equal(supervisorSourceDigest, '7790e5960f4247f8370a6b361d7f183b2b153f938c3a3fc091e723edd7f4e8a8')
+    assert.equal(await checkSupervisorSource(supervisorPackageRoot()), undefined)
   })
 })

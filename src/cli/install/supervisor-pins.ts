@@ -1,4 +1,6 @@
 // Pinned source files and notices of retest-supervisor. Regenerate together after a reviewed crate or lock change.
+import { join } from 'node:path'
+
 export const supervisorVersion: string = '0.1.0'
 export const minimumSupervisorRust: string = '1.88.0'
 /** Fixed limits for the built binary and each shipped source or notice file. */
@@ -16,6 +18,12 @@ export const supervisorSourceFiles: readonly { readonly path: string; readonly s
   { path: 'supervisor/NOTICES', sha256: 'b78dcadcbc81915a91a475ff1a6603b1b5261bb23d83e0fd36919bf782af8a1d' },
   { path: 'LICENSE', sha256: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30' },
 ]
+
+/** Where the pinned file `name` is in the package or build folder under `root`. */
+export function supervisorSourcePath(root: string, name: string): string {
+  // The names keep the crate's old folder, `supervisor/`, so the digest installed supervisors recorded still matches.
+  return join(root, ...(name.startsWith('supervisor/') ? ['crates', ...name.split('/')] : name.split('/')))
+}
 
 /** The one target the supervisor is for: Windows on x64. Windows on Arm comes in a later version. */
 export type SupervisorTarget = 'x86_64-pc-windows-msvc'

@@ -80,7 +80,7 @@
     "tests/fixtures/**",
     "examples/**",
     "media/**",
-    "supervisor/**",
+    "crates/supervisor/**",
     "coverage/**",
     "tests/types/fixtures/**",
     "docs/**"

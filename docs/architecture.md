@@ -43,7 +43,8 @@ src/
   store/        the run folder
   shared/       process ownership, paths and small helpers every part uses
   cli/          the commands: run, list, doctor, install, licences, init, inspect, report
-supervisor/     retest-supervisor, in Rust, for Windows
+crates/
+  supervisor/   retest-supervisor, in Rust, for Windows
 ```
 
 Dependencies point inward. The runner knows the driver contract and emits events; it never imports a driver's

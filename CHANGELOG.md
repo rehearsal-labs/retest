@@ -54,6 +54,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 - **Reworded `retest report merge` refusals.** Merge refusals name the share folder, state the valid range or mismatched selection, and say what to run next ([Merge shares](docs/run.md#merge-shares-retest-report-merge)).
 - **`look` shows the page's text.** `retest session look`, the MCP `look` tool and the step viewer list each text a person can see, whole, as `getByText` finds it, with an element's test id inside it on a line of its own: `text "Total: $12"`, then `text "$12" [testId=total]` under it. A table row is one `row` line, named as `getByRole('row')` finds it. A look keeps 40 such lines, the test ids under them included and text a person cannot see left out, each cut at 120 characters ([Debug live on the failing screen](docs/fix.md#debug-live-on-the-failing-screen)).
 - **Smaller package.** Sharing `$defs` in the generated JSON Schemas and removing the Rust recorder cut the packed package from 9.07 MB to 2.2 MB.
+- **The supervisor's Rust sources moved in the package.** They ship under `crates/supervisor/` instead of `supervisor/`. A supervisor installed by Retest 0.3.0 to 0.6.0 keeps working without a rebuild.
 
 ### Removed
 

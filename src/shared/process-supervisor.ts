@@ -8,7 +8,7 @@ import { errorMessage } from '../protocol/failures.ts'
 import { parse, s } from '../protocol/schema.ts'
 import { readMetadataProcess, readMetadataProcessAsync } from './metadata-process.ts'
 
-// How Retest holds what it starts on Windows. `retest-supervisor` (the Rust crate in `supervisor/`) is the only code
+// How Retest holds what it starts on Windows. `retest-supervisor` (Rust, in `crates/supervisor/`) is the only code
 // that touches Win32: each question is one run of it, through the same bounded metadata reader `ps` goes through on
 // Unix, so a reading can hold the thread when an exit hook needs it to, or wait without holding it. The runner is put
 // in a job once, before the first launch, so everything it starts from then on is born in that job; each launch is then

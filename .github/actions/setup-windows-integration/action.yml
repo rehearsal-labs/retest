@@ -18,7 +18,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/AppData/Local/retest/supervisor
-        key: retest-supervisor-win-x64-1.88.0-${{ hashFiles('supervisor/Cargo.toml', 'supervisor/Cargo.lock', 'supervisor/build.rs', 'supervisor/src/**') }}
+        key: retest-supervisor-win-x64-1.88.0-${{ hashFiles('crates/supervisor/Cargo.toml', 'crates/supervisor/Cargo.lock', 'crates/supervisor/build.rs', 'crates/supervisor/src/**') }}
     - name: Install recording tools
       shell: bash
       run: |
@@ -37,7 +37,7 @@ runs:
         echo "$rust_tools" >> "$GITHUB_PATH"
         "$rust_tools/rustc" --version
         "$rust_tools/cargo" --version
-        "$rust_tools/cargo" fetch --locked --manifest-path supervisor/Cargo.toml
+        "$rust_tools/cargo" fetch --locked --manifest-path crates/supervisor/Cargo.toml
     - name: Name Chrome, ffmpeg and ffprobe to the tests
       shell: bash
       run: node scripts/ci/prepare-windows-integration.ts
