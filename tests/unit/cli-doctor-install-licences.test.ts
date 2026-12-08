@@ -10,12 +10,14 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { listLicencePins, readCheckedNotice, readLicenceNotices } from '../../src/cli/commands/licences.ts'
+import { runChecks } from '../../src/cli/doctor/checks.ts'
 import { describeBrowserInstall, installerOf } from '../../src/cli/install/browser-install.ts'
 import { buildFolder, buildPlatform, cacheFolders, cacheVariable, findPin, pinnedBuilds } from '../../src/cli/install/builds.ts'
 import { installLicenceText, renderInspections } from '../../src/cli/install/report.ts'
 import { app, chrome, chromium, env } from '../../src/config/define.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { installAdvice } from '../../src/driver/playwright/runtime.ts'
+import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { createStyle } from '../../src/reporters/style.ts'
 import { AppServerError } from '../../src/runner/app-server.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
@@ -181,7 +183,7 @@ describe('doctor', () => {
     assert.match(silent.stdout, /✗ did not answer\n {40}Start the app, or add start to the config so Retest starts it\.\n/)
   })
 
-  test('targets that share a browser launch it once, and each is listed with its call', async () => {
+  test('each target is listed with its call, and an emulated phone is launched for a probe of its own page', async () => {
     const config = loadedConfig(project, {
       apps: {
         web: app({ targets: { chromium: chromium(), pixel: chromium({ emulate: 'Pixel 9' }), headed: chromium({ headless: false }) } }),
@@ -189,11 +191,29 @@ describe('doctor', () => {
     })
     const { code, stdout, calls } = await doctor({ config })
     assert.equal(code, 0)
-    assert.equal(calls.launches.length, 2, 'once headless, once headed')
+    assert.equal(calls.launches.length, 3, 'as a run launches them')
     assert.match(stdout, /\n {2}web {3}chromium\(\) {32}✓ Chrome/)
     assert.match(stdout, /\n {8}pixel: chromium\(\{ emulate: 'Pixel 9' \}\) {3}✓ Chrome/)
     assert.match(stdout, /\n {8}headed: chromium\(\{ headless: false \}\) {5}✓ Chrome/)
     assert.match(stdout, /\n {2}Ready\. 1 app, 3 targets\.\n$/)
+  })
+
+  test('a browser that starts but whose click never lands is a problem, with another browser to try', async () => {
+    const browsers: ReturnType<typeof fakeBrowser>[] = []
+    const config = loadedConfig(project, { apps: { web: app({ targets: { chrome: chrome(), pixel: chromium({ emulate: 'Pixel 9' }) } }) } })
+    const launchBrowser: FakeOptions['launchBrowser'] = async (launch) => {
+      browsers.push(fakeBrowser(launch.executablePath ?? chromePath, 'Chrome', undefined, 'never'))
+      return browsers.at(-1) ?? assert.fail()
+    }
+    const dependencies = { launchBrowser, probeReady: async () => true, startAppServer: async () => assert.fail('no app starts'), env: {}, signal: new AbortController().signal }
+    const node = { version: '24.12.0', probeTransformer: () => undefined }
+    const [desktop, phone] = await runChecks(config, { dependencies, timeouts: defaultTimeouts, logFolder: doctorLogs, node, probeMs: 50 })
+    assert.deepEqual([desktop?.ok, desktop?.text], [false, 'Chrome 154.0.7195.41 started, but a click on a blank page did not land within 0.05 s. Tests on this browser will time out. Try chromium() or firefox() for this app, or install it again with npx retest install chrome.'])
+    assert.match(phone?.text ?? '', /started, but a tap on a blank page did not land within 0\.05 s\..* Try chrome\(\) or firefox\(\) for this app, or install it again with npx retest install chromium\.$/)
+    assert.equal(browsers[1]?.probe.options[0]?.emulation?.touch, true, 'the phone target probes a page that emulates its touch screen')
+    // The probe's own page, from a route, and never the app's.
+    assert.deepEqual(browsers[0]?.probe.commands, [{ kind: 'goto', url: 'http://retest.invalid/' }, { kind: 'click', locator: { by: 'role', role: 'button' } }])
+    assert.deepEqual(browsers.map((browser) => browser.closed), [1, 1])
   })
 
   test("names each target's proxy, which only a page's context uses, so the launch never checks it", async () => {

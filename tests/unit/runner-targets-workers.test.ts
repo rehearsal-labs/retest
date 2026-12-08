@@ -525,7 +525,8 @@ test('syncs on the Mac', { apps: ['web', 'mac'], state: { web: 'signed-in' } }, 
     })
 
     async function doctor(env: Readonly<Record<string, string>>, tools?: NativeTools): Promise<{ readonly rows: [string, string, boolean, string, string][]; readonly launches: number }> {
-      const launched = fakeLauncher()
+      // Each browser's page hears doctor's probe: its click lands, and the probe's page shows the title it sets.
+      const launched = fakeLauncher({ answer: (command) => (command.kind === 'click' ? { ok: true, kind: 'click' } : undefined), titles: { '/': 'heard' } })
       const checks = await runChecks(config(), {
         ...(tools === undefined ? {} : { tools }),
         dependencies: {

@@ -703,7 +703,7 @@ type DriverModule = typeof import('../driver/playwright/index.ts')
 
 // A device a target names, read from Playwright's table, or a setup failure that names it and the nearest name
 // Playwright has.
-async function namedDevice(playwright: DriverModule, app: string, target: WebTarget): Promise<{ ok: true; value: NamedDevice } | { ok: false; failure: Failure }> {
+export async function namedDevice(playwright: DriverModule, app: string, target: WebTarget): Promise<{ ok: true; value: NamedDevice } | { ok: false; failure: Failure }> {
   const name = typeof target.emulate === 'string' ? target.emulate : ''
   const device = await playwright.playwrightDevice(name)
   if (device !== undefined) return { ok: true, value: device }

@@ -122,6 +122,7 @@ npx retest doctor
 
 - Verifies Node.js 24.12 or later and TypeScript transformation.
 - Launches and closes each configured browser target, printing its product, version and executable path.
+- Clicks a button on a blank page of its own in each browser, then takes a picture, within 5 s. An emulated phone gets a tap. No app page is touched. A browser that fails this is a problem, since its tests would time out. The line says what failed and which browser to try.
 - Starts and stops each app's `start` server (or checks that `baseUrl` answers).
 - Verifies that every `env()` secret variable is set and valid.
 - Checks pinned build checksums and macOS Screen Recording permission when a macOS app is configured.
