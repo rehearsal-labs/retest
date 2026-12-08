@@ -91,7 +91,7 @@
     "check:knip": "npx --yes knip",
     "check:changed": "node scripts/ci/check-changed.ts",
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript-7/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p examples/tasks/tsconfig.json",
-    "typecheck:proofs": "node node_modules/typescript/bin/tsc -p proofs/native/tsconfig.json && node node_modules/typescript-7/bin/tsc -p proofs/native/tsconfig.json",
+    "typecheck:native": "node node_modules/typescript/bin/tsc -p tests/native/tsconfig.json && node node_modules/typescript-7/bin/tsc -p tests/native/tsconfig.json",
     "test:unit": "node --conditions=retest-source --test \"tests/unit/**/*.test.ts\"",
     "test:types": "node tests/types/run.ts",
     "test:integration": "node --conditions=retest-source --test --test-concurrency=1 \"tests/integration/**/*.test.ts\"",

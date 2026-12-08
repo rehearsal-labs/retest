@@ -6,7 +6,7 @@
  * on purpose and records the failure. TaskDesk's window is placed at 20,60 so it lies clear of the floating window at
  * the centre of this screen, and whether its capture passed the coverage check is recorded.
  *
- *   node --conditions=retest-source proofs/native/interaction.ts [--only ios|macos]
+ *   node --conditions=retest-source tests/native/interaction.ts [--only ios|macos]
  *
  * It takes the desktop and a simulator; run it under the heavy gate lock. Exit 0 when every step passed, 1 otherwise.
  * Captures go under ~/Library/Caches/retest-proofs/artifacts/interaction/<run>/; no tree is kept, since an iOS tree

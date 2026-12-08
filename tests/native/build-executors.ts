@@ -4,7 +4,7 @@
  * the Phase 1 builds in ~/Library/Caches/retest-proofs/derived when they match the pin, so the macOS runner keeps the
  * code hash macOS knows. Prints one line per executor and writes the records it read to the log folder.
  *
- *   node --conditions=retest-source proofs/native/build-executors.ts [--only webdriveragent|mac2]
+ *   node --conditions=retest-source tests/native/build-executors.ts [--only webdriveragent|mac2]
  *
  * Exit 0 when both builds are ready, 1 when one is not.
  */

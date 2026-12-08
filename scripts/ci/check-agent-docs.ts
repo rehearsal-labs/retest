@@ -17,7 +17,6 @@ const IGNORED_DIRS = new Set([
   'supervisor',
   'fixtures',
   'examples',
-  'proofs',
 ]);
 
 const LINK_PATTERN = /\[[^\]]*\]\(([^)]+)\)/g;

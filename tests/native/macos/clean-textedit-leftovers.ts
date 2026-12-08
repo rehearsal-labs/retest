@@ -4,7 +4,7 @@
  * named with `--title` are looked at, and each is discarded only when its text is exactly the proof's text or
  * empty. The executor is asked for those titles alone, so no other window's title or text is ever read.
  *
- *   node --conditions=retest-source proofs/native/macos/clean-textedit-leftovers.ts --title "Untitled 3" [--title …] [--port 10100]
+ *   node --conditions=retest-source tests/native/macos/clean-textedit-leftovers.ts --title "Untitled 3" [--title …] [--port 10100]
  *
  * A document TextEdit does not reopen on launch is out of its reach; it reports which titles did not appear.
  * Exit 0 when every window it found was discarded, 2 when the machine blocked it, 1 when a step failed.
@@ -20,7 +20,7 @@ import { describeError, WebDriverClient, WebDriverSession } from '../shared/webd
 import type { OwnProcess } from './mac2.ts'
 import { APP_NAME, BUNDLE_ID, checkMachine, findOwnRunnerApp, findXctestrun, HOST, launchTextEdit, startRunner, tearDown, TYPED_TEXT, waitUntilSteady } from './mac2.ts'
 
-const USAGE = `Usage: node --conditions=retest-source proofs/native/macos/clean-textedit-leftovers.ts --title "Untitled 3" [--title …] [--port 10100]
+const USAGE = `Usage: node --conditions=retest-source tests/native/macos/clean-textedit-leftovers.ts --title "Untitled 3" [--title …] [--port 10100]
 
   --title <name>    A window title this discards when its text is the proof's text or empty. Repeat for more.
   --port <number>   Port for the runner's HTTP server. Default 10100.
@@ -72,7 +72,7 @@ async function main(): Promise<number> {
     const xcodeHelper = await record.step('check the machine', (note) => checkMachine(record, note, port))
     await record.step('find the built runner', async (note) => {
       const existing = await findXctestrun()
-      if (existing === undefined) throw new Error('no built runner; run proofs/native/macos/run.ts first')
+      if (existing === undefined) throw new Error('no built runner; run tests/native/macos/run.ts first')
       note(existing)
     })
     runner = await record.step('start the runner', (note) => startRunner({ record, note, client, port, logPath: join(folders.logs, `mac2-clean-textedit-leftovers-${folders.stamp}.log`), xcodeHelper }))

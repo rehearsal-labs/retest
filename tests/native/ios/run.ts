@@ -9,7 +9,7 @@
  * as a separate source, through `simctl io screenshot`, terminates Settings, ends the session, shuts the runner and
  * the simulator down, and deletes the simulator. It never acts on a simulator it did not create.
  *
- *   node --conditions=retest-source proofs/native/ios/run.ts [--port 8100] [--keep-device]
+ *   node --conditions=retest-source tests/native/ios/run.ts [--port 8100] [--keep-device]
  *
  * Exit 0 when every step passed, 2 when the machine blocked it (no simulator runtime, a busy port), 1 when a step
  * failed. WebDriverAgent is the pinned build in Retest's executor cache, made by `ensureExecutorBuild` when absent;
@@ -41,7 +41,7 @@ const RUNNER_PROCESS = 'WebDriverAgentRunner-Runner'
 const DEVICE_NAME = 'Retest proof iPhone'
 const DOWNLOAD_COMMAND = 'xcodebuild -downloadPlatform iOS'
 
-const USAGE = `Usage: node --conditions=retest-source proofs/native/ios/run.ts [--port 8100] [--keep-device]
+const USAGE = `Usage: node --conditions=retest-source tests/native/ios/run.ts [--port 8100] [--keep-device]
 
   --port <number>   Port for WebDriverAgent's HTTP server. Default 8100.
   --keep-device     Keep the simulator this proof created instead of deleting it.

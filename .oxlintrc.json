@@ -54,7 +54,7 @@
   "overrides": [
     {
       "files": [
-        "proofs/**/*.ts"
+        "tests/native/**/*.ts"
       ],
       "rules": {
         "unicorn/no-invalid-fetch-options": "off"

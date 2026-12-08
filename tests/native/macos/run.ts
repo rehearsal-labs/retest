@@ -8,7 +8,7 @@
  * TextEdit it launched, ends the session, shuts the runner down and checks that neither process is left. It reads
  * the system log to say whether macOS asked an administrator to enable UI automation.
  *
- *   node --conditions=retest-source proofs/native/macos/run.ts [--port 10100] [--keep-display-screenshot]
+ *   node --conditions=retest-source tests/native/macos/run.ts [--port 10100] [--keep-display-screenshot]
  *
  * Exit 0 when every step passed, 2 when the machine blocked it (a permission, a busy port, TextEdit already
  * open), 1 when a step failed. Builds, logs and artifacts go under ~/Library/Caches/retest-proofs. Saved trees
@@ -36,7 +36,7 @@ const LAUNCH_ARGUMENTS = ['-NSShowAppCentricOpenPanelInsteadOfUntitledFile', 'NO
 const MINIMUM_CHANGED_PIXELS = 500
 const FIRST_LINE_POINTS = 30
 
-const USAGE = `Usage: node --conditions=retest-source proofs/native/macos/run.ts [--port 10100] [--keep-display-screenshot]
+const USAGE = `Usage: node --conditions=retest-source tests/native/macos/run.ts [--port 10100] [--keep-display-screenshot]
 
   --port <number>              Port for the runner's HTTP server. Default 10100.
   --keep-display-screenshot    Also write the whole-display capture. It is checked either way; it is not

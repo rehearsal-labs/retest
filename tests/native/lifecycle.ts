@@ -5,7 +5,7 @@
  * address, reads the state, captures with the session id, reads the scoped tree, terminates and closes, then checks
  * what is left. It also records the interfaces each executor listens on.
  *
- *   node --conditions=retest-source proofs/native/lifecycle.ts [--only ios|macos]
+ *   node --conditions=retest-source tests/native/lifecycle.ts [--only ios|macos]
  *
  * The macOS half takes the desktop; run it under the heavy gate lock. Exit 0 when every step passed, 1 otherwise.
  * Artifacts go under ~/Library/Caches/retest-proofs/artifacts/lifecycle/<run>/.
