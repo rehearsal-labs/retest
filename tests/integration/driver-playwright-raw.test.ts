@@ -205,8 +205,8 @@ test('chromium: a strict run, the default, starts a raw test, lists its pass as 
   const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
-  await page.goto('/')
-  await page.raw()
+  const raw = await page.raw()
+  await raw.goto('/')
   await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
 })
 `)
