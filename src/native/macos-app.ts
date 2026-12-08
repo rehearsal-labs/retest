@@ -580,8 +580,9 @@ export async function macosAppProcesses(tools: NativeTools, bundleId: string, bo
     const info = await runCommand(tools.lsappinfo, ['info', '-only', 'pid,bundleid', `ASN:${application}:`], { ...part(), hiddenVariables: tools.hiddenVariables })
     if (info.code !== 0) return { ok: false, problem: describeCommand('lsappinfo info', info) }
     // An app that quit since the listing prints nothing; one whose number another app took names another bundle.
-    if (/bundleID="([^"]*)"/.exec(info.stdout)?.[1] !== bundleId) continue
-    const pid = Number(/\bpid = (\d+)/.exec(info.stdout)?.[1])
+    // macOS 27 prints `bundleID="…"` and `pid = N`, macOS 26 `"CFBundleIdentifier"="…"` and `"pid"=N`.
+    if (/(?:bundleID|"CFBundleIdentifier")="([^"]*)"/.exec(info.stdout)?.[1] !== bundleId) continue
+    const pid = Number(/(?:\bpid = |"pid"=)(\d+)/.exec(info.stdout)?.[1])
     if (!Number.isSafeInteger(pid) || pid <= 0) continue
     if (deadline.reached) return spent
     const presence = await commandOf(tools, pid, deadline.commandTimeoutMs)

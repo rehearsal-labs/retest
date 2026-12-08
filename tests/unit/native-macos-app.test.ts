@@ -834,6 +834,27 @@ test('window recordings retry absent windows and drop over-budget captures witho
   })
 })
 
+test('the app\'s process is read from lsappinfo as macOS 26 and macOS 27 print it', macDriver, async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'retest-lsappinfo-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  // Word for word: macOS 26.7.2 on GitHub's macos-26 runner, and macOS 27.2.1.
+  const printed = [
+    { bundle: 'dev.retest.fixtures.taskdesk', pid: 5544, find: 'ASN:0x0-0x31031-"TaskDesk":\n', info: '"pid"=5544\n"CFBundleIdentifier"="dev.retest.fixtures.taskdesk"\n' },
+    { bundle: 'com.apple.finder', pid: 1250, find: 'ASN:0x0-0x3e03e-"Finder":\n', info: '[ NULL ]  ASN:0x0-0x3e03e: \n    bundleID="com.apple.finder"\n    bundle path=[ NULL ] \n    executable path=[ NULL ] \n    pid = 1250 !cgsConnection !signalled type=[ NULL ]  flavor=[ NULL ]  Version=[ NULL ]  Arch=!!none \n\n' },
+  ]
+  const ps = join(folder, 'ps')
+  await writeFile(ps, '#!/bin/sh\nfor last; do :; done\nprintf \'Tue Dec  8 01:02:00 2026     /fake/%s\\n\' "$last"\n')
+  await chmod(ps, 0o755)
+  for (const { bundle, pid, find, info } of printed) {
+    await Promise.all([writeFile(join(folder, `find-${pid}`), find), writeFile(join(folder, `info-${pid}`), info)])
+    const lsappinfo = join(folder, `lsappinfo-${pid}`)
+    await writeFile(lsappinfo, `#!/bin/sh\nif [ "$1" = find ]; then /bin/cat '${folder}/find-${pid}'; else /bin/cat '${folder}/info-${pid}'; fi\n`)
+    await chmod(lsappinfo, 0o755)
+    const reading = await macosAppProcesses({ ...systemTools, lsappinfo, ps }, bundle, { timeoutMs: 10_000 })
+    assert.deepEqual(reading, { ok: true, listed: 1, processes: [{ pid, command: `/fake/${pid}`, startedAt: 'Tue Dec 8 01:02:00 2026' }] }, bundle)
+  }
+})
+
 test('the window route\'s readings keep the default grace: one that ignores SIGTERM is killed only once that grace has passed', macDriver, async (t) => {
   const [lsappinfoTool, osascriptTool, psTool] = await Promise.all([stubbornTool(t), stubbornTool(t), stubbornTool(t)])
   const firstOf = (tool: Awaited<ReturnType<typeof stubbornTool>>, reading: Promise<unknown>): Promise<string> =>
