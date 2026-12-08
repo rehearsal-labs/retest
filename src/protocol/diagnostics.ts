@@ -11,8 +11,8 @@ import { s, type Schema } from './schema.ts'
 /**
  * How much of a kind of record a session's capture holds. `complete`: everything the declared scope produced from
  * the start marker to the end marker, so zero records means the page produced none. `partial`: some was lost, and
- * `reason` says what. `unavailable`: nothing was captured, and `reason` says why. `disabled`: the run turned capture
- * off.
+ * `reason` says what. `unavailable`: nothing was captured, and `reason` says why. `not_captured`: Retest does not
+ * capture this page, such as a popup, and `reason` says so. `disabled`: the run turned capture off.
  */
 export type CaptureState = 'complete' | 'partial' | 'unavailable' | 'not_captured' | 'disabled'
 

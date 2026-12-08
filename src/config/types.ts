@@ -337,8 +337,8 @@ export type StrictDiagnostics = {
 /**
  * Console, runtime error and network capture. `capture` is true by default; false records nothing, and every result
  * says so. Console errors and HTTP error responses are recorded and fail nothing unless `strict` names them.
- * `requireComplete` keeps a test from passing when any of its capture is not complete. `limits` bound each attempt; see
- * `DiagnosticLimits` for each limit and its default.
+ * `requireComplete` keeps a test from passing when a capture Retest takes is not complete; a popup, which it does not
+ * capture, fails nothing. `limits` bound each attempt; see `DiagnosticLimits` for each limit and its default.
  */
 export type DiagnosticsConfig = {
   readonly capture?: boolean | undefined

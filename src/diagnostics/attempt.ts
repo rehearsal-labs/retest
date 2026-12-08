@@ -153,7 +153,7 @@ export class AttemptDiagnostics {
   }
 
   /**
-   * Notes a session whose diagnostics Retest does not capture, such as a page a test's page opened: unavailable with
+   * Notes a session whose diagnostics Retest does not capture, such as a page a test's page opened: not captured with
    * `reason`, or disabled when the run captures none, so its summary never reads as complete. Before `finish` only.
    */
   notCaptured(app: string, session: SessionIdentity, reason: string): void {

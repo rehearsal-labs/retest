@@ -11,6 +11,7 @@ import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { DiagnosticsConfig, RunOptions } from '../../src/runner/contract.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -24,6 +25,8 @@ import { AttemptBudget, SessionCapture } from '../../src/diagnostics/session-cap
 import { defaultDiagnosticLimits } from '../../src/protocol/diagnostics.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { ArtifactFiles } from '../../src/reporters/html/artifact-files.ts'
+import { testEvidence } from '../../src/reporters/html/evidence-status.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
@@ -326,7 +329,7 @@ describe('diagnostics policy and attempt reporting', () => {
       assert.equal(failure?.class, 'host_check_failed')
     })
 
-    test('a page Retest does not capture is marked not_captured and does not fail a strict run, while a lost capture still fails', async () => {
+    test('a page Retest does not capture is marked not_captured, fails no strict run and is never silent, while a lost capture still fails', async () => {
       const strict = { runtimeErrors: true, consoleErrors: false, transportFailures: false, httpErrors: false, allow: [] }
       const { diagnostics } = attempt({ strict, requireComplete: true })
       const scripted = scriptedPage()
@@ -347,7 +350,10 @@ describe('diagnostics policy and attempt reporting', () => {
       const makeTest = (items: DiagnosticsSummary[]) => ({
         testId: 't', name: 't', file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, attemptId: 'a', status: 'passed' as const, durationMs: 1, assertionCount: 1, evidence: [], diagnostics: items,
       })
-      assert.equal(diagnosticsTotals([makeTest(summaries)]), undefined)
+      assert.deepEqual(diagnosticsTotals([makeTest(summaries)]), ['1 page not captured'])
+      const evidence = testEvidence(makeTest(summaries), [], new ArtifactFiles(tmpdir())).status
+      assert.equal(evidence.state, 'partial', 'the report never calls this evidence complete')
+      assert.deepEqual(evidence.reasons.filter((reason) => reason.includes('popups')), ['the console capture is not captured: popups are not captured', 'the network capture is not captured: popups are not captured'])
 
       const lost = attempt({ strict })
       const lostPage = scriptedPage()

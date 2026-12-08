@@ -231,7 +231,7 @@ function incompleteFailure(summaries: readonly DiagnosticsSummary[]): Failure | 
 
 function describeGap(capture: DiagnosticsSummary['console'] | DiagnosticsSummary['network']): string {
   if (capture.state === 'complete') return 'was complete'
-  return capture.state === 'disabled' ? 'was disabled' : `was ${capture.state.replaceAll('_', ' ')}: ${capture.reason}`
+  return capture.state === 'disabled' ? 'was disabled' : `was ${capture.state}: ${capture.reason}`
 }
 
 function listed(parts: readonly string[]): string {
