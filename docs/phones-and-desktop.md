@@ -37,7 +37,7 @@ A test can combine one macOS app, one iOS simulator app and any number of web ap
 
 ### Prerequisites and build
 
-- macOS arm64 with the pinned Xcode and iOS simulator runtime installed.
+- macOS arm64 with the pinned Xcode and iOS simulator runtime installed. iOS simulator tests need a Mac with at least 4 CPU cores and skip on Macs with fewer (such as GitHub's 3-core `macos-26` runner, where a booting simulator slows process-table reads to up to 80 seconds). Mac-app tests run on macOS arm64, including GitHub's `macos-26` native CI shard.
 - For macOS apps: Automation Mode enabled without interactive prompts, and Screen Recording permission granted to the terminal or agent running Retest (checked by `retest doctor`).
 - Build the pinned native executors locally from their checkouts with `npx retest install webdriveragent` and `npx retest install mac2`.
 - On Windows, iOS and macOS targets are refused at setup by name while web targets continue.
@@ -111,8 +111,8 @@ export default defineConfig({
 - The app's first window is the test's `page`. `page.goto()` is refused by name. Additional windows opened via `window.open`, target links or `BrowserWindow` are obtained with `page.popup()` (checked on macOS only; Windows not yet checked).
 - Downloads in the first window work with `page.download()` (checked on macOS only; Windows not yet checked).
 - Secrets require an `http` or `https` origin explicitly listed in `secretOrigins` (`file://` windows and web apps' `baseUrl` origins do not qualify).
-- Electron `args` may not carry a secret. They are recorded only as a count and a SHA-256 hash.
-- Refused by name on Electron: `page.goto()`, `page.raw()`, `page.mouse`, `page.clock`, `page.request`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and unsafe Chromium/Electron `args` (such as `--remote-debugging-*`, `--inspect*`, `--user-data-dir`, `--log-net-log`).
+- Electron `args` may not carry a secret. They are recorded only as a count and a SHA-256 hash. Switches for logs, net logs, tracing, crash dumps, the diagnostic folder and file-writing `--js-flags` are accepted; any file they write is the app's own, and Retest does not read or change it.
+- Refused by name on Electron: `page.goto()`, `page.raw()`, `page.mouse`, `page.clock`, `page.request`, `page.localStorage`, `page.sessionStorage`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and the five reserved `args` switch families (`--user-data-dir`, `--remote-debugging-*`, `--inspect*`, `--remote-allow-origins`, `--disk-cache-dir`).
 - Mocked responses (`page.route`) and locators inside frames on Electron are **not yet checked**.
 
 ## Native recording and diagnostics

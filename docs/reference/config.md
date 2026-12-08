@@ -20,9 +20,9 @@ After this page you can configure every key in `retest.config.ts`, including tar
 | `timeouts` | Millisecond timeouts (`collection`, `setup`, `action`, `navigation`, `assertion`, `test`, `cleanup`) |
 | `evaluation` | AI check judges, `defaultJudge`, `timeoutMs` and `limits` |
 | `diagnostics` | Console/network capture, `strict`, `requireComplete` and `limits` |
-| `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`, `nativeWithholding`) |
+| `recording` | Video recording settings (`record`, `apps`, `required`, `keep`, `fps`, `size`) |
 | `pixels` | Per-app pixel capture rules (`{ screenshots?: 'allowed' \| 'never', recordings?: 'allowed' \| 'never' }`) |
-| `strict` | Default `true`: exits 2 on rule warnings and refuses `{ raw: true }` tests. Set `false` to let warned runs exit 0 and run `{ raw: true }` tests |
+| `strict` | Default `true`: exits 2 on rule warnings. Set `false` to let warned runs exit 0. `{ raw: true }` tests run either way |
 | `retries` | Whole number from `0` to `100` (default `0`): how many times a test that failed or ended in an error runs again ([Retries](../run.md#retries)) |
 
 Names for apps, targets, secrets, inboxes, tags, states and locks start with a letter and hold letters, digits, `_` and `-` (tags cannot be `and`, `or` or `not`). Relative `executablePath`, `appPath` and `start.cwd` resolve from the config file's directory. Unknown keys fail validation with exit 2.
@@ -71,7 +71,8 @@ Every browser target accepts:
 
 Refused by name in every browser config:
 
-- `recordHar`, `recordVideo`, `tracesDir`, `tracing`, `trace`, `ignoreHTTPSErrors`, `extraHTTPHeaders`, `clientCertificates` (R1).
+- `recordHar`, `tracesDir`, `tracing`, `trace`, `extraHTTPHeaders` (R1).
+- `recordVideo` (Retest records the run itself; set `recording: { record: true }` instead), `ignoreHTTPSErrors` (an app with a broken certificate must not pass; fix the certificate or trust its authority on this machine), `clientCertificates` (Playwright makes the browser accept every certificate with it; leave it out).
 - `bypassCSP`, `javaScriptEnabled`, `contrast`, `slowMo`, `downloadsPath`, `args`, `ignoreDefaultArgs`, `firefoxUserPrefs`, `headlessShell`.
 
 ### Proxy
@@ -118,5 +119,5 @@ Wait times do not consume the test timeout. Resources are released in reverse or
 ## Diagnostics, recording and evaluation config
 
 - **`diagnostics`:** `{ capture?: boolean, strict?: { runtimeErrors?, consoleErrors?, transportFailures?, httpErrors?, allow?: string[] }, requireComplete?: boolean, limits?: { consoleEntries?, consoleBytes?, requests?, networkBytes?, textLength?, stackFrames? } }`. Default limits: 1000 console entries (1 MiB), 1000 request hops (2 MiB), 4096 chars per message, 20 stack frames.
-- **`recording`:** `{ record?: boolean, apps?: Record<string, boolean>, required?: boolean, keep?: 'all' | 'failures', fps?: number, size?: { width, height }, nativeWithholding?: boolean }`. Defaults: `record: false`, `keep: 'all'`, `fps: 10` (1 to 30), `size: 1280x720` (even integers 16 to 4096), `required: false`. Override `record` and `keep` for one run with `--record <off|on|on-failure>`. When recording is on, failed attempts also save per-step pictures and page trees for `report.html`.
+- **`recording`:** `{ record?: boolean, apps?: Record<string, boolean>, required?: boolean, keep?: 'all' | 'failures', fps?: number, size?: { width, height } }`. Defaults: `record: false`, `keep: 'all'`, `fps: 10` (1 to 30), `size: 1280x720` (even integers 16 to 4096), `required: false`. `recording.nativeWithholding` is refused because Retest withholds no pixels now. Override `record` and `keep` for one run with `--record <off|on|on-failure>`. When recording is on, failed attempts also save per-step pictures and page trees for `report.html`.
 - **`evaluation`:** `{ judges: Record<string, { adapter, credentials?, options?, accepts: ('text' | 'images' | 'frames')[] }>, defaultJudge?, timeoutMs?, limits?: { callsPerTest?, callsPerRun?, concurrentCalls?, maxOutputTokens?, maxInputBytes?, maxImages?, maxImageWidth?, maxImageHeight?, maxFrames?, maxDiagnosticRecords? } }`. Defaults: `timeoutMs: 30000`, `callsPerTest: 5`, `callsPerRun: 100`, `concurrentCalls: 2`, `maxOutputTokens: 1000`, `maxInputBytes: 8000000`, `maxImages: 4`, `maxImageWidth/Height: 4096`, `maxFrames: 16`, `maxDiagnosticRecords: 200`.

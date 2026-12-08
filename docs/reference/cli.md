@@ -26,7 +26,7 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 - `--app <name=url>`: app name and base URL (for example `web=http://localhost:3000`).
 - `--start <command>`: command that starts the app server.
 - `--browser <name>`: `chromium`, `chrome`, `edge`, `firefox` or `webkit`.
-- `--ci <name>`: write a CI workflow (`github` writes `.github/workflows/retest.yml`, asking for Node `^24.12` and adding an AppArmor step for Chromium; not yet run on GitHub).
+- `--ci <name>`: write a CI workflow (`github` writes `.github/workflows/retest.yml`, asking for Node `^24.12`, adding an AppArmor step for Chromium, and naming each `env()` variable from `retest.config.ts` for secrets and judges' credentials as commented `env:` lines, or one example line without a readable config; not yet run on GitHub).
 - `--install` / `--no-install`: run or skip package manager installation.
 - `--no-skill`: skip installing `.agents/skills/retest` and `.claude/skills/retest`.
 - `--yes`: accept defaults for all prompts without flags.
@@ -48,6 +48,8 @@ Run `npx retest install chromium`, which installs Playwright's `ffmpeg` beside t
 - `--json`: with `--list`, print one JSON document.
 
 ## `retest list` options
+
+Arguments may name files or folders. A folder stands for every test file in it and below it; an empty folder is a usage error, a file inside a named folder is kept once, and a missing path says `<path> does not exist.`
 
 - `--config <path>`: config file (default `retest.config.ts`).
 - `--grep <text | /pattern/flags>`: keep tests whose full title contains `<text>` or matches `/pattern/flags`.
@@ -76,12 +78,12 @@ Run `npx retest install chromium`, which installs Playwright's `ffmpeg` beside t
 - `--playwright`: run Playwright `.spec.*` files via `@rehearsal-labs/retest/playwright`.
 - `--allow-only`: permit `test.only` when `CI` is set.
 - `--update-screenshots`: update baselines for `toHaveScreenshot()`.
-- `--strict`: fail the run on a rule warning (exit 2, labelled `Warning in a strict run`, class `no_assertions`) and refuse `{ raw: true }` tests even when `retest.config.ts` sets `strict: false`. Every run is strict by default. Cannot go with `--no-strict`.
-- `--no-strict`: let a test with a rule warning pass the run with exit 0, and run `{ raw: true }` tests. Warnings are still printed.
+- `--strict`: fail the run on a rule warning (exit 2, labelled `Warning in a strict run`, class `no_assertions`) even when `retest.config.ts` sets `strict: false`. Every run is strict by default. Cannot go with `--no-strict`.
+- `--no-strict`: let a test with a rule warning pass the run with exit 0. Warnings are still printed. Has no effect on `{ raw: true }` tests, which run in strict runs too.
 - `--headed`: show browser windows. Chrome and Chromium work on Linux under `xvfb-run`. Without a display, the launch error does not name the missing display. Firefox and WebKit headed runs are not yet checked.
 - `--agent` / `--no-agent`: force agent or human terminal report.
 - `--keep`: run one test (`file:line`) in the session holder and keep its failing screen open; allowed only with `--config`, `--target`, `--strict` and `--no-strict`.
-- `--record <off|on|on-failure>`: set video recording for one run. Replaces config `record` and `keep`, keeps `apps`, `fps`, `size`, `required` and `nativeWithholding`. Cannot go with `--keep`; `--record off` exits 2 when `recording.required: true`.
+- `--record <off|on|on-failure>`: set video recording for one run. Replaces config `record` and `keep`, keeps `apps`, `fps`, `size` and `required`. Cannot go with `--keep`; `--record off` exits 2 when `recording.required: true`.
 - `--watch`: run the chosen tests, then watch the project folder and rerun on file changes. Cannot go with `--output`, `--update-screenshots` or `--keep`.
 
 ## `retest inspect`, `report`, `guide`, `session`, `mcp` options
@@ -99,7 +101,7 @@ Run `npx retest install chromium`, which installs Playwright's `ffmpeg` beside t
 | --- | --- |
 | `0` | Passed or unsteady, and cleaned up (or read/installed/listed cleanly). |
 | `1` | One or more tests failed a check, host check, required AI check, strict diagnostics rule or `session try` line. |
-| `2` | Usage error, invalid config, missing secret, missing browser/build, collection/setup/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning or `{ raw: true }` test in a strict run (the default). |
+| `2` | Usage error, invalid config, missing secret, missing browser/build, collection/setup/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). |
 | `130` | Interrupted by SIGINT (Ctrl+C) or programmatic stop. |
 | `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
 
@@ -112,9 +114,8 @@ A dead app server in the same run as an unrelated failed test exits 1, not 2. Fo
 | `CI` | Refuses `test.only` unless `--allow-only` is passed (any value except empty, `0`, `false`) |
 | `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT` | Auto-select compact agent terminal output unless `--reporter` or `--no-agent` is set |
 | `GITHUB_ACTIONS` | Prints a `::error file=...,line=...::...` annotation for each failed check (and `::warning` for an unsteady test) when the reporter is not `jsonl` |
-| `GITHUB_STEP_SUMMARY` | Appends a Markdown run summary table (with `Unsteady` when any test is unsteady) and failed or unsteady test list to this file |
+| `GITHUB_STEP_SUMMARY` | Appends a Markdown run summary table (with `Unsteady` when any test is unsteady and `Setups` when the run has setups) and failed or unsteady test list to this file |
 | `GITHUB_WORKSPACE` | Makes GitHub Actions annotation file paths relative to this folder |
 | `PLAYWRIGHT_BROWSERS_PATH` | Custom folder for Playwright browser installs |
-| `RETEST_NATIVE_WITHHOLDING` | Literal `true` or `false` overriding `recording.nativeWithholding` |
 | `RETEST_SESSION_IDLE_MS`, `RETEST_SESSION_HOLD_MS` | Override session idle timeout (default 30 min) and max hold (default 2 h) in ms |
 | `XDG_RUNTIME_DIR`, `TMPDIR` (`TEMP`, `TMP` on Windows) | Shared temporary/socket location for session holder and raw Playwright sockets |

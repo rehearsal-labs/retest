@@ -71,7 +71,7 @@ Still refused under `--playwright`:
 3. **Timeouts.** Default test timeout is 60 s and action timeout is 10 s (Playwright defaults to 30 s test and no action limit). Timeouts of `0` are refused.
 4. **Select and date inputs.** `select()` / `selectOption()` uses keyboard input on `<select>` elements, refuses ambiguous option matches, and sends nothing if already selected. Date/time/range/colour fills read back the field and fail if the browser rejected the value.
 5. **Close and properties.** `page.close()` always runs `beforeunload` handlers (`runBeforeUnload` is refused). `download.suggestedFilename` and `chooser.multiple` are properties, not methods.
-6. **Sign-in state instead of `storageState`.** Use `test.setup('signed-in', ...)` and `{ state: 'signed-in' }` instead of `playwright.config.ts` project dependencies and `test.use({ storageState })`.
+6. **Sign-in state and storage.** Use `test.setup('signed-in', ...)` and `{ state: 'signed-in' }` instead of `playwright.config.ts` project dependencies and `test.use({ storageState })`. For direct reads and writes on browsers in `.retest.ts` files, `page.context().cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `page.localStorage` and `page.sessionStorage` work without `secret()` ([Cookies and storage](reference/test-api.md#cookies-and-storage)).
 7. **Block hooks and fixtures.**
    `test.beforeAll`, `test.afterAll` and `test.extend` work in `.retest.ts` and `--playwright` files.
    Block hooks take no arguments.
@@ -79,19 +79,19 @@ Still refused under `--playwright`:
    Checks inside hooks or fixtures do not count under R2.
    See [Block hooks and fixtures](reference/test-api.md#block-hooks-and-fixtures).
 8. **Selector engines.** `locator()` accepts plain CSS and XPath (`//`, `..`, `xpath=`). Playwright's `:has-text()`, `:visible`, `text=`, `_react=` and `>>` are refused; use `getByText()`, `filter({ hasText })`, `filter({ visible: true })` and chained locators instead.
-9. **Traces and screenshots.** Playwright `tracing`, `recordHar` and `recordVideo` are refused because they can record secrets unredacted (R1). Use `retest inspect`, `retest report` and Retest's `recording` config instead.
+9. **Traces and recordings.** Playwright `tracing` and `recordHar` are refused because they can record secrets unredacted (R1). `recordVideo` is refused because Retest records the run itself. Use `retest inspect`, `retest report` and Retest's `recording` config instead.
 10. **Mouse, clock, requests and selector reads.**
     Selector reads fail on several matches where Playwright reads the first, and `textContent()` never returns `null`.
     `page.mouse` refuses off-viewport points and presses on frames under R7.
-    `page.request` withholds `Set-Cookie` and `Set-Cookie2` and restricts secrets under R1.
+    `page.request` restricts secrets under R1 and returns `set-cookie` and `set-cookie2` in `headers()`.
     `page.touchscreen`, `context.clock` and `innerHTML` stay refused.
     See [Test API reference](reference/test-api.md#mouse).
 
 ## Raw Playwright access
 
-For an API Retest leaves out, such as `page.evaluate()`, give the test `{ raw: true }` and call `await page.raw()`. Every run is strict by default, so such a test needs `--no-strict` or `strict: false` in `retest.config.ts`:
+For an API Retest leaves out, such as `page.evaluate()`, give the test `{ raw: true }` and call `await page.raw()`:
 
-```ts runnable no-strict
+```ts runnable
 import { expect, test } from '@rehearsal-labs/retest'
 
 test('reads raw page state when needed', { raw: true }, async ({ page }) => {
@@ -104,8 +104,7 @@ test('reads raw page state when needed', { raw: true }, async ({ page }) => {
 ```
 
 - Runs on Chromium, Firefox and WebKit in a dedicated browser for that test. Refused on Electron and native apps.
-- No secret (`secret()`, inbox code or inbox link) may be used in a `{ raw: true }` test (R1).
-- Records `rawAccess: { loses: ['R7', 'R8', 'calls', 'secrets'] }` and prints as `~` ("passed with raw access").
-- Refused before any browser starts in a strict run (the default). Pass `--no-strict` or set `strict: false` in `retest.config.ts` to run it.
+- No secret (`secret()`, inbox code or inbox link) may be used in a `{ raw: true }` test (R1). Sign in once in `test.setup()` and start the raw test from that state with `{ state }`.
+- Runs in a strict run too. Records `rawAccess: { loses: ['R7', 'R8', 'calls', 'secrets'] }`, lists passing raw tests apart as `~` ("passed with raw access") without failing the run, and fails the run when a raw test fails. In `report.html`, a run whose every passed test used raw access is headed `~ Passed with raw access`.
 
 See [Test API reference](reference/test-api.md#refused-playwright-members) for the full list of Playwright members refused by name.
