@@ -75,6 +75,8 @@ function countChecks(context: ReportContext): string[] {
   let passed = 0
   let failed = 0
   for (const test of context.record.tests.values()) {
+    // A setup's checks are left out, as in the terminal's row.
+    if (test.setup === true) continue
     for (const event of test.events) {
       if (event.type === 'assertion.passed') passed += 1
       if (event.type === 'assertion.failed') failed += 1
