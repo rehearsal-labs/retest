@@ -400,6 +400,16 @@ describe('frames', () => {
     assert.deepEqual(delivered, [2])
   })
 
+  test('a secret fill whose failure does not say its input went unsent keeps the mark, and a frame refused for the mark names R1', async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets: { values: { password: { value: 'correct horse battery staple' } } } }, fake: { fillMasks: true } })
+    page.show([{ testId: 'password', text: '' }])
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const missed = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'gone' }, value: { secret: 'password' } })
+    assert.deepEqual([missed.result.ok, missed.input], [false, 'unknown'])
+    const frame = await session.frame()
+    assert.deepEqual(frame.ok ? undefined : [frame.failure.class, frame.failure.details?.['rule']], ['unsupported', 'R1'])
+  })
+
   test('a driver with no live frame source is refused by name', async (t) => {
     const { session } = await openSession(t)
     const granted = session.frameSource()

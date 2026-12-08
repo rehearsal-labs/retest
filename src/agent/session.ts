@@ -558,12 +558,13 @@ export class AgentSession {
     const refusal = this.#refusal()
     if (refusal !== undefined) return { ok: false, failure: refusal }
     this.#renewLease()
-    if (this.#shown) return { ok: false, failure: failure('unsupported', markMessage(this.app)) }
+    const marked = { ok: false as const, failure: { ...failure('unsupported', markMessage(this.app)), details: { rule: 'R1' } } }
+    if (this.#shown) return marked
     const timeoutMs = this.#budget(this.#host.timeouts.action, options)
     const shot = await bounded(this.#page.screenshot(timeoutMs), timerMs(timeoutMs + answerGraceMs))
     this.#renewLease()
     if (shot.status === 'done') {
-      if (this.#shown) return { ok: false, failure: failure('unsupported', markMessage(this.app)) }
+      if (this.#shown) return marked
       return { ok: true, frame: { bytes: shot.value, format: 'png', sessionId: this.sessionId, capturedAt: new Date().toISOString() } }
     }
     if (shot.status === 'failed') return { ok: false, failure: this.#host.redactor.redactFailure(thrownFailure(shot.error, `Session ${this.sessionId} could not capture its page`)) }
@@ -1054,6 +1055,5 @@ function inputOf(command: BrowserCommand, result: CommandResult): InputDispatch 
   if (result.ok) return 'sent'
   const sent = result.failure.details?.['inputSent']
   if (typeof sent === 'boolean') return sent ? 'sent' : 'not_sent'
-  if (['not_found', 'ambiguous', 'usage', 'unsupported', 'not_actionable', 'session_lost'].includes(result.failure.class)) return 'not_sent'
   return 'unknown'
 }
