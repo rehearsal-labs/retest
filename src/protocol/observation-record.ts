@@ -28,9 +28,8 @@ export type ObservedRecord = {
   emptyStep?: EmptyStep
   /** What a look read for a read of the test's, beyond what every look reads (C-069). Absent for any other look. */
   read?: ReadRecord
-  /** Written by 0.6.0 and earlier; kept so older run folders stay readable. */
+  /** This and `textWithheld` were written by 0.6.0 and earlier, and are kept so older run folders stay readable. */
   valueWithheld?: WithheldValue
-  /** Written by 0.6.0 and earlier; kept so older run folders stay readable. */
   textWithheld?: true
 }
 

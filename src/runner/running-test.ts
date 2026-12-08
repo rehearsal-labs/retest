@@ -105,7 +105,7 @@ export type RunningTestOptions = {
   fillSecret?: (command: SecretFill, context: SecretFillContext) => Promise<FillResolution>
   /** The value of a secret a request names, once the request's address may take it (R1). Without it, such a request fails. */
   requestSecret?: (app: string, name: string, command: Extract<PageCommand, { kind: 'request' }>, call: { readonly timeoutMs: number; readonly signal: AbortSignal }) => Promise<string | Failure>
-  /** Hides secret values in everything sent to the child, and refuses a locator that holds one. */
+  /** Hides secret values in everything sent to the child. */
   redactor?: Redactor
   /** The apps whose page emulates a touch screen, where a click is sent, and recorded, as a tap. */
   touch?: ReadonlySet<string>
@@ -731,8 +731,7 @@ export class RunningTest {
 
   // A secret is read, within the command's own time, only once the page's current address, or the native app's
   // bundle id, may take it. What the test process's own checks refuse is refused again here, since it may send what
-  // those checks never saw. A locator that holds a secret's value never reaches the page, which matches it against
-  // its own unredacted text.
+  // those checks never saw.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
     // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the

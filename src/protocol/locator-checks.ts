@@ -581,10 +581,6 @@ function patternRule(matcher: 'toHaveText' | 'toContainText', pattern: TextPatte
   }
 }
 
-function valueActual(observation: Observation): string | null {
-  return observation.value
-}
-
 function valuePhrase(observation: Observation): string {
   return `value ${quoteText(observation.value ?? '')}`
 }
@@ -596,7 +592,7 @@ function valueRule(expected: string): SingleRule {
     expected,
     comparison: 'the whole value, exactly',
     holds: (observation) => (observation.value === null ? undefined : observation.value === expected),
-    actual: valueActual,
+    actual: (observation) => observation.value,
     unmet: (observation, locator) => (observation.value === null ? `${locator} is not a field with a value.` : `${locator} has ${valuePhrase(observation)}, expected ${quoteText(expected)}.`),
     met: (observation, locator) => `${locator} has ${valuePhrase(observation)}, expected any other value.`,
   }
@@ -610,7 +606,7 @@ function valuePatternRule(pattern: TextPattern): SingleRule {
     expected: shown,
     comparison: valuePatternComparison,
     holds: (observation) => (observation.value === null ? undefined : patternMatches(observation.value, pattern)),
-    actual: valueActual,
+    actual: (observation) => observation.value,
     unmet: (observation, locator) => (observation.value === null ? `${locator} is not a field with a value.` : `${locator} has ${valuePhrase(observation)}, expected it to match ${shown}.`),
     met: (observation, locator) => `${locator} has ${valuePhrase(observation)}, which matches ${shown}, expected it not to.`,
   }
@@ -823,8 +819,7 @@ function attributePresentRule(name: string): SingleRule {
   }
 }
 
-// `toHaveAttribute(name, value)`: an attribute the element does not have matches no value, so the negation passes on it,
-// as Playwright's.
+// `toHaveAttribute(name, value)`: a missing attribute matches no value, so the negation passes on it, as Playwright's.
 function attributeRule(name: string, expected: string | TextPattern, ignoreCase: boolean | undefined): SingleRule {
   return factRule({
     matcher: 'toHaveAttribute',

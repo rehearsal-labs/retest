@@ -110,8 +110,7 @@ async function scopeOf(page: Page, within: LocatorRecipe | undefined, call: Call
   return { ok: false, failure: { class: 'ambiguous', message: `${count} elements match ${named}. Name one part of the page.`, details: { count } } }
 }
 
-// Playwright's snapshot as Retest reads it: each node's role, name, states, and its children, with a lone
-// text child as `text`.
+// Playwright's snapshot as Retest reads it: each node's role, name, states and children, a lone text child as `text`.
 type AriaNode = {
   readonly role: string
   readonly name: string
