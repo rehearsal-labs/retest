@@ -14,16 +14,18 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 <run>/logs/<file-slug>.log                                test file stdout and stderr
 <run>/logs/browser-<target>.log                           browser stderr (logs/browser.log without config)
 <run>/logs/app-<name>.log                                 managed app server stdout and stderr
-<run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png failure screenshots
-<run>/artifacts/<test-slug>-<attempt>-steps/steps.json    step viewer index for a failed recorded attempt (pictures `1.png`, ...)
+<run>/artifacts/<title>-<attempt>[-<app>[_<target>]]-failure.png  failure screenshots
+<run>/artifacts/<title>-<attempt>-steps/steps.json        step viewer index for a failed recorded attempt (pictures `1.png`, ...)
 <run>/artifacts/<attempt>/<app>/recording-1.webm          VP9 WebM recording
-<run>/artifacts/<test>-<attempt>-<app>-<check>-<id>-frame-001.jpg  frames extracted for AI checks (.png when resized)
+<run>/artifacts/<title>-<attempt>-<app>-<check>-<id>-frame-001.jpg  frames extracted for AI checks (.png when resized)
 <run>/artifacts/<attempt>/<app>/downloads/<name>          saved downloads
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png    screenshot comparison expected/actual/diff images
-<run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl     console, runtime error and network records
+<run>/diagnostics/<title>-<attempt>[-<app>[_<target>]].jsonl  console, runtime error and network records
 <run>/electron/<app-target>/<launch>/windows.json         Electron window tracking log
 .retest/last-run.json                                     last run failures and unsteady tests for --last-failed
 ```
+
+An attempt's files start with `<title>-<attempt>`: the test's title as lowercase words, describe blocks first, cut at a word to 32 characters, then the attempt id, which keeps every attempt's files apart. A file of one app adds `-<app>`, and `_<target>` when the test runs on more than one of that app's targets, as in `artifacts/saves-a-task-in-each-desktop-psqs55mktl-desktop_chromium-failure.png`. A name holds only lowercase letters, digits, `-` and `_`, so it is the same on every file system. A name that holds anything else, or is longer than 24 characters, becomes a slug ending in a hash.
 
 Temporary `<run>/states/` (saved sign-in cookies) and `<run>/uploads/<attempt>/` (files staged on disk from uploaded content) exist only while a run is active and are deleted when a run ends cleanly.
 

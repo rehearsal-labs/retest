@@ -12,7 +12,7 @@ import { decodePng } from '../native/png.ts'
 import { defaultEvaluationLimits } from './budget.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { slug } from '../protocol/run-folder.ts'
+import { attemptStem, slug } from '../protocol/run-folder.ts'
 import { bounded } from '../runner/bounded.ts'
 import { screenshotSource } from '../runner/test-pages.ts'
 import { gatherDiagnostics } from './diagnostics-evidence.ts'
@@ -129,10 +129,10 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | u
 /**
  * Where a check's screenshot of an app goes in the run folder.
  *
- * @example evaluationScreenshotFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1') // 'artifacts/a-retest-ts-saves-<hash>-k3v9q0x2mb-web-<hash>-evaluation-1-<hash>.png'
+ * @example evaluationScreenshotFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1') // 'artifacts/saves-k3v9q0x2mb-web-evaluation-1-<hash>.png'
  */
 export function evaluationScreenshotFile(testId: string, attemptId: string, app: string, checkId: string): string {
-  return `artifacts/${slug(testId, 40)}-${slug(attemptId, 24)}-${slug(app, 24)}-${slug(checkId, 32)}.png`
+  return `artifacts/${attemptStem(testId, attemptId, app)}-${slug(checkId, 32)}.png`
 }
 
 type Held = { ok: true; value: HeldPiece } | { ok: false; problem: EvidenceProblem }

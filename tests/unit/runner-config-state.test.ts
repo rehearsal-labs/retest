@@ -137,11 +137,12 @@ describe('a test whose app has two targets', async () => {
     })
   })
 
-  test('a failure takes a screenshot named with the app', () => {
-    const [evidence] = results[2]?.evidence ?? []
-    assert.equal(evidence?.app, 'web')
-    assert.match(evidence?.path ?? '', /-web-[a-z0-9]+-failure\.png$/)
-    assert.ok(existsSync(join(record.folder, evidence?.path ?? 'missing')))
+  test('a failure takes a screenshot named with the test, its app and the target it ran on', () => {
+    const [stable, beta] = [results[2]?.evidence?.[0], results[3]?.evidence?.[0]]
+    assert.equal(stable?.app, 'web')
+    assert.match(stable?.path ?? '', /^artifacts\/shows-a-note-[a-z0-9]{10}-web_stable-failure\.png$/)
+    assert.match(beta?.path ?? '', /^artifacts\/shows-a-note-[a-z0-9]{10}-web_beta-failure\.png$/)
+    for (const path of [stable?.path, beta?.path]) assert.ok(existsSync(join(record.folder, path ?? 'missing')))
   })
 
   test('.retest/last-run.json lists each run that did not pass, with its variant key', () => {

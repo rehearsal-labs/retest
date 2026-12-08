@@ -307,7 +307,7 @@ describe('diagnostics policy and attempt reporting', () => {
       const [summary] = summaries
       assert.ok(summary?.path !== undefined)
       assert.equal(summary.path, `diagnostics/${summary.path.slice('diagnostics/'.length)}`)
-      assert.match(summary.path, /^diagnostics\/a-retest-ts-saves-[a-z0-9]+-k3v9q0x2mb-web-[a-z0-9]+\.jsonl$/)
+      assert.equal(summary.path, 'diagnostics/saves-k3v9q0x2mb-web.jsonl')
       const text = written.get(summary.path) ?? ''
       assert.equal(text.includes('739104'), false)
       const reading = parseArtifact(text, summary.path)
@@ -315,7 +315,7 @@ describe('diagnostics policy and attempt reporting', () => {
       assert.deepEqual(reading.lines.map((line) => line.type), ['capture.started', 'console', 'capture.finished'])
       assert.equal(reading.lines[1]?.type === 'console' ? reading.lines[1].text.text : '', 'code {{code}} rejected')
       assert.deepEqual(events.map((event) => event.type), ['diagnostics.started', 'diagnostics.finished'])
-      assert.match(failure?.message ?? '', /1 console error, and the policy allows none\. Records: k3v9q0x2mb:web c1 in diagnostics\/a-retest-ts-saves-[a-z0-9]+-k3v9q0x2mb-web-[a-z0-9]+\.jsonl\.$/)
+      assert.match(failure?.message ?? '', /1 console error, and the policy allows none\. Records: k3v9q0x2mb:web c1 in diagnostics\/saves-k3v9q0x2mb-web\.jsonl\.$/)
     })
 
     test('says a capture whose artifact could not be saved is unavailable, and still judges what the page did', async () => {

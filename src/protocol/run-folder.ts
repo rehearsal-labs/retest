@@ -54,29 +54,29 @@ export function stateFile(state: string, target: string): string {
   return `${statesFolder}/${slug(JSON.stringify([state, target]))}.json`
 }
 
-const screenshotSlugLength = 40
+const titleSlugLength = 32
 const safeAttemptId = /^[a-z0-9]{1,40}$/
-const appSlugLength = 24
+const safeName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const nameSlugLength = 24
 
 /**
- * Where a test's failure screenshot goes. An attempt id Retest made is safe in a file name as it is;
- * any other is reduced to a slug. A test with several apps takes one screenshot of each, named with the app.
+ * Where a test's failure screenshot goes. A test with several apps takes one screenshot of each, named with the app,
+ * and with the app's target when the test runs on more than one of them.
  *
- * @example failureScreenshotFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb') // 'artifacts/examples-task-retest-ts-sa-<hash>-k3v9q0x2mb-failure.png'
+ * @example failureScreenshotFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb', 'web') // 'artifacts/saves-a-task-k3v9q0x2mb-web-failure.png'
  */
-export function failureScreenshotFile(testId: string, attemptId: string, app?: string): string {
-  const named = app === undefined ? '' : `-${slug(app, appSlugLength)}`
-  return `artifacts/${attemptName(testId, attemptId)}${named}-failure.png`
+export function failureScreenshotFile(testId: string, attemptId: string, app?: string, target?: string): string {
+  return `artifacts/${attemptStem(testId, attemptId, app, target)}-failure.png`
 }
 
 /**
  * Where a file of a failed attempt's steps goes, in a folder named as its failure screenshot is: `steps.json`, and each
  * step's picture by its number.
  *
- * @example stepFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb', '1.png') // 'artifacts/examples-task-retest-ts-sa-<hash>-k3v9q0x2mb-steps/1.png'
+ * @example stepFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb', '1.png') // 'artifacts/saves-a-task-k3v9q0x2mb-steps/1.png'
  */
 export function stepFile(testId: string, attemptId: string, name: string): string {
-  return `artifacts/${attemptName(testId, attemptId)}-steps/${name}`
+  return `artifacts/${attemptStem(testId, attemptId)}-steps/${name}`
 }
 
 /** Where diagnostics artifacts go: one JSON lines file for each session of each attempt. */
@@ -84,18 +84,33 @@ export const diagnosticsFolder = 'diagnostics'
 
 /**
  * Where one session's console, runtime error and network records go, named as its failure screenshot would be. A test
- * with several apps has one file for each, named with the app.
+ * with several apps has one file for each, named with the app, and with its target as the screenshot is.
  *
- * @example diagnosticsFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb') // 'diagnostics/examples-task-retest-ts-sa-<hash>-k3v9q0x2mb.jsonl'
+ * @example diagnosticsFile('examples/task.retest.ts > saves a task', 'k3v9q0x2mb', 'web') // 'diagnostics/saves-a-task-k3v9q0x2mb-web.jsonl'
  */
-export function diagnosticsFile(testId: string, attemptId: string, app?: string): string {
-  const named = app === undefined ? '' : `-${slug(app, appSlugLength)}`
-  return `${diagnosticsFolder}/${attemptName(testId, attemptId)}${named}.jsonl`
+export function diagnosticsFile(testId: string, attemptId: string, app?: string, target?: string): string {
+  return `${diagnosticsFolder}/${attemptStem(testId, attemptId, app, target)}.jsonl`
 }
 
-// The start of each file name of an attempt: its test's slug, then its attempt id, kept as it is when Retest made it.
-function attemptName(testId: string, attemptId: string): string {
-  return `${slug(testId, screenshotSlugLength)}-${safeAttemptId.test(attemptId) ? attemptId : slug(attemptId)}`
+/**
+ * The start of each file name of an attempt: its test's title, describe blocks first, cut at a word; its attempt id,
+ * which keeps every attempt's files apart, a retry's, a repeat's, another target's and another share's alike; then the
+ * app and its target, when given. A name or attempt id already safe in a file name stays as it is, and any other becomes
+ * a slug. Only lowercase letters, digits, `-` and `_` are left, so no two names differ by case alone.
+ *
+ * @example attemptStem('examples/task.retest.ts > archive > archives a task', 'k3v9q0x2mb', 'desktop', 'chromium') // 'archive-archives-a-task-k3v9q0x2mb-desktop_chromium'
+ */
+export function attemptStem(testId: string, attemptId: string, app?: string, target?: string): string {
+  const after = testId.indexOf(' > ')
+  const title = words(after === -1 ? testId : testId.slice(after + 3)).replace(/^-+|-+$/g, '')
+  const cut = title.length <= titleSlugLength ? title : title.slice(0, titleSlugLength + 1).replace(/-?[^-]*$/, '') || title.slice(0, titleSlugLength)
+  const attempt = safeAttemptId.test(attemptId) ? attemptId : slug(attemptId)
+  const named = app === undefined ? '' : `-${namePart(app)}${target === undefined ? '' : `_${namePart(target)}`}`
+  return `${cut === '' ? 'test' : cut}-${attempt}${named}`
+}
+
+function namePart(name: string): string {
+  return name.length <= nameSlugLength && safeName.test(name) ? name : slug(name, nameSlugLength)
 }
 
 /**
@@ -150,15 +165,16 @@ export function slug(text: string, maxLength = 60): string {
   if (!Number.isInteger(maxLength) || maxLength < hashLength) {
     throw new RangeError(`A slug needs at least ${hashLength} characters for its hash, received ${maxLength}.`)
   }
-  const readable = text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/\p{M}+/gu, '')
-    .replace(/[^a-z0-9]+/g, '-')
+  const readable = words(text)
     .slice(0, Math.max(0, maxLength - hashLength - 1))
     .replace(/^-+|-+$/g, '')
   const hash = fnv1a64(text)
   return readable === '' ? hash : `${readable}-${hash}`
+}
+
+// Text as lowercase ASCII words joined by `-`: accents and compatibility forms folded, everything else a separator.
+function words(text: string): string {
+  return text.normalize('NFKD').toLowerCase().replace(/\p{M}+/gu, '').replace(/[^a-z0-9]+/g, '-')
 }
 
 const fnvOffset = 0xcbf29ce484222325n

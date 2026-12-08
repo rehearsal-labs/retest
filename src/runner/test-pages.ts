@@ -38,6 +38,8 @@ export type PagesContext = {
   release: (work: Promise<unknown>) => void
   /** Whether screenshots and evidence name their app, as in a run from a config. */
   named: boolean
+  /** The target of each app the test runs on more than one of, which its file names carry. */
+  namedTargets?: ReadonlyMap<string, string>
   /** Emits one of the test's events. */
   emit: (body: EventBody) => void
   /** Hides every secret value the run has read in text, before the text is quoted or cut for an event. */
@@ -195,7 +197,7 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   const capturedAt = nativeCapture?.ok === true ? nativeCapture.capture.capturedAt : new Date().toISOString()
   const capturedElapsedMs = context.store.elapsedMs()
   // A popup's screenshot always names its app, so it never takes the place of its opener's.
-  const path = named || popup === true ? failureScreenshotFile(testId, attemptId, app) : failureScreenshotFile(testId, attemptId)
+  const path = named || popup === true ? failureScreenshotFile(testId, attemptId, app, context.namedTargets?.get(app)) : failureScreenshotFile(testId, attemptId)
   try {
     context.store.writeArtifact(path, shot.value)
   } catch (error) {
