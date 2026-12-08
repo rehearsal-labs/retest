@@ -91,6 +91,11 @@ describe('Playwright API member coverage contract', () => {
       assert.ok(member !== undefined, `${owner}.${name} is refused by name`)
       return leftOutMessage(owner, member)
     }
+    assert.equal(
+      said('page', 'evaluate'),
+      'page.evaluate() is not in Retest: a script skips real input (R7) and lets the test judge the page (R6). '
+        + 'Check what the page shows with expect() instead. Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().',
+    )
     assert.match(said('locator', 'innerHTML'), /^locator\.innerHTML\(\) is not in Retest: it hands the test the element's HTML, where what was typed into a field can hide\. Check what the element shows with toHaveText\(\)\. Raw Playwright access has locator\.innerHTML\(\)/)
     assert.match(said('page', 'waitForSelector'), /^page\.waitForSelector\(\) is not in Retest\. Wait for the element with expect\(locator\)\.toBeVisible\(\), or with locator\.waitFor\(\)\./)
     assert.match(said('page', 'click'), /^page\.click\(\) is not in Retest\. Find the element with a locator, such as page\.getByRole\(\), and call its click\(\)\./)
@@ -164,8 +169,9 @@ describe('a member Retest leaves out', () => {
 
   check('reads as Playwright names it, says why where that helps, and what to use instead', () => {
     assert.equal(
-      leftOutMessage('page', { name: 'evaluate', why: 'a script in the page could read a typed secret', instead: 'Check what the page shows with expect() instead.' }),
-      'page.evaluate() is not in Retest: a script in the page could read a typed secret. Check what the page shows with expect() instead. Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().',
+      leftOutMessage('page', { name: 'evaluate', why: 'a script skips real input (R7) and lets the test judge the page (R6)', instead: 'Check what the page shows with expect() instead.' }),
+      'page.evaluate() is not in Retest: a script skips real input (R7) and lets the test judge the page (R6). '
+        + 'Check what the page shows with expect() instead. Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().',
     )
     assert.equal(leftOutMessage('page', { name: 'coverage', read: true }), 'page.coverage is not in Retest. Raw Playwright access has page.coverage: give the test { raw: true } and call page.raw().')
     assert.equal(leftOutMessage('test', { name: 'use', instead: 'Set it in retest.config.ts.' }), 'test.use() is not in Retest. Set it in retest.config.ts.')

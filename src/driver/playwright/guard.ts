@@ -346,8 +346,6 @@ export type ArmAnswer =
   | { status: 'absent' }
   | { status: 'ambiguous' }
   | { status: 'failed' }
-  | { status: 'erased'; erased: number }
-  | { status: 'unheld' }
   | { status: 'refused'; origin: string }
   | { status: 'leaving'; origin: string }
   | { status: 'not-a-field'; field: string }
@@ -412,8 +410,6 @@ const armAnswerSchema: Schema<ArmAnswer> = s.discriminatedUnion('status', [
   s.object({ status: s.literal('absent') }),
   s.object({ status: s.literal('ambiguous') }),
   s.object({ status: s.literal('failed') }),
-  s.object({ status: s.literal('erased'), erased: count() }),
-  s.object({ status: s.literal('unheld') }),
   s.object({ status: s.literal('refused'), origin: s.string() }),
   s.object({ status: s.literal('leaving'), origin: s.string() }),
   s.object({ status: s.literal('not-a-field'), field: s.string() }),

@@ -41,7 +41,7 @@ type ApiRequestRecord = { data?: string; form?: Values; headers?: Values; params
 type Values = Record<string, string>
 type RequestSecret = { part: 'form' | 'headers' | 'params'; name: string; secret: string }
 
-/** A response of `page.request`, as Playwright read it, with its body as text and no `set-cookie` header. */
+/** A response of `page.request`, as Playwright read it, with its body as text. */
 export type ApiResponseRecord = { url: string; status: number; statusText: string; headers: Record<string, string>; body: string }
 
 /**

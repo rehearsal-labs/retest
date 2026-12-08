@@ -43,8 +43,7 @@ import { foundField, readFields } from './pictures-fields.ts'
 //    process, and the fill is done when it holds the text. A failure says whether the field is empty, never what it
 //    holds or how long that is.
 //
-// A secret is refused where the guard is not in place: a document the page rewrote with `document.open()`, which erases
-// the guard's listeners, and a document the guard cannot be reached in. It is refused where a document a made-up
+// A secret is refused where its guard cannot be reached in the field's document, and where a document a made-up
 // response served can read the field, or one Retest cannot tell from such a document (`madeUpRefusal` below, D117). The
 // fill's record names the secret, never the text or its length; the runner writes it. What Playwright itself could write
 // is kept shut elsewhere: no trace, HAR or video is started (runtime.ts), `pw:` entries leave `DEBUG` before Playwright
@@ -64,6 +63,18 @@ const longestPauseMs = 200
  * the field's document is on one of those origins and the guard on typing is in place there.
  */
 export async function fillSecret(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
+  let unreached: CommandResult | undefined
+  // The time can run out while a field whose guard was not reached is looked for again. With nothing typed, the fill
+  // then ends in that refusal, which says why, and not in a bare timeout.
+  return typeSecret(session, command, call, (refused) => {
+    unreached = refused
+  }).catch((error: unknown) => {
+    if (error instanceof DeadlineReached && unreached !== undefined && !call.inputSent) return unreached
+    throw error
+  })
+}
+
+async function typeSecret(session: PageSession, command: ResolvedFill, call: Call, onUnreached: (refused: CommandResult) => void): Promise<CommandResult> {
   const recipe = command.locator
   for (let attempt = 0; ; attempt += 1) {
     const opening = await whileOpening(session, recipe, call)
@@ -115,6 +126,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     }
     // A field the page removed between the look and the arming is looked for again while time is left.
     if (typed.failure.details?.['guard'] !== 'unreached' || call.deadline.reached) return typed
+    onUnreached(typed)
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
 }
@@ -221,18 +233,6 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
         class: 'not_actionable',
         message: `Could not fill ${field} with ${shown}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`,
         details: { rule: 'R1', guard: 'unreached', inputSent: false },
-      }
-    case 'erased':
-      return {
-        class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: the page rewrote its document with document.open(), which removes Retest's guard on typing from it. Retest does not type ${shown} into such a document, and did not type it.`,
-        details: { rule: 'R1', guard: 'erased', inputSent: false },
-      }
-    case 'unheld':
-      return {
-        class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: this browser cannot keep the page where it is while Retest types, so Retest did not type ${shown}.`,
-        details: { rule: 'R1', guard: 'unheld', inputSent: false },
       }
     case 'one-line': {
       const value = arming.secret === undefined ? 'a line break' : `${shown}, which has a line break`

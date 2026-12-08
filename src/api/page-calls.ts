@@ -7,7 +7,6 @@ import { dirname, resolve } from 'node:path'
 import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { textPatternOf } from '../protocol/locator.ts'
-import { ruleMessage } from '../protocol/rules.ts'
 import { isPlainObject, jsonOf, parse } from '../protocol/schema.ts'
 import { isMissingFile } from '../shared/error-code.ts'
 import { readCallOptions } from './call-options.ts'
@@ -52,8 +51,7 @@ export function pageRequest({ run, app }: PageTarget): ApiRequest {
   const send = (called: string, url: string, options: (ApiRequestOptions & { readonly method?: string }) | null = {}): Promise<ApiResponse> => {
     const { method = 'GET', data, timeout, form, headers, params, ...rest } = options ?? {}
     const body = data === undefined || typeof data === 'string' ? data : JSON.stringify(data)
-    // R1: a secret goes only where the runner checks its address, which data is not.
-    if (body !== data && holdsSecret(data)) throw misuse(ruleMessage('R1', 'refused', { happened: `${called}() takes a secret only in headers, form or params, not in data.`, todo: 'Move the secret into headers, form or params.' }), run)
+    if (body !== data && holdsSecret(data)) throw misuse(`${called}() takes a secret only in headers, form or params, not in data. Move the secret into headers, form or params.`, run)
     const typed = body !== data && !Object.keys(headers ?? {}).some((name) => name.toLowerCase() === 'content-type')
     const parts = { form, headers: typed ? { ...headers, 'content-type': 'application/json' } : headers, params }
     const secrets = Object.entries(parts).flatMap(([part, values]) => Object.entries(values ?? {}).flatMap(([name, value]) => (value instanceof Secret ? [{ part, name, secret: value.name }] : [])))
