@@ -952,7 +952,9 @@ test('lost', async ({ page }) => {
     })
     const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ assertion: 2000 }) })
     const browser = await started.retest.waitForEvent('browser.started')
+    const begun = Date.parse((await started.retest.waitForEvent('test.started')).time)
     await asked.promise
+    const clickedAfter = Date.now() - begun
     // The check passes at once, and Retest waits for the answer to the click; the browser goes during that wait. A page
     // whose browser is gone fires no requestfailed, so only its close ends the wait.
     await sleep(250)
@@ -964,7 +966,9 @@ test('lost', async ({ page }) => {
     }
     const run = await finishRun(started)
     const [lost] = resultsNamed(run, 'lost')
-    assert.ok(lost !== undefined && lost.durationMs < 1000, `the test took ${lost?.durationMs} ms`)
+    // Counted from the click, so a slow start of the test is left out: without the close the wait lasts a second.
+    assert.ok(lost !== undefined && lost.durationMs - clickedAfter < 900, `the test ended ${(lost?.durationMs ?? 0) - clickedAfter} ms after its click`)
+    t.diagnostic(`the test ended ${lost.durationMs - clickedAfter} ms after its click, ${clickedAfter} ms into the test`)
     assert.equal(lost.warning, undefined)
   })
 })
