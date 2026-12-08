@@ -72,7 +72,7 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   const verb = `press ${shorten(command.key)}`
   if (command.locator === undefined) {
     const said = shorten(command.key)
-    const pressing: PageKeys = { verb, past: `pressed ${said}`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `pressed ${said}`]], parts: [command.key], send: (keyboard) => sendPressing(keyboard, key) }
+    const pressing: PageKeys = { verb, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `pressed ${said}`]], parts: [command.key], send: (keyboard) => sendPressing(keyboard, key) }
     return keysOnPage(session, pressing, call)
   }
   const action = `${verb} on ${describeLocator(command.locator)}`
@@ -109,13 +109,12 @@ function sendPressing(keyboard: Keyboard, { key, delay }: Pressing): Promise<voi
 }
 
 /**
- * What goes to the page's keyboard: how a failure names it before and after it went, how the guard on input is armed
- * for it, the phrases of the guard's failures it renames, and its parts with the call to Playwright's keyboard for each:
- * one part for a key or text put in at once, one a character for text typed key by key.
+ * What goes to the page's keyboard: how a failure names it, how the guard on input is armed for it, the phrases of the
+ * guard's failures it renames, and its parts with the call to Playwright's keyboard for each: one part for a key or text
+ * put in at once, one a character for text typed key by key.
  */
 type PageKeys = {
   readonly verb: string
-  readonly past: string
   readonly arming: Pick<GuardTarget, 'action' | 'keyEvent'>
   readonly renamed: readonly (readonly [string, string])[]
   readonly parts: readonly string[]
@@ -130,24 +129,24 @@ function pageKeysOf(command: Extract<BrowserCommand, { kind: 'press' }>): PageKe
   const delay = command.delay === undefined ? {} : { delay: command.delay }
   if (command.stroke === 'down') {
     const verb = `hold ${said} down`
-    return { verb, past: `held ${said} down`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `held ${said} down`]], parts: [command.key], send: (keyboard) => keyboard.down(command.key) }
+    return { verb, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `held ${said} down`]], parts: [command.key], send: (keyboard) => keyboard.down(command.key) }
   }
   if (command.stroke === 'up') {
     const verb = `let ${said} up`
-    return { verb, past: verb, arming: { action: 'press', keyEvent: 'keyup' }, renamed: [['press the key', verb], ['pressed the key', verb], ['the key arrived', 'its keyup arrived']], parts: [command.key], send: (keyboard) => keyboard.up(command.key) }
+    return { verb, arming: { action: 'press', keyEvent: 'keyup' }, renamed: [['press the key', verb], ['pressed the key', verb], ['the key arrived', 'its keyup arrived']], parts: [command.key], send: (keyboard) => keyboard.up(command.key) }
   }
   const characters = `${[...command.key].length} ${[...command.key].length === 1 ? 'character' : 'characters'}`
   const verb = command.typed === 'keys' ? `type ${characters}` : `put ${characters} in`
   const past = command.typed === 'keys' ? `typed ${characters}` : `put ${characters} in`
   const renamed: readonly (readonly [string, string])[] = [['fill the page with the text', verb], ['typed into the page', past], ['fill the page', verb]]
   // Typed key by key, each character goes on its own, so the typing stops at the character where the page left.
-  if (command.typed === 'keys') return { verb, past, arming: { action: 'type' }, renamed, parts: [...command.key], send: (keyboard, part) => keyboard.type(part, delay) }
-  return { verb, past, arming: { action: 'type' }, renamed, parts: [command.key], send: (keyboard) => keyboard.insertText(command.key) }
+  if (command.typed === 'keys') return { verb, arming: { action: 'type' }, renamed, parts: [...command.key], send: (keyboard, part) => keyboard.type(part, delay) }
+  return { verb, arming: { action: 'type' }, renamed, parts: [command.key], send: (keyboard) => keyboard.insertText(command.key) }
 }
 
-// Keys for the page's keyboard go to whatever holds the focus, once no other document is on its way. A key the focus
-// sends into a frame never reaches the page's own document, so what received it cannot be told.
-async function keysOnPage(session: PageSession, { verb, past, arming, renamed, parts, send }: PageKeys, call: Call): Promise<CommandResult> {
+// Keys for the page's keyboard go to whatever holds the focus, once no other document is on its way: a field of the
+// page, or one in a frame, whose own guard says the key arrived there (guard.ts).
+async function keysOnPage(session: PageSession, { verb, arming, renamed, parts, send }: PageKeys, call: Call): Promise<CommandResult> {
   // One read first, so a navigation the page has already set off is heard of before Retest decides it is not opening one.
   await readPageView(session, call).catch(() => undefined)
   for (let attempt = 0; ; attempt += 1) {
@@ -156,7 +155,6 @@ async function keysOnPage(session: PageSession, { verb, past, arming, renamed, p
     if (call.deadline.reached) return { ok: false, failure: stillOpening(verb, arming.action === 'type' ? 'type' : 'press', opening, call.deadline.budgetMs) }
     await call.pause(nextPause(attempt))
   }
-  const view = await readPageView(session, call)
   const page = await pageFactsNow(session, call)
   const sending = async (_limits: CallLimits, between: Between): Promise<void> => {
     await typeKeyByKey({ characters: parts, between, call, pauseMs: 0, send: (part) => call.within(send(session.page.keyboard, part)) })
@@ -166,16 +164,6 @@ async function keysOnPage(session: PageSession, { verb, past, arming, renamed, p
   if (!sent.ok && 'error' in sent && sent.error instanceof StoppedBetweenKeys) return { ok: false, failure: stoppedTyping(sent.error, { into: undefined, text: { characters: parts.length } }) }
   const failure = await sentFailure(session, call, sent, { action: verb, located: undefined, renamed })
   if (failure !== undefined) return { ok: false, failure }
-  if (view.frameFocus !== null) {
-    return {
-      ok: false,
-      failure: {
-        class: 'outcome_unknown',
-        message: `Retest ${past}, but the key never reached the page's document, and the keyboard focus is on ${view.frameFocus}. Retest cannot tell what received the key.`,
-        details: { focus: view.frameFocus },
-      },
-    }
-  }
   return { ok: true, kind: 'press', page }
 }
 

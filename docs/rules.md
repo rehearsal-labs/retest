@@ -47,6 +47,7 @@ You name a secret in your test with `secret('password')`. Retest removes `env()`
 A test that checked nothing on the page is never a clean pass.
 
 - A test with no checks, or only value checks (`expect(1).toBe(1)`) or AI checks, receives a `Warning: R2 must-check`.
+  A value check that runs after `page.download()` gave the test its download counts: it checks the file the page gave.
 - A check inside a hook or a fixture does not count as the test's own check.
   When only a hook or a fixture checked the page, the warning reads `Only a hook or a fixture checked the page.` and `Add an expect() in the test itself.` (exit 2 in a strict run, the default).
 - A forgotten `await`, two overlapping commands on one app, or a promise passed to `expect()` fails the test.

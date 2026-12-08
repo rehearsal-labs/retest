@@ -162,7 +162,7 @@ Actions send real browser input once and never retry after input goes out. `forc
 
 - Navigation: `page.goto(url, { waitUntil?, referer?, timeout? })`, `page.reload()`, `page.goBack()`, `page.goForward()`.
 - Pointer: `click(options?)`, `dblclick(options?)`, `hover(options?)`, `tap(options?)` (touch targets only), `dragTo(target, { steps?, timeout? })`, plus viewport pointer calls on `page.mouse` ([Mouse](reference/test-api.md#mouse)).
-- Typing and keys: `fill(value)`, `clear()`, `press(key, { delay? })`, `pressSequentially(value, { delay? })`, `focus()`, `blur()`, `page.keyboard.press/down/up/type/insertText`.
+- Typing and keys: `fill(value)`, `clear()`, `press(key, { delay? })`, `pressSequentially(value, { delay? })`, `focus()`, `blur()`, `page.keyboard.press/down/up/type/insertText`. Keys on `page.keyboard` go wherever the focus is: Tab moves into a frame and out again, and text typed there reaches the frame's field.
 - Forms and scrolling: `select(choice)` / `selectOption(choice)`, `check()`, `uncheck()`, `setChecked(boolean)`, `scroll({ x, y })`, `scrollIntoViewIfNeeded()`.
 - Clock, API requests, cookies and storage: `page.clock` fakes page timers ([Fake clock](reference/test-api.md#fake-clock)), `page.request` / `page.context().request` send HTTP requests with context cookies ([API requests](reference/test-api.md#api-requests)), and `page.context().cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `page.localStorage` and `page.sessionStorage` read and write browser state ([Cookies and storage](reference/test-api.md#cookies-and-storage)).
 - Reads and waits: `page.url()`, `page.title()`, `page.waitForURL()`, `page.waitForLoadState()`, `page.waitForTimeout()`, `locator.waitFor()`, element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `boundingBox`, `all`, `allTextContents`, `allInnerTexts`), and page reads by selector (`page.textContent(selector)` and the others).
@@ -220,7 +220,7 @@ test('drives a popup window', async ({ page }) => {
 
 - File inputs: `setInputFiles(path | { name, mimeType?, content | buffer } | list)`. Pass `[]` to clear.
 - File pickers: `const chooser = await page.fileChooser(() => trigger.click()); await chooser.setFiles(...)`.
-- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are removed and not kept.
+- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are removed and not kept. An `expect()` that runs after the download arrives, such as one on the file's name or text, counts as a check under rule R2.
 - Event waits: `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download')` works before an action. For a dialog, start the click without awaiting it, accept or dismiss the dialog, then await the click.
 
 ## Matchers

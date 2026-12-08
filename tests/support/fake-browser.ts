@@ -1,10 +1,12 @@
 import type {
   BrowserCommand,
+  FilesCapability,
   InputGuardFacts,
   LaunchOptions,
   NewPageOptions,
   OwnedBrowser,
   OwnedPage,
+  PageDownload,
   PageNavigation,
   PageReading,
   TextQuery,
@@ -18,6 +20,9 @@ import type { NavigationCause, PageFacts } from '../../src/protocol/page-facts.t
 import type { StorageState, StoredCookie } from '../../src/protocol/storage-state.ts'
 import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { Capability, DriverDeclaration } from '../../src/driver/capabilities.ts'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../../src/driver/browser-error.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
@@ -96,6 +101,8 @@ export type FakeOptions = {
   titleDelayMs?: number
   /** What a layout look measures on the page, from the command that asks; absent, a layout look is refused. */
   layout?: (command: Extract<BrowserCommand, { kind: 'observeLayout' }>) => LayoutLook
+  /** The text of `receipt.txt`, which a click on `receipt-link` downloads; absent, the pages have no downloads. */
+  receipt?: string
 }
 
 type Element = { text: string; visible: boolean }
@@ -198,12 +205,23 @@ export class FakePage implements OwnedPage {
   readonly #changeWaiters = new Set<() => void>()
   // The answers to inputs, which the fake's guard facts are told for.
   readonly #guarded = new WeakSet<CommandResult>()
+  readonly #downloadListeners = new Set<(download: PageDownload) => void>()
+  /** Downloads, when the fake has a receipt to give; no file picker ever opens. */
+  readonly files: FilesCapability | undefined
 
   constructor(browser: FakeBrowser, options: NewPageOptions) {
     this.capabilities = fakeCapabilities(browser.options)
     this.#browser = browser
     this.options = options
     this.cookies = options.storageState?.cookies.map((cookie) => ({ ...cookie })) ?? []
+    const listeners = this.#downloadListeners
+    this.files = browser.options.receipt === undefined ? undefined : {
+      armFileChooser: () => ({ opened: new Promise(() => undefined), release: () => undefined }),
+      onDownload: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
   }
 
   /** The base URL the page resolves against, as the runner passed it. */
@@ -537,6 +555,7 @@ export class FakePage implements OwnedPage {
   }
 
   #click(testId: string, commandToken?: number): void {
+    if (testId === 'receipt-link') return this.#download()
     if (testId === 'tasks-link') {
       this.navigate('/tasks', 'action', commandToken)
       return
@@ -554,6 +573,19 @@ export class FakePage implements OwnedPage {
     setTimeout(() => {
       this.saved = { text: title, visible: true }
     }, this.#browser.options.saveDelayMs ?? 0)
+  }
+
+  // The receipt, saved under its id in the folder the runner gave the page, as a browser saves a download it completed.
+  #download(): void {
+    const { receipt } = this.#browser.options
+    const folder = this.options.downloads
+    if (receipt === undefined || folder === undefined) return
+    const guid = randomUUID()
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, guid), receipt)
+    const size = Buffer.byteLength(receipt)
+    const download: PageDownload = { guid, url: `${this.baseUrl ?? ''}/receipt.txt`, suggestedFilename: 'receipt.txt', ended: Promise.resolve({ state: 'completed', filePath: join(folder, guid), receivedBytes: size, totalBytes: size }), progress: () => undefined }
+    for (const listener of this.#downloadListeners) listener(download)
   }
 
   #elements(testId: string): Element[] {
@@ -583,6 +615,8 @@ export class FakePage implements OwnedPage {
         return { text: '', visible: true }
       case 'tasks-link':
         return { text: 'Tasks', visible: true }
+      case 'receipt-link':
+        return { text: 'Download receipt', visible: true }
       case 'terms':
         return { text: 'Terms of use', visible: true }
       default:

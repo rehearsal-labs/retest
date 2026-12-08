@@ -860,11 +860,10 @@ const pageViewSchema = s.object({
   centre: s.object({ x: s.number(), y: s.number() }),
   scale: s.number(),
   touch: s.boolean(),
-  frameFocus: s.nullable(s.string()),
 })
 
-/** The page as the actions read it, apart from its scripts: the visual viewport's centre and scale, touch, the focus. */
-export type PageView = { readonly centre: { readonly x: number; readonly y: number }; readonly scale: number; readonly touch: boolean; readonly frameFocus: string | null }
+/** The page as the actions read it, apart from its scripts: the visual viewport's centre and scale, and touch. */
+export type PageView = { readonly centre: { readonly x: number; readonly y: number }; readonly scale: number; readonly touch: boolean }
 
 /**
  * The page's address and title as the page has them now, for input that goes to no element; the address alone while
