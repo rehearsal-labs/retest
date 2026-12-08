@@ -245,6 +245,14 @@ describe('metadata process readings', () => {
     await delay(1500)
   })
 
+  test('a reading waited for without holding the thread runs past its own bound to its caller deadline; one that holds the thread or has no deadline keeps its bound', async () => {
+    const late = process.platform === 'win32' ? { command: process.execPath, args: ['-e', 'setTimeout(() => console.log("late"), 200)'] } : { command: '/bin/sh', args: ['-c', 'sleep 0.2; echo late'] }
+    assert.equal(await readMetadataProcessAsync({ ...late, environment, timeoutMs: 50, deadline: new Deadline(5000) }), 'late\n')
+    assert.throws(() => readMetadataProcess({ ...late, environment, timeoutMs: 50, deadline: new Deadline(5000) }), /The metadata process did not answer before its deadline/)
+    await assert.rejects(readMetadataProcessAsync({ ...late, environment, timeoutMs: 50 }), /The metadata process did not answer before its deadline/)
+    await delay(400)
+  })
+
   test('stuck metadata processes cannot pile up: past a few, queries are refused naming them until they end', { skip: unixOnly('on Windows a stuck metadata process is ended when its query is given up on; the case below') }, async () => {
     for (let stuck = 0; stuck < 4; stuck += 1) {
       assert.throws(() => readMetadataProcess({ ...sleepOneSecond, environment, timeoutMs: 50 }), /did not answer before its deadline/)

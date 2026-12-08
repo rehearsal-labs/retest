@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
 import type { ExecutorBuild, NativePinSet, PinnedLicense } from '../../src/native/executors.ts'
-import type { ListedProcess, NativeTools } from '../../src/native/processes.ts'
+import type { CommandResult, ListedProcess, NativeTools } from '../../src/native/processes.ts'
 import type { MetadataProcessRequest } from '../../src/shared/metadata-process.ts'
 import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import type { FakeTools, GrandchildTool } from './native-fake-tools.ts'
@@ -160,6 +160,24 @@ describe('native processes', () => {
     assert.equal(result.started, true)
     assert.deepEqual(result.cleanupProblems, [], 'every process of the launch was recorded and ended')
     assert.equal(processExists(grandchild.pid), false, 'the grandchild went with the group')
+  })
+
+  test('a reading that confirms a finished command\'s end may answer past the grace within its own budget, and not past that budget', macDriver, async () => {
+    // As on a loaded Mac, where ps answers in seconds: every reading after the launch answers late.
+    const finished = (lateMs: number): Promise<CommandResult> => runCommand('/bin/sh', ['-c', 'exit 0'], {
+      timeoutMs: 5000, graceMs: 20, readingMs: 300,
+      ownershipSystem: {
+        read: () => cancellationIdentities(),
+        readAsync: async () => { await sleep(lateMs); return cancellationIdentities() },
+        readProcess: pid => cancellationIdentities(pid).find(entry => entry.pid === pid),
+        signal: (pid, signal) => { process.kill(pid, signal) },
+      },
+    })
+    const inTime = await finished(150)
+    assert.deepEqual([inTime.code, inTime.cleanupProblems], [0, []], 'a reading that answers after the grace, within its budget, confirms the end')
+    const tooLate = await finished(600)
+    assert.equal(tooLate.code, 1, 'a reading that answers past its budget leaves the end unconfirmed')
+    assert.match(tooLate.cleanupProblems.join(' '), /The ownership reading was not confirmed before its deadline ended or was cancelled\./)
   })
 
   test('a short command stopped by its signal is ended, and one stopped before it starts never runs', macDriver, async (t) => {

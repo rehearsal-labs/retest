@@ -1,5 +1,10 @@
 name: Set up macOS integration
-description: Prepare the checked source, Playwright's browsers, Electron and ffmpeg for each isolated shard.
+description: Prepare the checked source, Playwright's browsers, Electron and ffmpeg for each isolated shard, and for the native lane the executors and the fixture apps.
+inputs:
+  native:
+    description: Whether this shard runs the phone and Mac-app tests, which need the native executors and the fixture apps built.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -72,6 +77,48 @@ runs:
       run: |
         ls -d /Applications/Xcode*.app
         if [ -d /Applications/Xcode_26.5.app ]; then sudo xcode-select -s /Applications/Xcode_26.5.app; fi
+    # The phone and Mac-app tests need the pinned iOS simulator runtime, and build both executors from their pinned
+    # commits, as `retest install` does on a developer's Mac, from clones in the folders a native run builds from. The
+    # builds are cached under a key made of the pins, so a new commit, Xcode build or iOS runtime in
+    # src/native/executors.ts builds them again.
+    - name: Check the iOS runtime and clone the native executors at their pinned commits
+      id: native-sources
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: node scripts/ci/prepare-native-integration.ts
+    - name: Restore the native executor builds
+      id: native-cache
+      if: ${{ inputs.native == 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.native-sources.outputs.cache }}
+        key: ${{ steps.native-sources.outputs.key }}
+    - name: Build the native executors
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: node dist/cli/main.js install webdriveragent mac2
+    - name: Save the native executor builds
+      if: ${{ inputs.native == 'true' && steps.native-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.native-sources.outputs.cache }}
+        key: ${{ steps.native-cache.outputs.cache-primary-key }}
+    # TaskPhone and TaskDesk, the fixture apps the native tests drive, built where the tests look for them, as
+    # fixtures/cross-platform/README.md builds them.
+    - name: Build TaskPhone and TaskDesk
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        derived="$HOME/Library/Caches/retest-proofs/derived"
+        xcodebuild build -quiet -project fixtures/cross-platform/ios/TaskPhone/TaskPhone.xcodeproj -scheme TaskPhone -configuration Debug \
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived/taskphone" COMPILER_INDEX_STORE_ENABLE=NO
+        xcodebuild build -quiet -project fixtures/cross-platform/macos/TaskDesk/TaskDesk.xcodeproj -scheme TaskDesk -configuration Debug \
+          -destination 'platform=macOS' -derivedDataPath "$derived/taskdesk" COMPILER_INDEX_STORE_ENABLE=NO
+    - name: Install ripgrep, with which the native secret tests search the files a run kept
+      if: ${{ inputs.native == 'true' }}
+      shell: bash
+      run: '[ -x /opt/homebrew/bin/rg ] || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ripgrep'
     - name: Verify integration prerequisites
       shell: bash
       run: |
