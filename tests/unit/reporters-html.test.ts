@@ -468,6 +468,7 @@ describe('retest report and --reporter html', () => {
     const html = readFileSync(join(folder, 'report.html'), 'utf8')
     assert.match(html, /^<!doctype html>/)
     assert.match(html, /data-status="failed" data-exit-code="1" data-complete="true" data-source="result\.json"/)
+    assert.ok(visible(html).includes('The code is not shown, because this report was written after the run.'))
   })
 
   test('replaces an earlier report and leaves no temporary file behind', async () => {

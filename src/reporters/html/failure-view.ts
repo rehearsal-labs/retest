@@ -120,7 +120,9 @@ function lines(rows: readonly Line[]): Markup | undefined {
 export function codeFrameView(context: ReportContext, location: SourceLocation): Markup {
   const where = html`<p class="small"><code class="words">${formatLocation(location)}</code></p>`
   const frame = context.sourceFrames.get(`${location.file}:${location.line}`)
-  if (frame === undefined) return html`${where}<p class="muted small">The code is not shown: no approved source from the run's loaded test bundle and redactor is available.</p>`
+  // Only the run knows the secrets to hide in the code, and it shows only the test files it loaded.
+  const why = context.input.source === 'run' ? 'the run did not load this file as a test file' : 'this report was written after the run'
+  if (frame === undefined) return html`${where}<p class="muted small">The code is not shown, because ${why}.</p>`
   if (!frame.ok) return html`${where}<p class="muted small">The code is not shown: ${frame.problem}.</p>`
   const width = String(frame.lines.at(-1)?.number ?? location.line).length
   const rows = frame.lines.map((line) => {
