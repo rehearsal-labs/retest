@@ -1194,7 +1194,7 @@ test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
       const record = recordEvents(run.events)
       assert.deepEqual([result.status, result.exitCode], ['unsteady', 0], 'result.json')
       assert.deepEqual(eventsOf(run.events, 'run.finished').map((event) => event.status), ['unsteady'], 'the events, as jsonl prints them')
-      assert.match(run.stdout, /retry 1 · \d+ ms {2}unsteady$/m, 'the terminal')
+      assert.match(run.stdout, /retry 1 · (\d+ ms|[\d.]+s) {2}unsteady$/m, 'the terminal')
       assert.doesNotMatch(run.stdout, /^ {2}Tests .*[1-9] passed/m)
       let agent = ''
       const reporter = createAgentReporter({ stdout: { write: (text: string) => void (agent += text) }, runFolder: run.output })
