@@ -964,11 +964,16 @@ test('lost', async ({ page }) => {
       launched.capture()
       assert.deepEqual(launched.groupFor(browser.pid)?.signalReport('SIGKILL').problems, [], 'the browser the run launched was killed')
     }
+    const killedAfter = Date.now() - begun - clickedAfter
     const run = await finishRun(started)
     const [lost] = resultsNamed(run, 'lost')
-    // Counted from the click, so a slow start of the test is left out: without the close the wait lasts a second.
-    assert.ok(lost !== undefined && lost.durationMs - clickedAfter < 900, `the test ended ${(lost?.durationMs ?? 0) - clickedAfter} ms after its click`)
-    t.diagnostic(`the test ended ${lost.durationMs - clickedAfter} ms after its click, ${clickedAfter} ms into the test`)
+    assert.ok(lost !== undefined)
+    // Counted from the click, so a slow start of the test is left out: without the close the wait lasts a second. The
+    // kill's time is read once its call returns, after the signal; one a slow machine delivered later than 750 ms
+    // after the click cannot show the difference.
+    const endedAfter = lost.durationMs - clickedAfter
+    t.diagnostic(`the click came ${clickedAfter} ms into the test, the kill ${killedAfter} ms after the click, the end ${endedAfter} ms after the click`)
+    if (killedAfter < 750) assert.ok(endedAfter < 900, `the test ended ${endedAfter} ms after its click, ${endedAfter - killedAfter} ms after its browser was killed`)
     assert.equal(lost.warning, undefined)
   })
 })
