@@ -13,7 +13,7 @@ import { listLicencePins, readCheckedNotice, readLicenceNotices } from '../../sr
 import { describeBrowserInstall, installerOf } from '../../src/cli/install/browser-install.ts'
 import { buildFolder, buildPlatform, cacheFolders, cacheVariable, findPin, pinnedBuilds } from '../../src/cli/install/builds.ts'
 import { installLicenceText, renderInspections } from '../../src/cli/install/report.ts'
-import { app, chrome, chromium, env } from '../../src/config/define.ts'
+import { app, chrome, chromium, env, firefox } from '../../src/config/define.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { installAdvice } from '../../src/driver/playwright/runtime.ts'
 import { createStyle } from '../../src/reporters/style.ts'
@@ -28,7 +28,7 @@ import {
   temporaryCache,
   writeExecutorStandIn,
 } from './builds-fixtures.ts'
-import { fakeBrowser, fakeCli, loadedConfig } from './cli-fixtures.ts'
+import { fakeBrowser, fakeCli, loadedConfig, type StandIn } from './cli-fixtures.ts'
 import { temporaryFolder } from './reporters-fixtures.ts'
 
 describe('doctor', () => {
@@ -181,19 +181,63 @@ describe('doctor', () => {
     assert.match(silent.stdout, /✗ did not answer\n {40}Start the app, or add start to the config so Retest starts it\.\n/)
   })
 
-  test('targets that share a browser launch it once, and each is listed with its call', async () => {
+  test('targets that share a browser launch it once, an emulated phone gets its own, and each is listed with its call', async () => {
     const config = loadedConfig(project, {
       apps: {
-        web: app({ targets: { chromium: chromium(), pixel: chromium({ emulate: 'Pixel 9' }), headed: chromium({ headless: false }) } }),
+        web: app({ targets: { chromium: chromium(), again: chromium(), pixel: chromium({ emulate: 'Pixel 9' }), headed: chromium({ headless: false }) } }),
       },
     })
     const { code, stdout, calls } = await doctor({ config })
     assert.equal(code, 0)
-    assert.equal(calls.launches.length, 2, 'once headless, once headed')
+    assert.equal(calls.launches.length, 3, 'chromium and again share a launch; the phone and the headed window have their own, as in a run')
     assert.match(stdout, /\n {2}web {3}chromium\(\) {32}✓ Chrome/)
+    assert.match(stdout, /\n {8}again: chromium\(\) {25}✓ Chrome/)
     assert.match(stdout, /\n {8}pixel: chromium\(\{ emulate: 'Pixel 9' \}\) {3}✓ Chrome/)
     assert.match(stdout, /\n {8}headed: chromium\(\{ headless: false \}\) {5}✓ Chrome/)
-    assert.match(stdout, /\n {2}Ready\. 1 app, 3 targets\.\n$/)
+    assert.match(stdout, /\n {2}Ready\. 1 app, 4 targets\.\n$/)
+  })
+
+  // A browser that draws no frame starts, then no click lands: the probe waits out the action timeout, here 50 ms.
+  test('a browser whose click never lands is a problem with another browser to try, and its log is kept', async () => {
+    const browsers: ReturnType<typeof fakeBrowser>[] = []
+    const launchBrowser: FakeOptions['launchBrowser'] = async (launch) => {
+      writeLog(launch.logFile)
+      browsers.push(fakeBrowser(launch.executablePath ?? chromePath, 'Chrome', undefined, { click: 'never' }))
+      return browsers.at(-1) ?? assert.fail()
+    }
+    const targets = { chrome: chrome(), pixel: chromium({ emulate: 'Pixel 9' }), fox: firefox({ emulate: 'Pixel 9' }) }
+    const config = loadedConfig(project, { timeouts: { action: 50 }, apps: { web: app({ targets }) } })
+    const { code, stdout } = await doctor({ config, launchBrowser })
+    assert.equal(code, 2)
+    const advice = (others: string, name: string): string => `Try ${others} for this app, or install it again with npx retest install ${name}.`
+    assert.ok(stdout.includes(`✗ Chrome 154.0.7195.41 started, but a click on a blank page did not land within 0.05 s. Tests on this browser will time out. ${advice('chromium() or firefox()', 'chrome')}\n`), stdout)
+    assert.ok(stdout.includes(`✗ Chrome 154.0.7195.41 started, but a tap on a blank page did not land within 0.05 s. Tests on this browser will time out. ${advice('chrome() or webkit()', 'chromium')}\n`), stdout)
+    assert.ok(stdout.includes('✗ Not supported: mobileLayout. The Playwright driver on Firefox cannot lay a page out as a phone does'), stdout)
+    assert.equal(browsers.length, 2, 'Firefox, which cannot lay a page out as a phone does, is refused before it starts')
+    const logs = [...stdout.matchAll(/The browser's log is at (\S+)\.\n/g)].map((found) => found[1] ?? '')
+    assert.equal(logs.length, 2, stdout)
+    assert.ok(logs.every((log) => existsSync(log)), 'the logs a fix points to are kept')
+    assert.deepEqual(browsers[0]?.probe.routes, ['http://retest.invalid/'], "the probe's own page, from a route, and never the app's")
+    assert.deepEqual(browsers[0]?.probe.commands, [{ kind: 'goto', url: 'http://retest.invalid/' }, { kind: 'click', locator: { by: 'role', role: 'button' } }])
+    assert.equal(browsers[1]?.probe.options[0]?.emulation?.touch, true, 'the phone target probes a page that emulates its touch screen')
+    assert.deepEqual(browsers.map((browser) => browser.closed), [1, 1])
+  })
+
+  test('a probe that fails at once says which step failed, in the driver\'s words', async () => {
+    const steps: [StandIn, string][] = [
+      [{ route: 'refused' }, 'a blank page did not open: The page refused the route.'],
+      [{ open: 'fails' }, 'a blank page did not open: The browser lost the page as it opened.'],
+      [{ click: 'unheard' }, 'a blank page did not hear a click on its button.'],
+      [{ picture: 'empty' }, 'a picture of a blank page came back empty.'],
+    ]
+    for (const [standIn, said] of steps) {
+      const browsers: ReturnType<typeof fakeBrowser>[] = []
+      const launchBrowser: FakeOptions['launchBrowser'] = async () => browsers[browsers.push(fakeBrowser(chromePath, 'Chrome', undefined, standIn)) - 1] ?? assert.fail()
+      const { code, stdout } = await doctor({ config: loadedConfig(project, { apps: { web: chrome() } }), launchBrowser })
+      assert.equal(code, 2)
+      assert.ok(stdout.includes(`✗ Chrome 154.0.7195.41 started, but ${said} Try chromium() or firefox() for this app, or install it again with npx retest install chrome.\n`), stdout)
+      if (standIn.route === 'refused') assert.deepEqual(browsers[0]?.probe.commands, [], 'no goto follows a refused route')
+    }
   })
 
   test("names each target's proxy, which only a page's context uses, so the launch never checks it", async () => {
