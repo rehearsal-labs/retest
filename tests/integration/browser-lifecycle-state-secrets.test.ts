@@ -649,7 +649,7 @@ test('a secret is typed like any value, and the sign-in it completes succeeds', 
   const page = await openPage(t, launchedSecrets(), app.url)
   assertOk(await goto(page, '/login'))
   assertOk(await fill(page, byLabel('User name'), 'alice'))
-  assert.deepEqual(await fillSecret(page, byLabel('Password'), TASK_APP_PASSWORD), { ok: true, kind: 'fill', page: { url: `${app.url}/login`, title: 'Sign in' } })
+  assert.deepEqual(await fillSecret(page, byLabel('Password'), TASK_APP_PASSWORD), { ok: true, kind: 'fill', masks: true, page: { url: `${app.url}/login`, title: 'Sign in' } })
   assertOk(await click(page, 'sign-in'))
   await observeUntil(page, 'account', (seen) => seen.text === 'Signed in as alice')
 })
@@ -773,7 +773,7 @@ test('a fill bound to its origin still lets the page move within the document, a
   assertOk(await goto(page, '/'))
   const filled = await fillBound(page, [site.url])
   await t.test('the fill names the document it typed on', () => {
-    assert.deepEqual(filled, { ok: true, kind: 'fill', page: { url: `${site.url}/focused` } })
+    assert.deepEqual(filled, { ok: true, kind: 'fill', masks: false, page: { url: `${site.url}/focused` } })
   })
   await t.test('the page leaves after receiving the text once', async (checks) => {
     await checks.test('the next document arrives', async () => {

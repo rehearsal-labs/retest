@@ -41,7 +41,7 @@ export function readRecording(value: unknown, problems: Problems, apps: readonly
     return undefined
   }
   const before = problems.issues.length
-  for (const key of Object.keys(value)) if (!recordingKeys.has(key)) problems.add([...path, key], key === 'nativeWithholding' ? 'is no longer read because Retest withholds no pixels now, so remove it' : 'unknown key')
+  for (const key of Object.keys(value)) if (!recordingKeys.has(key)) problems.add([...path, key], key === 'nativeWithholding' ? 'is no longer read, so remove it' : 'unknown key')
   const record = value['record'] === undefined ? false : problems.check(s.boolean(), value['record'], [...path, 'record'])
   const required = value['required'] === undefined ? false : problems.check(s.boolean(), value['required'], [...path, 'required'])
   const keep = value['keep'] === undefined ? 'all' : problems.check(s.enum(['all', 'failures']), value['keep'], [...path, 'keep'])

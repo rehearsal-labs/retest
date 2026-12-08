@@ -6,8 +6,7 @@ import { join, win32 } from 'node:path'
 
 // Stalls a process on Windows, as SIGSTOP and SIGCONT do on macOS and Linux. Windows has no signal for it; ntdll's
 // NtSuspendProcess suspends every thread of a process and NtResumeProcess lets them go on. A small program, compiled
-// once per machine with the C# compiler of the .NET Framework every Windows carries, makes the call, as the stand-in
-// programs in stand-in-program.ts are made.
+// once per machine with the C# compiler of the .NET Framework every Windows carries, makes the call.
 
 const source = String.raw`using System;
 using System.Diagnostics;

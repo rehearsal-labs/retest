@@ -10,19 +10,18 @@ export type FrameFormat = 'png' | 'jpeg'
 
 /**
  * Whose recording it is: the run, the attempt and the test that held the session, the app, and the session's id as
- * `formatSessionId` writes it. Ids are Retest's own bounded strings, each
- * without control characters; no secret and no app text belongs in one.
+ * `formatSessionId` writes it. Ids are Retest's own bounded strings, each without control characters; no secret and no
+ * app text belongs in one.
  */
 export type RecordingIdentity = { runId: string; attemptId: string; testId: string; app: string; sessionId: string }
 
 /**
- * Begins a recording. `output` is the file path without its extension: the recording adds `.webm` and names the
- * file in its replies; a file already there, or a running recording
- * writing there, refuses the start. `deadlineMs` bounds finishing, from the finish message until the container
- * is written. The queue holds `queueFrames` frames and `queueBytes` bytes at most, 60 frames and 64 MiB unless
- * given; a full queue lets its oldest frame go. A pause between frames longer than `maxGapMs` (10 s) is
- * shortened to it in the video; frames more than `maxDurationMs` (30 min) after the first are refused. An
- * encoder that takes longer than `stallMs` (10 s) to accept a frame is stopped.
+ * Begins a recording. `output` is the file path without its extension: the recording adds `.webm` and names the file in
+ * its replies; a file already there, or a running recording writing there, refuses the start. `deadlineMs` bounds
+ * finishing, from the finish message until the container is written. The queue holds `queueFrames` frames and
+ * `queueBytes` bytes at most, 60 frames and 64 MiB unless given; a full queue lets its oldest frame go. A pause between
+ * frames longer than `maxGapMs` (10 s) is shortened to it in the video; frames more than `maxDurationMs` (30 min) after
+ * the first are refused. An encoder that takes longer than `stallMs` (10 s) to accept a frame is stopped.
  *
  * `keepFrames` (on unless `false`) keeps the frames the encoder takes, as they arrived, in a file beside the
  * output (`Started.framesPath`), so a frame sequence can be asked of the recording while it runs and after it

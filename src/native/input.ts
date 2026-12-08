@@ -82,7 +82,10 @@ export function nativeSecretField(element: NativeElement, platform: NativeKind):
   return (platform === 'macos' ? type === '50' : type === 'XCUIElementTypeSecureTextField') ? 'secure' : 'unreadable'
 }
 
-/** The private secure read-back's pixel fact. No value leaves this helper's caller. */
+/**
+ * What a secure field reads back as after a fill: masking characters, nothing, or anything else. No value leaves this
+ * helper's caller.
+ */
 export function secureFieldPixels(value: string): 'masked' | 'empty' | 'unmasked' {
   return value === '' ? 'empty' : bullet.test(value) ? 'masked' : 'unmasked'
 }

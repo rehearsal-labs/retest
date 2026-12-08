@@ -11,8 +11,7 @@ export type RecordingPlace = { identity: RecordIdentity; sequence: number; recor
 
 /**
  * What the run knows of a recording besides `recordSource`'s report: the video and the partial file as references in
- * the run folder, and whether the media
- * process that held it was lost.
+ * the run folder, and whether the media process that held it was lost.
  */
 export type RecordingFacts = {
   path?: string | undefined

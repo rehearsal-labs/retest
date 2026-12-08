@@ -116,7 +116,8 @@ export class ScreenshotBaselines {
 }
 
 /**
- * One app's page as a screenshot check takes pictures of it: the page, the web engine it runs on, and why none may be taken, for a page Retest compares no pictures of.
+ * One app's page as a screenshot check takes pictures of it: the page, the web engine it runs on, and why none may be
+ * taken, for a page Retest compares no pictures of.
  */
 export type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; refusal?: string }
 
@@ -395,8 +396,8 @@ function isMissing(error: unknown): boolean {
 }
 
 /**
- * How a test's app takes pictures for its screenshot checks: a web page on its engine. An Electron window and a native app's screen are refused by name, since Retest has compared
- * pictures of neither.
+ * How a test's app takes pictures for its screenshot checks: a web page on its engine. An Electron window and a native
+ * app's screen are refused by name, since Retest has compared pictures of neither.
  *
  * @example pictureApp(page, session.runtime, false).engine // 'chromium'
  */

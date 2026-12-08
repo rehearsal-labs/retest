@@ -72,7 +72,7 @@ export function observeTree(tree: NativeTree, recipe: LocatorRecipe): { readonly
  * The rule a native check polls with and is judged by: the web's own for the matchers the web has, and for
  * `toBeSelected` the same rule on one element, which a negation does not pass on none.
  */
-export function nativeCheck(record: NativeCheckRecord): LocatorCheck {
+function nativeCheck(record: NativeCheckRecord): LocatorCheck {
   if (record.matcher !== 'toBeSelected') return locatorCheck(record)
   const negated = record.not === true
   return {
