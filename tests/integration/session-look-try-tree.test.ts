@@ -102,23 +102,19 @@ const casesPage = `<!doctype html><title>Cases · Tree test</title>
 <p style="position: absolute; left: -9999px">Away ${hiddenSecret}</p>
 <p>Saved</p><button>Saved</button><p data-testid="status">Saved</p>`
 
-// The second review's pages: a row with no reference and a row with a password field in a shadow root (2), a list's
-// option and what has a line of its own inside a line (3), a region whose name holds a secret (5), a slot's content (8b),
-// text after many hidden lines (7), and text in a region past the element limit (9).
-const reviewCanaries = { pointerless: 'canary-pe-8841x', shadow: 'canary-shpw-8841', option: 'canary-lb-8841x', region: 'canary-rg-8841x' } as const
+// The later reviews' pages: a list's option and what has a line of its own inside a line, a region whose name holds a
+// secret, a secret split between a text and a link, a list whose role has a space after it, a data list and a frame's
+// fallback text inside a line, text after many hidden lines, and text in a region past the element limit.
+const reviewCanaries = { option: 'canary-lb-8841x', region: 'canary-rg-8841x', spaced: 'canary-sp-8841x', data: 'canary-dl-8841x', fallback: 'canary-fb-8841x' } as const
+const linkSplit = ['bp7lk-first', 'bp7lk-second'] as const
 const reviewPage = `<!doctype html><title>Review · Tree test</title>
 <h1>Review</h1>
-<table><tr style="pointer-events: none"><td>PERow</td><td><input type="password" aria-label="PE key" value="${reviewCanaries.pointerless}"></td></tr>
-<tr><td>ShadowPWRow</td><td><pw-box></pw-box></td></tr></table>
 <table><tr><td>Pick <div role="listbox" aria-label="Choice"><div role="option" aria-selected="true">Chosen</div><div role="option" data-testid="unselected-opt">${reviewCanaries.option}</div></div></td></tr></table>
 <p>State <output data-testid="out">ready</output></p>
 <p>Do <span role="button" data-testid="rbtn">Act</span> now</p>
 <section aria-label="Sec ${reviewCanaries.region}"><p>Inside text</p><button>Go</button></section>
-<x-slot><span data-testid="slotted">Inner</span></x-slot>
-<script>
-customElements.define('pw-box', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<input type="password" aria-label="Shadow key" value="${reviewCanaries.shadow}">' } })
-customElements.define('x-slot', class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<p>Before <slot></slot> After</p>' } })
-</script>`
+<p>Key ${linkSplit[0]}<a href="/next">${linkSplit[1]}</a></p>
+<p>Size <span role="listbox " aria-label="Sizes"><span role="option" aria-selected="true">Medium</span><span role="option" data-testid="size-large">${reviewCanaries.spaced}</span></span> now<datalist id="sizes"><option>${reviewCanaries.data}</option></datalist><iframe title="Size help" srcdoc="<p>Help</p>">${reviewCanaries.fallback}</iframe></p>`
 const ghostsPage = `<!doctype html><title>Ghosts</title><h1>Ghosts</h1>${'<p style="opacity: 0">Ghost</p>'.repeat(45)}<p>Seen after the ghosts</p>`
 const latePage = `<!doctype html><title>Late</title><button>First</button><button>Second</button><section aria-label="Late part"><p>Late text</p></section><p>Last text</p>`
 
@@ -429,8 +425,8 @@ for (const engine of engines) {
         'text "Key: {{split}}"',
         '  text [testId=key-a]',
         '  text [testId=key-b]',
-        // A row with a password field gives no field's text, as the snapshot does not say which field it is.
-        'row "Pass"',
+        // A row's line is its name, as getByRole('row', { name }) matches it: a password field's value and a list's chosen option.
+        'row "Pass {{rowPassword}} Small"',
         'row "Order 1"',
         'row "Floor lamp $47" [testId=order-2]',
         '  text "$47" [testId=price-2]',
@@ -445,7 +441,6 @@ for (const engine of engines) {
       for (const part of splitSecret) assert.equal(JSON.stringify(look.value).includes(part), false, `no line holds the part ${part}`)
       const rawLines = raw.tree.nodes.map(treeLine)
       for (const value of [optionSecret, frameSecret, hiddenSecret]) assert.equal(rawLines.some((each) => each.includes(value)), false, `no line read holds ${value}`)
-      assert.equal(rawLines.some((each) => each.startsWith('row') && each.includes(rowSecret)), false, "a row's line holds nothing of its password field")
       // Each line's locator finds the one element the line is: by its text, by its test id, and a row by its name.
       const found = async (locator: LocatorRecipe): Promise<number> => {
         const result = await page.execute({ kind: 'observe', locator }, 5000)
@@ -453,15 +448,16 @@ for (const engine of engines) {
       }
       const texts = ['Items: 2', 'Total: $12', 'Read the terms before paying.', 'Cart total $46.00']
       const testIds = ['count', 'total', 'order-2', 'price-2']
-      const rows = ['Order 1', 'Floor lamp $47', 'Prefix A']
+      const rows = [`Pass ${rowSecret} Small`, 'Order 1', 'Floor lamp $47', 'Prefix A']
       const counts = await Promise.all([...texts.map((each) => found({ by: 'text', text: each })), ...testIds.map((each) => found({ by: 'testId', value: each })), ...rows.map((each) => found({ by: 'role', role: 'row', name: each }))])
       assert.deepEqual(counts, [...texts, ...testIds, ...rows].map(() => 1), `each locator finds one element: ${JSON.stringify(counts)}`)
     })
 
-    await t.test("fails closed where the page gives no read, lists nothing a list or a status already shows, and keeps a region's lines", async (sub) => {
+    await t.test("lists nothing a list, a frame or a status already shows, keeps a region's lines, and empties the lines under a hidden secret", async (sub) => {
       const page = await newPage(sub)
       const redactor = new Redactor()
       redactor.learn('region', reviewCanaries.region)
+      redactor.learn('linkSplit', linkSplit.join(''))
       const watch = await ScreenWatch.start(page, (each) => redactor.redact(each), 10_000)
       sub.after(() => watch.stop())
       assertOk(await goto(page, '/review'))
@@ -471,14 +467,11 @@ for (const engine of engines) {
       assert.ok(look.ok && look.value.tree.state === 'read')
       const lines = look.value.tree.lines.map(treeLine)
       sub.diagnostic(lines.join('\n'))
-      for (const expected of ['row "PERow"', 'row "ShadowPWRow"', 'row "Pick Chosen"', 'text "State ready"', 'region "Sec {{region}}"', '  text "Inside text"', '  button "Go"', 'text "Before After"', '  text "Inner" [testId=slotted]']) {
+      for (const expected of ['row "Pick Chosen"', 'text "State ready"', 'region "Sec {{region}}"', '  text "Inside text"', '  button "Go"', 'text "Key {{linkSplit}}"', '  link', 'text "Size Medium now"']) {
         assert.ok(lines.includes(expected), `the look holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
       }
-      // A password field's own line shows its value, as every field's does; no text or row line holds it.
-      const texts = lines.filter((each) => /^ *(text|row)\b/.test(each))
-      for (const value of Object.values(reviewCanaries)) assert.equal(texts.some((each) => textHolds(each, value)), false, `no text or row line holds ${value}`)
-      for (const value of [reviewCanaries.option, reviewCanaries.region]) assert.equal(textHolds(JSON.stringify(look.value), value), false, `no line holds ${value}`)
-      assert.equal(lines.some((each) => each.includes('[testId=out]') || each.includes('[testId=rbtn]')), false, 'an output and a button made of a span have lines of their own, and no test id line under the text')
+      for (const value of [...Object.values(reviewCanaries), ...linkSplit]) assert.equal(textHolds(JSON.stringify(look.value), value), false, `no line holds ${value}`)
+      assert.equal(lines.some((each) => ['[testId=out]', '[testId=rbtn]', '[testId=size-large]'].some((id) => each.includes(id))), false, 'what has a line of its own, a list included, has no test id line under the text')
       assertOk(await goto(page, '/ghosts'))
       const ghosts = await page.readTree({ limit: 60, texts: 40 }, 10_000)
       assert.ok(ghosts.ok, ghosts.ok ? '' : ghosts.failure.message)

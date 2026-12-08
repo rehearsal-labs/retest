@@ -94,13 +94,13 @@ export class Redactor {
   }
 
   /**
-   * `redact` for a text of a step record, cut at `recordCut` characters and the cut mark, maybe inside a value learned
-   * since: the longest start of a value its end keeps, three characters or more, is the value's placeholder.
+   * `redact` for a step record's text, cut at `recordCut` characters and the cut mark, or shorter once a placeholder took a
+   * value's place: the longest start of a value its end keeps, three characters or more and no placeholder, is its placeholder.
    */
   redactCut(text: string): string {
-    if (text.length <= recordCut || !text.endsWith('…') || [...this.#placeholders].some((each) => text.endsWith(`${each}…`))) return this.redact(text)
+    if (!text.endsWith('…') || (text.length <= recordCut && !this.#holdsPlaceholder(text))) return this.redact(text)
     const { text: kept, held } = this.scan(text.slice(0, -1), true)
-    const owner = held.length < 3 ? undefined : [...this.#names].find(([form]) => form.startsWith(held))?.[1]
+    const owner = held.length < 3 || this.#placeholders.has(held) ? undefined : [...this.#names].find(([form]) => form.startsWith(held))?.[1]
     return `${kept}${owner === undefined ? held : secretPlaceholder(owner)}…`
   }
 

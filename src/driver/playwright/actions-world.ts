@@ -417,12 +417,12 @@ const engineSource = String.raw`(() => {
     const box = each.getBoundingClientRect()
     return style.visibility === 'visible' && each.checkVisibility?.({ opacityProperty: true }) !== false && box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0
   }
-  const holdsPassword = (node) => node.querySelector('input[type="password"]') !== null || [...node.querySelectorAll('*')].some((each) => each.shadowRoot !== null && holdsPassword(each.shadowRoot))
-  // An element's text as Playwright's getByText reads it, with only the chosen options of a list.
+  // A role and a text as Playwright reads them: a role's first word; a list's chosen options only; no frame's text.
+  const roleOf = (each) => (each.getAttribute('role') || '').trim().split(/\s+/)[0]
   const lineText = (node) => {
     if (node.nodeType === 3) return node.nodeValue
-    if (node.nodeType === 1 && ['script', 'style', 'noscript', 'template'].includes(node.localName)) return ''
-    if (node.nodeType === 1 && (named(node, 'select') || ['listbox', 'combobox'].includes(node.getAttribute('role')))) return [...node.querySelectorAll('option:checked, [aria-selected="true"]')].map((option) => option.textContent).join(', ')
+    if (node.nodeType === 1 && ['script', 'style', 'noscript', 'template', 'datalist', 'iframe'].includes(node.localName)) return ''
+    if (node.nodeType === 1 && (named(node, 'select') || ['listbox', 'combobox'].includes(roleOf(node)))) return [...node.querySelectorAll('option:checked, [aria-selected="true"]')].map((option) => option.textContent).join(', ')
     return [...node.childNodes].map(lineText).join('') + (node.shadowRoot ? lineText(node.shadowRoot) : '')
   }
   const lines = (request) => {
@@ -430,12 +430,12 @@ const engineSource = String.raw`(() => {
     const lined = new Set(roots)
     noted.clear()
     const idOf = (each) => (request.attribute === null ? null : each.getAttribute(request.attribute) || null)
-    // The test ids inside a line's element and a slot's content, but for another line's, and what has a line of its own.
-    const idsIn = (node) => [...(named(node, 'slot') ? node.assignedElements({ flatten: true }) : [...node.children, ...(node.shadowRoot?.children ?? [])])].flatMap((child) => {
-      if (lined.has(child) || child.matches('a[href], button, input, select, textarea, output, iframe, [role="listbox"], [role="combobox"], [role="status"], [role="alert"], [role="button"], [role="link"]')) return []
+    // The test ids inside a line's element, but for another line's, and what has a line of its own and what it holds.
+    const idsIn = (node) => [...node.children, ...(node.shadowRoot?.children ?? [])].flatMap((child) => {
+      if (lined.has(child) || child.matches('a[href], button, input, select, textarea, output, iframe') || ['listbox', 'combobox', 'status', 'alert', 'button', 'link'].includes(roleOf(child))) return []
       return [...(idOf(child) !== null && seen(child) ? [{ id: idOf(child), text: normalize(lineText(child)) }] : []), ...idsIn(child)]
     })
-    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root), password: holdsPassword(root) })
+    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root) })
     return Array.from({ length: request.count }, (_, index) => (roots[index] === undefined ? null : lineOf(roots[index])))
   }
   const read = (root, request) => {

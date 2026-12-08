@@ -91,8 +91,7 @@ async function readWithin(session: PageSession, request: TreeRequest, described:
     try {
       const scope = await scopeOf(session.page, request.within, call)
       if (!scope.ok) return scope
-      const options = { mode: 'ai', boxes: true, ...call.limits } as const
-      const json: unknown = scope.locator === undefined ? await session.page.ariaSnapshotJSON(options) : await scope.locator.ariaSnapshotJSON(options)
+      const json: unknown = scope.locator === undefined ? await session.page.ariaSnapshotJSON({ mode: 'ai', boxes: true, ...call.limits }) : await scope.locator.ariaSnapshotJSON({ mode: 'ai', boxes: true, ...call.limits })
       return { ok: true, tree: await keptTree(session.page, listNodes(readNodes(json)), request, call) }
     } catch (error) {
       // A document that commits while the tree is read takes Playwright's references with it; the read starts again.
@@ -174,9 +173,8 @@ type Listed = { readonly node: AriaNode; readonly depth: number; readonly value:
 const partRoles: ReadonlySet<string> = new Set(['generic', 'strong', 'emphasis', 'code', 'time', 'mark', 'subscript', 'superscript', 'deletion', 'insertion'])
 
 // Every node of a listed role, in document order, with its depth among the listed nodes that hold others; and each other
-// node with text of its own, or named by it as a summary is, and each table row, as a line with what it holds under it.
-// The text inside a node that shows it as its name or value, as a button does, is not read again, nor a part of a line's
-// text or a row's cell.
+// node with text of its own or a summary's name, and each table row, as a line with what it holds under it. The text a
+// node shows as its name or value, as a button does, is not read again, nor a part of a line's text or a row's cell.
 function listNodes(nodes: readonly AriaNode[]): Listed[] {
   const listed: Listed[] = []
   const visit = (node: AriaNode, depth: number, quiet: boolean): void => {
@@ -216,8 +214,7 @@ async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequ
       continue
     }
     const read = place < reading ? (reads[place++] ?? null) : undefined
-    // Unless the page says no password field is in it, a line holds nothing of a field, nor a row's name, which counts one.
-    const text = read === undefined ? undefined : nonEmpty(line === 'row' ? (read?.password === false && node.name) || textOf(node, read?.password === false) : (read?.text ?? textOf(node, false)))
+    const text = read === undefined ? undefined : nonEmpty(line === 'row' ? node.name || textOf(node) : (read?.text ?? textOf(node)))
     const id = read?.id ?? null
     const ids = read?.ids ?? []
     if (text === undefined || !(read?.shown ?? node.seen) || (id === null && ids.length === 0 && printed.has(text))) {
@@ -233,7 +230,7 @@ async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequ
   return { nodes, left: Math.max(0, elements.length - request.limit) + Math.max(0, lines.length - reading) + left }
 }
 
-const linesSchema = s.array(s.nullable(s.object({ text: s.string(), shown: s.boolean(), id: s.nullable(s.string()), ids: s.array(s.object({ id: s.string(), text: s.string() })), password: s.boolean() })))
+const linesSchema = s.array(s.nullable(s.object({ text: s.string(), shown: s.boolean(), id: s.nullable(s.string()), ids: s.array(s.object({ id: s.string(), text: s.string() })) })))
 
 // Each line's element as the page holds it now, found by its reference (`getByRef`), all in one call in Playwright's
 // world; an attribute that is no plain name reads no test id. Any failure but a new document reads nothing.
@@ -275,14 +272,13 @@ function ownText(node: AriaNode): string | undefined {
 }
 
 // All the text inside a node, as a person reads it: its own text, each child's name, or its text for a field, whose
-// name is its label. A frame gives nothing and a list its chosen options. Without `fields`, as the snapshot does not say
-// which field is a password field, a field gives nothing, nor the name of a node that holds others, which counts one.
-function textOf(node: AriaNode, fields = true): string {
-  if (node.role === 'iframe' || (!fields && fieldRoles.has(node.role))) return ''
+// name is its label. A frame gives nothing and a list its chosen options.
+function textOf(node: AriaNode): string {
+  if (node.role === 'iframe') return ''
   if (node.role === 'combobox' || node.role === 'listbox') return node.text ?? chosen(node) ?? ''
   if (node.text !== undefined) return node.text
   return node.children
-    .map((child) => (typeof child === 'string' ? child : (!fieldRoles.has(child.role) && (fields || child.children.length === 0) && child.name) || textOf(child, fields)))
+    .map((child) => (typeof child === 'string' ? child : (!fieldRoles.has(child.role) && child.name) || textOf(child)))
     .filter((part) => part !== '')
     .join(' ')
 }
