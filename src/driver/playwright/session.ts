@@ -1,6 +1,7 @@
 import type { PageNavigation, ProxyOptions, WebEngine } from '../contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
 import type { BrowserContext, Page } from './library.ts'
+import type { InputRequestTracker } from './input-requests.ts'
 
 // What every lane of the driver is handed for one page: the Playwright page and its context, what the page was opened
 // with, how its navigations stand, and whether it is gone. The thin page class in page.ts builds it once per page and
@@ -59,6 +60,8 @@ export type PageSession = {
   /** The channel the browser was started from, such as `msedge`, when one was named, and `msedge` for Edge started by its path. */
   readonly channel?: string | undefined
   readonly navigation: NavigationState
+  /** The requests the page's inputs sent that the app has not answered (R2). */
+  readonly inputs: InputRequestTracker
   /** Why the page is gone, once it is: it crashed, it closed, or its browser went. Undefined while it is there. */
   lost(): string | undefined
   /** Where an error thrown by a listener of the page's goes, so it never reaches the page's own events. */

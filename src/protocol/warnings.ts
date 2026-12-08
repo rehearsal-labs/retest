@@ -32,9 +32,10 @@ export const testWarningSchema: Schema<TestWarning> = s.object({
  * Why a test proved nothing: it made no check at all, none of its checks looked at the page, since a value the test
  * holds and an AI check's answer are not a look the runner judged, every check of the page passed on a locator that
  * matched nothing in the whole test (`never_matched`), or every check of the page read a page the test made up with a
- * route, or passed on nothing (`made_up_page`), or only its hooks and fixtures checked the page (`hook_checks`).
+ * route, or passed on nothing (`made_up_page`), or only its hooks and fixtures checked the page (`hook_checks`), or a
+ * check passed before the app answered the test's input, and no longer holds after the answer (`stale_check`).
  */
-export type MustCheckReason = 'no_checks' | 'page_not_checked' | 'never_matched' | 'made_up_page' | 'hook_checks'
+export type MustCheckReason = 'no_checks' | 'page_not_checked' | 'never_matched' | 'made_up_page' | 'hook_checks' | 'stale_check'
 
 /** Why a test with no check of the page proved nothing. */
 export type UncheckedReason = Extract<MustCheckReason, 'no_checks' | 'page_not_checked' | 'hook_checks'>
@@ -102,6 +103,13 @@ export function hollowChecksWarning(hollow: readonly HollowCheck[], location?: S
     ...(madeUp.length === 0 ? {} : { routes: lines(madeUp.map(({ route }) => route)), addresses: lines(madeUp.map(({ address }) => address)) }),
   }
   return { rule: mustCheckRule, reason, message, ...(location === undefined ? {} : { location }), details }
+}
+
+/** The warning of a check that passed before the app answered a request the test's input sent, and fails after the answer. */
+export function staleCheckWarning({ matcher, location, request, by, shows }: { matcher: string; location?: SourceLocation | undefined; request: string; by: string; shows: string }): TestWarning {
+  const happened = `The check ${matcher}${lineOf(location)} passed before the app answered ${request}, sent by ${by}. After the answer: ${shows}`
+  const message = ruleMessage(mustCheckRule, 'warning', { happened, todo: 'Check for what the answer changes.' })
+  return { rule: mustCheckRule, reason: 'stale_check' satisfies MustCheckReason, message, ...(location === undefined ? {} : { location }), details: { request } }
 }
 
 // Each name once, at the place it was first met.

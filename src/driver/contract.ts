@@ -406,6 +406,8 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * test's own route answered proves nothing about the app (R2).
    */
   madeUpDocument?(): MadeUpDocument | undefined
+  /** How many inputs the page was sent, and the requests they sent that the app has not answered (R2). */
+  readonly inputRequests?: InputRequests
   /** How many documents, of any frame, a route of the test answered in the page's browser context so far. */
   madeUpDocuments?(): number
   /** How many requests of any kind, documents included, a route of the test answered in the page's browser context so far. */
@@ -507,6 +509,9 @@ export function isAdded(command: PageCommand): command is AddedCommand {
 
 /** A document a route of the test answered: the route's pattern as the record names it, and the address, origin and path. */
 export type MadeUpDocument = { readonly route: string; readonly address: string }
+
+/** How many inputs a page was sent, the requests they sent that are open, each with the input, as "the click", and a wait for none (R2). */
+export type InputRequests = { readonly inputs: number; readonly open: ReadonlyMap<unknown, { readonly method: string; readonly path: string; readonly by: string }>; answered(): Promise<void> }
 
 /**
  * What a guard on input did for one command: the input events it stopped, whether a guard answered and judged every

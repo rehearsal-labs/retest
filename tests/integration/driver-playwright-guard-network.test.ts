@@ -26,6 +26,7 @@ import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { documentsOf } from '../../src/driver/playwright/network-documents.ts'
 import { RouteTable } from '../../src/driver/playwright/network-routes.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
+import { InputRequestTracker } from '../../src/driver/playwright/input-requests.ts'
 import { fillSecret } from '../../src/driver/playwright/secrets.ts'
 import { abortReasons } from '../../src/protocol/routes.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
@@ -85,7 +86,7 @@ async function openedGuardSession(t: TestContext, engine: WebEngine, shareable =
   const page = await context.newPage()
   const navigation = new NavigationTracker(page, () => undefined)
   t.after(() => navigation.stop())
-  return { engine, page, context, baseUrl: undefined, navigation, lost: () => undefined, onListenerError: () => undefined }
+  return { engine, page, context, baseUrl: undefined, navigation, inputs: new InputRequestTracker(page), lost: () => undefined, onListenerError: () => undefined }
 }
 
 type Site = { readonly url: string; readonly otherSite: string }

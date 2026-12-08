@@ -26,7 +26,7 @@ export type AttemptChecks = {
  *
  * @example unprovenReason({ body: { page: 0, value: 1 }, hostChecks: [], evaluations: [] }) // 'page_not_checked'
  */
-export function unprovenReason(checks: AttemptChecks): MustCheckReason | undefined {
+export function unprovenReason(checks: AttemptChecks): Exclude<MustCheckReason, 'stale_check'> | undefined {
   const hollow = checks.body.hollow ?? []
   const page = checks.body.page - hollow.length + checks.hostChecks.filter((check) => check.status === 'passed').length
   if (page > 0) return undefined

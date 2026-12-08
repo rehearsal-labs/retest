@@ -46,6 +46,7 @@ import {
   finishRun,
   hostScript,
   resultOf,
+  resultsNamed,
   runCli,
   runHost,
   runProject,
@@ -751,6 +752,135 @@ test('a heading seen, then gone', async ({ page }) => {
     const lines = run.stdout.split('\n').filter((line) => line.includes('No match'))
     assert.equal(lines.length, 1, run.stdout)
     assert.match(lines[0] ?? '', /^ {2}No match +1 check passed with a locator that matched nothing in its test$/)
+  })
+})
+
+describe('checks before the app answered', () => {
+  const password = 'say "lamp" 7Kq2xW9vB'
+  const code = "it's lamp 4Rt8zP1mC"
+  // One button that sends one request by the query's method, unless `frame` hands it to a frame of the page. The count shows
+  // the answer, at once too with `optimistic`, and blank for two frames first with `flicker`; a typed name shows at once,
+  // and as saved after the answer. `background` sends a request every 100 ms, and one at load the server never answers.
+  const page = `<!doctype html><input aria-label="Name"><button>Go</button><p data-testid="count">0</p><ul><li>none</li></ul><p data-testid="greeting">Hi ${code}</p><script>
+const query = new URLSearchParams(location.search)
+const [count, item, greeting, field] = ['[data-testid="count"]', 'li', '[data-testid="greeting"]', 'input'].map((selector) => document.querySelector(selector))
+let clicks = 0
+if (query.has('background')) setInterval(() => fetch('/beat', { method: 'POST' }), 100), fetch('/poll', { method: 'POST' })
+if (query.has('frame')) document.body.append(Object.assign(document.createElement('iframe'), { src: '/frame' }))
+document.querySelector('button').addEventListener('click', async () => {
+  const shown = String(++clicks)
+  if (query.has('optimistic') || clicks > 1) count.textContent = shown
+  if (field.value !== '') [item.textContent, greeting.textContent] = [field.value, 'Hi ' + field.value]
+  if (query.has('frame')) return frames[0].fetch('/api?wait=300', { method: 'POST' }).then(() => (count.textContent = '1'))
+  await (await fetch('/api?' + query, { method: query.get('method') ?? 'POST' })).text()
+  if (query.has('flicker')) count.textContent = ''
+  await new Promise((resolve) => (query.has('flicker') ? requestAnimationFrame(() => requestAnimationFrame(resolve)) : setTimeout(resolve, Number(query.get('later') ?? 0))))
+  count.textContent = shown
+  item.textContent = field.value === '' ? 'none' : 'saved ' + field.value
+  if (query.has('bye')) greeting.textContent = 'Bye'
+})
+</script>`
+  const frame = '<!doctype html><p>Frame</p>'
+  const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test('stale', async ({ page }) => {
+  await page.goto('/?wait=300')
+  await expect(page.getByTestId('count')).toHaveText('0')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('0')
+})
+
+const cases = [['correct', 'wait=300', '1'], ['optimistic', 'wait=150&optimistic', '1'], ['get', 'wait=300&method=GET', '0'], ['background', 'wait=100&background', '1'], ['frame', 'frame', '0'], ['redraw', 'wait=150&optimistic&flicker', '1'], ['body later', 'wait=200&body=80', '0'], ['page later', 'wait=200&later=60', '0']]
+for (const [name, query, count] of cases) {
+  test(name, async ({ page }) => {
+    await page.goto('/?' + query)
+    await page.getByRole('button', { name: 'Go' }).click()
+    await expect(page.getByTestId('count')).toHaveText(count)
+  })
+}
+
+test('two steps', async ({ page }) => {
+  await page.goto('/?wait=150')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('1')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('count')).toHaveText('2')
+})
+
+test('secret', async ({ page }) => {
+  await page.goto('/?wait=150')
+  await page.getByLabel('Name').fill(secret('password'))
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByTestId('greeting')).toHaveText('Hi {{password}}')
+})
+
+test('secret list', async ({ page }) => {
+  await page.goto('/?wait=150')
+  await page.getByLabel('Name').fill(secret('password'))
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByRole('listitem')).toHaveText(['{{password}}'])
+})
+
+test('secret locator', async ({ page }) => {
+  await page.goto('/?wait=150&bye')
+  await page.getByRole('button', { name: 'Go' }).click()
+  await expect(page.getByText(${JSON.stringify(`Hi ${code}`)})).toBeVisible()
+})
+`
+
+  test('a check that passed before the app answered its click warns once the answer changes what it read, and no other check does', async (t) => {
+    const server = createServer((request, response) => {
+      const address = new URL(request.url ?? '/', 'http://127.0.0.1')
+      const wait = Number(address.searchParams.get('wait') ?? 0)
+      if (address.pathname === '/poll') return
+      if (address.pathname === '/beat') return response.end()
+      if (address.pathname !== '/api') return response.writeHead(200, { 'content-type': 'text/html' }).end(address.pathname === '/frame' ? frame : page)
+      // The headers come after `wait`, and the body `body` ms after them.
+      setTimeout(() => {
+        response.writeHead(200, { 'content-type': 'text/plain' }).flushHeaders()
+        setTimeout(() => response.end('{}'), Number(address.searchParams.get('body') ?? 0))
+      }, wait)
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const address = server.address()
+    assert.ok(address !== null && typeof address === 'object')
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: 'http://127.0.0.1:${address.port}' }) }, secrets: { password: env('RETEST_STALE_PASSWORD'), code: env('RETEST_STALE_CODE') } }`),
+      'tests/answers.retest.ts': source,
+    })
+    const run = await runProject(t, root, { timeouts: budgets({ assertion: 2000 }), args: ['--repeat-each', '5'], env: { RETEST_STALE_PASSWORD: password, RETEST_STALE_CODE: code } })
+    assert.equal(run.exit.code, 2, 'a strict run fails on the warning')
+    const outcomes = (name: string): string => [...new Set(resultsNamed(run, name).map((result) => `${result.status} ${result.warning?.reason ?? 'clean'}`))].join(' or ')
+    const names = ['stale', 'correct', 'optimistic', 'get', 'background', 'frame', 'redraw', 'body later', 'page later', 'two steps', 'secret', 'secret list', 'secret locator']
+    assert.deepEqual(Object.fromEntries(names.map((name) => [name, outcomes(name)])), {
+      stale: 'passed stale_check',
+      correct: 'passed clean',
+      optimistic: 'passed clean',
+      get: 'passed clean',
+      background: 'passed clean',
+      frame: 'passed clean',
+      redraw: 'passed clean',
+      'body later': 'passed stale_check',
+      'page later': 'passed stale_check',
+      'two steps': 'passed clean',
+      secret: 'passed clean',
+      'secret list': 'passed stale_check',
+      'secret locator': 'passed stale_check',
+    }, 'each case ends the same way in all five runs')
+    assert.deepEqual(names.map((name) => resultsNamed(run, name).length), names.map(() => 5))
+    assert.equal(resultsNamed(run, 'stale')[0]?.warning?.message.split('\n')[1], `The check toHaveText (tests/answers.retest.ts:7) passed before the app answered POST /api, sent by the click. After the answer: getByTestId('count') has text "1", expected "0". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.`)
+    // A request the page sent on its own is never waited for: the long poll would hold each run for two seconds.
+    const durations = (name: string): number[] => resultsNamed(run, name).map((result) => result.durationMs)
+    assert.ok(Math.max(...durations('background')) < Math.min(...durations('correct')) + 1000, `background ${durations('background').join(', ')} ms, correct ${durations('correct').join(', ')} ms`)
+    for (const value of [password, code]) {
+      assert.deepEqual(filesHolding(run.output, value, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file the run wrote holds the value in any form')
+      assert.ok(!textHolds(run.stdout, value) && !textHolds(run.stderr, value), 'nor does what the run printed')
+    }
   })
 })
 

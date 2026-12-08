@@ -508,10 +508,13 @@ class GuardedRun {
       const heldOnPage = (arming.heldKeys ?? []).length > 0 && (arming.recipe?.frame ?? []).length === 0
       const frames = pageKeys || heldOnPage ? await this.#armFrames() : []
       const around = await this.#armAroundFrame()
+      // A request the page sends from here to a moment after the verdict may be the input's (R2).
+      const sent = this.#session.inputs.sending(arming.action, (arming.recipe?.frame ?? []).length > 0, armed.facts.href)
       let value: T
       try {
         value = await send({ next: () => this.#readyForMore(armed.documentId) })
       } catch (error) {
+        sent()
         this.#letGo()
         letFramesGo(frames)
         // The page's arming around a framed target is ended by its own id, so it never ends a later command's.
@@ -528,6 +531,7 @@ class GuardedRun {
       // Playwright can tell of the request after its call returned, and the guard's word of a page that has already
       // moved on (`replaced`) holds no address to credit it by (browser-navigation and conformance F9.3 on macOS).
       const seen = await this.#session.navigation.delivering(this.#call.commandToken, () => this.#verdict(armed.documentId))
+      sent()
       const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around.documentId, arming: around.arming }, this.#graceMs())
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
       const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside, arming.action)

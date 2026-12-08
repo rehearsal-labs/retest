@@ -26,7 +26,8 @@ import { isOurs, testStatus } from '../../src/runner/outcome.ts'
 import { inState, readFacts, readRefusal, runRead } from '../../src/runner/reads.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { runFilesWith } from '../../src/runner/run.ts'
-import { abortGraceMs, RunningTest } from '../../src/runner/running-test.ts'
+import { abortGraceMs, RunningTest, staleCheck, type PassedElementCheck } from '../../src/runner/running-test.ts'
+import { ServedObservations } from '../../src/runner/observations.ts'
 import { TestFileProcess } from '../../src/runner/test-file-process.ts'
 import { askUnasked, pickersAfterBody } from '../../src/runner/unasked.ts'
 import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
@@ -1443,3 +1444,91 @@ describe('steps that went with no guard on input', () => {
     assert.deepEqual(steps.map((event) => [event.command, event.guardErased, event.unguarded]), [['fill', true, undefined], ['click', true, undefined]])
   })
 })
+
+describe('a check that passed before the app answered (R2)', () => {
+  const count: LocatorRecipe = { by: 'testId', value: 'count' }
+  const at: SourceLocation = { file: 'tests/cart.retest.ts', line: 8, column: 3 }
+  const passed = (fields: Partial<PassedElementCheck> = {}): PassedElementCheck => ({ app: 'web', check: { matcher: 'toHaveText', text: '0' }, locator: count, location: at, inputs: 1, ...fields })
+  const open = (fields: { inputs?: number; answered?: Promise<void>; path?: string } = {}): OwnedPage['inputRequests'] => ({
+    inputs: fields.inputs ?? 1,
+    open: new Map([[{}, { method: 'POST', path: fields.path ?? '/api/cart', by: 'the click' }]]),
+    answered: () => fields.answered ?? Promise.resolve(),
+  })
+  const none: OwnedPage['inputRequests'] = { inputs: 1, open: new Map(), answered: () => assert.fail('nothing open is waited for') }
+  const never = new Promise<void>(() => {})
+  const base = { timeoutMs: 1000, stop: never, redact: (text: string) => text }
+  // Looks that show each text in turn, the last one from then on, on a clock that moves 60 ms a look.
+  const looks = (texts: readonly string[], served = new ServedObservations(), redactor?: Redactor) => {
+    let now = 0
+    const seen: (ObserveAfter | undefined)[] = []
+    const look = async ({ check, locator }: PassedElementCheck, after: ObserveAfter | undefined): Promise<{ failure: Failure | undefined; changes: number }> => {
+      seen.push(after)
+      now += 60
+      const observation = observationOf([{ text: texts[Math.min(seen.length, texts.length) - 1] ?? '', visible: true }])
+      return { failure: served.elementFailure(check, { locator, observation: redactor?.redactObservation(observation) ?? observation }), changes: seen.length }
+    }
+    return { seen, look, clock: () => now }
+  }
+
+  test('nothing is waited for or looked at with no request open, no tracker, or no check after the last input', async () => {
+    const shown = looks(['1'])
+    const started = performance.now()
+    assert.equal(await staleCheck({ ...base, pages: [['web', none]], passed: [passed()], ...shown }), undefined)
+    assert.equal(await staleCheck({ ...base, pages: [['web', undefined]], passed: [passed()], ...shown }), undefined)
+    assert.equal(await staleCheck({ ...base, pages: [['web', open({ inputs: 2, answered: never })]], passed: [passed()], ...shown }), undefined, 'the check came before the last input')
+    assert.deepEqual(shown.seen, [])
+    assert.ok(performance.now() - started < 50)
+  })
+
+  test('a check that fails after the answer warns in the words of a failed check; one that holds, or redraws for a frame, does not', async () => {
+    const stale = looks(['1'])
+    const warning = await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...stale })
+    assert.deepEqual([warning?.rule, warning?.reason, warning?.location, warning?.details], ['R2', 'stale_check', at, { request: 'POST /api/cart' }])
+    assert.equal(warning?.message, "Warning: R2 must-check\nThe check toHaveText (tests/cart.retest.ts:8) passed before the app answered POST /api/cart, sent by the click. After the answer: getByTestId('count') has text \"1\", expected \"0\". Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.\nCheck for what the answer changes.")
+    assert.deepEqual(stale.seen, [undefined, { changes: 1, waitMs: 100 }, { changes: 2, waitMs: 100 }, { changes: 3, waitMs: 100 }], 'it kept looking for 150 ms, each look waiting for the page to change')
+    const holds = looks(['0'])
+    assert.equal(await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...holds }), undefined)
+    assert.deepEqual(holds.seen, [undefined, { changes: 1, waitMs: 100 }], 'a check that holds is looked at once more, after a change')
+    for (const texts of [['', '0'], ['0', '', '0']]) assert.equal(await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...looks(texts) }), undefined, `a redraw: ${texts.join(', ')}`)
+    assert.equal((await staleCheck({ ...base, pages: [['web', open()]], passed: [passed()], ...looks(['0', '1']) }))?.reason, 'stale_check', 'a page that changes a moment after the answer')
+  })
+
+  test("an answer that does not come within the check's time, or two seconds, or a stop, leaves the test as it was", async () => {
+    const shown = looks(['1'])
+    const started = performance.now()
+    assert.equal(await staleCheck({ ...base, timeoutMs: 30, pages: [['web', open({ answered: never })]], passed: [passed()], ...shown }), undefined)
+    let reads = 0
+    // The clock reads 1990 ms past the deadline's start, so only a wait cut to two seconds ends at once.
+    const late = (): number => (reads++ === 0 ? 0 : 1990)
+    assert.equal(await staleCheck({ ...base, timeoutMs: 60_000, pages: [['web', open({ answered: never })]], passed: [passed()], look: shown.look, clock: late }), undefined)
+    assert.equal(await staleCheck({ ...base, timeoutMs: 60_000, stop: Promise.resolve(), pages: [['web', open({ answered: never })]], passed: [passed()], ...shown }), undefined)
+    assert.deepEqual(shown.seen, [])
+    assert.ok(performance.now() - started < 300)
+  })
+
+  test('a look again is judged and worded as the test process receives a look, so no secret reaches the warning', async () => {
+    const redactor = new Redactor()
+    redactor.learn('password', 'lamp"light-42')
+    redactor.learn('code', "lamp'dark-42")
+    const served = new ServedObservations(redactor)
+    const greeting = passed({ check: { matcher: 'toHaveText', text: 'Hi {{password}}' }, locator: { by: 'testId', value: 'greeting' } })
+    assert.equal(await staleCheck({ ...base, pages: [['web', open()]], passed: [greeting], ...looks(['Hi lamp"light-42'], served, redactor) }), undefined, 'the placeholder holds on the page that shows the value')
+    const listed = passed({ check: { matcher: 'toHaveText', texts: ['lamp"light-42 sold out'] } })
+    const named = passed({ check: { matcher: 'toHaveText', text: 'Hi' }, locator: { by: 'text', text: "Hi lamp'dark-42" } })
+    for (const check of [listed, named]) {
+      const warning = await staleCheck({ ...base, pages: [['web', open({ path: "/api/lamp'dark-42" })]], passed: [check], redact: (text) => redactor.redact(text), ...looks(['Lamp is back'], served, redactor) })
+      assert.equal(warning?.reason, 'stale_check')
+      assert.doesNotMatch(JSON.stringify(warning), /light-42|dark-42/)
+    }
+  })
+
+  test("an app's checks are looked at again only for that app's own requests", async () => {
+    const shown = looks(['1'])
+    const admin = passed({ app: 'admin' })
+    assert.equal(await staleCheck({ ...base, pages: [['web', open({ inputs: 2 })], ['admin', none]], passed: [passed(), admin], ...shown }), undefined)
+    assert.deepEqual(shown.seen, [], "a POST of web's says nothing of admin's check, nor of a check web made before its last input")
+    const warning = await staleCheck({ ...base, pages: [['admin', none], ['web', open({ inputs: 2, path: '/api/orders' })]], passed: [admin, passed({ inputs: 2, location: { ...at, line: 12 } })], ...looks(['1']) })
+    assert.match(warning?.message ?? '', /The check toHaveText \(tests\/cart\.retest\.ts:12\) passed before the app answered POST \/api\/orders,/)
+  })
+})
+

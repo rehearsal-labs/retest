@@ -1,4 +1,5 @@
 import type { Judging, Verdict } from '../../src/driver/playwright/guard.ts'
+import type { Request } from '../../src/driver/playwright/library.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource, guardStraysPassSource } from '../../src/driver/playwright/guard-source.ts'
+import { InputRequestTracker } from '../../src/driver/playwright/input-requests.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
 // every engine by tests/integration/driver-playwright-guard.test.ts.
@@ -321,3 +323,99 @@ describe('every disarm Retest sends names its arming (review 3, finding 4)', () 
     assert.deepEqual(judged.failure.details, { why: 'Retest could not read what reached the page' })
   })
 })
+
+describe('the requests an input sent (R2)', () => {
+  type Frame = { parentFrame(): Frame | null; url(): string }
+  const main: Frame = { parentFrame: () => null, url: () => 'http://shop.test/cart' }
+  const inner: Frame = { parentFrame: () => main, url: () => 'http://shop.test/chat' }
+  const sent = (fields: { url?: string; method?: string; type?: string; frame?: Frame; navigation?: true; worker?: true; from?: Request; answer?: Promise<null> } = {}): Request =>
+    ({
+      url: () => fields.url ?? 'http://shop.test/api/cart?item=lamp',
+      method: () => fields.method ?? 'POST',
+      resourceType: () => fields.type ?? 'fetch',
+      isNavigationRequest: () => fields.navigation === true,
+      serviceWorker: () => (fields.worker === true ? {} : null),
+      frame: () => fields.frame ?? main,
+      redirectedFrom: () => fields.from ?? null,
+      response: () => fields.answer ?? Promise.resolve(null),
+    }) as unknown as Request
+  const tracked = (): { tracker: InputRequestTracker; at: (ms: number) => void } => {
+    const tracker = new InputRequestTracker()
+    let now = 0
+    tracker.clock = () => now
+    return { tracker, at: (ms) => (now = ms) }
+  }
+
+  test("only a fetch or XHR that may change something, to the input's origin from its frame, is the input's", () => {
+    const { tracker } = tracked()
+    tracker.requested(sent())
+    assert.equal(tracker.open.size, 0, "a request before any input is the page's own")
+    tracker.sending('click', false, 'http://shop.test/cart')
+    const requests: [string, Request, boolean][] = [
+      ['a POST by fetch', sent(), true],
+      ['a PUT by XHR', sent({ type: 'xhr', method: 'PUT' }), true],
+      ['a GET', sent({ method: 'GET' }), false],
+      ['a HEAD', sent({ method: 'HEAD' }), false],
+      ['an OPTIONS', sent({ method: 'OPTIONS' }), false],
+      ['a form post', sent({ type: 'document', navigation: true }), false],
+      ['a beacon', sent({ type: 'ping' }), false],
+      ["a service worker's", sent({ worker: true }), false],
+      ['to another origin', sent({ url: 'https://api.other.test/cart' }), false],
+      ['from a frame inside the page', sent({ frame: inner }), false],
+    ]
+    for (const [, request] of requests) tracker.requested(request)
+    assert.deepEqual(requests.map(([name, request]) => [name, tracker.open.has(request)]), requests.map(([name, , marked]) => [name, marked]))
+    assert.deepEqual(tracker.open.get(requests[0]?.[1] ?? sent()), { method: 'POST', path: '/api/cart', by: 'the click' }, 'the path is as the browser sent it, without its query')
+    assert.equal(tracker.inputs, 1)
+  })
+
+  test('the window lasts from the send to 50 ms after the verdict; a hover opens none, and an input in a frame takes its own requests', () => {
+    const { tracker, at } = tracked()
+    const ended = tracker.sending('fill', false, 'http://shop.test/cart')
+    at(500)
+    const slow = sent()
+    tracker.requested(slow)
+    ended()
+    at(550)
+    const grace = sent()
+    tracker.requested(grace)
+    at(551)
+    const late = sent()
+    tracker.requested(late)
+    assert.deepEqual([slow, grace, late].map((request) => tracker.open.get(request)?.by), ['filling the field', 'filling the field', undefined])
+    tracker.sending('hover', false, 'http://shop.test/cart')
+    assert.equal(tracker.inputs, 1, 'a hover is no input')
+    tracker.sending('click', true, 'http://shop.test/chat')
+    const fromFrame = sent({ frame: inner })
+    const fromPage = sent()
+    tracker.requested(fromFrame)
+    tracker.requested(fromPage)
+    assert.deepEqual([tracker.open.has(fromFrame), tracker.open.has(fromPage), tracker.inputs], [true, false, 2])
+  })
+
+  test("a redirect is the input's to its last hop, and the wait for answers ends once every request ended", async () => {
+    const { tracker } = tracked()
+    const ended = tracker.sending('click', false, 'http://shop.test/cart')
+    const first = sent()
+    const failing = sent({ method: 'DELETE' })
+    tracker.requested(first)
+    tracker.requested(failing)
+    ended()
+    let answered = false
+    void tracker.answered().then(() => (answered = true))
+    // Playwright tells of the first hop's end, then of the next hop, which began long after the window.
+    tracker.ended(first)
+    const next = sent({ url: 'http://other.test/carts/7', from: first })
+    tracker.requested(next)
+    tracker.ended(failing)
+    await new Promise(setImmediate)
+    assert.deepEqual([...tracker.open.values()], [{ method: 'POST', path: '/api/cart', by: 'the click' }])
+    assert.equal(answered, false)
+    tracker.ended(next)
+    await new Promise(setImmediate)
+    assert.deepEqual([tracker.open.size, answered], [0, true])
+    tracker.ended(sent())
+    assert.equal(await Promise.race([tracker.answered().then(() => 'at once'), new Promise((resolve) => setImmediate(resolve, 'waits'))]), 'at once')
+  })
+})
+

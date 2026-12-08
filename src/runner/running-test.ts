@@ -2,16 +2,16 @@ import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
 import { layoutRequestOf } from '../protocol/layout-checks.ts'
-import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
+import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor } from '../protocol/locator-checks.ts'
 import { lookFactsRefusal } from './check-facts.ts'
 import { NativePageAdapter } from './native-pool.ts'
 import { isAdded } from '../driver/contract.ts'
 import type { AddedCommand, BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../driver/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
-import type { ActionKind, CommandResult, FillValue, PageCommand } from '../protocol/commands.ts'
+import type { ActionKind, CommandResult, FillValue, ObserveAfter, PageCommand } from '../protocol/commands.ts'
 import type { ChildEvent, EventBody, EventOrigin, StepHook } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
-import type { CheckRecord } from '../protocol/locator-checks.ts'
+import type { CheckRecord, LocatorCheckRecord } from '../protocol/locator-checks.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
@@ -56,7 +56,7 @@ import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
 import { isScriptedField } from '../protocol/real-input.ts'
-import { describeLocator, locatorProblem } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem, withTestIdAttribute } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
@@ -67,6 +67,7 @@ import { describeExit } from '../shared/process-exit.ts'
 import { awaitDocument, lookBeforeAction, sendLooked, toldInput } from './before-action.ts'
 import { wordedAnswer } from './rule-facts.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
+import { staleCheckWarning, type TestWarning } from '../protocol/warnings.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { MatchedLocators, type PassedPageCheck } from './matched-locators.ts'
@@ -368,6 +369,7 @@ export class RunningTest {
   // on nothing the attempt ever found, or on a page the test made up, proves nothing about the app.
   readonly #matched: MatchedLocators
   readonly #passedChecks: PassedPageCheck[] = []
+  readonly #passedElements: PassedElementCheck[] = []
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0, hooks: 0 }
   /** The steps hooks and fixtures ran, and the steps inside them, by hook: their passed checks do not count for the test (R2). */
@@ -1260,6 +1262,8 @@ export class RunningTest {
     if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
+      const { check } = event
+      if (check !== undefined && recorded.locator !== undefined && !isPageCheck(check) && !isLayoutCheck(check) && !isScreenshotCheck(check)) this.#passedElements.push({ app, check, locator: recorded.locator, location: recorded.location, inputs: page?.inputRequests?.inputs })
     }
     this.#looking = undefined
     this.#options.emit(recorded, origin, named)
@@ -1596,6 +1600,17 @@ export class RunningTest {
   /** Whether the test's process was given its browser to join through raw access, which its result then says. */
   get rawUsed(): boolean {
     return this.#options.raw?.used === true
+  }
+
+  /** R2: the warning for a check of an element that passed before the app answered the test's input (`staleCheck`). */
+  staleCheck(stop: Promise<unknown>): Promise<TestWarning | undefined> {
+    const { pages, redactor, testIdAttribute: attribute, timeouts } = this.#options
+    const look: Parameters<typeof staleCheck>[0]['look'] = async ({ app, check, locator }, after) => {
+      const facts = lookFactsFor(check)
+      const answer = await pages.get(app)?.execute({ kind: 'observe', locator: attribute === undefined ? locator : withTestIdAttribute(locator, attribute), ...(after === undefined ? {} : { after }), ...(facts === undefined ? {} : { facts }) }, 1000).catch(() => undefined)
+      return answer?.ok === true && answer.kind === 'observe' ? { failure: this.#observations.elementFailure(check, { locator, observation: redactor?.redactObservation(answer.observation) ?? answer.observation }), changes: answer.changes ?? 0 } : undefined
+    }
+    return staleCheck({ pages: [...pages].map(([app, page]) => [app, page.inputRequests] as const), passed: this.#passedElements, timeoutMs: timeouts.assertion, stop, look, redact: (text) => redactor?.redact(text) ?? text })
   }
 
   // `page.raw()`. Only a test with raw access has a browser of its own to share; the process is answered once
@@ -2094,4 +2109,41 @@ function asCleared(result: CommandResult, locator: LocatorRecipe): CommandResult
   const filled = `fill ${describeLocator(locator)}`
   const message = result.failure.message.replaceAll(filled, `clear ${describeLocator(locator)}`)
   return message === result.failure.message ? result : { ok: false, failure: { ...result.failure, message } }
+}
+
+/** A check of an element that passed: its app, check, locator and line, and how many inputs its app's page had then. */
+export type PassedElementCheck = { readonly app: string; readonly check: LocatorCheckRecord; readonly locator: LocatorRecipe; readonly location?: SourceLocation | undefined; readonly inputs: number | undefined }
+
+/**
+ * R2: once the app answered, within `timeoutMs` and two seconds, looks again at each check of an element that passed after
+ * its app's last input while a request it sent was open. `look` gives its failure, redacted, and the page's change count.
+ */
+export async function staleCheck({ pages, passed, timeoutMs, stop, look, redact, clock = monotonicClock }: { pages: Iterable<readonly [string, OwnedPage['inputRequests']]>; passed: readonly PassedElementCheck[]; timeoutMs: number; stop: Promise<unknown>; look: (passed: PassedElementCheck, after: ObserveAfter | undefined) => Promise<{ readonly failure: Failure | undefined; readonly changes: number } | undefined>; redact: (text: string) => string; clock?: () => number }): Promise<TestWarning | undefined> {
+  const deadline = new Deadline(Math.min(timeoutMs, 2000), { clock })
+  for (const [app, requests] of pages) {
+    const [request] = requests?.open.values() ?? []
+    const checks = passed.filter((check) => check.app === app && check.inputs === requests?.inputs)
+    if (requests === undefined || request === undefined || checks.length === 0) continue
+    const answered = await bounded(requests.answered(), deadline.waitToEndMs, stop)
+    if (answered.status === 'stopped') return undefined
+    for (const check of answered.status === 'done' ? checks : []) {
+      const failure = await lookAgain(check, look, clock)
+      if (failure !== undefined) return staleCheckWarning({ matcher: locatorCheck(check.check).matcher, location: check.location, request: redact(`${request.method} ${request.path}`), by: request.by, shows: failure.message })
+    }
+  }
+  return undefined
+}
+
+// The check's failure once it failed on every look for 150 ms, or nothing once it held on a look that waited for the
+// page to change: a page may show something else for a frame as it redraws. An answer that never came changes nothing.
+async function lookAgain(passed: PassedElementCheck, look: Parameters<typeof staleCheck>[0]['look'], clock: () => number): Promise<Failure | undefined> {
+  let after: ObserveAfter | undefined
+  let failingSince: number | undefined
+  for (;;) {
+    const seen = await look(passed, after)
+    if (seen === undefined || (seen.failure === undefined && after !== undefined)) return undefined
+    failingSince = seen.failure === undefined ? undefined : (failingSince ?? clock())
+    if (failingSince !== undefined && clock() - failingSince >= 150) return seen.failure
+    after = { changes: seen.changes, waitMs: 100 }
+  }
 }
