@@ -654,7 +654,7 @@ class GuardedRun {
     const [outer] = recipe?.frame ?? []
     if (recipe === undefined || outer === undefined || (action !== 'click' && action !== 'tap' && action !== 'hover')) return undefined
     const element = buildSteps<Locator>(this.#session.page, frameLocator(outer, recipe)).locator
-    const command = { op: 'arm', action, whole: false, focus: false, origins: null, secret: false, multiline: false, report: null, held: heldKeys ?? null }
+    const command = { op: 'arm', action, whole: false, frame: true, focus: false, origins: null, secret: false, multiline: false, report: null, held: heldKeys ?? null }
     const asked = guardRead(element, command)
     try {
       const answer = readArmAnswer(await this.#call.within(asked.textContent({ timeout: this.#call.deadline.commandTimeoutMs })))
@@ -860,7 +860,8 @@ export function judge(seen: Verdict, arming: Judging, strayElsewhere: Stray | un
 
 /**
  * A try whose frame heard nothing of it, and whose press or move the page's own guard stopped on an element the page
- * put over the frame, may go again, as a press another element of the frame's own document took may.
+ * put over the frame, or on the frame element before the browser passed input into the frame, may go again, as a press
+ * another element of the frame's own document took may.
  *
  * @example takenAroundFrame({ kind: 'failed', failure }, seenInFrame, seenInPage, 'click').kind // 'again'
  */
