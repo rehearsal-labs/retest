@@ -29,6 +29,7 @@ import { unixOnly, windowsOnly } from '../support/platform-skip.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType, quickTimeouts, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
+import { fakeBrowser } from './cli-fixtures.ts'
 import { fakeTools } from './native-fake-tools.ts'
 import { capture, plain } from './reporters-fixtures.ts'
 
@@ -525,12 +526,15 @@ test('syncs on the Mac', { apps: ['web', 'mac'], state: { web: 'signed-in' } }, 
     })
 
     async function doctor(env: Readonly<Record<string, string>>, tools?: NativeTools): Promise<{ readonly rows: [string, string, boolean, string, string][]; readonly launches: number }> {
-      // Each browser's page hears doctor's probe: its click lands, and the probe's page shows the title it sets.
-      const launched = fakeLauncher({ answer: (command) => (command.kind === 'click' ? { ok: true, kind: 'click' } : undefined), titles: { '/': 'heard' } })
+      // The fake browsers of the CLI's tests, whose pages pass doctor's probe.
+      let launches = 0
       const checks = await runChecks(config(), {
         ...(tools === undefined ? {} : { tools }),
         dependencies: {
-          launchBrowser: (options, timeoutMs) => launched.launch({ ...options, executablePath: options.executablePath ?? `/fake/${options.engine}` }, timeoutMs),
+          launchBrowser: async (options) => {
+            launches += 1
+            return fakeBrowser(options.executablePath ?? `/fake/${options.engine}`)
+          },
           probeReady: async () => true,
           startAppServer: () => Promise.reject(new Error('no server is started')),
           env,
@@ -539,7 +543,7 @@ test('syncs on the Mac', { apps: ['web', 'mac'], state: { web: 'signed-in' } }, 
         timeouts: defaultTimeouts,
         logFolder: '/tmp/retest-doctor-unused',
       })
-      return { rows: checks.map(({ group, subject, ok, text, fix }) => [group, subject, ok, ok ? '' : text, fix ?? '']), launches: launched.browsers.length }
+      return { rows: checks.map(({ group, subject, ok, text, fix }) => [group, subject, ok, ok ? '' : text, fix ?? '']), launches }
     }
 
     test('reads an iOS simulator and a macOS target from an empty executor cache under HOME, with the command that builds each, and launches the Chromium and WebKit targets alone', { skip: buildPlatform() === 'mac-arm64' ? false : `unverified here: the executors are pinned for macOS arm64, and this machine is ${process.platform} ${process.arch}` }, async (t) => {

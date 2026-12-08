@@ -111,17 +111,22 @@ export function answering(answers: readonly string[]): Prompt & { questions: str
   }
 }
 
-/** What `doctor`'s probe opened its pages with, and every command it sent them. */
-export type ProbeRecord = { options: NewPageOptions[]; commands: BrowserCommand[] }
+/** What `doctor`'s probe opened its pages with, the addresses it answered with a route, and every command it sent. */
+export type ProbeRecord = { options: NewPageOptions[]; routes: string[]; commands: BrowserCommand[] }
+
+/**
+ * How a stand-in page fails `doctor`'s probe: its route refused, no page opened, a click that waits out its time, as on
+ * a browser that draws no frame, or that the page does not hear, or an empty picture.
+ */
+export type StandIn = { route?: 'refused'; open?: 'fails'; click?: 'never' | 'unheard'; picture?: 'empty' }
 
 /**
  * A browser that launches and closes, reporting the product and version given, and the program it was given, or a
- * stand-in for the build Playwright would start when it was given none. Its pages hear every click and tap, unless
- * `presses` is 'never', when each waits out its time, as on a browser that draws no frame.
+ * stand-in for the build Playwright would start when it was given none. Its pages pass the probe unless `standIn` fails it.
  */
-export function fakeBrowser(program: string | undefined, product = 'Chrome', version = '154.0.7195.41', presses: 'land' | 'never' = 'land'): OwnedBrowser & { closed: number; probe: ProbeRecord } {
+export function fakeBrowser(program: string | undefined, product = 'Chrome', version = '154.0.7195.41', standIn: StandIn = {}): OwnedBrowser & { closed: number; probe: ProbeRecord } {
   const executablePath = program ?? '/fake/playwright-build'
-  const probe: ProbeRecord = { options: [], commands: [] }
+  const probe: ProbeRecord = { options: [], routes: [], commands: [] }
   const browser = {
     capabilities: fakeCapabilities({}),
     product,
@@ -134,7 +139,8 @@ export function fakeBrowser(program: string | undefined, product = 'Chrome', ver
     probe,
     newPage: async (options: NewPageOptions) => {
       probe.options.push(options)
-      return probePage(presses, probe)
+      if (standIn.open === 'fails') throw new Error('The browser lost the page as it opened.')
+      return probePage(standIn, probe)
     },
     onDisconnect: () => () => {},
     close: async () => {
@@ -145,7 +151,7 @@ export function fakeBrowser(program: string | undefined, product = 'Chrome', ver
 }
 
 // The page `doctor`'s probe opens, whose title says "heard" once a click or a tap lands on its button.
-function probePage(presses: 'land' | 'never', probe: ProbeRecord): OwnedPage {
+function probePage(standIn: StandIn, probe: ProbeRecord): OwnedPage {
   let title = 'Probe'
   return {
     capabilities: fakeCapabilities({}),
@@ -153,15 +159,19 @@ function probePage(presses: 'land' | 'never', probe: ProbeRecord): OwnedPage {
     readPage: async () => ({ url: undefined, title, navigating: false, found: [] }),
     onNavigation: () => () => {},
     captureState: async () => ({ cookies: [], origins: [] }),
+    addRouteIn: async (_scope, pattern) => {
+      probe.routes.push(String(pattern))
+      return standIn.route === 'refused' ? { ok: false, failure: { class: 'unsupported', message: 'The page refused the route.' } } : { ok: true }
+    },
     execute: async (command, timeoutMs) => {
       probe.commands.push(command)
       if (command.kind === 'goto') return { ok: true, kind: 'goto', url: command.url }
       if (command.kind !== 'click' && command.kind !== 'tap') throw new Error(`doctor never sends ${command.kind}`)
-      if (presses === 'never') return new Promise((resolve) => setTimeout(() => resolve({ ok: false, failure: { class: 'timeout', message: `${command.kind} took ${timeoutMs} ms` } }), timeoutMs))
-      title = 'heard'
+      if (standIn.click === 'never') return new Promise((resolve) => setTimeout(() => resolve({ ok: false, failure: { class: 'timeout', message: `${command.kind} took ${timeoutMs} ms` } }), timeoutMs))
+      if (standIn.click !== 'unheard') title = 'heard'
       return { ok: true, kind: command.kind }
     },
-    screenshot: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    screenshot: async () => new Uint8Array(standIn.picture === 'empty' ? [] : [0x89, 0x50, 0x4e, 0x47]),
     dispose: async () => {},
   }
 }

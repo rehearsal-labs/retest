@@ -26,7 +26,7 @@ export const doctorCommand: Command = {
   summary: 'Check that every browser and app in the config is ready',
   description: [
     `Loads ${defaultConfigFile}, launches each target's browser, and checks that each app answers. In each browser it clicks`,
-    'a button on a blank page of its own and takes a picture, within 5 s, then closes it.',
+    'a button on a blank page of its own and takes a picture, within the action timeout, then closes it.',
     'An app with start is started and stopped again, unless it is already running. Secrets read from the environment',
     'must be set. A target with a proxy shows its address; the proxy itself is not checked.',
     'Each problem comes with its fix. No test runs.',
