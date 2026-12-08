@@ -100,9 +100,7 @@ export async function requestCommand(session: PageSession, { method, url, option
     const response = await call.handOver((limits) => call.within(session.context.request.fetch(target.href, { ...given, method, timeout: limits.timeout })))
     try {
       if (failOnStatusCode === true && !response.ok()) return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: ${response.url().split(/[?#]/)[0]} answered ${response.status()} ${response.statusText()}.`, details: { inputSent: true } } }
-      // Cookies are credentials, so the test is never handed one the app sets.
-      const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => name !== 'set-cookie' && name !== 'set-cookie2'))
-      return { ok: true, kind: 'request', response: { url: response.url(), status: response.status(), statusText: response.statusText(), headers, body: await call.within(response.text()) } }
+      return { ok: true, kind: 'request', response: { url: response.url(), status: response.status(), statusText: response.statusText(), headers: response.headers(), body: await call.within(response.text()) } }
     } finally {
       await response.dispose()
     }
