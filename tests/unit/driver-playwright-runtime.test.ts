@@ -42,7 +42,7 @@ import { withoutConsole } from '../../src/driver/playwright/runtime-console.ts'
 import { folderOwner, launchingInto, makeLaunchFolder, ownedHere, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
 import { keepBrowserOutput, outputLineLimit } from '../../src/driver/playwright/runtime-output.ts'
 import { pageReadingSelector, pageReadingSource, readingAnswer } from '../../src/driver/playwright/runtime-page-text.ts'
-import { browserEnvironment, installAdvice } from '../../src/driver/playwright/runtime.ts'
+import { browserEnvironment, installAdvice, startedChannel } from '../../src/driver/playwright/runtime.ts'
 import { explainStartFailure, launchedProgram, readSandboxSystem, readStartAttempt } from '../../src/driver/playwright/start-failure.ts'
 import { titleReadLimit } from '../../src/protocol/page-facts.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -560,6 +560,13 @@ describe('context options', () => {
     assert.equal(installAdvice('Chromium', 'msedge'), 'Install it with npx retest install msedge.')
     assert.equal(installAdvice('Chromium', 'chrome-beta'), "Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.")
     assert.equal(installAdvice('Chromium', 'msedge-canary'), "Install it from Microsoft's own download page; retest install installs the stable release of Chrome and Edge alone.")
+  })
+
+  // Edge draws a button in a password field that shows its text, so a secret typed into one marks its session.
+  test('a browser counts as Edge by its channel, or by the name of the program its path names', () => {
+    const paths = ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/opt/microsoft/msedge/msedge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+    assert.deepEqual(paths.map((path) => startedChannel('chromium', undefined, path)), ['msedge', 'msedge', undefined])
+    assert.deepEqual([startedChannel('chromium', 'chrome', paths[0] ?? ''), startedChannel('firefox', undefined, '/opt/edge/firefox')], ['chrome', undefined])
   })
 })
 
