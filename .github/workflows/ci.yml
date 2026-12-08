@@ -315,12 +315,6 @@ jobs:
         with:
           pattern: integration-macos-${{ matrix.lane }}-${{ matrix.shard }}-*
           path: ${{ runner.temp }}/retest-ci-earlier
-      - name: Time the process table reading while the native tests run
-        if: ${{ matrix.lane == 'native' }}
-        shell: bash
-        run: |
-          nohup perl -MTime::HiRes=time -e '$| = 1; while (1) { my $start = time; system("/bin/ps -ww -axo pid=,ppid=,pgid=,stat=,lstart=,args= > /dev/null"); my $took = time - $start; my @at = gmtime; my $load = `sysctl -n vm.loadavg`; chomp $load; printf("%02d:%02d:%02d ps=%.2fs load=%s\n", $at[2], $at[1], $at[0], $took, $load); sleep 10 }' > "$RUNNER_TEMP/ps-timing.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/ps-timing.pid"
       - name: Run assigned integration files one at a time
         id: integration
         env:
@@ -342,12 +336,6 @@ jobs:
           trap 'exit 130' INT
           export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$GITHUB_WORKSPACE/scripts/ci/chrome-lifecycle.ts"
           node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
-      - name: Show the process table timings
-        if: ${{ always() && matrix.lane == 'native' }}
-        shell: bash
-        run: |
-          kill "$(cat "$RUNNER_TEMP/ps-timing.pid")" || true
-          cat "$RUNNER_TEMP/ps-timing.log" || true
       - name: Keep file results and timings
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
