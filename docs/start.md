@@ -43,7 +43,7 @@ npx --yes @rehearsal-labs/retest init \
 - **Package manager detection:** `init` picks the manager from `packageManager` in `package.json`, then the lock file (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, `package-lock.json`), then the tool that started `init`, then `npm`.
 - **Failed installs:** if the package install fails, `init` exits 2 and keeps the files it wrote.
 - **Default browser:** `init`'s default browser is Google Chrome (`chrome()`). Pass `--browser` to pick another target; the browser install command depends on the target (`npx retest install --with-deps <browser>`).
-- **ES modules:** set `"type": "module"` in `package.json` so Node loads `.retest.ts` files as ES modules without warnings.
+- **ES modules:** `init` sets `"type": "module"` in a `package.json` that has no `type`, so Node loads `.retest.ts` files as ES modules without warnings. A `type` set to something else is left as is, and `init` says to change it.
 
 ## Install browsers and tools
 

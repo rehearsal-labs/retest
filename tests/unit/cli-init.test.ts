@@ -457,19 +457,24 @@ describe('init at a terminal', () => {
 })
 
 describe('init beside existing files', () => {
-  test('adds only the missing script, keeps the indent, and asks for "type": "module"', async () => {
+  test('adds only the missing script and "type": "module", keeps the indent, and asks for the type only when another one is set', async () => {
     const project = temporaryFolder()
     const original = '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test"\n    },\n    "devDependencies": {\n        "typescript": "6.0.3"\n    }\n}\n'
     writeFileSync(join(project, 'package.json'), original)
     const { stdout, installs } = await init(project, ['--yes'])
     assert.equal(
       read(project, 'package.json'),
-      '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test",\n        "typecheck:e2e": "tsc -p tests/tsconfig.json"\n    },\n    "devDependencies": {\n        "@rehearsal-labs/retest": "latest",\n        "@types/node": "^24.12.0",\n        "typescript": "6.0.3"\n    }\n}\n',
+      '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test",\n        "typecheck:e2e": "tsc -p tests/tsconfig.json"\n    },\n    "devDependencies": {\n        "@rehearsal-labs/retest": "latest",\n        "@types/node": "^24.12.0",\n        "typescript": "6.0.3"\n    },\n    "type": "module"\n}\n',
     )
-    assert.match(stdout, /\n {2}updated {5}package\.json {3}scripts: "typecheck:e2e"\n {2}left as is {2}package\.json {3}scripts: "test:e2e"\n/)
+    assert.match(stdout, /\n {2}updated {5}package\.json {3}scripts: "typecheck:e2e"\n {2}left as is {2}package\.json {3}scripts: "test:e2e"\n {2}updated {5}package\.json {3}"type": "module"\n/)
     assert.match(stdout, /\n {2}updated {5}package\.json {3}devDependencies: @rehearsal-labs\/retest@latest, @types\/node@\^24\.12\.0\n/)
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }])
-    assert.match(stdout, /\n\n {2}Add "type": "module" to package\.json, so Node reads the tests as ES modules without guessing\.\n\n {2}Next\n/)
+    assert.doesNotMatch(stdout, /Add "type"/)
+    const common = temporaryFolder()
+    writeFileSync(join(common, 'package.json'), '{ "type": "commonjs" }')
+    const kept = await init(common, ['--yes'])
+    assert.match(read(common, 'package.json'), /"type": "commonjs"/)
+    assert.match(kept.stdout, /\n\n {2}Add "type": "module" to package\.json, so Node reads the tests as ES modules without guessing\.\n\n {2}Next\n/)
   })
 
   test('appends .retest/ to a .gitignore without a final newline, and leaves one that has it', async () => {

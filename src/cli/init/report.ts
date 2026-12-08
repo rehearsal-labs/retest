@@ -78,7 +78,7 @@ function reportNotes(report: InitReport): string[] {
   if (unused.length > 0) {
     notes.push(`${defaultConfigFile} is left as is, so ${listWords(unused, 'and')} ${unused.length === 1 ? 'was' : 'were'} not used.`)
   }
-  if (packageJson !== undefined && packageJson.data['type'] !== 'module') {
+  if (packageJson?.data['type'] !== undefined && packageJson.data['type'] !== 'module') {
     notes.push('Add "type": "module" to package.json, so Node reads the tests as ES modules without guessing.')
   }
   if (answers?.browser === 'chromium' || answers?.browser === 'firefox' || answers?.browser === 'webkit') {
