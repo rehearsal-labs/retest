@@ -228,7 +228,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const marks: Record<TestStatus, string> = {
     passed: style.green(style.marks.passed),
     failed: style.red(style.marks.failed),
-    error: style.yellow('!'),
+    error: style.red(style.marks.failed),
     not_run: style.dim('-'),
     inconclusive: style.yellow('?'),
     skipped: style.dim('○'),

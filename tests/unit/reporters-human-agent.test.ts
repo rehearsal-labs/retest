@@ -288,7 +288,7 @@ describe('human reporter', () => {
 
   test('lists tests that did not run, with the reason, and marks the run incomplete', () => {
     const { stdout } = render(lostBrowserRun(root))
-    assert.match(stdout, /\n {4}! saves a task {2}90 ms\n {4}- shows the count {2}not run\n/)
+    assert.match(stdout, /\n {4}✗ saves a task {2}90 ms\n {4}- shows the count {2}not run\n/, 'an errored test has its card\'s mark in the list')
     assert.match(stdout, /\n {4}Outcome unknown {2}click\n {4}The browser closed after the click was sent\.\n/)
     assert.match(
       stdout,
