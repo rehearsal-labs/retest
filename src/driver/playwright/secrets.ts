@@ -216,24 +216,6 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
   const field = describeLocator(recipe)
   const shown = shownOf(arming.secret)
   switch (refused.status) {
-    case 'absent':
-      return {
-        class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`,
-        details: { rule: 'R1', guard: 'unreached', inputSent: false },
-      }
-    case 'erased':
-      return {
-        class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: the page rewrote its document with document.open(), which removes Retest's guard on typing from it. Retest does not type ${shown} into such a document, and did not type it.`,
-        details: { rule: 'R1', guard: 'erased', inputSent: false },
-      }
-    case 'unheld':
-      return {
-        class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: this browser cannot keep the page where it is while Retest types, so Retest did not type ${shown}.`,
-        details: { rule: 'R1', guard: 'unheld', inputSent: false },
-      }
     case 'one-line': {
       const value = arming.secret === undefined ? 'a line break' : `${shown}, which has a line break`
       return {

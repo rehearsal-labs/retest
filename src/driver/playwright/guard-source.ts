@@ -727,8 +727,6 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     const whole = field(request, 'whole') === true
     const element = whole ? currentDocument() : target
     if (whole ? false : !isElement(element)) return make([['status', 'absent']])
-    if (field(request, 'secret') === true && state.erased > 0) return make([['status', 'erased'], ['erased', state.erased]])
-    if (field(request, 'secret') === true && P.navigation === null) return make([['status', 'unheld']])
     const origin = P.location.origin
     const asked = field(request, 'origins')
     const origins = asked === undefined || asked === null ? null : asked
