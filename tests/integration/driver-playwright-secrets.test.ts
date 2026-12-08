@@ -199,34 +199,47 @@ for (const engine of allEngines) {
 
 // --- 2. Typing a secret in a test that has a route ---
 
-test('chromium: a secret is typed in a test that has a route, and a route answers after it', async (t) => {
-  const routedSecret = 'Rt9k Xm2p-Vw4q 7Hn6'
-  const site = await servePages(t, {
-    '/': '<!doctype html><meta charset="utf-8"><title>Sign in</title><label>Password <input type="password"></label><iframe src="/widget"></iframe>',
-  })
-  const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) }, secrets: { password: env('RETEST_ROUTED_PASSWORD') } }`),
-    'tests/routed-secret.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+// The made-up frame copies what the field holds into its own text and the console, where Retest reads it.
+const copyingWidget = `<!doctype html><p data-testid="copy">Widget</p><script>
+const field = parent.document.querySelector('input')
+field.addEventListener('input', () => {
+  document.querySelector('[data-testid="copy"]').textContent = 'copied ' + field.value
+  console.log('copied ' + field.value)
+})
+</script>`
+
+for (const engine of allEngines) {
+  test(`${engine}: a secret is typed in a test that has a route, a made-up frame that reads it writes it nowhere, and a route answers after it`, async (t) => {
+    const routedSecret = 'Rt9k Xm2p-Vw4q 7Hn6'
+    const site = await servePages(t, {
+      '/': '<!doctype html><meta charset="utf-8"><title>Sign in</title><label>Password <input type="password"></label><iframe src="/widget"></iframe>',
+    })
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { password: env('RETEST_ROUTED_PASSWORD') } }`),
+      'tests/routed-secret.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
 
 test('types a secret beside a made-up frame and answers a route after it', async ({ page }) => {
-  await page.route('**/widget', { contentType: 'text/html', body: '<!doctype html><p>Widget</p>' })
+  await page.route('**/widget', { contentType: 'text/html', body: ${JSON.stringify(copyingWidget)} })
   await page.goto('/')
-  await expect(page.frame(page.locator('iframe')).getByText('Widget')).toBeVisible()
+  const widget = page.frame(page.locator('iframe'))
+  await expect(widget.getByText('Widget')).toBeVisible()
   await page.getByLabel('Password').fill(secret('password'))
   await expect(page.getByLabel('Password')).toHaveValue('{{password}}')
+  await expect(widget.getByTestId('copy')).toHaveText('copied {{password}}')
   await page.route('**/after', { contentType: 'text/html', body: '<!doctype html><p>After</p>' })
   await page.goto('/after')
   await expect(page.getByText('After')).toBeVisible()
 })
 `,
+    })
+    const run = await runProject(t, root, { reporter: 'human', args: ['--no-agent'], env: { RETEST_ROUTED_PASSWORD: routedSecret } })
+    const result = testNamed(run, 'types a secret beside a made-up frame and answers a route after it')
+    assert.equal(run.exit.code, 0, run.stderr)
+    assert.equal(result.status, 'passed', result.failure?.message)
+    assert.deepEqual(filesHolding(run.output, routedSecret, (paths) => t.diagnostic(`locked: ${paths.join(', ')}`)), [])
+    assert.equal(textHolds(`${run.stdout}\n${run.stderr}`, routedSecret), false)
   })
-  const run = await runProject(t, root, { reporter: 'human', args: ['--no-agent'], env: { RETEST_ROUTED_PASSWORD: routedSecret } })
-  const result = testNamed(run, 'types a secret beside a made-up frame and answers a route after it')
-  assert.equal(run.exit.code, 0, run.stderr)
-  assert.equal(result.status, 'passed', result.failure?.message)
-  assert.deepEqual(filesHolding(run.output, routedSecret, (paths) => t.diagnostic(`locked: ${paths.join(', ')}`)), [])
-  assert.equal(textHolds(`${run.stdout}\n${run.stderr}`, routedSecret), false)
-})
+}
 
 // --- 3. Password-field & typed-secret value/attribute withholding (D143, D190) ---
 
