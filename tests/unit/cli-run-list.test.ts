@@ -147,14 +147,23 @@ describe('run without a config', () => {
       assert.match(await rejected(['nowhere/a.retest.ts', ...browser]), /nowhere\/a\.retest\.ts does not exist\.\n/)
     })
 
-    test('a folder with no test file is a usage error, and a folder cannot take a line or duplicate a file', async () => {
+    test('a folder with no test file is a usage error, and a folder cannot take a line', async () => {
       const emptyError = await rejected(['empty', ...browser])
       assert.match(emptyError, /No test files found in empty\. Test files end in \.retest\.ts\./)
       assert.match(emptyError, /See retest help run/)
       assert.match(await rejected(['examples/nested.retest.ts', ...browser]), /No test files found in examples\/nested\.retest\.ts\. Test files end in \.retest\.ts\./)
       assert.match(await rejected(['examples/nested.retest.ts:7', ...browser]), /examples\/nested\.retest\.ts is a folder, so it cannot take a line\./)
-      assert.match(await rejected(['examples', file, ...browser]), /examples\/task\.retest\.ts is named twice\./)
-      assert.match(await rejected(['examples', `${file}:7`, ...browser]), /examples\/task\.retest\.ts is named on its own and with a line\. Name it one way\./)
+    })
+
+    test('a file a named folder holds runs once and whole, and a file the person names twice is refused', async () => {
+      const whole = (await run(['examples', ...browser])).runs[0]?.options
+      assert.equal(whole?.files.filter((each) => each === file).length, 1)
+      for (const args of [['examples', file], [file, 'examples'], ['examples', `${file}:7`], ['examples', 'examples/']]) {
+        const options = (await run([...args, ...browser])).runs[0]?.options
+        assert.deepEqual([options?.files.toSorted(), options?.selection], [whole?.files, undefined], args.join(' '))
+      }
+      assert.match(await rejected([file, file, ...browser]), /examples\/task\.retest\.ts is named twice\./)
+      assert.match(await rejected([file, `${file}:7`, ...browser]), /examples\/task\.retest\.ts is named on its own and with a line\. Name it one way\./)
     })
 
     test('takes only files that end in .retest.ts', async () => {
@@ -162,7 +171,8 @@ describe('run without a config', () => {
         await rejected(['examples/notes.ts', ...browser]),
         /examples\/notes\.ts is not a test file\. Test files end in \.retest\.ts\./,
       )
-      assert.match(await rejected(['missing.test.ts', ...browser]), /is not a test file/)
+      assert.match(await rejected(['missing.test.ts', ...browser]), /missing\.test\.ts does not exist\./)
+      assert.match(await rejected(['missing', ...browser]), /missing does not exist\./)
     })
 
     test('rejects a file named twice, however it is spelt', async () => {

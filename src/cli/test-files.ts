@@ -13,13 +13,16 @@ export type NamedFiles = { files: string[]; locations: FileLine[] }
 
 type Place = { line: number; row?: number }
 
+type Named = { arg: string; path: string; file: string; place?: Place; inFolder?: true }
+
 const ownSuffixes: readonly string[] = [testFileSuffix]
 const lineColumnAndRow = /^([1-9]\d*)(?::[1-9]\d*)?(?:#([1-9]\d*))?$/
 
 /**
  * Checks the files and folders named on the command line. Each may carry a line, `file:line`, to keep only the test,
  * `test.for` rows or `test.describe` block declared there; a column after it, as a code frame prints, is allowed.
- * `#row` after the line keeps one row of the `test.for` there, counted from 1.
+ * `#row` after the line keeps one row of the `test.for` there, counted from 1. A folder stands for every test file in it
+ * and below it, and a file a named folder holds runs once and whole.
  *
  * `suffixes` are the endings a test file may have: Retest's own, or Playwright's in a run of Playwright files.
  *
@@ -29,8 +32,13 @@ export function readFileArguments(cwd: string, args: readonly string[], suffixes
   const files: string[] = []
   const locations: FileLine[] = []
   const wholeFiles = new Set<string>()
-  for (const { arg, path, file, place } of expandArguments(cwd, args, suffixes, folderSuffixes)) {
+  const inFolders = new Set<string>()
+  for (const { arg, path, file, place, inFolder } of expandArguments(cwd, args, suffixes, folderSuffixes)) {
     if (!files.includes(file)) files.push(file)
+    if (inFolder === true) {
+      inFolders.add(file)
+      continue
+    }
     const named = place === undefined ? wholeFiles.has(file) : locations.some((known) => known.file === file && known.line === place.line && known.row === place.row)
     if (named) throw new UsageError(`${arg} is named twice.`)
     if (place === undefined) wholeFiles.add(file)
@@ -39,7 +47,8 @@ export function readFileArguments(cwd: string, args: readonly string[], suffixes
       throw new UsageError(`${path} is named on its own and with a line. Name it one way.`)
     }
   }
-  return { files, locations }
+  // A file a named folder holds runs once and whole, however else it is named.
+  return { files, locations: locations.filter((known) => !inFolders.has(known.file)) }
 }
 
 /**
@@ -70,8 +79,8 @@ function splitLine(arg: string, suffixes: readonly string[]): { path: string; pl
   return { path, place: row === undefined ? { line: Number(line) } : { line: Number(line), row: Number(row) } }
 }
 
-function expandArguments(cwd: string, args: readonly string[], suffixes: readonly string[], folderSuffixes: readonly string[]): { arg: string; path: string; file: string; place?: Place }[] {
-  return args.flatMap((arg) => {
+function expandArguments(cwd: string, args: readonly string[], suffixes: readonly string[], folderSuffixes: readonly string[]): Named[] {
+  return args.flatMap((arg): Named[] => {
     const { path, place } = splitLine(arg, suffixes)
     const absolute = resolve(cwd, path)
     const stats = statIfPresent(absolute)
@@ -82,15 +91,15 @@ function expandArguments(cwd: string, args: readonly string[], suffixes: readonl
     if (place !== undefined) throw new UsageError(`${path} is a folder, so it cannot take a line.`)
     const inside = findTestFiles(absolute, folderSuffixes)
     if (inside.length === 0) throw new UsageError(`No test files found in ${arg}. Test files end in ${listWords(folderSuffixes)}.`)
-    return inside.map((found) => { const file = relativePosixPath(cwd, join(absolute, found)); return { arg: file, path: file, file } })
+    return inside.map((found) => ({ arg, path, file: relativePosixPath(cwd, join(absolute, found)), inFolder: true }))
   })
 }
 
 function checkFile(arg: string, absolute: string, stats: Stats | undefined, suffixes: readonly string[]): void {
+  if (stats === undefined) throw new CliError(missingMessage(arg, absolute, suffixes))
   if (!suffixes.some((suffix) => arg.endsWith(suffix))) {
     throw new CliError(`${arg} is not a test file. Test files end in ${listWords(suffixes)}.`)
   }
-  if (stats === undefined) throw new CliError(missingMessage(arg, absolute, suffixes))
   if (!stats.isFile()) throw new CliError(`${arg} is not a file.`)
 }
 
