@@ -91,7 +91,7 @@ function clockCall(clock: Page['clock'], { method, time }: CallCommand<'clock'>)
   return () => clock[method](time)
 }
 
-/** Sends a request from the page's context, with its cookies, and reads the whole response as text, with no cookie set. */
+/** Sends a request from the page's context, with its cookies, and reads the whole response as text. */
 export async function requestCommand(session: PageSession, { method, url, options = {} }: CallCommand<'request'>, call: Call, action: string): Promise<CommandResult> {
   const target = URL.parse(url, session.baseUrl)
   if (target === null) return { ok: false, failure: { class: 'usage', message: `Could not ${action}: ${url} is not a full URL, and no baseUrl of the app makes it one. Set baseUrl on the app, or pass a full URL.` } }

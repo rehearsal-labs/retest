@@ -14,7 +14,8 @@ import { quietPlaywright } from './library.ts'
 
 // With it set, the Electron binary runs as plain Node and never opens the app.
 const runAsNode = 'ELECTRON_RUN_AS_NODE'
-// Electron's own logging, which would print the windows' console lines and more into the app's output unredacted.
+// Electron's own logging, set in the shell: it would add the windows' console lines to the app's output, and
+// ELECTRON_LOG_FILE would write them to a file Retest's redactor never reads.
 const loggingVariables = ['ELECTRON_ENABLE_LOGGING', 'ELECTRON_LOG_FILE', 'ELECTRON_DEBUG_NOTIFICATIONS', 'ELECTRON_LOG_ASAR_READS', 'ELECTRON_ENABLE_STACK_DUMPING']
 // Playwright takes it out of the app's environment itself; Retest names it too, so the list says everything left out.
 const nodeOptions = 'NODE_OPTIONS'
