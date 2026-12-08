@@ -480,7 +480,7 @@ class GuardedRun {
     let taken: Extract<Judged, { kind: 'again' }> | undefined
     for (let attempt = 0; ; attempt += 1) {
       const armed = await this.#arm()
-      if (armed.status === 'absent') {
+      if (armed.status === 'absent' && arming.secret === undefined && arming.origins === undefined) {
         // No guard answered in the element's document, so nothing can be judged there: the input goes unguarded, and
         // the record says so.
         return { ok: true, value: await send({ next: async () => ({ status: 'ready' }) }), guard: { stoppedEvents, landedOn, inPlace: false }, page: undefined }

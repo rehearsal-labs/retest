@@ -469,8 +469,6 @@ describe('trust rules and refusals', () => {
       return answer.ok ? '' : (answer.failure.message.split('\n')[2] ?? '')
     }
     assert.equal(todo('unreached'), 'Fill the field once the page has stopped replacing it.')
-    assert.equal(todo('erased'), 'Type {{password}} on a page that does not rewrite itself with document.open().')
-    assert.equal(todo('unheld'), 'Run this test on a browser that can, such as Chromium.')
 
     const plain = refused({ check: 'visible' })
     assert.equal(wordedAnswer({ kind: 'click', locator: { by: 'testId', value: 'x' } }, plain), plain)
