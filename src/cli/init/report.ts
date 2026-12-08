@@ -83,7 +83,7 @@ function reportNotes(report: InitReport): string[] {
   }
   if (answers?.browser === 'chromium' || answers?.browser === 'firefox' || answers?.browser === 'webkit') {
     const named = answers.browser === 'chromium' ? 'Chromium' : answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
-    notes.push(`${answers.browser}() runs Playwright's ${named}. Install it with ${browserInstallCommand(answers.browser)}.`)
+    notes.push(`${answers.browser}() runs Playwright's ${named}. Install it with ${browserInstallCommand([answers.browser])}.`)
   }
   return notes
 }

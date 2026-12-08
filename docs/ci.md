@@ -10,7 +10,7 @@ Generate a starter workflow with `init`:
 npx @rehearsal-labs/retest init --ci github
 ```
 
-This writes `.github/workflows/retest.yml`. It checks out the repository, sets up Node `^24.12`, runs `npm ci`, and installs the browser with `npx retest install --with-deps <browser>`. For Chromium, it adds an AppArmor step after the install. Then it runs `npm run typecheck:e2e` and `npm run test:e2e`, naming each `env()` variable `retest.config.ts` reads (for secrets and judges' credentials) as commented `env:` lines, or writing one example line when no readable config exists. Finally it uploads `.retest/runs`. The generated file has not yet been run on GitHub.
+This writes `.github/workflows/retest.yml`. It checks out the repository, sets up Node `^24.12`, runs `npm ci`, and installs the browsers the config's targets run with `npx retest install --with-deps <browser>...` (Chromium, Firefox and WebKit when it cannot read the config). For Chromium, it adds an AppArmor step after the install. Then it runs `npm run typecheck:e2e` and `npm run test:e2e`, naming each `env()` variable `retest.config.ts` reads (for secrets and judges' credentials) as commented `env:` lines, or writing one example line when no readable config exists. Finally it uploads `.retest/runs`. The generated file has not yet been run on GitHub.
 
 Before pushing that workflow to GitHub:
 
