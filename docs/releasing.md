@@ -78,7 +78,7 @@ gh workflow run ci.yml --ref main -f ref=<branch, tag or full SHA>
 
 The first job turns the ref into one commit, inventories the unit and integration test files, and assigns each file exactly once per platform. Every job checks that commit. A promotion always requests the full matrix.
 
-- Build, TypeScript and consumer type checks report independently on Linux x64, Linux arm64, macOS arm64 and Windows x64. A `site` job on `ubuntu-24.04` also builds and type-checks `site/` unless `suite` is `unit` or `integration`. Unit files run in shards of about 300 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
+- The `checks` job runs `npm run build` on Linux x64, Linux arm64, macOS arm64 and Windows x64, and runs `npm run typecheck` and `npm run test:types` on Linux x64. A `site` job on `ubuntu-24.04` builds and type-checks `site/`, and a `rust` job on `windows-2025` builds `retest-supervisor` with Rust `1.88.0` and `stable`, unless `suite` is `unit` or `integration`. Unit files run in shards of about 300 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards cache and build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
 - Linux integration runs in shards of about 540 seconds of tests per architecture through `docker/linux/run.sh`, with Chrome's sandbox on. The image holds Google Chrome, Debian's Chromium, Playwright's Chromium, headless shell, Firefox and WebKit with their system libraries, and `ffmpeg` and `ffprobe` for reading recordings back in tests. Native files remain assigned on Linux, including their portable controls and explicit platform skips.
 - On the standard `macos-26` arm64 runner it uses Node.js 24.12.0, the oldest version `package.json` allows. Integration uses the runner's Google Chrome, Playwright's Chromium, headless shell, Firefox and WebKit, and Electron 44.5.1.
 - `.github/actions/setup-macos-integration/action.yml` installs `ffmpeg` through Homebrew so recording tests can decode videos with `ffmpeg` and `ffprobe`, and `scripts/ci/prepare-macos-integration.ts` exports their paths to the tests. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with `ditto`, and caches the zip under `electron-44.5.1-darwin-arm64`. It runs `retest install chromium firefox webkit` through Playwright's installer, and `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
@@ -88,7 +88,7 @@ The first job turns the ref into one commit, inventories the unit and integratio
 - The assignment uses `scripts/ci/test-durations.json`: for each file, its slowest passing time on each platform, rounded up to whole seconds, from CI runs of October and November 2026, with the macOS times corrected from run 46598984924. The Firefox and WebKit files that skipped on a system before Playwright drove them there weigh their macOS time until a full run measures them. Each platform plans a file by its own time. A file with no time on a platform counts the largest time another platform has; a file no passing run has timed counts 20 seconds for integration and 1 for unit. These are balancing weights, not promised CI timings. A new file is included automatically. Each shard writes file results and actual elapsed times to a seven-day metadata artifact. TAP prints failure details immediately. Native screenshots and recordings are not included in these metadata artifacts.
 - Windows integration runs in shards of about 540 seconds of tests through `.github/actions/setup-windows-integration`: Rust 1.88.0 through rustup for `retest-supervisor`, and `ffmpeg` with `ffprobe` through Chocolatey, which the tests read recordings with. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with Windows `tar.exe`, and caches it under `electron-44.5.1-win32-x64`. Then it runs `retest install supervisor chromium firefox webkit` and checks installed builds with `retest install --list --verify`. The browser files run on the runner image's own Google Chrome, as on macOS; Playwright's Chromium is the second browser.
 - Integration jobs start once build and types pass on every platform. They do not wait for the unit shards, and a failed unit shard still fails the final job.
-- Job limits are 15 minutes for build/types, 20 for unit shards, 25 for Linux integration, 25 for macOS browser integration, 75 for macOS native integration and 30 for Windows integration. No shard is planned past two thirds of its limit, set-up included: the longest macOS browser shard is planned at 538 seconds of tests after about four minutes of set-up. A run of every suite on every platform plans 50 jobs. A final job refuses a missing, failed or cancelled requested job. The full matrix remains required for promotion.
+- Job limits are 5 minutes for `commit` and `result`, 15 for `checks` and `site`, 20 for `rust` and `unit`, 25 for `linux` integration and `macos` browser integration, 75 for `macos` native integration, and 30 for `windows` integration. The longest macOS browser shard is planned at 538 seconds of tests. A run of every suite on every platform plans 50 jobs. The `result` job refuses a missing, failed or cancelled requested job. The full matrix remains required for promotion.
 
 For a failed file, choose its suite and platform instead of repeating the full matrix:
 
@@ -106,34 +106,29 @@ Every third-party action is pinned by its full commit SHA, with the version in a
 
 ## How long a full run takes
 
-Each suite on each platform gets as many shards as its recorded time there needs: the suite's total divided by its target, rounded up. The targets are 540 seconds of tests for a browser integration shard (macOS, Linux and Windows), 360 for a macOS native shard and 300 for a unit shard. Files go largest first into the emptiest shard, so no shard ends more than its largest file past its target. With the current durations the full matrix has these shards:
+Each suite on each platform gets as many shards as its recorded time there needs: the suite's total divided by its target, rounded up. The targets are 540 seconds of tests for a browser integration shard (macOS, Linux and Windows), 360 for a macOS native shard and 300 for a unit shard. Files go largest first into the emptiest shard, so no shard ends more than its largest file past its target. With the current durations the full matrix has 50 jobs (`commit`, `site` and `result` run once each on `ubuntu-24.04`, plus these platform jobs):
 
 | Suite | macOS arm64 | Linux x64 | Linux arm64 | Windows x64 |
 | --- | --- | --- | --- | --- |
-| Build and types | 1 | 1 | 1 | 1 |
-| Unit | 3 | 2 | 2 | 3 |
-| Browser integration | 10 | 5 | 5 | 11 |
-| Native integration | 1 | | | |
+| Build and types (`checks`) | 1 | 1 | 1 | 1 |
+| Rust builds (`rust`) | | | | 1 |
+| Unit (`unit`) | 3 | 2 | 2 | 3 |
+| Browser integration (`macos`/`linux`/`windows`) | 10 | 5 | 5 | 11 |
+| Native integration (`macos`) | 1 | | | |
 
-The organization is on GitHub's free plan. At most 20 jobs run at once, Linux and macOS together, and at most 5 of them on macOS, so macOS sets the pace. In run 38176885689 a macOS integration shard spent about 4 minutes on setup before its first test, from 3.3 to 4.4. A unit shard spent about half a minute, and build and types took 71 seconds. By the planner's estimates, which round each file up to a whole second, the full matrix holds about 149 macOS job-minutes:
+By the planner's recorded test durations (each file rounded up to a whole second, excluding job setup time), the full matrix holds these planned test times:
 
-| Part | macOS minutes |
-| --- | --- |
-| Browser tests | 88 |
-| Setup of 10 browser shards | 40 |
-| 3 unit shards | 13 |
-| Native shard | 7 |
-| Build and types | 1 |
+| Lane | Shards | Planned test time |
+| --- | --- | --- |
+| macOS browser integration | 10 | 88 min (5,263 s; max shard 538 s) |
+| macOS unit | 3 | 12 min (718 s) |
+| macOS native integration | 1 | 3 min (178 s) |
+| Linux browser integration (each arch) | 5 | 41 min (2,458 s) |
+| Linux unit (each arch) | 2 | 8 min (458 s) |
+| Windows browser integration | 11 | 93 min (5,600 s) |
+| Windows unit | 3 | 12 min (719 s) |
 
-At 5 jobs at a time, a full run cannot end sooner than about 30 minutes after its first job. Run 38176885689 had 4 browser shards: 128 macOS minutes, a floor of 26 minutes. It took 35 minutes. Integration waited 5 minutes for the unit shards, and each browser shard ran 20 to 28 minutes.
-
-More shards do not shorten the run, because each one pays its setup again. They make each job short: a browser shard takes about 13 minutes with its setup. A failed shard reruns in 13 minutes rather than 28, and the 25-minute limit stops a stuck one. Shorter setup is what shortens the run. Each minute saved in setup saves about 2 minutes of the run: 11 macOS integration shards, 5 at a time.
-
-The caches save little of the 4 minutes.
-In that earlier run (before 0.7 removed the Rust recorder and its reply tests), the largest setup steps were building that recorder (48 to 71 seconds) and running its reply tests (46 to 60 seconds).
-Installing Firefox took 36 to 39 seconds.
-
-That floor holds only while Linux leaves 5 of the 20 job slots free for macOS. Linux has 16 jobs: 2 for build and types, 4 unit shards of about 4 minutes and 10 integration shards of about 8 minutes, about 100 job-minutes. Linux wants more than 15 slots only in the first minutes, while its unit shards and its integration shards overlap. Then it runs within 15 slots, and its last shard ends about 10 minutes in, well before macOS. A plan that gives Linux more shards takes slots macOS needs.
+On GitHub's free plan, at most 20 jobs run at once across Linux and macOS, and at most 5 on macOS. Each shard also pays its own checkout, cache restore and setup time. More shards shorten individual jobs and failed-shard reruns without reducing total setup time across the matrix. Linux uses 16 platform jobs (2 `checks`, 4 `unit`, 10 `linux`) beside `commit`, `site` and `result`.
 
 ## Refresh the durations
 
