@@ -377,11 +377,11 @@ describe('the steps of a failed attempt', async () => {
 })
 
 for (const reason of ['the field reads back masked', 'the field that received the secret is gone'] as const) {
-  test(`HTML names native resume: ${reason}`, async () => {
+  test(`HTML still reads a native resume 0.6.0 wrote: ${reason}`, async () => {
     const resumed: EventBody = { type: 'capture.resumed', testId: configTest, attemptId: 'k3v9q0x2mb', variant: { web: 'chrome' }, variantKey: 'web=chrome', session: 'web', sessionId: 'k3v9q0x2mb:web', secret: 'password', endedBy: reason === 'the field reads back masked' ? 'field_masked' : 'field_gone', reason, fromUs: 10, untilUs: 20 }
     const events = recordedRun(root, recordingRecord(), [resumed])
     const html = await reportOf(writeFolder(root, `resume-${resumed.endedBy}`, { events, result: resultOf(events), files: { ...configFiles(), [recordingPath]: mp4() } }))
-    assert.ok(visible(html).includes(`captures resumed: ${reason}`))
+    assert.ok(visible(html).includes('capture.resumed'))
   })
 }
 

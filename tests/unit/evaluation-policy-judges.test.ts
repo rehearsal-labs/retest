@@ -589,36 +589,42 @@ describe('evaluation secret pixel policy', () => {
   const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
   const png = readFileSync(new URL('../../fixtures/evaluation-corpus/captures/screenshots/chromium-saved.png', import.meta.url))
 
-  test('a run without recording applies the secret pixel policy before an evaluation screenshot', async (t) => {
-    let screenshots = 0
-    const screenshot = FakePage.prototype.screenshot
-    FakePage.prototype.screenshot = async () => { screenshots++; return png.slice() }
-    t.after(() => { FakePage.prototype.screenshot = screenshot })
-    const tag = 'closeout-secret-policy'
-    const root = tempProject({
-      'retest.config.ts': `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
-      export default defineConfig({
-        apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
-        secrets: { password: env('RETEST_CLOSEOUT_PASSWORD') },
-        evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { tag: '${tag}' }, accepts: ['images'] } } },
-      })`,
-      'tests/secret.retest.ts': `import { secret, test } from '@rehearsal-labs/retest'
-      test('secret screenshot', async ({ page }) => {
-        await page.goto('/')
-        await page.getByTestId('task-title').fill(secret('password'))
-        await test.evaluate({ requirement: { pass: 'The page shows a saved state.' }, evidence: { capture: 'screenshot' } })
-      })`,
+  for (const masks of [undefined, false] as const) {
+    test(`a secret typed into a field that ${masks === false ? 'shows its text gives the judge no screenshot' : 'masks its text leaves the screenshot to the judge'}`, async (t) => {
+      let screenshots = 0
+      const screenshot = FakePage.prototype.screenshot
+      FakePage.prototype.screenshot = async () => { screenshots++; return png.slice() }
+      t.after(() => { FakePage.prototype.screenshot = screenshot })
+      const tag = `closeout-secret-policy-${String(masks)}`
+      const root = tempProject({
+        'retest.config.ts': `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+        export default defineConfig({
+          apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
+          secrets: { password: env('RETEST_CLOSEOUT_PASSWORD') },
+          evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { tag: '${tag}' }, accepts: ['images'] } } },
+        })`,
+        'tests/secret.retest.ts': `import { secret, test } from '@rehearsal-labs/retest'
+        test('secret screenshot', async ({ page }) => {
+          await page.goto('/')
+          await page.getByTestId('task-title').fill(secret('password'))
+          await test.evaluate({ requirement: { pass: 'The page shows a saved state.' }, evidence: { capture: 'screenshot' } })
+        })`,
+      })
+      const run = await runProject(root, { files: ['tests/secret.retest.ts'], env: { RETEST_CLOSEOUT_PASSWORD: randomUUID() }, ...(masks === undefined ? {} : { fake: { fillMasks: masks } }) })
+      const result = run.result.files[0]?.tests[0]
+      const evaluation = result?.evaluations?.[0]
+      assert.ok(evaluation !== undefined, `${result?.failure?.class}: ${result?.failure?.message}`)
+      assert.equal(eventsOfType(run.events, 'recording.started').length, 0)
+      if (masks === undefined) {
+        assert.equal(fakeCalls.filter((call) => call.tag === tag).length, 1, 'the judge was given the screenshot')
+        assert.ok(screenshots >= 1)
+        return
+      }
+      assert.equal(evaluation.verdict, 'error')
+      assert.match(evaluation.failure?.message ?? '', /a secret was typed into a field there that shows its text/)
+      assert.equal(run.result.exitCode, 2)
+      assert.equal(screenshots, 0, 'neither the check nor the failure screenshot reads pixels of a marked session')
+      assert.equal(fakeCalls.filter((call) => call.tag === tag).length, 0)
     })
-    const run = await runProject(root, { files: ['tests/secret.retest.ts'], env: { RETEST_CLOSEOUT_PASSWORD: randomUUID() } })
-    const result = run.result.files[0]?.tests[0]
-    const evaluation = result?.evaluations?.[0]
-    assert.ok(evaluation !== undefined, `${result?.failure?.class}: ${result?.failure?.message}`)
-    assert.equal(evaluation.verdict, 'error')
-    assert.match(result?.evaluations?.[0]?.failure?.message ?? '', /withheld|secret/i)
-    assert.equal(run.result.exitCode, 2)
-    assert.equal(screenshots, 0, 'neither evaluation nor failure capture reads pixels while withheld')
-    assert.equal(fakeCalls.filter((call) => call.tag === tag).length, 0)
-    assert.equal(eventsOfType(run.events, 'capture.withheld').length, 1)
-    assert.equal(eventsOfType(run.events, 'recording.started').length, 0)
-  })
+  }
 })

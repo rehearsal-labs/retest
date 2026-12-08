@@ -479,7 +479,7 @@ describe('inspect looks and timeline rendering', () => {
     ]
     const entries = stamp(bodies).filter((event): event is TimelineEvent => bodies.some((body) => body.type === event.type))
     const shown = renderTimeline({ ...scope, name: 'saves', file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, status: 'passed', durationMs: 1, assertionCount: 1, evidence: [] }, entries, { style: createStyle(false), runFolder: 'run', targets: { browsers: new Map(), apps: new Map() } })
-    for (const words of ['recording 1 started', 'media started', 'media lost', 'SIGKILL', 'media closed', 'encoder exit unconfirmed', 'media leftovers', 'invalid', 'recording 1 unavailable', 'partial file', 'media setup failed', 'damaged media cache', 'capture withheld', 'capture resumed', 'masked entry', 'retention removal requested', 'retention removal failed', 'unlink refused']) assert.ok(shown.includes(words), words)
+    for (const words of ['recording 1 started', 'media started', 'media lost', 'SIGKILL', 'media closed', 'encoder exit unconfirmed', 'media leftovers', 'invalid', 'recording 1 unavailable', 'partial file', 'media setup failed', 'damaged media cache', 'capture.withheld', 'capture.resumed', 'capture.masked_entry', 'retention removal requested', 'retention removal failed', 'unlink refused']) assert.ok(shown.includes(words), words)
     assert.ok(shown.includes('retention removed: recording recordings/one.mp4'))
     assert.ok(shown.indexOf('retention removal requested') < shown.indexOf('retention removed:'))
     assert.ok(shown.indexOf('retention removed:') < shown.indexOf('retention removal failed'))
@@ -659,7 +659,7 @@ describe('inspect timeline with host checks', () => {
   })
 
   for (const reason of ['the field reads back masked', 'the field that received the secret is gone'] as const) {
-    test(`inspect names native resume: ${reason}`, async () => {
+    test(`inspect still reads a native resume 0.6.0 wrote: ${reason}`, async () => {
       const events = hostChecksPassRun(root)
       const started = events.find((event) => event.type === 'test.started')
       assert.ok(started?.type === 'test.started')
@@ -669,7 +669,7 @@ describe('inspect timeline with host checks', () => {
       const resumed: RetestEvent = { schemaVersion, runId, sequence, time, elapsedMs, origin, testId, attemptId, variant, variantKey, type: 'capture.resumed', sessionId: `${started.attemptId}:desk`, session: 'desk', secret: 'password', endedBy: reason === 'the field reads back masked' ? 'field_masked' : 'field_gone', reason, fromUs: 10, untilUs: 20 }
       const shown = await inspect([folder(`resume-${resumed.endedBy}`, renumbered(edited(events, (event) => event.type === 'test.finished' ? [resumed, event] : [event]))), '--test', started.testId])
       assert.equal(shown.code, 0, shown.stderr)
-      assert.ok(shown.stdout.includes(`capture resumed for {{password}}: ${reason}`), shown.stdout)
+      assert.ok(shown.stdout.includes('capture.resumed'), shown.stdout)
     })
   }
 })
@@ -843,7 +843,7 @@ describe('inspect a run with several targets', () => {
     const { code, stdout } = await inspect([finished])
     assert.equal(code, 0)
     assert.match(stdout, /✗ tasks › saves a task {2}web=pixel \(emulated\) {2}5\.6s/)
-    assert.match(stdout, /Tests {3}1 failed · 3 passed across 2 targets/)
+    assert.match(stdout, /Tests {3}1 failed · 1 passed across 2 targets\n {2}Setups {2}2 passed/)
   })
 
   test('a test that ran on several targets needs --target, and says which there were', async () => {

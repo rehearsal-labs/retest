@@ -67,28 +67,21 @@ export class AttemptSteps {
     }
   }
 
-  // A page that shows a secret in its text has no picture, on any app, since the picture may show it too (R1).
   async #read(app: string): Promise<Pick<Taken, 'kept' | 'tree'>> {
     const page = this.#pages.find((each) => each.app === app)
     if (page === undefined) return { kept: { noPicture: 'Retest keeps no step pictures of a popup or another window.' } }
     if (!this.#recorded.has(app)) return { kept: { noPicture: `The run does not record ${app}, so Retest keeps no picture of it.` } }
-    let shown = false
-    const redact = (text: string): string => {
-      const hidden = this.#context.redact(text)
-      shown ||= hidden !== text
-      return hidden
-    }
-    const read = await bounded(Promise.all([stepPicture(this.#context, page, stepBudgetMs), pageTree(page.page, redact, stepBudgetMs)]), 3 * stepBudgetMs, this.#context.stopped)
+    const read = await bounded(Promise.all([stepPicture(this.#context, page, stepBudgetMs), pageTree(page.page, this.#context.redact, stepBudgetMs)]), 3 * stepBudgetMs, this.#context.stopped)
     if (read.status === 'stopped') return { kept: { noPicture: runStoppedNoPicture } }
     if (read.status === 'failed') return { kept: { noPicture: `Retest could not take the step picture: ${errorMessage(read.error)}. Run the test again.` } }
     if (read.status === 'timed_out') return { kept: { noPicture: `Retest could not take the step picture within ${3 * stepBudgetMs} ms. Run the test again.` } }
     const [picture, tree] = read.value
-    return { kept: shown ? { noPicture: 'The page showed a secret in its text, so Retest kept no picture.' } : picture, tree }
+    return { kept: picture, tree }
   }
 
   /**
    * Writes each step that has its event: its picture, and `steps.json` beside them, with every text hidden again with
-   * the secrets known now. A step whose tree changes then showed a secret the run learned later, and loses its picture.
+   * the secrets known now.
    */
   write(): void {
     const { store, testId, attemptId, redact } = this.#context
@@ -96,7 +89,6 @@ export class AttemptSteps {
       if (sequence === undefined) return []
       const hidden = tree === undefined ? undefined : redactTree(tree, redact)
       const step = { sequence, app, answeredMs, ...(hidden === undefined ? {} : { tree: hidden }) }
-      if (JSON.stringify(hidden) !== JSON.stringify(tree)) return [{ ...step, noPicture: 'The page showed a secret the run learned later, so Retest kept no picture.' }]
       if ('noPicture' in kept) return [{ ...step, noPicture: redact(kept.noPicture) }]
       const path = stepFile(testId, attemptId, `${index + 1}.png`)
       try {

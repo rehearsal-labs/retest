@@ -38,7 +38,6 @@ const listening = 'Retest hears every dialog, window and file picker itself, and
 const listenInstead = 'Wait for one event with page.waitForEvent().'
 const ariaInstead = 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().'
 const diagnosticsInstead = "The run keeps the page's console, its errors and its requests in its diagnostics: read them with retest inspect."
-const storage = 'it can hold a sign-in token, which is a credential'
 const highlight = 'Retest draws nothing on the page it tests'
 const inspector = 'Retest runs no inspector'
 
@@ -97,8 +96,6 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'pageErrors', instead: diagnosticsInstead },
     { name: 'clearPageErrors', instead: diagnosticsInstead },
     { name: 'requests', why: 'requests and responses come with raw access only', instead: diagnosticsInstead },
-    { name: 'localStorage', read: true, why: storage },
-    { name: 'sessionStorage', read: true, why: storage },
     { name: 'video', instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
     { name: 'screencast', read: true, instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
     { name: 'hideHighlight', why: highlight },
@@ -144,9 +141,6 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
   ],
   context: [
     { name: 'pages' },
-    { name: 'cookies', why: 'cookies are credentials' },
-    { name: 'addCookies', why: 'cookies are credentials' },
-    { name: 'clearCookies', why: 'cookies are credentials' },
     { name: 'setExtraHTTPHeaders', why: 'headers can carry credentials' },
     { name: 'grantPermissions' },
     { name: 'clearPermissions' },
@@ -178,8 +172,6 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'setGeolocation', instead: 'Set geolocation on the target in retest.config.ts.' },
     { name: 'setHTTPCredentials', instead: 'Set httpCredentials on the target in retest.config.ts.' },
     { name: 'setOffline', instead: 'Set offline on the target in retest.config.ts.' },
-    { name: 'storageState', why: 'it holds cookies and tokens, which are credentials', instead: 'Save a sign-in with test.setup(), which tests then start from.' },
-    { name: 'setStorageState', why: 'it holds cookies and tokens, which are credentials', instead: 'Save a sign-in with test.setup(), which tests then start from.' },
     { name: 'tracing', read: true, why: 'a trace records what was typed into every field' },
   ],
   // C-030: the rarer members of a download and a file picker. Retest's own have `suggestedFilename` and `multiple` as

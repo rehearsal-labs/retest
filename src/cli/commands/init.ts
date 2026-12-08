@@ -79,7 +79,9 @@ export const initCommand: Command = {
       config,
       createFile(cwd, exampleTestFile, exampleTestSource),
       createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd))),
-      ...(parsed.value('ci') === 'github' ? [workflowChange(createFile(cwd, workflowFile, workflowSource(answers?.browser)), manager)] : []),
+      ...(parsed.value('ci') === 'github'
+        ? [workflowChange(createFile(cwd, workflowFile, workflowSource(answers?.browser, await workflowSecretVariables(cwd, configExists, dependencies))), manager)]
+        : []),
       ...updatePackageJson(cwd, packageJson, packages),
       ignoreRunFolders(cwd),
       ...skillChanges(cwd, skill),
@@ -162,6 +164,19 @@ function skillChanges(cwd: string, skill: readonly SkillFile[]): FileChange[] {
 function workflowChange(change: FileChange, manager: PackageManager): FileChange {
   if (change.change !== 'created' || manager.name === 'npm') return change
   return { ...change, detail: `uses npm; change its install step for ${manager.name}` }
+}
+
+async function workflowSecretVariables(cwd: string, configExists: boolean, dependencies: CliDependencies): Promise<string[]> {
+  if (!configExists || statIfPresent(join(cwd, workflowFile)) !== undefined) return []
+  try {
+    const loaded = await dependencies.loadConfig(join(cwd, defaultConfigFile))
+    if (!loaded.ok) return []
+    const judged = [...(loaded.config.evaluation?.judges.values() ?? [])].flatMap((judge) => [...judge.credentials.values()])
+    const sources = [...[...loaded.config.secrets.values()].map((secret) => secret.source), ...judged]
+    return [...new Set(sources.flatMap((source) => ('env' in source ? [source.env] : [])))]
+  } catch {
+    return []
+  }
 }
 
 function unusedFlags(flags: AnswerFlags): string[] {

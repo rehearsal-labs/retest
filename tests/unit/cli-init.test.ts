@@ -1,4 +1,5 @@
 import type { CliDependencies } from '../../src/cli/command.ts'
+import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { InstallEnd, InstallRequest } from '../../src/cli/init/package-install.ts'
 import type { InstallCommand } from '../../src/cli/init/package-manager.ts'
 import type { PackageJson } from '../../src/cli/init/project-files.ts'
@@ -14,9 +15,11 @@ import { detectPackageManager, installCommand } from '../../src/cli/init/package
 import { missingPackages } from '../../src/cli/init/project-files.ts'
 import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
 import { browserInstallCommand, projectPackages, workflowSource } from '../../src/cli/init/templates.ts'
+import { chromium, env } from '../../src/config/define.ts'
+import { failure } from '../../src/protocol/failures.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { unixOnly } from '../support/platform-skip.ts'
-import { answering, fakeCli } from './cli-fixtures.ts'
+import { answering, fakeCli, loadedConfig } from './cli-fixtures.ts'
 import { plain, temporaryFolder } from './reporters-fixtures.ts'
 
 type InitOptions = {
@@ -25,6 +28,8 @@ type InitOptions = {
   env?: Environment
   signal?: AbortSignal
   version?: string
+  config?: LoadedConfig
+  loadConfig?: CliDependencies['loadConfig']
   /** How the install ends, or what it does as it runs; it exits 0 unless given. */
   install?: (request: InstallRequest) => InstallEnd
 }
@@ -246,7 +251,7 @@ describe('init --ci github', () => {
         '      - run: npx retest install --with-deps chrome',
         '      - run: npm run typecheck:e2e',
         '      - run: npm run test:e2e',
-        "        # Each env() secret in the config needs its variable here, from the repository's secrets:",
+        '        # Example: add each env() secret from the config here, from repository secrets:',
         '        # env:',
         '        #   APP_PASSWORD: ${{ secrets.APP_PASSWORD }}',
         '      - uses: actions/upload-artifact@v4',
@@ -255,6 +260,59 @@ describe('init --ci github', () => {
         '',
       ].join('\n'),
     )
+  })
+
+  test("names the env() secrets and judges' credentials from an existing config, and marks the example when none can be read", async () => {
+    const withSecrets = temporaryFolder()
+    writeFileSync(join(withSecrets, 'retest.config.ts'), '// existing\n')
+    const config = loadedConfig(withSecrets, {
+      apps: { web: chromium({ baseUrl: 'http://localhost:3000' }) },
+      secrets: {
+        password: env('SHOP_PASSWORD'),
+        second: env('SHOP_PASSWORD'),
+        token: env('API_TOKEN'),
+        dynamic: async () => 'value',
+      },
+      evaluation: { judges: { visual: { adapter: './judge.ts', credentials: { apiKey: env('JUDGE_API_KEY'), again: env('API_TOKEN') }, accepts: ['text'] } } },
+    })
+    await init(withSecrets, ['--yes', '--no-install', '--ci', 'github'], { config })
+    const secretWorkflow = read(withSecrets, '.github/workflows/retest.yml')
+    assert.ok(
+      secretWorkflow.includes(
+        [
+          "        # Each env() secret in the config needs its variable here, from the repository's secrets:",
+          '        # env:',
+          '        #   SHOP_PASSWORD: ${{ secrets.SHOP_PASSWORD }}',
+          '        #   API_TOKEN: ${{ secrets.API_TOKEN }}',
+          '        #   JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}',
+          '      - uses: actions/upload-artifact@v4',
+        ].join('\n'),
+      ),
+      secretWorkflow,
+    )
+    assert.doesNotMatch(secretWorkflow, /APP_PASSWORD/)
+
+    const unreadable = temporaryFolder()
+    writeFileSync(join(unreadable, 'retest.config.ts'), 'export default nope\n')
+    await init(unreadable, ['--yes', '--no-install', '--ci', 'github'], {
+      loadConfig: async () => ({ ok: false, failure: failure('usage', 'bad config') }),
+    })
+    assert.ok(
+      read(unreadable, '.github/workflows/retest.yml').includes(
+        [
+          '        # Example: add each env() secret from the config here, from repository secrets:',
+          '        # env:',
+          '        #   APP_PASSWORD: ${{ secrets.APP_PASSWORD }}',
+        ].join('\n'),
+      ),
+    )
+
+    const noSecrets = temporaryFolder()
+    writeFileSync(join(noSecrets, 'retest.config.ts'), '// existing\n')
+    await init(noSecrets, ['--yes', '--no-install', '--ci', 'github'], {
+      config: loadedConfig(noSecrets, { apps: { web: chromium({ baseUrl: 'http://localhost:3000' }) } }),
+    })
+    assert.ok(read(noSecrets, '.github/workflows/retest.yml').includes('# Example: add each env() secret from the config here, from repository secrets:'))
   })
 
   test('says the workflow uses npm when the project uses another package manager', async () => {

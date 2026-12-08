@@ -51,6 +51,7 @@ import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } 
 import { pressProblem } from '../protocol/press-keys.ts'
 import { tapRefusal } from './touch-pointer.ts'
 import { pointerOptionsOf, pointerRecordOf } from '../protocol/pointer.ts'
+import { isPlainObject, jsonOf } from '../protocol/schema.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
@@ -124,12 +125,8 @@ export type RunningTestOptions = {
   files?: FilesAccess
   /** The test file is a Playwright test file, whose page has no `fileChooser()` and whose locators no `setInputFiles()`. */
   playwright?: true
-  /**
-   * Told just before a secret's keys go to an app's page, with the secret's name, and given how far the keys got once
-   * the fill has answered; the pixel capture policy withholds captures of that session in between. Absent in a run with
-   * no capture policy.
-   */
-  secretEntry?: (app: string, secret: string) => SecretEntryEnd
+  /** Told just before a secret's keys go to an app's page, and given the fill's answer once it came. */
+  secretEntry?: (app: string) => (result: CommandResult) => void
   /**
    * Takes the pictures of the test's screenshot checks and keeps them, and leaves what a judged comparison needs in
    * the run folder or the baseline. Without it, every screenshot check is refused.
@@ -169,9 +166,6 @@ export type InboxAccess = {
   fillCode: (command: InboxCodeFill, context: SecretFillContext) => Promise<FillResolution>
   openLink: (reference: InboxLinkRef) => LinkResolution
 }
-
-/** Ends a secret's entry once its fill has answered: whether its keys were sent, not sent, or may have been. */
-export type SecretEntryEnd = (input: 'not_sent' | 'sent' | 'unknown') => void
 
 /**
  * Where a secret fill is going: the app whose page takes it, the page's address as it stands now and a way to read it
@@ -843,9 +837,9 @@ export class RunningTest {
     const context: SecretFillContext = { app: message.app, ...destination, timeoutMs, signal: stop.signal }
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
-    const ended = this.#options.secretEntry?.(message.app, 'secret' in value ? value.secret : codePlaceholderName)
+    const ended = 'secret' in value ? this.#options.secretEntry?.(message.app) : undefined
     const result = await act({ ...resolved.command, ...typing }, deadline.commandTimeoutMs)
-    ended?.(result.ok ? 'sent' : result.failure.details?.['inputSent'] === false ? 'not_sent' : 'unknown')
+    ended?.(result)
     return result
   }
 
@@ -1995,6 +1989,17 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       return { call: { method: command.method, ...(command.time === undefined ? {} : { time: command.time }) } }
     case 'request':
       return { call: { method: command.method, url: command.url.split(/[?#]/)[0] ?? command.url } }
+    case 'storage': {
+      // The names of the cookies and items a call gave or read, so its step holds no value: an item's name where the call
+      // takes one, the cookies it added or set, and the cookies or items it read.
+      const named = (list: unknown): string[] => (Array.isArray(list) ? list.flatMap((each) => (isPlainObject(each) && typeof each['name'] === 'string' ? [each['name']] : [])) : [])
+      const given = jsonOf(command.args ?? '[]')
+      const first: unknown = Array.isArray(given) ? given[0] : undefined
+      const cookies = command.method === 'addCookies' ? first : command.method === 'setStorageState' && isPlainObject(first) ? first['cookies'] : undefined
+      const read = jsonOf(result.ok && result.kind === 'storage' ? (result.value ?? 'null') : 'null')
+      const names = [...(command.method.endsWith('Item') && typeof first === 'string' ? [first] : []), ...named(cookies), ...named(isPlainObject(read) ? read['cookies'] : read)]
+      return { call: { method: command.method, ...(names.length === 0 ? {} : { names }) } }
+    }
     default:
       return {}
   }

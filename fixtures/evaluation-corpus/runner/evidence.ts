@@ -194,7 +194,7 @@ function snapshotOf(file: string): DiagnosticsSnapshot {
   return { sessionId: ending.sessionId, console: ending.console, network: ending.network, records }
 }
 
-function partOf(capture: { state: 'complete' | 'partial' | 'unavailable' | 'disabled'; reason?: string }): DiagnosticsSnapshot['console'] {
+function partOf(capture: { state: 'complete' | 'partial' | 'unavailable' | 'not_captured' | 'disabled'; reason?: string }): DiagnosticsSnapshot['console'] {
   return capture.reason === undefined ? { state: capture.state } : { state: capture.state, reason: capture.reason }
 }
 

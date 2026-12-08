@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url'
 import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
 import { listSimulators } from '../../src/native/ios-simulator.ts'
 import { systemTools } from '../../src/native/processes.ts'
-import { budgets, configSource, eventsOf, filesHolding, runProject, writeProject } from './cli-harness.ts'
+import { budgets, configSource, filesHolding, runProject, writeProject } from './cli-harness.ts'
 import { nativeSkipReason, processesWith, taskDeskApp, taskPhoneApp } from './native-harness.ts'
-import { decoder, ffmpeg, observationLoader, observations, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
+import { decoder, ffmpeg, observationLoader, preserveReport, proofRoot, secretAbsent, verifyScreenshots, verifyVideo } from './evidence-support.ts'
 import { assertNativeObservationTimeoutDeadline } from './native-observation-deadline-fixture.ts'
 import { withoutPlaywrightFfmpeg } from './recording-harness.ts'
 
@@ -40,7 +40,7 @@ test('secret fill', {apps:['${app}']}, async ({${app}:page}) => {
 
 test('a timed-out native tree observation retains its original deadline and failure without another read', assertNativeObservationTimeoutDeadline)
 
-test(`recorded evidence on real ${target}, explicit native withholding and matching recording-off verdicts`, { timeout: 900000, skip: unavailable }, async t => {
+test(`recorded evidence on real ${target}, with matching recording-off verdicts`, { timeout: 900000, skip: unavailable }, async t => {
   mkdirSync(proofRoot, { recursive: true })
   if (target === 'macos') assert.deepEqual(await processesWith('/TaskDesk.app/Contents/MacOS/TaskDesk'), [], 'never adopt an existing TaskDesk')
   const before = await listSimulators(systemTools, { timeoutMs:30000 })
@@ -56,7 +56,7 @@ test(`recorded evidence on real ${target}, explicit native withholding and match
     ? `{platform:'ios-simulator',appPath:${JSON.stringify(taskPhoneApp)},device:'iPhone 17',runtime:'26.5',arguments:['-reset','-serviceURL',${JSON.stringify(service.url)}]}`
     : `{platform:'macos',appPath:${JSON.stringify(taskDeskApp)},arguments:['-reset','-windowFrame','20,60,700,480','-serviceURL',${JSON.stringify(service.url)}]}`
   const make = async (record: boolean) => writeProject(t, {
-    'retest.config.ts': configSource(`{ apps:{${app}:${native}}, secrets:{value:env('RETEST_EVIDENCE_SECRET')}, secretOrigins:{value:[${JSON.stringify(bundle)}]}, recording:{record:${record},nativeWithholding:true,fps:10,size:{width:320,height:240}}, evaluation:{judges:{fake:{adapter:${JSON.stringify(fake)},accepts:['images']}}} }`),
+    'retest.config.ts': configSource(`{ apps:{${app}:${native}}, secrets:{value:env('RETEST_EVIDENCE_SECRET')}, secretOrigins:{value:[${JSON.stringify(bundle)}]}, recording:{record:${record},fps:10,size:{width:320,height:240}}, evaluation:{judges:{fake:{adapter:${JSON.stringify(fake)},accepts:['images']}}} }`),
     'evidence.retest.ts': source,
   })
   const timeouts = budgets({setup:300000,action:30000,assertion:20000,test:180000,cleanup:60000})
@@ -105,24 +105,6 @@ test(`recorded evidence on real ${target}, explicit native withholding and match
       if(result!==results[2]) await verifyScreenshots(run,result)
       await verifyVideo(run,recording,observed)
     }
-  })
-  await t.test('explicit native withholding keeps a plain secret stretch out of every forwarded frame and image artifact',async()=>{
-    const result=results[2],recording=result?.recordings?.[0]
-    assert.ok(result&&recording?.path)
-    const entries=eventsOf(run.events,'capture.native_entry').filter(event=>event.attemptId===result.attemptId)
-    assert.equal(entries.length,1)
-    assert.deepEqual([entries[0]?.nativeField,entries[0]?.branch],['plain','typed into a plain field, pixels withheld'])
-    assert.equal(eventsOf(run.events,'capture.masked_entry').some(event=>event.attemptId===result.attemptId),false,'a plain field makes no secure-masking claim')
-    assert.equal(recording.status,'partial')
-    assert.ok(recording.gaps.some(gap=>gap.code==='pixels_withheld'))
-    const withheld=eventsOf(run.events,'capture.withheld').filter(event=>event.attemptId===result.attemptId)
-    assert.equal(withheld.length,1)
-    const from=withheld[0]?.fromUs
-    assert.ok(from!==undefined)
-    assert.deepEqual(observations(observed,recording).frames.filter(frame=>frame.timestampUs>=from),[],'all input pixels after the secret are withheld through session end')
-    assert.equal(eventsOf(run.events,'evidence.captured').some(event=>event.attemptId===result.attemptId),false)
-    const frames=await decoder(ffmpeg,['-v','error','-xerror','-i',join(run.output,recording.path),'-f','null','-'])
-    writeFileSync(join(observed,'secrecy.json'),JSON.stringify({withheldFromUs:from,approvedFramesAfterSecret:0,wholeDecode:true,decoderOutputBytes:frames.length},null,2))
   })
   if(coverage) return // The host refusal is retained as failing evidence; do not keep exercising the covered app.
   await t.test('recording off launches no media and keeps verdicts',async()=>{

@@ -61,7 +61,7 @@ function keptAlike(run: EventOfType<'run.started'>): boolean {
 type Call = EventOfType<'action.completed'> | EventOfType<'action.failed'> | EventOfType<'assertion.passed'> | EventOfType<'assertion.failed'>
 
 // The calls the test's last attempt made to its pages. A test that made none failed before its body reached a page, as
-// when a page did not open or a strict run refused it, and keeps nothing worth a look.
+// when a page did not open or Retest refused it before it started, and keeps nothing worth a look.
 function attemptCalls(record: RunRecord, test: TestResult): Call[] {
   const events = record.test(test.testId, test.variantKey, test.repeat)?.events ?? []
   return events.filter((event): event is Call => (event.type === 'action.completed' || event.type === 'action.failed' || event.type === 'assertion.passed' || event.type === 'assertion.failed') && event.attemptId === test.attemptId)

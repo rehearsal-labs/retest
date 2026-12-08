@@ -5,8 +5,6 @@ import type { Writer } from './style.ts'
 import { appendFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { formatLine } from '../protocol/location.ts'
-import { countRawPassed } from '../protocol/raw-access.ts'
-import { countWarned } from '../protocol/warnings.ts'
 import { relativePosixPath } from '../shared/posix-path.ts'
 import { failureCards, fileProblemCounts, runProblem, type CardTest, type CiReportOptions, type FailureCard } from './failure-card.ts'
 import { formatDuration, printable, runNotes, singleLine, statusLabel, testLabel, testsRows } from './format.ts'
@@ -56,8 +54,7 @@ export function formatGitHubAnnotations(result: RunResult, options: CiReportOpti
 
 /** Formats a short markdown summary table of counts, followed by one row per test or file that did not pass. */
 export function formatGitHubSummary(result: RunResult, options: CiReportOptions): string {
-  const tests = result.files.flatMap((file) => file.tests)
-  const counted = testsRows(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }, '')
+  const counted = testsRows(result, '')
   const files = fileProblemCounts(result)
   const notes = runNotes(result)
   const exit = `${result.exitCode}${notes.length === 0 ? '' : ` · ${notes.join(', ')}`}`

@@ -18,8 +18,8 @@ const hints: Readonly<Record<string, string>> = {
 
 // Members Retest has under a name Playwright gives to something else, or with other rules, as setInputFiles reads its
 // paths, refused rather than mistaken for it; Retest's own waits for a file picker or a download, which Playwright has
-// as events; the page's listeners, which Retest refuses by name; and the page's context, which Retest's own API has only
-// for its routes.
+// as events; the page's listeners, which Retest refuses by name; and the page's context, which Retest's own API has with
+// fewer members than Playwright's.
 const refused: ReadonlySet<string> = new Set(['locator.setInputFiles', 'page.fileChooser', 'page.download', 'page.on', 'page.once', 'page.off', 'page.context'])
 
 /** Where a member takes Playwright's options, which of them Retest takes, and how messages write the call. */

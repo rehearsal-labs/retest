@@ -676,7 +676,7 @@ function requestKey(record: { readonly sessionId: string; readonly requestId: st
 }
 
 function notCapturedReason(captures: readonly (ConsoleCapture | NetworkCapture)[]): string {
-  for (const capture of captures) if (capture.state === 'unavailable') return printable(capture.reason)
+  for (const capture of captures) if (capture.state === 'unavailable' || capture.state === 'not_captured') return printable(capture.reason)
   if (captures.some((capture) => capture.state === 'disabled')) return 'the run turned capture off'
   return 'the test ended before its page opened'
 }

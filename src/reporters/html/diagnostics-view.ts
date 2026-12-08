@@ -234,6 +234,7 @@ export function describePending({ reason, lastState }: NetworkPendingRecord): st
 // Where a kind's records would be, a kind with none to show says why: it captured nothing, or the run turned it off.
 function captureGap(capture: ConsoleCapture | NetworkCapture, name: string): Markup | undefined {
   if (capture.state === 'unavailable') return html`<div class="gap"><strong>No ${name} records.</strong> The capture is unavailable: ${capture.reason}</div>`
+  if (capture.state === 'not_captured') return html`<div class="gap"><strong>No ${name} records.</strong> Not captured: ${capture.reason}</div>`
   if (capture.state === 'disabled') return html`<div class="gap"><strong>No ${name} records.</strong> This run turned capture off.</div>`
   return undefined
 }

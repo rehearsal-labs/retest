@@ -149,7 +149,7 @@ export type FrameNotSentRecord = { frameId: string; captureUs: number; fate: 'pe
 export type EvidenceStatus = 'complete' | 'partial' | 'unavailable'
 
 /** What one diagnostics part held when a check took it: its capture state, and why when it was not complete. */
-export type DiagnosticsPartRecord = { state: 'complete' | 'partial' | 'unavailable' | 'disabled'; reason?: string }
+export type DiagnosticsPartRecord = { state: 'complete' | 'partial' | 'unavailable' | 'not_captured' | 'disabled'; reason?: string }
 
 /**
  * One piece of evidence as a record keeps it: what identifies it, never its bytes or its text. `id` is how the judge
@@ -383,7 +383,7 @@ const frameStretchRecordSchema: Schema<FrameStretchRecord> = s.object({
 const frameNotSentRecordSchema: Schema<FrameNotSentRecord> = s.object({ frameId: s.string(), captureUs: count, fate: s.enum(['pending', 'unprocessed']) })
 
 const diagnosticsPartRecordSchema: Schema<DiagnosticsPartRecord> = s.object({
-  state: s.enum(['complete', 'partial', 'unavailable', 'disabled']),
+  state: s.enum(['complete', 'partial', 'unavailable', 'not_captured', 'disabled']),
   reason: s.optional(s.string()),
 })
 

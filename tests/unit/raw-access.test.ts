@@ -152,21 +152,12 @@ describe("the test's process", () => {
 describe('the parent before a raw test starts', () => {
   const web: LoadedTarget = { name: 'chromium', browser: 'chromium', headless: true }
   const app = (name: string, target: LoadedTarget): LoadedApp => ({ name, targets: new Map([[target.name, target]]) })
-  const start = (target: LoadedTarget, overrides: { strict?: boolean; raw?: boolean } = {}): Failure | undefined =>
-    rawRefusal({ raw: overrides.raw ?? true, strict: overrides.strict ?? false, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
+  const start = (target: LoadedTarget, overrides: { raw?: boolean } = {}): Failure | undefined =>
+    rawRefusal({ raw: overrides.raw ?? true, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
 
   check('lets a raw test on a browser of the Playwright driver start, and has nothing to say of a test without it', () => {
     assert.equal(start(web), undefined)
-    assert.equal(start(web, { raw: false, strict: true }), undefined)
-  })
-
-  check('refuses it in a strict run, before anything else, since it is never a clean pass', () => {
-    const refused = start(web, { strict: true })
-    assert.equal(refused?.class, 'unsupported')
-    assert.equal(
-      refused?.message,
-      'Not run: this test uses raw Playwright access, and this run is strict. Raw access is never a clean pass. Pass --no-strict, set strict: false, or remove { raw: true }.',
-    )
+    assert.equal(start(web, { raw: false }), undefined)
   })
 
   check('refuses it with the one error where the driver does not declare raw: an Electron app, a native app', () => {
@@ -312,6 +303,11 @@ describe('a test that passed with raw access, in every report (review of phases 
     assert.match(page, /Tests<\/span> 1 passed · 1 passed with raw access/)
     assert.match(page, /<article class="test raw-passed"[^>]*data-raw-access="true"[^>]*><div class="test-head"><h3><span class="status status-raw">~ Passed with raw access<\/span> <span class="test-title">examples\/task\.retest\.ts › saves a task<\/span>/, 'its heading has its own mark, not the tick')
     assert.match(page, /<tr><td><span class="status status-raw">~ Passed with raw access<\/span><\/td><td><a class="words" href="#[^"]+">examples\/task\.retest\.ts › saves a task<\/a>/, 'so does its row in the table')
+    assert.match(page, /<h1>Retest run <span class="status status-passed">✓ Passed<\/span><\/h1>/, 'a run with a clean pass keeps the tick')
+    const allRaw = passingRun(root).map((event): RetestEvent => (event.type === 'test.finished' && event.status === 'passed' ? { ...event, rawAccess: rawAccessStamp() } : event))
+    const rawOnly = await buildReport({ directory: tempFolder('raw-only-report-'), shown: 'run', source: 'result.json', result: resultOf(allRaw), events: allRaw, warnings: [] })
+    assert.match(rawOnly, /<title>Retest run [^<]+: Passed with raw access<\/title>/)
+    assert.match(rawOnly, /<h1>Retest run <span class="status status-raw">~ Passed with raw access<\/span><\/h1>/, 'a run whose every pass used raw access never gets the tick')
   })
 
   check('retest inspect says it passed with raw access, and what it lost', () => {

@@ -183,6 +183,8 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       return [command.kind]
     case 'request':
       return ['requests']
+    case 'storage':
+      return ['savedState']
     case 'click':
     case 'tap':
     case 'hover':

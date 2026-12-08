@@ -10,7 +10,7 @@ import { testEvidence } from './evidence-status.ts'
 import { folderView } from './folder-view.ts'
 import { dataBlock, html } from './markup.ts'
 import { page } from './page.ts'
-import { fileProblemView, overviewView, runStatusWord, runSummaryView } from './summary-view.ts'
+import { fileProblemView, overviewView, runStatusWords, runSummaryView } from './summary-view.ts'
 import { passedWithRawAccess, rawPassedSentence } from '../../protocol/raw-access.ts'
 import { countRuleWarned, isWarned, proofNote } from '../../protocol/warnings.ts'
 import { failingTestView, otherTestView, rawPassedTestView, warnedTestView } from './test-view.ts'
@@ -68,7 +68,7 @@ export async function buildReport(input: ReportInput): Promise<string> {
   const rest = others.length === 0 ? undefined : html`<section aria-labelledby="other-tests"><h2 id="other-tests">Other tests</h2>${others}</section>`
   const { result } = input
   const body = html`<main data-run-id="${result.runId}" data-status="${result.status}" data-exit-code="${result.exitCode}" data-complete="${String(result.complete)}" data-source="${input.source}">${runSummaryView(entries, context)}${failures}${warnings}${raw}<section aria-labelledby="all-tests"><h2 id="all-tests">All tests</h2>${overviewView(entries, context)}</section>${rest}${folderView(context)}</main>`
-  return page({ title: `Retest run ${result.runId}: ${runStatusWord(result.status)}`, body, data: [dataBlock('retest-outcome', outcomeData(input, entries)), dataBlock('retest-recording-clocks', recordingClocks(entries))] })
+  return page({ title: `Retest run ${result.runId}: ${runStatusWords(result).word}`, body, data: [dataBlock('retest-outcome', outcomeData(input, entries)), dataBlock('retest-recording-clocks', recordingClocks(entries))] })
 }
 
 /** Recording clocks and identities are data only. Generated element ids avoid selectors made from run text. */

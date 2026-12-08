@@ -272,8 +272,11 @@ type ActionFields = StepScope & {
   referer?: string
   /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
   stayed?: true
-  /** A call of `page.mouse`, `page.clock` or `page.request`: its method, and its point, wheel distance, time or address without its query. */
-  call?: { method: string; x?: number; y?: number; time?: number | string; url?: string }
+  /**
+   * A call of `page.mouse`, `page.clock`, `page.request`, cookies or storage: its method, and its point, wheel distance,
+   * time, address without its query, or the names of the cookies or storage items it gave or read, never their values.
+   */
+  call?: { method: string; x?: number; y?: number; time?: number | string; url?: string; names?: string[] }
 }
 /** A check the parent ran after the test's body. `session` is the app whose page it read. */
 type HostCheckFields = AttemptScope & {
@@ -655,6 +658,7 @@ export type EventBody =
          * longer running named in its own events are ever looked at.
          */
         | { type: 'media.leftovers'; previousRunId: string; folder: string; reference: string; status: 'ok' | 'in_use' | 'invalid' | 'unconfirmed'; removed: LeftoverRecord[]; skipped: number; problem?: string }
+        // The four capture events below were written by 0.6.0 and earlier, when Retest withheld pixels; they stay readable.
         /** A stretch the pixel capture policy withheld captures of one session around a secret, from `fromUs` on the run's clock. */
         | (AttemptScope & { type: 'capture.withheld'; sessionId: string; secret: string; nativeField?: 'secure' | 'plain' | 'unreadable'; cause: 'text' | 'typed_characters' | 'unknown' | 'unmasked_while_typed'; fromUs: number; exposedFromUs?: number })
         /** The end of a withheld stretch: what ended it and its span on the run's clock. */
@@ -968,7 +972,7 @@ const actionFields = {
   waitUntil: s.optional(s.enum(loadStates)),
   referer: s.optional(s.string()),
   stayed: s.optional(s.literal(true)),
-  call: s.optional(s.object({ method: s.string(), x: s.optional(s.number()), y: s.optional(s.number()), time: s.optional(s.union([s.number(), s.string()])), url: s.optional(s.string()) })),
+  call: s.optional(s.object({ method: s.string(), x: s.optional(s.number()), y: s.optional(s.number()), time: s.optional(s.union([s.number(), s.string()])), url: s.optional(s.string()), names: s.optional(s.array(s.string())) })),
 }
 const assertionFields = {
   ...testScope,
