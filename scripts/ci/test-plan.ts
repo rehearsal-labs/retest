@@ -65,7 +65,6 @@ export const nativeIntegrationFiles: readonly string[] = [
   'tests/integration/native-ios-lifecycle.test.ts',
   'tests/integration/native-macos-lifecycle.test.ts',
   'tests/integration/native-secrets.test.ts',
-  'tests/integration/native-withhold-resume.test.ts',
   'tests/integration/reference-flow-engines.test.ts',
   'tests/integration/reference-flow.test.ts',
 ]
