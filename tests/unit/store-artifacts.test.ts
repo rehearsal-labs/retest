@@ -1400,10 +1400,12 @@ describe('RunStore and saved states', () => {
       const late = 'late"K3y\\9w2Qx'
       store.appendEvent(redact(failed(0, `the page showed ${late}`)))
       store.appendEvent(redact(failed(1, 'nothing secret')))
-      store.writeJsonArtifact('artifacts/check-diagnostics.json', JSON.stringify({ app: 'web', console: { records: [{ text: `printed ${late}` }] } }))
+      // A record's text cut at 200 characters inside the value keeps the start of it until the value is learned.
+      const cut = `${'Lamp '.repeat(39)}cut ${late.slice(0, 6)}…`
+      store.writeJsonArtifact('artifacts/check-diagnostics.json', JSON.stringify({ app: 'web', console: { records: [{ text: `printed ${late}` }, { text: cut }] } }))
       redactor.learn('apiKey', late)
       store.redactEvents(redact, (text) => redactor.redact(text))
-      store.redactJsonArtifacts((text) => redactor.redact(text))
+      store.redactJsonArtifacts((text) => redactor.redactCut(text))
       store.appendEvent(redact(failed(2, `after ${late}`)))
       store.close()
       const written = readFileSync(join(folder, 'events.jsonl'), 'utf8')
@@ -1413,7 +1415,7 @@ describe('RunStore and saved states', () => {
       assert.deepEqual(read.events.map((each) => (each.type === 'app.failed' ? each.failure.message : '')), ['the page showed {{apiKey}}', 'nothing secret', 'after {{apiKey}}'])
       assert.equal(written.split('\n').filter((line) => line !== '').length, 3, 'every event is a whole line, the one added after the pass included')
       assert.ok(!existsSync(join(folder, 'events.jsonl.partial')), 'the new file was moved into place')
-      assert.deepEqual(JSON.parse(readFileSync(join(folder, 'artifacts/check-diagnostics.json'), 'utf8')), { app: 'web', console: { records: [{ text: 'printed {{apiKey}}' }] } })
+      assert.deepEqual(JSON.parse(readFileSync(join(folder, 'artifacts/check-diagnostics.json'), 'utf8')), { app: 'web', console: { records: [{ text: 'printed {{apiKey}}' }, { text: `${'Lamp '.repeat(39)}cut {{apiKey}}…` }] } })
     })
 
     test('are not read again when nothing was learned since they were written', (t) => {

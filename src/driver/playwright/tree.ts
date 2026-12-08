@@ -2,27 +2,32 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
+import { randomBytes } from 'node:crypto'
 import { originAndPath } from '../../shared/page-url.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { describeLocator } from '../../protocol/locator.ts'
-import { isArray, isPlainObject } from '../../protocol/schema.ts'
+import { defaultTestIdAttribute, describeLocator, testIdAttributeProblem } from '../../protocol/locator.ts'
+import { isArray, isPlainObject, s, type Infer } from '../../protocol/schema.ts'
+import { actionEngineName, actionPart, readInPlaywrightWorld } from './actions-world.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
 // The page as a short tree of roles and names, for the door's look: what a person can act on and what announces
 // itself, read once, on the Playwright driver only. The tree is Playwright's own: its accessibility snapshot of the page
 // or of one part of it, in Playwright's "ai" form, which names each element a person can reach by a reference. Retest
-// keeps only the roles below, in document order, and cuts the list at the caller's limit.
-// A frame's content is not read: a frame is listed alone.
+// keeps the roles below and the lines of text and rows in document order, up to the caller's limits, then reads each
+// line's element in one call: its text as getByText reads it, whether it shows, and its test ids. A frame is listed alone.
 
-/** What a look reads: the whole page, or the one element `within` finds; and the most nodes it keeps. */
-export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: number }
+/** What a look reads: the whole page, or the one element `within` finds; the most nodes and texts it keeps; and the test id attribute. */
+export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: number; readonly texts: number; readonly testIdAttribute?: string }
 
 /**
  * One node of the tree: its role and its accessible name, as Playwright computes them; how deep it sits among the
- * listed nodes that hold others (a dialog, a region, a form, a navigation); the value a field holds, or the text an
- * element that announces itself shows; and its states, as Playwright writes them (`checked`, `disabled`, `level=1`).
+ * listed nodes that hold others (a dialog, a region, a form, a navigation, a text, a row); the value a field holds, or
+ * the text an element that announces itself shows; and its states, as Playwright writes them (`checked`, `level=1`).
+ * A `text` node's name is its element's whole text and a `row` node's the row's name, as `getByText` and `getByRole`
+ * match them; its one state is its element's test id, such as `testId=total`.
  */
 export type TreeNode = {
   readonly role: string
@@ -32,7 +37,7 @@ export type TreeNode = {
   readonly states: readonly string[]
 }
 
-/** The tree a look read: its nodes, at most the limit asked for, and how many more there were. */
+/** The tree a look read: its nodes and texts, at most the limits asked for, and how many more there were. */
 export type PageTree = { readonly nodes: readonly TreeNode[]; readonly left: number }
 
 export type TreeReading = { readonly ok: true; readonly tree: PageTree } | { readonly ok: false; readonly failure: Failure }
@@ -56,7 +61,7 @@ const retryPauseMs = 20
  * Never throws: a page that is gone, a locator that finds nothing or several elements, and a time that runs out are each
  * the reading's failure.
  *
- * @example await readTree(session, { limit: 60 }, 10_000) // { ok: true, tree: { nodes: [{ role: 'button', name: 'Pay now', depth: 0, states: [] }], left: 0 } }
+ * @example await readTree(session, { limit: 60, texts: 40 }, 10_000) // { ok: true, tree: { nodes: [{ role: 'button', name: 'Pay now', depth: 0, states: [] }], left: 0 } }
  */
 export async function readTree(session: PageSession, request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> {
   const described = request.within === undefined ? "read the page's tree" : `read the tree of ${describeLocator(request.within)}`
@@ -86,10 +91,9 @@ async function readWithin(session: PageSession, request: TreeRequest, described:
     try {
       const scope = await scopeOf(session.page, request.within, call)
       if (!scope.ok) return scope
-      const json: unknown = scope.locator === undefined ? await session.page.ariaSnapshotJSON({ mode: 'ai', ...call.limits }) : await scope.locator.ariaSnapshotJSON({ mode: 'ai', ...call.limits })
-      const listed = listNodes(readNodes(json))
-      const kept = listed.slice(0, request.limit)
-      return { ok: true, tree: { nodes: kept.map(({ node, depth, value }) => ({ role: node.role, name: node.name, depth, states: node.states, ...(value === undefined ? {} : { value }) })), left: listed.length - kept.length } }
+      const options = { mode: 'ai', boxes: true, ...call.limits } as const
+      const json: unknown = scope.locator === undefined ? await session.page.ariaSnapshotJSON(options) : await scope.locator.ariaSnapshotJSON(options)
+      return { ok: true, tree: await keptTree(session.page, listNodes(readNodes(json)), request, call) }
     } catch (error) {
       // A document that commits while the tree is read takes Playwright's references with it; the read starts again.
       if (!isBetweenDocuments(error) || call.deadline.reached) throw error
@@ -114,6 +118,8 @@ async function scopeOf(page: Page, within: LocatorRecipe | undefined, call: Call
 type AriaNode = {
   readonly role: string
   readonly name: string
+  readonly ref?: string
+  readonly seen: boolean
   readonly text: string | undefined
   readonly states: readonly string[]
   readonly children: readonly (string | AriaNode)[]
@@ -123,7 +129,7 @@ function readNodes(value: unknown): AriaNode[] {
   if (!isArray(value)) throw new Error("Playwright's snapshot of the page is not a list of nodes.")
   return value.flatMap((each) => {
     const node = readNode(each)
-    return typeof node === 'string' ? [{ role: 'text', name: '', text: node, states: [], children: [] }] : [node]
+    return typeof node === 'string' ? [{ role: 'text', name: '', seen: true, text: node, states: [], children: [] }] : [node]
   })
 }
 
@@ -131,9 +137,13 @@ function readNode(value: unknown): AriaNode | string {
   if (typeof value === 'string') return value
   if (!isPlainObject(value) || typeof value['role'] !== 'string') throw new Error("Playwright's snapshot of the page holds a node Retest cannot read.")
   const children = value['children']
+  const box = value['box']
   return {
     role: value['role'],
     name: typeof value['name'] === 'string' ? value['name'] : '',
+    ...(typeof value['ref'] === 'string' ? { ref: value['ref'] } : {}),
+    // Playwright gives no reference to an element with no box, nor to one that takes no pointer; the box tells them apart.
+    seen: !isPlainObject(box) || (box['width'] !== 0 && box['height'] !== 0),
     text: typeof value['text'] === 'string' ? value['text'] : undefined,
     states: statesOf(value),
     children: isArray(children) ? children.map(readNode) : [],
@@ -157,20 +167,86 @@ function statesOf(node: Readonly<Record<string, unknown>>): string[] {
   return states
 }
 
-// A node the look keeps, before its value is checked: the node, how deep it sits, and the value it would show.
-type Listed = { readonly node: AriaNode; readonly depth: number; readonly value: string | undefined }
+// A node the look lists, before it is read: the node, how deep it sits, the value it shows, and which line it is.
+type Listed = { readonly node: AriaNode; readonly depth: number; readonly value: string | undefined; readonly line?: 'text' | 'row' }
 
-// Every node of a listed role, in document order, with its depth among the listed nodes that hold others.
+// The roles whose text is part of the line of text around them, as the words of a sentence are.
+const partRoles: ReadonlySet<string> = new Set(['generic', 'strong', 'emphasis', 'code', 'time', 'mark', 'subscript', 'superscript', 'deletion', 'insertion'])
+
+// Every node of a listed role, in document order, with its depth among the listed nodes that hold others; and each other
+// node with text of its own, or named by it as a summary is, and each table row, as a line with what it holds under it.
+// The text inside a node that shows it as its name or value, as a button does, is not read again, nor a part of a line's
+// text or a row's cell.
 function listNodes(nodes: readonly AriaNode[]): Listed[] {
   const listed: Listed[] = []
-  const visit = (node: AriaNode, depth: number): void => {
+  const visit = (node: AriaNode, depth: number, quiet: boolean): void => {
     const holds = holdingRoles.has(node.role)
-    if (node.role === 'iframe' || holds || actingRoles.has(node.role) || announcingRoles.has(node.role)) listed.push({ node, depth, value: valueOf(node) })
+    const lists = node.role === 'iframe' || holds || actingRoles.has(node.role) || announcingRoles.has(node.role)
+    if (lists) listed.push({ node, depth, value: valueOf(node) })
+    const silent = quiet || (lists && !holds)
+    const line = silent ? undefined : node.role === 'row' ? 'row' : node.text !== undefined || node.children.some((child) => typeof child === 'string') || (node.role === 'generic' && node.name !== '' && node.children.length === 0) ? 'text' : undefined
+    if (line !== undefined) listed.push({ node, depth: holds ? depth + 1 : depth, value: undefined, line })
     if (closedRoles.has(node.role)) return
-    for (const child of node.children) if (typeof child !== 'string') visit(child, holds ? depth + 1 : depth)
+    const inner = holds || line !== undefined ? depth + 1 : depth
+    for (const child of node.children) if (typeof child !== 'string') visit(child, inner, silent || line === 'row' || (line === 'text' && !holds && partRoles.has(child.role)))
   }
-  for (const node of nodes) visit(node, 0)
+  for (const node of nodes) visit(node, 0, false)
   return listed
+}
+
+// The nodes a look keeps: the first `limit` elements, and the first `texts` lines in document order, each test id inside
+// a line's element a line of its own. A line a person cannot see, and one an element kept shows unless a test id is on it,
+// takes none of the limit, so up to three times as many are read; a line of text or a row the limit leaves out is counted.
+async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequest, call: Call): Promise<PageTree> {
+  const elements = listed.filter(({ line }) => line === undefined)
+  const printed = new Set(elements.slice(0, request.limit).flatMap(({ node, value }) => [node.name, value]))
+  const lines = listed.filter(({ line }) => line !== undefined)
+  const reading = 3 * request.texts
+  const reads = await readLines(page, lines.slice(0, reading), request.testIdAttribute ?? defaultTestIdAttribute, call)
+  const nodes: TreeNode[] = []
+  // The depths of the nodes left out around the node now, whose nodes move up one level each.
+  const out: number[] = []
+  let [element, place, kept, left] = [0, 0, 0, 0]
+  for (const { node, depth: listedDepth, value, line } of listed) {
+    while ((out.at(-1) ?? -1) >= listedDepth) out.pop()
+    const depth = listedDepth - out.length
+    if (line === undefined) {
+      if (element++ < request.limit) nodes.push({ role: node.role, name: node.name, depth, states: node.states, ...(value === undefined ? {} : { value }) })
+      else out.push(listedDepth)
+      continue
+    }
+    const read = place < reading ? (reads[place++] ?? null) : undefined
+    // Unless the page says no password field is in it, a line holds nothing of a field, nor a row's name, which counts one.
+    const text = read === undefined ? undefined : nonEmpty(line === 'row' ? (read?.password === false && node.name) || textOf(node, read?.password === false) : (read?.text ?? textOf(node, false)))
+    const id = read?.id ?? null
+    const ids = read?.ids ?? []
+    if (text === undefined || !(read?.shown ?? node.seen) || (id === null && ids.length === 0 && printed.has(text))) {
+      out.push(listedDepth)
+      continue
+    }
+    const shown = [{ role: line, name: text, depth, states: id === null ? [] : [`testId=${id}`] }, ...ids.map((each) => ({ role: 'text', name: each.text, depth: depth + 1, states: [`testId=${each.id}`] }))].slice(0, request.texts - kept)
+    if (shown.length === 0) out.push(listedDepth)
+    left += shown.length === 0 ? 1 : 0
+    nodes.push(...shown)
+    kept += shown.length
+  }
+  return { nodes, left: Math.max(0, elements.length - request.limit) + Math.max(0, lines.length - reading) + left }
+}
+
+const linesSchema = s.array(s.nullable(s.object({ text: s.string(), shown: s.boolean(), id: s.nullable(s.string()), ids: s.array(s.object({ id: s.string(), text: s.string() })), password: s.boolean() })))
+
+// Each line's element as the page holds it now, found by its reference (`getByRef`), all in one call in Playwright's
+// world; an attribute that is no plain name reads no test id. Any failure but a new document reads nothing.
+async function readLines(page: Page, lines: readonly Listed[], attribute: string, call: Call): Promise<Infer<typeof linesSchema>> {
+  const query = randomBytes(8).toString('hex')
+  const notes = lines.flatMap(({ node }, index) => (node.ref === undefined ? [] : [ownPartIn(page.getByRef(node.ref), actionEngineName, actionPart({ note: 'line', query, index }))]))
+  if (notes.length === 0) return []
+  try {
+    return await readInPlaywrightWorld({ page }, { read: 'lines', query, count: lines.length, attribute: testIdAttributeProblem(attribute) === undefined ? attribute : null }, linesSchema, call.deadline.commandTimeoutMs, notes)
+  } catch (error) {
+    if (isBetweenDocuments(error)) throw error
+    return []
+  }
 }
 
 // What a node shows beside its name: a field's value, the chosen option of a list, or, for a node with no name, the
@@ -198,12 +274,15 @@ function ownText(node: AriaNode): string | undefined {
   return strings.length === 0 ? undefined : strings.join(' ')
 }
 
-// All the text inside a node, as a person reads it: its own text, and each child's text, or the child's name when it
-// has no text of its own.
-function textOf(node: AriaNode): string {
+// All the text inside a node, as a person reads it: its own text, each child's name, or its text for a field, whose
+// name is its label. A frame gives nothing and a list its chosen options. Without `fields`, as the snapshot does not say
+// which field is a password field, a field gives nothing, nor the name of a node that holds others, which counts one.
+function textOf(node: AriaNode, fields = true): string {
+  if (node.role === 'iframe' || (!fields && fieldRoles.has(node.role))) return ''
+  if (node.role === 'combobox' || node.role === 'listbox') return node.text ?? chosen(node) ?? ''
   if (node.text !== undefined) return node.text
   return node.children
-    .map((child) => (typeof child === 'string' ? child : textOf(child) || child.name))
+    .map((child) => (typeof child === 'string' ? child : (!fieldRoles.has(child.role) && (fields || child.children.length === 0) && child.name) || textOf(child, fields)))
     .filter((part) => part !== '')
     .join(' ')
 }

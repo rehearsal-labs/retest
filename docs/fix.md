@@ -118,6 +118,41 @@ npx retest session try s1 'await expect(page.getByTestId("total")).toHaveText("$
 npx retest session close s1
 ```
 
+`look` lists what a person can act on, by role and name, and the page's text between them. On a shop's failed cart test it prints:
+
+```text
+Session s1, web, kept by the run of tests/cart.retest.ts:25
+  page     http://127.0.0.1:3000/shop  "Lamp shop"
+  tree     heading "Lamp shop" [level=1]
+           text "Signed in as sam. Help"
+             link "Help"
+           text "Desk lamp, $47 Add to cart"
+             button "Add Desk lamp to cart"
+           text "Floor lamp, $120 Add to cart"
+             button "Add Floor lamp to cart"
+           text "Bulb, $6 Add to cart"
+             button "Add Bulb to cart"
+           heading "Cart" [level=2]
+           text "Items: 2"
+             text "2" [testId=count]
+           text "Total: $12"
+             text "$12" [testId=total]
+           heading "Receipt" [level=2]
+           button "Upload a receipt"
+  dialogs  none since the screen was kept
+  console  none since the screen was kept
+  network  no failed requests since the screen was kept
+```
+
+- A `text` line is an element's whole text, as `getByText('Total: $12')` finds it, with its links and bold words. What is inside it is listed under it: a link or a button, and each element with a test id, such as `text "$12" [testId=total]`, which is `getByTestId('total')`. A test id in brackets is always that line's own element's.
+- A table row is one `row` line with the row's name, as `getByRole('row', { name: 'Desk lamp $32.00 1 $32.00' })` finds it, and its cells' test ids under it.
+- A frame, a password field and a list's options other than the chosen one add nothing to a line. Playwright counts a password field's value and a frame's title in a row's name, and every option of a list in a text, so a line with one of them is not what `getByRole` or `getByText` finds.
+- When Retest hides a secret in a line, the lines under it show only their test ids, such as `text "Code: {{password}}"` with `text [testId=code-start]` under it.
+- A look lists text a person can see. It leaves out text that is hidden, has no size, is fully transparent, lies left of or above the page, or is in a frame. It still lists text that a box around it hides, such as a closed menu with no height, and text meant for screen readers only. A hidden element inside a line, such as a `<span hidden>`, stays in the line's text, as `getByText` matches the line with it. Text a slot shows is not in the line around it, as `getByText` reads it, but a test id in it is listed under that line.
+- Text a listed element already shows, such as a button's name, a heading, or a field's label or value, is not listed again, unless a test id is on it.
+- A look lists at most 60 elements and 40 lines of text, rows and the test ids under them. Text a person cannot see, or that an element already shows, takes none of the 40. A look counts the elements, texts and rows it leaves out, not the test ids under them. A look cuts each text at 120 characters, and the terminal cuts it to fit the line, never its test id. A step's record keeps 200 characters of a text, and none of the start of a secret it was cut inside, once the run knows the secret. Narrow a long page with `--in`.
+- The step viewer's trees and the MCP `look` tool list the same lines.
+
 - Put the tried line in single quotes in a shell, or pass `--from file.txt` (`--from -` for stdin), so the shell does not expand `$` values.
 - Every `try` runs under Retest's rules and prints the same not-found message as a run (including test-id suggestions and longer-text matches). A passing `try` never counts as a passing test; run `retest run` after fixing the app.
 - See [Coding agents](coding-agents.md) for the full session loop and MCP tools.

@@ -12,6 +12,8 @@ import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { ariaRoles } from '../protocol/aria-role.ts'
 import { withTestIdAttribute } from '../protocol/locator.ts'
 import { printable } from '../reporters/format.ts'
+import { recordCut } from '../runner/redactor.ts'
+import { cut } from './answer-text.ts'
 import { refusal } from './wire.ts'
 
 // The look: one read of a session's open screen, for the door. The page's address and title, the page as a short
@@ -20,8 +22,12 @@ import { refusal } from './wire.ts'
 // src/driver/playwright/tree.ts); a page whose driver reads none, as a stand-in browser of Retest's own tests, gets
 // the look's records and the reason. Every text is redacted with every value the session knows as a secret.
 
-/** The most lines of the tree a look shows, so it fits one screen. */
+/** The most elements of the page a look lists. */
 export const treeLimit = 60
+
+// The most lines a look lists of text and rows and the test ids under them, and the characters it shows of each.
+const textLimit = 40
+const textWidth = 120
 
 /**
  * A session's screen as a look reads it: its id and app, its page, the redactor that knows every value it may type,
@@ -77,7 +83,7 @@ export async function lookAt(screen: LookScreen, args: LookArgs, signal: AbortSi
     address: url === null || url === '' ? null : redact(sanitizeUrl(url)),
     title: title === null || title === '' ? null : redact(title),
     ...(args.in === undefined ? {} : { within: redact(args.in) }),
-    tree: redactTree(tree.tree, redact),
+    tree: cutTexts(redactTree(tree.tree, redact), (text) => cut(text, textWidth)),
     dialogs: [...records.dialogs],
     console: records.console,
     network: records.network,
@@ -101,7 +107,7 @@ function cleaned({ dialogs, console: logged, network }: WatchedRecords, redact: 
 async function treeOf(screen: LookScreen, recipe: LocatorRecipe | undefined, signal: AbortSignal | undefined): Promise<{ readonly ok: true; readonly tree: LookTree } | { readonly ok: false; readonly failure: Failure }> {
   const { page } = screen
   if (!hasTree(page)) return { ok: true, tree: { state: 'not-read', reason: noTreeReason } }
-  const read = await page.readTree({ ...(recipe === undefined ? {} : { within: recipe }), limit: treeLimit }, screen.readWithinMs, signal)
+  const read = await page.readTree({ ...(recipe === undefined ? {} : { within: recipe }), limit: treeLimit, texts: textLimit, ...(screen.testIdAttribute === undefined ? {} : { testIdAttribute: screen.testIdAttribute }) }, screen.readWithinMs, signal)
   if (read.ok) return { ok: true, tree: treeLines(read.tree) }
   if (recipe !== undefined && (read.failure.class === 'not_found' || read.failure.class === 'ambiguous' || read.failure.class === 'usage')) return read
   if (read.failure.class === 'session_lost' || read.failure.class === 'interrupted') return read
@@ -109,14 +115,16 @@ async function treeOf(screen: LookScreen, recipe: LocatorRecipe | undefined, sig
 }
 
 /**
- * The whole page's tree, as a look reads it, with every text redacted, or why it was not read. Never throws.
+ * The whole page's tree, as a look reads it, with every text redacted, or why it was not read. Never throws. A text is
+ * cut after redaction to its first 200 characters and the cut mark, whose end `Redactor.redactCut` hides later.
  *
  * @example await pageTree(page, (text) => redactor.redact(text), 1000) // { state: 'read', lines: [...], left: 0 }
  */
-export async function pageTree(page: OwnedPage, redact: (text: string) => string, timeoutMs: number): Promise<LookTree> {
+export async function pageTree(page: OwnedPage, redact: (text: string) => string, timeoutMs: number, testIdAttribute?: string): Promise<LookTree> {
   if (!hasTree(page)) return { state: 'not-read', reason: noTreeReason }
-  const read = await page.readTree({ limit: treeLimit }, timeoutMs)
-  return redactTree(read.ok ? treeLines(read.tree) : { state: 'not-read', reason: read.failure.message }, redact)
+  const read = await page.readTree({ limit: treeLimit, texts: textLimit, ...(testIdAttribute === undefined ? {} : { testIdAttribute }) }, timeoutMs)
+  const tree = redactTree(read.ok ? treeLines(read.tree) : { state: 'not-read', reason: read.failure.message }, redact)
+  return cutTexts(tree, (text) => cut(text, recordCut + 1))
 }
 
 function treeLines(tree: PageTree): LookTree {
@@ -133,10 +141,24 @@ function lineOf(node: TreeNode): TreeLine {
   }
 }
 
-/** A tree with every name, value and reason passed through `redact`. */
+/** A tree with every text passed through `redact`; the text lines under a text or a row it changed keep only their states. */
 export function redactTree(tree: LookTree, redact: (text: string) => string): LookTree {
   if (tree.state === 'not-read') return { state: 'not-read', reason: redact(tree.reason) }
-  return { ...tree, lines: tree.lines.map((line) => ({ ...line, name: redact(line.name), ...(line.value === undefined ? {} : { value: redact(line.value) }) })) }
+  let changed = Infinity
+  const lines = tree.lines.map(({ value, ...line }) => {
+    if (line.depth <= changed) changed = Infinity
+    if (line.depth > changed && line.role === 'text') return { ...line, name: '', states: line.states.map(redact) }
+    const hidden = { ...line, name: redact(line.name), states: line.states.map(redact), ...(value === undefined ? {} : { value: redact(value) }) }
+    if ((line.role === 'text' || line.role === 'row') && hidden.name !== line.name) changed = line.depth
+    return hidden
+  })
+  return { ...tree, lines }
+}
+
+// A redacted tree with each text and row cut by `cutText`, after redaction, so no cut splits a known secret.
+function cutTexts(tree: LookTree, cutText: (text: string) => string): LookTree {
+  if (tree.state === 'not-read') return tree
+  return { ...tree, lines: tree.lines.map((line) => (line.role === 'text' || line.role === 'row' ? { ...line, name: cutText(line.name) } : line)) }
 }
 
 // The kinds a part is named by, besides a role: as the short trace writes a locator.
