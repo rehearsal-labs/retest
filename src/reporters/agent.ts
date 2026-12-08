@@ -35,8 +35,8 @@ import {
   messageLines,
   quoteRecorded,
   runNotes,
+  splitCounts,
   titleWithin,
-  totalTests,
 } from './format.ts'
 import {
   describeHostCheck,
@@ -139,13 +139,13 @@ function evidenceLines(result: RunResult): string[] {
 }
 
 function firstLine(result: RunResult, targets: RunTargets): string {
-  const total = totalTests(result.counts)
+  const { tests, setups } = splitCounts(result)
   const across = acrossTargets(targetSummaries(result, targets).length)
-  const tests = result.files.flatMap((file) => file.tests)
   const empty = result.shard !== undefined && result.exitCode === 0 ? `share ${result.shard.current}/${result.shard.total} has no tests to run` : 'no tests ran'
-  const counted = total === 0 ? empty : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
+  const counted = tests.total === 0 ? empty : `${countParts(tests.counts, tests.apart).join(', ')} (${tests.total})${across}`
+  const setupNote = setups.total === 0 ? '' : `; setups: ${countParts(setups.counts, setups.apart).join(', ')}`
   const notes = runNotes(result).map((note) => `, ${note}`)
-  return `retest: ${counted} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
+  return `retest: ${counted}${setupNote} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
 }
 
 // The run's diagnostics in counts, and where their artifacts are, when there is anything to tell. Never their contents.

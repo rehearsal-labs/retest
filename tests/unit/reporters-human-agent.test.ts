@@ -700,7 +700,8 @@ describe('variants and targets in human and agent reports', () => {
         '  web=chromium  Chrome 154.0.7195.41                        ✓ 2 passed             1.1s',
         '  web=pixel     Chrome 154.0.7195.41 as Pixel 9 · emulated  ✗ 1 failed · 1 passed  5.9s',
         '',
-        '  Tests   1 failed · 3 passed across 2 targets',
+        '  Tests   1 failed · 1 passed across 2 targets',
+        '  Setups  2 passed',
         '  Checks  1 failed · 1 passed',
         '  Time    7.2s',
         `  Output  ${runFolder}`,
@@ -747,7 +748,7 @@ describe('variants and targets in human and agent reports', () => {
     assert.equal(
       agent(variantRun(root)),
       [
-        'retest: 1 failed, 3 passed (4) across 2 targets in 7.2s, exit 1',
+        'retest: 1 failed, 1 passed (2) across 2 targets; setups: 2 passed in 7.2s, exit 1',
         'fail tests/tasks.retest.ts:10 tasks › saves a task [web=pixel (emulated)]',
         "  check_failed toHaveText getByTestId('saved-task')",
         '  expected "Release checklist" received "Saving…" waited 5003ms for toHaveText, looked 14 times, limit 5000ms',
@@ -758,11 +759,60 @@ describe('variants and targets in human and agent reports', () => {
     )
   })
 
+  test('counts tests and setups apart in the human summary and agent first line, and omits setups when none ran', () => {
+    const withSetup = structuredClone(resultOf(passingRun(root)))
+    const template = withSetup.files[0]?.tests[0]
+    assert.ok(template !== undefined)
+    const fiveAndSetup: RunResult = {
+      ...withSetup,
+      counts: { passed: 6, failed: 0, error: 0, notRun: 0, inconclusive: 0 },
+      files: [{
+        file: template.file,
+        collection: 'ok',
+        tests: [
+          { ...template, testId: `${template.file} > signed-in`, name: 'signed-in', setup: true },
+          ...Array.from({ length: 5 }, (_, index) => ({ ...template, testId: `${template.file} > t${index + 1}`, name: `t${index + 1}` })),
+        ],
+      }],
+    }
+    const humanOut = capture()
+    createHumanReporter({ stdout: humanOut, stderr: capture(), color: false, runFolder }).onRunEnd(fiveAndSetup)
+    assert.match(humanOut.text, /\n {2}Tests {3}5 passed\n {2}Setups {2}1 passed\n/)
+    const agentOut = capture()
+    createAgentReporter({ stdout: agentOut, runFolder }).onRunEnd(fiveAndSetup)
+    assert.equal(agentOut.text.split('\n')[0], 'retest: 5 passed (5); setups: 1 passed in 1.9s, exit 0')
+    assert.equal(fiveAndSetup.counts.passed, 6, 'result.counts itself is unchanged')
+
+    const noSetupHuman = human(passingRun(root))
+    assert.doesNotMatch(noSetupHuman, /\bSetups\b/)
+    assert.doesNotMatch(agent(passingRun(root)), /\bsetups:/)
+
+    const unsteadyAndSetup: RunResult = {
+      ...withSetup,
+      status: 'unsteady',
+      counts: { passed: 1, failed: 0, error: 0, notRun: 0, inconclusive: 0, unsteady: 1 },
+      files: [{
+        file: template.file,
+        collection: 'ok',
+        tests: [
+          { ...template, testId: `${template.file} > signed-in`, name: 'signed-in', setup: true },
+          { ...template, testId: `${template.file} > flaky`, name: 'flaky', status: 'unsteady', attempts: 2 },
+        ],
+      }],
+    }
+    const unsteadyHuman = capture()
+    createHumanReporter({ stdout: unsteadyHuman, stderr: capture(), color: false, runFolder }).onRunEnd(unsteadyAndSetup)
+    assert.match(unsteadyHuman.text, /\n {2}Tests {5}0 passed\n {2}Unsteady {2}1 test did not pass at first, then passed on a retry\n {2}Setups {4}1 passed\n/)
+    const unsteadyAgent = capture()
+    createAgentReporter({ stdout: unsteadyAgent, runFolder }).onRunEnd(unsteadyAndSetup)
+    assert.equal(unsteadyAgent.text.split('\n')[0], 'retest: 1 unsteady (1); setups: 1 passed in 1.9s, exit 0')
+  })
+
   test('agent reporter lists tests kept from running with their variant, and prints the run failure once', () => {
     assert.equal(
       agent(serverFailureRun(root)),
       [
-        'retest: 4 not run (4) across 2 targets in 1m 0s, exit 2, incomplete',
+        'retest: 2 not run (2) across 2 targets; setups: 2 not run in 1m 0s, exit 2, incomplete',
         'run failed: setup_failed The server for web did not answer at http://127.0.0.1:4173 within 60000 ms. Its output is in logs/app-web.log.',
         'not run tests/tasks.retest.ts:3 signs in [web=chromium]',
         'not run tests/tasks.retest.ts:3 signs in [web=pixel]',

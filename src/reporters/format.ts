@@ -1,10 +1,12 @@
 import type { Counts, LeasePart, RetestEvent, RunStatus, TestStatus } from '../protocol/events.ts'
 import type { CleanupRecord, PreparationRecord } from '../protocol/execution.ts'
-import type { Narrowed } from '../protocol/result.ts'
+import type { Narrowed, RunResult, TestResult } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
 import { truncateText, type Failure, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
-import { rawPassWords } from '../protocol/raw-access.ts'
+import { countRawPassed, rawPassWords } from '../protocol/raw-access.ts'
+import { countWarned } from '../protocol/warnings.ts'
+import { countTests } from '../runner/outcome.ts'
 import { describeLeaseParts } from '../runner/resources.ts'
 import { listWords } from '../shared/list-words.ts'
 
@@ -127,11 +129,24 @@ export function describeStart(event: { retry?: number | undefined }): string {
  *
  * @example testsRows({ passed: 0, failed: 0, error: 0, notRun: 0, inconclusive: 0, unsteady: 1 }, {}, '') // [['Tests', '0 passed'], ['Unsteady', '1 test did not pass at first, then passed on a retry']]
  */
-export function testsRows(counts: Counts, apart: PassedApart, across: string): [string, string][] {
+export type CountGroup = { readonly counts: Counts; readonly apart: PassedApart; readonly total: number }
+
+/** Counts tests and setups apart for terminal summaries, keeping `result.counts` when no setup ran. */
+export function splitCounts(result: Pick<RunResult, 'counts' | 'files'>): { readonly tests: CountGroup; readonly setups: CountGroup } {
+  const all = result.files.flatMap((file) => file.tests)
+  const setups = all.filter((test) => test.setup === true)
+  const plain = setups.length === 0 ? all : all.filter((test) => test.setup !== true)
+  const group = (items: readonly TestResult[], counts = countTests([{ file: '', collection: 'ok', tests: [...items] }])): CountGroup =>
+    ({ counts, apart: { warned: countWarned(items), raw: countRawPassed(items) }, total: totalTests(counts) })
+  return { tests: group(plain, setups.length === 0 ? result.counts : undefined), setups: group(setups) }
+}
+
+export function testsRows(counts: Counts, apart: PassedApart, across: string, setups?: CountGroup): [string, string][] {
   const unsteady = counts.unsteady ?? 0
   const counted = countParts({ ...counts, unsteady: 0 }, apart).join(' · ') || (unsteady > 0 ? '0 passed' : 'none')
   const rows: [string, string][] = [['Tests', `${counted}${across}`]]
   if (unsteady > 0) rows.push(['Unsteady', `${plural(unsteady, 'test')} did not pass at first, then passed on a retry`])
+  if (setups !== undefined && setups.total > 0) rows.push(['Setups', countParts(setups.counts, setups.apart).join(' · ')])
   return rows
 }
 
