@@ -336,8 +336,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   }
 
   /** The controls the page shows, for `retest score` (tree.ts). */
-  readControls(roles: ReadonlySet<string>, timeoutMs: number): Promise<Control[]> {
-    return readControls(this.#session, roles, timeoutMs)
+  readControls(roles: ReadonlySet<string>, timeoutMs: number, signal?: AbortSignal): Promise<Control[]> {
+    return readControls(this.#session, roles, timeoutMs, signal)
   }
 
   /** A route by Playwright's rules, of the page or of its browser context (C-041, C-042). */

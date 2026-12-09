@@ -41,12 +41,17 @@ export const NOTES_PAGE: string = htmlPage(
   NOTES_SCRIPT,
 )
 
+// A page of tools whose two icon buttons have no name, for `retest score`.
+const icon = '<svg width="16" height="16"></svg>'
+const TOOLS_PAGE = htmlPage('Tools', `<button type="button" class="icon undo">${icon}</button><button type="button" class="icon redo">${icon}</button><button type="button">Help</button>`)
+
 /** The routes of the notes page, whose notes each test app keeps for itself. A list is the last part of the address. */
 export function notesRoutes(): Route[] {
   const lists = new Map<string, string[]>()
   const listOf = (url: string | undefined): string => decodeURIComponent(new URL(url ?? '/', 'http://127.0.0.1').pathname.split('/').at(-1) ?? '')
   return [
     ['GET /notes', (_request, response) => respondWith(response, 200, HTML_TYPE, NOTES_PAGE)],
+    ['GET /notes/tools', (_request, response) => respondWith(response, 200, HTML_TYPE, TOOLS_PAGE)],
     ['GET /notes/api/*', (request, response) => respondWith(response, 200, JSON_TYPE, JSON.stringify(lists.get(listOf(request.url)) ?? []))],
     [
       'POST /notes/api/*',

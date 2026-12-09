@@ -1,4 +1,4 @@
-import type { WriteRequest } from '../driver/contract.ts'
+import type { OwnedPage, WriteRequest } from '../driver/contract.ts'
 import type { CommandResult, PageCommand } from '../protocol/commands.ts'
 import type { Variant } from '../protocol/variant.ts'
 import { describeCommand } from '../protocol/commands.ts'
@@ -16,8 +16,17 @@ export type AttemptFacts = { readonly write?: { readonly request: WriteRequest; 
  */
 export type Mutant = ({ readonly name: 'network-fail'; readonly request: WriteRequest } | { readonly name: 'skip-action'; readonly position: number }) & { readonly subject: string; readonly checkWaitMs: number }
 
-/** How a run takes part in verify, by `mutationKey`: it records each attempt's facts, or runs each test's mutant. */
-export type Mutation = { readonly facts: Map<string, AttemptFacts> } | { readonly mutants: ReadonlyMap<string, Mutant> }
+/**
+ * How a run takes part in verify, by `mutationKey`: it records each attempt's facts, or runs each test's mutant. A
+ * score's first run also watches each attempt's pages (`Watch`).
+ */
+export type Mutation = { readonly facts: Map<string, AttemptFacts>; readonly watch?: Watch } | { readonly mutants: ReadonlyMap<string, Mutant> }
+
+/**
+ * Told an attempt's pages before its body runs, with the run's redaction, it answers what to do once the body ended:
+ * told the attempt's key and whether the body passed, while the pages are still open as the body left them.
+ */
+export type Watch = (pages: readonly OwnedPage[], redact: (text: string) => string) => Promise<(key: string, passed: boolean) => Promise<void>>
 
 /** The key of a test's run on its targets, as its result names it. */
 export function mutationKey(testId: string, variant: Readonly<Variant> | undefined): string {

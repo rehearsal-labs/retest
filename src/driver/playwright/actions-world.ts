@@ -415,6 +415,21 @@ const engineSource = String.raw`(() => {
     const box = each.getBoundingClientRect()
     return style.visibility === 'visible' && each.checkVisibility?.({ opacityProperty: true }) !== false && box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0
   }
+  // A box a container with hidden overflow cuts off whole, as a closed drawer or a collapsed panel is. A fixed box
+  // escapes the containers around it.
+  const cutOff = (each) => {
+    const box = each.getBoundingClientRect()
+    for (let at = each; at.parentElement !== null && getComputedStyle(at).position !== 'fixed'; ) {
+      at = at.parentElement
+      const { overflowX, overflowY } = getComputedStyle(at)
+      const outer = at.getBoundingClientRect()
+      if (['hidden', 'clip'].includes(overflowX) && (box.right <= outer.left || box.left >= outer.right)) return true
+      if (['hidden', 'clip'].includes(overflowY) && (box.bottom <= outer.top || box.top >= outer.bottom)) return true
+    }
+    return false
+  }
+  // The start of an element's tag, with the attributes that find it in the source, in the source's order.
+  const tagOf = (each) => '<' + each.localName + [...each.attributes].filter(({ name }) => ['id', 'class', 'type', 'name'].includes(name)).map(({ name, value }) => ' ' + name + '="' + value + '"').join('') + '>'
   // A role and a text as Playwright reads them: a role's first word; a list's chosen options only; no frame's text.
   const roleOf = (each) => (each.getAttribute('role') || '').trim().split(/\s+/)[0]
   const lineText = (node) => {
@@ -433,7 +448,7 @@ const engineSource = String.raw`(() => {
       if (lined.has(child) || child.matches('a[href], button, input, select, textarea, output, iframe') || ['listbox', 'combobox', 'status', 'alert', 'button', 'link'].includes(roleOf(child))) return []
       return [...(idOf(child) !== null && seen(child) ? [{ id: idOf(child), text: normalize(lineText(child)) }] : []), ...idsIn(child)]
     })
-    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root) })
+    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root) && !(request.controls && cutOff(root)), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root), ...(request.controls ? { tag: tagOf(root) } : {}) })
     return Array.from({ length: request.count }, (_, index) => (roots[index] === undefined ? null : lineOf(roots[index])))
   }
   const read = (root, request) => {
@@ -524,7 +539,7 @@ export type ActionRead =
   | { readonly read: 'text-held' }
   | { readonly read: 'page' }
   | { readonly read: 'point'; readonly x: number; readonly y: number }
-  | { readonly read: 'lines'; readonly query: string; readonly count: number; readonly attribute: string | null }
+  | { readonly read: 'lines'; readonly query: string; readonly count: number; readonly attribute: string | null; readonly controls?: true }
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled

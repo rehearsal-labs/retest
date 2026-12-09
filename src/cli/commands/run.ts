@@ -276,13 +276,18 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
   return { kind: 'browser', browser }
 }
 
-// Chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a program named
-// chromium in this folder is written ./chromium.
 function browserApps(parsed: Parsed, browser: string, cwd: string): RunApps {
   const baseUrl = singleBaseUrl(parsed.list('base-url'))
-  const url = baseUrl === undefined ? {} : { baseUrl }
+  return { kind: 'browser', ...browserChoice(browser, cwd), ...(baseUrl === undefined ? {} : { baseUrl }) }
+}
+
+/**
+ * A --browser value: chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a
+ * program named chromium in this folder is written ./chromium.
+ */
+export function browserChoice(browser: string, cwd: string): { browserName: SingleBrowserName } | { browserPath: string } {
   const engine = singleBrowserNames.find((name) => name === browser)
-  return engine === undefined ? { kind: 'browser', browserPath: resolve(cwd, browser), ...url } : { kind: 'browser', browserName: engine, ...url }
+  return engine === undefined ? { browserPath: resolve(cwd, browser) } : { browserName: engine }
 }
 
 const singleBrowserNames: readonly SingleBrowserName[] = ['chromium', 'firefox', 'webkit']

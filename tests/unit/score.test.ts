@@ -1,19 +1,24 @@
+import type { Control } from '../../src/driver/playwright/tree.ts'
+import type { VerifyMutant, VerifyTest } from '../../src/protocol/verify.ts'
 import type { PageAudit, ScoreResult } from '../../src/runner/score.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { scorePage } from '../../src/runner/score.ts'
+import { scorePage, scoreSuite } from '../../src/runner/score.ts'
 
-// How `retest score` grades one page from what was counted on it: the parts, their rounding, and the fix lines.
+// How `retest score` grades one page from what was counted on it, and a suite from verify's result and its pages: the
+// parts, their rounding, and the fix lines.
 
 const url = 'http://127.0.0.1:4173/tasks'
 
+const control = (role: string, name: string, testId: string | null = null, place?: string): Control => ({ role, name, testId, tag: `<${role === 'link' ? 'a' : role === 'textbox' ? 'input' : 'button'} class="${role}-${name || 'icon'}">`, ...(place === undefined ? {} : { place }) })
+
 const clean: PageAudit = {
   url,
-  width: 1280,
+  width: 'at 1280 pixels wide',
   controls: [
-    { role: 'textbox', name: 'Task', testId: null },
-    { role: 'button', name: 'Add', testId: null },
-    { role: 'link', name: 'Home', testId: null },
+    control('textbox', 'Task'),
+    control('button', 'Add'),
+    control('link', 'Home'),
   ],
   pastEdge: [],
   clipped: [],
@@ -34,8 +39,8 @@ describe('retest score grading', () => {
       mode: 'url',
       score: 100,
       parts: [
-        { id: 'naming', points: 35, max: 35, facts: 'all 3 controls have a name' },
-        { id: 'unique', points: 25, max: 25, facts: 'all 3 named controls are unique' },
+        { id: 'naming', points: 35, max: 35, facts: '3 of 3 controls named' },
+        { id: 'unique', points: 25, max: 25, facts: '3 of 3 named controls unique' },
         { id: 'layout', points: 20, max: 20, facts: '4 of 4 checks clean' },
         { id: 'runtime', points: 20, max: 20, facts: '0 uncaught errors, 0 console errors, 0 answers with a 5xx status' },
       ],
@@ -52,13 +57,13 @@ describe('retest score grading', () => {
     const result = scorePage({
       ...clean,
       controls: [
-        { role: 'button', name: '', testId: null },
-        { role: 'button', name: ' ', testId: null },
-        { role: 'button', name: '', testId: 'trash' },
-        { role: 'button', name: 'Delete', testId: null },
-        { role: 'button', name: 'Delete', testId: 'delete-eggs' },
-        { role: 'link', name: 'Delete', testId: null },
-        { role: 'checkbox', name: 'Done', testId: null },
+        control('button', ''),
+        control('button', ' '),
+        control('button', '', 'trash'),
+        control('button', 'Delete'),
+        control('button', 'Delete', 'delete-eggs'),
+        control('link', 'Delete'),
+        control('checkbox', 'Done'),
       ],
       sideways: 1600,
       broken: ['http://127.0.0.1:4173/logo.png'],
@@ -69,9 +74,9 @@ describe('retest score grading', () => {
     assert.deepEqual(pointsOf(result), { naming: 25, unique: 13, layout: 10, runtime: 7 })
     assert.equal(result.score, 25 + 13 + 10 + 7)
     assert.deepEqual(result.parts.map(({ facts }) => facts), [
-      '2 of 7 controls have no name',
-      '2 of 4 named controls share a role and name',
-      'scrolls sideways at 1280 pixels and 1 broken image',
+      '5 of 7 controls named',
+      '2 of 4 named controls unique',
+      'scrolls sideways at 1280 pixels wide and 1 broken image',
       '0 uncaught errors, 1 console error, 1 answer with a 5xx status',
     ])
   })
@@ -80,11 +85,11 @@ describe('retest score grading', () => {
     const messy: PageAudit = {
       ...clean,
       controls: [
-        { role: 'button', name: '', testId: null },
-        { role: 'button', name: '', testId: null },
-        { role: 'button', name: 'Delete', testId: null },
-        { role: 'button', name: 'Delete', testId: null },
-        { role: 'checkbox', name: 'Done', testId: null },
+        control('button', ''),
+        control('button', ''),
+        control('button', 'Delete', null, 'under heading "Milk"'),
+        control('button', 'Delete', null, 'under heading "Eggs"'),
+        control('checkbox', 'Done'),
       ],
       clipped: ['button'],
       broken: ['http://127.0.0.1:4173/logo.png'],
@@ -92,8 +97,8 @@ describe('retest score grading', () => {
     }
     const result = scorePage(messy)
     assert.deepEqual(result.fixes, [
-      { points: 17, where: url, what: '2 buttons are named "Delete". Give each a name of its own, such as an aria-label that names its item.' },
-      { points: 14, where: url, what: '2 buttons have no name. Add an aria-label, a label or a data-testid.' },
+      { points: 17, where: url, what: '2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.' },
+      { points: 14, where: url, what: '2 buttons have no name: <button class="button-icon"> and <button class="button-icon">. Add an aria-label, a label or a data-testid.' },
       { points: 7, where: url, what: 'The page had 1 console error, first: boom. Fix what logs it.' },
       { points: 5, where: url, what: 'A container cuts off the words of 1 button. Let the text wrap, or shorten it with an ellipsis.' },
       { points: 5, where: url, what: '1 image did not load: http://127.0.0.1:4173/logo.png. Fix each address.' },
@@ -109,5 +114,86 @@ describe('retest score grading', () => {
     assert.equal(scorePage({ ...clean, console: ['boom'] }, 95).exitCode, 1)
     assert.equal(scorePage({ ...clean, console: ['boom'] }, 93).exitCode, 0)
     assert.equal(scorePage(clean, 100).exitCode, 0)
+  })
+})
+
+// A test as verify reports it, at a line of its own, with mutants of the given outcomes.
+function verified(line: number, outcomes: readonly VerifyMutant['outcome'][], extra: Partial<VerifyTest> = {}): VerifyTest {
+  const mutants = outcomes.map((outcome, index): VerifyMutant => ({ name: index % 2 === 0 ? 'network-fail' : 'skip-action', outcome, ...(outcome === 'not_applicable' ? {} : { subject: index % 2 === 0 ? 'POST /api/tasks' : "getByRole('button', { name: 'Add' }).click()" }) }))
+  return { testId: `t${line}`, name: `test ${line}`, location: { file: 'tests/tasks.retest.ts', line, column: 1 }, baseline: 'passed', mutants, ...extra }
+}
+
+const other: PageAudit = { ...clean, url: 'http://127.0.0.1:4173/settings' }
+
+describe('retest score grading of a suite', () => {
+  test('strict tests that kill every mutant, on clean pages, score 100 with the app parts at 0.4 of their points', () => {
+    const result = scoreSuite([verified(3, ['killed', 'killed']), verified(9, ['not_applicable', 'not_applicable'])], [clean, other])
+    assert.deepEqual(result, {
+      mode: 'suite',
+      score: 100,
+      parts: [
+        { id: 'strict', points: 25, max: 25, facts: '2 of 2 tests strict' },
+        { id: 'kill-rate', points: 35, max: 35, facts: '2 of 2 mutants killed' },
+        { id: 'naming', points: 14, max: 14, facts: '6 of 6 controls named' },
+        { id: 'unique', points: 10, max: 10, facts: '6 of 6 named controls unique' },
+        { id: 'layout', points: 8, max: 8, facts: '8 of 8 checks clean' },
+        { id: 'runtime', points: 8, max: 8, facts: '0 uncaught errors, 0 console errors, 0 answers with a 5xx status' },
+      ],
+      pages: 2,
+      fixes: [],
+      exitCode: 0,
+    })
+  })
+
+  test('with no mutant that acted kill-rate is 0 on one line, and a mutant that ended in an error is a line of no points', () => {
+    // An outcome this version does not know, as a newer verify may answer, proves nothing either.
+    const errored: VerifyMutant = JSON.parse('{ "name": "skip-action", "outcome": "error" }')
+    const result = scoreSuite([verified(3, ['not_applicable']), { ...verified(9, ['not_applicable']), mutants: [errored] }], [clean])
+    assert.deepEqual(result.parts[1], { id: 'kill-rate', points: 0, max: 35, facts: 'nothing could be proven: no mutant acted, 1 ended in an error' })
+    assert.deepEqual(result.fixes, [
+      { points: 35, where: 'the suite', what: 'No mutant could act, since no test sends a write request or checks the page after an input step. Add a test that saves something and checks it.' },
+      { points: 0, where: 'tests/tasks.retest.ts:9', what: 'The skip-action mutant ended in an error, so it proved nothing. Run retest verify tests/tasks.retest.ts:9 to read why.' },
+    ])
+    assert.equal(result.score, 65)
+  })
+
+  test('the parts round and add up, and every lost point is on a fix line, ranked by points', () => {
+    const tests = [
+      verified(3, ['killed', 'survived'], { baseline: 'warned', warning: 'stale_check' }),
+      verified(9, ['survived', 'killed'], { raw: true }),
+      verified(15, ['killed', 'not_applicable']),
+      verified(21, [], { baseline: 'failed' }),
+    ]
+    const unnamed = { ...other, controls: [...clean.controls, control('button', ''), control('button', '')], console: ['boom'] }
+    const result = scoreSuite(tests, [clean, unnamed], 70)
+    // Strict: 2 of 4 tests, 12.5 rounds to 13. Kill-rate: 3 of 5 mutants. Naming: 2 of the 5 controls of one of two pages
+    // have no name, 14 times 0.8 is 11.2. Runtime: 1 of 3 checks on one of two pages, 8 times 5/6 rounds to 7.
+    assert.deepEqual(result.parts.map(({ points, facts }) => [points, facts]), [
+      [13, '2 of 4 tests strict, 1 failed'],
+      [21, '3 of 5 mutants killed'],
+      [11, '6 of 8 controls named'],
+      [10, '6 of 6 named controls unique'],
+      [8, '8 of 8 checks clean'],
+      [7, '0 uncaught errors, 1 console error, 0 answers with a 5xx status'],
+    ])
+    assert.equal(result.score, 70)
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.fixes.reduce((sum, fix) => sum + fix.points, 0), 100 - result.score)
+    assert.deepEqual(result.fixes.map(({ points, where }) => [points, where]), [
+      [7, 'tests/tasks.retest.ts:3'],
+      [7, 'tests/tasks.retest.ts:9'],
+      [6, 'tests/tasks.retest.ts:3'],
+      [6, 'tests/tasks.retest.ts:9'],
+      [3, other.url],
+      [1, other.url],
+    ])
+    // The survivors lead on points; of two lines with equal points, the one its part lists first stays first.
+    assert.deepEqual(result.fixes.slice(0, 2).map(({ what }) => what), [
+      'The test still passes when getByRole(\'button\', { name: \'Add\' }).click() sends nothing. Check what this step changes, not what the page showed before it.',
+      'The test still passes when POST /api/tasks answers 500. Check what the server kept, such as the record after a reload.',
+    ])
+    assert.equal(result.fixes[2]?.what, 'The test passed with the warning stale_check. Run it with retest run to read why, and fix it.')
+    assert.equal(result.fixes[3]?.what, 'The test uses { raw: true }, so no rule checks its steps. Write them with the test API.')
+    assert.equal(scoreSuite(tests, [clean, unnamed], 71).exitCode, 1)
   })
 })

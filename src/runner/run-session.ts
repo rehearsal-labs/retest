@@ -1804,6 +1804,7 @@ export class RunSession {
     // The test is known as running only while its body runs, as before: a browser lost while it settles is the
     // next test's problem, not this one's.
     const active = { running, browsers: pages.map(({ browser }) => browser) }
+    const watched = this.#mutation !== undefined && 'facts' in this.#mutation ? await this.#mutation.watch?.(pages.map(({ page }) => page), (text) => this.#redactor.redact(text)) : undefined
     this.#running.add(active)
     let report: BodyReport
     try {
@@ -1813,6 +1814,7 @@ export class RunSession {
     }
     await running.settle(this.#settleBudget())
     if (mutation !== undefined && this.#mutation !== undefined && 'facts' in this.#mutation) this.#mutation.facts.set(mutationKey(id, variant), mutation.facts((text) => this.#redactor.redact(text)))
+    await watched?.(mutationKey(id, variant), report.failure === undefined)
     return { report, running, popups }
   }
 
