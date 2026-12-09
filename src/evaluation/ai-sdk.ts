@@ -471,7 +471,7 @@ async function loadPackage(load: AiSdkPackageLoader, name: AiSdkPackageName, pro
 }
 
 // Node names what it could not find, which may be a package the asked one imports, such as zod beside @ai-sdk/azure.
-function missingPackage(name: AiSdkPackageName, provider: AiSdkProvider, message: string): string {
+export function missingPackage(name: AiSdkPackageName, provider: AiSdkProvider, message: string): string {
   const named = /Cannot find (?:package|module) '([^']+)'/.exec(message)?.[1]
   const install = `Install ai@^7 and ${aiSdkProviders[provider]}@^4 in the project that runs Retest.`
   if (named === undefined) return `The AI SDK judge could not load the package ${name}: ${message}`

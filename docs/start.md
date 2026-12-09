@@ -124,7 +124,7 @@ npx retest doctor
 - Clicks a button on a blank page of its own in each browser, then takes a picture, within the action timeout (10 s by default). An emulated phone gets a tap. No app page is touched. A browser that fails this is a problem, since its tests would fail the same way. The line says what failed and which browser to try.
 - Starts and stops each app's `start` server (or checks that `baseUrl` answers).
 - Verifies that every `env()` secret variable is set and valid.
-- Verifies that each judge's `env()` credential is set, as a run reads it. It never shows the value and never calls the model.
+- Verifies that each judge's `env()` credential is set, as a run reads it, and that a `retest/evaluation/ai-sdk` judge's packages are installed. It never shows the value and never calls the model.
 - Checks the installed Xcode for each iOS simulator or macOS target that a pinned executor drives, as a run checks it.
 - Checks pinned build checksums and macOS Screen Recording permission when a macOS app is configured.
 - Checks Playwright's `ffmpeg` when the config records an app.
