@@ -36,7 +36,7 @@ import { holdChromeSession } from './chrome-capture.ts'
 import { closedReason, connectionEnded, connectionRefused, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal, noteContextOptions } from './runtime-context.ts'
-import { firefoxPreferences } from './runtime-firefox.ts'
+import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
 import { withoutConsole } from './runtime-console.ts'
 import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, removeSingletonFolder, singletonFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
@@ -217,6 +217,10 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   try {
     const browser = await type.connect(server.wsEndpoint(), { timeout: budget.commandTimeoutMs })
     const reading = await readBrowser(browser, options.engine, budget)
+    // The page that reading opened and closed set off Firefox's first session save; every later one waits out the run.
+    if (options.engine === 'firefox' && !(await firstSessionSave(child.spawnargs, Math.min(firstSaveWaitMs, budget.remainingMs)))) {
+      note(`Firefox's session store made no first save within ${firstSaveWaitMs} ms of the launch, so a later save could write the addresses of pages a test closed into its profile.`)
+    }
     // A channel's program, and Chromium's, which may be its headless shell, are the ones Playwright found and started.
     const started = options.channel !== undefined || options.engine === 'chromium'
     const executablePath = options.executablePath ?? (started ? child.spawnfile : type.executablePath())
