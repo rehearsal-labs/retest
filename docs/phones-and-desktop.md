@@ -63,9 +63,54 @@ desk: {
 
 - **Finders:** `getByTestId` (accessibility identifier), `getByRole`, `getByLabel`, `getByText`, chaining, `first`, `last`, `nth`. CSS, placeholders, frames and web navigation are refused.
 - **Actions:** `tap` (iOS), `click` (macOS), `fill`, `press`, `scroll`. iOS also exposes `swipe`, `keyboard.wait()`, `keyboard.dismiss()`, `keyboard.dismissFirstRunCard()`, and both expose `alert.accept(label)` and `alert.dismiss(label)` (these helpers are tested against a stand-in only, not yet checked on real targets).
-- **Matchers:** `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toHaveText`, `toHaveValue`, `toBeSelected`, `toHaveCount` (with `.not`). Text checks on editable fields are refused; use `toHaveValue`.
+- **Matchers:** `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toHaveText`, `toHaveValue`, `toBeSelected`, `toHaveCount` (with `.not`), and `toMatchAriaSnapshot` (see below). Text checks on editable fields are refused; use `toHaveValue`.
 - **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values stay out of native tools and app environments. An iPhone secure field shows the last typed character for a moment; Retest treats the field as hidden.
 - **Isolation:** each iOS test creates and deletes its own fresh simulator. macOS apps keep their app data and keychain; pass `-reset` if your app supports it.
+
+### ARIA snapshots on phones and Mac apps
+
+`toMatchAriaSnapshot()` on a phone or Mac app's locator works as on a web page. It uses the same lines, `/pattern/` matching, `--update-snapshots` baselines at `__snapshots__/<test-file>/<name>.aria.yml`, and line diff. Retest builds the tree from the app's accessibility tree, in the lines Playwright's `ariaSnapshot()` writes.
+
+```ts
+await expect(phone.getByRole('list')).toMatchAriaSnapshot('sign-in')
+await expect(phone.getByTestId('service-status')).toMatchAriaSnapshot(`
+  - text: /^Connected to /
+`)
+```
+
+| Target | `toMatchAriaSnapshot()` |
+| --- | --- |
+| iOS simulator apps, WebDriverAgent | Checked on an iOS 26.5 simulator with Xcode 27.0 (27A266a) and WebDriverAgent 16.13.6 |
+| iOS simulator apps, `agent-device` | Not yet checked on a simulator |
+| macOS apps | Unit-tested against a tree in the shape the Mac driver reads; **not yet checked** on a real Mac app |
+| Android apps | Unit-tested against a recorded tree; **not yet checked** on an emulator or device |
+
+Each element type shows under one role, a role `getByRole` finds it by:
+
+| Role | iOS | macOS | Android |
+| --- | --- | --- | --- |
+| `button` | Button | Button | Button |
+| `link` | Link | Link | none |
+| `textbox` | TextField, SecureTextField, TextView | TextField, SecureTextField, TextView | TextField, SecureTextField |
+| `searchbox` | SearchField | SearchField | none |
+| `- text:` line | StaticText | StaticText | StaticText |
+| `switch` | Switch, Toggle | Switch, Toggle | Switch, Toggle |
+| `checkbox` | none | CheckBox | CheckBox |
+| `radio` | none | RadioButton | RadioButton |
+| `slider` | Slider | Slider | Slider |
+| `img` | Image | Image | Image |
+| `heading` | a named element with the `Header` trait | none | none |
+| `list` | Table, CollectionView | Table, Outline, CollectionView | CollectionView |
+| `cell` | Cell | Cell | none |
+| `tab`, `tablist` | Tab, TabBar | Tab, TabGroup | none |
+| `alert` | Alert | Alert | none |
+
+- On Android the types are Retest's names for Android's widget classes, such as Button for `android.widget.Button`.
+- An element of any other type shows as `generic` with its name. One with no name is left out, and what it holds shows in its place.
+- A field shows its value and a secure field shows `•••`. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.
+- A switch or checkbox that is on shows `[checked]`, a disabled control `[disabled]`, and a selected one `[selected]`.
+- A secret typed into a field reads as `{{name}}` in the tree, the baseline and the diff.
+- Only a locator takes it. `expect(app)` has no page form on a phone or Mac app.
 
 ## Phones through `agent-device`
 
