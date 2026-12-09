@@ -21,7 +21,7 @@ import { endHolder, holdKernelLock } from './desktop-lock.ts'
 import { freePort, holdPort, isListening, screenStreamRefused, startExecutor, watchExecutor } from './executor-process.ts'
 import { checkXcode, nativePins, refused } from './executors.ts'
 import { appNames, nativeExecutionIdentity, readAppBundle, runtimeIdentity } from './identity.ts'
-import { childEnvironment, commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, recordedIdentity, runCommand } from './processes.ts'
+import { childEnvironment, commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, offExit, onExit, OwnedProcess, processExists, recordedIdentity, runCommand } from './processes.ts'
 import { iosSimulatorResetPolicy } from './reset-policy.ts'
 import { NativeAppSession, NativeError, SerialLane } from './session.ts'
 import { makeOwnedFolder } from './temporary-folders.ts'
@@ -378,7 +378,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
       name = kept?.name ?? name
       Object.assign(created, { udid, kept })
       created.exitHook = simulatorExitHook(udid, created)
-      process.on('exit', created.exitHook)
+      onExit(created.exitHook)
       const booted = kept === undefined ? await bootSimulator(options.tools, udid, bounds()) : undefined
       if (booted !== undefined) return await failStart(booted, created, options)
       const port = options.port ?? (await freePort())
@@ -543,7 +543,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
     problems.push(...(await stopExecutor(this.#client, this.#runner, deadline, this.#lost !== undefined)))
     problems.push(...(this.#kept === undefined ? await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses) : await this.#putAway(this.#kept)))
     problems.push(...(await this.#runner.finishOutput(deadline.commandTimeoutMs)))
-    process.off('exit', this.#lastResort)
+    offExit(this.#lastResort)
     await rm(this.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.folder}: ${errorMessage(error)}`))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
   }
@@ -586,7 +586,7 @@ async function failStart(failure: Failure, created: Created, options: IosRuntime
     if (!Array.isArray(listed)) problems.push(`Retest could not read the result of the unanswered simulator creation: ${listed.message}`)
     else if (listed.some((device) => device.name === orphanName)) problems.push('The unanswered simulator creation left a device whose id was never recorded; Retest did not shut it down or delete it.')
   }
-  if (created.exitHook !== undefined) process.off('exit', created.exitHook)
+  if (created.exitHook !== undefined) offExit(created.exitHook)
   await created.kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
   await rm(created.folder, { recursive: true, force: true }).catch(() => undefined)
   // Only the recorded device's verified removal proves the runtime is free. An unanswered creation or a command

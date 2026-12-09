@@ -21,7 +21,7 @@ import { checkXcode, nativePins, refused } from './executors.ts'
 import { appNames, nativeExecutionIdentity, readAppBundle, readMacosVersion, runtimeIdentity } from './identity.ts'
 import { imageSize } from '../media/playwright-ffmpeg.ts'
 import type { ListedProcess } from './processes.ts'
-import { commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, runCommand } from './processes.ts'
+import { commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, offExit, onExit, runCommand } from './processes.ts'
 import { macosResetPolicy } from './reset-policy.ts'
 import { NativeAppSession, NativeError, SerialLane } from './session.ts'
 import { makeOwnedFolder } from './temporary-folders.ts'
@@ -136,14 +136,14 @@ export class MacosDesktop {
       killRecordedNow(recorded.runnerApps, options.tools)
       lock.releaseNow()
     }
-    process.on('exit', exitHook)
+    onExit(exitHook)
     // Whether xcodebuild may have been started; until then a refusal that lets the lock go has left nothing behind.
     let launching = false
     // A start that could not end what it recorded keeps the lock, which names those processes for the next start.
     const fail = async (failure: Failure, folder?: string, leftRunning: readonly RecordedProcess[] = [], startIdle = false): Promise<DesktopLockRefusal> => {
       if (folder !== undefined) await rm(folder, { recursive: true, force: true })
       if (leftRunning.length > 0) return { ok: false, failure }
-      process.off('exit', exitHook)
+      offExit(exitHook)
       try {
         await lock.release()
       } catch (error) {
@@ -185,7 +185,7 @@ export class MacosDesktop {
         if (deadline.expired || options.signal?.aborted) break
       }
       if (!runner.ok) return await fail(runner.failure, folder, runner.leftRunning, runner.idle === true)
-      process.off('exit', exitHook)
+      offExit(exitHook)
       return { ok: true, desktop: new MacosDesktop({ options, runner, port, os, folder, runnerApps: runner.runnerApps, lock }) }
     } catch (error) {
       return await fail({ class: 'setup_failed', message: `Starting the macOS runner failed: ${errorMessage(error)}` })
@@ -214,7 +214,7 @@ export class MacosDesktop {
         // Throwing here would replace the exit code Retest chose; the next native start's sweep deletes the folder.
       }
     }
-    process.on('exit', this.#lastResort)
+    onExit(this.#lastResort)
     this.#client = new ExecutorClient({ executor: 'mac2', host: '127.0.0.1', port: parts.port })
     this.#stopWatch = watchExecutor(parts.runnerApps.map((entry) => entry.pid), (pid, problem) => {
       if (this.#closing === undefined) this.#lose(problem ?? `The macOS runner app (pid ${pid}) ended.`)
@@ -330,7 +330,7 @@ export class MacosDesktop {
         }
       }
       if (problems.length === 0) {
-        process.off('exit', this.#lastResort)
+        offExit(this.#lastResort)
         await this.#lock.release()
       }
     } finally {

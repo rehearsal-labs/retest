@@ -1087,7 +1087,7 @@ export class RunSession {
     const skip = this.#stopReason ?? place.notRunReason ?? this.#missingState(described, planned.plan)
     if (skip !== undefined) return { result: this.#notRun(described, skip) }
     if (child.exit !== undefined) return { result: this.#notRun(described, endedBeforeTest(child.exit)) }
-    const held = await this.#acquire(described, planned.config)
+    const held = await this.#acquire(described, planned.config, place.worker)
     if (!held.ok) return { result: this.#notRun(described, held.failure) }
     const launched = new Map<string, ReadyTarget>()
     let leftOpen: readonly OwnedBrowser[] = []
@@ -1108,10 +1108,10 @@ export class RunSession {
   // The attempt's needs, from its apps and locks, acquired stage by stage within their bounds, each stage's event
   // written as it is granted. The wait counts against no budget of the test. One that cannot have everything does not
   // run, holding nothing.
-  async #acquire(described: Described, config: RunConfig): Promise<{ ok: true; lease: ResourceLease } | { ok: false; failure: Failure }> {
+  async #acquire(described: Described, config: RunConfig, worker: number): Promise<{ ok: true; lease: ResourceLease } | { ok: false; failure: Failure }> {
     const { testId: holder, attemptId } = described
     const { sessions, timeouts } = this.#options
-    const needs = this.#needs(described, config)
+    const needs = this.#needs(described, config, worker)
     if (!needs.ok) return needs
     const position = this.#lockOrder.get(attemptKey(described)) ?? Number.MAX_SAFE_INTEGER
     const draw = sessions === undefined ? undefined : { budget: sessions.budget, owner: sessions.owner, waitMs: sessions.waitMs ?? timeouts.setup }
@@ -1155,9 +1155,9 @@ export class RunSession {
 
   // The attempt's needs. Reading a data folder's real path and its volume's case rule can fail, and then the attempt does
   // not run: two names for one folder could otherwise hold two leases.
-  #needs({ test, targets }: Described, config: RunConfig): Opened<ResourceNeed[]> {
+  #needs({ test, targets }: Described, config: RunConfig, worker: number): Opened<ResourceNeed[]> {
     try {
-      return { ok: true, value: resourceNeeds({ apps: test.apps, targets, config: config.apps, locks: test.registered.locks ?? [], owner: this.#options.sessions?.owner }) }
+      return { ok: true, value: resourceNeeds({ apps: test.apps, targets, config: config.apps, locks: test.registered.locks ?? [], owner: this.#options.sessions?.owner, worker }) }
     } catch (error) {
       return { ok: false, failure: failure('setup_failed', `Not run: Retest could not read where a data folder of the test is, or whether its disk ignores case: ${errorMessage(error)}`) }
     }

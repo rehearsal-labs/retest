@@ -69,7 +69,7 @@ desk: {
 
 ### Kept simulators
 
-Retest keeps one simulator for each device type and runtime, such as `retest-kept-1 iPhone 17 (26.5)`.
+Retest keeps a simulator for each device type and runtime, such as `retest-kept-1 iPhone 17 (26.5)`.
 It stays on between tests and runs, so a test does not wait for a boot.
 After each test, Retest cleans it for the next test.
 Retest never uses or changes a simulator you made.
@@ -89,12 +89,14 @@ phone: { platform: 'ios-simulator', appPath: './TaskPhone.app', device: 'iPhone 
 
 A kept simulator that does not clean or answer is deleted and made again.
 The run says so in one line: `Retest deleted its kept simulator and made a new one: <reason>`.
-Tests on one device type and runtime take turns on its kept simulator.
-A second Retest process running at the same time keeps its own, such as `retest-kept-2 iPhone 17 (26.5)`.
+Each worker keeps a simulator of its own, so tests on one device type and runtime run side by side, such as on `retest-kept-2 iPhone 17 (26.5)`.
+A second Retest process running at the same time keeps its own too.
 Delete the kept simulators with `npx retest doctor --remove-simulators`. One that a run is using stays.
 
 On one Mac with 14 cores and 36 GB, a small test took 11 to 12 s on a kept simulator and 45 to 59 s on a new one.
 On the same Mac, 12 small tests on six device types took 208 s with 1 worker, 122 s with 2, 98 s with 4 and 66 s with 6, and all passed.
+On the same Mac, 8 small tests on one iPhone took 89 s with 1 worker, 55 to 57 s with 2 and 43 s with 4, and all passed.
+That was once each worker had its simulator. The run that made three new simulators at once loaded the Mac so far that three tests did not start.
 
 ### ARIA snapshots on phones and Mac apps
 

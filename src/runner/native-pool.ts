@@ -39,7 +39,7 @@ import { launchLoggedNativeApp } from '../native/logs.ts'
 import { MacosDesktop } from '../native/macos-app.ts'
 import { listProcesses, systemTools } from '../native/processes.ts'
 import { resetPolicyFor } from '../native/reset-policy.ts'
-import { agentDeviceTarget, nativeRuntimeKey, throughAgentDevice } from '../config/native-targets.ts'
+import { agentDeviceTarget, throughAgentDevice } from '../config/native-targets.ts'
 import { AgentDeviceRuntime } from '../native/agent-device/runtime.ts'
 import { NativeError } from '../native/session.ts'
 import { Deadline } from '../protocol/deadline.ts'
@@ -120,11 +120,13 @@ export class NativePool {
 
   async #ensure(app: string, target: LoadedNativeTarget, owner: SessionOwner, lease: ResourceLease): Promise<Opened<ReadyNativeTarget>> {
     const kind = target.platform === 'macos' ? 'desktop' : 'device'
-    if (lease.attemptId !== owner.attemptId || lease.holder !== owner.testId || !lease.covers.some((part) => part.kind === kind && part.apps.includes(app))) return refused('A native target needs its complete acquired lease before its runtime can start.')
+    const part = lease.covers.find((need) => need.kind === kind && need.apps.includes(app))
+    if (lease.attemptId !== owner.attemptId || lease.holder !== owner.testId || part === undefined) return refused('A native target needs its complete acquired lease before its runtime can start.')
     if (this.#closing || this.#options.signal.aborted) return refused('The native pool is closing.')
     const key = `${owner.attemptId}:${app}`
     if (this.#free.has(key)) return refused('This attempt already opened the native app.')
-    const runtimeKey = nativeRuntimeKey(target)
+    // The lease's key, so each worker's simulator of one device type and runtime is a runtime of its own.
+    const runtimeKey = part.key
     if (this.#runtimeHolders.has(runtimeKey)) return refused('The native resource already has an active runtime. Its session must end before another can open.')
     const hidden = new Set(this.#options.hiddenVariables)
     for (const name of Object.keys(target.environment ?? {})) if (hidden.has(name)) return refused(`The native app cannot receive the hidden variable ${name}.`)

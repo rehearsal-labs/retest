@@ -21,7 +21,7 @@ import { Worker } from 'node:worker_threads'
 import { DesktopLock, takeDesktopLock } from '../../src/native/desktop-lock.ts'
 import { freeOnLoopback, freePort, selectedXcodebuild, watchExecutor, xcodebuildShim } from '../../src/native/executor-process.ts'
 import { ensureExecutorBuild, facebookBsdHeader, folderChecksum, nativePins, pinKey, readBuildRecord, testedToolchains } from '../../src/native/executors.ts'
-import { commandOf, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, readProcessTable, runCommand, systemTools, terminationGraceMs } from '../../src/native/processes.ts'
+import { commandOf, endProblem, endRecorded, exitHooks, killRecordedNow, listProcesses, offExit, OwnedProcess, processExists, readProcessTable, runCommand, systemTools, terminationGraceMs } from '../../src/native/processes.ts'
 import { NativeError } from '../../src/native/session.ts'
 import { makeOwnedFolder, sweepOwnedFolders } from '../../src/native/temporary-folders.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
@@ -218,26 +218,26 @@ describe('native processes', () => {
   })
 
   test('a synchronous process-start failure answers exit 127 without claiming ownership or starting input', macDriver, async (t) => {
-    const before = process.listenerCount('exit')
+    const before = exitHooks.size
     t.mock.method(childProcess, 'spawn', () => { throw new Error('spawn ENOMEM') })
     syncBuiltinESMExports()
     t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
     const result = await runCommand('/bin/echo', ['must not run'], { timeoutMs: 1000 })
     assert.deepEqual(result, { code: 127, signal: null, stdout: '', stderr: 'spawn ENOMEM', timedOut: false, stopped: false, started: false, cleanupProblems: [] })
-    assert.equal(process.listenerCount('exit'), before, 'a process that never started has no ownership exit hook')
+    assert.equal(exitHooks.size, before, 'a process that never started has no ownership exit hook')
   })
 
   test('a long-running process stops its recorded descendants, and its exit hook goes with them', macDriver, async (t) => {
     const tool = await grandchildTool(t)
-    const before = process.listenerCount('exit')
+    const before = exitHooks.size
     const owned = await OwnedProcess.start({ command: tool.path, args: [], logFile: join(dirname(tool.path), 'log', 'process.log') })
-    assert.equal(process.listenerCount('exit'), before + 1)
+    assert.equal(exitHooks.size, before + 1)
     assert.equal(await startedBefore(tool, owned.exited), 'started', 'the tool started its grandchild before it ended')
     const grandchild = await tool.grandchild()
     assert.deepEqual(await owned.stop(0), [])
     assert.notEqual(owned.exit, undefined)
     assert.equal(processExists(grandchild), false)
-    assert.equal(process.listenerCount('exit'), before)
+    assert.equal(exitHooks.size, before)
   })
 
   test('a tool sees neither hidden variables nor an inherited TEST_RUNNER_ variable, and sees what it is given', macDriver, async (t) => {
@@ -347,11 +347,11 @@ describe('native processes', () => {
   test('a process group that ends on its own takes its exit hook with it', macDriver, async (t) => {
     const folder = await mkdtemp(join(tmpdir(), 'retest-native-processes-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
-    const before = process.listenerCount('exit')
+    const before = exitHooks.size
     const owned = await OwnedProcess.start({ command: '/bin/sh', args: ['-c', 'exit 0'], logFile: join(folder, 'process.log') })
     await owned.waitForExit(5000)
-    for (let tries = 0; tries < 50 && process.listenerCount('exit') > before; tries += 1) await sleep(20)
-    assert.equal(process.listenerCount('exit'), before, 'no hook is left to signal a group id that is gone')
+    for (let tries = 0; tries < 50 && exitHooks.size > before; tries += 1) await sleep(20)
+    assert.equal(exitHooks.size, before, 'no hook is left to signal a group id that is gone')
   })
 
   test('malformed recorded pids and blank commands permit no reading or destructive signal', async (t) => {
@@ -463,7 +463,7 @@ describe('native processes', () => {
     const state = { processes: options.initialAbsent === true || options.initialReadFails === true ? [] : [root, descendant], failRead: false }
     const signals: { pid: number; signal: NodeJS.Signals | 0 }[] = []
     let first = true
-    const before = new Set(process.listeners('exit'))
+    const before = new Set(exitHooks)
     const logFile = join(folder, 'output.log')
     const owned = new OwnedProcess(child, logFile, openSync(logFile, 'a', 0o600), {
       command: '/owned/executor', args: [], logFile, temporaryFolders: [temporary],
@@ -477,7 +477,7 @@ describe('native processes', () => {
         signal: (pid, signal) => { signals.push({ pid, signal }) },
       },
     })
-    const [hook, removeHook] = process.listeners('exit').filter((listener) => !before.has(listener))
+    const [hook, removeHook] = [...exitHooks].filter((listener) => !before.has(listener))
     assert.ok(hook)
     assert.ok(removeHook)
     let closed = false
@@ -507,11 +507,11 @@ describe('native processes', () => {
   test('native exit cleanup reads ownership again and never signals a changed descendant or a numeric group', async (t) => {
     const fake = await fakeOwnedProcess(t)
     fake.state.failRead = true
-    fake.hook(0)
+    fake.hook()
     assert.deepEqual<typeof fake.signals>(fake.signals, [], 'a failed host reading authorizes no exit-hook signal')
     fake.state.failRead = false
     fake.state.processes = [fake.root, { ...fake.descendant, startedAt: 'another-birth' }]
-    fake.hook(0)
+    fake.hook()
     assert.deepEqual(fake.signals, [{ pid: fake.root.pid, signal: 'SIGKILL' }])
     assert.ok(fake.signals.every((entry) => entry.pid > 0), 'each signal addresses a verified positive pid')
   })
@@ -625,7 +625,7 @@ describe('native processes', () => {
     const problems = await fake.owned.finishOutput(1)
     assert.match(problems.join(' '), /remain|ownership could not be verified/)
     assert.equal(await readFile(join(fake.temporary, 'fixture'), 'utf8'), 'retained fixture')
-    fake.hook(0)
+    fake.hook()
     assert.deepEqual(fake.signals, [], 'group membership is never signal authority')
     fake.state.processes = []
     await fake.waitClosed()
@@ -851,7 +851,7 @@ describe('native processes', () => {
   test('the exit hook deletes the temporary output even while members of the group remain', async (t) => {
     const fake = await fakeOwnedProcess(t)
     fake.state.processes = [fake.root, fake.descendant, { ...fake.descendant, pid: fake.descendant.pid + 1, parentPid: 1, startedAt: 'unrecorded-birth' }]
-    fake.removeHook(0)
+    fake.removeHook()
     assert.equal(await readFile(join(fake.temporary, 'fixture'), 'utf8').catch(() => 'absent'), 'absent')
   })
 
@@ -931,7 +931,7 @@ describe('native processes', () => {
     const calls: string[] = []
     let cleaning = false
     const logFile = join(folder, 'output.log')
-    const before = new Set(process.listeners('exit'))
+    const before = new Set(exitHooks)
     const owned = new OwnedProcess(child, logFile, openSync(logFile, 'a', 0o600), {
       command: '/owned/executor', args: [], logFile,
       ownershipSystem: {
@@ -957,7 +957,7 @@ describe('native processes', () => {
     } finally {
       cleaning = false; entries = []
       if (child.exitCode === null) { Object.defineProperty(child, 'exitCode', { value: 0, configurable: true }); child.emit('exit', 0, null); child.emit('close', 0, null) }
-      for (const hook of process.listeners('exit')) if (!before.has(hook)) process.off('exit', hook)
+      for (const hook of [...exitHooks]) if (!before.has(hook)) offExit(hook)
       await owned.finishOutput(1000)
     }
   })

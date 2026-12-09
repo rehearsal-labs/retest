@@ -129,7 +129,7 @@ After each test, Retest asks `ready` again with a 1 s limit. No answer ends the 
 Before Retest opens a page or starts an app for a test, the test takes what it needs in this order:
 
 1. Named `locks` declared on the test/describe (scoped to one run).
-2. Shared machine resources: macOS desktop, iOS simulator, Android device, or Electron `userDataDir` (shared across runs in the same process; macOS desktop, Android devices and native network log files also lock across processes). An iOS target takes the simulator Retest keeps for its device type and runtime, or a new one with `fresh: true` ([Kept simulators](../phones-and-desktop.md#kept-simulators)).
+2. Shared machine resources: macOS desktop, iOS simulator, Android device, or Electron `userDataDir` (shared across runs in the same process; macOS desktop, Android devices and native network log files also lock across processes). An iOS target takes a simulator Retest keeps for its device type and runtime, one for each worker, or a new one with `fresh: true` ([Kept simulators](../phones-and-desktop.md#kept-simulators)).
 3. Host `SessionBudget` slots (when running via `runFiles` with `sessions`).
 
 Wait times do not consume the test timeout. Resources are released in reverse order on exit; if cleanup does not free a desktop, simulator or `userDataDir` within the cleanup timeout, a `lease.expired` event is recorded and the resource stays held. An Android device that `agent-device` no longer lists as running is freed at once, and the tests left for it are marked not run.

@@ -24,7 +24,7 @@ import { readAppBundle, runtimeIdentity } from '../identity.ts'
 import { worst } from '../input.ts'
 import type { KeptSimulator } from '../ios-simulator.ts'
 import { bootSimulator, cleanSimulator, createSimulator, deleteSimulator, installOnSimulator, resolveSimulatorTarget, shutdownSimulator, simulatorAppProcesses, simulatorScreenshot, sweepOrphanedSimulators, takeKeptSimulator } from '../ios-simulator.ts'
-import { childEnvironment, describeCommand, listProcesses, runCommand } from '../processes.ts'
+import { childEnvironment, describeCommand, listProcesses, offExit, onExit, runCommand } from '../processes.ts'
 import { NativeError } from '../session.ts'
 import { makeOwnedFolder, sweepOwnedFolders } from '../temporary-folders.ts'
 import { AgentDeviceInteraction } from './interaction.ts'
@@ -233,7 +233,7 @@ export class AgentDeviceRuntime {
     if (kept !== undefined) await cleanSimulator(this.#options.tools, kept.udid, this.#bundle.bundleId, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
     await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     await rm(this.#platform.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Retest could not remove agent-device's state folder ${this.#platform.folder}: ${errorMessage(error)}`))
-    if (this.#platform.kind === 'ios') process.removeListener('exit', this.#platform.exitHook)
+    if (this.#platform.kind === 'ios') offExit(this.#platform.exitHook)
     // A device this runtime could not close cleanly stays locked until this process ends.
     else if (problems.length === 0) await endHolder(this.#platform.lock).catch((error: unknown) => problems.push(errorMessage(error)))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
@@ -380,7 +380,7 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
       // Throwing here would replace the exit code Retest chose.
     }
   }
-  process.on('exit', exitHook)
+  onExit(exitHook)
   const undo = async (failure: Failure, host?: AgentDeviceHost): Promise<StartFailure> => {
     const problems: string[] = []
     if (host !== undefined) {
@@ -394,7 +394,7 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
     if (gone !== undefined) problems.push(gone.message)
     await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     await rm(folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(errorMessage(error)))
-    process.removeListener('exit', exitHook)
+    offExit(exitHook)
     if (problems.length > 0) return { ok: false, failure: { ...failure, details: { ...failure.details, also: options.redact(problems.join(' ')) } } }
     return { ok: false, failure, cleaned: true }
   }

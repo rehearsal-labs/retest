@@ -458,6 +458,16 @@ describe('the table one process shares', () => {
     assert.equal(refused.failure.details?.['heldBy'], undefined)
     assert.ok(!JSON.stringify(refused.failure).includes('run one'))
   })
+
+  test('each worker holds a simulator of its own for one device type and runtime, while the desktop stays one', async () => {
+    const shared = tables()
+    const onWorker = (worker: number, app: string): ResourceNeed[] => resourceNeeds({ apps: [app], targets: { phone: 'ios', mac: 'macos' }, config, locks: [], worker })
+    assert.notEqual(onWorker(0, 'phone')[0]?.key, onWorker(1, 'phone')[0]?.key)
+    assert.equal(onWorker(0, 'mac')[0]?.key, onWorker(1, 'mac')[0]?.key)
+    const leases = await Promise.all([0, 1].map(async (worker) => leaseOf(await ask(shared, { attemptId: `a${worker}`, holder: `worker ${worker}`, position: worker, needs: onWorker(worker, 'phone') }))))
+    assert.equal(held(shared), 2, 'both run at once')
+    assert.deepEqual(leases.map((lease) => lease.covers[0]?.name), ['iPhone 17 (iOS 26.5)', 'iPhone 17 (iOS 26.5)'], 'a record names the device type and runtime')
+  })
 })
 
 describe('a lease', () => {
