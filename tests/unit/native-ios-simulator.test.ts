@@ -258,6 +258,31 @@ test('new kept simulators are made one at a time, and one that exists is taken w
   await nothingLeft(setup.fake)
 })
 
+test('a worker that waits longer than its setup timeout for its turn to make a simulator still starts', darwinOnly, async (t) => {
+  const locks = join(await ownHome(t), 'Library', 'Caches', 'retest', 'simulators')
+  const setup = await setUp(t)
+  await mkdir(locks, { recursive: true })
+  const turn = await holdKernelLock({ path: join(locks, 'making.lock'), tools: setup.fake.tools, name: 'making lock' })
+  assert.ok(turn.ok)
+  if (!turn.ok) return
+  // Another worker makes its simulator for longer than this start's whole setup timeout: the clock runs 40 s ahead.
+  const realNow = performance.now.bind(performance)
+  let ahead = 0
+  t.mock.method(performance, 'now', () => realNow() + ahead)
+  const waiting = start(setup, { fresh: false, timeoutMs: 30_000 })
+  // Two lists resolve the target, one sweeps, and the fourth looks for the kept simulator before its turn to make one.
+  while ((await simctlCalls(setup.fake)).filter((call) => call === 'list').length < 4) await sleep(50)
+  await sleep(300)
+  ahead = 40_000
+  await endHolder(turn.holder)
+  const started = await waiting
+  assert.ok(started.ok, started.ok ? '' : started.failure.message)
+  if (!started.ok) return
+  await started.runtime.close(30_000)
+  assert.deepEqual((await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 })).problems, [])
+  await nothingLeft(setup.fake)
+})
+
 test('a runtime that is not in the tested set fails setup before anything is created', darwinOnly, async (t) => {
   const setup = await setUp(t, { runtimes: [{ version: '26.5', build: '23F99' }] })
   const started = await start(setup)

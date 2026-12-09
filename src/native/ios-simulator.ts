@@ -244,18 +244,22 @@ const keptLock = (name: string): string => join(homedir(), 'Library', 'Caches', 
 
 /**
  * A simulator Retest keeps between tests and runs, held by this process until `release`. `replaced` says why it is new.
- * `made` lets the next new one be made, once this one has its first install; `release` calls it too.
+ * `made` lets the next new one be made, once this one has its first install; `release` calls it too. `waitedMs` is how
+ * long the start waited for its turn to make one.
  */
-export type KeptSimulator = { readonly name: string; readonly udid: string; readonly replaced?: string; readonly made: () => Promise<void>; readonly release: () => Promise<void> }
+export type KeptSimulator = { readonly name: string; readonly udid: string; readonly replaced?: string; readonly waitedMs: number; readonly made: () => Promise<void>; readonly release: () => Promise<void> }
 
 // New kept simulators are made one at a time, by a run's workers and by other processes: several first boots at once
-// loaded a 14-core Mac so far that tests did not start. One that exists is taken without waiting.
-async function takeTurnToMake(tools: NativeTools, bounds: RequestBounds): Promise<{ readonly ok: true; readonly made: () => Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
+// loaded a 14-core Mac so far that tests did not start. One that exists is taken without waiting. The wait has no time
+// limit, so the last of a run's workers does not fail setup for its place in line: each maker holds the turn only
+// within its own setup timeout.
+async function takeTurnToMake(tools: NativeTools, signal: AbortSignal | undefined): Promise<{ readonly ok: true; readonly made: () => Promise<void>; readonly waitedMs: number } | { readonly ok: false; readonly failure: Failure }> {
   const take = (): ReturnType<typeof holdKernelLock> => holdKernelLock({ path: keptLock('making'), tools, name: 'simulator making lock' })
+  const waiting = performance.now()
   let held = await take()
-  for (const until = performance.now() + bounds.timeoutMs; !held.ok && held.reason === 'held' && bounds.signal?.aborted !== true && performance.now() < until; ) held = await sleep(1000).then(take)
-  if (held.ok) return { ok: true, made: () => endHolder(held.holder) }
-  return refused(held.reason === 'held' ? `Retest makes new simulators one at a time, and another was still being made after ${bounds.timeoutMs} ms.` : held.reason)
+  while (!held.ok && held.reason === 'held' && signal?.aborted !== true) held = await sleep(1000).then(take)
+  if (held.ok) return { ok: true, made: () => endHolder(held.holder), waitedMs: performance.now() - waiting }
+  return refused(held.reason === 'held' ? 'The run stopped while it waited for its turn to make a new simulator.' : held.reason)
 }
 
 /** Takes the first kept simulator no other process holds, booted and cleaned, or makes one. One that does not clean is made again. */
@@ -269,11 +273,11 @@ export async function takeKeptSimulator(tools: NativeTools, spec: { readonly dev
     const taken = await bootKept(tools, name, spec, bounds)
     if (!taken.ok) return await endHolder(held.holder).then(() => taken)
     const made = taken.made ?? (async () => undefined)
-    return { ok: true, kept: { name, udid: taken.udid, ...(taken.replaced === undefined ? {} : { replaced: taken.replaced }), made, release: () => made().then(() => endHolder(held.holder)) } }
+    return { ok: true, kept: { name, udid: taken.udid, ...(taken.replaced === undefined ? {} : { replaced: taken.replaced }), waitedMs: taken.waitedMs ?? 0, made, release: () => made().then(() => endHolder(held.holder)) } }
   }
 }
 
-async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeof takeKeptSimulator>[1], bounds: RequestBounds): Promise<{ readonly ok: true; readonly udid: string; readonly replaced?: string; readonly made?: () => Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
+async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeof takeKeptSimulator>[1], bounds: RequestBounds): Promise<{ readonly ok: true; readonly udid: string; readonly replaced?: string; readonly made?: () => Promise<void>; readonly waitedMs?: number } | { readonly ok: false; readonly failure: Failure }> {
   const listed = await listSimulators(tools, bounds)
   if (!Array.isArray(listed)) return { ok: false, failure: listed }
   let replaced: string | undefined
@@ -285,13 +289,13 @@ async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeo
     if (gone !== undefined) return { ok: false, failure: { ...problem, details: { also: gone.message } } }
     replaced = problem.message
   }
-  const turn = await takeTurnToMake(tools, bounds)
+  const turn = await takeTurnToMake(tools, bounds.signal)
   if (!turn.ok) return turn
   const created = await createSimulator(tools, { name, deviceType: spec.deviceType.identifier, runtime: spec.runtime.identifier }, bounds)
   if (!created.ok) return await turn.made().then(() => created)
   const booted = await bootSimulator(tools, created.udid, bounds)
   if (booted !== undefined) return await turn.made().then(() => ({ ok: false as const, failure: booted }))
-  return { ok: true, udid: created.udid, made: turn.made, ...(replaced === undefined ? {} : { replaced }) }
+  return { ok: true, udid: created.udid, made: turn.made, waitedMs: turn.waitedMs, ...(replaced === undefined ? {} : { replaced }) }
 }
 
 /**
@@ -363,7 +367,8 @@ export class IosSimulatorRuntime implements NativeRuntime {
   static async start(options: IosRuntimeOptions): Promise<{ readonly ok: true; readonly runtime: IosSimulatorRuntime } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }> {
     options = { ...options, tools: { ...options.tools, hiddenVariables: options.hiddenVariables ?? options.tools.hiddenVariables, redact: options.redact ?? options.tools.redact } }
     const pins = options.pins ?? nativePins
-    const deadline = new Deadline(options.timeoutMs)
+    const startedAt = performance.now()
+    let deadline = new Deadline(options.timeoutMs, { startedAt })
     const bounds = (): RequestBounds => ({ timeoutMs: deadline.commandTimeoutMs, signal: options.signal })
     if (process.platform !== 'darwin') return idle(refused('iOS simulator apps need macOS with Xcode.'))
     if (options.build.executor !== 'webdriveragent') return idle(refused(`An iOS simulator runtime needs a WebDriverAgent build, not ${options.build.executor}.`))
@@ -397,6 +402,8 @@ export class IosSimulatorRuntime implements NativeRuntime {
       const kept = 'kept' in simulator ? simulator.kept : undefined
       const udid = 'kept' in simulator ? simulator.kept.udid : simulator.udid
       name = kept?.name ?? name
+      // The wait for a turn to make the simulator does not count against setup; the making does.
+      if (kept !== undefined) deadline = new Deadline(options.timeoutMs, { startedAt: startedAt + kept.waitedMs })
       Object.assign(created, { udid, kept })
       created.exitHook = simulatorExitHook(udid, created)
       onExit(created.exitHook)

@@ -101,6 +101,7 @@ On the same Mac, 8 small tests on one iPhone took 89 s with 1 worker, 55 to 57 s
 That was once each worker had its simulator.
 Retest makes new kept simulators one at a time, about 40 s each.
 A worker whose simulator exists does not wait for that.
+The wait for a turn does not count against the setup timeout; the making does.
 The first run with 4 workers took 195 s, and 6 of 8 tests passed.
 Each first boot still loaded the Mac, up to a load of 547.
 Two tests failed where Retest could not read the Mac's processes in time.
