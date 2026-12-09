@@ -140,9 +140,9 @@ describe('init in a new project', () => {
       [
         "import { expect, test } from 'retest'",
         '',
-        "test('shows the home page', async ({ page }) => {",
+        "test('loads the home page', async ({ page }) => {",
         "  await page.goto('/')",
-        "  await expect(page.getByRole('main')).toBeVisible()",
+        "  await expect(page.locator('body')).toBeAttached()",
         '})',
         '',
       ].join('\n'),

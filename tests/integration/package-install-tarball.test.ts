@@ -461,7 +461,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     const run = await runRetest(t, { files: [], cwd: initialized, browser: false, command: [bin, ...before], baseUrl: app.url })
     assert.equal(run.exit.code, 0, run.stderr)
     assertStdoutIsEvents(run)
-    assert.equal(testNamed(run, 'shows the home page').status, 'passed')
+    assert.equal(testNamed(run, 'loads the home page').status, 'passed')
 
     await writeFiles(initialized, { 'tests/governed.retest.ts': `import { test } from '${packageName}'\nimport { gone } from './gone'\n\ntest('never loads', async () => {\n  gone()\n})\n` })
     const listed = await runProgram(bin, [...before, 'list', 'tests/governed.retest.ts'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
