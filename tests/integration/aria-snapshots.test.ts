@@ -13,17 +13,23 @@ import { engineUnderTest } from './engines.ts'
 // --update-snapshots, the refusals, secrets and password fields in trees and diffs, and a Playwright file.
 
 const email = 'sam@example.test'
+// A token Playwright writes escaped in double quotes, and a note whose line break and double space it joins.
+const token = 'x: "y" \\ z'
+const note = 'line one\nline  two'
 const pages = {
   '/': '<main><h2>Checkout</h2><p>Order 4821</p><button>Pay $49</button></main>',
   '/late': `<main><h2>Checkout</h2><p>Order 4821</p></main><script>setTimeout(() => document.querySelector('main').insertAdjacentHTML('beforeend', '<button>Pay $49</button>'), 600)</script>`,
   '/changed': '<main><h2>Checkout</h2><p>Order 4821</p><button>Pay $59</button></main>',
-  '/form': `<main><label>Email <input id="email"></label><label>Password <input id="password" type="password"></label><p id="account"></p></main>
+  '/form': `<main><label>Email <input id="email"></label><label>Password <input id="password" type="password"></label><label>PIN <input id="pin" type="password" role="searchbox"></label>
+<label>Token <input id="token"></label><label>Note <textarea id="note"></textarea></label><p id="account"></p></main>
 <script>document.getElementById('email').addEventListener('input', (event) => { document.getElementById('account').textContent = 'Account ' + event.target.value })</script>`,
+  // 150 items, past 4,096 characters, with item 140 changed.
+  '/long': `<ul>${Array.from({ length: 150 }, (_, index) => `<li>Item number ${index} of the long list${index === 140 ? ', changed' : ''}</li>`).join('')}</ul>`,
 }
 
 const tree = ['- main:', '  - heading "Checkout" [level=2]', '  - paragraph: Order 4821', '  - button "Pay $49"']
 
-const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const tests = `import { expect, secret, test, type Page } from 'retest'
 
 test('an inline snapshot matches once the page shows it', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/late')
@@ -65,18 +71,30 @@ test('a changed page fails against its baseline', { apps: ['web'] }, async ({ we
   await expect(web).toMatchAriaSnapshot('checkout', { timeout: 1000 })
 })
 
-test('a typed secret matches its baseline by name', { apps: ['web'] }, async ({ web }) => {
+async function fillForm(web: Page): Promise<void> {
   await web.goto('/form')
   await web.getByLabel('Email').fill(secret('email'))
   await web.getByLabel('Password').fill('typed-in-plain')
+  await web.getByLabel('PIN').fill('pin-in-plain')
+  await web.getByLabel('Token').fill(secret('token'))
+  await web.getByLabel('Note').fill(secret('note'))
   await expect(web.getByText(/^Account /)).toBeVisible()
+}
+
+test('a typed secret matches its baseline by name', { apps: ['web'] }, async ({ web }) => {
+  await fillForm(web)
   await expect(web.getByRole('main')).toMatchAriaSnapshot('form')
 })
 
 test('a typed secret stays hidden in a diff', { apps: ['web'] }, async ({ web }) => {
-  await web.goto('/form')
-  await web.getByLabel('Email').fill(secret('email'))
+  await fillForm(web)
   await expect(web.getByRole('main')).toMatchAriaSnapshot('- main', { timeout: 1000 })
+})
+
+test('a long tree fails with its difference shown', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/long')
+  const items = Array.from({ length: 150 }, (_, index) => '  - listitem: Item number ' + index + ' of the long list')
+  await expect(web.getByRole('list')).toMatchAriaSnapshot(['- list:', ...items].join('\\n'), { timeout: 1000 })
 })
 
 test('.not is refused', { apps: ['web'] }, async ({ web }) => {
@@ -100,11 +118,11 @@ describe('ARIA snapshots', () => {
   async function project(t: TestContext): Promise<string> {
     const { url } = await servePages(t, pages)
     const web = engine.target(`baseUrl: ${JSON.stringify(url)}`)
-    return writeProject(t, { 'retest.config.ts': configSource(`{ apps: { web: ${web} }, secrets: { email: env('RETEST_ARIA_EMAIL') } }`), [file]: tests })
+    return writeProject(t, { 'retest.config.ts': configSource(`{ apps: { web: ${web} }, secrets: { email: env('RETEST_ARIA_EMAIL'), token: env('RETEST_ARIA_TOKEN'), note: env('RETEST_ARIA_NOTE') } }`), [file]: tests })
   }
 
   function run(t: TestContext, root: string, grep: string, more: { args?: string[]; reporter?: 'human' | 'agent' } = {}): Promise<FinishedRun> {
-    return runProject(t, root, { timeouts, args: ['--grep', grep, ...(more.args ?? [])], env: { RETEST_ARIA_EMAIL: email }, ...(more.reporter === undefined ? {} : { reporter: more.reporter }) })
+    return runProject(t, root, { timeouts, args: ['--grep', grep, ...(more.args ?? [])], env: { RETEST_ARIA_EMAIL: email, RETEST_ARIA_TOKEN: token, RETEST_ARIA_NOTE: note }, ...(more.reporter === undefined ? {} : { reporter: more.reporter }) })
   }
 
   function failed(finished: FinishedRun, name: string): EventOf<'assertion.failed'> {
@@ -169,14 +187,35 @@ describe('ARIA snapshots', () => {
     const updated = await run(t, root, 'matches its baseline by name', { args: ['--update-snapshots'] })
     assert.equal(updated.exit.code, 0, updated.stdout + updated.stderr)
     const saved = readFileSync(join(root, form), 'utf8')
-    assert.equal(saved, '- main:\n  - text: Email\n  - textbox "Email": {{email}}\n  - text: Password\n  - textbox "Password": •••\n  - paragraph: Account {{email}}\n')
+    const fields = ['- text: Email', '- textbox "Email": {{email}}', '- text: Password', '- textbox "Password": •••', '- text: PIN', '- searchbox "PIN": •••', '- text: Token', '- textbox "Token": "{{token}}"', '- text: Note', '- textbox "Note": {{note}}']
+    assert.equal(saved, `- main:\n${[...fields, '- paragraph: Account {{email}}'].map((line) => `  ${line}\n`).join('')}`, 'a password field of any role shows no value')
 
     const compared = await run(t, root, '/by name|hidden in a diff/', { reporter: 'agent' })
     assert.equal(compared.exit.code, 1, compared.stderr)
     assert.match(compared.stdout, /\+ {3}- paragraph: Account \{\{email\}\}/)
+    assert.match(compared.stdout, /\+ {3}- textbox "Token": "\{\{token\}\}"\n/)
+    // Each value as typed, and as Playwright writes it in a tree: escaped in double quotes, or its whitespace joined.
+    const values = [email, 'typed-in-plain', 'pin-in-plain', token, JSON.stringify(token).slice(1, -1), note, 'line one line two']
     for (const text of [compared.stdout, readFileSync(join(compared.output, 'events.jsonl'), 'utf8'), saved]) {
-      assert.ok(!text.includes(email) && !text.includes('typed-in-plain'), 'no tree, diff or record holds the value')
+      for (const value of values) assert.ok(!text.includes(value), `no tree, diff or record holds ${JSON.stringify(value)}`)
     }
+  })
+
+  test('a long tree that fails shows its difference, past line 40 and past 4,096 characters, in every report', async (t) => {
+    const root = await project(t)
+    const name = 'a long tree fails with its difference shown'
+    const item = '- listitem: Item number 140 of the long list'
+    const agent = await run(t, root, 'difference shown', { reporter: 'agent' })
+    assert.equal(agent.exit.code, 1, agent.stderr)
+    const recorded = failed(agent, name)
+    assert.ok(recorded.expected !== null && recorded.expected.length > 4096 && !recorded.expected.truncated && recorded.actual?.truncated === false, 'both trees are recorded whole')
+    assert.match(agent.stdout, new RegExp(`\\n {2}… 138 lines before\\n(?: {6}.*\\n){3} {2}- {3}${item}\\n {2}\\+ {3}${item}, changed\\n`))
+    const human = await run(t, root, 'difference shown', { reporter: 'human' })
+    assert.match(human.stdout, new RegExp(`\\n\\s+- {3}${item}\\n\\s+\\+ {3}${item}, changed\\n`))
+    const reported = await runCli(t, ['report', human.output])
+    assert.equal(reported.exit.code, 0, reported.stderr)
+    const report = readFileSync(join(human.output, 'report.html'), 'utf8')
+    assert.ok(report.includes(`<div class="diff-expected">−   ${item}</div><div class="diff-received">+   ${item}, changed</div>`), 'the report shows the lines that differ')
   })
 
   test('.not and an empty snapshot are refused', async (t) => {

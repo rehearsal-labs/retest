@@ -10,6 +10,14 @@ const patternLine = /^(\s*- \S+ )\/((?:\\.|[^\\/])+)\/(.*)$/
 const quotedLine = /^(\s*- \S+ )("(?:\\.|[^"\\])*")(.*)$/
 
 /**
+ * How many characters of a check's expected and received values its records keep: a page's whole ARIA tree, so a diff
+ * always reaches the first line that differs, and for any other check what `truncateText` keeps.
+ */
+export function recordedLimit(matcher: string): number | undefined {
+  return matcher === 'toMatchAriaSnapshot' ? 256 * 1024 : undefined
+}
+
+/**
  * Where a test file's ARIA baseline is, POSIX and relative to the project's root: beside the test file, in
  * `__snapshots__/<file name>/`, one file for every engine and system.
  *

@@ -52,8 +52,8 @@ export async function withAria(observation: Observation, locator: Locator, call:
   }
 }
 
-// Playwright writes a field's value after its key on a textbox line, in double quotes when YAML needs them, its spaces
-// joined. The value is found from the end, so a name that holds ': ' does not hide it.
+// Playwright writes a field's value after its key, on the line of whatever role the field has, in double quotes when YAML
+// needs them, its spaces joined. Each ': ' in the line is tried from the left, so a name that holds one does not hide it.
 function maskPasswords(tree: string, values: readonly string[]): string {
   const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
   const hidden = new Set(values.map(spaced).filter((value) => value !== ''))
@@ -66,7 +66,6 @@ function maskPasswords(tree: string, values: readonly string[]): string {
     }
   }
   return tree.split('\n').map((line) => {
-    if (!/^\s*- '?textbox\b/.test(line)) return line
     for (let at = line.indexOf(': '); at !== -1; at = line.indexOf(': ', at + 1)) {
       if (hidden.has(spaced(unquoted(line.slice(at + 2))))) return `${line.slice(0, at + 2)}${passwordMask}`
     }

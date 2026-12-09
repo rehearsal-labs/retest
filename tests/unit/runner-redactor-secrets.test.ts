@@ -439,6 +439,16 @@ describe('redaction', () => {
       assert.equal(taught({ token: 'abcd-1234_ok' }).redact('abcd-1234_ok abcd%2D1234_ok'), '{{token}} abcd%2D1234_ok', 'only the forms a URL writes')
     })
 
+    // Found by the review of toMatchAriaSnapshot: Playwright's ARIA tree joins a value's whitespace, writes it in double
+    // quotes, escaped, when YAML needs them, and single-quotes a key whose name holds ': '.
+    test('hides a value in every form an ARIA tree writes it', () => {
+      const redactor = taught({ token: 'x: "y" \\ z', note: ' line one\n line  two ', name: `it's: "q"` })
+      const tree = String.raw`- textbox "Token": "x: \"y\" \\ z"
+- textbox "Note": line one line two
+- 'button "it''s: \"q\""'`
+      assert.equal(redactor.redact(tree), `- textbox "Token": "{{token}}"\n- textbox "Note": {{note}}\n- 'button "{{name}}"'`)
+    })
+
     test('hides a value written into an address, in the navigation event, the page URL of an action and a check, and the addresses of apps', () => {
       const redactor = taught({ password: 'correct horse' })
       const stamp = { schemaVersion: 1, runId: 'run', sequence: 0, time: '', elapsedMs: 0, origin: 'parent' } as const
