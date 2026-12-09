@@ -456,7 +456,12 @@ describe('agent-device snapshot trees and locators', () => {
     const missed: Failure = { class: 'not_found', message: "getByTestId('saved_taks') matched no element. Looked 1 time in 2000 ms." }
     const missing = await check({ by: 'testId', value: 'saved_taks' }, { matcher: 'toBeVisible' }, 'failed', missed)
     assert.deepEqual([missing?.class, missing?.message], [missed.class, missed.message])
-    scripted.deliver({ type: 'test-finished', testId: 'test', attemptId: 'attempt', status: 'failed', failure: { class: 'check_failed', message: 'The process says it failed.' }, assertionCount: 5, durationMs: 0 })
+    // A look that matched several keeps the process's ambiguous: a saved task named Save sits beside the Save button.
+    saved = 'Save'
+    const several: Failure = { class: 'ambiguous', message: `getByText('Save') matched 2 elements, and toBeVisible needs exactly one. Their texts are "Save" and "Save".` }
+    const both = await check({ by: 'text', text: 'Save' }, { matcher: 'toBeVisible' }, 'failed', several)
+    assert.deepEqual([both?.class, both?.message], [several.class, several.message])
+    scripted.deliver({ type: 'test-finished', testId: 'test', attemptId: 'attempt', status: 'failed', failure: { class: 'check_failed', message: 'The process says it failed.' }, assertionCount: 6, durationMs: 0 })
     await report
     running.close()
   })
