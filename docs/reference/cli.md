@@ -14,6 +14,7 @@ Run as `npx retest <command> [options]`. Before installation, `npx --yes retest 
 | `retest licences [engine]` | Print verified licence notices kept with installed pinned builds |
 | `retest list [files...]` | Collect and list tests from files or folders with lines, tags, apps and targets without opening a browser |
 | `retest run [files...]` | Run `.retest.ts` files or folders (or `.spec.*` with `--playwright`) |
+| `retest verify [files...]` | Prove that each passing test fails when the app breaks, with the `network-fail` and `skip-action` mutants ([Verify tests](https://github.com/rehearsal-labs/retest/blob/main/docs/verify.md)) |
 | `retest inspect <run-folder>` | Inspect a run folder or one test's timeline without running anything |
 | `retest report <run-folder>` | Write self-contained `report.html` into a run folder, or merge the run folders of a run's shares with `report merge <folder>...` |
 | `retest guide [topic]` | Print the coding-agent skill, a skill topic, or a documentation page |
@@ -86,6 +87,15 @@ Arguments may name files or folders. A folder stands for every test file in it a
 - `--keep`: run one test (`file:line`) in the session holder and keep its failing screen open; allowed only with `--config`, `--target`, `--strict` and `--no-strict`.
 - `--record <off|on|on-failure>`: set video recording for one run. Replaces config `record` and `keep`, keeps `apps`, `fps`, `size` and `required`. Cannot go with `--keep`; `--record off` exits 2 when `recording.required: true`.
 - `--watch`: run the chosen tests, then watch the project folder and rerun on file changes. Cannot go with `--output`, `--update-screenshots` or `--keep`.
+
+## `retest verify` options
+
+`retest verify` takes the same files, config and selection as `retest run`: `--config`, `--browser`, `--base-url`, `--grep`, `--tag`, `--target`, `--last-failed`, `--timeouts`, `--output`, `--playwright`, and `--agent` / `--no-agent`. Its first run is always strict. Two flags are its own:
+
+- `--mutations <list>`: comma-separated mutants to run (`network-fail`, `skip-action`; default both).
+- `--json`: print the result as one JSON document. Cannot go with `--agent`.
+
+Exit codes: `0` when every mutant was killed or not applicable, `1` when a mutant survived or a test failed its first run, `2` as for `retest run` (a rule's warning included) or when a mutant's run ended in an error.
 
 ## `retest inspect`, `report`, `guide`, `session`, `mcp` options
 

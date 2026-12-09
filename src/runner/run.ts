@@ -5,6 +5,7 @@ import type { Reporter } from '../reporters/reporter.ts'
 import type { LaunchBrowser } from './browser-pool.ts'
 import type { CollectedFile, CollectOptions, CollectResult, RunOptions, Selection } from './contract.ts'
 import type { KeepingRunOptions, KeptRun } from './held-page.ts'
+import type { Mutation } from './mutants.ts'
 import type { CollectedTests, Plan, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import { existsSync } from 'node:fs'
@@ -61,6 +62,19 @@ export function runFilesWith(options: KeepingRunOptions, reporters: readonly Rep
 export function runFilesWith(options: RunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<RunResult>
 export function runFilesWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<RunResult | KeptRun> {
   return runWith(options, reporters, launch)
+}
+
+/**
+ * Runs as `runFiles` does, with verify's part in it: each attempt's facts recorded, or each test's mutant run (verify.ts).
+ * `/runner` does not export it.
+ */
+export async function runMutated(options: RunOptions, reporters: readonly Reporter[], mutation: Mutation): Promise<RunResult> {
+  const store = RunStore.create(options.outputDir)
+  try {
+    return await asOneRun(() => new RunSession({ options, reporters, store, mutation }).run())
+  } finally {
+    store.close()
+  }
 }
 
 async function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined): Promise<RunResult | KeptRun> {

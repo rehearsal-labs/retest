@@ -1,4 +1,4 @@
-import type { MadeUpDocument, NewPageOptions, ProxyOptions, RequestResult, WebEngine } from '../contract.ts'
+import type { MadeUpDocument, NewPageOptions, ProxyOptions, RequestResult, WebEngine, WriteRequest } from '../contract.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
@@ -157,6 +157,33 @@ export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: Route
  */
 export function removeRoutesIn(session: PageSession, scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
   return changeRoutes(session, timeoutMs, (bound) => tableOf(session, scope).remove(pattern, bound))
+}
+
+/**
+ * For verify: tells of each POST, PUT, PATCH or DELETE fetch or XHR the page sends to the origin its main frame shows,
+ * by its method and pathname. A redirect's later hops are the same request, and are not told again.
+ */
+export function onWriteRequest(session: PageSession, listener: (sent: WriteRequest) => void): () => void {
+  const heard = (request: Request): void => {
+    const address = URL.parse(request.url())
+    const written = ['fetch', 'xhr'].includes(request.resourceType()) && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())
+    if (written && request.redirectedFrom() === null && address !== null && address.origin === URL.parse(session.page.url())?.origin) listener({ method: request.method(), path: address.pathname })
+  }
+  session.page.on('request', heard)
+  return () => void session.page.off('request', heard)
+}
+
+/**
+ * For verify's network-fail mutant: a route of the page's browser context, under every route of the test, answers each
+ * request with `method` to `path` on the origin the page shows, whatever its query, with status 500 and the mutant's
+ * JSON. The request never reaches the app; any other goes on as it would.
+ */
+export function failRequests(session: PageSession, { method, path }: WriteRequest, timeoutMs: number): Promise<RequestResult> {
+  const matches = (url: URL): boolean => url.pathname === path && url.origin === URL.parse(session.page.url())?.origin
+  return changeRoutes(session, timeoutMs, async (bound) => {
+    await bound(session.context.route(matches, (route, request) => (request.method() === method ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"retest-mutant"}' }) : route.fallback())))
+    return { ok: true as const }
+  })
 }
 
 /**
