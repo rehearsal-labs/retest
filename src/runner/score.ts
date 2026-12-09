@@ -116,8 +116,8 @@ function killRate(tests: readonly VerifyTest[], max: number): Measured {
   return { id: 'kill-rate', max, problems: [...survivors, ...notes], facts: `${acted.length - survivors.length} of ${counted(acted.length, 'mutant')} killed${ended}` }
 }
 
-function survivedLine({ name, subject }: VerifyMutant): string {
-  if (name === 'network-fail') return `The test still passes when ${subject} answers 500. Check what the server kept, such as the record after a reload.`
+function survivedLine({ name, subject, message = 'check what the server kept, such as the record after a reload' }: VerifyMutant): string {
+  if (name === 'network-fail') return `The test still passes when ${subject} answers 500. ${message.charAt(0).toUpperCase()}${message.slice(1)}.`
   return `The test still passes when ${subject} sends nothing. Check what this step changes, not what was on screen before it.`
 }
 

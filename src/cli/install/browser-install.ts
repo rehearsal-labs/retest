@@ -67,8 +67,7 @@ export async function installBrowser(request: BrowserInstallRequest): Promise<Br
   }
   const env: Record<string, string | undefined> = { ...request.env }
   quietPlaywright(env)
-  const shellOnly = request.browser === 'chromium' && !request.headed ? ['--only-shell'] : []
-  const args = [cli, 'install', ...(request.withDeps ? ['--with-deps'] : []), ...shellOnly, request.browser]
+  const args = [cli, ...installerArguments(request)]
   return new Promise((resolve) => {
     const output: string[] = []
     const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'], signal: request.signal })
@@ -105,6 +104,11 @@ export function describeBrowserInstall(browser: InstalledBrowser, result: Browse
 }
 
 // Playwright's command line, beside its package.json: the package exports no path to it.
+/** What Playwright's installer is told: Chromium is its headless shell alone unless `headed`. @example installerArguments({ browser: 'chromium', withDeps: false, headed: false }) // ['install', '--only-shell', 'chromium'] */
+export function installerArguments(request: Pick<BrowserInstallRequest, 'browser' | 'withDeps' | 'headed'>): string[] {
+  return ['install', ...(request.withDeps ? ['--with-deps'] : []), ...(request.browser === 'chromium' && !request.headed ? ['--only-shell'] : []), request.browser]
+}
+
 function playwrightCli(): string {
   const require = createRequire(import.meta.url)
   const manifest = require.resolve('playwright/package.json')

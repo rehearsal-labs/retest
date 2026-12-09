@@ -59,7 +59,7 @@ npx retest install --list                 # List Retest's pinned native tools; d
 ```
 
 - `npx retest install chromium`, and `npx retest install` with no engine, install the headless shell alone. A headless run starts it.
-- A shown Chromium needs the full browser. Without it, `retest run --headed` and `retest doctor` stop with the command that installs it, `npx retest install --headed chromium`.
+- `--headed` and `headless: false` need the full Chromium. Without it, `retest run --headed` and `retest doctor` stop with the command that installs it, `npx retest install --headed chromium`.
 
 - Playwright stores browsers in `~/Library/Caches/ms-playwright` (macOS), `~/.cache/ms-playwright` (Linux) or `%LOCALAPPDATA%\ms-playwright` (Windows), or in `PLAYWRIGHT_BROWSERS_PATH`.
 - Retest stores pinned builds in `~/Library/Caches/retest` (macOS), `$XDG_CACHE_HOME/retest` or `~/.cache/retest` (Linux), or `%LOCALAPPDATA%\retest` (Windows).

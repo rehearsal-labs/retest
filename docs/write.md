@@ -248,16 +248,18 @@ test('checks layout properties', async ({ page }) => {
 
 ### Requests the page sent
 
-`expect(page).toHaveSent(request)` checks the requests a page sent since the test began. `expect(page.context()).toHaveSent(request)` checks every page of the context, popups included.
+`expect(page).toHaveSent(request)` checks the requests a page sent since it opened, those of hooks and `page.goto()` included. `expect(page.context()).toHaveSent(request)` checks every page of the context, popups included.
 
-- `url` is required. A path such as `/api/cart` is compared with the request's path. Any other string is a glob, as `page.route()` reads it. A `RegExp` is searched for in the whole address.
+- `url` is required. A string that starts with `/`, such as `/api/cart`, is matched with the request's path, on any origin. Any other string is matched with its origin and path. Either may be a glob, as `page.route()` reads it. A string `url` never holds the query: name it in `query`. A `RegExp` is searched for in the whole address.
 - `method`: one method or a list, in any case.
 - `query` and `headers`: each one you name must match. Header names match in any case. Headers the browser adds, such as `cookie`, are seen once the answer came.
-- `body`: an object matches the parts it names in a JSON body. A string must equal the whole body. A `RegExp` is searched for in it.
+- `body`: an object matches the parts it names in a JSON body, and a list in it matches whole and in order. A string must equal the whole body. A `RegExp` is searched for in it. A body longer than 64 KB is cut, so an object or a string cannot match it, and a miss says so.
 - `status`: a number or a list. The check then waits for the answer.
 - `times`: the exact count. Without it, one request or more passes.
 
-The check waits and looks again, as other checks do. `.not` judges the requests sent so far and does not wait. A secret matches by its value, and every message shows it as `{{name}}`. On a miss, the message lists up to three requests closest to the one asked for. On a phone or a Mac app, the check fails as `unsupported`.
+The check waits and looks again, as other checks do. With `times`, it passes when the count is reached and fails once the count is passed. A request that comes after the check passed is not counted, so check after the page shows the result. `.not` judges the requests sent so far and does not wait for a request that was never sent. With `status` or `headers`, `.not` waits up to its timeout for the answer of a request that meets every other part. `retest verify` reports a check that a request sent before the step already met.
+
+A secret matches by its value, and every message shows it as `{{name}}`. The `authorization` header that `httpCredentials` sends shows as the password's `{{name}}` too. On a miss, the message lists up to three requests closest to the one asked for, and says when a request failed. `expect(popup)` sees only what the popup sent after Retest had its page, so use `expect(page.context())` for a popup's first request. On a phone or a Mac app, the check fails as `unsupported`. Checked on Chromium, Firefox and WebKit. Electron is not yet checked.
 
 ```ts runnable
 import { expect, test } from 'retest'

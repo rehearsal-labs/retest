@@ -460,7 +460,7 @@ test('toHaveSent matches a secret by its value, and a miss lists the closest req
   assert.match(run.stdout, /\n {2}Checks {2}1 failed · 1 passed\n/)
   assert.match(
     run.stdout,
-    /\n {4}No request matched POST \/notes\/api\/inbox\. Looked \d+ times? in 500 ms\.\n {4}The closest the page sent:\n {6}GET \/notes\/api\/inbox, answered 200\n {6}POST \/notes\/api\/\{\{token\}\}, body "\{\\"text\\":\\"Tea\\"\}", answered 201\n {6}GET \/notes, answered 200\n/,
+    /\n {4}No request matched POST \/notes\/api\/inbox\. Looked \d+ times? in 500 ms\.\n {4}The page sent these, closest first:\n {6}GET \/notes\/api\/inbox, answered 200\n {6}POST \/notes\/api\/\{\{token\}\}, body "\{\\"text\\":\\"Tea\\"\}", answered 201\n {6}GET \/notes, answered 200\n/,
   )
   assert.ok(!textHolds(run.stdout + run.stderr, secretValue))
   assert.deepEqual(filesHolding(output, secretValue), [])

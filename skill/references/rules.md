@@ -42,6 +42,6 @@ happened, and ends with what to do.
 
 **R9 whole-text.** Names and text match whole and with their case, unless the test says otherwise.
 - Retest says: `No element has the text "Sign in". Found "Sign in to Acme". Your text is a part of it.`
-- Instead: write the whole text, `getByText('Sign in to Acme')`. For part of it: `{ exact: false }`. For any case: `{ ignoreCase: true }`.
+- Instead: when you write a test, write the whole text a person sees. On a red test, the page may be wrong. Read `retest guide fix`, and change the app, not the check.
 
 What to do with a refusal or a warning: `retest guide refused`.

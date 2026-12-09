@@ -1144,6 +1144,8 @@ describe('agent-device Android runtime lifecycle', () => {
     async #answer(method: AgentDeviceMethod, options: Readonly<Record<string, unknown>>): Promise<AgentDeviceAnswer> {
       this.calls.push({ method, options })
       const answered = (value: unknown): AgentDeviceAnswer => ({ status: 'answered', value, durationMs: 1 })
+      // An emulator starts booting even when agent-device's answer does not come in time.
+      if (method === 'devices.boot') this.booted = true
       const given = this.answers.get(method)
       if (given !== undefined) return given
       const app = String(options['app'])
@@ -1156,7 +1158,6 @@ describe('agent-device Android runtime lifecycle', () => {
             { platform: 'android', name: 'Pixel_9', kind: this.kind, booted: this.booted, model: 'Pixel 9', osVersion: '16', identifiers: this.booted ? { serial: 'emulator-5554' } : {}, ...(this.booted ? { android: { serial: 'emulator-5554' } } : {}) },
           ])
         case 'devices.boot':
-          this.booted = true
           return answered({})
         case 'apps.reinstall':
           if (!this.installed) return { status: 'failed', code: 'COMMAND_FAILED', message: `adb uninstall failed for ${app}`, durationMs: 1 }
@@ -1361,11 +1362,21 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.equal(existsSync(daemon.started[0]?.stateDir ?? ''), false)
   })
 
-  test('a physical device that is not running is refused: Retest boots only an emulator', androidHost, async (t) => {
+  test('an emulator whose boot is not answered in time is shut down once agent-device lists it', androidHost, async (t) => {
+    const daemon = new StandInDaemon({ booted: false })
+    daemon.answers.set('devices.boot', { status: 'timeout', message: 'agent-device did not answer devices.boot within 5000 ms.', durationMs: 5000 })
+    const started = await start(t, daemon, { name: 'Pixel_9' })
+    assert.ok(!started.ok)
+    assert.deepEqual([started.bootFailed, started.cleaned], [true, true])
+    assert.equal(daemon.sent('devices.shutdown')[0]?.options['serial'], 'emulator-5554', 'the emulator that was still starting is shut down')
+    assert.equal(started.failure.message, 'agent-device did not boot the emulator device Pixel_9: agent-device did not answer devices.boot within 5000 ms. Start the emulator once by hand to read its own error.')
+  })
+
+  test('a physical device that is not running is refused: Retest boots only emulators', androidHost, async (t) => {
     const daemon = new StandInDaemon({ booted: false, kind: 'device' })
     const started = await start(t, daemon, { name: 'Pixel_9' })
     assert.ok(!started.ok)
-    assert.match(started.failure.message, /is not running, and Retest boots only an emulator/)
+    assert.equal(started.failure.message, 'The Android device device Pixel_9 is not running. Retest boots only emulators, so start the device, or name an emulator.')
     assert.equal(daemon.sent('devices.boot').length, 0)
   })
 

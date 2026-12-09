@@ -9,11 +9,12 @@ import { describe, test } from 'node:test'
 import { formatValue } from '../../src/api/format-value.ts'
 import { looseDifference, NotCompared, refusedKinds, strictDifference } from '../../src/assertions/equality.ts'
 import { pollDelay } from '../../src/assertions/look-until.ts'
-import { pageCheckOf, sentMatchProblem } from '../../src/assertions/sent-check.ts'
+import { pageCheckOf, sentDecided, sentMatchProblem } from '../../src/assertions/sent-check.ts'
 import { containCheck, equalCheck, matchCheck, notComparedBy, sameCheck, strictEqualCheck } from '../../src/assertions/value-checks.ts'
 import { expect } from '../../src/index.ts'
 import { observedItemLimit } from '../../src/protocol/commands.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
+import { sentBodyLimit } from '../../src/protocol/sent-requests.ts'
 import { checkRecordSchema, countCheck, hiddenCheck, locatorCheck, pageCheck, textsCheck } from '../../src/protocol/locator-checks.ts'
 import { textPatternOf } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -601,7 +602,7 @@ describe('negation and page checks', () => {
       assert.equal(
         sent({ method: ['POST'], body: { json: '{"id":"lamp"}' } }).mismatch(look),
         `No request matched POST /api/cart, body {"id":"lamp"}.
-The closest the page sent:
+The page sent these, closest first:
   POST /api/cart, body "{\\"id\\":\\"bulb\\",\\"qty\\":2,\\"options\\":{\\"tags\\":[\\"desk\\",\\"warm\\"]}}", answered 200
   POST https://pay.test/charge, body "card={{card}}", no answer yet
   GET /api/search?q=lamp&page=1, answered 200`,
@@ -610,6 +611,44 @@ The closest the page sent:
       assert.equal(sent({ url: '/api/nothing' }).mismatch({ ...look, requests: [] }), 'No request matched any method /api/nothing. The page sent no request.')
       assert.deepEqual([sent({ method: ['POST'], times: 1 }).expected, sent({}).actual(look)], ['POST /api/cart, 1 time', '1 matching'])
       assert.equal(sentMatchProblem({ url: { pattern: '(', flags: '' } }), 'Invalid regular expression: /(/: Unterminated group')
+    })
+
+    test('toHaveSent reads a string url without the query, waits under .not for an answer it may match, and says how a request ended', () => {
+      const base = 'http://127.0.0.1:4793/'
+      const save = { method: 'POST', url: `${base}api/save`, headers: {} }
+      const look = {
+        ...at(`${base}tasks`, 'Tasks', base),
+        requests: [
+          { method: 'GET', url: `${base}api/tasks/7?page=2`, headers: {}, status: 200 },
+          { method: 'GET', url: `${base}api/broken`, headers: {}, failed: 'net::ERR_EMPTY_RESPONSE' },
+          { ...save, body: `${'x'.repeat(sentBodyLimit)}…` },
+        ],
+      }
+      const sent = (request: SentMatch) => pageCheckOf({ matcher: 'toHaveSent', request })
+      const answered = { ...look, requests: [{ ...save, status: 500 }] }
+      assert.deepEqual(
+        [
+          sent({ url: `${base}api/tasks/7`, query: { page: '2' } }).passes(look),
+          sent({ url: '**/api/tasks/*', query: { page: '2' } }).passes(look),
+          sent({ url: '/api/tasks/*', query: { page: '2' } }).passes({ ...look, baseUrl: 'http://other.test/' }),
+          sentDecided({ url: '/api/save', status: [500] }, true, look),
+          sentDecided({ url: '/api/save', status: [500] }, true, answered),
+          sentDecided({ url: '/api/broken', status: [500] }, true, look),
+        ],
+        [true, true, true, false, true, true],
+      )
+      const lines = sent({ url: '/api/nothing', status: [200] }).mismatch(look).split('\n')
+      assert.equal(lines.find((line) => line.includes('broken')), '  GET /api/broken, failed: net::ERR_EMPTY_RESPONSE')
+      assert.match(lines.find((line) => line.includes('save')) ?? '', /^ {2}POST \/api\/save, body cut at 64 KB "x+"…, no answer yet$/)
+      assert.deepEqual(
+        [sentMatchProblem({ url: '' }), sentMatchProblem({ url: '/api/tasks?page=2' }), sentMatchProblem({ url: '/a', method: [] }), sentMatchProblem({ url: '/a', status: [] })],
+        [
+          "its url is empty. Pass a path such as '/api/tasks', a glob or a RegExp.",
+          "its url holds a query. Pass the url without it, and the query as query: { page: '2' }.",
+          "its method is an empty list. Pass a method such as 'POST', or leave it out.",
+          'its status is an empty list. Pass a status such as 201, or leave it out.',
+        ],
+      )
     })
   })
 

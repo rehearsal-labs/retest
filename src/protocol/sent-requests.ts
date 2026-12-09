@@ -9,8 +9,8 @@ import { s } from './schema.ts'
 /** How many characters of a body a look carries. A longer body is cut and ends with `…`, so no object or text matches it. */
 export const sentBodyLimit = 65536
 
-/** A request a page sent, as a look carries it: `status` once its answer came. */
-export type SentRequest = { method: string; url: string; headers: Record<string, string>; body?: string; status?: number }
+/** A request a page sent, as a look carries it: `status` once its answer came, and `failed` the reason it got none. */
+export type SentRequest = { method: string; url: string; headers: Record<string, string>; body?: string; status?: number; failed?: string }
 
 /** What `toHaveSent` asks of a request: methods and header names in any case, `body.json` the JSON the body must hold. */
 export type SentMatch = {
@@ -25,7 +25,7 @@ export type SentMatch = {
 
 const texts = s.record(s.string())
 const bodySchema = s.union([s.object({ json: s.string() }), s.object({ text: s.string() }), s.object({ pattern: textPatternSchema })])
-export const sentRequestSchema: Schema<SentRequest> = s.object({ method: s.string(), url: s.string(), headers: texts, body: s.optional(s.string()), status: s.optional(s.number({ integer: true })) })
+export const sentRequestSchema: Schema<SentRequest> = s.object({ method: s.string(), url: s.string(), headers: texts, body: s.optional(s.string()), status: s.optional(s.number({ integer: true })), failed: s.optional(s.string()) })
 export const sentMatchSchema: Schema<SentMatch> = s.object({
   method: s.optional(s.array(s.string())),
   url: s.union([s.string(), textPatternSchema]),

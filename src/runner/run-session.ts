@@ -1699,6 +1699,9 @@ export class RunSession {
       appOrigins,
       secret: (name, destination) => this.#secrets.settingValue(name, destination, call),
     })
+    // Playwright sends the credentials as `Basic` and their base64, which is hidden under the password's name.
+    const sent = resolved.ok ? resolved.settings.httpCredentials : undefined
+    if (sent !== undefined && loaded.httpCredentials !== undefined) this.#redactor.learn(loaded.httpCredentials.password.secret, Buffer.from(`${sent.username}:${sent.password}`).toString('base64'))
     return resolved.ok ? { ok: true, value: resolved.settings } : resolved
   }
 

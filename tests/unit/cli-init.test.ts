@@ -7,7 +7,7 @@ import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInstall } from '../../src/cli/init/package-install.ts'
@@ -214,7 +214,7 @@ describe('init in a new project', () => {
     const project = temporaryFolder()
     await init(project, ['--yes', '--ci', 'github'])
     const before = snapshot(project)
-    const { code, stdout, installs } = await init(project, ['--yes', '--ci', 'github'])
+    const { code, stdout, installs } = await init(project, ['--yes', '--ci', 'github'], { config: loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) } }) })
     assert.equal(code, 0)
     assert.deepEqual(snapshot(project), before)
     assert.deepEqual(installs, [], 'package.json lists every package, so nothing is installed')
@@ -550,7 +550,7 @@ describe('init beside existing files', () => {
 })
 
 describe('init and the skill for coding agents', () => {
-  test('writes the skill where Codex and Cursor read it and where Claude Code reads it, as Retest ships it', async () => {
+  test('writes the skill where Codex and Grok Build read it and where Claude Code reads it, as Retest ships it', async () => {
     const project = temporaryFolder()
     const { code, stderr } = await init(project, ['--yes', '--no-install'])
     assert.equal(code, 0, stderr)
@@ -715,8 +715,7 @@ describe('init and the MCP server', () => {
         '      "env": {',
         '        "MY_FLAG": "1",',
         '        "APP_PASSWORD": "${env:APP_PASSWORD}",',
-        '        "PATH": "${env:PATH}",',
-        '        "TMPDIR": "${env:TMPDIR}"',
+        '        "PATH": "${env:PATH}"',
         '      },',
         '      "timeout": 900,',
         '      "type": "stdio"',
@@ -790,7 +789,7 @@ describe('init and the MCP server', () => {
           '      }',
           '    }',
           '',
-          '  .codex/config.toml sets the retest server in a way init does not change. Set its table to these lines:',
+          '  .codex/config.toml has a retest table that init does not change. Check that it holds these lines:',
           '    [mcp_servers.retest]',
           '    command = "npx"',
           '    args = ["retest", "mcp"]',
@@ -802,6 +801,60 @@ describe('init and the MCP server', () => {
       ),
       stdout,
     )
+  })
+
+  test('a config that is there is read after the install, one that does not load is named, and Codex servers in another form are left', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    writeFileSync(join(project, 'retest.config.ts'), '// existing\n')
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(join(project, '.codex/config.toml'), 'mcp_servers.docs.command = "docs-mcp"\n')
+    const config = loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) }, secrets: { password: env('SHOP_PASSWORD') } })
+    let installed = false
+    const loadConfig: CliDependencies['loadConfig'] = async () => {
+      if (!installed) throw new Error("Cannot find package 'retest'")
+      return { ok: true, config }
+    }
+    const { code, stdout } = await init(project, ['--yes', '--mcp', 'claude,codex'], { loadConfig, install: () => ((installed = true), { kind: 'exited', code: 0 }) })
+    assert.equal(code, 0)
+    assert.ok(stdout.indexOf('  Running npm install') < stdout.indexOf('.mcp.json'), stdout)
+    assert.match(read(project, '.mcp.json'), /"SHOP_PASSWORD": "\$\{SHOP_PASSWORD\}"/)
+    assert.equal(read(project, '.codex/config.toml'), 'mcp_servers.docs.command = "docs-mcp"\n')
+    assert.ok(stdout.includes('  .codex/config.toml sets its MCP servers in a form init does not edit. Add these lines to it yourself:\n    [mcp_servers.retest]\n'), stdout)
+    installed = false
+    const again = await init(project, ['--yes', '--no-install', '--mcp', 'claude'], { loadConfig })
+    assert.ok(again.stdout.includes('\n  retest.config.ts did not load, so init named none of its secrets. Once it loads, run npx retest init again.\n'), again.stdout)
+  })
+
+  test('a file that links outside the project is left as is and its lines are printed, while a link inside is followed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    const elsewhere = temporaryFolder()
+    writeFileSync(join(elsewhere, 'mcp.json'), '{ "mcpServers": {} }\n')
+    mkdirSync(join(elsewhere, 'codex'))
+    mkdirSync(join(project, '.cursor'))
+    symlinkSync(join(elsewhere, 'mcp.json'), join(project, '.cursor/mcp.json'))
+    symlinkSync(join(elsewhere, 'codex'), join(project, '.codex'))
+    mkdirSync(join(project, 'shared'))
+    writeFileSync(join(project, 'shared/mcp.json'), '{}\n')
+    symlinkSync(join(project, 'shared/mcp.json'), join(project, '.mcp.json'))
+    const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'claude,codex,grok-build'])
+    assert.equal(code, 0)
+    assert.equal(read(elsewhere, 'mcp.json'), '{ "mcpServers": {} }\n')
+    assert.equal(existsSync(join(elsewhere, 'codex/config.toml')), false)
+    assert.deepEqual(serverNames(project, 'shared/mcp.json'), ['retest'], 'a link inside the project is written through')
+    assert.ok(
+      stdout.includes(
+        [
+          '  updated     .mcp.json            retest server for Claude Code',
+          '  left as is  .codex/config.toml   set the retest server by hand, below',
+          '  left as is  .cursor/mcp.json     set the retest server by hand, below',
+          '',
+          '  .codex/config.toml is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:',
+          '    [mcp_servers.retest]',
+        ].join('\n'),
+      ),
+      stdout,
+    )
+    assert.ok(stdout.includes('\n  .cursor/mcp.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n    {\n'), stdout)
   })
 })
 

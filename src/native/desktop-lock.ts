@@ -7,7 +7,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { Socket } from 'node:net'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
 import { parse, s } from '../protocol/schema.ts'
 import { childEnvironment, commandOf, endProblem, endRecorded, groupPresence, readOwnStart, readProcessTable, recordedIdentity } from './processes.ts'
@@ -248,12 +248,12 @@ export function holdKernelLock(options: { readonly path: string; readonly tools:
     holder.once('exit', (code) => {
       if (settled) return
       settled = true
-      resolve({ ok: false, reason: code === 75 ? 'held' : `lockf could not take the ${options.name} ${options.path} (exit code ${code ?? 'unknown'}).` })
+      resolve({ ok: false, reason: code === 75 ? 'held' : `${basename(program)} could not take the ${options.name} ${options.path} (exit code ${code ?? 'unknown'}).` })
     })
     holder.once('error', (error) => {
       if (settled) return
       settled = true
-      resolve({ ok: false, reason: `lockf could not run: ${error.message}` })
+      resolve({ ok: false, reason: `${basename(program)} could not run: ${error.message}` })
     })
   })
 }

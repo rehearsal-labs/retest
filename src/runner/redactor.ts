@@ -290,7 +290,7 @@ export class Redactor {
    * every value in them redacted, and the title cleaned as every title is but not cut, so a check compares all the page
    * showed. A part the page held more of than Retest read keeps back a tail that may begin a value. `hidden` names each
    * part that holds a placeholder, where a negation cannot tell what the page showed. Each request's address, header
-   * values and body are redacted too, so a secret in them matches by its placeholder.
+   * values, body and failure are redacted too, so a secret in them matches by its placeholder.
    *
    * @example redactor.redactPageLook({ url: 'https://app.test/reset?token=hunter2', title: 'Reset' }).hidden // ['url']
    */
@@ -299,7 +299,7 @@ export class Redactor {
     const cleaned = title === null ? undefined : cleanTitle(this.scan(title, cut.includes('title')).text)
     const shown = title === null ? null : cleaned === undefined ? '' : this.redact(cleaned)
     const hidden = [...(address !== null && this.#holdsPlaceholder(address) ? ['url' as const] : []), ...(shown !== null && this.#holdsPlaceholder(shown) ? ['title' as const] : [])]
-    const sent = requests?.map((request) => ({ ...request, url: this.redact(request.url), headers: Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, this.redact(value)])), ...(request.body === undefined ? {} : { body: this.redactCut(request.body) }) }))
+    const sent = requests?.map((request) => ({ ...request, url: this.redact(request.url), headers: Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, this.redact(value)])), ...(request.body === undefined ? {} : { body: this.redactCut(request.body) }), ...(request.failed === undefined ? {} : { failed: this.redact(request.failed) }) }))
     return { url: address, title: shown, ...(cut.length === 0 ? {} : { cut }), ...(hidden.length === 0 ? {} : { hidden }), ...(sent === undefined ? {} : { requests: sent }) }
   }
 
@@ -337,7 +337,8 @@ const fragmentSet = new Set([...' "<>`'])
  * lowercase hex. A value a test writes inside a regular expression, as a route's pattern, is written with its special
  * characters escaped, and its slashes too in a literal's source, so those forms are kept as well. So are its base64 and
  * base64url forms, and the forms Playwright's ARIA tree writes: its whitespace joined, in double quotes escaped as JSON,
- * and inside a key YAML single-quotes. A form that equals an earlier one, or is empty, is left out.
+ * and inside a key YAML single-quotes. So is the value escaped as JSON, as a request's JSON body writes a value with a
+ * line break. A form that equals an earlier one, or is empty, is left out.
  *
  * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b', 'YSBi']
  */
@@ -355,7 +356,7 @@ function writtenForms(value: string): string[] {
   const lowered = encoded.map((form) => form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()))
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const coded = [Buffer.from(value).toString('base64'), Buffer.from(value).toString('base64url')]
-  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded, joined, quoted, quoted.replaceAll("'", "''")])].filter((form) => form !== '')
+  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded, joined, quoted, quoted.replaceAll("'", "''"), JSON.stringify(value).slice(1, -1)])].filter((form) => form !== '')
 }
 
 function percentEncode(value: string, set: ReadonlySet<string>): string {

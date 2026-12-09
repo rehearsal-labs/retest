@@ -84,27 +84,32 @@ export const initCommand: Command = {
     const installing = added.length === 0 ? installFlag === true : await chooseInstall({ flag: installFlag, yes: flags.yes, command: command.text, packages: added, prompt: dependencies.prompt, interactive })
     if (installing === undefined) return stopped(dependencies)
     if (interactive && (!configExists || mcpFlag === undefined || (added.length > 0 && installFlag === undefined))) stdout.write('\n')
-    // A config that is there is read only for a workflow or an MCP entry, which name the variables of its secrets.
-    const facts = configExists && (agents.length > 0 || parsed.value('ci') === 'github') ? await configFacts(cwd, dependencies) : undefined
-    const mcp = setUpMcp(cwd, agents, { manager, secrets: facts?.variables ?? [], platform: process.platform })
     const config: FileChange =
       answers === undefined ? { path: defaultConfigFile, change: 'left as is' } : createFile(cwd, defaultConfigFile, configSource(answers))
+    const written = [config, createFile(cwd, exampleTestFile, exampleTestSource), createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd)))]
+    const packageChanges = updatePackageJson(cwd, packageJson, packages)
+    // A config that is there is read only for a workflow or an MCP entry, which name the variables of its secrets, and
+    // after the install, since it imports the packages the install brings.
+    const needsFacts = configExists && (agents.length > 0 || parsed.value('ci') === 'github')
+    const ended = installing && needsFacts ? await startInstall(command, dependencies, '') : undefined
+    if (ended !== undefined) stdout.write('\n')
+    const facts = needsFacts ? await configFacts(cwd, dependencies) : undefined
+    const mcp = setUpMcp(cwd, agents, { manager, secrets: facts?.variables ?? [], platform: process.platform, env: dependencies.env })
     const changes = [
-      config,
-      createFile(cwd, exampleTestFile, exampleTestSource),
-      createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd))),
+      ...written,
       ...(parsed.value('ci') === 'github'
         ? [workflowChange(createFile(cwd, workflowFile, workflow(cwd, answers?.browser, facts)), manager)]
         : []),
-      ...updatePackageJson(cwd, packageJson, packages),
+      ...packageChanges,
       ignoreRunFolders(cwd),
       ...skillChanges(cwd, skill),
       ...mcp.map((setup) => setup.change),
     ]
     stdout.write(renderChanges(changes, style))
     for (const { byHand } of mcp) if (byHand !== undefined) stdout.write(`\n${byHand}`)
+    if (needsFacts && facts?.variables === undefined) stdout.write(`\n  ${defaultConfigFile} did not load, so init named none of its secrets. Once it loads, run ${manager.exec} retest init again.\n`)
     const report: Omit<InitReport, 'install'> = { changes, unused: configExists ? unusedFlags(flags) : [], answers, packageJson, manager, style, testFiles: findTestFiles(cwd) }
-    if (installing) return install({ report, command, dependencies })
+    if (installing) return install({ report, command, dependencies, ended })
     stdout.write(renderInitReport({ ...report, install: { state: added.length === 0 ? 'not needed' : 'to do', command } }))
     return 0
   },
@@ -128,14 +133,13 @@ async function askAnswers(flags: AnswerFlags, context: AskContext): Promise<Init
   return gatherAnswers({ flags, defaults, prompt: dependencies.prompt, interactive: context.interactive })
 }
 
-type InstallStep = { report: Omit<InitReport, 'install'>; command: InstallCommand; dependencies: CliDependencies }
+type InstallStep = { report: Omit<InitReport, 'install'>; command: InstallCommand; dependencies: CliDependencies; ended: InstallEnd | undefined }
 
-// The package manager writes to the terminal itself, between the files and the next steps. The files stay whatever
-// becomes of it, and a failure names the command to run by hand.
-async function install({ report, command, dependencies }: InstallStep): Promise<ExitCode> {
+// The package manager writes to the terminal itself, between the files and the next steps, or before the files when
+// init reads a config that is there. The files stay whatever becomes of it, and a failure names the command to run.
+async function install({ report, command, dependencies, ended }: InstallStep): Promise<ExitCode> {
   const { stdout, stderr, signal } = dependencies
-  stdout.write(`\n  Running ${command.text}\n`)
-  const end = await dependencies.runInstall({ command, cwd: dependencies.cwd, signal })
+  const end = ended ?? (await startInstall(command, dependencies))
   if (signal.aborted) {
     stderr.write(`Stopped during ${command.text}. The files are written; run ${command.text} to install the packages.\n`)
     return interruptedExitCode(signal)
@@ -145,6 +149,11 @@ async function install({ report, command, dependencies }: InstallStep): Promise<
   if (problem === undefined) return 0
   stderr.write(`${command.text} ${problem}. The files are written; run ${command.text} yourself to install the packages.\n`)
   return 2
+}
+
+function startInstall(command: InstallCommand, dependencies: CliDependencies, before = '\n'): Promise<InstallEnd> {
+  dependencies.stdout.write(`${before}  Running ${command.text}\n`)
+  return dependencies.runInstall({ command, cwd: dependencies.cwd, signal: dependencies.signal })
 }
 
 function installProblem(end: InstallEnd): string | undefined {

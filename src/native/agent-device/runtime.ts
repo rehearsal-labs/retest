@@ -469,13 +469,17 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
   let device = found.device
   let bootedHere = false
   if (!device.booted) {
-    if (device.kind !== 'emulator') return giveUp({ class: 'setup_failed', message: options.redact(`The Android device ${wanted} is not running, and Retest boots only an emulator.`) })
+    if (device.kind !== 'emulator') return giveUp({ class: 'setup_failed', message: options.redact(`The Android device ${wanted} is not running. Retest boots only emulators, so start the device, or name an emulator.`) })
     // Headless, as a machine with no display cannot show the emulator's window and its boot never ends there.
     const boot = await host.port.call('devices.boot', { platform: 'android', headless: true, ...('serial' in target.device ? { serial: target.device.serial } : { device: target.device.name }) }, bounds())
-    if (boot.status !== 'answered') return { ...(await giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)}`) })), bootFailed: true }
+    if (boot.status !== 'answered') {
+      // An emulator whose boot was not answered in time may still be starting: one listed with a serial is shut down.
+      const late = await findAndroidDevice(host, target.device, bounds())
+      return { ...(await giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)} Start the emulator once by hand to read its own error.`) }, late.ok && late.device.serial !== '' ? late.device.serial : undefined)), bootFailed: true }
+    }
     bootedHere = true
     const again = await findAndroidDevice(host, target.device, bounds())
-    if (!again.ok || !again.device.booted) return giveUp({ class: 'setup_failed', message: options.redact(again.ok ? `The emulator ${wanted} did not come up after agent-device booted it.` : again.problem) }, again.ok ? again.device.serial : undefined)
+    if (!again.ok || !again.device.booted) return giveUp({ class: 'setup_failed', message: options.redact(again.ok ? `The emulator ${wanted} did not finish starting after agent-device booted it. Start it once by hand to see why.` : again.problem) }, again.ok ? again.device.serial : undefined)
     device = again.device
   }
   const lock = await holdDeviceLock(device.serial, tools)
@@ -505,7 +509,7 @@ export async function readAndroidTarget(wanted: Extract<AgentDeviceTargetConfig,
     const host = await start({ stateDir: folder, env: childEnvironment(undefined, tools.hiddenVariables), cwd: folder })
     const found = await findAndroidDevice(host, wanted, { timeoutMs: 30_000 }).finally(() => host.close(30_000))
     if (!found.ok) return found
-    if (!found.device.booted && found.device.kind !== 'emulator') return { ok: false, problem: `The Android device ${describeAndroidDevice(wanted)} is not running, and Retest boots only an emulator.` }
+    if (!found.device.booted && found.device.kind !== 'emulator') return { ok: false, problem: `The Android device ${describeAndroidDevice(wanted)} is not running. Retest boots only emulators, so start the device, or name an emulator.` }
     return { ok: true, running: found.device.booted }
   } finally {
     await rm(folder, { recursive: true, force: true })

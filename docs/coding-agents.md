@@ -93,6 +93,8 @@ Pass three things in the MCP client's environment so secrets resolve and MCP sha
 | Grok Build, formerly Cursor | `.cursor/mcp.json` |
 | Antigravity CLI, which replaced Gemini CLI | `.agents/mcp_config.json` |
 
+The Grok Build and Antigravity CLI files follow those tools' docs and were not loaded by the tools. Windows was not run.
+
 At a terminal, `init` asks which agents to set up. It ticks each agent whose command (`claude`, `codex`, `grok` or `agy`) is on `PATH`, or whose file is in the project. Press Enter to take them, type names with commas, or answer `none`:
 
 ```text
@@ -106,9 +108,9 @@ At a terminal, `init` asks which agents to set up. It ticks each agent whose com
 
 `--mcp claude,codex` and `--no-mcp` answer without the question, and `--yes` takes the ticked agents. Run by a coding agent, `init` sets up that agent alone.
 
-The entry runs `npx retest mcp`, or the form of the project's package manager, such as `pnpm exec retest mcp`. It names `PATH`, the temporary folder and each variable of the config's `env()` secrets, never a value. The entries for Codex and Antigravity CLI raise the tool timeout to 600 seconds, and a timeout you set stays. Antigravity CLI gives the server its own environment, so its entry names no variable.
+The entry runs `npx retest mcp`, or the form of the project's package manager, such as `pnpm exec retest mcp`. It names `PATH`, the temporary folder and each variable of the config's `env()` secrets, never a value. Grok Build's entry names `TMPDIR` only when it is set where `init` runs. `init` reads the config after it installs the packages, since the config imports them. When the config does not load, `init` says so: run it again once the config loads. The entries for Codex and Antigravity CLI raise the tool timeout to 600 seconds, and a timeout you set stays. Antigravity CLI's docs give no way to pass on a variable by its name, so its entry names none.
 
-Other servers and settings in the file stay, and an entry that is already right leaves the file as it is. When `init` cannot change a file safely, it leaves the file as is and prints the lines to set by hand. Codex reads `.codex/config.toml` only in a project you trust. Claude Code asks once before it starts a server from `.mcp.json`.
+Other servers and settings in the file stay, and an entry that is already right leaves the file as it is. When `init` cannot change a file safely, it leaves the file as is and prints the lines to set by hand. It does the same for a file behind a link that leads outside the project, for a `.codex/config.toml` that sets servers under `[mcp_servers]` or with dotted keys, and for a `retest` table it did not write, whose lines you check. Codex reads `.codex/config.toml` only in a project you trust. Claude Code asks once before it starts a server from `.mcp.json`.
 
 ### Claude Code (`.mcp.json`)
 
