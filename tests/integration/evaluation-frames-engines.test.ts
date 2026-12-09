@@ -263,6 +263,7 @@ for (const field of ['plain', 'password', 'focus', 'key']) {
       assert.match(plain.evaluations?.[0]?.failure?.message ?? '', /because a secret it typed may show there/, engine.name)
       const refused = eventsOf(run.events, 'evidence.failed').filter((event) => event.attemptId === plain.attemptId)
       assert.deepEqual(refused.map((event) => event.withheld), ['secret_entry'], `${engine.name}: the failure picture is not kept`)
+      assert.deepEqual(refused.map((event) => event.message), ['Retest took no failure screenshot of web because a secret it typed may show there. Step pictures and video of web may show the secret.'], engine.name)
       const [video] = plain.recordings ?? []
       assert.ok(video?.status === 'complete' && (video.media?.shown ?? 0) > 0, `${engine.name}: the video keeps its frames`)
       assert.deepEqual([password.evaluations?.[0]?.verdict, password.failure?.class, password.evidence.length], ['pass', 'check_failed', 1], engine.name)

@@ -170,6 +170,8 @@ describe('pixel capture policy rules', () => {
     assert.deepEqual(decided(defaultAppPixelRules, true), ['secret_entry', 'secret_entry', 'capture', 'capture'])
     const decision = decidePixels(defaultAppPixelRules, true, 'web', 'evaluation')
     assert.equal(decision.capture ? '' : decision.message, 'Retest took no picture of web because a secret it typed may show there.')
+    const failed = decidePixels(defaultAppPixelRules, true, 'web', 'failure')
+    assert.equal(failed.capture ? '' : failed.message, 'Retest took no failure screenshot of web because a secret it typed may show there.')
   })
 
   test('a secret fill takes off its mark only when the driver says the field masks its text, or that no input was sent', () => {
