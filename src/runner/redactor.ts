@@ -337,7 +337,8 @@ const fragmentSet = new Set([...' "<>`'])
  * lowercase hex. A value a test writes inside a regular expression, as a route's pattern, is written with its special
  * characters escaped, and its slashes too in a literal's source, so those forms are kept as well. So are its base64 and
  * base64url forms, and the forms Playwright's ARIA tree writes: its whitespace joined, in double quotes escaped as JSON,
- * and inside a key YAML single-quotes. A form that equals an earlier one, or is empty, is left out.
+ * and inside a key YAML single-quotes. So is the value escaped as JSON, as a request's JSON body writes a value with a
+ * line break. A form that equals an earlier one, or is empty, is left out.
  *
  * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b', 'YSBi']
  */
@@ -355,7 +356,7 @@ function writtenForms(value: string): string[] {
   const lowered = encoded.map((form) => form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()))
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const coded = [Buffer.from(value).toString('base64'), Buffer.from(value).toString('base64url')]
-  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded, joined, quoted, quoted.replaceAll("'", "''")])].filter((form) => form !== '')
+  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded, joined, quoted, quoted.replaceAll("'", "''"), JSON.stringify(value).slice(1, -1)])].filter((form) => form !== '')
 }
 
 function percentEncode(value: string, set: ReadonlySet<string>): string {
