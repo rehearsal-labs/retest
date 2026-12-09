@@ -44,7 +44,7 @@ describe('planTests', () => {
     return file.failure.message
   }
 
-  test("milestone 1's single app: every test uses page, once, and lists as before", () => {
+  test('the single-app mode: every test uses page, once, and lists without apps or variants', () => {
     const single = collectConfig(undefined)
     const plan = planOf(single, { 'tests/a.retest.ts': [registered('saves', 3)] })
     const [file] = plan.files
@@ -201,7 +201,7 @@ describe('runConfig and last run', () => {
   }
 
   describe('runConfig', () => {
-    test("milestone 1's mode is one app, page, whose one target is the browser given, with no variants", () => {
+    test('the single-app mode is one app, page, whose one target is the browser given, with no variants', () => {
       const single = runConfig({ kind: 'browser', browserPath: '/usr/bin/chromium', baseUrl: 'http://127.0.0.1:4173' })
       assert.ok(single.ok)
       assert.equal(single.config.variants, false)
@@ -556,7 +556,7 @@ describe('scheduleRun', () => {
     assert.deepEqual(visits(scheduleRun(broken, {}, true)), ['tests/archive.retest.ts: archives web=stable, archives web=beta'])
   })
 
-  test("milestone 1's attempts have no variant, so the last run's entries match them by test id", () => {
+  test("the single-app mode's attempts have no variant, so the last run's entries match them by test id", () => {
     const single = planOf(configOf({ apps: { page: appWith('page') } }), { 'tests/a.retest.ts': [registered('saves', 2), registered('lists', 4)] })
     const lastFailed = [{ testId: 'tests/a.retest.ts > lists', variantKey: 'page=page', status: 'failed' as const }]
     assert.equal(scheduleRun(single, { lastFailed }, false).selected, 0)
@@ -765,7 +765,7 @@ describe('test controls: focus, marks and locks in a plan', () => {
       assert.equal(file.failure.message, `"reads mail": It holds the lock "inbox", and the config declares no locks. Add locks: ["inbox"] to the config.`)
     })
 
-    test("milestone 1's mode has no config to declare locks in, so any name is held", () => {
+    test('the single-app mode has no config to declare locks in, so any name is held', () => {
       const plan = planOf(collectConfig(undefined), { 'tests/a.retest.ts': [registered('reads mail', 2, { locks: ['inbox'] })] })
       assert.equal(plan.files[0]?.ok, true)
     })

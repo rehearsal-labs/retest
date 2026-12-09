@@ -146,7 +146,7 @@ function checkTest(file: string, registered: RegisteredTest, config: RunConfig, 
 }
 
 // A run from a config holds only the locks it declares, so a misspelt name cannot leave two tests unguarded.
-// Milestone 1's mode has no config to declare them in, so any name holds.
+// The single-app mode has no config to declare them in, so any name holds.
 function lockProblems(locks: readonly string[], declared: readonly string[] | undefined): string[] {
   if (declared === undefined) return []
   return locks.flatMap((lock) => {

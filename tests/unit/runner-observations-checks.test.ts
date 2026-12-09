@@ -796,7 +796,7 @@ describe('a failed check on a look the parent served, whose process sent a class
   })
 })
 
-// Lane D6: the runner's side of a read or a wait, as functions of the looks a fake page answers and a clock that moves
+// The runner's side of a read or a wait, as functions of the looks a fake page answers and a clock that moves
 // only when the read waits.
 describe('reads and waits', () => {
   const status = { by: 'testId', value: 'status' } as const
@@ -843,7 +843,7 @@ describe('reads and waits', () => {
   ])
 
   describe('which driver serves a read', () => {
-    test("a driver that declares none of lane D6's capabilities has each read and wait refused with the one error", () => {
+    test('a driver that declares none of the read and wait capabilities has each read and wait refused with the one error', () => {
       const declaration = fakeCapabilities({})
       for (const capability of ['elementReads', 'loadStates', 'referer', 'focus'] as const) assert.equal(declaration.capabilities.has(capability), false, `${declaration.who} ${capability}`)
       const read = readRefusal({ kind: 'element', locator: status, read: { method: 'textContent' } }, declaration)
@@ -1286,10 +1286,10 @@ test('waits for text that never comes', ${options}async ({ page }) => {
   })
 })
 
-// D91 and R7: a driver that set a fill's value by script, R7's named exception for a date, time, month, week, range or
+// R7: a driver that set a fill's value by script, R7's named exception for a date, time, month, week, range or
 // colour field, says so in its answer with the field's type, and the step's record carries it in `input: 'script'`. A
 // fill of any other field, a fill that names no field, and any other action a driver says it did by script are no real
-// input, and the runner fails each naming the rule (review finding 10).
+// input, and the runner fails each naming the rule.
 describe('an action set by script', () => {
   type ActionEvent = Extract<EventBody, { type: 'action.completed' | 'action.failed' }>
 
@@ -1359,7 +1359,7 @@ describe('an action set by script', () => {
   })
 })
 
-// R8 at the end of a test's body (finding 5 of the phase B review): the runner asks each page once what it opened that
+// R8 at the end of a test's body: the runner asks each page once what it opened that
 // nobody waited for since the last action, and a file picker fails the test in the runner's words.
 describe('what a page opened after the last action', () => {
   const at = { file: 'tests/a.retest.ts', line: 7, column: 3 }
@@ -1400,7 +1400,7 @@ describe('what a page opened after the last action', () => {
     assert.deepEqual(found, [])
   })
 
-  // Review finding 4: a page that can say and gave no answer leaves a picker's fate unknown, which is never a pass.
+  // A page that can say and gave no answer leaves a picker's fate unknown, which is never a pass.
   test('a page that can say and does not answer is given up on soon after the time, and the test cannot pass on it', async () => {
     const startedAt = performance.now()
     const found = await askUnasked([['shop', pageWith('silent')]], { several: true, location: at, timeoutMs: 100 })

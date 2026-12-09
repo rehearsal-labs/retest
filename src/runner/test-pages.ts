@@ -184,7 +184,7 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   if (!context.connected(browser)) return unavailable(`The ${page instanceof NativePageAdapter ? 'native target' : 'browser'} was gone, so Retest took no screenshot.`)
   const before = withheldBy(context, { testId, attemptId, app, sessionId }, 'failure')
   if (before !== undefined) return withheld(before)
-  // A web page's picture gets the cleanup budget, and no more (C-062): the Playwright driver takes it of the document
+  // A web page's picture gets the cleanup budget, and no more: the Playwright driver takes it of the document
   // the page still shows, or of the next once it commits. A native target's capture is given the second a stopped
   // process gets to answer besides.
   const native = page instanceof NativePageAdapter

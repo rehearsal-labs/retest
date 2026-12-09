@@ -277,7 +277,7 @@ async function launch({ name, start, logFile, redactor, hiddenVariables }: AppSe
   const ownershipProblems = ownership.group.capture()
   own(ownership)
   // A process killed outright runs no exit handler, so on macOS and Linux a watcher of the server's process group stands
-  // beside Retest, as beside a browser (D94): when Retest is gone, however it went, the server's group ends. A session
+  // beside Retest, as beside a browser: when Retest is gone, however it went, the server's group ends. A session
   // holder killed outright leaves no server on its port for a later run to reuse. On Windows the runner's job ends it.
   const watcher = watchGroup(pid)
   let exit: ProcessExit | undefined

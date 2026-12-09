@@ -29,7 +29,7 @@ export type StopSignal = 'SIGINT' | 'SIGTERM'
 export type StopReason = StopSignal | Failure
 
 /**
- * Milestone 1's mode, from `--browser`: one app, named `page`, on one browser, with no config. The browser is the
+ * The single-app mode, from `--browser`: one app, named `page`, on one browser, with no config. The browser is the
  * Chromium or Chrome at `browserPath`, or, from `--browser chromium`, `firefox` or `webkit`, the engine
  * `browserName` names, found as a config's target of that engine is.
  */
@@ -177,7 +177,7 @@ export type RunOptions = {
   /**
    * The owner this run's browser sessions count against and the budget they come from. Each attempt reserves a session
    * for each of its apps, all at once, before its first action, and waits for them in turn, at most `waitMs`; one that
-   * gets none does not run. Absent: sessions are not counted, and the browser pool works as before.
+   * gets none does not run. Absent: sessions are not counted.
    */
   sessions?: SessionOptions
   /**
@@ -222,7 +222,7 @@ export type ChildOutput = { file: string; stream: 'stdout' | 'stderr'; text: str
 
 /**
  * `config` gives each test its apps and variants, and checks them, as a run from it would; without it, collection
- * is milestone 1's.
+ * is the single-app mode's.
  */
 export type CollectOptions = {
   files: string[]

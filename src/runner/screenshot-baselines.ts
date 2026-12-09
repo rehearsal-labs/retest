@@ -146,7 +146,7 @@ type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; refusal?: st
 /**
  * A picture a look took, as the parent keeps it: its bytes, scale, clip and pixels, when the parent asked for it on the
  * monotonic clock, since when the check's pictures have been the same, from the first of the run of equal ones, and
- * whether Retest scrolled the element into view for this picture or one before it in its check (C-059).
+ * whether Retest scrolled the element into view for this picture or one before it in its check.
  */
 export type KeptPicture = { png: Uint8Array; scale?: number; clip?: LayoutBox; decoded?: PngPicture; askedAt: number; sameSince: number; scrolled?: true }
 

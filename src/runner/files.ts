@@ -137,7 +137,7 @@ export class AttemptFiles {
   /** Waits for the next file picker the app's page opens, within the budget, and answers with it. */
   async chooser(app: string, budget: FilesBudget): Promise<FilesAnswer> {
     const page = this.#options.pages.get(app)
-    // A page the attempt does not keep files for, such as one a page opened, has none to give, as before the contract.
+    // A page the attempt does not keep files for, such as one a page opened, has none to give.
     if (page === undefined) return refused(filesRefused('chooser', 'on this app'))
     // A page whose driver did not declare file pickers is never asked, and one that declared them with none to give
     // gives the same error.
@@ -368,7 +368,7 @@ function describeProgress({ receivedBytes, totalBytes }: { receivedBytes: number
 function fileProblem(path: string): string | undefined {
   try {
     const stats = statSync(path)
-    // C-029: a folder upload stays out of Retest's own API.
+    // A folder upload stays out of Retest's own API.
     if (stats.isDirectory()) return `received ${path}, which is a folder. Retest gives an input files, never a folder. ${rawAccessHas('folder uploads')}`
     return stats.isFile() ? undefined : `received ${path}, which is not a file.`
   } catch {

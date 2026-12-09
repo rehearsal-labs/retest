@@ -142,7 +142,7 @@ export type RunningTestOptions = {
   raw?: AttemptRaw
   /**
    * The attribute a web page's test ids are read from, when the config's `testIdAttribute` names one other than
-   * `data-testid` (C-004). The runner writes it into each test id step of a command to a web page.
+   * `data-testid`. The runner writes it into each test id step of a command to a web page.
    */
   testIdAttribute?: string
   /**
@@ -745,7 +745,7 @@ export class RunningTest {
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
     if (entry.skipped !== undefined) return this.#skip(message, page, entry.skipped, { timeoutMs: budgetMs, signal: stop.signal })
-    // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
+    // The config's test id attribute is written into every test id step of a command to a web page, so the
     // runner's checks, its look before an action and the driver read it. The test's own records keep the command as the
     // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
     const testIdAttribute = this.#options.testIdAttribute
@@ -760,7 +760,7 @@ export class RunningTest {
       if (isLook(command) && this.#revocation === undefined) this.#observed.push(withLocation(problem, message.location))
       return { ok: false, failure: problem }
     }
-    // The parent holds every look while the page is on its way to another document (C-054), and looks itself before an
+    // The parent holds every look while the page is on its way to another document, and looks itself before an
     // action on a driver that leaves it the look, holding it to one match and to R7 (before-action.ts). What is
     // left of the command's time then goes to the page.
     const deadline = new Deadline(budgetMs)
@@ -770,12 +770,12 @@ export class RunningTest {
     entry.touch = await this.#touchOf(message.app, page, deadline.commandTimeoutMs)
     const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: entry.touch })
     if (!looked.ok) return { ok: false, failure: await this.#withNear(page, 'locator' in command && looked.failure.details?.['element'] !== 'target' ? command.locator : undefined, looked.failure) }
-    // A command the parent did not hold goes with its whole time, as it did before the parent looked first. An action it
+    // A command the parent did not hold goes with its whole time. An action it
     // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
     const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
     const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
     // An action goes to the page with the time it is handed; the guard's facts travel with the answer the page gave, and
-    // go on the step's record (D28, D46, D127). One the parent looked before goes through `sendLooked`, which looks again
+    // go on the step's record. One the parent looked before goes through `sendLooked`, which looks again
     // while the page answers that the element changed since (`stale`), and names the action's whole time.
     // An action whose element the runner's look keyed goes to that element or to none.
     const looking: LookingPage = page
@@ -794,7 +794,7 @@ export class RunningTest {
     // the parent judged.
     const actOtherwise = (send: (handedMs: number, key: string | undefined) => Promise<CommandResult>): Promise<CommandResult> =>
       looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch, ...(looked.key === undefined ? {} : { key: looked.key }) }, send) : send(timeoutMs, undefined)
-    // `clear()` is the `fill('')` it is, through the same guard, recorded as the test wrote it (C-070).
+    // `clear()` is the `fill('')` it is, through the same guard, recorded as the test wrote it.
     if (command.kind === 'clear') {
       const { locator } = command
       const cleared: BrowserCommand = { kind: 'fill', locator, value: '' }
@@ -826,7 +826,7 @@ export class RunningTest {
     }
     if (command.kind === 'goto') {
       // A link from an inbox opens only once its origin is one it may open on; the page is given the address alone, with
-      // the load state and the Referer the test asked for (C-065).
+      // the load state and the Referer the test asked for.
       const opened = typeof command.url === 'string' ? { ok: true as const, url: command.url } : this.#openLink(command.url)
       const options = { ...(command.waitUntil === undefined ? {} : { waitUntil: command.waitUntil }), ...(command.referer === undefined ? {} : { referer: command.referer }) }
       return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url, ...options }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
@@ -838,7 +838,7 @@ export class RunningTest {
     if (untappable !== undefined) return { ok: false, failure: untappable }
     if (command.kind !== 'fill') return act(toldInput(page, command, touch), timeoutMs)
     const { locator, value } = command
-    // Typed key by key at the caret, as pressSequentially types it, a secret through the same checks (C-023).
+    // Typed key by key at the caret, as pressSequentially types it, a secret through the same checks.
     const typing = { ...(command.sequentially === true ? { sequentially: true as const } : {}), ...(command.delay === undefined ? {} : { delay: command.delay }) }
     if (typeof value === 'string') return act({ kind: 'fill', locator, value, ...typing }, timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
@@ -866,7 +866,7 @@ export class RunningTest {
     if (isLook(command)) return result
     const read = answerOf(command, result, { stopped: signal.aborted, lookedFirst })
     if (read.answer === 'fault') return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
-    // R4 (SURFACE part 5): a driver's own time that ran out once, as the driver says, its input was sent or may have been
+    // R4: a driver's own time that ran out once, as the driver says, its input was sent or may have been
     // leaves the action's outcome unknown, which is never the app's failure. One that sent nothing fails the step as a
     // timeout, and so does one that says nothing of its input.
     const said = result.ok ? undefined : inputSaid(result.failure)
@@ -1098,7 +1098,7 @@ export class RunningTest {
     if (this.#deadline?.reached === true) this.#runOutOfTime()
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest checked nothing.')
     if (refusal !== undefined) return this.#answerCheck(id, { ok: false, failure: withLocation(refusal, location) })
-    // A check whose look needs a fact this page does not read is refused by name before any look (C-049).
+    // A check whose look needs a fact this page does not read is refused by name before any look.
     const unread = lookFactsRefusal(check, locator, (this.#options.pages.get(app) ?? this.#popupPages.get(app))?.capabilities)
     // An ARIA snapshot named by its baseline compares with the file read here, whatever the process sent with the name.
     const baseline = check.matcher === 'toMatchAriaSnapshot' && !('text' in check) ? (this.#options.screenshots?.ariaBaseline(check.name) ?? { failure: failure('unsupported', 'This run keeps no baselines.') }) : undefined
@@ -1200,7 +1200,7 @@ export class RunningTest {
   }
 
   // A read of the page or of an element, or a wait, which the parent makes itself as it makes a check. It looks
-  // through looks it serves and records (R6), each held while a document is on its way (C-054), holds its app as a look
+  // through looks it serves and records (R6), each held while a document is on its way, holds its app as a look
   // does, so no action runs there until it ends, and keeps inside the test's time. A read that failed is the parent's own
   // failure, which fails the test whatever the process does with it, as an action's failure does. Only the value goes to
   // the process, redacted as page text is.
@@ -1254,7 +1254,7 @@ export class RunningTest {
   // failure the parent saw for itself and which is always the parent's record. It is judged on the look it names before it
   // is written, and undefined is answered when the parent could not accept it, which ends the test.
   #writeAssertion(event: Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>, sentBy: EventOrigin, named?: (sequence: number) => void): AssertionRecord | undefined {
-    // An assertion that names no app looks at the test's first one, as milestone 1's single page. One that names an app
+    // An assertion that names no app looks at the test's first one, as in the single-app mode. One that names an app
     // the test does not have names a session that never existed.
     if (event.session !== undefined && !this.#options.pages.has(event.session) && !this.#popupPages.has(event.session)) {
       this.#violation(`sent ${event.type} for the app ${JSON.stringify(event.session)}, which this test does not use`)
@@ -1500,7 +1500,7 @@ export class RunningTest {
     const answer = (sent: FilesAnswer): void => process.send({ type: 'files-result', id, answer: sent.ok ? sent : { ok: false, failure: this.#options.redactor?.redactFailure(sent.failure) ?? sent.failure } })
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest waited for nothing.')
     if (refusal !== undefined) return answer({ ok: false, failure: withLocation(refusal, location) })
-    // A wait set up before its action is the Playwright driver's; a page that cannot is refused it by name (C-032).
+    // A wait set up before its action is the Playwright driver's; a page that cannot is refused it by name.
     const waited = request.kind === 'saved' ? undefined : this.#options.pages.get(request.app)
     if (request.kind !== 'saved' && request.waitForEvent === true && waited !== undefined && waited.waitsForEvents !== true) {
       const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download', waited.capabilities), location)
@@ -1780,7 +1780,7 @@ export class RunningTest {
     this.#documents.set(app, this.#navigations.note(app, navigation, stamp))
   }
 
-  // A page whose driver tells its whole address tells the test's `page.url()` of every change from now on (C-066); the
+  // A page whose driver tells its whole address tells the test's `page.url()` of every change from now on; the
   // address it starts at goes with the `run` message, or, for a popup, as it is adopted.
   #followAddress(app: string, page: OwnedPage): void {
     if (page.onAddress === undefined) return
@@ -1788,7 +1788,7 @@ export class RunningTest {
   }
 
   // The test's `page.url()` reads the whole address at once from what the parent last told it, redacted, as Playwright's
-  // reads what its page was last told (C-066). Nothing is told once the test is over.
+  // reads what its page was last told. Nothing is told once the test is over.
   #tellAddress(app: string, address: string): void {
     if (this.#report !== undefined || this.#abortSent) return
     this.#options.process.send({ type: 'page-address', app, url: this.#redact(address) })
@@ -1939,8 +1939,8 @@ function commandProblem(command: PageCommand): Failure | undefined {
   if (located !== undefined) return located
   switch (command.kind) {
     case 'press':
-      // A key only a driver with extra.everyKey presses passes here; the capability check names it (C-022). A
-      // key held down or let up, and text typed, on the page's keyboard (C-023).
+      // A key only a driver with extra.everyKey presses passes here; the capability check names it. A
+      // key held down or let up, and text typed, on the page's keyboard.
       return pressProblem(command)
     case 'select':
       return selectCommandProblem(command)
@@ -1987,7 +1987,7 @@ const scripted = { input: 'script' } as const
 function actionDetails(command: PageCommand, result: CommandResult, touch: boolean): ActionDetails {
   switch (command.kind) {
     case 'fill':
-      // R7's named exception: a date, time, range or colour field the driver set by script, which the step says (D91).
+      // R7's named exception: a date, time, range or colour field the driver set by script, which the step says.
       return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}), ...(command.sequentially === true ? { sequentially: true as const } : {}) }
     case 'goto': {
       const link = typeof command.url === 'string' ? {} : { secret: linkName(command.url.default === true ? undefined : command.url.link), inbox: command.url.inbox }
@@ -2000,7 +2000,7 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
     case 'clear':
       return result.ok && result.kind === 'clear' && result.input === 'script' ? scripted : {}
     case 'press':
-      // Text typed on the page's keyboard is recorded by its length, as a fill's is, never as its text (C-023).
+      // Text typed on the page's keyboard is recorded by its length, as a fill's is, never as its text.
       if (command.typed !== undefined) return { valueLength: command.key.length, typed: command.typed }
       return { key: command.key, ...(command.stroke === undefined ? {} : { stroke: command.stroke }) }
     case 'select':
@@ -2068,7 +2068,7 @@ function scriptedOutsideException(command: PageCommand, result: CommandResult): 
 }
 
 /**
- * What the guard on input did, as the step's record says it (D127): the input events it stopped, when it stopped any,
+ * What the guard on input did, as the step's record says it: the input events it stopped, when it stopped any,
  * `guardErased` when the page had erased the guard, which listened again before it judged, and `unguarded` when no
  * guard answered in a document the input went to.
  */
@@ -2081,7 +2081,7 @@ function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: numb
   }
 }
 
-// The pointer options an action went with, and a double click, as the step's record says them (D127).
+// The pointer options an action went with, and a double click, as the step's record says them.
 function pointerDetails(command: PointerOptions & { method?: 'dblclick' | undefined }): { pointer?: PointerRecord } {
   const record = pointerRecordOf(command)
   return record === undefined ? {} : { pointer: record }

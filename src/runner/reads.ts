@@ -11,8 +11,8 @@ import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeRead, readWaitsForOne } from '../protocol/reads.ts'
 
-// C-065 to C-069: the runner's side of a read or a wait the test asked for. The runner looks itself, through
-// looks it serves and records (R6), each held while a document is on its way (C-054) and kept inside the read's time,
+// The runner's side of a read or a wait the test asked for. The runner looks itself, through
+// looks it serves and records (R6), each held while a document is on its way and kept inside the read's time,
 // which is already cut to the test's. A read that waits for one element looks until exactly one matches: several fail
 // at once as `ambiguous`, none as `not_found` once the time is up, as before an action. What it gives the test is read
 // from the look in Playwright's own world, redacted as page text is. A wait for the page's address matches the address
@@ -32,7 +32,7 @@ const longestPauseMs = 200
  * undefined when it can: a read of an element and `locator.waitFor()` need `elementReads`, and a wait for the page's
  * address or load state needs `loadStates`. `page.waitForTimeout()` needs nothing of a driver.
  *
- * @example readRefusal({ kind: 'waitForLoadState', state: 'load' }, retestChromiumCapabilities)?.details?.['capability'] // 'loadStates'
+ * @example readRefusal({ kind: 'waitForLoadState', state: 'load' }, mac2Capabilities)?.details?.['capability'] // 'loadStates'
  */
 export function readRefusal(request: ReadRequest, declaration: DriverDeclaration): Failure | undefined {
   const needed = request.kind === 'element' || request.kind === 'waitFor' ? 'elementReads' : request.kind === 'waitForTimeout' ? undefined : 'loadStates'

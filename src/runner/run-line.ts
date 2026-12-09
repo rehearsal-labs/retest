@@ -129,7 +129,7 @@ type LineSetup = {
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
   readonly onRelease?: HeldLineTools['onRelease']
-  /** The attribute the line's getByTestId reads, when the config names one other than data-testid (C-004). */
+  /** The attribute the line's getByTestId reads, when the config names one other than data-testid. */
   readonly testIdAttribute?: string
   /** Why no line may run on the page now, when something says so. */
   readonly refusal?: Failure

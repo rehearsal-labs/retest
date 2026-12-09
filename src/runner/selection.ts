@@ -24,7 +24,7 @@ export function testSelected(test: PlannedTest, selection: Selection): boolean {
 }
 
 /**
- * Whether one run of a test passes `lastFailed` and `targets`. Without a variant, as in milestone 1's mode, a
+ * Whether one run of a test passes `lastFailed` and `targets`. Without a variant, as in the single-app mode, a
  * `lastFailed` entry matches by test id alone; an entry without a variant key matches every run of its test.
  */
 export function variantSelected(testId: string, variant: Readonly<Variant> | undefined, selection: Selection): boolean {

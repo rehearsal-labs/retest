@@ -292,7 +292,7 @@ test('syncs on WebKit', async () => {})
       assert.deepEqual([record.browsers.length, record.result.browser], [0, null])
     })
 
-    // Native apps are no longer refused, so their start command runs as a web app's does: inside the attempt's lease,
+    // A native app's start command runs as a web app's does: inside the attempt's lease,
     // before the app it serves, which does not start once its server fails.
     test('a native app’s start command runs inside its lease, before its app, and a server that never answers is the failure', nativeApps, async () => {
       const config = `import { defineConfig } from 'retest'
@@ -966,7 +966,7 @@ test('lengthens its time', async ({ page }) => {
       assert.equal(early.failure?.message, "getByTestId('missing') matched no element in 150 ms.")
       const failed = eventsOfType(record.events, 'action.failed')
       assert.deepEqual(failed.map((event) => [event.command, event.timeoutMs]), [['click', 150]])
-      // C-169: a longer timeout is the call's own, cut only to what the test has left.
+      // A longer timeout is the call's own, cut only to what the test has left.
       const completed = eventsOfType(record.events, 'action.completed').filter((event) => event.testId === testNamed(record.result, 'lengthens its time').testId)
       assert.deepEqual(completed.map((event) => [event.command, event.callTimeoutMs]), [['click', 60000]])
       assert.ok(completed.every((event) => event.timeoutMs !== undefined && event.timeoutMs > 500), 'a longer timeout is given past the action budget')

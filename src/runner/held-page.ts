@@ -22,7 +22,7 @@ import { abortGraceMs } from './running-test.ts'
 import { timerMs } from './timer.ts'
 
 /*
- * A run that stops at its first failure with its page open, for the door's fix loop.
+ * A run that stops at its first failure with its page open, for a coding agent's fix loop.
  *
  * `runFiles(options, reporters)` with `keep` runs exactly one test, the setups it starts from aside, as any run runs it:
  * the hooks after the test, the host checks, the screenshot, the events, the result and the run folder all happen as
@@ -90,7 +90,7 @@ export type HeldLineTools = {
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
   readonly redactor: Redactor
-  /** The attribute a test id is read from, the run's config's when it names one other than data-testid (C-004). */
+  /** The attribute a test id is read from, the run's config's when it names one other than data-testid. */
   readonly testIdAttribute?: string
   /** Tells `listener` once, as the page is released, so a line running then stops. Returns a function that stops listening. */
   readonly onRelease: (listener: () => void) => () => void

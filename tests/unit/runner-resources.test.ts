@@ -580,7 +580,7 @@ describe('a stopped run', () => {
 })
 
 /**
- * A stand-in for the native lane's macOS runner, kept to its contract: the desktop serves one session at a time and a
+ * A stand-in for the native driver's macOS runner, kept to its contract: the desktop serves one session at a time and a
  * session ended is free a moment later, when its runtime says so. Each session it opens is a held app whose `whenFree`
  * is that moment, the hook the runner's release reads through `partFree`.
  */

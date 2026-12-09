@@ -169,12 +169,12 @@ function pageLost(verdict: Failure | undefined): boolean {
 
 // Why a page a test's page opened has no diagnostics: Retest watches only the pages a test begins with.
 const notCaptured = 'popups are not captured'
-// Why such a page has no recording: a browser's popup, and a window of an Electron app other than its first (C-035, C-095).
+// Why such a page has no recording: a browser's popup, and a window of an Electron app other than its first.
 const popupNotRecorded = 'Popups are not captured, so Retest did not record this page.'
 const windowNotRecorded = "Retest records an Electron app's first window only, so it did not record this window."
 
 /**
- * One attempt as its events and result name it, and the host checks it has. `variant` is absent in milestone 1's
+ * One attempt as its events and result name it, and the host checks it has. `variant` is absent in the single-app
  * mode.
  */
 type Described = {
@@ -1151,8 +1151,8 @@ export class RunSession {
     }
   }
 
-  // Each stage of an acquisition as it is granted: the locks as Phase 1 recorded them, the desktop, devices and data
-  // folders, and the sessions, which a run stopped meanwhile never records.
+  // Each stage of an acquisition as it is granted: the locks, the desktop, devices and data folders, and the sessions,
+  // which a run stopped meanwhile never records.
   #recordStage(described: Described, stage: AcquiredStage): void {
     const { testId, attemptId, test } = described
     const redact = (text: string): string => this.#redactor.redact(text)
@@ -1360,7 +1360,7 @@ export class RunSession {
 
   // Closes the attempt's browser contexts and says which stayed open. With session limits a stopped run still closes
   // them, within the cleanup budget, since other attempts wait for those sessions; without, a stopped run leaves them to
-  // close with their browsers, as before.
+  // close with their browsers.
   async #closePages(context: PagesContext, pages: readonly AppPage[]): Promise<ClosedPages> {
     if (this.#options.sessions === undefined) return { cleanupFailures: await disposePages(context, pages), leftOpen: [] }
     const cleanup = this.#options.timeouts.cleanup
@@ -1801,7 +1801,7 @@ export class RunSession {
       ...(steps === undefined ? {} : { stepPictures: (app: string, skipped: string | undefined) => steps.take(app, skipped) }),
       ...(mutation === undefined ? {} : { mutation }),
     })
-    // The test is known as running only while its body runs, as before: a browser lost while it settles is the
+    // The test is known as running only while its body runs: a browser lost while it settles is the
     // next test's problem, not this one's.
     const active = { running, browsers: pages.map(({ browser }) => browser) }
     const watched = await this.#mutation?.watch?.(pages.map(({ page }) => page), (text) => this.#redactor.redact(text))
@@ -1884,7 +1884,7 @@ export class RunSession {
     const shown = finished.retry !== undefined && status === 'passed' ? 'unsteady' : status
     // A test whose file's process ended runs no retry it had left, and its last attempt says so.
     const stopped = finished.processEnded === true && this.#stopReason === undefined && (finished.retry ?? 0) < this.#retries && retryable({ status: shown, failure: problem, cleanupFailures, warning })
-    // A test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
+    // A test that used raw access says so, and what it lost, on its result and its test.finished.
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
     const unguarded = {
       ...(finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }),
@@ -2392,7 +2392,7 @@ export class RunSession {
     return this.#options.strict ?? !(this.#options.apps.kind === 'config' && this.#options.apps.config.strict === false)
   }
 
-  // The config's attribute for test ids, when it names one other than data-testid (C-004).
+  // The config's attribute for test ids, when it names one other than data-testid.
   #testIdAttribute(): { testIdAttribute?: string } {
     const attribute = this.#options.apps.kind === 'config' ? this.#options.apps.config.testIdAttribute : undefined
     return attribute === undefined ? {} : { testIdAttribute: attribute }

@@ -25,8 +25,8 @@ type Placed = Attempt & { position: readonly number[] }
  * Orders the selected attempts, and the setups they need, into visits. Setups come first, each before the
  * setups that start from its state, once per target; then the rest, file by file in the order given, each
  * test's runs together. Consecutive attempts in one file share a visit. A borrowed file's setups run only for
- * the attempts that need them. `variants` false leaves milestone 1's attempts without a variant, so `lastFailed`
- * matches them by test id. With a `focus`, only the tests it keeps are chosen. A skipped test's attempts are chosen
+ * the attempts that need them. `variants` false leaves the single-app mode's attempts without a variant, so
+ * `lastFailed` matches them by test id. With a `focus`, only the tests it keeps are chosen. A skipped test's attempts are chosen
  * but left out of the visits, and need no setup.
  *
  * @example scheduleRun(plan, { grep: 'saves' }, true).visits
