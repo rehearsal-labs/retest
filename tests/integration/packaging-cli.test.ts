@@ -754,7 +754,7 @@ describe('init installs what the project needs', () => {
 
   function init(setup: Setup, args: readonly string[]): Promise<ProgramRun> {
     const [node = process.execPath, ...before] = sourceCommand
-    return runProgram(node, [...before, 'init', ...args], setup.project, setup.env)
+    return runProgram(node, [...before, 'init', '--no-mcp', ...args], setup.project, setup.env)
   }
 
   function linesOf(path: string): string[] {
