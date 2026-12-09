@@ -1686,12 +1686,12 @@ describe('native executors', { concurrency: 4 }, () => {
     const folder = join(fake.root, 'cache', `webdriveragent-16.13.6-${pinKey(testPins.executors.webdriveragent, testPins.toolchain, 'arm64')}`)
     await mkdir(folder, { recursive: true })
     const holder = await lockHolder(t, join(folder, 'build.lock'))
-    const held = await ensure(fake, { executor: 'webdriveragent', sources: source, timeoutMs: 1000 })
+    const held = await ensure(fake, { executor: 'webdriveragent', sources: source, timeoutMs: 300 })
     assert.match(!held.ok ? held.failure.message : '', /Another process holds the build lock .*build\.lock: it is building this executor/)
     assert.equal(await builds(fake), 0, 'nothing was built while the lock was held')
     // A second start of the same executor, as two iOS targets of one run start at once, waits for the first.
     const waiting = ensure(fake, { executor: 'webdriveragent', sources: source })
-    await sleep(1000)
+    await sleep(300)
     assert.equal(await builds(fake), 0)
     await holder.end()
     const waited = await waiting

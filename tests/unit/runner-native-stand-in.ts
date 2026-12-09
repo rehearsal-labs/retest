@@ -122,6 +122,8 @@ export type StandInRunOptions = {
   readonly tests: string
   /** Settles or throws as the runtime's own close does. */
   readonly closeRuntime?: () => Promise<void>
+  /** The runtime deletes its device when the run discards it, and then says it is gone. */
+  readonly deletes?: boolean
   /** Changes the stand-in before the run starts, as with a behaviour for a route. */
   readonly prepare?: (app: FakeApp) => void
   readonly options?: Partial<RunOptions>
@@ -137,7 +139,7 @@ export type StandInRunOptions = {
 export type StandInRun = { readonly result: RunResult; readonly events: RetestEvent[]; readonly app: FakeApp; readonly starts: number }
 
 /** Runs `tests` against one native stand-in app through the whole runner. */
-export async function standInRun(t: TestContext, { platform = 'ios-simulator', screen, tests, closeRuntime, prepare, options: extra = {}, device = 'iPhone 17', configFields = '', secretEnvironment = {} }: StandInRunOptions): Promise<StandInRun> {
+export async function standInRun(t: TestContext, { platform = 'ios-simulator', screen, tests, closeRuntime, deletes = false, prepare, options: extra = {}, device = 'iPhone 17', configFields = '', secretEnvironment = {} }: StandInRunOptions): Promise<StandInRun> {
   const app = new FakeApp({ platform, screen })
   const port = await app.listen()
   t.after(() => app.close())
@@ -147,6 +149,7 @@ export async function standInRun(t: TestContext, { platform = 'ios-simulator', s
   let starts = 0
   const start: StartNative = async () => {
     starts++
+    let discarded = false
     const runtime: NativePoolRuntime = {
       identity: runtimeIdentity(execution, []),
       execution,
@@ -161,6 +164,7 @@ export async function standInRun(t: TestContext, { platform = 'ios-simulator', s
         return { ok: true, session, client, executor: created.value }
       },
       close: async () => undefined,
+      ...(deletes ? { discard: () => { discarded = true }, gone: () => discarded } : {}),
     }
     return { ok: true, value: { runtime, close: closeRuntime ?? (async () => undefined) } }
   }

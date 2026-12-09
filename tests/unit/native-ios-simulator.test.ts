@@ -4,12 +4,15 @@ import type { RequestBounds } from '../../src/native/webdriver-client.ts'
 import type { FakeTools } from './native-fake-tools.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { isListening } from '../../src/native/executor-process.ts'
-import { IosSimulatorRuntime, removeKeptSimulators, simulatorAppProcesses, simulatorScreenshot, sweepOrphanedSimulators } from '../../src/native/ios-simulator.ts'
+import { endHolder, holdKernelLock } from '../../src/native/desktop-lock.ts'
+import { nativePins } from '../../src/native/executors.ts'
+import { IosSimulatorRuntime, removeKeptSimulators, resolveSimulatorTarget, simulatorAppProcesses, simulatorScreenshot, sweepOrphanedSimulators, takeKeptSimulator } from '../../src/native/ios-simulator.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { OwnedProcess } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
@@ -88,6 +91,19 @@ function devices(root: string): unknown[] {
   return Array.isArray(value) ? value : []
 }
 
+// Kept simulators' lock files live under the home folder, so a test that keeps simulators gives itself a home of its own.
+async function ownHome(t: TestContext): Promise<string> {
+  const home = await mkdtemp(join(tmpdir(), 'retest-home-'))
+  const previous = process.env['HOME']
+  process.env['HOME'] = home
+  t.after(async () => {
+    if (previous === undefined) delete process.env['HOME']
+    else process.env['HOME'] = previous
+    await rm(home, { recursive: true, force: true })
+  })
+  return home
+}
+
 async function nothingLeft(fake: FakeTools): Promise<void> {
   assert.deepEqual(devices(fake.root), [], 'no simulator is left')
   const left = (await startedProcesses(fake.root)).filter(alive)
@@ -127,6 +143,7 @@ test('a runtime creates its own simulator, boots it, starts WebDriverAgent in it
 })
 
 test('a kept simulator stays on, is found by its name and cleaned, is made again with a reason when it does not clean, and is removed on request', darwinOnly, async (t) => {
+  await ownHome(t)
   const setup = await setUp(t)
   const cleanUp = ['uninstall', 'privacy', 'keychain', 'pbcopy', 'status_bar']
   const first = await start(setup, { fresh: false })
@@ -164,6 +181,80 @@ test('a kept simulator stays on, is found by its name and cleaned, is made again
   await replaced.runtime.close(30_000)
 
   assert.deepEqual(await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 }), { removed: [name], problems: [] })
+  await nothingLeft(setup.fake)
+})
+
+test('a kept simulator discarded after a failed clean-up is deleted at close, is gone, and is made again by the next start', darwinOnly, async (t) => {
+  await ownHome(t)
+  const setup = await setUp(t)
+  const first = await start(setup, { fresh: false })
+  assert.ok(first.ok, first.ok ? '' : first.failure.message)
+  if (!first.ok) return
+  const { udid } = first.runtime
+  const name = first.runtime.execution.device?.name ?? ''
+  const opened = await first.runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
+  assert.ok(opened.ok)
+  if (!opened.ok) return
+  await opened.session.dispose(10_000)
+  first.runtime.discard()
+  await first.runtime.close(30_000)
+  assert.equal(first.runtime.gone(), true, 'a discarded simulator is deleted')
+  assert.deepEqual(devices(setup.fake.root), [])
+
+  const again = await start(setup, { fresh: false })
+  assert.ok(again.ok, again.ok ? '' : again.failure.message)
+  if (!again.ok) return
+  assert.deepEqual([again.runtime.execution.device?.name, again.runtime.udid === udid], [name, false], 'the next start makes it again under its name')
+  await again.runtime.close(30_000)
+  assert.equal(again.runtime.gone(), false, 'a kept simulator not discarded stays on')
+  assert.deepEqual(await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 }), { removed: [name], problems: [] })
+  await nothingLeft(setup.fake)
+})
+
+test('a kept simulator stays when WebDriverAgent fails to start in it, and is removed on request after the cache folder was cleared', darwinOnly, async (t) => {
+  const home = await ownHome(t)
+  const setup = await setUp(t, { executorStart: 'fail' })
+  const failed = await start(setup, { fresh: false })
+  assert.equal(failed.ok, false)
+  const name = 'retest-kept-1 iPhone 17 (26.5)'
+  assert.deepEqual(devices(setup.fake.root).map((device) => isPlainObject(device) && device['name']), [name], 'a failed start ran no test on it, so it stays')
+  await rm(join(home, 'Library'), { recursive: true, force: true })
+  assert.deepEqual(await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 }), { removed: [name], problems: [] })
+  await nothingLeft(setup.fake)
+})
+
+test('new kept simulators are made one at a time, and one that exists is taken while another is made', darwinOnly, async (t) => {
+  const home = await ownHome(t)
+  const setup = await setUp(t)
+  const resolved = await resolveSimulatorTarget({ device: 'iPhone 17', runtime: '26.5' }, nativePins, setup.fake.tools, { timeoutMs: 10_000 })
+  assert.ok(resolved.ok, resolved.ok ? '' : resolved.failure.message)
+  if (!resolved.ok) return
+  const spec = { deviceType: resolved.deviceType, runtime: resolved.runtime, bundleId }
+  const count = async (command: string): Promise<number> => (await simctlCalls(setup.fake)).filter((call) => call === command).length
+  const first = await takeKeptSimulator(setup.fake.tools, spec, { timeoutMs: 30_000 })
+  assert.ok(first.ok, first.ok ? '' : first.failure.message)
+  if (!first.ok) return
+  const lists = await count('list')
+  const waiting = takeKeptSimulator(setup.fake.tools, spec, { timeoutMs: 30_000 })
+  while ((await count('list')) === lists) await sleep(50)
+  await sleep(300)
+  assert.equal(await count('create'), 1, 'the second new simulator waits while the first is made')
+  await first.kept.made()
+  const second = await waiting
+  assert.ok(second.ok, second.ok ? '' : second.failure.message)
+  if (!second.ok) return
+  assert.deepEqual([await count('create'), second.kept.name], [2, 'retest-kept-2 iPhone 17 (26.5)'])
+  await second.kept.release()
+
+  const turn = await holdKernelLock({ path: join(home, 'Library', 'Caches', 'retest', 'simulators', 'making.lock'), tools: setup.fake.tools, name: 'making lock' })
+  assert.ok(turn.ok)
+  if (!turn.ok) return
+  const existing = await takeKeptSimulator(setup.fake.tools, spec, { timeoutMs: 3000 })
+  assert.deepEqual([existing.ok && existing.kept.name, await count('create')], ['retest-kept-2 iPhone 17 (26.5)', 2], 'a kept simulator that exists does not wait for the turn')
+  await endHolder(turn.holder)
+  if (existing.ok) await existing.kept.release()
+  await first.kept.release()
+  assert.deepEqual((await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 })).problems, [])
   await nothingLeft(setup.fake)
 })
 
@@ -439,7 +530,7 @@ test('a start whose runner app never answers ends that runner app itself, when x
 
 test('a runtime never runs WebDriverAgent on its default port', darwinOnly, async (t) => {
   const setup = await setUp(t)
-  const started = await IosSimulatorRuntime.start({ target: { appPath: setup.appPath, device: 'iPhone 17', runtime: '26.5' }, build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 30_000, port: 8100 })
+  const started = await IosSimulatorRuntime.start({ target: { appPath: setup.appPath, device: 'iPhone 17', runtime: '26.5', fresh: true }, build: setup.build, tools: setup.fake.tools, logFolder: join(setup.fake.root, 'logs'), timeoutMs: 30_000, port: 8100 })
   assert.match(!started.ok ? started.failure.message : '', /Port 8100 is an executor's default port/)
   assert.equal((await setup.fake.calls()).some((call) => call.tool === 'xcodebuild' && call.args[0] === 'test-without-building'), false)
   await nothingLeft(setup.fake)

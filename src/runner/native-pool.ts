@@ -66,6 +66,10 @@ export type NativePoolRuntime = Omit<NativeRuntime, 'openSession'> & {
   readonly reusable?: () => boolean
   /** Cleans the device after its test, before `reusable` is asked; false when it could not. */
   readonly recycle?: (timeoutMs: number) => Promise<boolean>
+  /** Has its close delete the device, where it can, after a test whose clean-up failed. */
+  readonly discard?: () => void
+  /** Whether its close proved the device gone, deleted or no longer running, so nothing a test ran on it can still run. */
+  readonly gone?: () => boolean
 }
 type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
 export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true; readonly bootFailed?: true }>
@@ -185,7 +189,8 @@ export class NativePool {
     if (free === undefined) return undefined
     return { whenFree: async () => {
       const browser = this.#apps.get(key)
-      if (browser !== undefined) await browser.close(this.#options.cleanupMs)
+      // A close that failed is said by the attempt; the part is free once the session has ended, or its device is gone.
+      if (browser !== undefined) await browser.close(this.#options.cleanupMs).catch(() => undefined)
       await free.promise
     } }
   }
@@ -346,9 +351,13 @@ export class NativeBrowserAdapter implements OwnedBrowser {
     if (this.#logged !== undefined) failures.push(...(await stopLogged(this.#logged, deadline)))
     // Only a runtime whose app closed without a failure can serve another test; any other closes here.
     const kept = failures.length === 0 && (await this.#options.runtime.recycle?.(deadline.commandTimeoutMs)) !== false && this.#options.keep?.() === true
+    const failed = failures.length
+    if (failed > 0) this.#options.runtime.discard?.()
     if (!kept) await this.#options.close(deadline.commandTimeoutMs).catch((error: unknown) => failures.push(errorMessage(error)))
     if (this.#networkLock !== undefined) await endHolder(this.#networkLock).catch((error: unknown) => failures.push(errorMessage(error)))
-    // A rejection keeps the lease held. A disconnected pipe is not proof that an app has ended.
+    // A rejection keeps the lease held: a disconnected pipe is not proof that an app has ended. A device the close proved
+    // gone is, so what failed before keeps no lease, though it is still said.
+    if (failures.length === failed && this.#options.runtime.gone?.() === true) this.#ended.resolve()
     if (failures.length > 0) throw new NativeError({ class: 'cleanup_failed', message: failures.join(' ') })
     this.#ended.resolve()
   }
