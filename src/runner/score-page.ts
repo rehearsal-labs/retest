@@ -110,7 +110,13 @@ async function measure(page: OwnedPage, url: string, signal: AbortSignal): Promi
     await page.executeAdded?.({ kind: 'observeLoadState', state: 'networkidle' }, settleMs, signal)
     const status = heard.status()
     if (status !== undefined && status >= 400) return { ok: false, message: `The page answered ${status}, so there is no page to grade.` }
-    return { ok: true, audit: await auditOf(page, clean, heard.lines, signal) }
+    // A document with no body, or one with no text and no control in it, has nothing to grade.
+    const body = await page.execute({ kind: 'observe', locator: { by: 'css', selector: 'body' }, facts: { empty: true } }, defaultTimeouts.action, signal)
+    if (!body.ok || body.kind !== 'observe') throw new Error(body.ok ? 'The page answered a look at its body with another kind of answer.' : body.failure.message)
+    if (body.observation.count === 0) return { ok: false, message: 'The page has no body, so there is no page to grade.' }
+    const audit = await auditOf(page, clean, heard.lines, signal)
+    if (body.observation.facts?.empty === true && audit.controls.length === 0) return { ok: false, message: 'The page has no text and no control, so there is no page to grade.' }
+    return { ok: true, audit }
   } catch (error) {
     return { ok: false, message: errorMessage(error) }
   } finally {

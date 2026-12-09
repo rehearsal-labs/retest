@@ -15,16 +15,20 @@ import { engineUnderTest } from './engines.ts'
 const icon = '<svg width="16" height="16"></svg>'
 
 const pages: Readonly<Record<string, string>> = {
-  // Controls no person can see are not counted: hidden, cut off whole by a container, or faded out and taking no pointer.
+  // Controls no person can see are not counted: hidden, cut off whole by a container, in a fixed sheet below the
+  // viewport, or faded out and taking no pointer.
   '/clean': `<!doctype html><title>Tasks</title><main><h1>Tasks</h1><label>Task <input></label><button>Add</button><a href="/clean">Home</a>
     <button hidden>${icon}</button><div style="display: none"><button>${icon}</button></div>
     <div style="overflow: hidden; width: 300px"><aside style="transform: translateX(100%)"><button>${icon}</button></aside></div>
+    <nav style="position: fixed; bottom: 0; left: 0; width: 100%; transform: translateY(100%)"><button>${icon}</button><a href="/clean">Home</a></nav>
     <div style="height: 0; overflow: hidden"><button>Add</button></div><button style="opacity: 0; pointer-events: none">${icon}</button></main>`,
   '/names': `<!doctype html><title>Names</title>
     <button class="icon edit">${icon}</button><button class="icon trash">${icon}</button><button data-testid="trash">${icon}</button>
     <main><h2>Milk</h2><button>Delete</button><h2>Eggs</h2><button>Delete</button></main><a href="/clean">Home</a>`,
   '/layout': `<!doctype html><title>Layout</title><style>body { margin: 0 }</style><button>Save</button><div style="width: 2000px; height: 10px"></div>
     <a href="/clean" style="display: inline-block; margin-left: 1250px; white-space: nowrap">Far away</a><img src="/missing.png" alt="Logo"><img src="/gone.png" style="display: none">`,
+  '/blank': '<!doctype html><title>Blank</title><body> <div id="app"></div></body>',
+  '/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text y="20">Tasks</text></svg>',
   '/errors': `<!doctype html><title>Errors</title><button>Save</button>
     <script>console.error('could not read the tasks'); fetch('/api/tasks', { method: 'POST' }); setTimeout(() => { throw new Error('tasks is undefined') })</script>`,
 }
@@ -34,7 +38,8 @@ async function serve(t: TestContext): Promise<string> {
     if (request.url === '/api/tasks') return response.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"down"}')
     if (request.url === '/start') return response.writeHead(302, { location: '/names' }).end()
     const html = pages[request.url ?? '']
-    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8' }).end(html ?? 'Not found')
+    const type = request.url?.endsWith('.svg') === true ? 'image/svg+xml' : 'text/html; charset=utf-8'
+    response.writeHead(html === undefined ? 404 : 200, { 'content-type': type }).end(html ?? 'Not found')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -146,6 +151,14 @@ describe('retest score <url>', () => {
     const missing = await score(t, [`${site}/missing`])
     assert.equal(missing.code, 2)
     assert.equal(missing.stderr, `error: Retest could not score ${site}/missing: The page answered 404, so there is no page to grade.\n`)
+  })
+
+  test('a page with no text and no control, and a document with no body, each exit 2', async (t) => {
+    const site = await serve(t)
+    const blank = await score(t, [`${site}/blank`])
+    assert.deepEqual([blank.code, blank.stdout, blank.stderr], [2, '', `error: Retest could not score ${site}/blank: The page has no text and no control, so there is no page to grade.\n`])
+    const logo = await score(t, [`${site}/logo.svg`])
+    assert.deepEqual([logo.code, logo.stdout, logo.stderr], [2, '', `error: Retest could not score ${site}/logo.svg: The page has no body, so there is no page to grade.\n`])
   })
 })
 
