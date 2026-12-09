@@ -89,6 +89,7 @@ phone: { platform: 'ios-simulator', appPath: './TaskPhone.app', device: 'iPhone 
 
 A kept simulator that does not clean or answer is deleted and made again.
 The run says so in one line: `Retest deleted its kept simulator and made a new one: <reason>`.
+When a test's clean-up fails, Retest deletes its simulator, and the next test starts at once on a new one.
 Each worker keeps a simulator of its own, so tests on one device type and runtime run side by side, such as on `retest-kept-2 iPhone 17 (26.5)`.
 A second Retest process running at the same time keeps its own too.
 Delete the kept simulators with `npx retest doctor --remove-simulators`. One that a run is using stays.

@@ -329,6 +329,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
   readonly #kept: KeptSimulator | undefined
   // Whether a session opened since the kept simulator was last cleaned.
   #used = false
+  #gone = false
   #lost: string | undefined
   #closing: Promise<void> | undefined
 
@@ -525,10 +526,16 @@ export class IosSimulatorRuntime implements NativeRuntime {
     return true
   }
 
+  /** Whether its close deleted the simulator and found nothing of it left. */
+  gone(): boolean {
+    return this.#gone
+  }
+
   /**
    * Ends everything the runtime started within `timeoutMs`: its sessions, WebDriverAgent, and a created simulator, which
-   * is shut down and deleted; a kept one stays on. Then it checks that nothing of them is left. Rejects with a
-   * `NativeError` naming what is left. A second call waits for the first.
+   * is shut down and deleted. A kept one stays on, unless its last test did not end clean: then it is deleted too, and
+   * the next start makes it again. Then it checks that nothing of them is left. Rejects with a `NativeError` naming what
+   * is left. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -541,7 +548,12 @@ export class IosSimulatorRuntime implements NativeRuntime {
     const problems: string[] = []
     for (const session of this.#open) await session.dispose(Math.min(15_000, deadline.commandTimeoutMs)).catch((error: unknown) => problems.push(errorMessage(error)))
     problems.push(...(await stopExecutor(this.#client, this.#runner, deadline, this.#lost !== undefined)))
-    problems.push(...(this.#kept === undefined ? await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses) : await this.#putAway(this.#kept)))
+    // A test that used the simulator and was not cleaned after had a session or a clean that failed.
+    const kept = this.#used ? undefined : this.#kept
+    const left = kept === undefined ? await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses) : await this.#putAway(kept)
+    this.#gone = kept === undefined && left.length === 0
+    problems.push(...left)
+    if (kept === undefined) await this.#kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     problems.push(...(await this.#runner.finishOutput(deadline.commandTimeoutMs)))
     offExit(this.#lastResort)
     await rm(this.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.folder}: ${errorMessage(error)}`))

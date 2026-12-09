@@ -649,6 +649,22 @@ test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }
       const started = run.events.find((event) => event.type === 'test.started')
       assert.deepEqual(started?.type === 'test.started' ? started.execution?.startingState.map((each) => [each.app, each.browserStorage]) : undefined, [['phone', 'none']], 'a native app says it has no browser storage')
     })
+
+    test('frees its device at once when the runtime proved the device gone, so the next test runs, and still says the failed close', { timeout: 60_000, ...nativeApps }, async (t) => {
+      const twoTests = ['first', 'second'].map((name) => `test('${name} sees the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n})\n`).join('')
+      const run = await standInRun(t, {
+        device: 'iPhone 17 deleted after a failed close',
+        screen: stateScreen,
+        tests: `import { expect, test } from 'retest'\n${twoTests}`,
+        prepare: (app) => app.behaviours.set('DELETE /session/:session', { hang: true }),
+        gone: () => true,
+      })
+      const results = run.result.files.flatMap((file) => file.tests)
+      assert.deepEqual(results.map((result) => result.status), ['error', 'error'], 'each test ran, and its failed close is its error')
+      assert.ok(results.every((result) => result.cleanupFailures?.some((each) => each.message.startsWith('Closing the native app phone:'))), JSON.stringify(results.map((result) => result.cleanupFailures)))
+      assert.equal(run.starts, 2, 'the second test started a runtime of its own')
+      assert.equal(run.events.some((event) => event.type === 'lease.expired'), false, 'no lease outlived its test')
+    })
   })
 
   describe('the native page adapter', () => {

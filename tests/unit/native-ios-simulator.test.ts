@@ -167,6 +167,31 @@ test('a kept simulator stays on, is found by its name and cleaned, is made again
   await nothingLeft(setup.fake)
 })
 
+test('a kept simulator whose test did not end clean is deleted at close, is gone, and is made again by the next start', darwinOnly, async (t) => {
+  const setup = await setUp(t)
+  const first = await start(setup, { fresh: false })
+  assert.ok(first.ok, first.ok ? '' : first.failure.message)
+  if (!first.ok) return
+  const { udid } = first.runtime
+  const name = first.runtime.execution.device?.name ?? ''
+  const opened = await first.runtime.openSession({ owner, launch: { arguments: [], environment: {} }, redact: (text) => text }, 5000)
+  assert.ok(opened.ok)
+  if (!opened.ok) return
+  await opened.session.dispose(10_000)
+  await first.runtime.close(30_000)
+  assert.equal(first.runtime.gone(), true, 'a used simulator not cleaned after is deleted')
+  assert.deepEqual(devices(setup.fake.root), [])
+
+  const again = await start(setup, { fresh: false })
+  assert.ok(again.ok, again.ok ? '' : again.failure.message)
+  if (!again.ok) return
+  assert.deepEqual([again.runtime.execution.device?.name, again.runtime.udid === udid], [name, false], 'the next start makes it again under its name')
+  await again.runtime.close(30_000)
+  assert.equal(again.runtime.gone(), false, 'a kept simulator no test used stays on')
+  assert.deepEqual(await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 }), { removed: [name], problems: [] })
+  await nothingLeft(setup.fake)
+})
+
 test('a runtime that is not in the tested set fails setup before anything is created', darwinOnly, async (t) => {
   const setup = await setUp(t, { runtimes: [{ version: '26.5', build: '23F99' }] })
   const started = await start(setup)

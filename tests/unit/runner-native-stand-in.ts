@@ -122,6 +122,8 @@ export type StandInRunOptions = {
   readonly tests: string
   /** Settles or throws as the runtime's own close does. */
   readonly closeRuntime?: () => Promise<void>
+  /** Whether the runtime's close proved its device gone. */
+  readonly gone?: () => boolean
   /** Changes the stand-in before the run starts, as with a behaviour for a route. */
   readonly prepare?: (app: FakeApp) => void
   readonly options?: Partial<RunOptions>
@@ -137,7 +139,7 @@ export type StandInRunOptions = {
 export type StandInRun = { readonly result: RunResult; readonly events: RetestEvent[]; readonly app: FakeApp; readonly starts: number }
 
 /** Runs `tests` against one native stand-in app through the whole runner. */
-export async function standInRun(t: TestContext, { platform = 'ios-simulator', screen, tests, closeRuntime, prepare, options: extra = {}, device = 'iPhone 17', configFields = '', secretEnvironment = {} }: StandInRunOptions): Promise<StandInRun> {
+export async function standInRun(t: TestContext, { platform = 'ios-simulator', screen, tests, closeRuntime, gone, prepare, options: extra = {}, device = 'iPhone 17', configFields = '', secretEnvironment = {} }: StandInRunOptions): Promise<StandInRun> {
   const app = new FakeApp({ platform, screen })
   const port = await app.listen()
   t.after(() => app.close())
@@ -161,6 +163,7 @@ export async function standInRun(t: TestContext, { platform = 'ios-simulator', s
         return { ok: true, session, client, executor: created.value }
       },
       close: async () => undefined,
+      ...(gone === undefined ? {} : { gone }),
     }
     return { ok: true, value: { runtime, close: closeRuntime ?? (async () => undefined) } }
   }
