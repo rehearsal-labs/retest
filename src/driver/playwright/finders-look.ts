@@ -13,6 +13,7 @@ import { Refusal } from './errors.ts'
 import { answerPart, collectPart, lookEngineName, newRequest, readAnswer } from './finders-engine.ts'
 import { frameWindow } from './finders-viewport.ts'
 import { checkJoined, orIn, ownPartIn } from './joined-selector.ts'
+import { withoutFragment } from './network-documents.ts'
 import { buildSteps } from './locators.ts'
 import { firstLine } from './input-state.ts'
 
@@ -192,11 +193,6 @@ export function frameNavigationsOf(session: PageSession): FrameNavigations {
   const made = new FrameNavigations(session.page, session.onListenerError)
   frameNavigations.set(session, made)
   return made
-}
-
-function withoutFragment(address: string): string {
-  const hash = address.indexOf('#')
-  return hash === -1 ? address : address.slice(0, hash)
 }
 
 /**

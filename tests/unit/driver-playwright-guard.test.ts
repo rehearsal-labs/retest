@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Call } from '../../src/driver/playwright/call.ts'
-import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
+import { inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource, guardStraysPassSource } from '../../src/driver/playwright/guard-source.ts'
 import { InputRequestTracker } from '../../src/driver/playwright/input-requests.ts'
 
@@ -252,28 +252,27 @@ describe("what the guard did for a command (review of phase B, finding 3)", () =
   test('adds up over every input of the command, and is not in place once any input went unguarded', () => {
     const call = new Call({ timeoutMs: 1000 })
     assert.equal(call.guard, undefined)
-    call.noteGuard({ stoppedEvents: 2, landedOn: '<div id="cover">', inPlace: true })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: false })
-    call.noteGuard({ stoppedEvents: 1, landedOn: '<span>', inPlace: true })
-    assert.deepEqual(call.guard, { stoppedEvents: 3, landedOn: '<div id="cover">', inPlace: false })
+    call.noteGuard({ stoppedEvents: 2, inPlace: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: false })
+    call.noteGuard({ stoppedEvents: 1, inPlace: true })
+    assert.deepEqual(call.guard, { stoppedEvents: 3, inPlace: false })
   })
 
   test('says the page erased the guard once any input was judged after the page erased it, and stays in place', () => {
     const call = new Call({ timeoutMs: 1000 })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true })
-    assert.deepEqual(call.guard, { stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: true, erased: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: true })
+    assert.deepEqual(call.guard, { stoppedEvents: 0, inPlace: true, erased: true })
     const result = keepGuardRecord({ ok: true, kind: 'fill' }, call.guard)
     assert.deepEqual(inputGuardFactsOf(result), { stoppedEvents: 0, inPlace: true, erased: true })
   })
 
   test("goes out with the command's result, and a result with no guarded input has none", () => {
-    const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, landedOn: undefined, inPlace: false })
-    assert.deepEqual(guardRecordOf(result), { stoppedEvents: 0, landedOn: undefined, inPlace: false })
-    // In the shape the runner reads from a page (lane C2's inputGuardOf).
+    const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, inPlace: false })
+    // In the shape the runner reads from a page (inputGuardOf).
     assert.deepEqual(inputGuardFactsOf(result), { stoppedEvents: 0, inPlace: false })
-    assert.equal(guardRecordOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
+    assert.equal(inputGuardFactsOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
   })
 })
 

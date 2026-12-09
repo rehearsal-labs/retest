@@ -21,11 +21,8 @@ import { loadPlaywright } from './library.ts'
 // driver runs in its isolated world, so its numbers are today's. The answer comes back as the text of an element the
 // finder made and never put in the document, which no page script can reach.
 
-// The finder's name, made once per process, so no page can name it.
-const engineName = `retest-measure-${randomBytes(8).toString('hex')}`
-
-/** The name of the measure's selector engine in this process. */
-export const measureEngineName: string = engineName
+/** The name of the measure's selector engine, made once per process, so no page can name it. */
+export const measureEngineName: string = `retest-measure-${randomBytes(8).toString('hex')}`
 
 // The finder's source. Its state lives in its closure, one per document and world; a read is keyed by an id, since
 // Playwright may run one query more than once, and a repeat answers with the first answer.
@@ -104,7 +101,7 @@ let registering: Promise<void> | undefined
 // action's guard read right after a click.
 function registered(): Promise<void> {
   registering ??= loadPlaywright()
-    .then((library) => library.selectors.register(engineName, { content: engineSource }, { contentScript: true }))
+    .then((library) => library.selectors.register(measureEngineName, { content: engineSource }, { contentScript: true }))
     .catch((error: unknown) => {
       registering = undefined
       throw error
@@ -154,7 +151,7 @@ const answerSchema = s.union([
  * @example measurePart('5f0c…', { op: 'begin' }) // 'retest-measure-3f9c…=eyJpZCI6…'
  */
 export function measurePart(id: string, request: Record<string, unknown>): string {
-  return ownPart(engineName, Buffer.from(JSON.stringify({ id, ...request })).toString('base64url'))
+  return ownPart(measureEngineName, Buffer.from(JSON.stringify({ id, ...request })).toString('base64url'))
 }
 
 /**
@@ -170,19 +167,19 @@ export async function measurePage(scope: FinderScope<Locator>, targets: readonly
   await call.within(registered())
   const id = randomUUID()
   const part = (request: Record<string, unknown>): string => measurePart(id, request)
-  let read = ownPartIn(scope, engineName, part({ op: 'begin' }))
+  let read = ownPartIn(scope, measureEngineName, part({ op: 'begin' }))
   const slots: string[] = []
   targets.forEach((target, index) => {
     const slot = `t${index}`
     slots.push(slot)
-    read = orIn(read, ownPartIn(target.locator, engineName, part({ op: 'mark', slot })))
+    read = orIn(read, ownPartIn(target.locator, measureEngineName, part({ op: 'mark', slot })))
     target.steps.forEach((step, place) => {
-      read = orIn(read, ownPartIn(step.kept, engineName, part({ op: 'mark', slot: `t${index}s${place}kept` })))
-      if (step.pick !== undefined) read = orIn(read, ownPartIn(step.matched, engineName, part({ op: 'mark', slot: `t${index}s${place}matched` })))
+      read = orIn(read, ownPartIn(step.kept, measureEngineName, part({ op: 'mark', slot: `t${index}s${place}kept` })))
+      if (step.pick !== undefined) read = orIn(read, ownPartIn(step.matched, measureEngineName, part({ op: 'mark', slot: `t${index}s${place}matched` })))
     })
   })
   const each = options.eachMost === undefined ? {} : { each: true, eachMost: options.eachMost }
-  const measured = ownPartIn(read, engineName, part({ op: 'measure', targets: slots, words: options.words, limit: options.limit, ...each }))
+  const measured = ownPartIn(read, measureEngineName, part({ op: 'measure', targets: slots, words: options.words, limit: options.limit, ...each }))
   const text = await measured.textContent({ timeout: call.deadline.commandTimeoutMs })
   const answer = parse(answerSchema, text === null ? null : JSON.parse(text))
   if (!answer.ok) throw new Error(`Retest's layout look answered what Retest cannot read: ${answer.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)

@@ -260,9 +260,8 @@ export type AfterInput = { readonly locator: Locator } | { readonly unanswered: 
  */
 export async function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator, call: Call): Promise<AfterInput> {
   const key = pinnedKey(recipe)
-  const framed = key === undefined ? undefined : frameScope<Locator>(session.page, recipe)
-  if (key !== undefined && framed?.ok === true) {
-    const there = ownPartIn(framed.scope, lookEngineName, pinnedAnywherePart(key))
+  if (key !== undefined) {
+    const there = ownPartIn(frameScope<Locator>(session.page, recipe), lookEngineName, pinnedAnywherePart(key))
     const count = await countNow(there, call)
     if (count === undefined) return { unanswered: true }
     if (count > 0) return { locator: there }
@@ -601,7 +600,7 @@ export type Delivered<T> = ({ readonly ok: true; readonly value: T; readonly gua
  * signal that fires when the runner stops the command or the page is lost, and inside `delivering`, so a navigation it
  * starts is the command's. `action` is the Playwright action whose call log tells how far input got (R4); without one,
  * input handed over counts as unknown. What the guard did is noted on the call, which hands it out with the command's
- * result (`guardRecordOf`).
+ * result (`inputGuardFactsOf`).
  */
 export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits, between: Between) => Promise<T>): Promise<Delivered<T>> {
   const loss = watchLoss(session)

@@ -90,9 +90,10 @@ export type PlaywrightRecordsOptions = {
   readonly sink: DiagnosticSink
   /** What one of the page's routes did to a request, for the hop it answered. */
   readonly markOf: (request: Request) => RouteMark | undefined
-  /** Bounds the hops followed at once even when the sink has already filled its artifact budget. */
-  readonly maxTrackedRequests?: number
 }
+
+// Bounds the hops followed at once even when the sink has already filled its artifact budget.
+const maxTrackedRequests = 1000
 
 /**
  * Collects one Playwright page's console messages, runtime errors and request hops into a sink. It listens from the
@@ -104,7 +105,6 @@ export class PlaywrightRecords implements DiagnosticCollection {
   readonly #session: PageSession
   readonly #sink: DiagnosticSink
   readonly #markOf: PlaywrightRecordsOptions['markOf']
-  readonly #maxTrackedRequests: number
   // Every hop heard, kept after it ends so a redirect's next hop finds its chain, and the hops still open.
   readonly #hops = new WeakMap<Request, Hop>()
   readonly #openHops = new WeakSet<Request>()
@@ -115,13 +115,11 @@ export class PlaywrightRecords implements DiagnosticCollection {
   #errors = 0
   #stopped = false
 
-  constructor({ session, sink, markOf, maxTrackedRequests = 1000 }: PlaywrightRecordsOptions) {
-    if (!Number.isSafeInteger(maxTrackedRequests) || maxTrackedRequests < 1) throw new RangeError('The collector request limit must be a positive safe integer.')
+  constructor({ session, sink, markOf }: PlaywrightRecordsOptions) {
     this.scope = playwrightScope(session.engine)
     this.#session = session
     this.#sink = sink
     this.#markOf = markOf
-    this.#maxTrackedRequests = maxTrackedRequests
     const { page } = session
     // On Chromium a service worker's lines and requests reach every page it controls as well as its context; the
     // context's first collector records them, once, so a page's own collector leaves them (measured on 1.65.1).
@@ -281,7 +279,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
     const previous = request.redirectedFrom()
     const before = previous === null ? undefined : this.#hops.get(previous)
     if (previous !== null && before !== undefined) this.#untoldRedirect(previous, before)
-    if (before === undefined && this.#open >= this.#maxTrackedRequests) {
+    if (before === undefined && this.#open >= maxTrackedRequests) {
       if (this.#sink.limited !== undefined) this.#sink.limited('request', 1)
       else this.#sink.unreadable('request')
       return

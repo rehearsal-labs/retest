@@ -53,9 +53,8 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
   const known = declared.get(key)
   if (known !== undefined) return known
   const mobileLayout: readonly Capability[] = engine === 'firefox' ? [] : ['mobileLayout']
-  const tap: readonly Capability[] = ['tap']
   const proxy: readonly Capability[] = engine === 'webkit' && platform === 'darwin' ? [] : ['proxy']
-  const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}`, advice }, [...everyEngine, ...tap, ...mobileLayout, ...proxy, 'raw'])
+  const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}`, advice }, [...everyEngine, 'tap', ...mobileLayout, ...proxy, 'raw'])
   declared.set(key, declaration)
   return declaration
 }

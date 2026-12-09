@@ -31,10 +31,7 @@ import { loadPlaywright } from './library.ts'
 // soon as Retest has its own.
 
 /** The name of Retest's finder that reads a file input's files in Playwright's own world, made once per process. */
-const filesEngine = `retest-files-${randomBytes(8).toString('hex')}`
-
-/** The name of the files finder in this process. */
-export const filesEngineName: string = filesEngine
+export const filesEngineName: string = `retest-files-${randomBytes(8).toString('hex')}`
 
 // The finder's source, run in Playwright's own world of each document. `listen:<id>` starts hearing the input's next
 // `change` on its window, before the page's own listeners on the input run, since a page often clears an input it has
@@ -80,7 +77,7 @@ let registering: Promise<void> | undefined
 
 // The finder is the library's, so it is registered once per process, for every context of every browser.
 function filesFinder(library: Playwright): Promise<void> {
-  registering ??= library.selectors.register(filesEngine, filesEngineSource, { contentScript: true }).catch((error: unknown) => {
+  registering ??= library.selectors.register(filesEngineName, filesEngineSource, { contentScript: true }).catch((error: unknown) => {
     registering = undefined
     throw error
   })
@@ -113,7 +110,7 @@ let asked = 0
  * @example filesPart('read', 3) // 'retest-files-3f9c…=read:3'
  */
 export function filesPart(verb: 'listen' | 'read', asked: number): string {
-  return ownPart(filesEngine, `${verb}:${asked}`)
+  return ownPart(filesEngineName, `${verb}:${asked}`)
 }
 
 // Asks Retest's finder about the input `handle` names, in Playwright's own world of its frame, and reads its answer.
@@ -121,7 +118,7 @@ async function askInput(handle: ElementHandle, verb: 'listen' | 'read', call: Ca
   await call.within(filesFinder(await loadPlaywright()))
   asked += 1
   const selector = filesPart(verb, asked)
-  checkSelector(selector, [filesEngine])
+  checkSelector(selector, [filesEngineName])
   const answer = await call.within(handle.$(selector))
   if (answer === null) return undefined
   try {

@@ -917,7 +917,7 @@ describe('joined selector fuzzing against Playwright parser', () => {
       if (locatorProblem(chain) !== undefined) continue
       const located = locateIn(page, chain)
       const framed = frameScope(page, chain)
-      if (!located.ok || !framed.ok) {
+      if (!located.ok) {
         wrong.push(`${JSON.stringify(chain)}: the driver did not build it`)
         continue
       }
@@ -933,7 +933,7 @@ describe('joined selector fuzzing against Playwright parser', () => {
           checkSelector(own.part, [own.engine])
           holds(own.part, [own.engine], 'alone')
           holds(ownPartIn(located.locator, own.engine, own.part)._selector, [...meant(chain), own.engine], `after ${JSON.stringify(chain)}`)
-          holds(ownPartIn(framed.scope, own.engine, own.part)._selector, [...meantFrames(chain), own.engine], `in the document of ${JSON.stringify(chain)}`)
+          holds(ownPartIn(framed, own.engine, own.part)._selector, [...meantFrames(chain), own.engine], `in the document of ${JSON.stringify(chain)}`)
           const joined = orIn(ownPartIn(page, own.engine, own.part), ownPartIn(located.locator, own.engine, own.part))._selector
           holds(joined, [own.engine, `internal:or(${[...meant(chain), own.engine].join(', ')})`], `or after ${JSON.stringify(chain)}`)
           joins += 4

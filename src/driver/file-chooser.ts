@@ -49,12 +49,10 @@ export function pickerRefusal(failure: Failure, advice: string): Failure {
 /**
  * The failure of a command about files on a page whose engine does not run it yet, naming where it was asked.
  *
- * @example filesRefused('upload', 'on Firefox').class // 'unsupported'
+ * @example filesRefused('chooser', 'in Electron').class // 'unsupported'
  */
-export function filesRefused(what: 'upload' | 'chooser' | 'download', where: string): Failure {
+export function filesRefused(what: 'chooser' | 'download', where: string): Failure {
   switch (what) {
-    case 'upload':
-      return { class: 'unsupported', message: `Retest gives a file input files on Chrome, Chromium, Firefox and WebKit only, and not ${where} yet, so it gave none.`, details: { inputSent: false } }
     case 'chooser':
       return { class: 'unsupported', message: `Retest catches a file picker on Chrome, Chromium, Firefox and WebKit only, and not ${where} yet, so it waited for none.` }
     case 'download':

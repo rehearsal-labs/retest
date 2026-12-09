@@ -3,13 +3,13 @@ import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomBytes } from 'node:crypto'
-import { originAndPath } from '../../shared/page-url.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { defaultTestIdAttribute, describeLocator, testIdAttributeProblem } from '../../protocol/locator.ts'
 import { isArray, isPlainObject, s, type Infer } from '../../protocol/schema.ts'
 import { actionEngineName, actionPart, readInPlaywrightWorld } from './actions-world.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
+import { unreadWhileOpening } from './finders.ts'
 import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
@@ -328,11 +328,4 @@ function textOf(node: AriaNode): string {
 function nonEmpty(text: string): string | undefined {
   const trimmed = text.replace(/\s+/g, ' ').trim()
   return trimmed === '' ? undefined : trimmed
-}
-
-function unreadWhileOpening(command: string, opening: string, call: Call): Failure {
-  const target = URL.parse(opening)
-  const address = target === null ? opening : originAndPath(target)
-  const budget = call.deadline.budgetMs
-  return { class: 'timeout', message: `Could not ${command} within ${budget} ms: the page was still opening ${address}, so Retest read nothing.`, details: { check: 'navigation', url: address, waitedMs: budget } }
 }

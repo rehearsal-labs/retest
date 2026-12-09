@@ -42,7 +42,7 @@ export async function mouseCommand(session: PageSession, command: CallCommand<'m
   }
   const send = (): Promise<void> => call.within(sendMouse(session.page.mouse, command))
   const sent = pressed ? await deliver(session, call, { recipe: undefined, locator: undefined, action: 'click' }, undefined, send) : await deliverUnguarded(session, call, undefined, send)
-  if (!pressed) call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: false })
+  if (!pressed) call.noteGuard({ stoppedEvents: 0, inPlace: false })
   const failure = await sentFailure(session, call, sent, { action, located: undefined })
   return failure === undefined ? { ok: true, kind: 'mouse', page } : { ok: false, failure }
 }

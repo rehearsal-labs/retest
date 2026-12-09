@@ -58,7 +58,7 @@ export class Call {
   noteGuard(record: GuardRecord): void {
     const before = this.#guard
     const erased = before?.erased === true || record.erased === true ? { erased: true as const } : {}
-    this.#guard = before === undefined ? record : { stoppedEvents: before.stoppedEvents + record.stoppedEvents, landedOn: before.landedOn ?? record.landedOn, inPlace: before.inPlace && record.inPlace, ...erased }
+    this.#guard = before === undefined ? record : { stoppedEvents: before.stoppedEvents + record.stoppedEvents, inPlace: before.inPlace && record.inPlace, ...erased }
   }
 
   /**

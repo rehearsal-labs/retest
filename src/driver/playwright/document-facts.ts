@@ -17,15 +17,5 @@ export const documentFactsSchema: Schema<DocumentFacts> = s.object({ href: s.str
 export function pageFactsOf({ href, title }: DocumentFacts): PageFacts {
   const url = URL.parse(href)
   if (url === null) throw new Error("Retest's page script read an address that is not a URL")
-  const shown = pageTitleOf(title)
-  return shown === undefined ? { url: originAndPath(url) } : { url: originAndPath(url), title: shown }
-}
-
-/**
- * A title as the browser hands it to the parent: as the page has it, or none when it is empty.
- *
- * @example pageTitleOf('') // undefined
- */
-export function pageTitleOf(title: string): string | undefined {
-  return title === '' ? undefined : title
+  return title === '' ? { url: originAndPath(url) } : { url: originAndPath(url), title }
 }

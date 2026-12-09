@@ -220,12 +220,12 @@ export function spacedPattern(text: string, exact: boolean): RegExp {
  * found by its element's recipe inside the frame before it and entered as Playwright's `contentFrame()`. Building it
  * asks the page nothing; a look checks each frame's element as it goes (`enterFrames`).
  *
- * @example frameScope(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] }).scope // page.locator('iframe#pay').contentFrame()
+ * @example frameScope(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] }) // page.locator('iframe#pay').contentFrame()
  */
-export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): { readonly ok: true; readonly scope: FinderScope<L> } | { readonly ok: false; readonly failure: Failure } {
+export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): FinderScope<L> {
   let within = scope
   for (const frame of recipe.frame ?? []) within = buildSteps(within, frameLocator(frame, recipe), scope).locator.contentFrame()
-  return { ok: true, scope: within }
+  return within
 }
 
 // A string is matched by `exact`, a pattern by its own flags.
@@ -525,7 +525,7 @@ export async function readElements(session: PageSession, locators: readonly Loca
   }
 }
 
-function unreadWhileOpening(command: string, opening: string, call: Call): Failure {
+export function unreadWhileOpening(command: string, opening: string, call: Call): Failure {
   const target = URL.parse(opening)
   const address = target === null ? opening : originAndPath(target)
   const budget = call.deadline.budgetMs

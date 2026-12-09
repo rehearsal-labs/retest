@@ -79,7 +79,7 @@ export type Located = LocatedIn<Locator>
 
 /**
  * Builds the Playwright locator a recipe names on `page`, or the failure that refuses the recipe: a recipe the parent
- * refuses as `usage`, or a part the finders lane has not built yet, by name.
+ * refuses as `usage`.
  *
  * @example locate(page, { by: 'role', role: 'button', name: 'Save' }) // { ok: true, locator: page.getByRole('button', { name: 'Save', exact: true }), steps }
  */
@@ -95,9 +95,7 @@ export function locate(page: Page, recipe: LocatorRecipe): Located {
 export function locateIn<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): LocatedIn<L> {
   const problem = locatorProblem(recipe)
   if (problem !== undefined) return { ok: false, failure: problem }
-  const framed = frameScope(scope, recipe)
-  if (!framed.ok) return framed
-  return { ok: true, ...buildSteps(framed.scope, recipe, scope) }
+  return { ok: true, ...buildSteps(frameScope(scope, recipe), recipe, scope) }
 }
 
 /**

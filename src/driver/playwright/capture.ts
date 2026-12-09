@@ -12,7 +12,6 @@ import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
 import type { CDPSession } from './library.ts'
 import type { PageSession } from './session.ts'
 import { pageFactsOf } from './document-facts.ts'
-import { originAndPath } from '../../shared/page-url.ts'
 import { BrowserError } from '../browser-error.ts'
 import { measureLayout } from './layout.ts'
 import { errorMessage } from '../../protocol/failures.ts'
@@ -29,6 +28,7 @@ import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './er
 import { noteChanges, waitAfter } from './finders-changes.ts'
 import { changesPart, lookEngineName, readAnswer } from './finders-engine.ts'
 import { enterFrames, frameNavigationsOf } from './finders-look.ts'
+import { unreadWhileOpening } from './finders.ts'
 import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
@@ -242,7 +242,7 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
   for (;;) {
     const opening = session.navigation.opening()
     if (opening !== undefined) {
-      if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(opening, call) }
+      if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening('measure the page', opening, call) }
       await call.pause(retryPauseMs)
       continue
     }
@@ -259,7 +259,7 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
       const measured = await measurePage(path.scope, targets, limits, call)
       const leaving = navigations.openingIn([...path.documents, measured.page.href])
       if (leaving !== undefined) {
-        if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(leaving, call) }
+        if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening('measure the page', leaving, call) }
         await call.pause(retryPauseMs)
         continue
       }
@@ -334,15 +334,4 @@ async function elementOf(session: PageSession, located: MeasuredTarget, call: Ca
 // The smallest box of whole pixels around a box, a thousandth of a pixel of rounding forgiven each way.
 function enclosing(box: LayoutBox): LayoutBox {
   return { left: Math.floor(box.left + 1e-3), top: Math.floor(box.top + 1e-3), right: Math.ceil(box.right - 1e-3), bottom: Math.ceil(box.bottom - 1e-3) }
-}
-
-function unreadWhileOpening(opening: string, call: Call): Failure {
-  const target = URL.parse(opening)
-  const address = target === null ? opening : originAndPath(target)
-  const budget = call.deadline.budgetMs
-  return {
-    class: 'timeout',
-    message: `Could not measure the page within ${budget} ms: the page was still opening ${address}, so Retest read nothing.`,
-    details: { check: 'navigation', url: address, waitedMs: budget },
-  }
 }

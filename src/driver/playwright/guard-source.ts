@@ -56,7 +56,6 @@ const captureSource = String.raw`function capturePrimordials() {
     shadowRoot: getter(Element.prototype, 'shadowRoot'),
     hasFocus: Document.prototype.hasFocus,
     title: getter(Document.prototype, 'title'),
-    documentElement: getter(Document.prototype, 'documentElement'),
     isConnected: getter(Node.prototype, 'isConnected'),
     nodeType: getter(Node.prototype, 'nodeType'),
     parentNode: getter(Node.prototype, 'parentNode'),

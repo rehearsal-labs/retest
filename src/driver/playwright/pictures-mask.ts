@@ -29,11 +29,8 @@ import { clippedTo, placedElement } from './pictures-frames.ts'
 // masks them; an element of no size paints nothing. A mask inside a frame is measured by Playwright's own reads in the
 // top page's coordinates, and cut to the frames it lies in (C-037).
 
-// The finder's name, made once per process, so no page can name it.
-const engineName = `retest-mask-${randomBytes(8).toString('hex')}`
-
-/** The name of the masks' selector engine in this process. */
-export const maskEngineName: string = engineName
+/** The name of the masks' selector engine, made once per process, so no page can name it. */
+export const maskEngineName: string = `retest-mask-${randomBytes(8).toString('hex')}`
 
 // The finder's source: a read is begun, each masked locator's elements are marked into it, and the read answers every
 // marked element's box, from the viewport's top left corner, as the utility world's own `getBoundingClientRect` gives it.
@@ -137,7 +134,7 @@ let registering: Promise<void> | undefined
 /** Registers the mask's finder before any browser starts, so every document of every page has it. */
 export function registerMaskFinder(): Promise<void> {
   registering ??= loadPlaywright()
-    .then((library) => library.selectors.register(engineName, { content: engineSource }, { contentScript: true }))
+    .then((library) => library.selectors.register(maskEngineName, { content: engineSource }, { contentScript: true }))
     .catch((error: unknown) => {
       registering = undefined
       throw error
@@ -165,9 +162,9 @@ export async function stilled<T>(session: PageSession, still: boolean, call: Cal
   const id = randomUUID()
   // Every frame of the page, as Playwright's own pass stops them: an element in a frame moves with its frame's (C-037).
   const frames = session.page.frames()
-  await call.within(ownPartIn(session.page.mainFrame(), engineName, maskPart({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  await call.within(ownPartIn(session.page.mainFrame(), maskEngineName, maskPart({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
   for (const frame of frames.filter((each) => each !== session.page.mainFrame())) {
-    await call.within(ownPartIn(frame, engineName, maskPart({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs })).catch((error: unknown) => {
+    await call.within(ownPartIn(frame, maskEngineName, maskPart({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs })).catch((error: unknown) => {
       // A frame that went or is opening another document has nothing to stop; the time running out is the call's.
       if (error instanceof DeadlineReached) throw error
     })
@@ -175,7 +172,7 @@ export async function stilled<T>(session: PageSession, still: boolean, call: Cal
   try {
     return await work()
   } finally {
-    for (const frame of frames) await ownPartIn(frame, engineName, maskPart({ id, op: 'thaw' })).textContent({ timeout: 1000 }).catch(() => undefined)
+    for (const frame of frames) await ownPartIn(frame, maskEngineName, maskPart({ id, op: 'thaw' })).textContent({ timeout: 1000 }).catch(() => undefined)
   }
 }
 
@@ -192,7 +189,7 @@ export async function maskedPicture(session: PageSession, masks: readonly Locato
  * @example maskPart({ id: '5f0c…', op: 'freeze' }) // 'retest-mask-3f9c…=eyJpZCI6…'
  */
 export function maskPart(request: Record<string, unknown>): string {
-  return ownPart(engineName, Buffer.from(JSON.stringify(request)).toString('base64url'))
+  return ownPart(maskEngineName, Buffer.from(JSON.stringify(request)).toString('base64url'))
 }
 
 /**
@@ -238,9 +235,9 @@ async function pageMaskBoxes(session: PageSession, masks: readonly LocatorRecipe
   await call.within(registerMaskFinder())
   const id = randomUUID()
   const part = (request: Record<string, unknown>): string => maskPart({ id, ...request })
-  let read = ownPartIn(session.page, engineName, part({ op: 'begin' }))
-  for (const locator of located) read = orIn(read, ownPartIn(locator, engineName, part({ op: 'mark' })))
-  const text = await call.within(ownPartIn(read, engineName, part({ op: 'boxes' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  let read = ownPartIn(session.page, maskEngineName, part({ op: 'begin' }))
+  for (const locator of located) read = orIn(read, ownPartIn(locator, maskEngineName, part({ op: 'mark' })))
+  const text = await call.within(ownPartIn(read, maskEngineName, part({ op: 'boxes' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
   const boxes = parse(boxesSchema, text === null ? null : JSON.parse(text))
   if (!boxes.ok) throw new Error(`Retest's read of a picture's masks answered what Retest cannot read: ${boxes.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
   return { ok: true, boxes: boxes.value }

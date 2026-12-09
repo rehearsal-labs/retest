@@ -123,7 +123,7 @@ export async function checkElectronFiles(executablePath: string, appPath: string
   await checkApp(appPath)
 }
 
-async function checkElectronBinary(path: string): Promise<string> {
+async function checkElectronBinary(path: string): Promise<void> {
   const absolute = resolve(path)
   const stats = await stat(absolute).catch((error: unknown) => {
     const code = errorCode(error)
@@ -138,7 +138,6 @@ async function checkElectronBinary(path: string): Promise<string> {
   await access(absolute, constants.X_OK).catch((error: unknown) => {
     throw new LaunchError(`${absolute} is not executable. Allow it to run, or give another Electron binary.`, { cause: error })
   })
-  return absolute
 }
 
 // Electron shows a dialog of its own for an app it cannot find, and that dialog waits for a person, so a path that
