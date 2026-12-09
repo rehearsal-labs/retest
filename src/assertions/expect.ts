@@ -146,8 +146,8 @@ export type AssertionOptions = { readonly timeout?: number | undefined }
 type SentValue = string | number | boolean | null | Secret | readonly SentValue[] | { readonly [key: string]: SentValue }
 
 /**
- * The request `toHaveSent` looks for: a request meets each part given. `url` is a path, a glob as `page.route()` takes
- * it, or a `RegExp`. `body` is an object the JSON body holds, the whole body, or a `RegExp`. `times` is an exact count.
+ * The request `toHaveSent` looks for: a request meets each part given. `url` is a path, an address or a glob as
+ * `page.route()` takes it, all without the query, or a `RegExp`. `body` is an object the JSON body holds, the whole body, or a `RegExp`. `times` is an exact count.
  */
 export type SentRequestMatch = {
   readonly method?: string | readonly string[] | undefined
@@ -524,7 +524,7 @@ export interface PageMatchers {
    * @example await expect(page).not.toScrollHorizontally()
    */
   toScrollHorizontally(options?: AssertionOptions): Promise<void>
-  /** Waits until the page sent a matching request since the test began. Negated, it judges what was sent and does not wait. */
+  /** Waits until the page sent a matching request since it opened. Negated, it judges what was sent so far. */
   toHaveSent(request: SentRequestMatch, options?: AssertionOptions): Promise<void>
   readonly toBe: RetestTypeError<Misplaced['toBe']>
   readonly toEqual: RetestTypeError<Misplaced['toEqual']>
@@ -1288,12 +1288,23 @@ function contextExpectation(page: PageExpectation): ContextAssertions {
 function readSentMatch(given: unknown, scope: Scope): SentMatch {
   if (!isPlainObject(given)) throw misuse(`toHaveSent() takes the request to look for, such as { method: 'POST', url: '/api/cart' }, received ${formatValue(given)}.`, scope.run)
   const { method, url, body, status } = given
+  const unwritten = body === undefined || typeof body === 'string' || body instanceof RegExp ? undefined : unwrittenValue(body)
+  if (unwritten !== undefined) throw misuse(`toHaveSent() cannot read its request: its body holds ${unwritten}, which JSON does not carry. Pass strings, finite numbers, true, false, null, lists and objects, or a RegExp as the whole body.`, scope.run)
   const list = (value: unknown): unknown => (value === undefined ? undefined : [value].flat())
   const sentBody = body === undefined ? undefined : typeof body === 'string' ? { text: body } : body instanceof RegExp ? { pattern: textPatternOf(body) } : { json: JSON.stringify(body) }
   const read = parse(sentMatchSchema, JSON.parse(JSON.stringify({ ...given, method: list(method), url: url instanceof RegExp ? textPatternOf(url) : url, body: sentBody, status: list(status) })))
   const problem = read.ok ? sentMatchProblem(read.value) : `${read.issues.map((issue) => `${issue.path.replace(/^\$\.?/, '')} (${issue.message})`).join(', ')}.`
   if (!read.ok || problem !== undefined) throw misuse(`toHaveSent() cannot read its request: ${problem}`, scope.run)
   return read.value
+}
+
+// The first value of a body object that JSON would drop or change: a RegExp, undefined, NaN, a BigInt or a loop.
+function unwrittenValue(value: unknown, within: readonly object[] = []): string | undefined {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || value instanceof Secret) return undefined
+  if (typeof value === 'number') return Number.isFinite(value) ? undefined : formatValue(value)
+  if (typeof value === 'object' && within.includes(value)) return 'an object that holds itself'
+  if (!Array.isArray(value) && !isPlainObject(value)) return formatValue(value)
+  return Object.values(value).map((item) => unwrittenValue(item, [...within, value])).find((found) => found !== undefined)
 }
 
 // The value matchers `expect.poll` does not take, refused there by name.

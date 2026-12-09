@@ -4,6 +4,7 @@ import { playwrightPatternProblem, playwrightRouteMatches } from '../driver/play
 import { pageCheck } from '../protocol/locator-checks.ts'
 import { describeTextMatch, patternMatches, patternProblem } from '../protocol/locator.ts'
 import { isPlainObject, jsonOf } from '../protocol/schema.ts'
+import { sentBodyLimit } from '../protocol/sent-requests.ts'
 import { quoteText } from '../protocol/text.ts'
 
 // `toHaveSent`'s rule, on the requests a look carries, redacted, so a secret matches by its placeholder and shows as
@@ -19,15 +20,22 @@ export function pageCheckOf(record: PageCheckRecord): PageCheck {
   return {
     matcher: negated ? 'not.toHaveSent' : 'toHaveSent',
     expected: describeSent(match),
-    comparison: `each request ${who} sent since the test began, every part named matching; the query, the headers and an object body as a part match`,
+    comparison: `each request ${who} sent since it opened, every part named matching; the query, the headers and an object body as a part match`,
     passes: (look) => problem === undefined && sentHolds(match, look) === !negated,
     actual: (look) => (look.requests === undefined ? null : `${matchingRequests(match, look).length} matching`),
     mismatch: (look) => problem ?? sentMismatch(match, negated && sentHolds(match, look) === true, look, who),
   }
 }
 
-/** Why a match cannot be judged: a glob or a pattern that cannot be read, or an object body that is not JSON. */
-export function sentMatchProblem({ url, body }: SentMatch): string | undefined {
+/**
+ * Why a match cannot be judged, with what to pass instead: an empty url, method or status, a url with a query, a glob
+ * or a pattern that cannot be read, or an object body that is not JSON.
+ */
+export function sentMatchProblem({ url, body, method, status }: SentMatch): string | undefined {
+  if (url === '') return "its url is empty. Pass a path such as '/api/tasks', a glob or a RegExp."
+  if (typeof url === 'string' && url.includes('?')) return "its url holds a query. Pass the url without it, and the query as query: { page: '2' }."
+  const empty = method?.length === 0 ? "method is an empty list. Pass a method such as 'POST'" : status?.length === 0 ? 'status is an empty list. Pass a status such as 201' : undefined
+  if (empty !== undefined) return `its ${empty}, or leave it out.`
   const urlProblem = typeof url === 'string' ? playwrightPatternProblem(globOf(url)) : patternProblem(url)
   if (urlProblem !== undefined || body === undefined) return urlProblem
   if ('pattern' in body) return patternProblem(body.pattern)
@@ -42,9 +50,14 @@ function matchingRequests(match: SentMatch, look: SentLook): SentRequest[] {
   return (look.requests ?? []).filter((request) => unmetParts(match, request, look.baseUrl).length === 0)
 }
 
-/** Whether a look already decides the check: a negation judges the first look, and more matches than `times` never fall. */
+/**
+ * Whether a look already decides the check: more matches than `times` never fall, and a negation judges the requests
+ * sent so far, once a request it may match by its answer's status or headers has its answer.
+ */
 export function sentDecided(match: SentMatch, negated: boolean, look: SentLook): boolean {
-  return negated || (match.times !== undefined && matchingRequests(match, look).length > match.times)
+  if (!negated) return match.times !== undefined && matchingRequests(match, look).length > match.times
+  const inFlight = (request: SentRequest): boolean => request.status === undefined && request.failed === undefined && unmetParts(match, request, look.baseUrl).every((part) => part === 'status' || part === 'headers')
+  return (match.status === undefined && match.headers === undefined) || sentHolds(match, look) === true || !(look.requests ?? []).some(inFlight)
 }
 
 // Whether the count of matching requests is the one asked for, or undefined while the look holds no requests.
@@ -83,8 +96,9 @@ function describeRequest(request: SentRequest, match: SentMatch, baseUrl: string
   const address = URL.parse(request.url)
   const where = address === null || address.origin !== URL.parse(baseUrl ?? '')?.origin ? request.url : request.url.slice(address.origin.length)
   const header = (name: string, value = request.headers[name.toLowerCase()]): string => `, header ${name} ${value === undefined ? 'absent' : quoteText(value)}`
-  const body = request.body === undefined ? '' : `, body ${quoteText(request.body)}`
-  return `${request.method} ${where}${Object.keys(match.headers ?? {}).map((name) => header(name)).join('')}${body}, ${request.status === undefined ? 'no answer yet' : `answered ${request.status}`}`
+  const body = request.body === undefined ? '' : `, body ${request.body.length > sentBodyLimit ? 'cut at 64 KB ' : ''}${quoteText(request.body)}`
+  const answer = request.status !== undefined ? `answered ${request.status}` : request.failed === undefined ? 'no answer yet' : `failed: ${request.failed}`
+  return `${request.method} ${where}${Object.keys(match.headers ?? {}).map((name) => header(name)).join('')}${body}, ${answer}`
 }
 
 // How many characters of a request's path the match's path shares from the start, so a misspelt path finds its request.
@@ -109,13 +123,17 @@ function unmetParts(match: SentMatch, request: SentRequest, baseUrl: string | un
   return checks.filter(([, met]) => !met).map(([part]) => part)
 }
 
-// A plain path is compared with the request's path alone, both read as a URL reads them; any other string is a glob by
-// Playwright's rules, as `page.route()` reads it, and a pattern is searched for in the whole address. A secret's
-// placeholder is plain text, never a glob's braces.
+// A string that starts with `/` is matched with the request's path on any origin, and any other string with its origin
+// and path, a glob by Playwright's rules as `page.route()` reads it. The query is `query`'s to check. A plain path is
+// compared as a URL reads it, and a pattern is searched for in the whole address. A secret's placeholder is plain text,
+// never a glob's braces.
 function urlMatches(url: SentMatch['url'], sent: string, baseUrl: string | undefined): boolean {
   if (typeof url !== 'string') return playwrightRouteMatches(url, sent, baseUrl)
-  if (url.startsWith('/') && !/[*?{}\\]/.test(url.replaceAll(placeholders, ''))) return URL.parse(sent)?.pathname === URL.parse(url, sent)?.pathname
-  return playwrightRouteMatches(globOf(url), sent, baseUrl)
+  const address = URL.parse(sent)
+  const path = url.startsWith('/')
+  if (address === null) return false
+  if (path && !/[*{}\\]/.test(url.replaceAll(placeholders, ''))) return address.pathname === URL.parse(url, sent)?.pathname
+  return playwrightRouteMatches(globOf(url), path ? address.pathname : `${address.origin}${address.pathname}`, path ? undefined : baseUrl)
 }
 
 const placeholders = /\{\{[^{}]+\}\}/g

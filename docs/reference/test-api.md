@@ -267,7 +267,7 @@ A plain password typed without `secret()` reads as itself. A locator may hold a 
   - `pattern`: Playwright glob (relative paths resolve against `baseUrl`), `RegExp` or `URLPattern`.
   - `answer`: `{ status?, headers?, contentType?, body? }` or `{ abort }` (`aborted`, `accessdenied`, `addressunreachable`, `blockedbyclient`, `blockedbyresponse`, `connectionaborted`, `connectionclosed`, `connectionfailed`, `connectionrefused`, `connectionreset`, `failed`, `internetdisconnected`, `namenotresolved`, `timedout`).
   - `method`: one HTTP method, such as `'POST'`, in any case. The route answers that method alone. A request of another method goes on as if the route were not there.
-- `expect(page).toHaveSent(request)` and `expect(page.context()).toHaveSent(request)` check the requests the page, or every page of the context, sent since the test began ([Matchers](matchers.md)).
+- `expect(page).toHaveSent(request)` and `expect(page.context()).toHaveSent(request)` check the requests the page, or every page of the context, sent since it opened ([Matchers](matchers.md)).
 
 ## Secrets and inboxes
 
