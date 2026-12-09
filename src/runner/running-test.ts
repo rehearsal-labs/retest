@@ -1268,7 +1268,9 @@ export class RunningTest {
     if (native !== undefined && event.check !== undefined && !isPageCheck(event.check) && !isLayoutCheck(event.check) && !isScreenshotCheck(event.check) && event.locator !== undefined) {
       const rule = locatorCheck(event.check)
       const unsupported = native.page.native.checkReference(native.look.reference) ?? unsupportedCheck(event.check, native.look.matches, event.locator, native.look.tree.platform)
-      if (unsupported !== undefined || !rule.passes(native.look.observation)) {
+      // A look that matched nothing agrees with the process's not_found, whose words say so, and it stands as on a browser.
+      const agreed = event.type === 'assertion.failed' && event.failure.class === 'not_found' && native.look.observation.count === 0
+      if (unsupported !== undefined || (!agreed && !rule.passes(native.look.observation))) {
         const element = native.look.matches[0]
         const description = element === undefined ? undefined : describeElement(element, native.look.tree.platform)
         const note = textCheckNote(event.check, native.look.matches, native.look.tree.platform)

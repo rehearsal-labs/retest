@@ -427,14 +427,14 @@ describe('agent-device snapshot trees and locators', () => {
     const running = new RunningTest({ process: scripted, pages: new Map([['tasks', new NativePageAdapter(interaction)]]), testId: 'test', attemptId: 'attempt', timeouts: budgets, emit: (body) => events.push(body) })
     const report = running.run()
     let id = 0
-    const check = async (locator: LocatorRecipe, record: LocatorCheckRecord, claimed: 'passed' | 'failed'): Promise<Failure | undefined> => {
+    const check = async (locator: LocatorRecipe, record: LocatorCheckRecord, claimed: 'passed' | 'failed', said: Failure = { class: 'check_failed', message: 'The process says it failed.' }): Promise<Failure | undefined> => {
       id += 1
       scripted.deliver({ type: 'command', ...scripted.scope, id, app: 'tasks', command: { kind: 'observe', locator }, timeoutMs: 2000 })
       const look = await scripted.answer(id)
       if (!look.ok || look.kind !== 'observe') throw new Error('no native look')
       const base = { testId: 'test', attemptId: 'attempt', session: 'tasks', observationId: look.observationId, sessionId: look.sessionId, locator, matcher: record.matcher, check: record, attempts: 1, expected: null, actual: null, durationMs: 1 }
       const before = events.length
-      scripted.deliver({ type: 'event', event: claimed === 'passed' ? { type: 'assertion.passed', ...base } : { type: 'assertion.failed', ...base, failure: { class: 'check_failed', message: 'The process says it failed.' } } })
+      scripted.deliver({ type: 'event', event: claimed === 'passed' ? { type: 'assertion.passed', ...base } : { type: 'assertion.failed', ...base, failure: said } })
       const written = events.slice(before).find((body) => body.type === 'assertion.passed' || body.type === 'assertion.failed')
       return written?.type === 'assertion.failed' ? written.failure : undefined
     }
@@ -452,7 +452,11 @@ describe('agent-device snapshot trees and locators', () => {
     assert.equal(known?.class, 'check_failed')
     assert.equal(holdsOneLabelNote(known?.message ?? ''), false, known?.message)
     assert.equal(await check(savedTask, { matcher: 'toHaveText', text: 'Release checklist 1' }, 'passed'), undefined)
-    scripted.deliver({ type: 'test-finished', testId: 'test', attemptId: 'attempt', status: 'failed', failure: { class: 'check_failed', message: 'The process says it failed.' }, assertionCount: 4, durationMs: 0 })
+    // A look that matched nothing keeps the process's not_found, whose words say so, as on a browser.
+    const missed: Failure = { class: 'not_found', message: "getByTestId('saved_taks') matched no element. Looked 1 time in 2000 ms." }
+    const missing = await check({ by: 'testId', value: 'saved_taks' }, { matcher: 'toBeVisible' }, 'failed', missed)
+    assert.deepEqual([missing?.class, missing?.message], [missed.class, missed.message])
+    scripted.deliver({ type: 'test-finished', testId: 'test', attemptId: 'attempt', status: 'failed', failure: { class: 'check_failed', message: 'The process says it failed.' }, assertionCount: 5, durationMs: 0 })
     await report
     running.close()
   })
