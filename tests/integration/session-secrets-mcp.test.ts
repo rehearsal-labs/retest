@@ -395,7 +395,7 @@ test('an MCP client opens a browser through the open tool, the command line sees
   client.notify({ jsonrpc: '2.0', method: 'notifications/initialized' })
   const listed = (await client.result('tools/list'))['tools']
   const tools = Array.isArray(listed) ? listed.map((each: unknown) => (isPlainObject(each) ? each['name'] : undefined)) : []
-  assert.deepEqual(tools, ['run', 'open', 'look', 'try', 'close'])
+  assert.deepEqual(tools, ['run', 'open', 'look', 'try', 'close', 'verify', 'score'])
 
   const opened = await client.tool('open', {})
   assert.equal(opened.isError, false, opened.text)
