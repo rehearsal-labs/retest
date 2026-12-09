@@ -1528,7 +1528,7 @@ describe('native executors', { concurrency: 4 }, () => {
     return fake
   }
 
-  test('the pin is the tested set the Phase 1 record names', () => {
+  test('the pin names the tested toolchain', () => {
     assert.deepEqual(nativePins.toolchain.xcode, { version: '26.5', build: '17F42' })
     assert.deepEqual(nativePins.toolchain.iosRuntimes, [{ version: '26.5', build: '23F77' }])
     assert.equal(nativePins.executors.webdriveragent.commit, '9d1d17ddb59e6097ddc3324b23ca9f4174507b12')

@@ -1,7 +1,7 @@
 /**
  * Builds both native executors from their pinned commits into Retest's executor cache, or finds them there, through
  * `ensureExecutorBuild`: WebDriverAgent for iOS simulators and the macOS runner of appium-mac2-driver. It takes over
- * the Phase 1 builds in ~/Library/Caches/retest-proofs/derived when they match the pin, so the macOS runner keeps the
+ * the earlier builds in ~/Library/Caches/retest-proofs/derived when they match the pin, so the macOS runner keeps the
  * code hash macOS knows. Prints one line per executor and writes the records it read to the log folder.
  *
  *   node --conditions=retest-source tests/native/build-executors.ts [--only webdriveragent|mac2]

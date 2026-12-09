@@ -353,7 +353,7 @@ byTestId('validate').addEventListener('click', () => { byTestId('slot').innerHTM
     return (text ?? '').split(' ').filter((word) => word === what).length
   }
 
-  test(`review finding 7: an action reaches the element the runner judged, a key is judged again as it goes, and a page hears one focus, on ${engine.label}`, async (t) => {
+  test(`an action reaches the element the runner judged, a key is judged again as it goes, and a page hears one focus, on ${engine.label}`, async (t) => {
     const site = await servePages(t, { '/': identityPage })
     const opened = await openPage(t, await launch(t), site.url)
     assertOk(await goto(opened, '/'))
@@ -1445,7 +1445,7 @@ test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
     })
   })
 
-  // Part 4 of 0.7: page.request carries a secret only in a header, a form field or a query parameter, and what comes back
+  // page.request carries a secret only in a header, a form field or a query parameter, and what comes back
   // reaches the test with the secret hidden in every form the test can read; page.mouse presses on no frame.
   const callsKey = 'Calls-Key-4Hw8Qz2Lp6Tx'
 

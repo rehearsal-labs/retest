@@ -125,7 +125,6 @@ test('a Playwright file using scoped lookups, picks, hover, history and the new 
     tests.map((each) => [each.name, each.status, each.failure?.message]),
     [
       ['finds inside a list, picks, hovers, moves through history and checks the page', 'passed', undefined],
-      // C-157 stays out of 0.6.0 (phase-d-scope.md); goto's options are all Retest's own since lane D6.
       ['a page member Retest leaves out fails by name', 'error', "page.bringToFront is not supported yet by Retest's Playwright compatibility."],
       ['a click option Retest has no answer for fails by name', 'error', "locator.click({ force }) is not supported yet by Retest's Playwright compatibility."],
       ['the options of a step fail by name', 'error', "test.step(title, body, options) is not supported yet by Retest's Playwright compatibility."],

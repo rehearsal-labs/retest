@@ -12,7 +12,7 @@ import { budgets, configSource, eventsOf, readResult, runCli, runProject, scratc
 import { engineUnderTest } from './engines.ts'
 import { filesHolding } from './secret-search.ts'
 
-// Part 4 of 0.7: page.mouse, page.clock, page.request and the reads Retest had refused, each run by a test file on a real
+// page.mouse, page.clock, page.request and the page and locator reads, each run by a test file on a real
 // page through the runner, on the engine under test. A secret goes in a request's header only to the app's origin, and
 // its value reaches no file of the run, nor the test, the echo of it in a header's name or as base64 included (R1). A
 // press at a point goes through the guard on input, and a point outside the viewport or a press on a frame is refused

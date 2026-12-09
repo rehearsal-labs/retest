@@ -641,7 +641,7 @@ export function profilesIn(folder: string): string[] {
 }
 
 // On the Playwright driver a browser's profile is the folder Playwright makes for it, inside the folder of its launch,
-// which is Retest's own (lane B10, D118); the launch's folder stands for the profile.
+// which is Retest's own; the launch's folder stands for the profile.
 const launchFolder = /^retest-browser-\d+-[A-Za-z0-9]{6}$/
 const playwrightProfile = /^playwright_(?:chromium|firefox|webkit)dev_profile-/
 
@@ -918,7 +918,7 @@ const defaultSecondBrowser = join(
 )
 
 /**
- * The second browser the milestone 2 checks run on, a plain Chromium build: `RETEST_TEST_SECOND_BROWSER`, or
+ * The second browser the two-browser checks run on, a plain Chromium build: `RETEST_TEST_SECOND_BROWSER`, or
  * Chrome for Testing where it was unpacked on the machine the checks were written on. Never skipped.
  */
 export function secondBrowserPath(): string {
@@ -1157,7 +1157,7 @@ export function typecheck(compiler: string, project: string, tsconfig = 'tsconfi
 
 export type Packed = { tarball: string; npmEnv: NodeJS.ProcessEnv; dependencies: Readonly<Record<string, string>> }
 
-// Retest's dependency, playwright, and its own, playwright-core (D146): an install here never reaches the network, so
+// Retest's dependency, playwright, and its own, playwright-core: an install here never reaches the network, so
 // each is packed from this checkout's node_modules and the project's overrides point the dependency at that tarball.
 const packedDependencies = ['playwright-core', 'playwright'] as const
 
