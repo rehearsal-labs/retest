@@ -1180,6 +1180,18 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.ok(third.ok, third.ok ? '' : third.failure.message)
   })
 
+  test('a close that fails on a device that went away frees the device instead of holding it', androidHost, async (t) => {
+    const gone = new StandInDaemon({ booted: true })
+    const lost = await start(t, gone, { serial: 'emulator-5554' })
+    assert.ok(lost.ok, lost.ok ? '' : lost.failure.message)
+    gone.answers.set('sessions.close', { status: 'failed', code: 'COMMAND_FAILED', message: "adb: device 'emulator-5554' not found", durationMs: 1 })
+    gone.booted = false
+    await lost.runtime.close(10_000)
+    assert.equal(gone.sent('devices.list').length, 2, 'the close asked agent-device whether the device still runs')
+    const again = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.ok(again.ok, again.ok ? '' : again.failure.message)
+  })
+
   test('the APK is installed afresh through agent-device, and an install of another package is refused before any launch', androidHost, async (t) => {
     const daemon = new StandInDaemon({ booted: true })
     const started = await start(t, daemon, { serial: 'emulator-5554' })

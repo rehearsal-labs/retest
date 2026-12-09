@@ -217,6 +217,12 @@ export class AgentDeviceRuntime {
       const down = await this.#host.port.call('devices.shutdown', { platform: 'android', serial: this.#platform.serial }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
       if (down.status !== 'answered') problems.push(this.#options.redact(`agent-device did not shut down the emulator it booted: ${describeAnswer(down)}`))
     }
+    // A device agent-device no longer lists as running holds nothing to close, so what failed on it keeps no lease.
+    if (this.#platform.kind === 'android' && problems.length > 0) {
+      const listed = await this.#host.port.call('devices.list', { platform: 'android' }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 30_000) })
+      const serial = this.#platform.serial
+      if (listed.status === 'answered' && !(Array.isArray(listed.value) ? listed.value.flatMap(readAndroidDevice) : []).some((device) => device.booted && device.serial === serial)) problems.length = 0
+    }
     const host = await this.#host.close(deadline.commandTimeoutMs)
     if (!host.ok) problems.push(this.#options.redact(host.problem))
     else problems.push(...host.leftovers.map((line) => this.#options.redact(line)))
