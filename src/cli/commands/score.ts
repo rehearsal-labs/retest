@@ -59,7 +59,7 @@ export const scoreCommand: Command = {
     const scored = await scoreUrl(url, { launch: dependencies.launchBrowser, program, signal: dependencies.signal, ...(minScore === undefined ? {} : { minScore }) })
     if (dependencies.signal.aborted) return interruptedExitCode(dependencies.signal)
     if (!scored.ok) throw new CliError(`Retest could not score ${printable(sanitizeUrl(url))}: ${scored.message}`)
-    dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, `for ${scored.url}`, shown.agent))
+    dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, `for ${scored.url}`, shown.agent, minScore))
     return scored.result.exitCode
   },
 }
@@ -78,17 +78,18 @@ async function scoreTests(plan: RunPlan, minScore: number | undefined, shown: { 
   if (!scored.ok) throw new CliError(`Retest could not score a page the tests ended on: ${scored.message}`)
   const honesty = scored.result.parts.filter(({ id }) => id === 'strict' || id === 'kill-rate').reduce((sum, { points }) => sum + points, 0)
   const leftOut = scored.leftOut > 0 ? `left out ${plural(scored.leftOut, 'test')} on phone, Mac or Electron targets: verify runs on browser targets only\n` : ''
-  dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : `${card(scored.result, `(test honesty ${honesty}/60, app testability ${scored.result.score - honesty}/40)`, shown.agent)}${leftOut}`)
+  dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : `${card(scored.result, `(test honesty ${honesty}/60, app testability ${scored.result.score - honesty}/40)`, shown.agent, minScore)}${leftOut}`)
   return scored.result.exitCode
 }
 
 // The card: the score, a line for each part with its points and one fact, under its group in a suite's card, then the
-// fix lines, ranked. The agent's card ends with the next step.
-function card(result: ScoreResult, title: string, agent: boolean): string {
+// fix lines, ranked. The agent's card adds the next step, and a score below --min-score says so last.
+function card(result: ScoreResult, title: string, agent: boolean, minScore: number | undefined): string {
   const width = Math.max(...result.parts.map(({ id }) => labels[id].length)) + 2
   const groups: Partial<Record<ScorePart['id'], string>> = result.mode === 'url' ? {} : { strict: 'Test honesty', naming: `App testability (${plural(result.pages, 'page')})` }
   const parts = result.parts.flatMap(({ id, points, max, facts }) => [...(groups[id] === undefined ? [] : ['', groups[id]]), `  ${labels[id].padEnd(width)}${`${points}/${max}`.padEnd(7)}${facts}`])
   const fixes = result.fixes.length === 0 ? ['  Nothing: every part has full points.'] : result.fixes.map(({ points, where, what }, index) => `  ${index + 1}. (+${points} pts) ${where}: ${what}`)
   const next = agent && result.fixes.length > 0 ? ['', 'Fix the first line, then run the same retest score command again.'] : []
-  return [`retest score: ${result.score} / 100 ${title}`, ...(result.mode === 'url' ? [''] : []), ...parts, '', 'Fix next:', ...fixes, ...next, ''].join('\n')
+  const below = minScore !== undefined && result.score < minScore ? ['', `${result.score} is below --min-score ${minScore}.`] : []
+  return [`retest score: ${result.score} / 100 ${title}`, ...(result.mode === 'url' ? [''] : []), ...parts, '', 'Fix next:', ...fixes, ...next, ...below, ''].join('\n')
 }
