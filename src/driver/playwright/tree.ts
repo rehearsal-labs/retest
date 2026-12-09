@@ -101,6 +101,22 @@ async function readWithin(session: PageSession, request: TreeRequest, described:
   }
 }
 
+/** A control the page shows, as `retest score` counts it: its role, its accessible name, and its own test id. */
+export type Control = { readonly role: string; readonly name: string; readonly testId: string | null }
+
+/** Each element the page shows with one of `roles`, from the snapshot a look reads, but not a frame's. Sends no input. */
+export async function readControls(session: PageSession, roles: ReadonlySet<string>, timeoutMs: number): Promise<Control[]> {
+  const call = new Call({ timeoutMs })
+  const found: AriaNode[] = []
+  const visit = (node: AriaNode): void => {
+    if (roles.has(node.role) && node.seen) found.push(node)
+    if (node.role !== 'iframe') for (const child of node.children) if (typeof child !== 'string') visit(child)
+  }
+  readNodes(await session.page.ariaSnapshotJSON({ mode: 'ai', boxes: true, ...call.limits })).forEach(visit)
+  const reads = await readLines(session.page, found.map((node) => ({ node, depth: 0, value: undefined })), defaultTestIdAttribute, call)
+  return found.flatMap((node, index) => (reads[index]?.shown === false ? [] : [{ role: node.role, name: node.name, testId: reads[index]?.id ?? null }]))
+}
+
 // The one element a look is narrowed to, or the page itself; a locator that finds none or several is refused by name.
 async function scopeOf(page: Page, within: LocatorRecipe | undefined, call: Call): Promise<{ readonly ok: true; readonly locator?: Locator } | { readonly ok: false; readonly failure: Failure }> {
   if (within === undefined) return { ok: true }

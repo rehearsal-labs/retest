@@ -16,7 +16,7 @@ import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
-import type { TreeReading, TreeRequest } from './tree.ts'
+import type { Control, TreeReading, TreeRequest } from './tree.ts'
 import { BrowserError } from '../browser-error.ts'
 import { heldByDialog } from '../dialogs.ts'
 import { originAndPath } from '../../shared/page-url.ts'
@@ -50,7 +50,7 @@ import { captureState, contextOptionsFor, disposePage, goto, history, Navigation
 import { waitForLoadState } from './runtime-load-states.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 import { typeSequentially } from './actions-typing.ts'
-import { readTree } from './tree.ts'
+import { readControls, readTree } from './tree.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
 // each command to the lane that owns it, gives every member of the contract to the lane file that answers it, and keeps
@@ -333,6 +333,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   /** The page as a short tree of roles and names, for the door's look (tree.ts). */
   readTree(request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> {
     return readTree(this.#session, request, timeoutMs, signal)
+  }
+
+  /** The controls the page shows, for `retest score` (tree.ts). */
+  readControls(roles: ReadonlySet<string>, timeoutMs: number): Promise<Control[]> {
+    return readControls(this.#session, roles, timeoutMs)
   }
 
   /** A route by Playwright's rules, of the page or of its browser context (C-041, C-042). */
