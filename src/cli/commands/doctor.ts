@@ -1,5 +1,4 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
-import type { ExitCode } from '../../protocol/events.ts'
 import type { CliDependencies, Command } from '../command.ts'
 import type { Check } from '../doctor/checks.ts'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
@@ -59,7 +58,7 @@ export const doctorCommand: Command = {
 }
 
 // Deletes the simulators Retest keeps, one line each, and names any a run still holds.
-async function removeSimulators(dependencies: CliDependencies): Promise<ExitCode> {
+async function removeSimulators(dependencies: CliDependencies): ReturnType<Command['run']> {
   const [{ removeKeptSimulators }, { systemTools }] = await Promise.all([import('../../native/ios-simulator.ts'), import('../../native/processes.ts')])
   const { removed, problems } = await removeKeptSimulators(systemTools, { timeoutMs: 120_000, signal: dependencies.signal })
   const lines = [...removed.map((name) => `Deleted ${name}.`), ...problems]

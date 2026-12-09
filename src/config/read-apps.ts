@@ -413,13 +413,12 @@ function loadNativeTarget(name: string, target: ParsedNativeTarget, path: Path, 
   if (target.platform === 'macos') return { name, platform: 'macos', appPath, ...launch, ...diagnostics }
   problems.checkFilled([...path, 'device'], target.device, 'a device type such as "iPhone 17"')
   problems.checkFilled([...path, 'runtime'], target.runtime, 'an iOS version such as "26.0"')
-  const fresh = target.fresh === true ? { fresh: true as const } : {}
-  if (target.driver !== 'agent-device') return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, ...fresh, ...launch, ...diagnostics }
+  if (target.driver !== 'agent-device') return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, ...(target.fresh === true ? { fresh: true as const } : {}), ...launch, ...diagnostics }
   // agent-device launches the app with its arguments and no environment of Retest's, and the app's output and network
   // file are read by Retest's own executor path alone, so an agent-device target refuses both by name.
   if (target.environment !== undefined) problems.add([...path, 'environment'], "the agent-device driver launches the app with arguments only, so it takes no environment yet. Remove environment, or use driver: 'webdriveragent'")
   if (target.diagnostics !== undefined) problems.add([...path, 'diagnostics'], "the agent-device driver keeps no app output or network file yet. Remove diagnostics, or use driver: 'webdriveragent'")
-  return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, driver: 'agent-device', ...fresh, ...(target.arguments === undefined ? {} : { arguments: [...target.arguments] }) }
+  return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, driver: 'agent-device', ...(target.fresh === true ? { fresh: true as const } : {}), ...(target.arguments === undefined ? {} : { arguments: [...target.arguments] }) }
 }
 
 // An Android app names its device one way: by the name agent-device lists, or by its adb serial. Its package is the

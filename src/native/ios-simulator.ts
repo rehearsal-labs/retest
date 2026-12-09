@@ -27,10 +27,10 @@ import { NativeAppSession, NativeError, SerialLane } from './session.ts'
 import { makeOwnedFolder } from './temporary-folders.ts'
 import { ExecutorClient } from './webdriver-client.ts'
 
-// The iOS simulator lifecycle through simctl, and WebDriverAgent inside it. Each runtime takes the simulator Retest keeps
-// for the target's device type and runtime, or creates one for a `fresh` target, and starts WebDriverAgent in it with
-// xcodebuild. At the end it stops WebDriverAgent and leaves a kept simulator on, or deletes a created one. It acts on no
-// simulator a person made, and every process it starts leads a process group of its own.
+// The iOS simulator lifecycle through simctl, and WebDriverAgent inside it. Each runtime takes the simulator Retest
+// keeps for the target's device type and runtime, or creates one for a `fresh` target, and starts WebDriverAgent in
+// it. At the end it leaves a kept simulator on, or deletes a created one. It acts on no simulator a person made, and
+// every process it starts leads a process group of its own.
 
 /** An installed simulator runtime, as simctl lists it. */
 export type SimulatorRuntime = { readonly identifier: string; readonly name: string; readonly version: string; readonly build: string }
@@ -245,10 +245,7 @@ const keptLock = (name: string): string => join(homedir(), 'Library', 'Caches', 
 /** A simulator Retest keeps between tests and runs, held by this process until `release`. `replaced` says why it is new. */
 export type KeptSimulator = { readonly name: string; readonly udid: string; readonly replaced?: string; readonly release: () => Promise<void> }
 
-/**
- * Takes the first kept simulator of a device type and runtime that no other process holds, booted and cleaned, since
- * anything may have run on it last. One that does not answer or clean is deleted and made again; without one, it makes one.
- */
+/** Takes the first kept simulator no other process holds, booted and cleaned, or makes one. One that does not clean is made again. */
 export async function takeKeptSimulator(tools: NativeTools, spec: { readonly deviceType: DeviceType; readonly runtime: SimulatorRuntime; readonly bundleId: string }, bounds: RequestBounds): Promise<{ readonly ok: true; readonly kept: KeptSimulator } | { readonly ok: false; readonly failure: Failure }> {
   for (let slot = 1; ; slot++) {
     const name = `retest-kept-${slot} ${spec.deviceType.name} (${spec.runtime.version})`
@@ -257,8 +254,7 @@ export async function takeKeptSimulator(tools: NativeTools, spec: { readonly dev
     if (!held.ok && held.reason === 'held') continue
     if (!held.ok) return refused(held.reason)
     const taken = await bootKept(tools, name, spec, bounds)
-    if (!taken.ok) await endHolder(held.holder)
-    return taken.ok ? { ok: true, kept: { ...taken, name, release: () => endHolder(held.holder) } } : taken
+    return taken.ok ? { ok: true, kept: { ...taken, name, release: () => endHolder(held.holder) } } : await endHolder(held.holder).then(() => taken)
   }
 }
 
