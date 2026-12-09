@@ -161,7 +161,7 @@ test('checks a different title', async ({ page }) => {
     }
   })
 
-  test('a file of setups alone is in no share, an empty share runs no setup, and the merge prints no server start', async (t) => {
+  test('a file of setups alone is in no share, an empty share runs no setup, and the merge prints no server or browser start', async (t) => {
     const port = await freePort()
     const url = `http://127.0.0.1:${port}`
     const opens = "  await page.goto('/')\n  await expect(page.getByRole('heading')).toHaveText('Served by the app server')\n"
@@ -184,6 +184,7 @@ test('checks a different title', async ({ page }) => {
     assert.equal(merged.exit.code, 0, merged.stderr)
     assert.match(merged.stdout, /starts from the opened page/)
     assert.doesNotMatch(merged.stdout, /web {2}started/, 'the merge started no server')
+    assert.doesNotMatch(merged.stdout, /started web=/, 'the merge started no browser')
   })
 
   test('test.only with three shares runs only what the whole run runs', async (t) => {
