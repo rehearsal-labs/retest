@@ -854,8 +854,10 @@ export class RunSession {
     const activeFocus = focus !== undefined && this.#stopReason === undefined && this.#options.forbidOnly === undefined ? focus : undefined
     const wholeSchedule = scheduleRun(wholePlan, selection, config.variants, activeFocus, this.#repeatEach)
     const sliced = this.#shard === undefined ? { plan: wholePlan, schedule: wholeSchedule } : shardPlan(wholePlan, new Set(this.#files), selection, config.variants, activeFocus, this.#repeatEach)
+    // A file's collection names only the tests the selection runs or skips, so its count is what the run will do.
+    const chosen = new Set([...sliced.schedule.visits.flatMap((visit) => visit.attempts), ...sliced.schedule.skipped].map((attempt) => attempt.test.testId))
     for (const file of sliced.plan.files) {
-      if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.map((test) => collectedTest(test, config)) })
+      if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.filter((test) => chosen.has(test.testId)).map((test) => collectedTest(test, config)) })
       else this.#events.emit({ type: 'collection.failed', file: file.file, failure: file.failure })
     }
     if (focus !== undefined && this.#stopReason === undefined) this.#narrow(focus.narrowed)

@@ -286,6 +286,8 @@ test('--last-failed runs again only the variants the last run did not pass, and 
   assert.equal(first.exit.code, 1, first.stderr)
   // The two targets run side by side, so either may end first.
   assert.deepEqual(ranTitles(first).toSorted(), ['has no touch screen device=desktop', 'has no touch screen device=phone'])
+  assert.match(first.stdout, /\n {2}tests\/device\.retest\.ts {2}1 test\n/)
+  assert.doesNotMatch(first.stdout, /tests\/tasks\.retest\.ts {2}/, 'a file with no test to run gets no heading')
   const line = lineOf(selectionDeviceTest, "test('has no touch screen'")
   assert.match(first.stdout, new RegExp(`Rerun +npx retest run tests/device\\.retest\\.ts:${line} --target device=phone`), 'the failure card reruns the failed variant alone')
   const recorded = parseLine(lastRunSchema, readFileSync(join(root, lastRunFile), 'utf8'), lastRunFile)

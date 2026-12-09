@@ -139,7 +139,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           return
         case 'collection.completed':
           head()
-          write(`\n  ${style.bold(event.file)}  ${style.dim(testsAndSetups(event.tests))}\n`)
+          if (event.tests.length > 0) write(`\n  ${style.bold(event.file)}  ${style.dim(testsAndSetups(event.tests))}\n`)
           return
         case 'collection.failed':
           head()
