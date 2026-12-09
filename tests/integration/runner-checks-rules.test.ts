@@ -2140,7 +2140,7 @@ test(${JSON.stringify(names.behindIf)}, async ({ page }) => {
       assert.match(said, /\nCheck a page the app serves, and first check that what you look for is there\.$/)
     })
     await t.test('a check that never ran', () => {
-      assert.match(warned(names.behindIf, 'no_checks'), /^Warning: R2 must-check\nThere are no checks in this test\./)
+      assert.match(warned(names.behindIf, 'no_checks'), /^Warning: R2 must-check\nNo check ran in this test\./)
     })
     await t.test('a run stops on the warnings and names each warned test by its rule, --strict changes nothing, and --no-strict lets it pass', () => {
       assert.equal(run.exit.code, 0, run.stderr)

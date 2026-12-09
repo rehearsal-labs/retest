@@ -690,7 +690,7 @@ describe('a real test process that sends two clicks at once behind its runtimeâ€
 // R2 must-check: unproven passes, strict mode, hollow/never-matched checks
 // ---------------------------------------------------------------------------
 
-const noChecksWarning = 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.'
+const noChecksWarning = 'Warning: R2 must-check\nNo check ran in this test.\nAdd an expect() on the page for what the person should see at the end.'
 const pageNotCheckedWarning = 'Warning: R2 must-check\nNothing in this test checked the page.\nAdd an expect() on the page for what the person should see at the end.'
 
 function writer(): { text: string; write: (chunk: string) => boolean } {
@@ -862,13 +862,13 @@ describe('a run whose passes the runner did not all judge', async () => {
     const end = human.text.slice(human.text.indexOf('\n  Warnings  '))
     assert.match(end, /^\n {2}Warnings {2}3 tests passed with a warning\. Retest does not accept these tests as proof\.\n/)
     assert.match(end, /\n {4}! tests\/support\/files\/must-check\.retest\.ts â€º checks only a value {2}tests\/support\/files\/must-check\.retest\.ts:8\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n/)
-    assert.equal(human.text.slice(0, human.text.indexOf('\n  Warnings  ')).includes('There are no checks in this test.'), false, 'the words come only at the end')
+    assert.equal(human.text.slice(0, human.text.indexOf('\n  Warnings  ')).includes('No check ran in this test.'), false, 'the words come only at the end')
     assert.equal(end.includes('checks the page '), false, 'a clean pass is not listed')
   })
 
   test('the agent report says it once at the top, then each warning under its test', () => {
     assert.match(agent.text, /\nwarning: 3 tests passed with a warning\. Retest does not accept these tests as proof\.\n/)
-    assert.match(agent.text, /\nwarn tests\/support\/files\/claims-unjudged-pass\.retest\.ts:\d+ claims three checks the runner never saw\n {2}Warning: R2 must-check\n {2}There are no checks in this test\.\n/)
+    assert.match(agent.text, /\nwarn tests\/support\/files\/claims-unjudged-pass\.retest\.ts:\d+ claims three checks the runner never saw\n {2}Warning: R2 must-check\n {2}No check ran in this test\.\n/)
   })
 
   test('the HTML report shows warned tests under their own heading, never as clean passes', async () => {

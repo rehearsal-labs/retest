@@ -480,7 +480,7 @@ describe('agent reporter', () => {
         '  warned 1',
         'warn examples/task.retest.ts:10 shows the count',
         '  Warning: R2 must-check',
-        '  There are no checks in this test.',
+        '  No check ran in this test.',
         '  Add an expect() on the page for what the person should see at the end.',
         `next: npx retest inspect ${runFolder} --test "examples/task.retest.ts > saves a task" --json`,
         '',
@@ -1245,7 +1245,7 @@ describe('the short trace', () => {
     assert.match(lines[0] ?? '', new RegExp(`^Warning opens the page and checks nothing +${runFile.replaceAll('.', '\\.')}:${lineOf("test('opens the page and checks nothing'")} +0:0\\d$`))
     assert.ok(lines.includes('  rule     R2 must-check'), lines.join('\n'))
     const warning = lines.slice(lines.findIndex((line) => line.startsWith('  warning')))
-    assert.match(warning.join(' ').replace(/\s+/g, ' '), /warning R2 must-check: There are no checks in this test\. Add an expect\(\) on the page for what the person should see at the end\./)
+    assert.match(warning.join(' ').replace(/\s+/g, ' '), /warning R2 must-check: No check ran in this test\. Add an expect\(\) on the page for what the person should see at the end\./)
   })
 })
 

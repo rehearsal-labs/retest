@@ -18,7 +18,7 @@ A test that passed without proving anything gets a warning in the same form:
 
 ```text
 Warning: R2 must-check
-There are no checks in this test.
+No check ran in this test.
 Add an expect() on the page for what the person should see at the end.
 ```
 

@@ -214,7 +214,7 @@ describe('core runs', () => {
       assert.equal(acted.status, 'passed')
       assert.equal(acted.failure, undefined, 'a passed test has no failure')
       assert.deepEqual([acted.warning?.rule, acted.warning?.reason], ['R2', 'no_checks'])
-      assert.match(acted.warning?.message ?? '', /^Warning: R2 must-check\nThere are no checks in this test\./)
+      assert.match(acted.warning?.message ?? '', /^Warning: R2 must-check\nNo check ran in this test\./)
     })
 
     test('test code that throws fails with its error and line', () => {

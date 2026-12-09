@@ -233,7 +233,7 @@ test('zero assertions: a test that only acts passes with a warning, which fails 
   assert.deepEqual(acted.warning, {
     rule: 'R2',
     reason: 'no_checks',
-    message: 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.',
+    message: 'Warning: R2 must-check\nNo check ran in this test.\nAdd an expect() on the page for what the person should see at the end.',
     location: acted.location,
   })
   const finished = onlyEvent(run.events, 'test.finished')

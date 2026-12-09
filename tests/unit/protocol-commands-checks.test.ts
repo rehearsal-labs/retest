@@ -313,7 +313,7 @@ describe('trust rules and refusals', () => {
       assert.doesNotMatch(trustRules[rule].guards, /—/, 'no em dash')
     }
     assert.equal(mustCheckRule, 'R2')
-    assert.equal(mustCheckWarning('no_checks').message, 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.')
+    assert.equal(mustCheckWarning('no_checks').message, 'Warning: R2 must-check\nNo check ran in this test.\nAdd an expect() on the page for what the person should see at the end.')
     assert.equal(isRuleId('R7'), true)
     for (const other of ['R0', 'R10', 'r7', 7, undefined, 'R7 real-input']) assert.equal(isRuleId(other), false, String(other))
   })
@@ -327,7 +327,7 @@ describe('trust rules and refusals', () => {
     })
     assert.equal(ruleOf(failure), 'R7')
     assert.equal(ruleLine('R2', 'warning'), 'Warning: R2 must-check')
-    assert.equal(ruleMessage('R2', 'warning', { happened: 'There are no checks in this test.', todo: 'Add an expect().' }).split('\n')[0], 'Warning: R2 must-check')
+    assert.equal(ruleMessage('R2', 'warning', { happened: 'No check ran in this test.', todo: 'Add an expect().' }).split('\n')[0], 'Warning: R2 must-check')
 
     const location = { file: 'tests/a.retest.ts', line: 3, column: 5 }
     assert.deepEqual(ruleRefusal('R6', { class: 'usage', happened: 'a', todo: 'b', location }).location, location)
