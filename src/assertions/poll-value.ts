@@ -39,7 +39,7 @@ export async function pollValue(options: ValuePoll): Promise<void> {
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0
   let last: Exclude<Look, { kind: 'late' }> | undefined
-  // A value the check does not compare at all ends the poll with its refusal by name (C-051).
+  // A value the check does not compare at all ends the poll with its refusal by name.
   let notCompared: string | undefined
   for (;;) {
     const waitToEndMs = deadline.waitToEndMs

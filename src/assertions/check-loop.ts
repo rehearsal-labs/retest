@@ -62,7 +62,7 @@ type Looked = { attempts: number; timeoutMs: number }
 /**
  * How one kind of check looks and decides: the look it sends, what it reads from the answer, when it may stop looking,
  * whether what it saw passes, what its assertion says, and why it failed. `ambiguous` says a look found several
- * elements where the check needs one, which no later look is waited for (C-043), or an element the check is not made on
+ * elements where the check needs one, which no later look is waited for, or an element the check is not made on
  * at all. `delays` spaces its looks, as a picture's are.
  */
 type Plan<Observed> = {
@@ -156,7 +156,7 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: Ru
   const limit = recordedLimit(record.matcher)
   // The one element a check is not made on at all, as an element that is not an image for toBeLoaded, by name.
   const refusedOn = (observation: Observation): string | undefined => (observation.count === 1 ? check.refused?.(observation, describeLocator(recipe)) : undefined)
-  // A check that needs a fact every look does not read asks its looks for it (C-049).
+  // A check that needs a fact every look does not read asks its looks for it.
   const facts = lookFactsFor(record)
   return {
     command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true, ...(facts === undefined ? {} : { facts }) }),

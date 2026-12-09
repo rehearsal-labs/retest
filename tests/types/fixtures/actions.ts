@@ -26,7 +26,7 @@ test('chooses, ticks and scrolls', async ({ page }) => {
   await page.getByTestId('terms').scroll({ x: -40.5, y: 1200 })
   await page.scroll({ y: maybeY })
   await page.scroll({ x: 120 })
-  // Playwright's forms of selectOption, which resolves with the values chosen (C-020).
+  // Playwright's forms of selectOption, which resolves with the values chosen.
   const chosenValues: string[] = await country.selectOption({ label: 'Canada' })
   await country.selectOption('ca')
   await page.getByLabel('Remember me').setChecked(true)

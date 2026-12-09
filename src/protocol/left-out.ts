@@ -1,7 +1,6 @@
 import { rawAccessHas } from './raw-access.ts'
 
-// The one form of a refusal of something of Playwright's that Retest leaves out of 0.6.0 (phase-d-scope's gaps that
-// stay): what it is, why when the reason helps, what to use instead when Retest has something, and the raw access
+// The one form of a refusal of something of Playwright's that Retest leaves out: what it is, why when the reason helps, what to use instead when Retest has something, and the raw access
 // sentence when raw Playwright access really has it. A member of Retest's objects (src/api/left-out.ts), an option of a
 // member, an argument's form, a config key and an address all say it in these words, so "unknown option" and "unknown
 // key" are left for a name that is nobody's.
@@ -28,7 +27,7 @@ export function leftOutSentence(part: LeftOut): string {
 }
 
 /**
- * What a `goto` to an address that is neither http nor https says on every driver (C-159).
+ * What a `goto` to an address that is neither http nor https says on every driver.
  *
  * @example gotoSchemeRefusal('data:') // 'goto() to a data: address is not in Retest: goto opens http and https addresses. Raw Playwright access has …'
  */
@@ -36,10 +35,9 @@ export function gotoSchemeRefusal(protocol: string): string {
   return leftOutSentence({ what: `goto() to a ${protocol} address`, why: 'goto opens http and https addresses', raw: true })
 }
 
-// SURFACE C-161's reason, word for word.
 const sandbox = 'it can turn off the sandbox or the popup blocker, or open a debugging port'
 
-/** The launch and context options a browser target leaves out (C-161), by their config key. */
+/** The launch and context options a browser target leaves out, by their config key. */
 export const leftOutTargetKeys: Readonly<Record<string, LeftOut>> = {
   bypassCSP: { what: 'bypassCSP', raw: false },
   javaScriptEnabled: { what: 'javaScriptEnabled', raw: false },

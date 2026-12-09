@@ -4,7 +4,7 @@ import { ruleRefusal } from './rules.ts'
 // The failure for input to an element a person could not reach, in one place for every web driver and the
 // runner's look, so a test reads the same words whichever driver ran it. The driver or the look says which check the
 // element failed, and why in its own words; whether R7 names it, and what to do, come from here. R7 names only input
-// Retest itself refuses or stops (decision D151): a cover at the element, a field that did not keep the keyboard focus,
+// Retest itself refuses or stops: a cover at the element, a field that did not keep the keyboard focus,
 // and a key, which Playwright's own press sends without checking its element. Any other check is Playwright's own wait,
 // which holds a person's browser back the same way, and names no rule.
 
@@ -38,7 +38,7 @@ const reachAdvice: Readonly<Record<Exclude<ReachCheck, 'attached'>, string>> = {
 
 /**
  * The input types whose value R7's named exception lets a driver set by script, as Playwright sets them: a date, time,
- * month, week, date and time, range or colour field, which no keyboard route sets alike in every browser (C-014).
+ * month, week, date and time, range or colour field, which no keyboard route sets alike in every browser.
  */
 export const scriptedFields = ['date', 'time', 'datetime-local', 'month', 'week', 'range', 'color'] as const
 
@@ -57,7 +57,7 @@ export function isScriptedField(field: string | undefined): field is ScriptedFie
 
 /**
  * R7's refusal of text or a key the guard on input stopped because the keyboard focus moved to another element, or into
- * a frame, before it arrived: Retest itself stopped the input (D151). `what` names the element the test should find
+ * a frame, before it arrived: Retest itself stopped the input. `what` names the element the test should find
  * again: a field for text, an element for a key.
  *
  * @example focusMovedRefusal("Could not fill getByTestId('name'): the keyboard focus moved to another element, <input id=\"b\">, before Retest typed. Retest stopped the typing before the page received it.", { check: 'focused' }, 'field').details // { check: 'focused', rule: 'R7' }
@@ -87,7 +87,7 @@ export type Unreached = {
   readonly said: string
   /** Another element covers the one the action names, which the advice then speaks to. */
   readonly covered: boolean
-  /** Retest's own guard stopped a press at the element that covers it, and the cover stayed (D151). */
+  /** Retest's own guard stopped a press at the element that covers it, and the cover stayed. */
   readonly stopped?: true
   /** The input is a key or the focus, which Playwright sends without checking the element, so every check is Retest's own. */
   readonly key?: true
@@ -97,7 +97,7 @@ export type Unreached = {
 
 /**
  * The failure for an element a person could not reach. It is R7's refusal only where Retest itself refused or stopped
- * the input (D151): a cover at which its guard stopped a press, and which stayed; a field that did not keep the keyboard
+ * the input: a cover at which its guard stopped a press, and which stayed; a field that did not keep the keyboard
  * focus; and a key or the focus whatever the check, all but `attached`, which says the page changed under the action. Any
  * other is a wait failing, Playwright's or Retest's own, a cover it found included, in the same words with no rule.
  * The class is `not_actionable` either way.

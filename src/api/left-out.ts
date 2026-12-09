@@ -6,12 +6,10 @@ import { collectionRoot } from './registry.ts'
 import { callerLocation } from './source-location.ts'
 
 // The members of Playwright's API that Retest leaves out on purpose, by the object a test would call them on, so a call
-// to one fails by name with what to use instead, never as "x is not a function". The rows
-// come from three places: the gaps that stay in phase-d-scope.md (V13), the members behind raw Playwright access in
-// SURFACE part 8, and the members `src/playwright/not-yet.ts` names as left out on purpose, and the frame locator's
-// choices, left out of 0.6.0 by the orchestrator's decision. Every other member Playwright's page, locator and context
-// have that Retest does not build is here too, which tests/unit/api-playwright-members.test.ts reads from Playwright's
-// own types to keep true.
+// to one fails by name with what to use instead, never as "x is not a function". The rows are the gaps Retest keeps,
+// the members behind raw Playwright access, the members `src/playwright/not-yet.ts` names as left out on purpose, and
+// the frame locator's choices. Every other member Playwright's page, locator and context have that Retest does not build
+// is here too, which tests/unit/api-playwright-compat.test.ts reads from Playwright's own types to keep true.
 //
 // Each is a member of the class's prototype that refuses when it is called, or when it is read for a property such as
 // `page.touchscreen`, installed once from this table when the class is defined. The objects are Retest's own classes with
@@ -174,7 +172,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'setOffline', instead: 'Set offline on the target in retest.config.ts.' },
     { name: 'tracing', read: true, why: 'a trace records what was typed into every field' },
   ],
-  // C-030: the rarer members of a download and a file picker. Retest's own have `suggestedFilename` and `multiple` as
+  // The rarer members of a download and a file picker. Retest's own have `suggestedFilename` and `multiple` as
   // properties, `path()`, `saveAs()` and `setFiles()`.
   download: [
     { name: 'url' },
@@ -238,8 +236,8 @@ const fromCentre = "Retest presses at the element's centre and drops at the targ
 const frameByElement = "Open the frame by its element, as in page.frame(page.locator('iframe[name=\"payment\"]'))."
 
 /**
- * Every option Retest leaves out of a member it has: C-034's `runBeforeUnload`, C-028's drag positions and `trial`,
- * C-136's `test.step` options, and C-167's `page.frame({ name, url })`. Raw access gives Playwright's page, so the step's
+ * Every option Retest leaves out of a member it has: `page.close`'s `runBeforeUnload`, `dragTo`'s positions and `trial`,
+ * `test.step`'s options, and `page.frame({ name, url })`. Raw access gives Playwright's page, so the step's
  * options, which belong to Playwright's test runner, say nothing of it.
  */
 export const leftOutOptions: readonly LeftOutOption[] = [

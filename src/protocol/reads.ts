@@ -9,9 +9,9 @@ import { describeRoutePattern, routePatternSchema } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { maxTimeout } from './timeouts.ts'
 
-// C-066 to C-070b: what a test reads of its page and of an element, and what it waits for, as data the test
+// What a test reads of its page and of an element, and what it waits for, as data the test
 // file's process sends the runner. The runner looks itself, through the looks it serves and records (R6), holds every
-// look while a document is on its way (C-054), keeps the read inside the test's time, and answers with the value alone,
+// look while a document is on its way, keeps the read inside the test's time, and answers with the value alone,
 // redacted as page text is. No function of the test's crosses: a predicate is refused before anything is sent.
 
 /** A document's load states, as Playwright names them, in the order a document reaches them. */

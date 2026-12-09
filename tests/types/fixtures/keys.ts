@@ -30,7 +30,7 @@ test('presses keys', async ({ page }) => {
   await page.keyboard.press(typed)
   await page.keyboard.press(direction)
   await page.keyboard.press(digits)
-  // Every key Playwright names, which only the Playwright driver presses (C-022), and a press held for a while.
+  // Every key Playwright names, which only the Playwright driver presses, and a press held for a while.
   await search.press('F1')
   await search.press('KeyA')
   await search.press('Shift+a')

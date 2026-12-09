@@ -75,7 +75,7 @@ import { partialTimeoutsSchema, timeoutsSchema, type Timeouts } from './timeouts
 import { variantSchema, type Variant } from './variant.ts'
 
 /**
- * Milestone 1 never produces `inconclusive`. `skipped` is a test that `test.skip`, or a `test.describe.skip` around
+ * `inconclusive` is a test whose required AI check its judge could not decide. `skipped` is a test that `test.skip`, or a `test.describe.skip` around
  * it, kept from running: it is never a pass. A run recorded before skipping existed has none. `unsteady` is a test that
  * failed and then passed on a retry: it is never a pass either, and its result keeps its first failure.
  */
@@ -166,7 +166,7 @@ export type EventStamp = {
 }
 
 /**
- * `session` is the app the event concerns: `page` in milestone 1's mode, otherwise the app's name. It is the `app` of
+ * `session` is the app the event concerns: `page` in a run without a config, otherwise the app's name. It is the `app` of
  * the record identity in `identity.ts`; events keep the name they have always had.
  */
 type Common = { session?: string }
@@ -213,10 +213,10 @@ type ActionFields = StepScope & {
   input?: 'script'
   /**
    * How many input events the guard on input stopped before any listener of the page heard them, as a press another
-   * element took, which was then sent again until it landed (D46, D70). Absent when it stopped none.
+   * element took, which was then sent again until it landed. Absent when it stopped none.
    */
   stoppedEvents?: number
-  /** No guard on input answered in a document the input went to, so nothing judged the input there (D28). */
+  /** No guard on input answered in a document the input went to, so nothing judged the input there. */
   unguarded?: true
   /**
    * The page had erased the guard on input, as `document.open()` does, and the guard listened again before it judged
@@ -268,11 +268,11 @@ type ActionFields = StepScope & {
    */
   timeoutMs?: number
   callTimeoutMs?: number
-  /** The load state a `goto`, `reload`, `goBack` or `goForward` waited for, when the test named one other than `load` (C-065). */
+  /** The load state a `goto`, `reload`, `goBack` or `goForward` waited for, when the test named one other than `load`. */
   waitUntil?: LoadState
-  /** The `Referer` a `goto` sent, as the test gave it (C-065). */
+  /** The `Referer` a `goto` sent, as the test gave it. */
   referer?: string
-  /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
+  /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do. */
   stayed?: true
   /**
    * A call of `page.mouse`, `page.clock`, `page.request`, cookies or storage: its method, and its point, wheel distance,
@@ -380,7 +380,7 @@ export type ChildEvent = Common &
  * its title is known, and says what started it in `cause`, and in `document` whether it committed a new document
  * or moved to a new path within the one the frame held. A navigation a command's input or `goto` started names
  * that command's `stepId` and `location`, however late it committed; any other names the step the test was in when
- * it committed, and no location. A run from before milestone 3 has no `cause`, and an earlier one no `document`. The
+ * it committed, and no location. A run from an earlier release may have no `cause`, or no `document`. The
  * browser's `pid` is also its process group, and so is an app server's. `browser.started` comes once for
  * each app target, the first time it is used; app targets that launch the same browser share its `pid`. An Electron
  * app launches afresh for each test, so each further launch comes too, numbered in `instance`; its `product` is
@@ -422,7 +422,7 @@ export type EventBody =
             files: string[]
             options: {
               /**
-               * Milestone 1's mode: the base URL and the browser given on the command line, the Chromium at a path, or
+               * A run without a config: the base URL and the browser given on the command line, the Chromium at a path, or
                * the engine `browser` names: `chromium`, `firefox` or `webkit`.
                */
               baseUrl?: string
@@ -578,7 +578,7 @@ export type EventBody =
             cause?: NavigationCause
             document?: NavigationDocument
             location?: SourceLocation
-            /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
+            /** The HTTP status of the response the new document came from, on a driver that tells it. */
             status?: number
           })
         | (StepScope & {
@@ -964,7 +964,7 @@ const actionFields = {
   button: s.optional(s.string()),
   files: s.optional(s.array(fileRecordSchema)),
   drag: s.optional(dragRecordSchema),
-  // D127: a pointer action's button, modifiers, position, click count and delay, and a double click.
+  // A pointer action's button, modifiers, position, click count and delay, and a double click.
   pointer: s.optional(pointerRecordSchema),
   stroke: s.optional(s.enum(keyStrokes)),
   typed: s.optional(s.enum(typedAs)),

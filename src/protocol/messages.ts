@@ -15,7 +15,7 @@ import { s, type Schema } from './schema.ts'
 import { timeoutsSchema, type Timeouts } from './timeouts.ts'
 import { variantSchema, type Variant } from './variant.ts'
 
-/** The one app of milestone 1's mode, which has no config. Its commands and events name it as their app. */
+/** The one app of a run without a config. Its commands and events name it as their app. */
 export const singleAppName = 'page'
 
 /** A `test.describe` block a test sits in. `only` marks a `test.describe.only`. */
@@ -58,7 +58,7 @@ export type CheckAnswer = { ok: true } | { ok: false; failure: Failure; soft?: t
  * order the test declared them; a test that declared none has its default app, or `singleAppName`. `variant`
  * is the target of each app, when the run has a config. `run.addresses` gives, for each app whose page's driver tells
  * its whole address (the Playwright driver), that address as the test starts, redacted; `page-address` gives it again
- * each time the page commits another, and `page.url()` reads it at once (C-066). A page missing from
+ * each time the page commits another, and `page.url()` reads it at once. A page missing from
  * `addresses` reads its address with a look, as before. `end-heard` tells the child the parent heard a test's end, and
  * asks it to say so back.
  */
@@ -84,7 +84,7 @@ export type ParentMessage =
  * A message from the child to the parent. A command names the app whose page takes it, and carries the step
  * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, or its
  * page's default time, which the parent gives it in place of its own budget for the action, cut to what the test has
- * left (C-169). `process-error` is an error thrown while no test was running, sent just before the process ends, or a
+ * left. `process-error` is an error thrown while no test was running, sent just before the process ends, or a
  * failure of an `afterAll` hook, which fails the file and not the test it ran before. `after-all-due` names the blocks
  * whose `afterAll` hooks have still to run, each time that changes. `finished` answers the parent's `close`: everything
  * the process had queued has run, and it is about to exit with code 0. `modules` on `collected` and `test-finished`

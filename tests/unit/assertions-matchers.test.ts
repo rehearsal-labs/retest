@@ -37,7 +37,7 @@ describe('locator and value matchers', () => {
   }
 
   describe('locator checks', () => {
-    test('toBeHidden passes when nothing matches or the one match is hidden, and several matches are ambiguous (C-044)', () => {
+    test('toBeHidden passes when nothing matches or the one match is hidden, and several matches are ambiguous', () => {
       const check = hiddenCheck()
       assert.equal(check.single, true)
       assert.equal(check.passes(observationOf([])), true)
@@ -132,7 +132,7 @@ describe('locator and value matchers', () => {
       assert.equal(draft.failure?.class, 'check_failed')
     })
 
-    test('a check that needs one element fails ambiguous on the first look that finds several, and looks no more (C-043)', async () => {
+    test('a check that needs one element fails ambiguous on the first look that finds several, and looks no more', async () => {
       const checks: [string, (page: AppPage) => Promise<void>][] = [
         ['toBeVisible', (page) => expect(page.getByRole('listitem')).toBeVisible()],
         ['not.toBeVisible', (page) => expect(page.getByRole('listitem')).not.toBeVisible()],
@@ -247,8 +247,7 @@ describe('locator and value matchers', () => {
   })
 })
 
-// Lane D2, C-051 and D167: toEqual and toStrictEqual against Playwright Test 1.65.1.
-describe('deep equality (C-051)', () => {
+describe('deep equality', () => {
   const equalityFile = 'tests/equality.retest.ts'
   const refusedInTable = new Set<string>()
 
@@ -262,7 +261,7 @@ describe('deep equality (C-051)', () => {
     }
   }
 
-  describe('C-051: toEqual and toStrictEqual against Playwright Test 1.65.1', () => {
+  describe('toEqual and toStrictEqual against Playwright Test 1.65.1', () => {
     for (const pair of equalityPairs) {
       test(pair.name, () => {
         const retest: readonly RetestOutcome[] = [outcome(looseDifference, pair.values()), outcome(strictDifference, pair.values())]
@@ -275,13 +274,13 @@ describe('deep equality (C-051)', () => {
       })
     }
 
-    test('Retest refuses exactly the kinds D167 and review 3 name, and the table meets every one of them', () => {
+    test('Retest refuses exactly the kinds it names, and the table meets every one of them', () => {
       const named = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way']
       assert.deepEqual([...refusedKinds], [...named, 'internal state', 'Proxy'])
       assert.deepEqual([...refusedInTable].sort(), [...refusedKinds].sort())
     })
 
-    test('the table holds every kind the brief names', () => {
+    test('the table holds every kind of value equality has a rule for', () => {
       const names = equalityPairs.map((pair) => pair.name).join('\n')
       for (const kind of ['undefined', 'hole', 'instance', 'prototype', 'Map', 'Set', 'Date', 'RegExp', 'typed array', 'NaN', '-0', 'symbol', 'getter', 'cycle', 'error']) {
         assert.match(names, new RegExp(kind, 'i'), kind)
@@ -462,7 +461,7 @@ describe('negation and page checks', () => {
 
     test('text checks: regex, contains, and negations that pass only on text that shows the opposite', () => {
       const saved = observationOf(one('  Saved   3 tasks '))
-      assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it (C-045)')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it')
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*Saved\\s+\\d tasks\\s*$', flags: '' } }).passes(saved), true)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: '' } }).passes(saved), false)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*saved', flags: 'i' } }).passes(saved), true)
@@ -693,7 +692,7 @@ describe('text comparison, polling backoff and message formatting', () => {
     })
   })
 
-  describe('checkText (C-045)', () => {
+  describe('checkText', () => {
     test('reads text as the checks of Playwright do: invisible characters dropped, ends trimmed, each run of whitespace one space', () => {
       assert.equal(checkText('  Re\u00adlease\n  check\u200blist '), 'Release checklist')
       assert.equal(checkText('\u200b'), '')

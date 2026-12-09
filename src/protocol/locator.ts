@@ -42,7 +42,7 @@ export const roleStateKeys: readonly (keyof RoleStates)[] = ['checked', 'disable
  * `querySelectorAll` matches it; `xpath` an XPath expression, read from the elements the step before kept, as
  * Playwright reads it. A test id matches the whole value of its attribute, case and all, or a pattern is searched for
  * in it; `attribute` names the attribute when the config's `testIdAttribute` names one other than `data-testid`, as
- * the runner writes it in (C-004).
+ * the runner writes it in.
  */
 export type FinderStep =
   | { by: 'testId'; value: TextMatch; attribute?: string; pick?: LocatorPick }

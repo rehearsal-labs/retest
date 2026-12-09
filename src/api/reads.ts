@@ -14,7 +14,7 @@ import { listWords } from '../shared/list-words.ts'
 import { formatValue } from './format-value.ts'
 import { misuse } from './misuse.ts'
 
-// C-065 to C-070: the test's side of the reads, the waits and the options of a navigation. Each read and wait
+// The test's side of the reads, the waits and the options of a navigation. Each read and wait
 // crosses to the runner as data (`ReadRequest`), and the runner looks, through the looks it serves and records, until it
 // can answer. Nothing here reads the page: what comes back is the value alone, redacted as page text is. A function of
 // the test's never crosses, so a predicate is refused by name. What Retest leaves out of Playwright's page and locator is
@@ -171,7 +171,7 @@ function send<T>(run: TestRun, app: string, request: ReadRequest, timeoutMs: num
   return run.requestRead(app, request, timeoutMs, describeRead(request), take)
 }
 
-// A read's own time, longer or shorter than the action or navigation budget, as an action's is (C-169); else the page's
+// A read's own time, longer or shorter than the action or navigation budget, as an action's is; else the page's
 // default time; else the budget.
 function ownTime(run: TestRun, app: string, method: string, options: unknown, kind: 'action' | 'navigation'): number {
   const given = optionsOf(run, method, options, ['timeout'])

@@ -13,7 +13,7 @@ export function normalizeText(text: string): string {
 /**
  * Reads text the way a check compares a string with it, as Playwright's checks do: drops zero-width spaces (U+200B)
  * and soft hyphens (U+00AD), then trims both ends and turns each run of whitespace, line breaks included, into one
- * space. Case and every other character count. A `RegExp` in a check meets the text as the page has it instead (C-045).
+ * space. Case and every other character count. A `RegExp` in a check meets the text as the page has it instead.
  *
  * @example checkText('  Re\u00adlease\n  checklist ') // 'Release checklist'
  */

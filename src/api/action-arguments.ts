@@ -43,7 +43,7 @@ export function readSelectArgument(argument: unknown): ReadArgument<SelectArgume
 }
 
 /**
- * Reads what `selectOption()` was given, in Playwright's forms (C-020): a string, which names the option whose value or
+ * Reads what `selectOption()` was given, in Playwright's forms: a string, which names the option whose value or
  * label it is; an object of `value`, `label` and `index`, each of which must match; or a non-empty list of these for a
  * `<select multiple>`.
  *

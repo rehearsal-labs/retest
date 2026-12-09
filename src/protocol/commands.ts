@@ -21,12 +21,12 @@ export type FillValue = string | SecretRef | InboxCodeRef
 /** Where `goto` goes: an address, or a link from an inbox, which the parent resolves. */
 export type GotoTarget = string | InboxLinkRef
 
-/** How `keyboard.down` and `keyboard.up` move one key (C-023). */
+/** How `keyboard.down` and `keyboard.up` move one key. */
 export const keyStrokes = ['down', 'up'] as const
 
 export type KeyStroke = (typeof keyStrokes)[number]
 
-/** How the page's keyboard puts text in (C-023): key by key, as `keyboard.type`, or at once, as `keyboard.insertText`. */
+/** How the page's keyboard puts text in: key by key, as `keyboard.type`, or at once, as `keyboard.insertText`. */
 export const typedAs = ['keys', 'text'] as const
 
 export type TypedAs = (typeof typedAs)[number]
@@ -63,7 +63,7 @@ export type ApiResponseRecord = { url: string; status: number; statusText: strin
 export type PageCommand =
   /**
    * `waitUntil` is the load state a navigation waits for, when the test named one other than `load`, and `referer` the
-   * `Referer` a `goto` sends, when the test gave one (C-065).
+   * `Referer` a `goto` sends, when the test gave one.
    */
   | { kind: 'goto'; url: GotoTarget; waitUntil?: LoadState; referer?: string }
   | { kind: 'reload'; waitUntil?: LoadState }
@@ -71,25 +71,25 @@ export type PageCommand =
   | { kind: 'goForward'; waitUntil?: LoadState }
   /**
    * A fill, or with `sequentially` the value typed key by key at the caret, as `pressSequentially` types it, `delay`
-   * milliseconds each key is held (C-023).
+   * milliseconds each key is held.
    */
   | { kind: 'fill'; locator: LocatorRecipe; value: FillValue; sequentially?: true; delay?: number }
   /**
-   * A click with the pointer options the test gave (C-017): `clickCount` 2 is a double click, and `method: 'dblclick'`
-   * says the test wrote `dblclick()` (C-024); `position` presses a point of the element (C-025).
+   * A click with the pointer options the test gave: `clickCount` 2 is a double click, and `method: 'dblclick'`
+   * says the test wrote `dblclick()`; `position` presses a point of the element.
    */
   | ({ kind: 'click'; locator: LocatorRecipe; method?: 'dblclick' } & PointerOptions)
   | ({ kind: 'tap'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
   | ({ kind: 'hover'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
   /**
-   * A key, and with `delay` the milliseconds between its press and its release (C-022). On the page's keyboard alone
-   * (C-023): `stroke` holds the key down or lets it up, as `keyboard.down` and `keyboard.up`; `typed` takes `key` as
+   * A key, and with `delay` the milliseconds between its press and its release. On the page's keyboard alone:
+   * `stroke` holds the key down or lets it up, as `keyboard.down` and `keyboard.up`; `typed` takes `key` as
    * text, typed key by key (`keys`, `keyboard.type`) or put in at once (`text`, `keyboard.insertText`).
    */
   | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number; stroke?: KeyStroke; typed?: TypedAs }
-  /** Options chosen with keys; `method: 'selectOption'` for Playwright's forms, whose answer names the values chosen (C-020). */
+  /** Options chosen with keys; `method: 'selectOption'` for Playwright's forms, whose answer names the values chosen. */
   | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true; method?: 'selectOption' }
-  /** A tick or an untick; `method: 'setChecked'` says the test wrote `setChecked(true)` or `setChecked(false)` (C-018). */
+  /** A tick or an untick; `method: 'setChecked'` says the test wrote `setChecked(true)` or `setChecked(false)`. */
   | ({ kind: 'check'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
   | ({ kind: 'uncheck'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
   | { kind: 'scroll'; locator?: LocatorRecipe; x: number; y: number }
@@ -113,8 +113,8 @@ export type PageCommand =
   /** Changes the size of the open page's viewport, in CSS pixels, as Playwright's `page.setViewportSize` does. */
   | { kind: 'setViewportSize'; width: number; height: number }
   /**
-   * `clear` empties a field as `fill('')` does, through the same guard (C-070). `focus` moves the keyboard focus onto an
-   * element a person could reach, and `blur` takes it off the element (C-070b, R7). `scrollIntoView` scrolls the page
+   * `clear` empties a field as `fill('')` does, through the same guard. `focus` moves the keyboard focus onto an
+   * element a person could reach, and `blur` takes it off the element (R7). `scrollIntoView` scrolls the page
    * until the element is in view, as Playwright's `scrollIntoViewIfNeeded` does.
    */
   | { kind: 'clear'; locator: LocatorRecipe }
@@ -615,8 +615,8 @@ export function commandLocators(command: PageCommand): LocatorRecipe[] {
 }
 
 /**
- * The command with each test id step of every locator it carries reading `attribute`, the config's `testIdAttribute`
- * (C-004); the command itself for the default attribute. The runner writes it in for a web page before its own checks,
+ * The command with each test id step of every locator it carries reading `attribute`, the config's `testIdAttribute`;
+ * the command itself for the default attribute. The runner writes it in for a web page before its own checks,
  * so they see the attribute the driver will read.
  *
  * @example withTestIdAttributeIn({ kind: 'click', locator: { by: 'testId', value: 'save' } }, 'data-test').locator // { by: 'testId', value: 'save', attribute: 'data-test' }

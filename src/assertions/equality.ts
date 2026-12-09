@@ -2,7 +2,7 @@ import { KeyObject } from 'node:crypto'
 import { types } from 'node:util'
 import { formatValue } from '../api/format-value.ts'
 
-// C-051 and D167: `toEqual` and `toStrictEqual` as Playwright Test 1.65.1 compares, with its iterable tester, and for
+// `toEqual` and `toStrictEqual` as Playwright Test 1.65.1 compares, with its iterable tester, and for
 // `toStrictEqual` its type, sparse-array and buffer testers (playwright/lib/matchers/expect.js). An instance of a class is compared by its own enumerable keys, as Playwright's
 // is, so its private fields and the state its closures hold are not seen. Where Playwright's own answer is broken or
 // meaningless, Retest refuses by name (`NotCompared`, `refusedKinds`): buffers, a Promise, the weak collections, a Blob
@@ -35,10 +35,10 @@ function membersOf(mode: Mode): Mode {
   return mode.types ? { undefinedKeys: false, types: true } : loose
 }
 
-// The pairs being compared further up, as Jest keeps them, so a cycle on one side matches only the same cycle on the other.
+// The pairs being compared further up, as Playwright's comparison keeps them, so a cycle on one side matches only the same cycle on the other.
 type Stacks = { readonly actual: object[]; readonly expected: object[] }
 
-/** The values `toEqual` and `toStrictEqual` refuse by name, and nothing else (D167). */
+/** The values `toEqual` and `toStrictEqual` refuse by name, and nothing else. */
 export const refusedKinds = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way', 'internal state', 'Proxy'] as const
 
 /** One of `refusedKinds`. */
@@ -157,7 +157,7 @@ function differSpecial(kind: string, actual: object, expected: object, path: str
   }
 }
 
-// Jest's cycle rule: a value met again further up equals only the value it was met with there.
+// Playwright's cycle rule: a value met again further up equals only the value it was met with there.
 function withinStacks(actual: object, expected: object, path: string, stacks: Stacks, compare: () => string | undefined): string | undefined {
   for (let index = stacks.actual.length - 1; index >= 0; index--) {
     if (stacks.actual[index] === actual) return stacks.expected[index] === expected ? undefined : path
@@ -192,7 +192,7 @@ function article(name: string): string {
 // An object whose tag a built-in or a library sets, such as Intl.DateTimeFormat, URLPattern, Request or a Temporal date,
 // and that shows no key Playwright reads on either side: its state lies in internal slots or private fields, so
 // Playwright finds any two of the kind equal. An instance of a class with no tag of its own is compared as Playwright
-// compares it (D167), and so is any object that shows keys, as AbortSignal and Event do in Node.
+// compares it, and so is any object that shows keys, as AbortSignal and Event do in Node.
 function refuseInternal(actual: object, expected: object, path: string): void {
   const byClass = internalClassOf(actual) ?? internalClassOf(expected)
   const tag = byClass ?? tagOf(actual)
@@ -351,7 +351,7 @@ function oneWay(kind: 'Sets' | 'Maps', path: string): NotCompared {
 // Playwright compares two errors by their message alone, and toStrictEqual by their class too, as it does every
 // object's. Their class is left to that rule. When the messages agree but the errors differ in their cause or own
 // fields, such as a status, which a test that builds the expected error writes in order to check them, Retest refuses
-// rather than call them equal (D167).
+// rather than call them equal.
 function differErrors(actual: Error, expected: Error, path: string, mode: Mode): string | undefined {
   if (actual.message !== expected.message) return `${path}.message`
   const unread: string[] = []
@@ -391,7 +391,7 @@ function listed(words: readonly string[]): string {
   return `${words.slice(0, -1).join(', ')} and ${words.at(-1) ?? ''}`
 }
 
-// Jest's keyed comparison: the own enumerable keys, symbols included, of any object, an instance of a class as much as a
+// Playwright's keyed comparison: the own enumerable keys, symbols included, of any object, an instance of a class as much as a
 // plain object. Loose, a key set to undefined on one side matches its absence on the other; strict, it counts, an array keeps
 // its length and its holes, and every value below is compared strictly.
 function differKeyed(actual: object, expected: object, path: string, mode: Mode, stacks: Stacks): string | undefined {

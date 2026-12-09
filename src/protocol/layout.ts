@@ -3,8 +3,8 @@ import { emptyStepSchema } from './locator.ts'
 import { s, type Schema } from './schema.ts'
 
 /**
- * The numbers a layout look counts by. They are the ones Rehearsal's page survey finds layout problems with, so a
- * test of a problem that survey found fails while the survey would still find it, and passes once it would not.
+ * The numbers a layout look counts by. They are the ones a page survey finds layout problems with, so a test of a
+ * problem that survey found fails while the survey would still find it, and passes once it would not.
  */
 export const layoutLimits = {
   /** Pixels two elements must share, both across and down, before they overlap. */

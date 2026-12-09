@@ -44,7 +44,7 @@ type Negation = { not?: true }
  */
 export const imageLoaded = 'toBeLoaded'
 
-/** `ignoreCase` as the test gave it: true compares in any case; false takes the `i` flag off a `RegExp` (C-048). */
+/** `ignoreCase` as the test gave it: true compares in any case; false takes the `i` flag off a `RegExp`. */
 type CaseOption = { ignoreCase?: boolean }
 
 /**
@@ -351,7 +351,7 @@ export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
 }
 
 /**
- * The facts a look must read for a check, besides what every look reads, or undefined when it needs none (C-049).
+ * The facts a look must read for a check, besides what every look reads, or undefined when it needs none.
  *
  * @example lookFactsFor({ matcher: 'toHaveAttribute', name: 'href' }) // { attribute: 'href' }
  */
@@ -645,7 +645,7 @@ function valuePatternRule(pattern: TextPattern): SingleRule {
   }
 }
 
-// The facts a look read for a check that asked for more (C-049), or undefined when the look read none, as a page that
+// The facts a look read for a check that asked for more, or undefined when the look read none, as a page that
 // does not read them answers; a check on such a look passes neither way.
 function factsOf(observation: Observation): ObservedFacts | undefined {
   return observation.facts
@@ -958,7 +958,7 @@ function classesCheck(expected: readonly ExpectedText[], negated = false): Locat
 
 /**
  * Passes when nothing matches, or the one element that matches is hidden. Several matches fail `ambiguous`, as every
- * check about one element does, whether or not any of them is visible (C-044).
+ * check about one element does, whether or not any of them is visible.
  */
 export function hiddenCheck(): LocatorCheck {
   return {
@@ -1186,7 +1186,7 @@ function urlPatternRule(pattern: TextPattern, ignoreCase: boolean | undefined): 
   }
 }
 
-// `toHaveURL(new URLPattern(…))`, as Playwright's: the pattern tests the page's whole address, part by part (C-048).
+// `toHaveURL(new URLPattern(…))`, as Playwright's: the pattern tests the page's whole address, part by part.
 // A URLPattern's `ignoreCase` does not cross, since nothing reads it back from a pattern, so the parts are tested as
 // written and in any case: an address that matches only in any case is one the dropped option would decide, and passes
 // neither way, so no check, negated or not, passes because the option was lost.

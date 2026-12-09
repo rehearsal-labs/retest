@@ -30,7 +30,7 @@ export const settleGapMs = 100
 export const baselineHoldMs = 1000
 
 /**
- * How a picture is taken, as Playwright's `toHaveScreenshot` names it (C-060 and C-061), each only when the
+ * How a picture is taken, as Playwright's `toHaveScreenshot` names it, each only when the
  * test gave it. `mask` is the elements painted over in `maskColor`, a colour as `#rrggbb` or `#rgb`, `#ff00ff` when left
  * out; `animations: 'disabled'` stops the page's animations and `caret: 'hide'` hides the text caret for the picture;
  * `scale: 'css'` takes one pixel for each CSS pixel, and `'device'` one for each pixel of the screen. The Playwright
@@ -126,7 +126,7 @@ export type BaselineComparison =
 /**
  * Why a look at an element took no picture: no element matched, several did, the one match is not shown, or it runs
  * past the viewport, which a picture of it cannot leave without scrolling, or, on a driver that scrolls it into view
- * first (C-059), it is `larger` than the viewport.
+ * first, it is `larger` than the viewport.
  */
 export type ScreenshotTarget = { count: number; emptyStep?: EmptyStep; refused?: 'hidden' | 'outside' | 'larger' }
 
@@ -144,7 +144,7 @@ export type ScreenshotLook = {
   baseline: string
   target?: ScreenshotTarget
   picture?: PictureSize
-  /** C-059: the element ran past the viewport, and Retest scrolled it into view to take its picture. */
+  /** The element ran past the viewport, and Retest scrolled it into view to take its picture. */
   scrolled?: true
   settled: boolean
   first?: true

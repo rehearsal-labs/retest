@@ -103,7 +103,7 @@ describe('Playwright API member coverage contract', () => {
   })
 })
 
-// Second review, finding 6: every member of Playwright's that Retest leaves out fails by name on Retest's own object.
+// Every member of Playwright's that Retest leaves out fails by name on Retest's own object.
 describe('a member Retest leaves out', () => {
   function use(target: object, member: LeftOutMember): unknown {
     const value: unknown = Reflect.get(target, member.name)
@@ -149,7 +149,7 @@ describe('a member Retest leaves out', () => {
     }
   }
 
-  // C-034: runBeforeUnload stays out of 0.6.0, refused as a left-out option is.
+  // runBeforeUnload stays out, refused as a left-out option is.
   check('page.close({ runBeforeUnload }) fails by name, with any value, and closes nothing', async () => {
     for (const value of [true, false]) {
       const { runPage, commands } = inProcessRun(file, releaseChecklistPage)
@@ -215,7 +215,7 @@ describe('a member Retest leaves out', () => {
   })
 })
 
-describe('the rows that stay out of 0.6.0', () => {
+describe('the rows Retest leaves out', () => {
   const raw = (what: string): string => `Raw Playwright access has ${what}: give the test { raw: true } and call page.raw().`
 
   async function refusedIn(use: (handle: Parameters<Parameters<ReturnType<typeof inProcessRun>['runPage']>[0]>[0]['page']) => unknown): Promise<{ readonly failure: { readonly class: string; readonly message: string; readonly details?: unknown } | undefined; readonly sent: number }> {
@@ -230,7 +230,7 @@ describe('the rows that stay out of 0.6.0', () => {
     return typeof value === 'function' ? Reflect.apply(value, target, args) : undefined
   }
 
-  check("C-028: dragTo()'s sourcePosition, targetPosition and trial are refused by name, with where Retest presses, and nothing is sent", async () => {
+  check("dragTo()'s sourcePosition, targetPosition and trial are refused by name, with where Retest presses, and nothing is sent", async () => {
     const centre = "Retest presses at the element's centre and drops at the target's centre."
     for (const [option, instead] of [
       ['sourcePosition', centre],
@@ -247,7 +247,7 @@ describe('the rows that stay out of 0.6.0', () => {
     assert.equal(failure?.message, 'Unknown dragTo() option "delay". Its options are steps and timeout.')
   })
 
-  check("C-030: a download's and a file picker's rarer members are refused by name, never a TypeError", () => {
+  check("a download's and a file picker's rarer members are refused by name, never a TypeError", () => {
     assert.deepEqual(
       leftOutMembers.download.map((member) => leftOutMessage('download', member)),
       [
@@ -269,7 +269,7 @@ describe('the rows that stay out of 0.6.0', () => {
     )
   })
 
-  check("C-136: test.step()'s timeout and box are refused by name, and say nothing of raw access, which has no test runner", async () => {
+  check("test.step()'s timeout and box are refused by name, and say nothing of raw access, which has no test runner", async () => {
     for (const [option, instead] of [
       ['timeout', 'Leave the option out: the step has the time its test has left.'],
       ['box', 'Leave the option out.'],
@@ -282,12 +282,12 @@ describe('the rows that stay out of 0.6.0', () => {
     assert.equal(failure?.message, 'test.step() takes a name and a function: test.step(name, fn).')
   })
 
-  check('C-159: goto() to an address that is neither http nor https says so on every driver, with the raw access sentence', () => {
+  check('goto() to an address that is neither http nor https says so on every driver, with the raw access sentence', () => {
     assert.equal(gotoSchemeRefusal('data:'), `goto() to a data: address is not in Retest: goto opens http and https addresses. ${raw('goto() to a data: address')}`)
     assert.equal(gotoSchemeRefusal('file:'), `goto() to a file: address is not in Retest: goto opens http and https addresses. ${raw('goto() to a file: address')}`)
   })
 
-  check("C-161: a browser target's rarer launch and context options are refused by name, and say nothing of raw access", () => {
+  check("a browser target's rarer launch and context options are refused by name, and say nothing of raw access", () => {
     const keys = { bypassCSP: true, javaScriptEnabled: false, contrast: 'more', slowMo: 50, downloadsPath: '/tmp', args: ['--no-sandbox'], ignoreDefaultArgs: true, firefoxUserPrefs: {} }
     const result = validateConfig({ apps: { web: { browser: 'chromium', baseUrl: 'http://127.0.0.1:4173', ...keys } } }, '/work/retest.config.ts')
     assert.ok(!result.ok)
@@ -305,7 +305,7 @@ describe('the rows that stay out of 0.6.0', () => {
     assert.equal(leftOutSentence({ what: 'slowMo', raw: false }), 'slowMo is not in Retest.')
   })
 
-  check('C-167: page.frame(name) and page.frame({ name, url }) are refused by name, with how Retest opens a frame', async () => {
+  check('page.frame(name) and page.frame({ name, url }) are refused by name, with how Retest opens a frame', async () => {
     const instead = `Open the frame by its element, as in page.frame(page.locator('iframe[name="payment"]')).`
     for (const [argument, what] of [
       ['payment', 'page.frame(name)'],
@@ -351,7 +351,7 @@ describe("Retest's Playwright compatibility layer", () => {
       assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill(), or pressSequentially() to type key by key.`)
     })
 
-    check("phase D's finders take Playwright's options and its rules, a locator inside an option included", async () => {
+    check("Playwright's finders take its options and its rules, a locator inside an option included", async () => {
       const { runPage, commands } = inProcessRun(file, savedPage)
       const verdict = await runPage(async ({ page }) => {
         const guarded = guard(page, 'page')
@@ -450,7 +450,7 @@ describe("Retest's Playwright compatibility layer", () => {
       )
     })
 
-    check("lane D3's members and options run under Playwright's names: a double click, a click's options, typing key by key and the keyboard's members", async () => {
+    check("the pointer and keyboard members and options run under Playwright's names: a double click, a click's options, typing key by key and the keyboard's members", async () => {
       const { runPage, sent } = inProcessRun(file, savedPage)
       const verdict = await runPage(async ({ page }) => {
         const guarded = guard(page, 'page')

@@ -238,7 +238,7 @@ function makeTest<Inherited extends AppName, Fixtures extends object>(fixtures: 
 function step<T>(name: string, body: () => T | Promise<T>, ...rest: unknown[]): Promise<T> {
   const { run, stepId } = requireScope('test.step()')
   const location = run.location()
-  // C-136: Playwright Test's step options stay out of 0.6.0, refused by name; any other third argument is nobody's.
+  // Playwright Test's step options stay out, refused by name; any other third argument is nobody's.
   const leftOut = leftOutOptionIn('test.step', rest[0])
   if (leftOut !== undefined) throw leftOut
   if (typeof name !== 'string' || typeof body !== 'function' || rest.length > 0) {

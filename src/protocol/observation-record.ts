@@ -26,7 +26,7 @@ export type ObservedRecord = {
   items: { text: TruncatedText; visible: boolean }[]
   itemsTruncated: boolean
   emptyStep?: EmptyStep
-  /** What a look read for a read of the test's, beyond what every look reads (C-069). Absent for any other look. */
+  /** What a look read for a read of the test's, beyond what every look reads. Absent for any other look. */
   read?: ReadRecord
   /** This and `textWithheld` were written by 0.6.0 and earlier, and are kept so older run folders stay readable. */
   valueWithheld?: WithheldValue

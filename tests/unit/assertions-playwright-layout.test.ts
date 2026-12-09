@@ -26,8 +26,8 @@ import { observationOf } from '../support/observation.ts'
 
 const file = 'tests/unit/assertions-playwright-layout.test.ts'
 
-// Lane D2: how Retest's own process judges Playwright's checks (C-048 to C-050), on looks made up here.
-describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligned)', () => {
+// How Retest's own process judges Playwright's checks, on looks made up here.
+describe('Playwright assertion checks (toBeLoaded, toBeMisaligned)', () => {
   const locator = "getByTestId('x')"
   const shown = (...texts: string[]): ObservedItem[] => texts.map((text) => ({ text, visible: true }))
   const none = observationOf([])
@@ -35,7 +35,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
   const two = observationOf(shown('a', 'b'))
   const passes = (record: LocatorCheckRecord, observation: Observation): boolean => locatorCheck(record).passes(observation)
 
-  describe('C-048: the options a state matcher takes turn it around, under its own name', () => {
+  describe('the options a state matcher takes turn it around, under its own name', () => {
     test('toBeVisible({ visible: false }) is toBeHidden, and its negation needs the one match to show', () => {
       const hiddenOne = observationOf([{ text: 'x', visible: false }])
       const check = locatorCheck({ matcher: 'toBeVisible', visible: false })
@@ -117,7 +117,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
     })
   })
 
-  describe('C-049: matchers that read one more fact of the element', () => {
+  describe('matchers that read one more fact of the element', () => {
     test('each asks its look for the fact it needs, and nothing more', () => {
       assert.deepEqual(lookFactsFor({ matcher: 'toHaveAttribute', name: 'href' }), { attribute: 'href' })
       assert.deepEqual(lookFactsFor({ matcher: 'toHaveCSS', name: 'color', value: 'red' }), { css: 'color' })
@@ -210,7 +210,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
     })
   })
 
-  describe('C-048, C-049: the matchers send what Retest judges, and refuse what stays out by name', () => {
+  describe('the matchers send what Retest judges, and refuse what stays out by name', () => {
     test('each option and matcher reaches the check as its record', async () => {
       const { runPage, messages } = inProcessRun(file, () => ({ ok: true, kind: 'observe', observation: observationOf(shown('x')) }))
       await runPage(async ({ page }) => {
@@ -288,7 +288,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
     })
   })
 
-  describe('C-050: the value matchers Playwright Test has', () => {
+  describe('the value matchers Playwright Test has', () => {
     test('each passes on what it names, negated too, and is written as the test wrote it', async () => {
       const { runPage, events } = inProcessRun(file, () => undefined)
       class Task {
@@ -439,7 +439,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
       assert.equal(loaded.mismatch(image({}, false), locator), `${locator} is not shown, so Retest cannot tell that a person sees its picture.`)
     })
 
-    test('a lazy image the browser has not reached is not loaded, passes neither way, and says to scroll to it (review finding 14)', () => {
+    test('a lazy image the browser has not reached is not loaded, passes neither way, and says to scroll to it', () => {
       const notStarted = image({ complete: false, asked: false, lazy: true, offscreen: true, naturalWidth: 0, naturalHeight: 0 })
       const offscreen = image({ complete: false, asked: true, lazy: true, offscreen: true, naturalWidth: 0, naturalHeight: 0 })
       for (const deferred of [notStarted, offscreen]) assert.deepEqual([loaded.passes(deferred), notLoaded.passes(deferred)], [false, false])

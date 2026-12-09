@@ -58,7 +58,7 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
   },
   locator: {
     ...finders,
-    // Playwright's pointer options, a key's delay and typing key by key (C-017, C-022, C-023).
+    // Playwright's pointer options, a key's delay and typing key by key.
     click: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'clickCount', 'delay'], call: 'click(options)' },
     dblclick: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'delay'], call: 'dblclick(options)' },
     hover: { index: 0, keys: [...timeout, 'modifiers', 'position'], call: 'hover(options)' },
@@ -103,7 +103,7 @@ const passedThrough = new Set(['then', 'toJSON', 'constructor', 'inspect'])
  * as a test writes it, and what to use instead when Retest has an answer. Inside a test it is recorded against
  * that test, at the line that used the member; while a file loads, it is located at the caller.
  *
- * @example throw notYet('page.getByAltText')
+ * @example throw notYet('page.pdf')
  */
 export function notYet(member: string): RetestError {
   const hint = hints[member]
@@ -132,7 +132,7 @@ function unguardedArgument(value: unknown): unknown {
  * read, instead of as "x is not a function". A locator or a keyboard a method returns is wrapped the same way. An
  * argument Retest does not take, such as an option of Playwright's it has no answer for, fails by name too.
  *
- * @example guard(page, 'page').getByAltText // throws: page.getByAltText is not supported yet …
+ * @example guard(page, 'page').pdf // throws: page.pdf is not supported yet …
  */
 export function guard<T extends object>(target: T, label: string): T {
   // The proxy stands on an empty object of the same kind, not on the target: a proxy must hand back a frozen

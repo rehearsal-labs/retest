@@ -7,8 +7,8 @@ import { ruleRefusal } from './rules.ts'
 import { isWarned, type TestWarning } from './warnings.ts'
 
 // Raw Playwright access: a test declared with `{ raw: true }` takes Playwright's own page with `page.raw()`. Retest leaves
-// the rare options of Playwright out on purpose (V13), and every refusal of one that raw access has ends with the same
-// sentence, so a reader learns one way to turn it on. Every lane that refuses such a thing calls `rawAccessHas`.
+// the rare options of Playwright out on purpose, and every refusal of one that raw access has ends with the same
+// sentence, so a reader learns one way to turn it on. Every such refusal calls `rawAccessHas`.
 
 /** How a test turns raw Playwright access on, in the words every refusal that points to it uses. */
 export const rawAccessHowTo = 'give the test { raw: true } and call page.raw()'
@@ -75,7 +75,7 @@ export const rawAnswerSchema: Schema<RawAnswer> = s.union([
 ])
 
 /**
- * What a test that used raw Playwright access loses (D32): `R7`, since its own typing through Playwright reaches the page
+ * What a test that used raw Playwright access loses: `R7`, since its own typing through Playwright reaches the page
  * with no guard of Retest's behind it; `R8`, since the test can answer a dialog, keep a window or take a file picker
  * itself before Retest does; `calls`, since Retest records what the page did, not each call the test made through
  * Playwright; and `secrets`, since it is typed no secret.
@@ -84,7 +84,7 @@ export type RawAccessLoss = 'R7' | 'R8' | 'calls' | 'secrets'
 
 /**
  * The stamp of a test that used raw access, on its result and its `test.finished`: what it loses. A test whose browser
- * was never shared with its process has none. It is an optional key of schema version 1 (D127).
+ * was never shared with its process has none. It is an optional key of schema version 1.
  */
 export type RawAccessRecord = { loses: RawAccessLoss[] }
 
@@ -139,7 +139,7 @@ type RawPassed = {
   readonly evaluations?: readonly Pick<EvaluationRecord, 'warning'>[] | undefined
 }
 
-/** What every report says of a test that passed with raw access (D151, ruling 1). */
+/** What every report says of a test that passed with raw access. */
 export const rawPassWords = 'passed with raw access'
 
 /** The mark every report draws for a test that passed with raw access, in place of a clean pass's tick. */
