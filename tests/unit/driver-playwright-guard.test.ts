@@ -342,7 +342,7 @@ describe('the requests an input sent (R2)', () => {
   // A tracker of a page that tells of its requests and its end as Playwright's does, on a clock the test moves.
   const tracked = (): { tracker: InputRequestTracker; at: (ms: number) => void; emit: (event: string, request?: Request) => void } => {
     const heard = new Map<string, (request?: Request) => void>()
-    const page = { on: (event: string, listener: (request?: Request) => void): unknown => (heard.set(event, listener), page) }
+    const page = { on: (event: string, listener: (request?: Request) => void): unknown => (heard.set(event, listener), page), context: () => ({ on: () => undefined }) }
     const tracker = new InputRequestTracker(page as unknown as Page)
     let now = 0
     tracker.clock = () => now

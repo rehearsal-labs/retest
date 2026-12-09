@@ -19,6 +19,10 @@ import { describeLocator } from '../protocol/locator.ts'
  * @example lookFactsRefusal({ matcher: 'toBeFocused' }, { by: 'testId', value: 'title' }, nativeCapabilities('android', true))?.class // 'unsupported'
  */
 export function lookFactsRefusal(check: CheckRecord, locator: LocatorRecipe | undefined, driver: Pick<DriverDeclaration, 'driver' | 'who'> | undefined): Failure | undefined {
+  // A phone's or a Mac app's requests leave the app itself, where no driver of Retest's sees them.
+  if (check.matcher === 'toHaveSent' && driver !== undefined && driver.driver !== 'playwright') {
+    return { class: 'unsupported', message: `expect(${check.scope === 'context' ? 'page.context()' : 'page'}).toHaveSent() reads the requests a browser's page sent, and ${driver.who} cannot see a native app's requests.`, details: { matcher: check.matcher, target: 'native' } }
+  }
   const needs = lookFactsFor(check) !== undefined || check.matcher === misaligned
   if (!needs || driver === undefined || driver.driver === 'playwright') return undefined
   const call = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`

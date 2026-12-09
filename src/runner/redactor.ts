@@ -289,16 +289,18 @@ export class Redactor {
    * A look at the page as the parent judges it and the test process receives it: its whole address and title with
    * every value in them redacted, and the title cleaned as every title is but not cut, so a check compares all the page
    * showed. A part the page held more of than Retest read keeps back a tail that may begin a value. `hidden` names each
-   * part that holds a placeholder, where a negation cannot tell what the page showed.
+   * part that holds a placeholder, where a negation cannot tell what the page showed. Each request's address, header
+   * values and body are redacted too, so a secret in them matches by its placeholder.
    *
    * @example redactor.redactPageLook({ url: 'https://app.test/reset?token=hunter2', title: 'Reset' }).hidden // ['url']
    */
-  redactPageLook({ url, title, cut = [] }: PageObservation): PageObservation {
+  redactPageLook({ url, title, cut = [], requests }: PageObservation): PageObservation {
     const address = url === null ? null : this.scan(url, cut.includes('url')).text
     const cleaned = title === null ? undefined : cleanTitle(this.scan(title, cut.includes('title')).text)
     const shown = title === null ? null : cleaned === undefined ? '' : this.redact(cleaned)
     const hidden = [...(address !== null && this.#holdsPlaceholder(address) ? ['url' as const] : []), ...(shown !== null && this.#holdsPlaceholder(shown) ? ['title' as const] : [])]
-    return { url: address, title: shown, ...(cut.length === 0 ? {} : { cut }), ...(hidden.length === 0 ? {} : { hidden }) }
+    const sent = requests?.map((request) => ({ ...request, url: this.redact(request.url), headers: Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, this.redact(value)])), ...(request.body === undefined ? {} : { body: this.redactCut(request.body) }) }))
+    return { url: address, title: shown, ...(cut.length === 0 ? {} : { cut }), ...(hidden.length === 0 ? {} : { hidden }), ...(sent === undefined ? {} : { requests: sent }) }
   }
 
   #holdsPlaceholder(text: string): boolean {

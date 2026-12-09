@@ -13,6 +13,7 @@ import { parse, s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
+import { sentRequestSchema, type SentRequest } from './sent-requests.ts'
 import { normalizeText, shorten } from './text.ts'
 
 /** What `fill` types: the text itself, or a secret or a code from an inbox, which the parent resolves. */
@@ -128,7 +129,8 @@ export type PageCommand =
   | { kind: 'storage'; method: (typeof storageMethods)[number]; args?: string }
   /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts; near?: true }
-  | { kind: 'observePage'; after?: ObserveAfter; check?: true }
+  /** `requests` also reads the requests the page, or every page of its browser context, sent, for `toHaveSent`. */
+  | { kind: 'observePage'; after?: ObserveAfter; check?: true; requests?: 'page' | 'context' }
   /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
   | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[]; after?: ObserveAfter; check?: true }
   /**
@@ -214,9 +216,10 @@ export type PageLookPart = 'url' | 'title'
  * What `observePage` saw: the page's whole address and its title, as the page has them, each read up to
  * `titleReadLimit` code units, until the parent redacts both and cleans the title. Each is null when the page has
  * none, and the title while another document is on its way. `cut` names each part the page held more of than Retest
- * read, and `hidden`, which only the parent sets, each part that holds the placeholder of a secret it hid.
+ * read, and `hidden`, which only the parent sets, each part that holds the placeholder of a secret it hid. `requests` holds
+ * the requests a look that asked for them read, oldest first.
  */
-export type PageObservation = { url: string | null; title: string | null; cut?: PageLookPart[]; hidden?: PageLookPart[] }
+export type PageObservation = { url: string | null; title: string | null; cut?: PageLookPart[]; hidden?: PageLookPart[]; requests?: SentRequest[] }
 
 /**
  * The answer to a page command. After `goto`, `reload`, `goBack` or `goForward`, `url` is the final page's origin and
@@ -354,7 +357,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('request'), method: s.string(), url: s.string(), options: s.optional(requestOptionsSchema) }),
   s.object({ kind: s.literal('storage'), method: s.enum(storageMethods), args: s.optional(s.string()) }),
   s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema), near: s.optional(s.literal(true)) }),
-  s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
+  s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)), requests: s.optional(s.enum(['page', 'context'])) }),
   s.object({
     kind: s.literal('observeLayout'),
     locator: s.optional(locatorRecipeSchema),
@@ -436,6 +439,7 @@ const pageObservationSchema: Schema<PageObservation> = s.object({
   title: s.nullable(s.string()),
   cut: s.optional(s.array(pageLookPartSchema)),
   hidden: s.optional(s.array(pageLookPartSchema)),
+  requests: s.optional(s.array(sentRequestSchema)),
 })
 
 const page = s.optional(pageFactsSchema)

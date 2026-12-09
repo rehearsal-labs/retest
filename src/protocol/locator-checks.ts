@@ -11,6 +11,7 @@ import { titleReadLimit } from './page-facts.ts'
 import { describeRoutePattern, urlPatternPartNames, urlPatternPartsSchema } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { screenshotCheckProblem, screenshotCheckRecordSchema, type ScreenshotCheckRecord } from './screenshot.ts'
+import { sentMatchSchema, type SentMatch } from './sent-requests.ts'
 import { checkText, quoteText, textComparison } from './text.ts'
 
 /** What a locator assertion looks for in each observation. */
@@ -92,6 +93,7 @@ export type PageCheckRecord = Negation &
     | { matcher: 'toHaveURL'; urlPattern: UrlPatternParts }
     | { matcher: 'toHaveTitle'; title: string }
     | { matcher: 'toHaveTitle'; pattern: TextPattern }
+    | { matcher: 'toHaveSent'; request: SentMatch; scope?: 'context' }
   )
 
 /**
@@ -142,6 +144,7 @@ const pageCheckRecordSchema: Schema<PageCheckRecord> = s.union([
   s.object({ matcher: s.literal('toHaveURL'), urlPattern: urlPatternPartsSchema, not }),
   s.object({ matcher: s.literal('toHaveTitle'), title: s.string(), not }),
   s.object({ matcher: s.literal('toHaveTitle'), pattern: textPatternSchema, not }),
+  s.object({ matcher: s.literal('toHaveSent'), request: sentMatchSchema, scope: s.optional(s.literal('context')), not }),
 ])
 
 export const checkRecordSchema: Schema<CheckRecord> = s.union([locatorCheckRecordSchema, pageCheckRecordSchema, layoutCheckRecordSchema, screenshotCheckRecordSchema])
@@ -152,7 +155,7 @@ export const checkRecordSchema: Schema<CheckRecord> = s.union([locatorCheckRecor
  * @example isPageCheck({ matcher: 'toHaveTitle', title: 'Tasks' }) // true
  */
 export function isPageCheck(record: CheckRecord): record is PageCheckRecord {
-  return record.matcher === 'toHaveURL' || record.matcher === 'toHaveTitle'
+  return record.matcher === 'toHaveURL' || record.matcher === 'toHaveTitle' || record.matcher === 'toHaveSent'
 }
 
 /**
@@ -197,6 +200,7 @@ const lookMatchers: ReadonlySet<string> = new Set([
   'toMatchAriaSnapshot',
   'toHaveURL',
   'toHaveTitle',
+  'toHaveSent',
   ...layoutMatchers,
   'toHaveScreenshot',
 ])
@@ -280,6 +284,7 @@ export function mapLocatorCheckText(record: LocatorCheckRecord, map: (text: stri
  * @example mapPageCheckText({ matcher: 'toHaveTitle', title: 'Hi hunter2' }, (text) => text.replaceAll('hunter2', '{{password}}'))
  */
 export function mapPageCheckText(record: PageCheckRecord, map: (text: string) => string): PageCheckRecord {
+  if (record.matcher === 'toHaveSent') return { ...record, request: JSON.parse(JSON.stringify(record.request), (_key, value: unknown) => (typeof value === 'string' ? map(value) : value)) as SentMatch }
   if ('pattern' in record) return { ...record, pattern: mapPattern(record.pattern, map) }
   if ('url' in record) return { ...record, url: map(record.url) }
   if ('urlPattern' in record) return { ...record, urlPattern: mapUrlPatternParts(record.urlPattern, map) }
@@ -1115,7 +1120,7 @@ const titlePatternComparison = 'a RegExp search anywhere in the title as the pag
  *
  * @example pageCheck({ matcher: 'toHaveTitle', title: 'Tasks' }).passes({ url: 'http://127.0.0.1:4173/', title: 'Tasks' })
  */
-export function pageCheck(record: PageCheckRecord): PageCheck {
+export function pageCheck(record: Exclude<PageCheckRecord, { matcher: 'toHaveSent' }>): PageCheck {
   const negated = record.not === true
   const matcher = negated ? `not.${record.matcher}` : record.matcher
   const rule = pageRule(record)
@@ -1146,7 +1151,7 @@ type PageRule = {
   met(look: PageLook): string
 }
 
-function pageRule(record: PageCheckRecord): PageRule {
+function pageRule(record: Exclude<PageCheckRecord, { matcher: 'toHaveSent' }>): PageRule {
   if (record.matcher === 'toHaveTitle') return 'pattern' in record ? titlePatternRule(record.pattern) : titleRule(record.title)
   if ('urlPattern' in record) return urlPartsRule(record.urlPattern)
   return 'pattern' in record ? urlPatternRule(record.pattern, record.ignoreCase) : urlRule(record.url, record.ignoreCase === true)

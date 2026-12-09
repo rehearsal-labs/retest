@@ -12,7 +12,8 @@ import { recordedLimit } from '../protocol/aria-snapshot.ts'
 import { describeMatches } from '../protocol/commands.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
-import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText, pageCheck } from '../protocol/locator-checks.ts'
+import { pageCheckOf } from '../assertions/sent-check.ts'
+import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator, locatorRecipeSchema } from '../protocol/locator.ts'
 import { formatObservationId } from '../protocol/observation-record.ts'
 import { cleanTitle, recordedTitle } from '../protocol/page-facts.ts'
@@ -144,8 +145,8 @@ export class ServedObservations {
   #judgePage(assertion: SentAssertion, check: PageCheckRecord, page: AssertionPage): Judged {
     const { check: _check, observationId, sessionId, pageUrl: _claimedPage, pageTitle: _claimedTitle, ...claimed } = assertion
     const { matcher: _matcher, expected: _expected, actual: _actual, comparison: _comparison, ...kept } = claimed
-    const rule = pageCheck(check)
-    const recorded = pageCheck(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
+    const rule = pageCheckOf(check)
+    const recorded = pageCheckOf(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
     const judged = { matcher: recorded.matcher, expected: truncateText(recorded.expected), comparison: recorded.comparison }
     if (observationId === undefined) {
       if (sessionId !== undefined) return refused(`sent the session ${quoteText(sessionId)} of a look without the look's id`)
@@ -263,8 +264,8 @@ export class ServedObservations {
       return { ...failure(reason.class, this.#redactText(reason.message)), details: judgedDetails(this.#redactText(rule.expected), rule.actual(served.layout), rule.comparison) }
     }
     if (isPageCheck(check)) {
-      if (!('page' in served) || pageCheck(check).passes(served.page)) return undefined
-      const recorded = pageCheck(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
+      if (!('page' in served) || pageCheckOf(check).passes(served.page)) return undefined
+      const recorded = pageCheckOf(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
       const look = served.page
       const shown = { ...look, url: look.url === null ? null : this.#redactText(look.url), title: look.title === null ? null : this.#redactText(look.title) }
       return { ...failure('check_failed', recorded.mismatch(shown)), details: judgedDetails(recorded.expected, recorded.actual(shown), recorded.comparison) }

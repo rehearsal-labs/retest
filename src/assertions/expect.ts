@@ -1,13 +1,14 @@
 import type { LocatorTarget, PageTarget } from '../api/app-page.ts'
 import type { Scope } from '../api/context.ts'
-import type { ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
+import type { BrowserContext, ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
 import type { RetestTypeError } from '../config/register.ts'
 import type { AlignEdge, LayoutCheckRecord } from '../protocol/layout-checks.ts'
 import type { ExpectedText, LocatorCheckRecord, PageCheckRecord } from '../protocol/locator-checks.ts'
 import type { UrlPatternObject } from '../protocol/routes.ts'
+import type { SentMatch } from '../protocol/sent-requests.ts'
 import type { MaskReader, ScreenshotCallProblem } from './screenshot.ts'
 import type { Called, OrderMatcher, ThrownExpectation, ValueCheck } from './value-checks.ts'
-import { locatorTarget, pageTarget } from '../api/app-page.ts'
+import { contextTarget, locatorTarget, pageTarget } from '../api/app-page.ts'
 import { requireScope } from '../api/context.ts'
 import { RetestError } from '../api/failure.ts'
 import { formatValue } from '../api/format-value.ts'
@@ -21,12 +22,14 @@ import { alignEdges, misaligned } from '../protocol/layout-checks.ts'
 import { containsAnything, imageLoaded } from '../protocol/locator-checks.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
-import { isPlainObject } from '../protocol/schema.ts'
+import { isPlainObject, parse } from '../protocol/schema.ts'
+import { sentMatchSchema } from '../protocol/sent-requests.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { askCheck } from './ask-check.ts'
 import { pollValue } from './poll-value.ts'
 import { readScreenshotCall } from './screenshot.ts'
+import { sentMatchProblem } from './sent-check.ts'
 import { assertValue } from './value.ts'
 import {
   closeToCheck,
@@ -138,6 +141,23 @@ export const asymmetricMatchers: readonly (keyof Asymmetric)[] = Object.freeze(O
  * budget, never more than the test has left.
  */
 export type AssertionOptions = { readonly timeout?: number | undefined }
+
+/** A value an object body of `toHaveSent` may hold, a secret among them, at any depth. */
+type SentValue = string | number | boolean | null | Secret | readonly SentValue[] | { readonly [key: string]: SentValue }
+
+/**
+ * The request `toHaveSent` looks for: a request meets each part given. `url` is a path, a glob as `page.route()` takes
+ * it, or a `RegExp`. `body` is an object the JSON body holds, the whole body, or a `RegExp`. `times` is an exact count.
+ */
+export type SentRequestMatch = {
+  readonly method?: string | readonly string[] | undefined
+  readonly url: string | RegExp
+  readonly query?: Readonly<Record<string, string | Secret>> | undefined
+  readonly headers?: Readonly<Record<string, string | Secret>> | undefined
+  readonly body?: { readonly [key: string]: SentValue } | readonly SentValue[] | string | RegExp | undefined
+  readonly status?: number | readonly number[] | undefined
+  readonly times?: number | undefined
+}
 
 /** An option of Playwright's that Retest leaves out: the type check gives the sentence the run gives. */
 type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo' | 'screenshotFullPage' | 'screenshotClip' | 'screenshotOmitBackground' | 'screenshotStylePath' | 'screenshotSignal'> = RetestTypeError<Misplaced[Option]>
@@ -498,8 +518,16 @@ export interface PageMatchers {
    * @example await expect(page).not.toScrollHorizontally()
    */
   toScrollHorizontally(options?: AssertionOptions): Promise<void>
+  /** Waits until the page sent a matching request since the test began. Negated, it judges what was sent and does not wait. */
+  toHaveSent(request: SentRequestMatch, options?: AssertionOptions): Promise<void>
   readonly toBe: RetestTypeError<Misplaced['toBe']>
   readonly toEqual: RetestTypeError<Misplaced['toEqual']>
+}
+
+/** Matchers for a page's browser context, on the requests of every page in it, popups included. */
+export interface ContextAssertions {
+  toHaveSent(request: SentRequestMatch, options?: AssertionOptions): Promise<void>
+  readonly not: Pick<ContextAssertions, 'toHaveSent'>
 }
 
 /** Matchers for an app's page. They look again until they pass or time runs out, so await them. */
@@ -717,6 +745,8 @@ export type Assertions<Actual> =
       ? LocatorAssertions
       : [Actual] extends [Page | ElectronPage]
         ? PageAssertions
+      : [Actual] extends [BrowserContext]
+        ? ContextAssertions
       : [Actual] extends [PromiseLike<unknown>]
         ? RetestTypeError<'Await the promise before expect().'>
         : [Actual] extends [Secret]
@@ -835,6 +865,8 @@ function expectation(actual: unknown, soft: boolean): unknown {
   if (target !== undefined) return new LocatorExpectation(scope, target, { soft, negated: false })
   const page = pageTarget(actual)
   if (page !== undefined) return new PageExpectation(scope, page, { soft, negated: false })
+  const context = contextTarget(actual)
+  if (context !== undefined) return contextExpectation(new PageExpectation(scope, context, { soft, negated: false }, true))
   if (isThenable(actual)) throw misuse('Await the promise before expect().', scope.run)
   if (actual instanceof Secret) throw misuse('A secret cannot be compared or printed.', scope.run)
   return new ValueExpectation(scope, actual, soft)
@@ -1137,16 +1169,24 @@ class PageExpectation {
   readonly #scope: Scope
   readonly #target: PageTarget
   readonly #sense: Sense
+  // A check of the page's browser context, made through `expect(page.context())`.
+  readonly #context: boolean
 
-  constructor(scope: Scope, target: PageTarget, sense: Sense) {
+  constructor(scope: Scope, target: PageTarget, sense: Sense, context = false) {
     this.#scope = scope
     this.#target = target
     this.#sense = sense
+    this.#context = context
   }
 
   get not(): PageExpectation {
     if (this.#sense.negated) throw misuse(misplaced.twice, this.#scope.run)
-    return new PageExpectation(this.#scope, this.#target, { ...this.#sense, negated: true })
+    return new PageExpectation(this.#scope, this.#target, { ...this.#sense, negated: true }, this.#context)
+  }
+
+  toHaveSent(request: unknown, options?: unknown): Promise<void> {
+    const { timeoutMs } = readMatcherOptions('toHaveSent', options, this.#scope)
+    return this.#assert({ matcher: 'toHaveSent', request: readSentMatch(request, this.#scope), ...(this.#context ? { scope: 'context' as const } : {}) }, timeoutMs)
   }
 
   toHaveURL(url: unknown, options?: unknown): Promise<void> {
@@ -1227,9 +1267,27 @@ class PageExpectation {
     const location = run.location()
     if (this.#target.run !== run) throw misuse('This page belongs to another test. Use the page this test was given.', run)
     const record: PageCheckRecord = negated ? { ...matched, not: true } : matched
-    const label = `${soft ? 'expect.soft' : 'expect'}(page)${negated ? '.not' : ''}.${matched.matcher}()`
+    const label = `${soft ? 'expect.soft' : 'expect'}(${this.#context ? 'page.context()' : 'page'})${negated ? '.not' : ''}.${matched.matcher}()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record, location, soft, timeoutMs }), app)
   }
+}
+
+// `expect(page.context())`: toHaveSent alone, on every page of the context.
+function contextExpectation(page: PageExpectation): ContextAssertions {
+  return { get not() { return contextExpectation(page.not) }, toHaveSent: (request, options) => page.toHaveSent(request, options) }
+}
+
+// toHaveSent's request as the parent judges it: one method or status as a list, a RegExp as a pattern, the body as JSON
+// or text, and a secret as its placeholder, which a request's value matches once the parent redacted it.
+function readSentMatch(given: unknown, scope: Scope): SentMatch {
+  if (!isPlainObject(given)) throw misuse(`toHaveSent() takes the request to look for, such as { method: 'POST', url: '/api/cart' }, received ${formatValue(given)}.`, scope.run)
+  const { method, url, body, status } = given
+  const list = (value: unknown): unknown => (value === undefined ? undefined : [value].flat())
+  const sentBody = body === undefined ? undefined : typeof body === 'string' ? { text: body } : body instanceof RegExp ? { pattern: textPatternOf(body) } : { json: JSON.stringify(body) }
+  const read = parse(sentMatchSchema, JSON.parse(JSON.stringify({ ...given, method: list(method), url: url instanceof RegExp ? textPatternOf(url) : url, body: sentBody, status: list(status) })))
+  const problem = read.ok ? sentMatchProblem(read.value) : `${read.issues.map((issue) => `${issue.path.replace(/^\$\.?/, '')} (${issue.message})`).join(', ')}.`
+  if (!read.ok || problem !== undefined) throw misuse(`toHaveSent() cannot read its request: ${problem}`, scope.run)
+  return read.value
 }
 
 // The value matchers `expect.poll` does not take, refused there by name.

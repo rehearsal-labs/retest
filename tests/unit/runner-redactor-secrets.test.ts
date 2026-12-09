@@ -761,6 +761,22 @@ describe('redaction', () => {
       const look = redactor.redactPageLook({ url: 'https://app.test/?a=tok-55', title: 'Hi tok-5', cut: ['url', 'title'] })
       assert.deepEqual(look, { url: 'https://app.test/?a=', title: 'Hi', cut: ['url', 'title'] })
     })
+
+    test("each request's address, header values and body are redacted, and a cut body keeps back a tail that may begin a value", () => {
+      const redactor = new Redactor()
+      redactor.learn('token', 'tok-5512')
+      const cut = `{"a":"${'x'.repeat(65530)}tok-55…`
+      const look = redactor.redactPageLook({
+        url: 'https://app.test/',
+        title: 'App',
+        requests: [
+          { method: 'POST', url: 'https://app.test/api/tok-5512?key=tok-5512', headers: { authorization: 'Bearer tok-5512', accept: '*/*' }, body: '{"token":"tok-5512"}', status: 201 },
+          { method: 'POST', url: 'https://app.test/api', headers: {}, body: cut },
+        ],
+      })
+      assert.deepEqual(look.requests?.[0], { method: 'POST', url: 'https://app.test/api/{{token}}?key={{token}}', headers: { authorization: 'Bearer {{token}}', accept: '*/*' }, body: '{"token":"{{token}}"}', status: 201 })
+      assert.equal(look.requests?.[1]?.body?.slice(-11), 'x{{token}}…')
+    })
   })
 
   describe('RedactedStream', () => {
