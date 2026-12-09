@@ -42,13 +42,14 @@ export const hostResources: SharedLocks = new SharedLocks()
  */
 export type ResourceNeed = { readonly kind: ResourceKind; readonly name: string; readonly key: string; readonly apps: readonly string[]; readonly count?: number }
 
-/** What a test's needs are computed from: its apps and the target each runs on, the config's apps, its locks, and the session owner when the run counts sessions. */
+/** What a test's needs are computed from: its apps and the target each runs on, the config's apps, its locks, the session owner when the run counts sessions, and the worker that runs it. */
 type NeedsSource = {
   readonly apps: readonly string[]
   readonly targets: Variant
   readonly config: ReadonlyMap<string, LoadedApp>
   readonly locks: readonly string[]
   readonly owner?: string | undefined
+  readonly worker?: number | undefined
 }
 
 /**
@@ -63,7 +64,7 @@ export function resourceNeeds(source: NeedsSource): ResourceNeed[] {
   for (const lock of source.locks) needs.set(tableKey({ kind: 'lock', key: lock }), { kind: 'lock', name: lock, key: lock, apps: [] })
   for (const app of source.apps) {
     const target = targetOf(source, app)
-    const resource = target === undefined ? undefined : targetResource(target)
+    const resource = target === undefined ? undefined : targetResource(target, source.worker)
     if (resource === undefined) continue
     const known = needs.get(tableKey(resource))
     if (known === undefined) needs.set(tableKey(resource), { ...resource, apps: [app] })
@@ -475,13 +476,13 @@ function targetOf(source: NeedsSource, app: string): LoadedTarget | undefined {
   return name === undefined ? undefined : source.config.get(app)?.targets.get(name)
 }
 
-// The desktop is one, the Mac Retest runs on; a simulator is one device and runtime, and an Android emulator or device is
-// one by its name or serial; a data folder is its real path.
-function targetResource(target: LoadedTarget): { kind: 'desktop' | 'device' | 'data-folder'; name: string; key: string } | undefined {
+// The desktop is one, the Mac Retest runs on; an Android emulator or device is one by its name or serial; a data folder
+// is its real path. A simulator is one device and runtime for each worker, since each worker keeps a simulator of its own.
+function targetResource(target: LoadedTarget, worker: number | undefined): { kind: 'desktop' | 'device' | 'data-folder'; name: string; key: string } | undefined {
   if ('platform' in target) {
     if (target.platform === 'macos') return { kind: 'desktop', name: 'macos', key: 'macos' }
     const name = nativeRuntimeKey(target)
-    return { kind: 'device', name, key: name }
+    return { kind: 'device', name, key: target.platform === 'ios-simulator' && worker !== undefined ? `${name} #${worker}` : name }
   }
   if (target.browser === 'electron' && target.userDataDir !== undefined) return { kind: 'data-folder', name: target.userDataDir, key: folderKey(target.userDataDir) }
   return undefined
