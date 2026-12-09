@@ -442,6 +442,9 @@ export type EventBody =
               repeatEach?: number
               /** The run was of Playwright test files, through Retest's compatibility. */
               playwright?: true
+              /** The flags that let the run write screenshot and ARIA baselines. */
+              updateScreenshots?: true
+              updateSnapshots?: true
               reporter: string
               /** The host checks the run was asked to run, by test id or file. */
               hostChecks?: Record<string, HostCheckRecord[]>
@@ -1073,6 +1076,8 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
       shard: s.optional(s.object({ current: s.number({ integer: true, min: 1 }), total: s.number({ integer: true, min: 1 }) })),
       repeatEach: s.optional(s.number({ integer: true, min: 2 })),
       playwright: s.optional(s.literal(true)),
+      updateScreenshots: s.optional(s.literal(true)),
+      updateSnapshots: s.optional(s.literal(true)),
       reporter: s.string(),
       hostChecks: s.optional(s.record(s.array(hostCheckRecordSchema))),
       hostEvaluations: s.optional(s.record(s.array(hostEvaluationRecordSchema))),

@@ -1357,7 +1357,7 @@ test('raw looks', { apps: ['web'] }, async ({ web }) => {
     assert.equal(updated.exit.code, 0, updated.stdout + updated.stderr)
     assert.equal(updated.result?.baselinesWritten, 2)
     assert.deepEqual(eventsOf(updated.events, 'baseline.written').map((event) => [event.name, event.path, event.width, event.height, event.replaced]).sort(), [['loaded', loaded, 400, 300, false], ['page', page, 400, 300, false]])
-    assert.match(updated.stdout, /Baselines\s+2 written by --update-screenshots/)
+    assert.match(updated.stdout, /Baselines\s+2 written by --update-screenshots$/m)
     const saved = picture(root, page)
     assert.deepEqual([saved.width, saved.height], [400, 300])
     assert.deepEqual(rgb(picture(root, loaded), 80, 100), swatchColour, "the loading page's baseline is its final state, not its grey")

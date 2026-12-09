@@ -1188,7 +1188,7 @@ test('two matches fail at once as ambiguous, naming the locator, and steps out o
   const { page } = await dragPage(t)
   const ambiguous = failureOf(await drag(page, { by: 'css', selector: '.card' }, byTestId('done-column')))
   assert.equal(ambiguous.class, 'ambiguous')
-  assert.equal(ambiguous.message, "Could not drag locator('.card') to getByTestId('done-column'): locator('.card') matches 7 elements, and a locator must match exactly one. Retest did not drag.")
+  assert.equal(ambiguous.message, 'Could not drag locator(\'.card\') to getByTestId(\'done-column\'): locator(\'.card\') matches 7 elements, and a locator must match exactly one. The first three texts are "Write release notes", "Fix login bug" and "Release notes". Retest did not drag.')
   const steps = failureOf(await drag(page, byTestId('card-notes'), byTestId('done-column'), { steps: 101 }))
   assert.deepEqual(steps, { class: 'usage', message: 'dragTo() takes steps as a whole number from 1 to 100, received 101.', details: { inputSent: false } })
   assert.equal(await dragTextOf(page, 'presses'), '0')

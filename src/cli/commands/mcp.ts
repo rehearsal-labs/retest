@@ -9,8 +9,9 @@ import { createInterface } from 'node:readline'
 import { McpServer } from '../../mcp/server.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { parseArguments, value } from '../arguments.ts'
-import { defaultConfigFile } from '../config-file.ts'
+import { defaultConfigFile, missingConfig } from '../config-file.ts'
 import { CliError, UsageError } from '../errors.ts'
+import { statIfPresent } from '../file-system.ts'
 import { scoreCommand } from './score.ts'
 import { configFile } from './session.ts'
 import { verifyCommand } from './verify.ts'
@@ -75,7 +76,8 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
         },
       })
       const problem = configProblem(given, dependencies)
-      dependencies.stderr.write(`retest mcp ${dependencies.version}: serving ${config} on standard input and output.\n`)
+      const serving = problem === undefined ? `serving ${config} on standard input and output` : 'serving on standard input and output, with no config yet'
+      dependencies.stderr.write(`retest mcp ${dependencies.version}: ${serving}.\n`)
       if (problem !== undefined) dependencies.stderr.write(`retest mcp: ${problem} Each tool says so until it is there.\n`)
       await serve(parts.input(), server, dependencies.signal)
       return dependencies.signal.aborted ? interruptedExitCode(dependencies.signal) : 0
@@ -106,6 +108,8 @@ async function runHere({ command, args, noConfig }: CommandCall, dependencies: C
   const printed = { stdout: '', stderr: '' }
   const into = (stream: keyof typeof printed): Terminal => ({ isTTY: false, write: (text: string) => (printed[stream] += text) })
   const named = config !== undefined && noConfig !== true && Object.hasOwn(run.options, 'config') ? ['--config', config] : []
+  // A tool takes no --browser, so with no config the one way on is a config.
+  if (noConfig !== true && config === undefined && statIfPresent(resolve(dependencies.cwd, defaultConfigFile)) === undefined) return { ok: false, text: missingConfig(`${command} runs the tests with the config.`).message }
   try {
     await run.run(['--json', ...named, ...args], { ...dependencies, stdout: into('stdout'), stderr: into('stderr') })
   } catch (error) {

@@ -42,6 +42,7 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 - Rule R2 warning records carry `reason`: `no_checks`, `page_not_checked`, `hook_checks`, `never_matched`, `made_up_page` or `stale_check`.
 - A strict run's failure for warned tests uses class `no_assertions` (labelled `Warning in a strict run`). A dead `start` app server uses class `session_lost` (labelled `Server lost`). A failure caught by test code keeps its check message and carries `details.rule: "R5"`.
 - Runs split into shares (`--shard`) record `shard` (`{ current, total, fingerprint }`) in `result.json` and `shard` in `run.started.options`.
+- Runs with `--update-screenshots` or `--update-snapshots` record `updateScreenshots` or `updateSnapshots` as `true` in `run.started.options`, and the reports name that flag beside the baselines it wrote.
 - Repeated runs (`--repeat-each` 2 or more) record `repeatEach` on the run and `repeat` (from 1) on each repeated test result and attempt event.
 - In runs from a config, `result.browsers` lists each target once, sorted by app name, then target name.
 - `result.browser` is the first entry of `result.browsers`, or `null` when no browser started.

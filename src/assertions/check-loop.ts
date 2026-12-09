@@ -9,6 +9,7 @@ import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screenshot.ts'
 import type { Look } from './look-until.ts'
 import { recordedLimit } from '../protocol/aria-snapshot.ts'
+import { describeMatches } from '../protocol/commands.ts'
 import { elapsedMs } from '../protocol/deadline.ts'
 import { failure, truncateText, withLocation } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
@@ -186,7 +187,7 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: Ru
         return { ...failure('not_found', `${named} matched no element.${step === undefined ? '' : ` ${step}`} ${looked}`), details }
       }
       // Several matches end the check on the look that found them, so how long it looked says nothing.
-      if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.`), details }
+      if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.${describeMatches(last.items)}`), details }
       const refused = refusedOn(last)
       if (refused !== undefined) return { ...failure('unsupported', refused), details }
       return { ...failure('check_failed', `${check.mismatch(last, named)} ${looked}`), details }

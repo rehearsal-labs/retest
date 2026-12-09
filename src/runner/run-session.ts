@@ -626,6 +626,8 @@ export class RunSession {
         ...(this.#shard === undefined ? {} : { shard: this.#shard }),
         ...(this.#repeatEach === undefined ? {} : { repeatEach: this.#repeatEach }),
         ...(this.#options.playwright === true ? { playwright: true as const } : {}),
+        ...(this.#options.updateScreenshots === true ? { updateScreenshots: true as const } : {}),
+        ...(this.#options.updateSnapshots === true ? { updateSnapshots: true as const } : {}),
         reporter: this.#reporterNames,
         ...checks,
       },

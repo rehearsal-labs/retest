@@ -153,6 +153,7 @@ describe('retest mcp', () => {
     served.input.end()
     assert.equal(await served.done, 0)
     assert.deepEqual([served.clients, served.calls], [[], []])
+    assert.match(served.stderr.text, /^retest mcp 0\.0\.0: serving on standard input and output, with no config yet\.\n/)
     assert.match(served.stderr.text, /retest mcp: A session opens an app of the config\. No retest\.config\.ts here\. Run npx retest init to write one\. Each tool says so until it is there\.\n$/)
   })
 
@@ -166,17 +167,17 @@ describe('retest mcp', () => {
     assert.equal(served.lines.length, 1)
   })
 
-  test('with no config, score with a file and verify answer the sentence their commands give', async () => {
+  test('with no config, score with a file and verify say to write one, the only advice a tool call can follow', async () => {
     const served = start(project({}))
     served.input.write(lineOf(initialize))
-    served.input.write(lineOf({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'score', arguments: { url: 'notes.html' } } }))
+    served.input.write(lineOf({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'score', arguments: { files: ['tests/notes.retest.ts'] } } }))
     served.input.write(lineOf({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'verify', arguments: {} } }))
     assert.deepEqual((await served.answer(2))['result'], {
-      content: [{ type: 'text', text: 'No retest.config.ts here. Run npx retest init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config.' }],
+      content: [{ type: 'text', text: 'score runs the tests with the config. No retest.config.ts here. Run npx retest init to write one.' }],
       isError: true,
     })
     assert.deepEqual((await served.answer(3))['result'], {
-      content: [{ type: 'text', text: 'No retest.config.ts here. Run npx retest init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config.' }],
+      content: [{ type: 'text', text: 'verify runs the tests with the config. No retest.config.ts here. Run npx retest init to write one.' }],
       isError: true,
     })
     served.input.end()

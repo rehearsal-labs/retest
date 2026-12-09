@@ -116,6 +116,8 @@ describe('retest score <url>', () => {
       `  1. (+17 pts) ${site}/names: 2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.`,
       `  2. (+12 pts) ${site}/names: 2 buttons have no name: <button class="icon edit"> and <button class="icon trash">. Add an aria-label, a label or a data-testid.`,
       '',
+      '71 is below --min-score 90.',
+      '',
     ].join('\n'))
   })
 

@@ -181,7 +181,7 @@ test('label follows the same exact rule: case and whole name, or any part in any
   const { value: result, ms } = await timed(fill(page, byLabel('EMAIL', false), 'new@example.test', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
-  assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false }): it matches ${emails} elements, and a locator must match exactly one. Retest did not fill any of them.`)
+  assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false }): it matches ${emails} elements, and a locator must match exactly one. Their texts are "", "" and "email button". Retest did not fill any of them.`)
   assert.ok(ms < 1000, `ambiguity should fail at once, took ${ms} ms`)
   const field = { ...byLabel('Email'), pick: 'first' as const }
   assert.equal((await observe(page, field)).value, 'email by label for')

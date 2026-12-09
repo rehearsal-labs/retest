@@ -9,6 +9,7 @@ import type { ScreenshotCheckRecord, ScreenshotLook, ScreenshotRequest } from '.
 import type { Redactor } from './redactor.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { recordedLimit } from '../protocol/aria-snapshot.ts'
+import { describeMatches } from '../protocol/commands.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
 import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText, pageCheck } from '../protocol/locator-checks.ts'
@@ -283,7 +284,7 @@ export class ServedObservations {
       const step = observation.emptyStep === undefined ? undefined : describeEmptyStep(shown, observation.emptyStep)
       return { ...failure('not_found', `${locator} matched no element.${step === undefined ? '' : ` ${step}`}`), details }
     }
-    if (recorded.single && observation.count > 1) return { ...failure('ambiguous', `${locator} matched ${observation.count} elements, and ${recorded.matcher} needs exactly one.`), details }
+    if (recorded.single && observation.count > 1) return { ...failure('ambiguous', `${locator} matched ${observation.count} elements, and ${recorded.matcher} needs exactly one.${describeMatches(observation.items)}`), details }
     const refused = observation.count === 1 ? recorded.refused?.(observation, locator) : undefined
     if (refused !== undefined) return { ...failure('unsupported', refused), details }
     return { ...failure('check_failed', recorded.mismatch(observation, locator)), details }

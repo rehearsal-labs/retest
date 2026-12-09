@@ -781,6 +781,6 @@ test('examples/tasks passes against the task app on two browsers and two emulate
     ],
   )
   const ambiguous = tests.find((each) => each.name === 'lists the buttons whose names contain "save"')
-  assert.equal(ambiguous?.failure?.message, "getByRole('button', { name: 'Delete' }) matched 2 elements, and toHaveText needs exactly one.")
+  assert.equal(ambiguous?.failure?.message, 'getByRole(\'button\', { name: \'Delete\' }) matched 2 elements, and toHaveText needs exactly one. Their texts are "shown" and "inert".')
   assert.deepEqual(filesHolding(run.output, TASK_APP_PASSWORD), [])
 })

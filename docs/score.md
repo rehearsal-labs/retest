@@ -88,7 +88,7 @@ Each line names the page, or a test by its file and line, what Retest counted, a
 ## Options and exit codes
 
 - `--browser <name|path>`: `chromium` (the default), `firefox`, `webkit`, or the path of a Chromium, as `retest run --browser` takes it. With test files it means what it means for `retest run`.
-- `--min-score <n>`: exit 1 when the score is below `n`, from 0 to 100. Use it as a gate in CI.
+- `--min-score <n>`: exit 1 when the score is below `n`, from 0 to 100. The card then ends with a line such as `87 is below --min-score 90.` Use it as a gate in CI.
 - `--json`: print the result as one JSON document: `mode`, `score`, `parts` (each with `id`, `points`, `max` and `facts`), `pages`, `fixes` (each with `points`, `where` and `what`) and `exitCode`.
 - `--agent`: print the card for a coding agent, ending with the next step.
 

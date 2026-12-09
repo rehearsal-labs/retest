@@ -1080,9 +1080,9 @@ test("Playwright's checks as Retest judges them", async (t) => {
   const finished = await runProject(t, root, { env: engine.environment, timeouts: budgets({ assertion: 20_000, test: 120_000 }) })
   assert.notEqual(finished.exit.code, 0, finished.stderr)
 
-  const ambiguous = assertCheckFailed(finished, checkNames.ambiguous, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toHaveText needs exactly one\.$/)
+  const ambiguous = assertCheckFailed(finished, checkNames.ambiguous, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toHaveText needs exactly one\. Their texts are "Milk", "Bread" and "Eggs"\.$/)
   assert.ok(ambiguous.durationMs < 10_000, `the ambiguous check ended at once: ${ambiguous.durationMs} ms`)
-  const hidden = assertCheckFailed(finished, checkNames.hidden, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toBeHidden needs exactly one\.$/)
+  const hidden = assertCheckFailed(finished, checkNames.hidden, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toBeHidden needs exactly one\. Their texts are "Milk", "Bread" and "Eggs"\.$/)
   assert.ok(hidden.durationMs < 10_000, `toBeHidden ended at once: ${hidden.durationMs} ms`)
 
   assertCheckPassed(finished, checkNames.text)

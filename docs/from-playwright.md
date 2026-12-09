@@ -27,7 +27,7 @@ test('saves a task with Playwright imports', async ({ page }) => {
 How `--playwright` resolves files and imports:
 
 - With no files named, Retest discovers `.spec.ts`, `.spec.js`, `.spec.mts` and `.spec.mjs` files (skipping `.test.` files so unit tests are not picked up). Named `.test.` files still run when passed explicitly.
-- `@playwright/test` and `playwright/test` resolve automatically to `retest/playwright`.
+- `@playwright/test` and `playwright/test` resolve automatically to `retest/playwright`. Type-checking these files, as `npm run typecheck:e2e` does, still needs `@playwright/test` installed.
 - Retest does not read `playwright.config.ts`. Supply browser, base URL, workers and timeouts via CLI flags or `retest.config.ts`.
 - The human report header reads `retest <version>, playwright compatibility`, and `run.started.options.playwright` is `true`.
 

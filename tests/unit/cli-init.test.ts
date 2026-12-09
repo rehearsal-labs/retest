@@ -226,7 +226,16 @@ describe('init in a new project', () => {
         '  left as is  .claude/skills/retest/',
       ].join('\n'),
     )
-    assert.match(stdout, /npx retest run {11}run the tests\n$/)
+    assert.match(stdout, /npx retest run {11}run tests\/example\.retest\.ts\n$/)
+  })
+
+  test('the run line names every test file when the folder already holds tests of its own', async () => {
+    const project = temporaryFolder()
+    mkdirSync(join(project, 'tests'))
+    writeFileSync(join(project, 'tests/task.retest.ts'), '')
+    const { code, stdout } = await init(project, ['--yes'])
+    assert.equal(code, 0)
+    assert.match(stdout, /npx retest run {11}run every test file\n$/)
   })
 })
 

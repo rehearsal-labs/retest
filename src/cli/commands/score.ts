@@ -60,7 +60,7 @@ export const scoreCommand: Command = {
     const scored = await scoreUrl(url, { launch: dependencies.launchBrowser, program, signal: dependencies.signal, ...(minScore === undefined ? {} : { minScore }) })
     if (dependencies.signal.aborted) return interruptedExitCode(dependencies.signal)
     if (!scored.ok) throw new CliError(`Retest could not score ${printable(sanitizeUrl(url))}: ${scored.message}`)
-    dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, shown.agent, scored.url))
+    dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, shown.agent, { url: scored.url, minScore }))
     return scored.result.exitCode
   },
 }
@@ -76,16 +76,16 @@ async function scoreTests(plan: RunPlan, minScore: number | undefined, shown: { 
   const own = baseline?.failure
   if (own !== undefined && own.class !== 'no_assertions') throw new CliError(`Retest could not score the tests: ${own.message}`)
   if (!scored.ok) throw new CliError(`Retest could not score a page the tests ended on: ${scored.message}`)
-  dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, shown.agent))
+  dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, shown.agent, { minScore }))
   return scored.result.exitCode
 }
 
 /**
  * The card: the score, a line for each part with its points and one fact, under its group in a suite's card, then the
  * fix lines, ranked. A suite's card with no page graded says so where its app parts would be. The agent's card ends with
- * the next step.
+ * the next step, and a score below --min-score says so last.
  */
-export function card(result: ScoreResult, agent: boolean, url?: string): string {
+export function card(result: ScoreResult, agent: boolean, { url, minScore }: { url?: string; minScore?: number | undefined } = {}): string {
   const honesty = result.parts.filter(({ id }) => id === 'strict' || id === 'kill-rate').reduce((sum, { points }) => sum + points, 0)
   const ungraded = result.mode === 'suite' && result.pages === 0
   const title = result.mode === 'url' ? `for ${url ?? ''}` : ungraded ? '(test honesty alone)' : `(test honesty ${honesty}/60, app testability ${result.score - honesty}/40)`
@@ -94,6 +94,7 @@ export function card(result: ScoreResult, agent: boolean, url?: string): string 
   const parts = result.parts.flatMap(({ id, points, max, facts }) => [...(groups[id] === undefined ? [] : ['', groups[id]]), `  ${labels[id].padEnd(width)}${`${points}/${max}`.padEnd(7)}${facts}`])
   const fixes = result.fixes.length === 0 ? ['  Nothing: every part has full points.'] : result.fixes.map(({ points, where, what }, index) => `  ${index + 1}. (+${points} pts) ${where}: ${what}`)
   const next = agent && result.fixes.length > 0 ? ['', 'Fix the first line, then run the same retest score command again.'] : []
+  const below = minScore !== undefined && result.score < minScore ? ['', `${result.score} is below --min-score ${minScore}.`] : []
   const notGraded = ungraded ? ['', 'App testability was not graded: Retest reads the controls of browser pages and Electron windows only, and no test that passed ended on one.'] : []
-  return [`retest score: ${result.score} / 100 ${title}`, ...(result.mode === 'url' ? [''] : []), ...parts, ...notGraded, '', 'Fix next:', ...fixes, ...next, ''].join('\n')
+  return [`retest score: ${result.score} / 100 ${title}`, ...(result.mode === 'url' ? [''] : []), ...parts, ...notGraded, '', 'Fix next:', ...fixes, ...next, ...below, ''].join('\n')
 }

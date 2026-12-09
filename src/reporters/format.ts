@@ -169,14 +169,18 @@ export function runNotes(result: { status: RunStatus; complete: boolean; narrowe
   ]
 }
 
+/** The flags of a run that let it write baselines, as `run.started` records them. */
+export type BaselineFlags = { readonly updateScreenshots?: true; readonly updateSnapshots?: true }
+
 /**
- * How many screenshot and ARIA baselines a run wrote, as reports say it, so a run that wrote them never reads as an
- * ordinary pass: its checks compared nothing with what they wrote.
+ * How many screenshot and ARIA baselines a run wrote, and the flag that wrote them, as reports say it, so a run that
+ * wrote them never reads as an ordinary pass: its checks compared nothing with what they wrote.
  *
- * @example describeBaselinesWritten(2) // '2 written by --update-screenshots or --update-snapshots'
+ * @example describeBaselinesWritten(2, { updateSnapshots: true }) // '2 written by --update-snapshots'
  */
-export function describeBaselinesWritten(count: number): string {
-  return `${count} written by --update-screenshots or --update-snapshots`
+export function describeBaselinesWritten(count: number, flags: BaselineFlags = {}): string {
+  const named = [...(flags.updateScreenshots === true ? ['--update-screenshots'] : []), ...(flags.updateSnapshots === true ? ['--update-snapshots'] : [])]
+  return `${count} written by ${named.length === 0 ? '--update-screenshots or --update-snapshots' : named.join(' and ')}`
 }
 
 /**

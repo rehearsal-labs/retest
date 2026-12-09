@@ -1,5 +1,5 @@
 import { describeDragArguments, dragThroughSchema, type DragThrough } from './drag.ts'
-import { failureSchema, type Failure } from './failures.ts'
+import { failureSchema, truncateText, type Failure } from './failures.ts'
 import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileRecord, type InputFileRecord } from './files.ts'
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
@@ -13,7 +13,7 @@ import { parse, s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
-import { shorten } from './text.ts'
+import { normalizeText, shorten } from './text.ts'
 
 /** What `fill` types: the text itself, or a secret or a code from an inbox, which the parent resolves. */
 export type FillValue = string | SecretRef | InboxCodeRef
@@ -170,6 +170,17 @@ export const observedItemLimit = 100
 
 /** One match as an observation lists it. */
 export type ObservedItem = { text: string; visible: boolean }
+
+/**
+ * The texts of the first three matches of a look that found several, each cut short, as a sentence after a space.
+ *
+ * @example describeMatches([{ text: 'Tasks', visible: true }, { text: 'Saved tasks', visible: true }]) // ' Their texts are "Tasks" and "Saved tasks".'
+ */
+export function describeMatches(items: readonly ObservedItem[]): string {
+  const shown = items.slice(0, 3).map(({ text }) => truncateText(normalizeText(text), 40)).map(({ text, truncated }) => `${JSON.stringify(text)}${truncated ? '…' : ''}`)
+  if (shown.length < 2) return ''
+  return ` ${items.length > 3 ? 'The first three texts are' : 'Their texts are'} ${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}.`
+}
 
 /**
  * What `observe` saw. `visible`, `text`, `value`, `checked` and `enabled` are null unless exactly one element

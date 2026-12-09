@@ -3,6 +3,7 @@ import type { CommandResult, Observation, PageCommand } from '../protocol/comman
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { describeMatches } from '../protocol/commands.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../protocol/option-choices.ts'
@@ -353,8 +354,9 @@ export function judgeLook({ command, phrase, held, observations, waitedMs }: Jud
   for (const [index, element] of held.entries()) {
     const count = observations[index]?.count ?? 0
     if (count <= 1) continue
-    if (drag) return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: ${describeLocator(element.recipe)} matches ${count} elements, and a locator must match exactly one. Retest did not drag.`, details: { element: element.role ?? 'source', count } } }
-    return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: it matches ${count} elements, and a locator must match exactly one. Retest did not ${phrase.verb} any of them.`, details: { count } } }
+    const matches = describeMatches(observations[index]?.items ?? [])
+    if (drag) return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: ${describeLocator(element.recipe)} matches ${count} elements, and a locator must match exactly one.${matches} Retest did not drag.`, details: { element: element.role ?? 'source', count } } }
+    return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: it matches ${count} elements, and a locator must match exactly one.${matches} Retest did not ${phrase.verb} any of them.`, details: { count } } }
   }
   const missing = held.findIndex((_element, index) => (observations[index]?.count ?? 0) === 0)
   if (missing !== -1) return { kind: 'waiting', failure: notFound({ phrase, element: held[missing], observation: observations[missing], drag, waitedMs }) }

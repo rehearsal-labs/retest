@@ -99,7 +99,7 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   const targets = runTargets(record, result)
   const cards = failureCards(result, { record, runFolder, targets })
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
-  const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten)}`]
+  const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten, record.started?.options)}`]
   // A strict run's failure for its warned tests comes after the failed tests' cards.
   const [before, after] = runFailureToShow(result)?.details?.['warned'] === undefined ? [runFailureLines(result), []] : [[], runFailureLines(result)]
   const lines = [firstLine(result, targets), ...warnedLine(result), ...rawPassedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...before, ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
