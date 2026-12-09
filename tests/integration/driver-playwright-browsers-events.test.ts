@@ -233,6 +233,7 @@ const contextRouteNames = {
   order: "a page's own route answers before its context's, and unrouteAll takes the context's away",
   patterns: 'a URLPattern and a glob with braces answer the popups they name',
   unknown: 'unroute of a pattern no route of the context was added with fails',
+  method: "a route of the context with a method leaves the address's other methods alone, and one without answers them all",
 } as const
 
 const contextRouteTests = `import { expect, test } from 'retest'
@@ -272,6 +273,19 @@ test(${JSON.stringify(contextRouteNames.unknown)}, async ({ page }) => {
   await page.context().route('/popups/help', { body: 'never asked' })
   await page.context().unroute('/popups/nothing')
 })
+
+test(${JSON.stringify(contextRouteNames.method)}, async ({ page }) => {
+  await page.context().route('**/routes/api/tasks', { status: 500, headers: { 'x-saved-by': 'the POST route' } }, { method: 'POST' })
+  await page.goto('/routes')
+  await expect(page.getByTestId('tasks')).toHaveText('Real task')
+  await page.getByTestId('post').click()
+  await expect(page.getByTestId('post-status')).toHaveText('posted 500 the POST route')
+  await page.context().route('**/routes/api/tasks', { contentType: 'application/json', headers: { 'x-saved-by': 'every method' }, body: '[]' })
+  await page.reload()
+  await expect(page.getByTestId('tasks-status')).toHaveText('loaded 0')
+  await page.getByTestId('post').click()
+  await expect(page.getByTestId('post-status')).toHaveText('posted 200 every method')
+})
 `
 
 test("routes of the page's browser context, unrouteAll and Playwright's patterns", async (t) => {
@@ -284,7 +298,7 @@ test("routes of the page's browser context, unrouteAll and Playwright's patterns
   const finished = await runProject(t, root, { env: engine.environment })
   assert.equal(finished.exit.code, 1, finished.stderr)
 
-  for (const name of [contextRouteNames.popups, contextRouteNames.order, contextRouteNames.patterns]) {
+  for (const name of [contextRouteNames.popups, contextRouteNames.order, contextRouteNames.patterns, contextRouteNames.method]) {
     const result = testNamed(finished, name)
     assert.equal(result.status, 'passed', `${name}: ${JSON.stringify(result.failure)}`)
   }

@@ -263,9 +263,10 @@ A plain password typed without `secret()` reads as itself. A locator may hold a 
 - `page.dialog(action, { timeout? })` returns `{ type, message, defaultValue, accept(text?), dismiss() }`.
 - `page.popup(action, { timeout? })` returns a new `Page` handle (`popup.close()` closes it).
 - `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download', { timeout? })`: arm before the triggering action; predicates refused under R6.
-- `page.route(pattern, answer)`, `page.unroute(pattern)`, `page.unrouteAll()`, `page.context().route/unroute/unrouteAll()`:
+- `page.route(pattern, answer, { method? })`, `page.unroute(pattern)`, `page.unrouteAll()`, `page.context().route/unroute/unrouteAll()`:
   - `pattern`: Playwright glob (relative paths resolve against `baseUrl`), `RegExp` or `URLPattern`.
   - `answer`: `{ status?, headers?, contentType?, body? }` or `{ abort }` (`aborted`, `accessdenied`, `addressunreachable`, `blockedbyclient`, `blockedbyresponse`, `connectionaborted`, `connectionclosed`, `connectionfailed`, `connectionrefused`, `connectionreset`, `failed`, `internetdisconnected`, `namenotresolved`, `timedout`).
+  - `method`: one HTTP method, such as `'POST'`, in any case. The route answers that method alone. A request of another method goes on as if the route were not there.
 
 ## Secrets and inboxes
 

@@ -121,14 +121,14 @@ export function networkContextOptions(options: NewPageOptions): Pick<BrowserCont
  * every page of it, its popups' first documents included, and Playwright then answers no request of the context from the
  * browser's cache, as it does for any context that routes.
  */
-export function addRouteIn(session: PageSession, scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+export function addRouteIn(session: PageSession, scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number, method?: string): Promise<RequestResult> {
   const refused = routeRefusal(session, answer, scope)
   if (refused !== undefined) return Promise.resolve({ ok: false, failure: refused })
   return changeRoutes(session, timeoutMs, (bound) => {
     // The context's documents are followed from before its first route holds a request, so none a route served goes
     // unmarked (network-documents.ts).
     documentsOf(session.context, session.onListenerError).routed()
-    return tableOf(session, scope).add(pattern, answer, bound)
+    return tableOf(session, scope).add(pattern, answer, bound, method)
   })
 }
 
