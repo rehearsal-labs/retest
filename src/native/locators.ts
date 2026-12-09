@@ -499,7 +499,7 @@ export function nativeLocatorProblem(recipe: LocatorRecipe, platform: NativeKind
   if (newer !== undefined) return unsupported(`${describeLocator(recipe)} uses ${newer}, which Retest has for web pages only. Find the element by its test id, role, label or text.`)
   for (const step of locatorSteps(recipe)) {
     if (step.by === 'css') return unsupported(`${describeStep(step)} is a CSS selector, and a native app has no CSS. Find the element by its test id, role, label or text.`)
-    if (step.by === 'placeholder') return unsupported(`${describeStep(step)} reads a placeholder, which Retest does not find native elements by. Find the field by its test id or label.`)
+    if (step.by === 'placeholder' && platform !== 'android') return unsupported(`${describeStep(step)} reads a placeholder, which Retest finds native fields by on Android only. Find the field by its test id or label.`)
     if (step.by === 'role' && nativeRoleTypes[platform][step.role] === undefined) return unsupported(`${describeStep(step)}: the role ${quoteText(step.role)} has no ${platformName(platform)} element type in Retest's table, so Retest cannot find it there. Find the element by its test id, label or text.`)
   }
   return undefined
@@ -544,6 +544,9 @@ function findStep(candidates: readonly NativeElement[], step: LocatorStep, platf
       const types = labelledRoles.flatMap((role) => nativeRoleTypes[platform][role] ?? [])
       return { matches: candidates.filter((element) => types.includes(element.type) && matchesName(attribute(element, 'label'), step.text, step)), unverified: 0 }
     }
+    case 'placeholder':
+      // An Android field's hint, which agent-device reports whether or not the field holds text.
+      return { matches: candidates.filter((element) => fieldTypes.has(element.type) && matchesName(attribute(element, 'placeholderValue'), step.text, step)), unverified: 0 }
     case 'text': {
       const matching = new Set(candidates.filter((element) => {
         const text = textOf(element, platform)

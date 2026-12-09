@@ -842,6 +842,23 @@ describe('agent-device interaction sessions', () => {
     assert.equal(device.sent('interactions.fill').length, 1)
   })
 
+  test('an Android field found by its hint reads back once filled, and getByPlaceholder finds it empty or filled', async () => {
+    const app = 'dev.retest.tasks'
+    const field: SnapshotNode = { index: 0, type: 'android.widget.EditText', label: 'Task title', value: '', placeholder: 'Task title', hintShowing: true, identifier: `${app}:id/task_input`, bundleId: app, rect: { x: 0, y: 476, width: 1080, height: 118 }, enabled: true, editable: true, visibleToUser: true, ref: 'e12' }
+    const device = new StandIn([field])
+    device.app = app
+    device.handlers.set('interactions.fill', (options, standIn) => {
+      standIn.update(`${app}:id/task_input`, { label: String(options['text']), value: String(options['text']), hintShowing: false })
+      return answered()
+    })
+    const { session } = await opened(device, { platform: 'android', device: { platform: 'android', serial: 'emulator-5554' }, bundleId: app })
+    const byHint = await session.dispatch({ kind: 'fill', locator: { by: 'label', text: 'Task title' }, value: 'Call home' }, 5000)
+    assert.ok(byHint.result.ok, byHint.result.ok ? '' : byHint.result.failure.message)
+    const byPlaceholder = await session.dispatch({ kind: 'fill', locator: { by: 'placeholder', text: 'Task title' }, value: 'Walk' }, 5000)
+    assert.ok(byPlaceholder.result.ok, byPlaceholder.result.ok ? '' : byPlaceholder.result.failure.message)
+    assert.equal(device.sent('interactions.fill').length, 2)
+  })
+
   test('a fill on an element that is not a field is refused unsent', async () => {
     const device = new StandIn(signInScreen())
     const { session } = await opened(device)

@@ -28,7 +28,7 @@ import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
 import { nativeSecretField, notSent, secureReadBack, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
-import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
+import { attribute, describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
 import { NativeError, SerialLane, stopFailure } from '../session.ts'
@@ -439,7 +439,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
         return { result: { ok: false, failure: sent.failure }, input: sent.input }
       }
       // A field that is no longer a secure field after the keys shows them, as one the page switched would.
-      const checked = await this.#readBack(locator, text, shown, secret !== undefined, deadline, signal, (after) => { if (after !== 'secure') read(after) })
+      const checked = await this.#readBack(locator, ready.target, text, shown, secret !== undefined, deadline, signal, (after) => { if (after !== 'secure') read(after) })
       if (checked !== undefined) return { result: { ok: false, failure: { ...checked, details: { ...checked.details, inputSent: 'sent' } } }, input: 'sent' }
       return { result: { ok: true }, input: 'sent' }
     }
@@ -447,7 +447,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
 
   // The read-back is the fill's only evidence of what the field holds: a plain field must hold the text, and a secure
   // field one masking character for each character typed. The value is read privately and never reaches a message.
-  async #readBack(locator: LocatorRecipe, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<Failure | undefined> {
+  async #readBack(locator: LocatorRecipe, filled: Target, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<Failure | undefined> {
     const subject = describeLocator(locator)
     const unverified = (why: string): Failure => ({ class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and ${why}, so Retest could not verify what it holds. The input was sent; Retest typed nothing more.`, details: { check: 'read-back' } })
     for (;;) {
@@ -455,7 +455,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
       const looked = await this.#look(deadline, signal)
       if (looked.ok) {
         const located = locate(looked.read.tree, locator)
-        const [element, ...others] = located.ok ? located.matches : []
+        const [element, ...others] = located.ok && located.matches.length > 0 ? located.matches : sameField(looked.read, filled)
         if (element === undefined || others.length > 0) return unverified(element === undefined ? 'the field is gone from the screen' : 'the locator now matches several elements')
         const reading = valueReading(element, this.platform)
         if (reading.kind === 'placeholder') return unverified('the field reads back as its placeholder, which an empty field shows too')
@@ -697,6 +697,16 @@ export class AgentDeviceInteraction implements NativeInteraction {
   #redact(text: string): string {
     return this.#options.redact(text)
   }
+}
+
+// An Android field's label is its hint while it is empty and its text once filled, so a field found by its hint is
+// found again as the element with its ref, type, resource id and hint.
+function sameField(read: ReadTree, filled: Target): NativeElement[] {
+  const was = filled.element
+  if (attribute(was, 'hintShowing') !== 'true') return []
+  const ref = filled.read.refs.get(was)
+  const ids = JSON.stringify(was.testIds?.verified)
+  return read.tree.elements.filter((element) => element.type === was.type && read.refs.get(element) === ref && attribute(element, 'placeholderValue') === attribute(was, 'placeholderValue') && JSON.stringify(element.testIds?.verified) === ids)
 }
 
 /** A ref pinned to the snapshot it came from, so agent-device refuses it once the screen has moved on. */

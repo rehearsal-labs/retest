@@ -130,6 +130,7 @@ androidApp: { platform: 'android', appPath: './app-debug.apk', package: 'com.exa
 
 - **iOS simulator through `agent-device`:** checked on iOS 26.5 simulator. Creates and deletes a fresh simulator per test, supports `tap`, `fill` (including `secret()`), `press`, `scroll`, standard native finders/matchers, and failure screenshots through `simctl`. Retest checks only for the software keyboard over an element; other covering views rely on `agent-device`'s snapshot. R8 `dialog` (system alerts) is not enforced and reported in `notEnforced`.
 - **Android through `agent-device`:** built and unit-tested against a stand-in only; **not yet checked** on an emulator or real device. Name the device by `device` or by `serial`, not both. `package` must match the application id the APK installs. Because `agent-device` types text on Android through `adb` process arguments, Retest refuses `secret()` on Android under R1.
+- **Finding a field on Android:** find it by its resource id with `getByTestId`, or by its hint with `getByPlaceholder`. Android labels an empty field by its hint and a filled one by its text. So `getByLabel` finds a field by its hint only while it is empty. A label drawn beside the field is a text of its own, and no finder reaches the field through it.
 - An `agent-device` version other than `0.21.36` fails setup.
 - Not built yet through `agent-device`: `swipe`, keyboard helpers, alerts, element scrolling, recording, diagnostics, launch `environment`, Android launch `arguments`, real devices and Windows.
 
