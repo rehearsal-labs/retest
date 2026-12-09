@@ -66,7 +66,7 @@ function removeLogs(folder: string): void {
   if (existsSync(runs) && readdirSync(runs).length === 0) rmSync(runs, { recursive: true, force: true })
 }
 
-export function renderChecks(checks: readonly Check[], config: LoadedConfig, style: Style): string {
+function renderChecks(checks: readonly Check[], config: LoadedConfig, style: Style): string {
   const shown = checks.map(plainNoticeCheck)
   const groupWidth = Math.max(...checks.map((check) => check.group.length)) + 3
   const subjectWidth = Math.max(subjectColumn, ...checks.map((check) => check.subject.length + 3))

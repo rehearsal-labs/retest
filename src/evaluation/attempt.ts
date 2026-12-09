@@ -423,7 +423,7 @@ export function refusedAnswer(mode: EvaluationMode, reason: Failure): Evaluation
  *
  * @example answerOf(record).verdict // 'pass'
  */
-export function answerOf(record: EvaluationRecord): EvaluationAnswer {
+function answerOf(record: EvaluationRecord): EvaluationAnswer {
   return {
     checkId: record.checkId,
     mode: record.mode,

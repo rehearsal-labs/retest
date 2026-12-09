@@ -35,7 +35,7 @@ import { checkNativeTarget, checkScreenRecording } from '../install/doctor-rows.
 /** One thing `doctor` checked: what, how it went, and for a problem, how to fix it. */
 export type Check = { group: string; subject: string; ok: boolean; text: string; detail?: string; fix?: string; noticeText?: string }
 
-export type CheckDependencies = Pick<
+type CheckDependencies = Pick<
   CliDependencies,
   'launchBrowser' | 'probeReady' | 'startAppServer' | 'env' | 'signal'
 >

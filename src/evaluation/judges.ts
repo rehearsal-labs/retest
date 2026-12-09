@@ -11,7 +11,7 @@ import { isPlainObject } from '../protocol/schema.ts'
 import { bounded } from '../runner/bounded.ts'
 
 /** Asks a judge one request. What it answers is the project's value, unchecked until the parent reads it. */
-export type JudgeCall = (request: EvaluationRequest) => Promise<unknown>
+type JudgeCall = (request: EvaluationRequest) => Promise<unknown>
 
 /** A judge ready for checks, with the identity it gave, or why it could not be made. */
 export type PreparedJudge = { ok: true; call: JudgeCall; identity: EvaluatorIdentity; close?: () => unknown } | { ok: false; problem: string }

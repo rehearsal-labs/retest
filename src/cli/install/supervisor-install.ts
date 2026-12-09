@@ -22,7 +22,7 @@ export type SupervisorInstallOptions = {
 export type SupervisorInstallResult = { readonly ok: true; readonly action: 'installed' | 'already_installed'; readonly inspection: SupervisorInspection } | { readonly ok: false; readonly message: string; readonly stopped: boolean }
 
 /** The sentence `retest install supervisor` gives where no supervisor is needed. */
-export const supervisorNotNeeded: string = 'retest-supervisor is for Windows. On macOS and Linux Retest needs nothing installed to end what it starts.'
+const supervisorNotNeeded: string = 'retest-supervisor is for Windows. On macOS and Linux Retest needs nothing installed to end what it starts.'
 
 /**
  * Where cargo puts its output for a supervisor build: a short folder of its own in the system's temporary folder. The
@@ -32,7 +32,7 @@ export const supervisorNotNeeded: string = 'retest-supervisor is for Windows. On
  *
  * @example supervisorBuildFolder() // 'C:\\Users\\ada\\AppData\\Local\\Temp\\retest-supervisor-4120-9f2c41aa'
  */
-export function supervisorBuildFolder(): string {
+function supervisorBuildFolder(): string {
   return join(tmpdir(), `retest-supervisor-${process.pid}-${randomBytes(4).toString('hex')}`)
 }
 

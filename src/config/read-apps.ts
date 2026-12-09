@@ -300,7 +300,7 @@ const proxySignIn = `is refused: Retest does not sign in to a proxy, so every re
  *
  * @example withoutProxySignIn({ proxy: { server: 'http://p.local', username: 'ada' } }, ['apps', 'web'], problems) // { proxy: { server: 'http://p.local' } }
  */
-export function withoutProxySignIn(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+function withoutProxySignIn(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
   const proxy = shape['proxy']
   if (!isPlainObject(proxy)) return shape
   const kept: Record<string, unknown> = {}

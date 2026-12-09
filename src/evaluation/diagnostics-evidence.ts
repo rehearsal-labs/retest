@@ -28,9 +28,9 @@ export interface AttemptDiagnosticsView {
 }
 
 /** Diagnostics evidence the parent holds: the text the judge receives, and what the record keeps. */
-export type HeldDiagnostics = { judged: Extract<JudgedEvidence, { kind: 'text' }>; record: EvidenceRecord }
+type HeldDiagnostics = { judged: Extract<JudgedEvidence, { kind: 'text' }>; record: EvidenceRecord }
 
-export type DiagnosticsProblem = { kind: 'missing' | 'refused'; reason: string; record: EvidenceRecord }
+type DiagnosticsProblem = { kind: 'missing' | 'refused'; reason: string; record: EvidenceRecord }
 
 export type GatheredDiagnostics = { ok: true; value: HeldDiagnostics } | { ok: false; problem: DiagnosticsProblem }
 
@@ -108,7 +108,7 @@ export function gatherDiagnostics(options: DiagnosticsOptions): GatheredDiagnost
  *
  * @example evaluationDiagnosticsFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1', 'e2')
  */
-export function evaluationDiagnosticsFile(testId: string, attemptId: string, app: string, checkId: string, evidenceId: string): string {
+function evaluationDiagnosticsFile(testId: string, attemptId: string, app: string, checkId: string, evidenceId: string): string {
   return `artifacts/${attemptStem(testId, attemptId, app)}-${slug(checkId, 32)}-${slug(evidenceId, 20)}-diagnostics.json`
 }
 

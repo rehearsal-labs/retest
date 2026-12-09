@@ -11,7 +11,7 @@ import { browserInstallCommand, exampleTestFile } from './templates.ts'
  * Where the install stands once `init` is done: run and finished; to do, because packages were added and the
  * install did not run or failed; or not needed, because no package was added and none was asked for.
  */
-export type InstallState = 'installed' | 'to do' | 'not needed'
+type InstallState = 'installed' | 'to do' | 'not needed'
 
 /**
  * What `init` did and found, for the lines it prints after the files. `unused` are flags a config already there made

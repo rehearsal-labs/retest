@@ -37,7 +37,7 @@ export type JudgedEvidence =
  * pixels, and `atMs`, the milliseconds from the start of the sequence's interval at which it reached Retest. `id` is how
  * the judge cites this one frame.
  */
-export type JudgedFrame = {
+type JudgedFrame = {
   readonly id: string
   readonly mediaType: 'image/png' | 'image/jpeg'
   readonly data: Uint8Array

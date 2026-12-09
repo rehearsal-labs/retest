@@ -98,7 +98,7 @@ export function matchAlias(aliases: readonly PathAlias[], specifier: string): { 
  *
  * @example isRelative('..') // true
  */
-export function isRelative(specifier: string): boolean {
+function isRelative(specifier: string): boolean {
   return specifier === '.' || specifier === '..' || specifier.startsWith('./') || specifier.startsWith('../')
 }
 

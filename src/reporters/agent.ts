@@ -60,7 +60,7 @@ import { acrossTargets, describeNotEnforced, runTargets, targetSummaries, unenfo
 export type AgentReporterOptions = { stdout: Writer; runFolder: string; plain?: PlainRun }
 
 /** A run `retest run` started without `--keep`: true for `--strict`, false for `--no-strict`, absent for neither. */
-export type PlainRun = { readonly strict?: boolean | undefined }
+type PlainRun = { readonly strict?: boolean | undefined }
 
 /**
  * The short report for a coding agent, printed once the run ends: counts, one block per failure, and a

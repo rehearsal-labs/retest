@@ -51,7 +51,7 @@ export type LoadedChromiumTarget = LoadedWebSettings &
   ({ readonly browser: 'chromium'; readonly executablePath?: string } | { readonly browser: 'chrome' | 'edge'; readonly channel: Channel })
 
 /** A Firefox or WebKit target, which no driver runs yet. `executablePath` is absolute. */
-export type LoadedEngineTarget = LoadedWebSettings &
+type LoadedEngineTarget = LoadedWebSettings &
   ({ readonly browser: 'firefox'; readonly executablePath?: string } | { readonly browser: 'webkit'; readonly executablePath?: string })
 
 /** A Firefox target, which Retest's Firefox driver runs over WebDriver BiDi. `executablePath` is absolute. */

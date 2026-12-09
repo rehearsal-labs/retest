@@ -16,7 +16,7 @@ const invisible = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2
  *
  * @example visibleText('Saved\u202egnp.exe') // 'Saved\\u202egnp.exe'
  */
-export function visibleText(text: string): string {
+function visibleText(text: string): string {
   return text.replace(invisible, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 

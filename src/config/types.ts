@@ -106,7 +106,7 @@ export type EmulatedDevice = DeviceName | PlaywrightDeviceName
  * it beside `emulate`, which already sets the size; `proxy` sends the pages' requests through a proxy. The rest are
  * the browser context's settings, `ContextSettingsConfig`.
  */
-export type TargetSettings = ContextSettingsConfig & {
+type TargetSettings = ContextSettingsConfig & {
   readonly headless?: boolean | undefined
   readonly emulate?: EmulatedDevice | CustomEmulation | undefined
   readonly viewport?: Viewport | undefined
@@ -124,9 +124,9 @@ export type BrandedOptions = TargetSettings & { readonly channel?: Channel | und
 /** `executablePath` is relative to the config's folder. */
 export type EngineOptions = TargetSettings & { readonly executablePath?: string | undefined }
 
-export type ChromiumTarget = ChromiumOptions & { readonly browser: 'chromium' }
-export type ChromeTarget = BrandedOptions & { readonly browser: 'chrome' }
-export type EdgeTarget = BrandedOptions & { readonly browser: 'edge' }
+type ChromiumTarget = ChromiumOptions & { readonly browser: 'chromium' }
+type ChromeTarget = BrandedOptions & { readonly browser: 'chrome' }
+type EdgeTarget = BrandedOptions & { readonly browser: 'edge' }
 /**
  * Firefox: Playwright's own build, which `retest install firefox` installs, or the build at `executablePath`. Playwright
  * lays no page out as a phone does on Firefox, so a screen with `isMobile` fails the test's setup by name.
@@ -137,14 +137,14 @@ export type FirefoxTarget = EngineOptions & { readonly browser: 'firefox' }
  * Linux and Windows. A proxy fails the test's setup by name on macOS, where WebKit puts it in place too late.
  */
 export type WebKitTarget = EngineOptions & { readonly browser: 'webkit' }
-export type WebTargetConfig = ChromiumTarget | ChromeTarget | EdgeTarget | FirefoxTarget | WebKitTarget
+type WebTargetConfig = ChromiumTarget | ChromeTarget | EdgeTarget | FirefoxTarget | WebKitTarget
 
 /**
  * An app on an iOS simulator. `appPath` is the app's simulator build, its `.app` bundle, relative to the config's
  * folder. `device` and `runtime` name the simulator's device type and iOS version, such as 'iPhone 17' and '26.0'.
  * Retest creates a simulator of its own for the target and deletes it at the end.
  */
-export type NativeLaunchSettings = {
+type NativeLaunchSettings = {
   readonly arguments?: readonly string[] | undefined
   readonly environment?: Readonly<Record<string, string>> | undefined
 }
@@ -158,13 +158,13 @@ export type NativeLaunchSettings = {
  * while a test runs, and only that client's. Without `network`, the app has no network source. A file and client
  * belong to one app: the records cannot tell two apps, or two simulators that run at once, apart.
  */
-export type NativeAppDiagnostics = {
+type NativeAppDiagnostics = {
   readonly logs?: 'stdout' | 'none' | undefined
   readonly network?: { readonly path: string; readonly client: 'ios' | 'macos' } | undefined
 }
 
 /** What every native target takes besides its platform's own keys. */
-export type NativeTargetSettings = NativeLaunchSettings & { readonly diagnostics?: NativeAppDiagnostics | undefined }
+type NativeTargetSettings = NativeLaunchSettings & { readonly diagnostics?: NativeAppDiagnostics | undefined }
 
 export type IosSimulatorTarget = NativeTargetSettings & {
   readonly platform: 'ios-simulator'
@@ -205,7 +205,7 @@ export type AndroidTarget = {
 export type MacosTarget = NativeTargetSettings & { readonly platform: 'macos'; readonly appPath: string }
 
 /** A native app's target: a native app has no address, so it never takes `baseUrl`. */
-export type NativeTargetConfig = IosSimulatorTarget | MacosTarget | AndroidTarget
+type NativeTargetConfig = IosSimulatorTarget | MacosTarget | AndroidTarget
 
 /** The platforms a native target names. */
 export type NativePlatform = NativeTargetConfig['platform']

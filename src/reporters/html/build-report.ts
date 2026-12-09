@@ -18,7 +18,7 @@ import { failingTestView, otherTestView, rawPassedTestView, warnedTestView } fro
 export type { ReportInput } from './report-context.ts'
 
 /** The version of the outcome data block's shape. A key added later keeps it; a key changed or removed raises it. */
-export const outcomeDataVersion = 1
+const outcomeDataVersion = 1
 
 /**
  * A run's report as one HTML document, made from its result and its events alone, with the run folder's files read

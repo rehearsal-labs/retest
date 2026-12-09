@@ -25,13 +25,13 @@ import { gatherFrames } from './frames.ts'
 export type HeldEvidence = HeldPiece | { frames: JudgedFrames; record: EvidenceRecord } | { record: EvidenceRecord }
 
 /** A piece of evidence the judge receives as text or as an image, with what the record keeps of it. */
-export type HeldPiece = { judged: JudgedEvidence; record: EvidenceRecord }
+type HeldPiece = { judged: JudgedEvidence; record: EvidenceRecord }
 
 /**
  * Why evidence could not be gathered. `missing` is a capture that did not happen or cannot be read, which leaves the
  * check inconclusive; `refused` is evidence Retest will not send, which makes the check an error.
  */
-export type EvidenceProblem = { kind: 'missing' | 'refused'; reason: string }
+type EvidenceProblem = { kind: 'missing' | 'refused'; reason: string }
 
 export type Gathered = { ok: true; evidence: HeldEvidence[] } | { ok: false; problem: EvidenceProblem; evidence: HeldEvidence[] }
 
@@ -122,7 +122,7 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | u
  *
  * @example evaluationScreenshotFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1') // 'artifacts/saves-k3v9q0x2mb-web-evaluation-1-<hash>.png'
  */
-export function evaluationScreenshotFile(testId: string, attemptId: string, app: string, checkId: string): string {
+function evaluationScreenshotFile(testId: string, attemptId: string, app: string, checkId: string): string {
   return `artifacts/${attemptStem(testId, attemptId, app)}-${slug(checkId, 32)}.png`
 }
 

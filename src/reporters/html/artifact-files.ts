@@ -44,7 +44,7 @@ export function describeProblem(problem: FileProblem): string {
 }
 
 /** @example reasonWords({ reason: 'outside_run_folder' }) // 'outside run folder' */
-export function reasonWords(problem: Pick<FileProblem, 'reason'>): string {
+function reasonWords(problem: Pick<FileProblem, 'reason'>): string {
   return problem.reason.replaceAll('_', ' ')
 }
 

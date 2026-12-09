@@ -69,7 +69,7 @@ export type FinishedObservation = { kind: 'finished'; key: string; time: number;
  */
 export type FailedObservation = { kind: 'failed'; key: string; time: number; durationMs?: number; reason: string; canceled?: true; blocked?: string; route?: string; routeScope?: 'context'; routeRefused?: string }
 
-export type NetworkObservation = RequestObservation | ResponseObservation | FinishedObservation | FailedObservation
+type NetworkObservation = RequestObservation | ResponseObservation | FinishedObservation | FailedObservation
 
 export type Observation = ConsoleObservation | RuntimeErrorObservation | NetworkObservation
 

@@ -63,7 +63,7 @@ function valueOf(env: SupervisorEnvironment, name: string): string | undefined {
  *
  * @example await findSupervisorTool('cargo', process.env) // 'C:\\Users\\ada\\.cargo\\bin\\cargo.exe'
  */
-export async function findSupervisorTool(name: string, env: SupervisorEnvironment): Promise<string | undefined> {
+async function findSupervisorTool(name: string, env: SupervisorEnvironment): Promise<string | undefined> {
   const names = process.platform === 'win32' && !name.toLowerCase().endsWith('.exe') ? [`${name}.exe`, name] : [name]
   const paths = isAbsolute(name) || name.includes('/') || name.includes('\\')
     ? [resolve(name)]
@@ -79,7 +79,7 @@ export async function findSupervisorTool(name: string, env: SupervisorEnvironmen
 }
 
 export type SupervisorRust = { readonly ok: true; readonly cargo: string; readonly rustc: string; readonly rustcVersion: string; readonly target: string } | { readonly ok: false; readonly message: string }
-export const supervisorRustFix: string = `Install Rust ${minimumSupervisorRust} or later with the MSVC toolchain, with cargo and rustc on PATH, then run ${supervisorInstallCommand}.`
+const supervisorRustFix: string = `Install Rust ${minimumSupervisorRust} or later with the MSVC toolchain, with cargo and rustc on PATH, then run ${supervisorInstallCommand}.`
 
 /** cargo and rustc on PATH, new enough, and the target rustc builds for by default. */
 export async function readSupervisorRust(env: SupervisorEnvironment, signal: AbortSignal | undefined, run: SupervisorToolRunner = runSupervisorTool): Promise<SupervisorRust> {
