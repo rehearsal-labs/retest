@@ -422,6 +422,7 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
     xcode,
   }
   const session = `retest-${process.pid}-${randomBytes(4).toString('hex')}`
+  await kept?.made()
   return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'ios', udid, folder, exitHook, kept }, session, bundle: bundle.bundle, execution }) }
 }
 

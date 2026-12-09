@@ -242,8 +242,21 @@ export async function sweepOrphanedSimulators(tools: NativeTools, bounds: Reques
 const keptName = /^retest-kept-\d+ /
 const keptLock = (name: string): string => join(homedir(), 'Library', 'Caches', 'retest', 'simulators', `${name}.lock`)
 
-/** A simulator Retest keeps between tests and runs, held by this process until `release`. `replaced` says why it is new. */
-export type KeptSimulator = { readonly name: string; readonly udid: string; readonly replaced?: string; readonly release: () => Promise<void> }
+/**
+ * A simulator Retest keeps between tests and runs, held by this process until `release`. `replaced` says why it is new.
+ * `made` lets the next new one be made, once this one has its first install; `release` calls it too.
+ */
+export type KeptSimulator = { readonly name: string; readonly udid: string; readonly replaced?: string; readonly made: () => Promise<void>; readonly release: () => Promise<void> }
+
+// New kept simulators are made one at a time, by a run's workers and by other processes: several first boots at once
+// loaded a 14-core Mac so far that tests did not start. One that exists is taken without waiting.
+async function takeTurnToMake(tools: NativeTools, bounds: RequestBounds): Promise<{ readonly ok: true; readonly made: () => Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
+  const take = (): ReturnType<typeof holdKernelLock> => holdKernelLock({ path: keptLock('making'), tools, name: 'simulator making lock' })
+  let held = await take()
+  for (const until = performance.now() + bounds.timeoutMs; !held.ok && held.reason === 'held' && bounds.signal?.aborted !== true && performance.now() < until; ) held = await sleep(1000).then(take)
+  if (held.ok) return { ok: true, made: () => endHolder(held.holder) }
+  return refused(held.reason === 'held' ? `Retest makes new simulators one at a time, and another was still being made after ${bounds.timeoutMs} ms.` : held.reason)
+}
 
 /** Takes the first kept simulator no other process holds, booted and cleaned, or makes one. One that does not clean is made again. */
 export async function takeKeptSimulator(tools: NativeTools, spec: { readonly deviceType: DeviceType; readonly runtime: SimulatorRuntime; readonly bundleId: string }, bounds: RequestBounds): Promise<{ readonly ok: true; readonly kept: KeptSimulator } | { readonly ok: false; readonly failure: Failure }> {
@@ -254,11 +267,13 @@ export async function takeKeptSimulator(tools: NativeTools, spec: { readonly dev
     if (!held.ok && held.reason === 'held') continue
     if (!held.ok) return refused(held.reason)
     const taken = await bootKept(tools, name, spec, bounds)
-    return taken.ok ? { ok: true, kept: { ...taken, name, release: () => endHolder(held.holder) } } : await endHolder(held.holder).then(() => taken)
+    if (!taken.ok) return await endHolder(held.holder).then(() => taken)
+    const made = taken.made ?? (async () => undefined)
+    return { ok: true, kept: { name, udid: taken.udid, ...(taken.replaced === undefined ? {} : { replaced: taken.replaced }), made, release: () => made().then(() => endHolder(held.holder)) } }
   }
 }
 
-async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeof takeKeptSimulator>[1], bounds: RequestBounds): Promise<{ readonly ok: true; readonly udid: string; readonly replaced?: string } | { readonly ok: false; readonly failure: Failure }> {
+async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeof takeKeptSimulator>[1], bounds: RequestBounds): Promise<{ readonly ok: true; readonly udid: string; readonly replaced?: string; readonly made?: () => Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
   const listed = await listSimulators(tools, bounds)
   if (!Array.isArray(listed)) return { ok: false, failure: listed }
   let replaced: string | undefined
@@ -270,10 +285,13 @@ async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeo
     if (gone !== undefined) return { ok: false, failure: { ...problem, details: { also: gone.message } } }
     replaced = problem.message
   }
+  const turn = await takeTurnToMake(tools, bounds)
+  if (!turn.ok) return turn
   const created = await createSimulator(tools, { name, deviceType: spec.deviceType.identifier, runtime: spec.runtime.identifier }, bounds)
-  if (!created.ok) return created
+  if (!created.ok) return await turn.made().then(() => created)
   const booted = await bootSimulator(tools, created.udid, bounds)
-  return booted === undefined ? { ok: true, udid: created.udid, ...(replaced === undefined ? {} : { replaced }) } : { ok: false, failure: booted }
+  if (booted !== undefined) return await turn.made().then(() => ({ ok: false as const, failure: booted }))
+  return { ok: true, udid: created.udid, made: turn.made, ...(replaced === undefined ? {} : { replaced }) }
 }
 
 /**
@@ -413,6 +431,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
       }
       if (!runner.ok) return await failStart(runner.failure, created, options)
       created.runner = runner.process
+      await kept?.made()
       if (!(await screenStreamRefused(logFile))) return await failStart({ class: 'setup_failed', message: `WebDriverAgent started its screen stream although its port ${streamPort} was held, so the simulator's screen may be served on every interface. The executor log is ${logFile}.` }, created, options)
       const runnerApps = runner.runnerApps
       const device: SimulatorDevice = { name, type: resolved.deviceType.name, udid, ...(kept?.replaced === undefined ? {} : { replaced: kept.replaced }) }
