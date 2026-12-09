@@ -68,8 +68,7 @@ export function browsersOpenFailure(error: unknown, settings: ContextSettings | 
 
 /**
  * The screen of one of Playwright's devices by its name, as the page emulates it, with the size `window.screen` reads,
- * or undefined when Playwright has no device of that name. Playwright's sizes and user agent hold, also for the four
- * names Retest's own table shares.
+ * or undefined when Playwright has no device of that name.
  *
  * @example await playwrightDevice('Pixel 7') // { emulation: { viewport: { width: 412, height: 839 }, deviceScaleFactor: 2.625, touch: true, isMobile: true, userAgent: '…' }, screen: { width: 412, height: 915 } }
  */
