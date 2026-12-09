@@ -52,7 +52,7 @@ test('saves a task', async ({ page }) => {
 })
 ```
 
-Set up the project, install Chromium, run the test, and check that it fails when saving breaks:
+Set up the project, install Chromium, run the test, and check that it fails when saving breaks. The test opens your app at the `baseUrl` in `retest.config.ts`, which `init` sets to `http://localhost:3000`. Start your app there first, or give the config a [`start` command](docs/start.md#starting-the-app-server):
 
 ```sh
 npx --yes retest init --yes --browser chromium
