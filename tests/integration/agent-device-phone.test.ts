@@ -32,7 +32,7 @@ test('TaskPhone through agent-device: secret sign-in, a created task, a preserve
   const root = await writeProject(t, {
     'phone.retest.ts': source,
     'retest.config.ts': `import { defineConfig, env } from 'retest'
-export default defineConfig({ apps: { phone: { platform: 'ios-simulator', driver: 'agent-device', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', arguments: ['-reset', '-serviceURL', ${JSON.stringify(service.url)}] } }, secrets: { password: env('RETEST_AGENT_DEVICE_PASSWORD') }, secretOrigins: { password: ['dev.retest.fixtures.taskphone'] } })
+export default defineConfig({ apps: { phone: { platform: 'ios-simulator', driver: 'agent-device', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', fresh: true, arguments: ['-reset', '-serviceURL', ${JSON.stringify(service.url)}] } }, secrets: { password: env('RETEST_AGENT_DEVICE_PASSWORD') }, secretOrigins: { password: ['dev.retest.fixtures.taskphone'] } })
 `,
   })
   const run = await runProject(t, root, { env: { RETEST_AGENT_DEVICE_PASSWORD: account.password }, timeouts: budgets({ setup: 240_000, action: 30_000, assertion: 15_000, test: 180_000, cleanup: 90_000 }), args: ['--workers', '1'] })
