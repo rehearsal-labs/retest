@@ -7,7 +7,7 @@ import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInstall } from '../../src/cli/init/package-install.ts'
@@ -802,6 +802,38 @@ describe('init and the MCP server', () => {
       ),
       stdout,
     )
+  })
+
+  test('a file that links outside the project is left as is and its lines are printed, while a link inside is followed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    const elsewhere = temporaryFolder()
+    writeFileSync(join(elsewhere, 'mcp.json'), '{ "mcpServers": {} }\n')
+    mkdirSync(join(elsewhere, 'codex'))
+    mkdirSync(join(project, '.cursor'))
+    symlinkSync(join(elsewhere, 'mcp.json'), join(project, '.cursor/mcp.json'))
+    symlinkSync(join(elsewhere, 'codex'), join(project, '.codex'))
+    mkdirSync(join(project, 'shared'))
+    writeFileSync(join(project, 'shared/mcp.json'), '{}\n')
+    symlinkSync(join(project, 'shared/mcp.json'), join(project, '.mcp.json'))
+    const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'claude,codex,grok-build'])
+    assert.equal(code, 0)
+    assert.equal(read(elsewhere, 'mcp.json'), '{ "mcpServers": {} }\n')
+    assert.equal(existsSync(join(elsewhere, 'codex/config.toml')), false)
+    assert.deepEqual(serverNames(project, 'shared/mcp.json'), ['retest'], 'a link inside the project is written through')
+    assert.ok(
+      stdout.includes(
+        [
+          '  updated     .mcp.json            retest server for Claude Code',
+          '  left as is  .codex/config.toml   set the retest server by hand, below',
+          '  left as is  .cursor/mcp.json     set the retest server by hand, below',
+          '',
+          '  .codex/config.toml is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:',
+          '    [mcp_servers.retest]',
+        ].join('\n'),
+      ),
+      stdout,
+    )
+    assert.ok(stdout.includes('\n  .cursor/mcp.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n    {\n'), stdout)
   })
 })
 
