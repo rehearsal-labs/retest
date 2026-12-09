@@ -23,7 +23,7 @@ const pages = {
 
 const tree = ['- main:', '  - heading "Checkout" [level=2]', '  - paragraph: Order 4821', '  - button "Pay $49"']
 
-const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const tests = `import { expect, secret, test } from 'retest'
 
 test('an inline snapshot matches once the page shows it', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/late')

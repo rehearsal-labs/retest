@@ -1,4 +1,4 @@
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 // `toMatchAriaSnapshot` on a page and on a locator: the tree or a baseline's name first, then the usual options. It
 // has no `.not`, and a value has no tree. Each marked line fails the type check.

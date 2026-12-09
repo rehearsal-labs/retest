@@ -12,7 +12,7 @@ import { engineUnderTest } from './engines.ts'
 // fails. Each hollow test passes with the app broken one way; its honest twin fails with the app broken either way.
 
 const header = `import { randomUUID } from 'node:crypto'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 // Each attempt writes a note of its own, so a note an earlier run saved never stands in for this one's.
 const newNote = (): string => \`Milk \${randomUUID().slice(0, 8)}\`
@@ -89,7 +89,7 @@ test('checks nothing on the page', async ({ page }) => {
 
 const secretValue = 'notes-secret-4821'
 
-const secretTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const secretTests = `import { expect, secret, test } from 'retest'
 
 test('adds a note to a secret list', async ({ page }) => {
   await page.goto('/notes')
