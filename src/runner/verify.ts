@@ -3,7 +3,7 @@ import type { TestResult } from '../protocol/result.ts'
 import type { VerifyMutant, VerifyMutantName, VerifyResult, VerifyTest } from '../protocol/verify.ts'
 import type { Reporter } from '../reporters/reporter.ts'
 import type { RunApps, RunOptions } from './contract.ts'
-import type { AttemptFacts, Mutant } from './mutants.ts'
+import type { AttemptFacts, Mutant, Watch } from './mutants.ts'
 import { join } from 'node:path'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { verifyMutantNames } from '../protocol/verify.ts'
@@ -23,12 +23,17 @@ export type VerifyOptions = RunOptions & { readonly mutations?: readonly VerifyM
  *
  * @example const result = await verifyFiles(options, [reporter])
  */
-export async function verifyFiles(options: VerifyOptions, reporters: readonly Reporter[] = []): Promise<VerifyResult> {
+export function verifyFiles(options: VerifyOptions, reporters: readonly Reporter[] = []): Promise<VerifyResult> {
+  return verifyWith(options, reporters)
+}
+
+/** As `verifyFiles`, with the first run's pages watched for `retest score` (score-page.ts). `/runner` does not export it. */
+export async function verifyWith(options: VerifyOptions, reporters: readonly Reporter[], watch?: Watch): Promise<VerifyResult> {
   const startedAt = monotonicClock()
   const { mutations = verifyMutantNames, ...runOptions } = options
   const { onOutput: _shownInBaseline, ...quiet } = runOptions
   const facts = new Map<string, AttemptFacts>()
-  const baseline = await runMutated({ ...runOptions, strict: true }, reporters, { facts })
+  const baseline = await runMutated({ ...runOptions, strict: true }, reporters, { facts, ...(watch === undefined ? {} : { watch }) })
   const tests = baseline.files.flatMap((file) => file.tests).filter((test) => test.setup !== true && test.status !== 'skipped' && onBrowsers(test, options.apps))
   const clean = tests.filter((test) => test.status === 'passed' && test.warning === undefined)
   const outcomes = new Map<string, VerifyMutant>()

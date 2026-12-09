@@ -1,10 +1,12 @@
 import type { Control } from '../../src/driver/playwright/tree.ts'
+import type { VerifyMutant, VerifyTest } from '../../src/protocol/verify.ts'
 import type { PageAudit, ScoreResult } from '../../src/runner/score.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { scorePage } from '../../src/runner/score.ts'
+import { scorePage, scoreSuite } from '../../src/runner/score.ts'
 
-// How `retest score` grades one page from what was counted on it: the parts, their rounding, and the fix lines.
+// How `retest score` grades one page from what was counted on it, and a suite from verify's result and its pages: the
+// parts, their rounding, and the fix lines.
 
 const url = 'http://127.0.0.1:4173/tasks'
 
@@ -112,5 +114,86 @@ describe('retest score grading', () => {
     assert.equal(scorePage({ ...clean, console: ['boom'] }, 95).exitCode, 1)
     assert.equal(scorePage({ ...clean, console: ['boom'] }, 93).exitCode, 0)
     assert.equal(scorePage(clean, 100).exitCode, 0)
+  })
+})
+
+// A test as verify reports it, at a line of its own, with mutants of the given outcomes.
+function verified(line: number, outcomes: readonly VerifyMutant['outcome'][], extra: Partial<VerifyTest> = {}): VerifyTest {
+  const mutants = outcomes.map((outcome, index): VerifyMutant => ({ name: index % 2 === 0 ? 'network-fail' : 'skip-action', outcome, ...(outcome === 'not_applicable' ? {} : { subject: index % 2 === 0 ? 'POST /api/tasks' : "getByRole('button', { name: 'Add' }).click()" }) }))
+  return { testId: `t${line}`, name: `test ${line}`, location: { file: 'tests/tasks.retest.ts', line, column: 1 }, baseline: 'passed', mutants, ...extra }
+}
+
+const other: PageAudit = { ...clean, url: 'http://127.0.0.1:4173/settings' }
+
+describe('retest score grading of a suite', () => {
+  test('strict tests that kill every mutant, on clean pages, score 100 with the app parts at 0.4 of their points', () => {
+    const result = scoreSuite([verified(3, ['killed', 'killed']), verified(9, ['not_applicable', 'not_applicable'])], [clean, other])
+    assert.deepEqual(result, {
+      mode: 'suite',
+      score: 100,
+      parts: [
+        { id: 'strict', points: 25, max: 25, facts: '2 of 2 tests strict' },
+        { id: 'kill-rate', points: 35, max: 35, facts: '2 of 2 mutants killed' },
+        { id: 'naming', points: 14, max: 14, facts: '6 of 6 controls named' },
+        { id: 'unique', points: 10, max: 10, facts: '6 of 6 named controls unique' },
+        { id: 'layout', points: 8, max: 8, facts: '8 of 8 checks clean' },
+        { id: 'runtime', points: 8, max: 8, facts: '0 uncaught errors, 0 console errors, 0 answers with a 5xx status' },
+      ],
+      pages: 2,
+      fixes: [],
+      exitCode: 0,
+    })
+  })
+
+  test('with no mutant that acted kill-rate is 0 on one line, and a mutant that ended in an error is a line of no points', () => {
+    // An outcome this version does not know, as a newer verify may answer, proves nothing either.
+    const errored: VerifyMutant = JSON.parse('{ "name": "skip-action", "outcome": "error" }')
+    const result = scoreSuite([verified(3, ['not_applicable']), { ...verified(9, ['not_applicable']), mutants: [errored] }], [clean])
+    assert.deepEqual(result.parts[1], { id: 'kill-rate', points: 0, max: 35, facts: 'nothing could be proven: no mutant acted, 1 ended in an error' })
+    assert.deepEqual(result.fixes, [
+      { points: 35, where: 'the suite', what: 'No mutant could act, since no test sends a write request or checks the page after an input step. Add a test that saves something and checks it.' },
+      { points: 0, where: 'tests/tasks.retest.ts:9', what: 'The skip-action mutant ended in an error, so it proved nothing. Run retest verify tests/tasks.retest.ts:9 to read why.' },
+    ])
+    assert.equal(result.score, 65)
+  })
+
+  test('the parts round and add up, and every lost point is on a fix line, ranked by points', () => {
+    const tests = [
+      verified(3, ['killed', 'survived'], { baseline: 'warned', warning: 'stale_check' }),
+      verified(9, ['survived', 'killed'], { raw: true }),
+      verified(15, ['killed', 'not_applicable']),
+      verified(21, [], { baseline: 'failed' }),
+    ]
+    const unnamed = { ...other, controls: [...clean.controls, control('button', ''), control('button', '')], console: ['boom'] }
+    const result = scoreSuite(tests, [clean, unnamed], 70)
+    // Strict: 2 of 4 tests, 12.5 rounds to 13. Kill-rate: 3 of 5 mutants. Naming: 2 of the 5 controls of one of two pages
+    // have no name, 14 times 0.8 is 11.2. Runtime: 1 of 3 checks on one of two pages, 8 times 5/6 rounds to 7.
+    assert.deepEqual(result.parts.map(({ points, facts }) => [points, facts]), [
+      [13, '2 of 4 tests strict, 1 failed'],
+      [21, '3 of 5 mutants killed'],
+      [11, '6 of 8 controls named'],
+      [10, '6 of 6 named controls unique'],
+      [8, '8 of 8 checks clean'],
+      [7, '0 uncaught errors, 1 console error, 0 answers with a 5xx status'],
+    ])
+    assert.equal(result.score, 70)
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.fixes.reduce((sum, fix) => sum + fix.points, 0), 100 - result.score)
+    assert.deepEqual(result.fixes.map(({ points, where }) => [points, where]), [
+      [7, 'tests/tasks.retest.ts:3'],
+      [7, 'tests/tasks.retest.ts:9'],
+      [6, 'tests/tasks.retest.ts:3'],
+      [6, 'tests/tasks.retest.ts:9'],
+      [3, other.url],
+      [1, other.url],
+    ])
+    // The survivors lead on points; of two lines with equal points, the one its part lists first stays first.
+    assert.deepEqual(result.fixes.slice(0, 2).map(({ what }) => what), [
+      'The test still passes when getByRole(\'button\', { name: \'Add\' }).click() sends nothing. Check what this step changes, not what the page showed before it.',
+      'The test still passes when POST /api/tasks answers 500. Check what the server kept, such as the record after a reload.',
+    ])
+    assert.equal(result.fixes[2]?.what, 'The test passed with the warning stale_check. Run it with retest run to read why, and fix it.')
+    assert.equal(result.fixes[3]?.what, 'The test uses { raw: true }, so no rule checks its steps. Write them with the test API.')
+    assert.equal(scoreSuite(tests, [clean, unnamed], 71).exitCode, 1)
   })
 })

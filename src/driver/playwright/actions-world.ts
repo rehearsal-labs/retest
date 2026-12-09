@@ -428,8 +428,8 @@ const engineSource = String.raw`(() => {
     }
     return false
   }
-  // The start of an element's tag, with the attributes that find it in the source.
-  const tagOf = (each) => '<' + each.localName + ['id', 'class', 'type', 'name'].flatMap((name) => (each.hasAttribute(name) ? [' ' + name + '="' + each.getAttribute(name) + '"'] : [])).join('') + '>'
+  // The start of an element's tag, with the attributes that find it in the source, in the source's order.
+  const tagOf = (each) => '<' + each.localName + [...each.attributes].filter(({ name }) => ['id', 'class', 'type', 'name'].includes(name)).map(({ name, value }) => ' ' + name + '="' + value + '"').join('') + '>'
   // A role and a text as Playwright reads them: a role's first word; a list's chosen options only; no frame's text.
   const roleOf = (each) => (each.getAttribute('role') || '').trim().split(/\s+/)[0]
   const lineText = (node) => {

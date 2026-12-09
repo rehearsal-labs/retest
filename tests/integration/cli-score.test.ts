@@ -6,7 +6,9 @@ import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCli, scratchFolder } from './cli-harness.ts'
+import { openApp } from './browser-harness.ts'
+import { configSource, runCli, scratchFolder, writeProject } from './cli-harness.ts'
+import { engineUnderTest } from './engines.ts'
 
 // `retest score <url>` against small local pages, in Chromium, from a folder whose config would fail if it were read.
 
@@ -134,7 +136,7 @@ describe('retest score <url>', () => {
     assert.ok(run.stdout.endsWith('\nFix the first line, then run the same retest score command again.\n'), run.stdout)
   })
 
-  test('a server that refuses the connection, a page that answers 404 and a file name each exit 2', async (t) => {
+  test('a server that refuses the connection and a page that answers 404 each exit 2', async (t) => {
     const site = await serve(t)
     const closed = await closedAddress()
     const unanswered = await score(t, [`${closed}/`])
@@ -144,8 +146,90 @@ describe('retest score <url>', () => {
     const missing = await score(t, [`${site}/missing`])
     assert.equal(missing.code, 2)
     assert.equal(missing.stderr, `error: Retest could not score ${site}/missing: The page answered 404, so there is no page to grade.\n`)
-    const file = await score(t, ['tests/tasks.retest.ts'])
-    assert.equal(file.code, 2)
-    assert.match(file.stderr, /retest score takes the address of a page, such as retest score http:\/\/localhost:3000/)
+  })
+})
+
+// A suite on the task app's notes page: an honest test, a hollow one that passes when the save fails, and a test that
+// ends on a page with two icon buttons that have no name.
+const suiteTests = `import { randomUUID } from 'node:crypto'
+import { expect, test } from 'retest'
+
+const add = async (page, note) => {
+  await page.goto('/notes')
+  await page.getByLabel('Note', { exact: true }).fill(note)
+  await page.getByRole('button', { name: 'Add to inbox' }).click()
+}
+
+test('shows the note the server saved', async ({ page }) => {
+  const note = \`Milk \${randomUUID().slice(0, 8)}\`
+  await add(page, note)
+  await expect(page.getByRole('status')).toHaveText(\`Saved \${note}\`)
+})
+
+test('shows the note before the server answers', async ({ page }) => {
+  const note = \`Eggs \${randomUUID().slice(0, 8)}\`
+  await add(page, note)
+  await expect(page.getByRole('listitem').filter({ hasText: note })).toBeVisible()
+})
+
+test('opens the tools', async ({ page }) => {
+  await page.goto('/notes/tools')
+  await expect(page.getByRole('heading', { name: 'Tools' })).toBeVisible()
+})
+`
+
+describe('retest score [files...]', () => {
+  test('a suite gets its strict and kill-rate parts from verify and its app parts from the pages its tests end on', async (t) => {
+    const app = await openApp(t)
+    const root = await writeProject(t, { 'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(app.url)}`)} } }`), 'tests/suite.retest.ts': suiteTests })
+    const env = engineUnderTest().environment
+    const hollow = `tests/suite.retest.ts:${suiteTests.split('\n').findIndex((line) => line.includes('before the server answers')) + 1}`
+    const tools = `${app.url}/notes/tools`
+
+    const scored = await runCli(t, ['score', 'tests/suite.retest.ts', '--json', '--min-score', '90'], { cwd: root, env })
+    assert.equal(scored.exit.code, 1, scored.stderr)
+    assert.deepEqual(json(scored.stdout), {
+      mode: 'suite',
+      score: 86,
+      parts: [
+        { id: 'strict', points: 25, max: 25, facts: '3 of 3 tests strict' },
+        { id: 'kill-rate', points: 26, max: 35, facts: '3 of 4 mutants killed' },
+        { id: 'naming', points: 9, max: 14, facts: '4 of 6 controls named' },
+        { id: 'unique', points: 10, max: 10, facts: '4 of 4 named controls unique' },
+        { id: 'layout', points: 8, max: 8, facts: '8 of 8 checks clean' },
+        { id: 'runtime', points: 8, max: 8, facts: '0 uncaught errors, 0 console errors, 0 answers with a 5xx status' },
+      ],
+      pages: 2,
+      fixes: [
+        { points: 9, where: hollow, what: 'The test still passes when POST /notes/api/inbox answers 500. Check what the server kept, such as the record after a reload.' },
+        { points: 5, where: tools, what: '2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Add an aria-label, a label or a data-testid.' },
+      ],
+      exitCode: 1,
+    })
+
+    const shown = await runCli(t, ['score', 'tests/suite.retest.ts', '--min-score', '80'], { cwd: root, env })
+    assert.equal(shown.exit.code, 0, shown.stderr)
+    assert.equal(shown.stdout, [
+      'retest score: 86 / 100 (test honesty 51/60, app testability 35/40)',
+      '',
+      'Test honesty',
+      '  Strict tests    25/25  3 of 3 tests strict',
+      '  Mutants killed  26/35  3 of 4 mutants killed',
+      '',
+      'App testability (2 pages)',
+      '  Named controls  9/14   4 of 6 controls named',
+      '  Unique names    10/10  4 of 4 named controls unique',
+      '  Layout          8/8    8 of 8 checks clean',
+      '  Runtime errors  8/8    0 uncaught errors, 0 console errors, 0 answers with a 5xx status',
+      '',
+      'Fix next:',
+      `  1. (+9 pts) ${hollow}: The test still passes when POST /notes/api/inbox answers 500. Check what the server kept, such as the record after a reload.`,
+      `  2. (+5 pts) ${tools}: 2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Add an aria-label, a label or a data-testid.`,
+      '',
+    ].join('\n'))
+
+    const both = await runCli(t, ['score', 'tests/suite.retest.ts', app.url], { cwd: root, env })
+    assert.equal(both.exit.code, 2)
+    assert.match(both.stderr, /retest score grades a page or test files, not both, so give it an address or files\./)
   })
 })
