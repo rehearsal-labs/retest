@@ -1170,6 +1170,16 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.equal(daemon.sent('devices.shutdown').length, 0)
   })
 
+  test('one process drives a device at a time: a second runtime on its serial is refused, naming the holder, until the first closes', androidHost, async (t) => {
+    const first = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.ok(first.ok, first.ok ? '' : first.failure.message)
+    const second = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.equal(second.ok ? '' : second.failure.message, `Another Retest process (pid ${process.pid}) drives the Android device emulator-5554, so this test did not run. Run one at a time on a device, or give each run its own.`)
+    await first.runtime.close(10_000)
+    const third = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.ok(third.ok, third.ok ? '' : third.failure.message)
+  })
+
   test('the APK is installed afresh through agent-device, and an install of another package is refused before any launch', androidHost, async (t) => {
     const daemon = new StandInDaemon({ booted: true })
     const started = await start(t, daemon, { serial: 'emulator-5554' })

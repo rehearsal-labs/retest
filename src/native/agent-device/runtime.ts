@@ -7,9 +7,10 @@ import type { NativeSessionOptions, ProcessReading } from '../session.ts'
 import type { RequestBounds } from '../webdriver-client.ts'
 import type { AgentDeviceTarget, ScreenCapture } from './interaction.ts'
 import type { AgentDeviceAnswer, AgentDeviceHost, AgentDevicePort, AgentDeviceStarter } from './package.ts'
+import type { ChildProcess } from 'node:child_process'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describeAndroidDevice } from '../../config/native-targets.ts'
@@ -17,6 +18,7 @@ import { Deadline } from '../../protocol/deadline.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
 import { sha256Hex } from '../../shared/sha256.ts'
+import { endHolder, holdKernelLock } from '../desktop-lock.ts'
 import { nativePins } from '../executors.ts'
 import { readAppBundle, runtimeIdentity } from '../identity.ts'
 import { worst } from '../input.ts'
@@ -59,7 +61,7 @@ type StartFailure = { readonly ok: false; readonly failure: Failure; readonly id
 
 type Platform =
   | { readonly kind: 'ios'; readonly udid: string; readonly folder: string; readonly exitHook: () => void }
-  | { readonly kind: 'android'; readonly serial: string; readonly folder: string; readonly bootedHere: boolean }
+  | { readonly kind: 'android'; readonly serial: string; readonly folder: string; readonly bootedHere: boolean; readonly lock: ChildProcess }
 
 /** The runtime of one agent-device target: its device, agent-device's daemon in this process, and the app it runs. */
 export class AgentDeviceRuntime {
@@ -221,6 +223,8 @@ export class AgentDeviceRuntime {
     if (this.#platform.kind === 'ios') problems.push(...(await this.#removeSimulator(this.#platform.udid, deadline)))
     await rm(this.#platform.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Retest could not remove agent-device's state folder ${this.#platform.folder}: ${errorMessage(error)}`))
     if (this.#platform.kind === 'ios') process.removeListener('exit', this.#platform.exitHook)
+    // A device this runtime could not close cleanly stays locked until this process ends.
+    else if (problems.length === 0) await endHolder(this.#platform.lock).catch((error: unknown) => problems.push(errorMessage(error)))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
   }
 
@@ -452,6 +456,8 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
     if (!again.ok || !again.device.booted) return giveUp({ class: 'setup_failed', message: options.redact(again.ok ? `The emulator ${wanted} did not come up after agent-device booted it.` : again.problem) }, again.ok ? again.device.serial : undefined)
     device = again.device
   }
+  const lock = await holdDeviceLock(device.serial, tools)
+  if (!lock.ok) return giveUp({ class: 'setup_failed', message: options.redact(lock.problem) })
   const android: AndroidDevice = { name: device.name, serial: device.serial, kind: device.kind, ...(device.model === undefined ? {} : { model: device.model }) }
   const bundle: AppBundle = { appPath: target.appPath, bundleId: target.package, name: target.package, executable: target.package, platforms: ['Android'], sha256: sha256Hex(apk) }
   const execution: NativeExecutionIdentity = {
@@ -462,7 +468,18 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
     executor,
   }
   const session = `retest-${process.pid}-${randomBytes(4).toString('hex')}`
-  return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'android', serial: device.serial, folder, bootedHere }, session, bundle, execution }) }
+  return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'android', serial: device.serial, folder, bootedHere, lock: lock.holder }, session, bundle, execution }) }
+}
+
+// One Retest process drives an Android device at a time, across every process on the machine: a kernel lock on its
+// serial, which the system lets go when the holding process ends, and which its holder names by writing its pid.
+async function holdDeviceLock(serial: string, tools: NativeTools): Promise<{ readonly ok: true; readonly holder: ChildProcess } | { readonly ok: false; readonly problem: string }> {
+  const path = join('/tmp', `retest-android-${serial.replace(/[^\w.-]/g, '_')}.lock`)
+  const held = await holdKernelLock({ path, tools, name: `lock on the Android device ${serial}` })
+  if (held.ok) return writeFile(path, String(process.pid)).then(() => held, () => held)
+  if (held.reason !== 'held') return { ok: false, problem: held.reason }
+  const pid = await readFile(path, 'utf8').catch(() => '')
+  return { ok: false, problem: `Another Retest process${/^\d+$/.test(pid) ? ` (pid ${pid})` : ''} drives the Android device ${serial}, so this test did not run. Run one at a time on a device, or give each run its own.` }
 }
 
 type ListedAndroid = { readonly name: string; readonly serial: string; readonly kind: 'emulator' | 'device'; readonly booted: boolean; readonly model?: string; readonly osVersion?: string }
