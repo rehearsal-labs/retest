@@ -1,21 +1,20 @@
 import type { CommandResult, Observation, PageObservation } from '../protocol/commands.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
-import type { LocatorCheckRecord } from '../protocol/locator-checks.ts'
 import type { ObservedFacts } from '../protocol/look-facts.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { isNavigationKind } from '../protocol/commands.ts'
 import { evaluationTextKeys, isEvaluationPart } from '../protocol/evaluation.ts'
 import { hostCheckRecordSchema } from '../protocol/host-check.ts'
-import { mapLocatorCheckText } from '../protocol/locator-checks.ts'
 import { locatorRecipeSchema } from '../protocol/locator.ts'
 import { cleanTitle, recordedTitle, titleReadLimit } from '../protocol/page-facts.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { normalizeText } from '../protocol/text.ts'
 
-type Scan = { text: string; held: string }
+type Scan = { text: string; held: string; replaced?: string }
 type Known = { value: string; placeholder: string }
+const basicAuth = /\b(Basic\s+)([A-Za-z0-9+/]{2,}={0,2})(?![A-Za-z0-9+/=])/gi
 
 // The text a page or a person can write a secret into: failure messages and details, what an assertion expected
 // and saw, what a look observed, every address, since a page puts what it was given into its path or query, what a
@@ -90,7 +89,7 @@ export class Redactor {
   }
 
   redact(text: string): string {
-    return this.active ? this.#scan(text, false).text : text
+    return this.active ? this.#scan(this.#redactBasic(text), false).text : text
   }
 
   /**
@@ -99,7 +98,7 @@ export class Redactor {
    */
   redactCut(text: string): string {
     if (!text.endsWith('…') || (text.length <= recordCut && !this.#holdsPlaceholder(text))) return this.redact(text)
-    const { text: kept, held } = this.scan(text.slice(0, -1), true)
+    const { text: kept, held } = this.scan(this.#redactBasic(text.slice(0, -1)), true)
     const owner = held.length < 3 || this.#placeholders.has(held) ? undefined : [...this.#names].find(([form]) => form.startsWith(held))?.[1]
     return `${kept}${owner === undefined ? held : secretPlaceholder(owner)}…`
   }
@@ -199,15 +198,6 @@ export class Redactor {
     return cleaned === undefined ? undefined : recordedTitle(this.redact(cleaned))
   }
 
-  /**
-   * A locator check with every value in its expected text redacted, as the parent records what it judged.
-   *
-   * @example redactor.redactCheck({ matcher: 'toHaveText', text: 'Hi hunter2' }) // { matcher: 'toHaveText', text: 'Hi {{password}}' }
-   */
-  redactCheck(check: LocatorCheckRecord): LocatorCheckRecord {
-    return mapLocatorCheckText(check, (text) => this.redact(text))
-  }
-
   /** An observation with the page text in it redacted, as the test process receives one, a check's and a read's text facts included. */
   redactObservation(observation: Observation): Observation {
     const { text, value, items, near, facts } = observation
@@ -221,11 +211,11 @@ export class Redactor {
     }
   }
 
-  // An attribute, a style property, an id, a class attribute, an element's text and a field's value can hold what was
-  // typed, as any text of the page can.
+  // An attribute, a style property, an id, a class attribute, an element's text, a field's value and an ARIA tree can
+  // hold what was typed, as any text of the page can.
   #redactFacts(facts: ObservedFacts): ObservedFacts {
     const redactOrNone = (text: string | null): string | null => (text === null ? null : this.redact(text))
-    const { attribute, css, id, classes, textContent, innerText, inputValue, texts } = facts
+    const { attribute, css, id, classes, textContent, innerText, inputValue, texts, aria } = facts
     return {
       ...facts,
       ...(attribute === undefined ? {} : { attribute: redactOrNone(attribute) }),
@@ -236,6 +226,7 @@ export class Redactor {
       ...(innerText === undefined ? {} : { innerText: redactOrNone(innerText) }),
       ...(inputValue === undefined ? {} : { inputValue: redactOrNone(inputValue) }),
       ...(texts === undefined ? {} : { texts: texts.map((each) => this.redact(each)) }),
+      ...(aria === undefined ? {} : { aria: this.redact(aria) }),
     }
   }
 
@@ -249,19 +240,32 @@ export class Redactor {
     return this.active ? this.#scan(text, holding) : { text, held: '' }
   }
 
+  // A Basic auth token carries `user:secret` in base64, whose byte alignment shifts the secret's own base64 bytes.
+  #redactBasic(text: string): string {
+    if (!this.active) return text
+    return text.replace(basicAuth, (match, prefix: string, token: string) => {
+      if (token.length < 4) return match
+      const decoded = Buffer.from(token, 'base64').toString('utf8')
+      const { replaced } = this.#scan(decoded, false)
+      return replaced === undefined ? match : `${prefix}${replaced}`
+    })
+  }
+
   // A placeholder already in the text is copied as it is, unless a longer value starts at the same place.
   #scan(text: string, holding: boolean): Scan {
     let redacted = ''
+    let replaced: string | undefined
     let index = 0
     while (index < text.length) {
       const candidates = this.#byFirst.get(text.charAt(index)) ?? []
       if (holding && candidates.some(({ value }) => value.length > text.length - index && value.startsWith(text.slice(index)))) {
-        return { text: redacted, held: text.slice(index) }
+        return { text: redacted, held: text.slice(index), ...(replaced === undefined ? {} : { replaced }) }
       }
       const found = candidates.find(({ value }) => text.startsWith(value, index))
       const placeholder = this.#placeholderAt(text, index)
       if (found !== undefined && found.value.length >= (placeholder?.length ?? 0)) {
         redacted += found.placeholder
+        replaced ??= found.placeholder
         index += found.value.length
       } else {
         const kept = placeholder ?? text.charAt(index)
@@ -269,7 +273,7 @@ export class Redactor {
         index += kept.length
       }
     }
-    return { text: redacted, held: '' }
+    return { text: redacted, held: '', ...(replaced === undefined ? {} : { replaced }) }
   }
 
   #placeholderAt(text: string, index: number): string | undefined {
@@ -299,16 +303,18 @@ export class Redactor {
    * A look at the page as the parent judges it and the test process receives it: its whole address and title with
    * every value in them redacted, and the title cleaned as every title is but not cut, so a check compares all the page
    * showed. A part the page held more of than Retest read keeps back a tail that may begin a value. `hidden` names each
-   * part that holds a placeholder, where a negation cannot tell what the page showed.
+   * part that holds a placeholder, where a negation cannot tell what the page showed. Each request's address, header
+   * values, body and failure are redacted too, so a secret in them matches by its placeholder.
    *
    * @example redactor.redactPageLook({ url: 'https://app.test/reset?token=hunter2', title: 'Reset' }).hidden // ['url']
    */
-  redactPageLook({ url, title, cut = [] }: PageObservation): PageObservation {
+  redactPageLook({ url, title, cut = [], requests }: PageObservation): PageObservation {
     const address = url === null ? null : this.scan(url, cut.includes('url')).text
     const cleaned = title === null ? undefined : cleanTitle(this.scan(title, cut.includes('title')).text)
     const shown = title === null ? null : cleaned === undefined ? '' : this.redact(cleaned)
     const hidden = [...(address !== null && this.#holdsPlaceholder(address) ? ['url' as const] : []), ...(shown !== null && this.#holdsPlaceholder(shown) ? ['title' as const] : [])]
-    return { url: address, title: shown, ...(cut.length === 0 ? {} : { cut }), ...(hidden.length === 0 ? {} : { hidden }) }
+    const sent = requests?.map((request) => ({ ...request, url: this.redact(request.url), headers: Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, this.redact(value)])), ...(request.body === undefined ? {} : { body: this.redactCut(request.body) }), ...(request.failed === undefined ? {} : { failed: this.redact(request.failed) }) }))
+    return { url: address, title: shown, ...(cut.length === 0 ? {} : { cut }), ...(hidden.length === 0 ? {} : { hidden }), ...(sent === undefined ? {} : { requests: sent }) }
   }
 
   #holdsPlaceholder(text: string): boolean {
@@ -324,7 +330,6 @@ export class Redactor {
     if (typeof detail === 'string') return this.redact(detail)
     return detail !== null && typeof detail === 'object' ? { ...detail, text: this.redact(detail.text) } : detail
   }
-
 }
 
 // A host check is recorded in its events, in `run.started` and in the result, and a locator in every event about
@@ -345,11 +350,15 @@ const fragmentSet = new Set([...' "<>`'])
  * `encodeURI`, a form submission and the URL standard's path, query and fragment write it, each also with
  * lowercase hex. A value a test writes inside a regular expression, as a route's pattern, is written with its special
  * characters escaped, and its slashes too in a literal's source, so those forms are kept as well. So are its base64 and
- * base64url forms. A form that equals an earlier one is left out.
+ * base64url forms, and the forms Playwright's ARIA tree writes: its whitespace joined, in double quotes escaped as JSON,
+ * and inside a key YAML single-quotes. So is the value escaped as JSON, as a request's JSON body writes a value with a
+ * line break. A form that equals an earlier one, or is empty, is left out.
  *
  * @example writtenForms('a b') // ['a b', 'a%20b', 'a+b', 'YSBi']
  */
 function writtenForms(value: string): string[] {
+  const joined = value.replace(/\s+/g, ' ').trim()
+  const quoted = JSON.stringify(joined).slice(1, -1)
   const encoded = [
     encodeURIComponent(value),
     encodeURI(value),
@@ -361,7 +370,7 @@ function writtenForms(value: string): string[] {
   const lowered = encoded.map((form) => form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()))
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const coded = [Buffer.from(value).toString('base64'), Buffer.from(value).toString('base64url')]
-  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded])]
+  return [...new Set([value, ...encoded, ...lowered, escaped, escaped.replaceAll('/', '\\/'), ...coded, joined, quoted, quoted.replaceAll("'", "''"), JSON.stringify(value).slice(1, -1)])].filter((form) => form !== '')
 }
 
 function percentEncode(value: string, set: ReadonlySet<string>): string {

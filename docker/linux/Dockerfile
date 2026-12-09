@@ -1,6 +1,7 @@
-# Retest's own checks on Linux: Node.js 24 on Debian 13 with Google Chrome, Debian's Chromium and Playwright's builds,
-# run as a non-root user with Chrome's sandbox on. Start it with docker/linux/run.sh, which passes the seccomp profile,
-# --init and --cap-drop ALL; docs/guide.md explains them.
+# Retest's own test image, for Retest's checks on Linux: Node.js 24 on Debian 13 with Google Chrome, Debian's Chromium
+# and Playwright's builds, run as a non-root user with Chrome's sandbox on. It is not a base for a project's tests; the
+# Dockerfile for those is in docs/ci.md, "Run in a Docker container", which also explains the seccomp profile, --init
+# and --cap-drop ALL. In Retest's repository, docker/linux/run.sh builds this image and starts it with those three.
 FROM node:24-trixie-slim
 
 # Google Chrome is the browser chrome() finds, and Debian's Chromium is the second, plain Chromium build the
@@ -19,8 +20,8 @@ WORKDIR /home/node/retest
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-# Playwright's own Chromium, Firefox and WebKit builds and the system libraries they need, as retest install installs
-# them. A chromium() target with no executablePath runs Playwright's Chromium, and its headless shell when headless;
+# Playwright's own Chromium, Firefox and WebKit builds and the system libraries they need, as retest install --headed
+# installs them. A chromium() target with no executablePath runs Playwright's Chromium, and its headless shell when headless;
 # both are linked at fixed paths for the tests that compare the shell with Chromium.
 USER root
 RUN npx playwright install-deps chromium firefox webkit && rm -rf /var/lib/apt/lists/*

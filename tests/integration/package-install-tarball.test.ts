@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { FixtureProxy } from '../../fixtures/proxy/server.ts'
-import type { TaskApp, TaskAppOptions } from '../../fixtures/task-app/server.ts'
+import type { FixtureProxy } from '../fixtures/proxy/server.ts'
+import type { TaskApp, TaskAppOptions } from '../fixtures/task-app/server.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { HostRun, Packed, StartedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
@@ -9,8 +9,8 @@ import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { PROXY_HEADER, startProxy } from '../../fixtures/proxy/server.ts'
-import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
+import { PROXY_HEADER, startProxy } from '../fixtures/proxy/server.ts'
+import { TASK_APP_PASSWORD } from '../fixtures/task-app/sign-in.ts'
 import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { relativePosixPath } from '../../src/shared/posix-path.ts'
@@ -50,7 +50,7 @@ import {
 // subpath exports, `retest init`, registered consumer TypeScript 6 & 7 typechecking and CLI/programmatic runs,
 // wave-1 type exports & key/choice/scroll CLI execution, host-style runner (examples/host/host.ts), and examples/tasks.
 
-const packageName = '@rehearsal-labs/retest'
+const packageName = 'retest'
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`
 
 function snapshot(root: string): Record<string, string> {
@@ -398,7 +398,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     const empty = join(root, 'empty')
     await mkdir(empty)
     const [retest, ...before] = installedRetest(tools)
-    const init = await runProgram(retest, [...before, 'init', '--yes', '--no-install'], empty, { ...environmentOutsideJob(), NO_COLOR: '1' })
+    const init = await runProgram(retest, [...before, 'init', '--yes', '--no-install', '--no-mcp'], empty, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(init, 'retest init --yes --no-install')
     assert.deepEqual(
       Object.keys(snapshot(empty)),
@@ -409,7 +409,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
       private: true,
       type: 'module',
       scripts: { 'test:e2e': 'retest run', 'typecheck:e2e': 'tsc -p tests/tsconfig.json' },
-      devDependencies: { '@rehearsal-labs/retest': 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' },
+      devDependencies: { retest: 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' },
     })
     assert.deepEqual(JSON.parse(readFileSync(join(empty, 'tests/tsconfig.json'), 'utf8')), {
       compilerOptions: {
@@ -428,7 +428,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
       include: ['../retest.config.ts', '**/*'],
     })
     assert.equal(readFileSync(join(empty, '.gitignore'), 'utf8'), '.retest/\n')
-    assert.match(readFileSync(join(empty, 'retest.config.ts'), 'utf8'), /declare module '@rehearsal-labs\/retest' \{\n {2}interface Register \{\n {4}config: typeof config/)
+    assert.match(readFileSync(join(empty, 'retest.config.ts'), 'utf8'), /declare module 'retest' \{\n {2}interface Register \{\n {4}config: typeof config/)
     assert.match(init.stdout, /\n {4}npm install +install the packages in package\.json\n/)
   })
 
@@ -436,7 +436,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     const app = await openApp(t)
     const initialized = await project('initialized', {})
     const [bin, ...before] = installedRetest(initialized)
-    const first = await runProgram(bin, [...before, 'init', '--yes', '--no-install', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
+    const first = await runProgram(bin, [...before, 'init', '--yes', '--no-install', '--no-mcp', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(first, 'retest init --yes --no-install --ci github')
     for (const path of ['retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json', '.github/workflows/retest.yml', '.gitignore']) {
       assert.match(first.stdout, new RegExp(`created +${path.replaceAll('.', '\\.')}`))
@@ -449,7 +449,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     assert.match(config, /web: chrome\(\{\n {6}baseUrl: 'http:\/\/localhost:3000',/)
 
     const written = snapshot(initialized)
-    const second = await runProgram(bin, [...before, 'init', '--yes', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
+    const second = await runProgram(bin, [...before, 'init', '--yes', '--no-mcp', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(second, 'a second retest init')
     assert.deepEqual(snapshot(initialized), written)
     assert.doesNotMatch(second.stdout, /created|updated/)
@@ -461,7 +461,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     const run = await runRetest(t, { files: [], cwd: initialized, browser: false, command: [bin, ...before], baseUrl: app.url })
     assert.equal(run.exit.code, 0, run.stderr)
     assertStdoutIsEvents(run)
-    assert.equal(testNamed(run, 'shows the home page').status, 'passed')
+    assert.equal(testNamed(run, 'loads the home page').status, 'passed')
 
     await writeFiles(initialized, { 'tests/governed.retest.ts': `import { test } from '${packageName}'\nimport { gone } from './gone'\n\ntest('never loads', async () => {\n  gone()\n})\n` })
     const listed = await runProgram(bin, [...before, 'list', 'tests/governed.retest.ts'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
@@ -781,6 +781,6 @@ test('examples/tasks passes against the task app on two browsers and two emulate
     ],
   )
   const ambiguous = tests.find((each) => each.name === 'lists the buttons whose names contain "save"')
-  assert.equal(ambiguous?.failure?.message, "getByRole('button', { name: 'Delete' }) matched 2 elements, and toHaveText needs exactly one.")
+  assert.equal(ambiguous?.failure?.message, 'getByRole(\'button\', { name: \'Delete\' }) matched 2 elements, and toHaveText needs exactly one. Their texts are "shown" and "inert".')
   assert.deepEqual(filesHolding(run.output, TASK_APP_PASSWORD), [])
 })

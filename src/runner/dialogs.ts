@@ -7,7 +7,6 @@ import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { ChildMessage, ParentMessage } from '../protocol/messages.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import { notSupported, undeclared } from '../driver/capabilities.ts'
-import { smallestBudget } from '../protocol/deadline.ts'
 import { dialogTextLimit, unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, truncateText, withLocation } from '../protocol/failures.ts'
@@ -111,7 +110,7 @@ export class TestDialogs {
     if (message.request.kind === 'wait' && message.request.waitForEvent === true && page.waitsForEvents !== true) return this.#refuse(id, withLocation(eventWaitRefused('dialog', page.capabilities), location))
     const stop = new AbortController()
     const remaining = this.#host.remainingMs()
-    const arming = page.armDialog(remaining === undefined ? message.timeoutMs : Math.max(1, smallestBudget(message.timeoutMs, remaining)), stop.signal)
+    const arming = page.armDialog(remaining === undefined ? message.timeoutMs : Math.max(1, Math.min(message.timeoutMs, remaining)), stop.signal)
     if (!arming.ok) return this.#refuse(id, withLocation(arming.failure, location))
     const waiting: Waiting = { stop, stoppedByTest: false }
     this.#waits.set(id, waiting)
@@ -154,7 +153,7 @@ export class TestDialogs {
     if (given === undefined || given.app !== message.app) return this.#host.violation(`answered the dialog ${JSON.stringify(request.dialog)}, which Retest did not give it on ${message.app}`)
     this.#given.delete(request.dialog)
     const page = this.#host.page(given.app)
-    const timeoutMs = Math.max(1, smallestBudget(message.timeoutMs, this.#host.remainingMs() ?? message.timeoutMs))
+    const timeoutMs = Math.max(1, Math.min(message.timeoutMs, this.#host.remainingMs() ?? message.timeoutMs))
     const reply = { accept: request.accept, ...(request.promptText === undefined ? {} : { promptText: request.promptText }) }
     const answered = (await page?.answerDialog?.(given.pageId, reply, timeoutMs)) ?? { ok: false as const, failure: failure('session_lost', 'The page that showed the dialog is gone.') }
     if (!answered.ok) return this.#refuse(id, withLocation(answered.failure, location))

@@ -1,5 +1,5 @@
 import { describeDragArguments, dragThroughSchema, type DragThrough } from './drag.ts'
-import { failureSchema, type Failure } from './failures.ts'
+import { failureSchema, truncateText, type Failure } from './failures.ts'
 import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileRecord, type InputFileRecord } from './files.ts'
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
@@ -13,7 +13,8 @@ import { parse, s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
-import { shorten } from './text.ts'
+import { sentRequestSchema, type SentRequest } from './sent-requests.ts'
+import { normalizeText, shorten } from './text.ts'
 
 /** What `fill` types: the text itself, or a secret or a code from an inbox, which the parent resolves. */
 export type FillValue = string | SecretRef | InboxCodeRef
@@ -21,12 +22,12 @@ export type FillValue = string | SecretRef | InboxCodeRef
 /** Where `goto` goes: an address, or a link from an inbox, which the parent resolves. */
 export type GotoTarget = string | InboxLinkRef
 
-/** How `keyboard.down` and `keyboard.up` move one key (C-023). */
+/** How `keyboard.down` and `keyboard.up` move one key. */
 export const keyStrokes = ['down', 'up'] as const
 
 export type KeyStroke = (typeof keyStrokes)[number]
 
-/** How the page's keyboard puts text in (C-023): key by key, as `keyboard.type`, or at once, as `keyboard.insertText`. */
+/** How the page's keyboard puts text in: key by key, as `keyboard.type`, or at once, as `keyboard.insertText`. */
 export const typedAs = ['keys', 'text'] as const
 
 export type TypedAs = (typeof typedAs)[number]
@@ -63,7 +64,7 @@ export type ApiResponseRecord = { url: string; status: number; statusText: strin
 export type PageCommand =
   /**
    * `waitUntil` is the load state a navigation waits for, when the test named one other than `load`, and `referer` the
-   * `Referer` a `goto` sends, when the test gave one (C-065).
+   * `Referer` a `goto` sends, when the test gave one.
    */
   | { kind: 'goto'; url: GotoTarget; waitUntil?: LoadState; referer?: string }
   | { kind: 'reload'; waitUntil?: LoadState }
@@ -71,25 +72,25 @@ export type PageCommand =
   | { kind: 'goForward'; waitUntil?: LoadState }
   /**
    * A fill, or with `sequentially` the value typed key by key at the caret, as `pressSequentially` types it, `delay`
-   * milliseconds each key is held (C-023).
+   * milliseconds each key is held.
    */
   | { kind: 'fill'; locator: LocatorRecipe; value: FillValue; sequentially?: true; delay?: number }
   /**
-   * A click with the pointer options the test gave (C-017): `clickCount` 2 is a double click, and `method: 'dblclick'`
-   * says the test wrote `dblclick()` (C-024); `position` presses a point of the element (C-025).
+   * A click with the pointer options the test gave: `clickCount` 2 is a double click, and `method: 'dblclick'`
+   * says the test wrote `dblclick()`; `position` presses a point of the element.
    */
   | ({ kind: 'click'; locator: LocatorRecipe; method?: 'dblclick' } & PointerOptions)
   | ({ kind: 'tap'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
   | ({ kind: 'hover'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
   /**
-   * A key, and with `delay` the milliseconds between its press and its release (C-022). On the page's keyboard alone
-   * (C-023): `stroke` holds the key down or lets it up, as `keyboard.down` and `keyboard.up`; `typed` takes `key` as
+   * A key, and with `delay` the milliseconds between its press and its release. On the page's keyboard alone:
+   * `stroke` holds the key down or lets it up, as `keyboard.down` and `keyboard.up`; `typed` takes `key` as
    * text, typed key by key (`keys`, `keyboard.type`) or put in at once (`text`, `keyboard.insertText`).
    */
   | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number; stroke?: KeyStroke; typed?: TypedAs }
-  /** Options chosen with keys; `method: 'selectOption'` for Playwright's forms, whose answer names the values chosen (C-020). */
+  /** Options chosen with keys; `method: 'selectOption'` for Playwright's forms, whose answer names the values chosen. */
   | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true; method?: 'selectOption' }
-  /** A tick or an untick; `method: 'setChecked'` says the test wrote `setChecked(true)` or `setChecked(false)` (C-018). */
+  /** A tick or an untick; `method: 'setChecked'` says the test wrote `setChecked(true)` or `setChecked(false)`. */
   | ({ kind: 'check'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
   | ({ kind: 'uncheck'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
   | { kind: 'scroll'; locator?: LocatorRecipe; x: number; y: number }
@@ -113,8 +114,8 @@ export type PageCommand =
   /** Changes the size of the open page's viewport, in CSS pixels, as Playwright's `page.setViewportSize` does. */
   | { kind: 'setViewportSize'; width: number; height: number }
   /**
-   * `clear` empties a field as `fill('')` does, through the same guard (C-070). `focus` moves the keyboard focus onto an
-   * element a person could reach, and `blur` takes it off the element (C-070b, R7). `scrollIntoView` scrolls the page
+   * `clear` empties a field as `fill('')` does, through the same guard. `focus` moves the keyboard focus onto an
+   * element a person could reach, and `blur` takes it off the element (R7). `scrollIntoView` scrolls the page
    * until the element is in view, as Playwright's `scrollIntoViewIfNeeded` does.
    */
   | { kind: 'clear'; locator: LocatorRecipe }
@@ -128,7 +129,11 @@ export type PageCommand =
   | { kind: 'storage'; method: (typeof storageMethods)[number]; args?: string }
   /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts; near?: true }
-  | { kind: 'observePage'; after?: ObserveAfter; check?: true }
+  /**
+   * `requests` also reads the requests the page, or every page of its browser context, sent, for `toHaveSent`, and
+   * `allHeaders` the headers the browser added, such as cookies, of each request whose answer came.
+   */
+  | { kind: 'observePage'; after?: ObserveAfter; check?: true; requests?: 'page' | 'context'; allHeaders?: true }
   /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
   | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[]; after?: ObserveAfter; check?: true }
   /**
@@ -154,7 +159,7 @@ export type ActionKind = Exclude<PageCommand['kind'], 'observe' | 'observePage' 
 export type NavigationKind = Extract<ActionKind, 'goto' | 'reload' | 'goBack' | 'goForward'>
 
 /** The kinds of command that open a document. */
-export const navigationKinds: readonly NavigationKind[] = ['goto', 'reload', 'goBack', 'goForward']
+const navigationKinds: readonly NavigationKind[] = ['goto', 'reload', 'goBack', 'goForward']
 
 /**
  * Whether a command's kind opens a document, as `goto` does.
@@ -170,6 +175,17 @@ export const observedItemLimit = 100
 
 /** One match as an observation lists it. */
 export type ObservedItem = { text: string; visible: boolean }
+
+/**
+ * The texts of the first three matches of a look that found several, each cut short, as a sentence after a space.
+ *
+ * @example describeMatches([{ text: 'Tasks', visible: true }, { text: 'Saved tasks', visible: true }]) // ' Their texts are "Tasks" and "Saved tasks".'
+ */
+export function describeMatches(items: readonly ObservedItem[]): string {
+  const shown = items.slice(0, 3).map(({ text }) => truncateText(normalizeText(text), 40)).map(({ text, truncated }) => `${JSON.stringify(text)}${truncated ? '…' : ''}`)
+  if (shown.length < 2) return ''
+  return ` ${items.length > 3 ? 'The first three texts are' : 'Their texts are'} ${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}.`
+}
 
 /**
  * What `observe` saw. `visible`, `text`, `value`, `checked` and `enabled` are null unless exactly one element
@@ -203,9 +219,10 @@ export type PageLookPart = 'url' | 'title'
  * What `observePage` saw: the page's whole address and its title, as the page has them, each read up to
  * `titleReadLimit` code units, until the parent redacts both and cleans the title. Each is null when the page has
  * none, and the title while another document is on its way. `cut` names each part the page held more of than Retest
- * read, and `hidden`, which only the parent sets, each part that holds the placeholder of a secret it hid.
+ * read, and `hidden`, which only the parent sets, each part that holds the placeholder of a secret it hid. `requests` holds
+ * the requests a look that asked for them read, oldest first.
  */
-export type PageObservation = { url: string | null; title: string | null; cut?: PageLookPart[]; hidden?: PageLookPart[] }
+export type PageObservation = { url: string | null; title: string | null; cut?: PageLookPart[]; hidden?: PageLookPart[]; requests?: SentRequest[] }
 
 /**
  * The answer to a page command. After `goto`, `reload`, `goBack` or `goForward`, `url` is the final page's origin and
@@ -343,7 +360,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('request'), method: s.string(), url: s.string(), options: s.optional(requestOptionsSchema) }),
   s.object({ kind: s.literal('storage'), method: s.enum(storageMethods), args: s.optional(s.string()) }),
   s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema), near: s.optional(s.literal(true)) }),
-  s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
+  s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)), requests: s.optional(s.enum(['page', 'context'])), allHeaders: s.optional(s.literal(true)) }),
   s.object({
     kind: s.literal('observeLayout'),
     locator: s.optional(locatorRecipeSchema),
@@ -420,11 +437,12 @@ export const observationSchema: Schema<Observation> = s.object({
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
 
-export const pageObservationSchema: Schema<PageObservation> = s.object({
+const pageObservationSchema: Schema<PageObservation> = s.object({
   url: s.nullable(s.string()),
   title: s.nullable(s.string()),
   cut: s.optional(s.array(pageLookPartSchema)),
   hidden: s.optional(s.array(pageLookPartSchema)),
+  requests: s.optional(s.array(sentRequestSchema)),
 })
 
 const page = s.optional(pageFactsSchema)
@@ -615,8 +633,8 @@ export function commandLocators(command: PageCommand): LocatorRecipe[] {
 }
 
 /**
- * The command with each test id step of every locator it carries reading `attribute`, the config's `testIdAttribute`
- * (C-004); the command itself for the default attribute. The runner writes it in for a web page before its own checks,
+ * The command with each test id step of every locator it carries reading `attribute`, the config's `testIdAttribute`;
+ * the command itself for the default attribute. The runner writes it in for a web page before its own checks,
  * so they see the attribute the driver will read.
  *
  * @example withTestIdAttributeIn({ kind: 'click', locator: { by: 'testId', value: 'save' } }, 'data-test').locator // { by: 'testId', value: 'save', attribute: 'data-test' }

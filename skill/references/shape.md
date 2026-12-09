@@ -1,10 +1,10 @@
 # The shape of a test
 
 A test is one file ending in `.retest.ts`. It does what a person would do, and ends with a check of
-what that person should see. It imports what it uses from `@rehearsal-labs/retest`.
+what that person should see. It imports what it uses from `retest`.
 
 ```ts
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test('pays for a cart', async ({ page }) => {
   await page.goto('/sign-in')
@@ -29,7 +29,11 @@ test('pays for a cart', async ({ page }) => {
 - Finders: `getByRole(role, { name })`, `getByLabel`, `getByText`, `getByPlaceholder`, `getByTestId`, and `locator(css)` with CSS only.
 - Actions: `click`, `fill`, `press`, `select`, `check`, `uncheck`, `hover`, `scroll`, `goBack`.
 - Checks on a locator: `toBeVisible`, `toBeHidden`, `toHaveText`, `toContainText`, `toHaveValue`,
-  `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`.
+  `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`,
+  and `toHaveSent({ method: 'POST', url: '/api/cart', body: { id: 'lamp' }, status: 201 })` for a request it sent.
+- `toMatchAriaSnapshot(tree | 'name')` compares the whole accessibility tree, on a page or a locator.
+  A locator in a phone or Mac app takes it too. A person runs `retest run --update-snapshots` locally to write a named one, never an agent fixing a red test.
+- On Android, finders search only the app's own elements. The status bar and the notification shade stay out.
 - `secret('password')` names a secret the config defines. The test never holds its value.
 - A wait wraps the action that causes it: `page.dialog(() => …)`, `page.popup`, `page.fileChooser`, `page.download`.
 - `inbox(name)` reads an inbox the config declares, and hands on a code or link the test never holds:

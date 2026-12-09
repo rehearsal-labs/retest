@@ -1,6 +1,6 @@
-import { app, chrome, chromium, defineConfig, env } from '@rehearsal-labs/retest'
+import { app, chrome, chromium, defineConfig, env } from 'retest'
 
-// Every app opens the task app from fixtures/task-app. Start it with `node fixtures/task-app/cli.ts` and put
+// Every app opens the task app from tests/fixtures/task-app. Start it with `node tests/fixtures/task-app/cli.ts` and put
 // the address it prints in TASK_APP_URL.
 const baseUrl = process.env['TASK_APP_URL'] ?? 'http://127.0.0.1:4173'
 
@@ -9,7 +9,7 @@ const config = defineConfig({
     // Two people on the same site: each role gets a browser context, and so a session, of its own.
     web: chrome({ baseUrl }),
     admin: chrome({ baseUrl }),
-    // A test that uses this app runs twice: in Google Chrome, and in Playwright's Chromium, which retest install chromium installs.
+    // A test that uses this app runs twice: in Google Chrome, and in Playwright's Chromium headless shell, which retest install chromium installs.
     desktop: app({ baseUrl, targets: { chrome: chrome(), chromium: chromium() } }),
     // Emulated phones in desktop Chrome: their screen, touch and user agent, not the real devices.
     phone: app({ baseUrl, targets: { pixel: chrome({ emulate: 'Pixel 9' }), iphone: chrome({ emulate: 'iPhone 17' }) } }),
@@ -31,7 +31,7 @@ const config = defineConfig({
 export default config
 
 // Lets every test file see the app names, secrets, tags, states and locks above.
-declare module '@rehearsal-labs/retest' {
+declare module 'retest' {
   interface Register {
     config: typeof config
   }

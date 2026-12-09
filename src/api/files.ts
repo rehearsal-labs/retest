@@ -76,7 +76,7 @@ class AppDownload implements Download {
     const location = run.location()
     const read = readCallOptions(method, options)
     if (!read.ok) throw misuse(read.problem, run)
-    // Its own `{ timeout }`, or the page's default time, sets its time, inside the test's time (C-169).
+    // Its own `{ timeout }`, or the page's default time, sets its time, inside the test's time.
     const timeoutMs = read.timeoutMs ?? run.defaultTime(this.#page.app, 'action') ?? run.timeouts.navigation
     return run.awaitFiles({ label, request: { kind: 'saved', download: this.#download }, location, timeoutMs }, (answer) => {
       if (answer.kind !== 'saved') throw new Error(`Retest answered a wait for a saved download with ${answer.kind}`)
@@ -131,7 +131,7 @@ export type FilesWait = { readonly label: string; readonly location: SourceLocat
 /**
  * Arms the app's page for the next file picker it opens and gives the picker: with `action`, which it runs once the
  * parent waits, as `page.fileChooser()` does; without one, set up before the action, as `page.waitForEvent('filechooser')`
- * does, which only the Playwright driver serves (C-032).
+ * does, which only the Playwright driver serves.
  *
  * @example const chooser = await awaitChooser(page, { label: "page.waitForEvent('filechooser')", location, timeoutMs: 5000 })
  */
@@ -146,7 +146,7 @@ export function awaitChooser(page: PageTarget, wait: FilesWait, action?: () => u
 /**
  * Arms the app's page for the next download it begins and gives the download: with `action`, as `page.download()` does;
  * without one, set up before the action, as `page.waitForEvent('download')` does, which only the Playwright driver
- * serves (C-032).
+ * serves.
  *
  * @example const download = await awaitDownload(page, { label: "page.waitForEvent('download')", location, timeoutMs: 5000 })
  */
@@ -159,7 +159,7 @@ export function awaitDownload(page: PageTarget, wait: FilesWait, action?: () => 
 }
 
 // A wait's own `{ timeout }`, or the page's default time, sets its time, longer or shorter than the action budget, inside
-// the test's time (C-169).
+// the test's time.
 function actionBudget(run: TestRun, app: string, method: string, options: unknown): number {
   const read = readCallOptions(method, options)
   if (!read.ok) throw misuse(read.problem, run)
@@ -202,7 +202,7 @@ function readInputFile(item: unknown, folder: string): InputFileRecord | string 
   const { name, mimeType, content, buffer } = Object.fromEntries(given)
   if (typeof name !== 'string') return `takes a file's name as text, received ${formatValue(name)}.`
   if (mimeType !== undefined && typeof mimeType !== 'string') return `takes mimeType as text, such as 'text/plain', received ${formatValue(mimeType)}.`
-  // C-029: `buffer` is Playwright's name for the bytes; a file takes one or the other.
+  // `buffer` is Playwright's name for the bytes; a file takes one or the other.
   if (content !== undefined && buffer !== undefined) return `takes a file's bytes as content or as buffer, not both, received both for ${JSON.stringify(name)}.`
   if (buffer !== undefined) return buffer instanceof Uint8Array ? { name, ...(mimeType === undefined ? {} : { mimeType }), base64: Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString('base64') } : `takes a file's buffer as bytes, such as Buffer.from('hello'), received ${formatValue(buffer)}.`
   const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content instanceof Uint8Array ? Buffer.from(content.buffer, content.byteOffset, content.byteLength) : undefined
@@ -211,6 +211,6 @@ function readInputFile(item: unknown, folder: string): InputFileRecord | string 
 }
 
 // Playwright's members of a download and a file picker that Retest leaves out fail by name where they are used, and
-// stay out of the types (left-out.ts, C-030).
+// stay out of the types (left-out.ts).
 refuseLeftOut(AppDownload.prototype, 'download')
 refuseLeftOut(AppFileChooser.prototype, 'fileChooser')

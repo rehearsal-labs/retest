@@ -49,7 +49,7 @@ describe('shared locks', () => {
 
   function asker(locks: SharedLocks, granted: Granted[]) {
     return (holder: string, names: readonly string[], position: number, stopped: Promise<void> = never): Promise<LockLease | undefined> => {
-      const asked = locks.acquire({ names, position, holder }, stopped)
+      const asked = locks.reserve({ names, position, holder }, stopped).then((grant) => (grant.ok ? grant.lease : undefined))
       void asked.then((lease) => {
         if (lease !== undefined) granted.push({ holder, lease })
       })
@@ -187,12 +187,12 @@ describe('shared locks', () => {
     test('a stop that comes after the grant leaves the lease with its holder, who releases it', async () => {
       const locks = new SharedLocks()
       const stop = Promise.withResolvers<void>()
-      const lease = await locks.acquire({ names: ['inbox'], position: 0, holder: 'first' }, stop.promise)
+      const grant = await locks.reserve({ names: ['inbox'], position: 0, holder: 'first' }, stop.promise)
       stop.resolve()
       await settle()
-      assert.ok(lease !== undefined)
+      assert.ok(grant.ok)
       assert.deepEqual([...locks.holders()], [['inbox', 'first']])
-      lease.release()
+      grant.lease.release()
       assert.equal(locks.holders().size, 0)
     })
   })
@@ -301,6 +301,20 @@ describe('shared locks', () => {
       assert.ok(granted.ok)
       assert.deepEqual([granted.lease.heldBy, granted.lease.heldElsewhere], [['run one > first'], 1])
       assert.deepEqual(locks.waiters(), [])
+    })
+
+    test('a grant names the test that held the lock last, not the one holding it when the request came', async () => {
+      const locks = new SharedLocks()
+      const first = await locks.reserve({ names: ['device'], position: 0, holder: 'first', scope: 'run-1' }, never)
+      const second = locks.reserve({ names: ['device'], position: 1, holder: 'second', scope: 'run-1' }, never)
+      const third = locks.reserve({ names: ['device'], position: 2, holder: 'third', scope: 'run-1' }, never)
+      assert.ok(first.ok)
+      first.lease.release()
+      const taken = await second
+      assert.ok(taken.ok)
+      taken.lease.release()
+      const last = await third
+      assert.deepEqual(last.ok ? last.lease.heldBy : [], ['second'])
     })
   })
 })
@@ -690,7 +704,7 @@ describe('a real test process that sends two clicks at once behind its runtimeâ€
 // R2 must-check: unproven passes, strict mode, hollow/never-matched checks
 // ---------------------------------------------------------------------------
 
-const noChecksWarning = 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.'
+const noChecksWarning = 'Warning: R2 must-check\nNo check ran in this test.\nAdd an expect() on the page for what the person should see at the end.'
 const pageNotCheckedWarning = 'Warning: R2 must-check\nNothing in this test checked the page.\nAdd an expect() on the page for what the person should see at the end.'
 
 function writer(): { text: string; write: (chunk: string) => boolean } {
@@ -862,13 +876,13 @@ describe('a run whose passes the runner did not all judge', async () => {
     const end = human.text.slice(human.text.indexOf('\n  Warnings  '))
     assert.match(end, /^\n {2}Warnings {2}3 tests passed with a warning\. Retest does not accept these tests as proof\.\n/)
     assert.match(end, /\n {4}! tests\/support\/files\/must-check\.retest\.ts â€º checks only a value {2}tests\/support\/files\/must-check\.retest\.ts:8\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n/)
-    assert.equal(human.text.slice(0, human.text.indexOf('\n  Warnings  ')).includes('There are no checks in this test.'), false, 'the words come only at the end')
+    assert.equal(human.text.slice(0, human.text.indexOf('\n  Warnings  ')).includes('No check ran in this test.'), false, 'the words come only at the end')
     assert.equal(end.includes('checks the page '), false, 'a clean pass is not listed')
   })
 
   test('the agent report says it once at the top, then each warning under its test', () => {
     assert.match(agent.text, /\nwarning: 3 tests passed with a warning\. Retest does not accept these tests as proof\.\n/)
-    assert.match(agent.text, /\nwarn tests\/support\/files\/claims-unjudged-pass\.retest\.ts:\d+ claims three checks the runner never saw\n {2}Warning: R2 must-check\n {2}There are no checks in this test\.\n/)
+    assert.match(agent.text, /\nwarn tests\/support\/files\/claims-unjudged-pass\.retest\.ts:\d+ claims three checks the runner never saw\n {2}Warning: R2 must-check\n {2}No check ran in this test\.\n/)
   })
 
   test('the HTML report shows warned tests under their own heading, never as clean passes', async () => {
@@ -887,6 +901,20 @@ describe('a run whose passes the runner did not all judge', async () => {
     assert.deepEqual([strict.result.exitCode, strict.result.status, strict.result.complete], [2, 'error', true])
     assert.deepEqual([strict.result.failure?.class, strict.result.failure?.details], ['no_assertions', { rule: 'R2', warned: 2 }])
     assert.deepEqual(strict.result.files.flatMap((file) => file.tests).map((each) => each.status), ['passed', 'passed', 'passed'])
+  })
+})
+
+describe('a check of a value after a download reached the test checks the file the page gave', async () => {
+  const record = await runSupportFiles(['must-check-download.retest.ts'], { fake: { receipt: 'Total: 12.00' }, strict: false })
+
+  test('checks of the downloaded file make a clean pass', () => {
+    const checked = testNamed(record.result, 'checks the downloaded file')
+    assert.deepEqual([checked.status, checked.failure, checked.warning, checked.assertionCount], ['passed', undefined, undefined, 2])
+  })
+
+  test('a download with no check after it, or a check only before it, still checked nothing on the page', () => {
+    assert.equal(testNamed(record.result, 'downloads a file and checks nothing after it').warning?.message, noChecksWarning)
+    assert.equal(testNamed(record.result, 'checks a value only before the download').warning?.message, pageNotCheckedWarning)
   })
 })
 

@@ -1,9 +1,9 @@
 import type { TestContext } from 'node:test'
-import type { DragMove } from '../../fixtures/task-app/drag-page.ts'
-import type { TaskApp, TaskAppOptions } from '../../fixtures/task-app/server.ts'
+import type { DragMove } from '../fixtures/task-app/drag-page.ts'
+import type { TaskApp, TaskAppOptions } from '../fixtures/task-app/server.ts'
 import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
-import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { DeclaredValue } from './engine-expectations.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { DRAG_PAGE } from '../../fixtures/task-app/drag-page.ts'
+import { DRAG_PAGE } from '../fixtures/task-app/drag-page.ts'
 import { BrowserError } from '../../src/driver/browser-error.ts'
 import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { ruleMessage } from '../../src/protocol/rules.ts'
@@ -19,6 +19,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import {
   assertOk,
+  awaitFirstLook,
   byLabel,
   byRole,
   byTestId,
@@ -137,7 +138,7 @@ test('a cover that appears when the button is pressed takes the release, and Ret
     failure.message,
     ruleMessage('R7', 'refused', { happened: `Could not click getByTestId('save-task'): it took the press, but another element, <div data-testid="cover">, took the release. Retest stopped the release and the click before the page received them.`, todo: 'Close what covers it first, or check that it belongs there.' }),
   )
-  // On the Playwright driver the guard on input (lane B6) also counts the events it stopped; nothing reached the page.
+  // On the Playwright driver the guard on input also counts the events it stopped; nothing reached the page.
   const stopped = { stoppedEvents: 3 }
   assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerup', rule: 'R7', ...stopped })
   await assertNothingSaved(page, app)
@@ -150,7 +151,7 @@ test('a cover that appears when the pointer arrives takes the press, and the pag
   assert.equal(failure.class, 'not_actionable')
   // On the Playwright driver the guard stops the press the cover took, Playwright tries again, and its own wait finds
   // the cover over the button until the time runs out: nothing reached the page.
-  // R7's words (lane C4), and the details also name the press the guard stopped.
+  // R7's words, and the details also name the press the guard stopped.
   assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: `Could not click getByTestId('save-task') within ${defaultTimeouts.action} ms: another element, <div data-testid="cover">, covers its centre.`, todo: 'Close what covers it first, or check that it belongs there.' }))
   const stoppedEvents = failure.details?.['stoppedEvents']
   assert.ok(typeof stoppedEvents === 'number' && stoppedEvents > 0, JSON.stringify(failure.details))
@@ -202,7 +203,7 @@ test('a disabled field is not filled and keeps its value', async (t) => {
   const { page } = await taskPage(t, { mode: 'disabled' })
   const failure = failureOf(await fill(page, 'task-title', 'Release checklist', 500))
   assert.equal(failure.class, 'not_actionable')
-  // Playwright's own wait holds a fill back from a disabled field, so no rule names it (D151).
+  // Playwright's own wait holds a fill back from a disabled field, so no rule names it.
   assert.equal(failure.message, "Could not fill getByTestId('task-title') within 500 ms: it is disabled.")
   assert.equal(failure.details?.['rule'], undefined)
   assertOk(await click(page, 'save-task'))
@@ -387,7 +388,7 @@ test('fill refuses a checkbox at once and leaves it unchanged', async (t) => {
   const { value: result, ms } = await timed(fill(page, 'agree', 'yes', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'unsupported')
-  // C-014: on the Playwright driver fill also takes an element the page lets a person type into, and says so.
+  // On the Playwright driver fill also takes an element the page lets a person type into, and says so.
   const kinds = 'a textarea, an element the page lets a person type into (contenteditable), or an input of type text, search, email, url, tel, password or number'
   assert.equal(failure.message, `Could not fill getByTestId('agree'): it is <input type="checkbox">, and fill supports ${kinds}.`)
   assert.ok(ms < 1000, `an unsupported field should fail at once, took ${ms} ms`)
@@ -395,7 +396,7 @@ test('fill refuses a checkbox at once and leaves it unchanged', async (t) => {
 })
 
 test('fill refuses an element that is not a field', async (t) => {
-  // C-014: the Playwright driver fills an element the page lets a person type into, and refuses one it does not.
+  // The Playwright driver fills an element the page lets a person type into, and refuses one it does not.
   const { page } = await customPage(t, `<div data-testid="box" contenteditable>Text</div><div data-testid="plain">Plain</div>`)
   assertOk(await fill(page, 'box', 'New'))
   assert.equal((await observe(page, 'box')).text, 'New')
@@ -632,7 +633,7 @@ test('a character is typed with the key a person presses for it, and Shift for a
     assert.equal((await observe(page, 'mirror')).text, 'aA7!é')
   })
   await t.test('the page hears each key and its modifiers', async (each) => {
-    // C-022: on the Playwright driver a key is Playwright's: an uppercase letter or a shifted symbol goes with no Shift
+    // On the Playwright driver a key is Playwright's: an uppercase letter or a shifted symbol goes with no Shift
     // held, and a character no key of its US layout types goes in as text, with no key of its own.
     const heard = 'a:KeyA: A:KeyA: 7:Digit7: !:Digit1:'
     engineCase.assertOutcome(each, (await observe(page, 'keys')).text, heard)
@@ -704,8 +705,8 @@ test('a key is not pressed on an element that is hidden, disabled or cannot take
     ['plain', 'focused', 'it did not keep the keyboard focus', 'Check what moves the keyboard focus away from the element.'],
   ] as const
   for (const [testId, check, reason, todo] of cases) {
-    // Lane C2: on the Playwright driver the runner judges what R7 asks of a key's element before the driver is asked;
-    // keeping the focus is the driver's guard's, at the moment of input. Every driver words each in R7's form (lane C4).
+    // On the Playwright driver the runner judges what R7 asks of a key's element before the driver is asked;
+    // keeping the focus is the driver's guard's, at the moment of input. Every driver words each in R7's form.
     assert.deepEqual(failureOf(await press(page, testId, 'Enter', 300)), {
       class: 'not_actionable',
       message: ruleMessage('R7', 'refused', { happened: `Could not press Enter on getByTestId('${testId}') within 300 ms: ${reason}.`, todo }),
@@ -714,24 +715,54 @@ test('a key is not pressed on an element that is hidden, disabled or cannot take
   }
 })
 
-test("a key for the page's keyboard while the focus is inside a frame never reaches the page's document, so its outcome is unknown", async (t) => {
-  const { page } = await customPage(
-    t,
-    `<iframe data-testid="frame" srcdoc="<input>"></iframe><p data-testid="status"></p><script>
-      const frame = document.querySelector('[data-testid="frame"]')
-      frame.addEventListener('load', () => {
-        frame.contentDocument.querySelector('input').focus()
-        document.querySelector('[data-testid="status"]').textContent = 'focused'
-      })
-    </script>`,
-  )
-  await observeUntil(page, 'status', (seen) => seen.text === 'focused')
-  const result = await press(page, undefined, 'a')
-  assert.deepEqual(failureOf(result), {
-    class: 'outcome_unknown',
-    message: `Retest pressed a, but the key never reached the page's document, and the keyboard focus is on <iframe data-testid="frame">. Retest cannot tell what received the key.`,
-    details: { focus: '<iframe data-testid="frame">' },
-  })
+// The keyboard walks: a field, a frame and a field after it. Each document notes every key it hears, with the field
+// that had the focus, so a test reads where each key went.
+const keysNoted = `<p data-testid="keys"></p><script>
+  const keys = []
+  addEventListener('keydown', (event) => {
+    keys.push(event.key + '@' + document.activeElement.dataset.testid)
+    document.querySelector('[data-testid="keys"]').textContent = keys.join(' ')
+  }, true)
+</script>`
+const walkFrames = {
+  '/frame': `<!doctype html><meta charset="utf-8"><input data-testid="code" aria-label="Code"><input data-testid="note" aria-label="Note">${keysNoted}`,
+  '/outer': `<!doctype html><meta charset="utf-8"><iframe title="Inner" src="/frame"></iframe>`,
+}
+const couponFrame: FrameRecipe[] = [{ by: 'css', selector: 'iframe[title="Coupon"]' }]
+
+async function walkPage(t: TestContext, frameSource: string): Promise<OwnedPage> {
+  const fields = `<input data-testid="before" aria-label="Before"><iframe title="Coupon" src="${frameSource}"></iframe><input data-testid="after" aria-label="After">`
+  const site = await servePages(t, { ...walkFrames, '/': `<!doctype html><meta charset="utf-8">${fields}${keysNoted}` })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  return page
+}
+
+// By keys alone: Tab into the frame's first field, type there, Tab to its second field, Tab out to the field after the
+// frame, and type there.
+async function walkThroughFrame(page: OwnedPage, frame: FrameRecipe[]): Promise<void> {
+  await awaitFirstLook(page, { ...byTestId('code'), frame })
+  assertOk(await click(page, 'before'))
+  for (const key of ['Tab', 'Ada', 'Tab', 'Tab', 'Bo']) {
+    assertOk(key === 'Tab' ? await press(page, undefined, key) : await sendAction(page, { kind: 'press', key, typed: 'keys' }, defaultTimeouts.action))
+  }
+  assert.equal((await observe(page, { ...byTestId('code'), frame })).value, 'Ada')
+  assert.equal((await observe(page, 'after')).value, 'Bo')
+  assert.equal((await observe(page, { ...byTestId('keys'), frame })).text, 'A@code d@code a@code Tab@code Tab@note')
+  assert.equal((await observe(page, 'keys')).text, 'Tab@before B@after o@after')
+}
+
+test("Tab on the page's keyboard moves into a frame of the page's own origin and out again, and the frame's field takes the typing", async (t) => {
+  await walkThroughFrame(await walkPage(t, '/frame'), couponFrame)
+})
+
+test("Tab on the page's keyboard moves into a frame of another site and out again, and the frame's field takes the typing", async (t) => {
+  const other = await servePages(t, walkFrames)
+  await walkThroughFrame(await walkPage(t, `${other.url.replace('127.0.0.1', 'localhost')}/frame`), couponFrame)
+})
+
+test("Tab on the page's keyboard moves into a frame inside a frame and out again, and the inner frame's field takes the typing", async (t) => {
+  await walkThroughFrame(await walkPage(t, '/outer'), [...couponFrame, { by: 'css', selector: 'iframe[title="Inner"]' }])
 })
 
 test("a key for the page's keyboard waits while the page opens another document, and fails naming it when that document never arrives", async (t) => {
@@ -1157,7 +1188,7 @@ test('two matches fail at once as ambiguous, naming the locator, and steps out o
   const { page } = await dragPage(t)
   const ambiguous = failureOf(await drag(page, { by: 'css', selector: '.card' }, byTestId('done-column')))
   assert.equal(ambiguous.class, 'ambiguous')
-  assert.equal(ambiguous.message, "Could not drag locator('.card') to getByTestId('done-column'): locator('.card') matches 7 elements, and a locator must match exactly one. Retest did not drag.")
+  assert.equal(ambiguous.message, 'Could not drag locator(\'.card\') to getByTestId(\'done-column\'): locator(\'.card\') matches 7 elements, and a locator must match exactly one. The first three texts are "Write release notes", "Fix login bug" and "Release notes". Retest did not drag.')
   const steps = failureOf(await drag(page, byTestId('card-notes'), byTestId('done-column'), { steps: 101 }))
   assert.deepEqual(steps, { class: 'usage', message: 'dragTo() takes steps as a whole number from 1 to 100, received 101.', details: { inputSent: false } })
   assert.equal(await dragTextOf(page, 'presses'), '0')
@@ -1185,7 +1216,7 @@ test('a target that leaves the page during a drag by the handle: Retest releases
   assert.equal(await dragTextOf(page, 'order'), 'Unsorted')
 })
 
-test('dragTo drags on Firefox and WebKit (C-027)', async (t) => {
+test('dragTo drags on Firefox and WebKit', async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
       const previous = process.env['RETEST_TEST_ENGINE']
@@ -1283,7 +1314,7 @@ test('a cover the page shows over the target once the drag begins gets no drop: 
   assert.equal(await dragTextOf(page, 'after-status'), 'clicked')
 })
 
-test("a page that stops every dragstart from going further: Retest's own drivers carry its HTML drag to the drop and the page takes input after; the Playwright driver fails the drag by name and drops nothing (C-027, D111)", async (t) => {
+test("a page that stops every dragstart from going further: Retest's own drivers carry its HTML drag to the drop and the page takes input after; the Playwright driver fails the drag by name and drops nothing", async (t) => {
   const { page } = await dragPage(t)
   assertOk(await goto(page, '/drag/stopped'))
   const result = await drag(page, byTestId('stopped-card'), byTestId('stopped-zone'))

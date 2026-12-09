@@ -4,7 +4,7 @@ import type { ConsoleRecord, DiagnosticKind, DiagnosticLine, DiagnosticRecord, D
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { TestResult } from '../../src/protocol/result.ts'
 import type { FinishedRun } from './cli-harness.ts'
-import type { EngineName, TestEngine } from './engines.ts'
+import type { TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { DIAGNOSTICS_WORDS, OPAQUE_TOKEN } from '../../fixtures/task-app/diagnostics-page.ts'
+import { DIAGNOSTICS_WORDS, OPAQUE_TOKEN } from '../fixtures/task-app/diagnostics-page.ts'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
@@ -21,24 +21,13 @@ import { createHumanReporter } from '../../src/reporters/human.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { assertOk, closeMs, goto, observeUntil, openApp, setupMs } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, finishRun, runProject, startRun, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { engineNamed } from './engines.ts'
 
 // Batched cross-engine diagnostics verification on Firefox and WebKit (Chromium's full suite lives in
 // diagnostics.test.ts). Each engine runs a single batched conformance run (all record kinds, cross-origin travel,
 // two apps at once, quiet page, secret redaction and report rendering), one strict-policy + precedence run, one
 // pooled multi-file + limits run, one SIGINT interruption run, and one shared direct-driver browser test (context
 // isolation, ended silence, closed-page unavailable and browser-gone partial capture).
-
-function engineNamed(name: EngineName): TestEngine {
-  const saved = process.env['RETEST_TEST_ENGINE']
-  process.env['RETEST_TEST_ENGINE'] = name
-  try {
-    return engineUnderTest()
-  } finally {
-    if (saved === undefined) delete process.env['RETEST_TEST_ENGINE']
-    else process.env['RETEST_TEST_ENGINE'] = saved
-  }
-}
 
 const cases: readonly TestEngine[] = [engineNamed('firefox'), engineNamed('webkit')]
 const webAreas: readonly ScopeArea[] = ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers']
@@ -214,7 +203,7 @@ eachEngine('batched conformance: every record kind, cross-origin travel, two app
   const exp = expectationFor(engine)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${target}, owner: ${target}, member: ${target} }, secrets: { password: env('RETEST_DIAGNOSTICS_SECRET'), token: env('RETEST_DIAGNOSTICS_TOKEN') } }`),
-    'tests/conformance.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/conformance.retest.ts': `import { expect, secret, test } from 'retest'
 
 test('emits every record', { apps: ['web'] }, async ({ web: page }) => {
   await page.goto('/diagnostics')
@@ -396,7 +385,7 @@ test('leaks a secret everywhere a page can', { apps: ['web'] }, async ({ web: pa
     assert.deepEqual(result.diagnostics?.map((summary) => [summary.app, summary.sessionId]), [['owner', `${result.attemptId}:owner`], ['member', `${result.attemptId}:member`]])
     for (const [name, marker] of [['owner', 'alpha'], ['member', 'bravo']] as const) {
       const summary: DiagnosticsSummary | undefined = result.diagnostics?.find((entry) => entry.app === name)
-      assert.ok(summary !== undefined && summary.path?.endsWith('.jsonl') === true && summary.path.includes(`-${name}-`), summary?.path)
+      assert.ok(summary !== undefined && summary.path === `diagnostics/two-apps-at-once-${result.attemptId}-${name}.jsonl`, summary?.path)
       assert.equal(summary.network.state, 'complete')
       assert.equal(summary.console.state, 'complete')
       const reading = parseArtifact(readFileSync(join(finished.output, summary.path), 'utf8'), summary.path)
@@ -445,7 +434,7 @@ test('leaks a secret everywhere a page can', { apps: ['web'] }, async ({ web: pa
   })
 })
 
-const mainTest = `import { expect, test } from '@rehearsal-labs/retest'
+const mainTest = `import { expect, test } from 'retest'
 
 test('emits every record', async ({ page }) => {
   await page.goto('/diagnostics')
@@ -454,7 +443,7 @@ test('emits every record', async ({ page }) => {
 })
 `
 
-const markerTest = (names: readonly string[]): string => `import { expect, test } from '@rehearsal-labs/retest'
+const markerTest = (names: readonly string[]): string => `import { expect, test } from 'retest'
 ${names.map((name) => `
 test('marks ${name}', async ({ page }) => {
   await page.goto('/diagnostics/marker/${name}')
@@ -463,7 +452,7 @@ test('marks ${name}', async ({ page }) => {
 `).join('')}`
 
 eachEngine('strict policy fails a passing test, keeps a failing test failure first, isolates siblings and prints no page words', async (t, engine) => {
-  const failing = `import { expect, test } from '@rehearsal-labs/retest'
+  const failing = `import { expect, test } from 'retest'
 
 test('fails its own check', async ({ page }) => {
   await page.goto('/diagnostics')
@@ -537,7 +526,7 @@ test('floods the console', async ({ page }) => {
 
 eachEngine('a run stopped while a request hangs keeps what it captured, marks the request interrupted, ends the artifact and exits 130', async (t, engine) => {
   const { root } = await project(t, engine, {
-    'tests/pending.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/pending.retest.ts': `import { expect, test } from 'retest'
 
 test('waits on a request that never ends', async ({ page }) => {
   await page.goto('/diagnostics/pending')

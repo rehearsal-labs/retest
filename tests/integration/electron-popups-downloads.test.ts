@@ -73,7 +73,7 @@ function processesNaming(path: string): string {
 
 // Part 1: Electron popups.
 
-const windowsFixtureApp = join(repositoryRoot, 'fixtures/electron-windows')
+const windowsFixtureApp = join(repositoryRoot, 'tests/fixtures/electron-windows')
 const addressOf = (name: string): string => pathToFileURL(join(windowsFixtureApp, 'renderer', name)).href
 const popupPassword = 'electron-popup-secret-3f9a'
 
@@ -88,7 +88,7 @@ const popupNames = {
   goto: 'goto in a popup window is refused by name',
 } as const
 
-const popupConfig = `import { defineConfig, electron, env } from '@rehearsal-labs/retest'
+const popupConfig = `import { defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: { desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(windowsFixtureApp)} }) },
@@ -97,7 +97,7 @@ export default defineConfig({
 `
 
 const popupTests = `import { setTimeout as sleep } from 'node:timers/promises'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(popupNames.opened)}, async ({ page }) => {
   const notes = await page.popup(() => page.getByRole('button', { name: 'Open notes' }).click())
@@ -289,7 +289,7 @@ test('page.popup() gives a test the windows an Electron app opens, from its docu
 
 // Part 2: Electron downloads.
 
-const downloadsFixtureApp = join(repositoryRoot, 'fixtures/electron-downloads')
+const downloadsFixtureApp = join(repositoryRoot, 'tests/fixtures/electron-downloads')
 const csv = 'id,title\nt1,Release checklist\nt2,Write notes\n'
 const downloadToken = 'tok-electron-download-3b9e71c4'
 const downloadId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.crdownload)?$/
@@ -332,7 +332,7 @@ const downloadNames = {
   partition: 'a window in a session of its own is refused page.download() by name',
 } as const
 
-const downloadConfig = (files: string, saveDir: string): string => `import { defineConfig, electron, env } from '@rehearsal-labs/retest'
+const downloadConfig = (files: string, saveDir: string): string => `import { defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -344,7 +344,7 @@ export default defineConfig({
 `
 
 const downloadTests = `import { readFile } from 'node:fs/promises'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const csv = ${JSON.stringify(csv)}
 

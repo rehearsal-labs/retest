@@ -364,7 +364,7 @@ describe('a result rebuilt from the events lists the checks that never ran', () 
     delete process.env[keyVariable]
   })
 
-  const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig, env } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
   evaluation: {
@@ -374,7 +374,7 @@ export default defineConfig({
 })
 `
   const testFile = 'tests/a.retest.ts'
-  const source = `import { expect, test } from '@rehearsal-labs/retest'
+  const source = `import { expect, test } from 'retest'
 test.only('runs', async () => {
   expect(1).toBe(1)
 })
@@ -534,13 +534,13 @@ describe('run clock and full rebuild identity', () => {
   })
 
   describe('in a run from a config, each app’s screenshot and its looks rebuild to result.json', async () => {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { owner: chromium({ baseUrl: 'http://127.0.0.1:4173' }), member: chromium({ baseUrl: 'http://127.0.0.1:4173' }) },
 })
 `
-    const shared = `import { expect, test } from '@rehearsal-labs/retest'
+    const shared = `import { expect, test } from 'retest'
 
 test('shares a task', { apps: ['owner', 'member'] }, async ({ owner, member }) => {
   await member.goto('/')

@@ -8,9 +8,9 @@ import { playwrightErrorText } from './errors.ts'
 import { playwrightPatternProblem, playwrightRouteMatches } from './network-patterns.ts'
 
 // Made-up responses on the Playwright driver, on Chromium, Firefox and WebKit: the routes of a page, and of its
-// browser context (C-042), answered with Playwright's own `page.route` and `context.route`. A route stays data:
+// browser context, answered with Playwright's own `page.route` and `context.route`. A route stays data:
 // a status, headers, a content type and a body, or a refusal with one of the named network errors. Which route answers
-// a request is decided by Playwright's own pattern rules (network-patterns.ts, C-041), the latest route first, and
+// a request is decided by Playwright's own pattern rules (network-patterns.ts), the latest route first, and
 // Playwright asks a page's routes before its context's, as it always does; Retest keeps the table itself, so Playwright
 // is handed one route per page or context whose matcher asks the table, and the records can name the route that
 // answered. A refusal's name goes to Playwright as it is, and each engine fails the request with its own error for it,
@@ -32,10 +32,10 @@ import { playwrightPatternProblem, playwrightRouteMatches } from './network-patt
 export type RouteMark = { readonly route: string; readonly status?: number; readonly refused?: string; readonly scope?: 'context' }
 
 /** A route as a table holds it: what it matches and answers, and how the records name it. */
-type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly described: string }
+type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly method: string | undefined; readonly described: string }
 
 /** Where a table's one route is handed to Playwright: the page, or its browser context. */
-export type Interceptor = {
+type Interceptor = {
   route(url: (url: URL) => boolean, handler: (route: Route, request: Request) => Promise<void>): Promise<unknown>
   unroute(url: (url: URL) => boolean, handler: (route: Route, request: Request) => Promise<void>): Promise<unknown>
 }
@@ -44,7 +44,7 @@ export type Interceptor = {
  * What a table of routes needs: where its route is handed to Playwright, whose routes they are, the base address a
  * relative glob is read against, where a listener's error goes, and who hears of each request a route answered.
  */
-export type RouteTableOptions = {
+type RouteTableOptions = {
   readonly interceptor: Interceptor
   readonly scope: RouteScope
   readonly baseUrl: string | undefined
@@ -78,11 +78,11 @@ export class RouteTable {
    * whose parts `URLPattern` refuses, is refused as `usage` and changes nothing. Its pattern is kept whole, as the test
    * wrote it; whoever records it redacts it before cutting it.
    */
-  add(pattern: RoutePattern, answer: RouteAnswerRecord, bound: <T>(work: Promise<T>) => Promise<T>): Promise<RequestResult> {
+  add(pattern: RoutePattern, answer: RouteAnswerRecord, bound: <T>(work: Promise<T>) => Promise<T>, method?: string): Promise<RequestResult> {
     const problem = playwrightPatternProblem(pattern)
     if (problem !== undefined) return Promise.resolve({ ok: false, failure: { class: 'usage', message: `${this.#options.scope}.route() takes a pattern Playwright can read. ${problem}` } })
     return this.#change(async () => {
-      const route = { pattern, answer, described: describeRoutePattern(pattern) }
+      const route = { pattern, answer, method, described: describeRoutePattern(pattern) }
       if (!this.#holding) {
         await bound(this.#options.interceptor.route(this.#matcher, this.#handler))
         this.#holding = true
@@ -125,15 +125,16 @@ export class RouteTable {
     return changed
   }
 
-  #match(url: string): HeldRoute | undefined {
-    return this.#routes.findLast((route) => playwrightRouteMatches(route.pattern, url, this.#options.baseUrl))
+  // Playwright's matcher reads the address alone. The answer reads the method too, and hands on a request none takes.
+  #match(url: string, method?: string): HeldRoute | undefined {
+    return this.#routes.findLast((route) => (method === undefined || route.method === undefined || route.method === method.toUpperCase()) && playwrightRouteMatches(route.pattern, url, this.#options.baseUrl))
   }
 
   // A request the matcher held: answered by the latest route that matches it now, or handed on unchanged when the route
   // went meanwhile, to the context's routes for a page's. An answer the browser would not take must not leave the request
   // held, so it is failed in its place and told.
   async #answer(route: Route, request: Request): Promise<void> {
-    const held = this.#match(request.url())
+    const held = this.#match(request.url(), request.method())
     if (held === undefined) return void (await route.fallback().catch(ignore))
     const { answer } = held
     const scope = this.#options.scope === 'context' ? { scope: 'context' as const } : {}
@@ -168,7 +169,7 @@ export class RouteTable {
  *
  * @example fulfilment({ status: 404, body: 'Not found' }) // { status: 404, headers: {}, body: 'Not found' }
  */
-export function fulfilment(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): { status: number; headers: Record<string, string>; contentType?: string; body: string | Buffer } {
+function fulfilment(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): { status: number; headers: Record<string, string>; contentType?: string; body: string | Buffer } {
   const body = answer.base64 === undefined ? (answer.body ?? '') : Buffer.from(answer.base64, 'base64')
   return { status: answer.status ?? 200, headers: { ...(answer.headers ?? {}) }, ...(answer.contentType === undefined ? {} : { contentType: answer.contentType }), body }
 }

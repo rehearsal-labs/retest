@@ -14,9 +14,9 @@ import { endingWords, holderEndWords } from './endings.ts'
 import { closeAnswerSchema, endAnswerSchema, helloAnswerSchema, listAnswerSchema, lookAnswerSchema, openAnswerSchema, refusedAs, runAnswerSchema, traceAnswerSchema, tryAnswerSchema } from './wire.ts'
 
 // What a person at a terminal and a coding agent over MCP read for one call's answer. `retest session` and
-// `retest mcp` both print this text and nothing of their own, so the same call reads the same through either door.
+// `retest mcp` both print this text and nothing of their own, so the same call reads the same through either.
 //
-// A next step is named as the call it is, with its arguments, the same in both doors: `look s1`, `try s1 "<line>"`,
+// A next step is named as the call it is, with its arguments, the same in both: `look s1`, `try s1 "<line>"`,
 // `close s1`, `run`. In a terminal, `run` is `retest run` and every other call `retest session <call>`; over MCP each is
 // the tool of the same name. The skill says so once, and no answer names a terminal command or a tool.
 
@@ -234,7 +234,7 @@ export function treeOfLook(look: Pick<LookAnswer, 'tree' | 'within'>, hint = ` L
 // One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value. A text or a
 // row is cut to the `room` its line has once its states and its quotes as written are in, and its test ids never are.
 function treeLine(line: TreeLine, room: number): string {
-  // A tree 0.6.0 and earlier wrote names a withheld value among its states, and nothing of the value.
+  // A line that carries a withheld value names it among its states, and nothing of the value.
   const states = line.valueWithheld === undefined ? line.states : [...line.states, line.valueWithheld]
   const shownStates = states.length === 0 ? '' : ` [${states.join(', ')}]`
   const text = line.role === 'text' || line.role === 'row' ? cut(line.name, Math.max(1, room - [...`${line.role} ${JSON.stringify(line.name)}${shownStates}`].length + [...line.name].length)) : line.name

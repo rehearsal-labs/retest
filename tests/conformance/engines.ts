@@ -1,4 +1,4 @@
-import type { Engine } from '../../fixtures/conformance/config.ts'
+import type { Engine } from '../fixtures/conformance/config.ts'
 import { browserPath } from '../support/test-browser.ts'
 
 // Which engines this machine runs the conformance cases on: Chrome from RETEST_TEST_BROWSER or Google Chrome where
@@ -6,7 +6,7 @@ import { browserPath } from '../support/test-browser.ts'
 // gate, unless RETEST_CONFORMANCE_OPT_OUT names its engine; such an engine is reported as not verified, by name, and
 // never counted as passing.
 
-export { engines, type Engine } from '../../fixtures/conformance/config.ts'
+export { engines, type Engine } from '../fixtures/conformance/config.ts'
 
 /** How each engine is named in reports. */
 export const engineNames: Readonly<Record<Engine, string>> = { chrome: 'Chrome', firefox: 'Firefox', webkit: 'WebKit' }

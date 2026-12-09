@@ -316,7 +316,7 @@ describe('session look and try', () => {
     })
   })
 
-  const secretConfig = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+  const secretConfig = `import { chromium, defineConfig, env } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }) },
   secrets: { password: env('TEST_PASSWORD') },
@@ -847,7 +847,7 @@ describe('a run through the session client', () => {
   })
 })
 
-describe('the same run through both doors', () => {
+describe('the same run through `retest run --keep` and `retest mcp`', () => {
   type Case = { readonly name: string; readonly answer: ClientAnswer; readonly exitCode?: number }
 
   const call: SessionCall = { call: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' } }

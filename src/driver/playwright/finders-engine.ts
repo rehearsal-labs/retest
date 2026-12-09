@@ -14,7 +14,7 @@ import { ownPart } from './joined-selector.ts'
 import { pinGoneText } from './pin-gone.ts'
 
 // The look engine: one Playwright selector engine, registered with `contentScript`, so Playwright runs it in its own
-// world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit (probe A1). Every
+// world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit. Every
 // look of the driver goes through it, so nothing a page replaces in its own world, such as `document.querySelectorAll`
 // or `Element.prototype.getBoundingClientRect`, changes what a look reports.
 //
@@ -138,7 +138,7 @@ export const lookEngineSource: string = String.raw`(() => {
     if (sought) for (const root of roots) for (const el of root.querySelectorAll('*')) {
       if (skipped.includes(el.localName) || ((el.localName === 'html' || el.localName === 'body') && el.children.length > 0)) continue
       const text = cleanNear(textOf(el)), exact = text.includes(sought)
-      if (!text || text.length <= sought.length || text.length > 500 || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
+      if (!text || text.length < sought.length || text === sought || text.length > 500 || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
       if (exact) { if (bestExact === undefined || text.length < bestExact.length) bestExact = text } else if (bestFold === undefined || text.length < bestFold.length) bestFold = text
     }
     return bestExact !== undefined ? [bestExact] : bestFold !== undefined ? [bestFold] : []
@@ -227,13 +227,13 @@ export const lookEngineSource: string = String.raw`(() => {
  * it is shown; and, for a check of what the viewport shows, where the frame's document starts and the part of the frame
  * its parent shows.
  */
-export type FrameFacts = { isFrame: boolean; element: string; visible: boolean; view?: FrameView }
+type FrameFacts = { isFrame: boolean; element: string; visible: boolean; view?: FrameView }
 
 /**
  * The one match's state, as a look reads it, and the facts a check or a read asked for of it; for `toBeInViewport`, its
  * box and the part of it its own document shows, which Retest cuts by the frames on the way (finders-viewport.ts).
  */
-export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts; inView?: InView }
+type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts; inView?: InView }
 
 /**
  * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
@@ -252,7 +252,7 @@ export type EngineRead = {
 }
 
 /** The document an answer ran in, as it stood: its address and title, each cut at Retest's limit, their whole lengths, and its change count. */
-export type AnswerPage = { href: string; hrefLength: number; title: string; titleLength: number; document: string; changes: number }
+type AnswerPage = { href: string; hrefLength: number; title: string; titleLength: number; document: string; changes: number }
 
 /** What one call of the engine answered: a read per group, and the document it ran in. */
 export type EngineAnswer = { reads: EngineRead[]; page: AnswerPage }

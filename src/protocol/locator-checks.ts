@@ -3,6 +3,7 @@ import type { LayoutCheckRecord } from './layout-checks.ts'
 import type { TextPattern } from './locator.ts'
 import type { LookFacts, ObservedFacts } from './look-facts.ts'
 import type { UrlPatternParts } from './routes.ts'
+import { ariaLines, ariaMatches, ariaShown, ariaSnapshotProblem } from './aria-snapshot.ts'
 import { observedItemLimit } from './commands.ts'
 import { layoutCheckRecordSchema, layoutMatchers } from './layout-checks.ts'
 import { describeTextMatch, patternMatches, patternProblem, textPatternSchema } from './locator.ts'
@@ -10,6 +11,7 @@ import { titleReadLimit } from './page-facts.ts'
 import { describeRoutePattern, urlPatternPartNames, urlPatternPartsSchema } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { screenshotCheckProblem, screenshotCheckRecordSchema, type ScreenshotCheckRecord } from './screenshot.ts'
+import { sentMatchSchema, type SentMatch } from './sent-requests.ts'
 import { checkText, quoteText, textComparison } from './text.ts'
 
 /** What a locator assertion looks for in each observation. */
@@ -43,7 +45,7 @@ type Negation = { not?: true }
  */
 export const imageLoaded = 'toBeLoaded'
 
-/** `ignoreCase` as the test gave it: true compares in any case; false takes the `i` flag off a `RegExp` (C-048). */
+/** `ignoreCase` as the test gave it: true compares in any case; false takes the `i` flag off a `RegExp`. */
 type CaseOption = { ignoreCase?: boolean }
 
 /**
@@ -79,6 +81,8 @@ export type LocatorCheckRecord = Negation &
     | { matcher: 'toHaveCSS'; name: string; pattern: TextPattern }
     | { matcher: 'toHaveId'; value: string }
     | { matcher: 'toHaveId'; pattern: TextPattern }
+    | { matcher: 'toMatchAriaSnapshot'; text: string; name?: string }
+    | { matcher: 'toMatchAriaSnapshot'; name: string }
   )
 
 /** A page matcher and its arguments, whole, and `not` when the test negated it. */
@@ -89,6 +93,7 @@ export type PageCheckRecord = Negation &
     | { matcher: 'toHaveURL'; urlPattern: UrlPatternParts }
     | { matcher: 'toHaveTitle'; title: string }
     | { matcher: 'toHaveTitle'; pattern: TextPattern }
+    | { matcher: 'toHaveSent'; request: SentMatch; scope?: 'context' }
   )
 
 /**
@@ -129,14 +134,17 @@ export const locatorCheckRecordSchema: Schema<LocatorCheckRecord> = s.union([
   s.object({ matcher: s.literal('toHaveCSS'), name: s.string(), pattern: textPatternSchema, not }),
   s.object({ matcher: s.literal('toHaveId'), value: s.string(), not }),
   s.object({ matcher: s.literal('toHaveId'), pattern: textPatternSchema, not }),
+  s.object({ matcher: s.literal('toMatchAriaSnapshot'), text: s.string(), name: s.optional(s.string()), not }),
+  s.object({ matcher: s.literal('toMatchAriaSnapshot'), name: s.string(), not }),
 ])
 
-export const pageCheckRecordSchema: Schema<PageCheckRecord> = s.union([
+const pageCheckRecordSchema: Schema<PageCheckRecord> = s.union([
   s.object({ matcher: s.literal('toHaveURL'), url: s.string(), ignoreCase, not }),
   s.object({ matcher: s.literal('toHaveURL'), pattern: textPatternSchema, ignoreCase, not }),
   s.object({ matcher: s.literal('toHaveURL'), urlPattern: urlPatternPartsSchema, not }),
   s.object({ matcher: s.literal('toHaveTitle'), title: s.string(), not }),
   s.object({ matcher: s.literal('toHaveTitle'), pattern: textPatternSchema, not }),
+  s.object({ matcher: s.literal('toHaveSent'), request: sentMatchSchema, scope: s.optional(s.literal('context')), not }),
 ])
 
 export const checkRecordSchema: Schema<CheckRecord> = s.union([locatorCheckRecordSchema, pageCheckRecordSchema, layoutCheckRecordSchema, screenshotCheckRecordSchema])
@@ -147,7 +155,7 @@ export const checkRecordSchema: Schema<CheckRecord> = s.union([locatorCheckRecor
  * @example isPageCheck({ matcher: 'toHaveTitle', title: 'Tasks' }) // true
  */
 export function isPageCheck(record: CheckRecord): record is PageCheckRecord {
-  return record.matcher === 'toHaveURL' || record.matcher === 'toHaveTitle'
+  return record.matcher === 'toHaveURL' || record.matcher === 'toHaveTitle' || record.matcher === 'toHaveSent'
 }
 
 /**
@@ -189,8 +197,10 @@ const lookMatchers: ReadonlySet<string> = new Set([
   'toHaveClass',
   'toHaveCSS',
   'toHaveId',
+  'toMatchAriaSnapshot',
   'toHaveURL',
   'toHaveTitle',
+  'toHaveSent',
   ...layoutMatchers,
   'toHaveScreenshot',
 ])
@@ -213,6 +223,7 @@ export function decidedByLook(matcher: string): boolean {
  */
 export function checkRecordProblem(record: CheckRecord): string | undefined {
   if (isScreenshotCheck(record)) return screenshotCheckProblem(record)
+  if (record.matcher === 'toMatchAriaSnapshot') return ariaSnapshotProblem(record)
   if (record.matcher === 'toBeInViewport' && record.ratio !== undefined && record.ratio > 1) return `a ratio of ${record.ratio}, past 1`
   if ((record.matcher === 'toHaveAttribute' || record.matcher === 'toHaveCSS') && record.name === '') return `a ${record.matcher} check with no name`
   if ('urlPattern' in record) return urlPatternProblem(record.urlPattern)
@@ -273,6 +284,7 @@ export function mapLocatorCheckText(record: LocatorCheckRecord, map: (text: stri
  * @example mapPageCheckText({ matcher: 'toHaveTitle', title: 'Hi hunter2' }, (text) => text.replaceAll('hunter2', '{{password}}'))
  */
 export function mapPageCheckText(record: PageCheckRecord, map: (text: string) => string): PageCheckRecord {
+  if (record.matcher === 'toHaveSent') return { ...record, request: JSON.parse(JSON.stringify(record.request), (_key, value: unknown) => (typeof value === 'string' ? map(value) : value)) as SentMatch }
   if ('pattern' in record) return { ...record, pattern: mapPattern(record.pattern, map) }
   if ('url' in record) return { ...record, url: map(record.url) }
   if ('urlPattern' in record) return { ...record, urlPattern: mapUrlPatternParts(record.urlPattern, map) }
@@ -338,11 +350,13 @@ export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
       return single(factRule({ matcher: 'toHaveCSS', what: `CSS ${record.name}`, expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.css }), negated)
     case 'toHaveId':
       return single(factRule({ matcher: 'toHaveId', what: 'id', expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.id }), negated)
+    case 'toMatchAriaSnapshot':
+      return single(ariaRule('text' in record ? ariaLines(record.text) : record.name), false)
   }
 }
 
 /**
- * The facts a look must read for a check, besides what every look reads, or undefined when it needs none (C-049).
+ * The facts a look must read for a check, besides what every look reads, or undefined when it needs none.
  *
  * @example lookFactsFor({ matcher: 'toHaveAttribute', name: 'href' }) // { attribute: 'href' }
  */
@@ -366,6 +380,8 @@ export function lookFactsFor(record: CheckRecord): LookFacts | undefined {
       return { classes: true }
     case imageLoaded:
       return { image: true }
+    case 'toMatchAriaSnapshot':
+      return { aria: true }
     default:
       return undefined
   }
@@ -468,6 +484,28 @@ const visibleRule: SingleRule = {
   unmet: (_observation, locator) => `${locator} is hidden.`,
   met: (_observation, locator) => `${locator} is visible.`,
   absentIsFalse: true,
+}
+
+// The one match's ARIA tree against a snapshot's lines, the whole tree, line by line. A snapshot given as a baseline's
+// name alone is one the run writes: any tree passes it.
+function ariaRule(snapshot: readonly string[] | string): SingleRule {
+  const expected = typeof snapshot === 'string' ? undefined : snapshot
+  const tree = (observation: Observation): string[] | undefined => (observation.facts?.aria === undefined ? undefined : ariaLines(observation.facts.aria))
+  return {
+    matcher: 'toMatchAriaSnapshot',
+    expected: expected?.join('\n') ?? `a tree to write as the baseline ${quoteText(String(snapshot))}`,
+    comparison: 'the whole tree, line by line and exactly, once both lose their blank first and last lines and the indentation all their lines share; a name or a text written /pattern/ is a RegExp search in it',
+    holds: (observation) => {
+      const lines = tree(observation)
+      return lines === undefined ? undefined : expected === undefined || ariaMatches(expected, lines)
+    },
+    actual: (observation) => {
+      const lines = tree(observation)
+      return lines === undefined ? null : expected === undefined ? lines.join('\n') : ariaShown(expected, lines)
+    },
+    unmet: (observation, locator) => (tree(observation) === undefined ? `Retest could not read the ARIA tree of ${locator}.` : `The ARIA tree of ${locator} does not match the snapshot.`),
+    met: (_observation, locator) => `The ARIA tree of ${locator} matches the snapshot.`,
+  }
 }
 
 const selectedRule: SingleRule = {
@@ -612,7 +650,7 @@ function valuePatternRule(pattern: TextPattern): SingleRule {
   }
 }
 
-// The facts a look read for a check that asked for more (C-049), or undefined when the look read none, as a page that
+// The facts a look read for a check that asked for more, or undefined when the look read none, as a page that
 // does not read them answers; a check on such a look passes neither way.
 function factsOf(observation: Observation): ObservedFacts | undefined {
   return observation.facts
@@ -883,7 +921,7 @@ function factRule({ matcher, what, expected, ignoreCase, read }: FactRuleOptions
  * each compared whole and exactly, or searched with a `RegExp`; negated, what Retest read shows they do not. More matches
  * than Retest reads cannot pass either way unless one it read differs.
  */
-export function classesCheck(expected: readonly ExpectedText[], negated = false): LocatorCheck {
+function classesCheck(expected: readonly ExpectedText[], negated = false): LocatorCheck {
   const classesIn = (observation: Observation): readonly string[] | undefined => factsOf(observation)?.classes
   const matchesAt = (value: string, wanted: ExpectedText | undefined): boolean => (wanted === undefined ? false : typeof wanted === 'string' ? value === wanted : patternMatches(value, wanted))
   const differsAt = (classes: readonly string[]): number => classes.findIndex((value, index) => !matchesAt(value, expected[index]))
@@ -923,14 +961,9 @@ export function classesCheck(expected: readonly ExpectedText[], negated = false)
   }
 }
 
-/** Passes when exactly one element matches and it is visible. */
-export function visibleCheck(): LocatorCheck {
-  return single(visibleRule, false)
-}
-
 /**
  * Passes when nothing matches, or the one element that matches is hidden. Several matches fail `ambiguous`, as every
- * check about one element does, whether or not any of them is visible (C-044).
+ * check about one element does, whether or not any of them is visible.
  */
 export function hiddenCheck(): LocatorCheck {
   return {
@@ -1013,7 +1046,7 @@ function inOrder<Item>(wanted: readonly ExpectedText[], items: readonly Item[], 
  * or, for a `RegExp`, is found in it, hidden matches included; the matches may be more than the texts. Negated, it
  * passes when what Retest read shows they are not. More matches than Retest reads pass only on those it read.
  */
-export function containedTextsCheck(expected: readonly ExpectedText[], negated = false, ignoreCase?: boolean): LocatorCheck {
+function containedTextsCheck(expected: readonly ExpectedText[], negated = false, ignoreCase?: boolean): LocatorCheck {
   const contains = (text: string, want: ExpectedText): boolean =>
     typeof want === 'string' ? caseText(text, ignoreCase).includes(caseText(want, ignoreCase)) : patternMatches(text, patternWithCase(want, ignoreCase))
   const found = (observation: Observation): boolean => inOrder(expected, observation.items.map((item) => item.text), contains)
@@ -1049,16 +1082,6 @@ export function countCheck(count: number, negated = false): LocatorCheck {
     mismatch: (observation, locator) =>
       negated ? `${locator} matched ${elements(observation.count)}, expected any other number.` : `${locator} matched ${elements(observation.count)}, expected ${count}.`,
   }
-}
-
-/** Passes when exactly one element matches and its whole text equals `expected` under `textComparison`. */
-export function textCheck(expected: string): LocatorCheck {
-  return single(textRule(expected, false), false)
-}
-
-/** Passes when exactly one element matches, it is a field, and its value is exactly `expected`. */
-export function valueCheck(expected: string): LocatorCheck {
-  return single(valueRule(expected), false)
 }
 
 function visibleCount(observation: Observation): number {
@@ -1097,7 +1120,7 @@ const titlePatternComparison = 'a RegExp search anywhere in the title as the pag
  *
  * @example pageCheck({ matcher: 'toHaveTitle', title: 'Tasks' }).passes({ url: 'http://127.0.0.1:4173/', title: 'Tasks' })
  */
-export function pageCheck(record: PageCheckRecord): PageCheck {
+export function pageCheck(record: Exclude<PageCheckRecord, { matcher: 'toHaveSent' }>): PageCheck {
   const negated = record.not === true
   const matcher = negated ? `not.${record.matcher}` : record.matcher
   const rule = pageRule(record)
@@ -1128,7 +1151,7 @@ type PageRule = {
   met(look: PageLook): string
 }
 
-function pageRule(record: PageCheckRecord): PageRule {
+function pageRule(record: Exclude<PageCheckRecord, { matcher: 'toHaveSent' }>): PageRule {
   if (record.matcher === 'toHaveTitle') return 'pattern' in record ? titlePatternRule(record.pattern) : titleRule(record.title)
   if ('urlPattern' in record) return urlPartsRule(record.urlPattern)
   return 'pattern' in record ? urlPatternRule(record.pattern, record.ignoreCase) : urlRule(record.url, record.ignoreCase === true)
@@ -1168,7 +1191,7 @@ function urlPatternRule(pattern: TextPattern, ignoreCase: boolean | undefined): 
   }
 }
 
-// `toHaveURL(new URLPattern(…))`, as Playwright's: the pattern tests the page's whole address, part by part (C-048).
+// `toHaveURL(new URLPattern(…))`, as Playwright's: the pattern tests the page's whole address, part by part.
 // A URLPattern's `ignoreCase` does not cross, since nothing reads it back from a pattern, so the parts are tested as
 // written and in any case: an address that matches only in any case is one the dropped option would decide, and passes
 // neither way, so no check, negated or not, passes because the option was lost.
@@ -1197,7 +1220,7 @@ const caseUnknown = 'Retest cannot read whether a URLPattern ignores case, so it
  *
  * @example urlPatternProblem({ ...anyParts, pathname: '(' }) // "Failed to construct 'URLPattern': …"
  */
-export function urlPatternProblem(parts: UrlPatternParts): string | undefined {
+function urlPatternProblem(parts: UrlPatternParts): string | undefined {
   try {
     new URLPattern(parts)
     return undefined

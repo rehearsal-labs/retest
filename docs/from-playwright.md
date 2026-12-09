@@ -27,8 +27,9 @@ test('saves a task with Playwright imports', async ({ page }) => {
 How `--playwright` resolves files and imports:
 
 - With no files named, Retest discovers `.spec.ts`, `.spec.js`, `.spec.mts` and `.spec.mjs` files (skipping `.test.` files so unit tests are not picked up). Named `.test.` files still run when passed explicitly.
-- `@playwright/test` and `playwright/test` resolve automatically to `@rehearsal-labs/retest/playwright`.
+- `@playwright/test` and `playwright/test` resolve automatically to `retest/playwright`. Type-checking these files, as `npm run typecheck:e2e` does, still needs `@playwright/test` installed.
 - Retest does not read `playwright.config.ts`. Supply browser, base URL, workers and timeouts via CLI flags or `retest.config.ts`.
+- A variable that `retest.config.ts` declares as a secret, such as `env('SHOP_PASSWORD')`, is not in the test's `process.env`. Import `secret` from `retest` and pass `secret('password')` to `fill()`.
 - The human report header reads `retest <version>, playwright compatibility`, and `run.started.options.playwright` is `true`.
 
 See [Playwright compatibility](compatibility/playwright.md) for the case-by-case comparison run against Playwright.
@@ -37,7 +38,7 @@ See [Playwright compatibility](compatibility/playwright.md) for the case-by-case
 
 - Structure: `test`, `test.describe`, `test.beforeEach`, `test.afterEach`, `test.beforeAll`, `test.afterAll`, `test.extend`, `test.step`, `page`, and `request` (the default app's `page.request`, with the page's cookies).
 - Navigation and waits: `page.goto`, `reload`, `goBack`, `goForward`, `url`, `title`, `waitForURL`, `waitForLoadState`, `waitForTimeout`, `setDefaultTimeout`, `setDefaultNavigationTimeout`, `locator.waitFor`.
-- Locators: `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder`, `getByAltText`, `getByTitle`, `locator` (CSS and XPath), `filter`, `and`, `or`, `first`, `last`, `nth`, open shadow roots, and table rows by cell text. Under `--playwright`, text/label/placeholder/role-name finders match any substring case-insensitively unless `exact: true`, matching Playwright's defaults.
+- Locators: `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder`, `getByAltText`, `getByTitle`, `locator` (CSS and XPath), `filter`, `and`, `or`, `first`, `last`, `nth`, open shadow roots, and table rows by cell text. Under `--playwright`, text/label/placeholder/role-name finders match any substring case-insensitively unless `exact: true`, matching Playwright's defaults, and take no `ignoreCase`.
 - Actions: `click`, `dblclick`, `hover`, `fill`, `clear`, `press`, `pressSequentially`, `check`, `uncheck`, `selectOption`, `focus`, `blur`, `scrollIntoViewIfNeeded`, pointer options (`button`, `modifiers`, `position`, `clickCount`, `delay`), and `page.keyboard.press/down/up/type/insertText`.
 - Mouse, clock and requests: `page.mouse` (`move`, `down`, `up`, `click`, `dblclick`, `wheel`), `page.clock` (`install`, `fastForward`, `runFor`, `pauseAt`, `resume`, `setFixedTime`, `setSystemTime`), and `page.request` (`get`, `post`, `put`, `patch`, `delete`, `head`, `fetch`).
 - Reads: element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `boundingBox`, `all`, `allTextContents`, `allInnerTexts`) and page reads by selector (`page.textContent(selector)` and the other nine).
@@ -66,7 +67,7 @@ Still refused under `--playwright`:
 
 ## Key differences when moving to `.retest.ts`
 
-1. **Whole-text matching (R9).** In `.retest.ts` files, `getByText('Saved')`, `getByRole('button', { name: 'Save' })`, `getByLabel`, `getByPlaceholder` and `filter({ hasText })` match the whole trimmed text, case-sensitive. Use `{ exact: false }` or a `RegExp` (such as `/Saved/i`) for partial matches.
+1. **Whole-text matching (R9).** In `.retest.ts` files, `getByText('Saved')`, `getByRole('button', { name: 'Save' })`, `getByLabel`, `getByPlaceholder` and `filter({ hasText })` match the whole trimmed text, in the same case. Playwright's `{ exact: false }` matches a part in any case. Retest has one option for each: `{ exact: false }` matches a part in the same case, and `{ ignoreCase: true }` matches any case. Write `{ exact: false, ignoreCase: true }` for Playwright's match, or use a `RegExp` such as `/Saved/i`. `filter()` takes no `exact`, so for part of a text there, pass a `RegExp`: `filter({ hasText: /Buy milk/ })`.
 2. **Trust rules (R1 to R9).** No `force: true`; no retries after input is sent; tests that check nothing on the page get an R2 warning and exit 2 by default; unexpected dialogs and file pickers fail; `toContainText('')` is refused.
 3. **Timeouts.** Default test timeout is 60 s and action timeout is 10 s (Playwright defaults to 30 s test and no action limit). Timeouts of `0` are refused.
 4. **Select and date inputs.** `select()` / `selectOption()` uses keyboard input on `<select>` elements, refuses ambiguous option matches, and sends nothing if already selected. Date/time/range/colour fills read back the field and fail if the browser rejected the value.
@@ -92,7 +93,7 @@ Still refused under `--playwright`:
 For an API Retest leaves out, such as `page.evaluate()`, give the test `{ raw: true }` and call `await page.raw()`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('reads raw page state when needed', { raw: true }, async ({ page }) => {
   await page.goto('/')

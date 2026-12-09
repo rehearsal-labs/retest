@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { TaskApp, TaskAppOptions } from '../../fixtures/task-app/server.ts'
+import type { TaskApp, TaskAppOptions } from '../fixtures/task-app/server.ts'
 import type { LayoutReading, ReadStyle } from '../../src/driver/playwright/layout.ts'
 import type { ConformanceDifference, SuiteDifference } from '../integration/engine-expectations.ts'
 import assert from 'node:assert/strict'
@@ -14,14 +14,14 @@ import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
-import { CHOICES_PAGE, TOGGLE_PATH } from '../../fixtures/task-app/choices-page.ts'
-import { LOCATORS_PAGE, ROW_COUNT } from '../../fixtures/task-app/locators-page.ts'
-import { SAVE_BUTTON } from '../../fixtures/task-app/page.ts'
-import { MORE_PATH, SCROLL_PAGE } from '../../fixtures/task-app/scroll-page.ts'
-import { startTaskApp } from '../../fixtures/task-app/server.ts'
-import { SERVICE_WORKER, SERVICE_WORKER_PAGE } from '../../fixtures/task-app/service-worker.ts'
-import { REMEMBER_COOKIE, SESSION_COOKIE, TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { NEXT_TITLE_PAGE, REDIRECTING_PAGE, TITLES_PAGE } from '../../fixtures/task-app/titles-page.ts'
+import { CHOICES_PAGE, TOGGLE_PATH } from '../fixtures/task-app/choices-page.ts'
+import { LOCATORS_PAGE, ROW_COUNT } from '../fixtures/task-app/locators-page.ts'
+import { SAVE_BUTTON } from '../fixtures/task-app/page.ts'
+import { MORE_PATH, SCROLL_PAGE } from '../fixtures/task-app/scroll-page.ts'
+import { startTaskApp } from '../fixtures/task-app/server.ts'
+import { SERVICE_WORKER, SERVICE_WORKER_PAGE } from '../fixtures/task-app/service-worker.ts'
+import { REMEMBER_COOKIE, SESSION_COOKIE, TASK_APP_PASSWORD } from '../fixtures/task-app/sign-in.ts'
+import { NEXT_TITLE_PAGE, REDIRECTING_PAGE, TITLES_PAGE } from '../fixtures/task-app/titles-page.ts'
 import { documentFactsSchema, pageFactsOf } from '../../src/driver/playwright/document-facts.ts'
 import { layoutReadingSchema, measureLayout } from '../../src/driver/playwright/layout.ts'
 import { Listeners } from '../../src/driver/playwright/listeners.ts'
@@ -583,10 +583,14 @@ describe('browser text match', () => {
     return Reflect.apply(matches, undefined, [text])
   }
 
-  test('text matches with the ends trimmed and whitespace collapsed: whole and case-sensitive, or any part in any case', () => {
+  test('text matches with the ends trimmed and whitespace collapsed: whole unless exact is false, in the same case unless ignoreCase', () => {
     for (const [text, wanted, exact, expected] of cases) {
-      assert.equal(matchesText(text, wanted, exact), expected, JSON.stringify({ text, wanted, exact }))
+      assert.equal(matchesText(text, wanted, { exact, ignoreCase: !exact }), expected, JSON.stringify({ text, wanted, exact }))
     }
+    assert.ok(matchesText('Save draft', ' save  DRAFT', { exact: true, ignoreCase: true }))
+    assert.ok(!matchesText('Save draft', 'save', { exact: true, ignoreCase: true }))
+    assert.ok(matchesText('Save draft', 'e d', { exact: false, ignoreCase: false }))
+    assert.ok(!matchesText('Save draft', 'save', { exact: false, ignoreCase: false }))
   })
 
   test('the page applies the same rule to text as Retest applies to accessible names', () => {
@@ -610,7 +614,7 @@ describe('browser text match', () => {
     assert.ok(typeof make === 'function')
     for (const [text, pattern, flags, expected] of patterns) {
       const wanted = { pattern, flags }
-      assert.equal(matchesText(text, wanted, true), expected, JSON.stringify({ text, pattern, flags }))
+      assert.equal(matchesText(text, wanted, { exact: true, ignoreCase: false }), expected, JSON.stringify({ text, pattern, flags }))
       const matches: unknown = Reflect.apply(make, undefined, [wanted, true])
       assert.ok(typeof matches === 'function')
       assert.equal(Reflect.apply(matches, undefined, [text]), expected, `page: ${JSON.stringify({ text, pattern, flags })}`)
@@ -810,7 +814,7 @@ describe('locator selector fuzz', () => {
 })
 
 describe('cdp task app fixture', () => {
-  const CLI = fileURLToPath(new URL('../../fixtures/task-app/cli.ts', import.meta.url))
+  const CLI = fileURLToPath(new URL('../fixtures/task-app/cli.ts', import.meta.url))
 
   async function start(t: TestContext, options?: TaskAppOptions): Promise<TaskApp> {
     const app = await startTaskApp(options)
@@ -1029,7 +1033,7 @@ describe('cdp task app fixture', () => {
       child.stderr.on('data', (chunk: Buffer) => (stderr += String(chunk)))
       const [code] = await once(child, 'exit')
       assert.equal(code, 2, args.join(' '))
-      assert.match(stderr, /Usage: node fixtures\/task-app\/cli\.ts/)
+      assert.match(stderr, /Usage: node tests\/fixtures\/task-app\/cli\.ts/)
     }
   })
 

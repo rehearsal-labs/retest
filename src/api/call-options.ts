@@ -5,7 +5,7 @@ import { formatValue } from './format-value.ts'
 /**
  * Options an action or `goto` takes. `timeout` is the most milliseconds the call may take. It sets that call's time,
  * shorter or longer than the action or navigation budget the config and the command line set, and the call still ends
- * when the test's own time does (C-169).
+ * when the test's own time does.
  */
 export type CallOptions = { readonly timeout?: number | undefined }
 

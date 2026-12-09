@@ -57,7 +57,7 @@ export function coveringKeyboard(tree: NativeTree, element: NativeElement): Nati
 }
 
 /** The first-run card about sliding to type: its text and its Continue button. */
-export type FirstRunCard = { readonly text: string; readonly button: NativeElement }
+type FirstRunCard = { readonly text: string; readonly button: NativeElement }
 
 /**
  * The first-run card about sliding to type, when the tree shows it: the card's text and one Continue button in one
@@ -67,7 +67,7 @@ export type FirstRunCard = { readonly text: string; readonly button: NativeEleme
  *
  * @example firstRunCardOf(tree)?.text // 'Speed up your typing by sliding your finger across the letters to compose a word.'
  */
-export function firstRunCardOf(tree: NativeTree): FirstRunCard | undefined {
+function firstRunCardOf(tree: NativeTree): FirstRunCard | undefined {
   const keyboard = keyboardOf(tree)
   if (keyboard === undefined) return undefined
   const appOwn = appWindow(tree)
@@ -105,7 +105,7 @@ function windowOf(element: NativeElement): NativeElement | undefined {
  * The keyboard's return key: the one key or button inside the keyboard whose identifier is `Return`, or whose label is
  * one of UIKit's return key labels. Several, or none, and Retest names that instead of guessing.
  */
-export function returnKeyOf(keyboard: NativeElement, tree: NativeTree): { readonly ok: true; readonly key: NativeElement } | { readonly ok: false; readonly problem: string } {
+function returnKeyOf(keyboard: NativeElement, tree: NativeTree): { readonly ok: true; readonly key: NativeElement } | { readonly ok: false; readonly problem: string } {
   const keys = tree.elements.filter((element) => (element.type === 'Button' || element.type === 'Key') && isWithin(element, keyboard))
   const named = keys.filter((element) => attribute(element, 'name') === 'Return' || returnKeyLabels.has(attribute(element, 'label').toLowerCase()))
   const [key, ...others] = named

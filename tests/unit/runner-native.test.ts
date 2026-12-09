@@ -164,7 +164,7 @@ describe('android agent-device runtime reuse', () => {
     }
   }
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 for (const n of [1, 2, 3]) {
   test(\`saves task \${n}\`, { apps: ['tasks'] }, async ({ tasks }) => {
@@ -185,7 +185,7 @@ for (const n of [1, 2, 3]) {
       return { ok: true, value: { runtime, close: (timeoutMs) => runtime.close(timeoutMs) } }
     }
     const root = tempProject({
-      [configFileName]: `import { defineConfig } from '@rehearsal-labs/retest'\nexport default defineConfig({ apps: { tasks: { platform: 'android', appPath: 'app-debug.apk', package: '${pkg}', serial: 'emulator-5554' } } })\n`,
+      [configFileName]: `import { defineConfig } from 'retest'\nexport default defineConfig({ apps: { tasks: { platform: 'android', appPath: 'app-debug.apk', package: '${pkg}', serial: 'emulator-5554' } } })\n`,
       'tests/tasks.retest.ts': tests,
     })
     const loaded = await loadConfig(join(root, configFileName))
@@ -429,14 +429,14 @@ describe('native diagnostics and logged launches', () => {
   })
 
   describe("a run keeps a native app's diagnostics from before its launch until its body and checks are over", nativeApps, () => {
-    const phoneTests = `import { expect, test } from '@rehearsal-labs/retest'
+    const phoneTests = `import { expect, test } from 'retest'
 
 test('saves on the phone', { apps: ['phone'] }, async ({ phone }) => {
   await phone.getByTestId('save').tap()
   await expect(phone.getByTestId('state')).toHaveText('Saved')
 })
 `
-    const deskTests = `import { expect, test } from '@rehearsal-labs/retest'
+    const deskTests = `import { expect, test } from 'retest'
 
 test('reads the desk', { apps: ['desk'] }, async ({ desk }) => {
   await expect(desk.getByTestId('state')).toHaveText('Open')
@@ -511,7 +511,7 @@ test('reads the desk', { apps: ['desk'] }, async ({ desk }) => {
       }
       const app = platform === 'macos' ? `desk: { platform: 'macos', appPath: 'TaskDesk.app'` : `phone: { platform: 'ios-simulator', appPath: 'TaskPhone.app', device: 'iPhone 17', runtime: '26.5'`
       const root = tempProject({
-        'retest.config.ts': `import { defineConfig } from '@rehearsal-labs/retest'\nexport default defineConfig({ apps: { ${app}, arguments: ['-reset']${diagnostics.replace('NETWORK', JSON.stringify(network))} } }${topLevel} })\n`,
+        'retest.config.ts': `import { defineConfig } from 'retest'\nexport default defineConfig({ apps: { ${app}, arguments: ['-reset']${diagnostics.replace('NETWORK', JSON.stringify(network))} } }${topLevel} })\n`,
         'tests/app.retest.ts': platform === 'macos' ? deskTests : phoneTests,
       })
       const loaded = await loadConfig(join(root, configFileName))
@@ -618,7 +618,7 @@ test('reads the desk', { apps: ['desk'] }, async ({ desk }) => {
 describe('native run end, adapter, and runtime startup', () => {
   const budgets = { collection: 2000, setup: 2000, action: 2000, assertion: 2000, navigation: 2000, cleanup: 2000, test: 5000 }
   const stateScreen = () => [{ type: 'StaticText', identifier: 'state', label: 'Open', frame: { x: 16, y: 360, width: 200, height: 20 } }]
-  const wrongState = `import { expect, test } from '@rehearsal-labs/retest'
+  const wrongState = `import { expect, test } from 'retest'
 
 test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }) => {
   await expect(phone.getByTestId('state')).toHaveText('Done', { timeout: 300 })
@@ -648,6 +648,35 @@ test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }
       assert.equal(run.result.exitCode, 1, 'the app failed a check, and one failed close is not counted twice')
       const started = run.events.find((event) => event.type === 'test.started')
       assert.deepEqual(started?.type === 'test.started' ? started.execution?.startingState.map((each) => [each.app, each.browserStorage]) : undefined, [['phone', 'none']], 'a native app says it has no browser storage')
+    })
+
+    test('frees its device at once when the runtime proved the device gone, so the next test runs, and still says the failed close', { timeout: 60_000, ...nativeApps }, async (t) => {
+      const twoTests = ['first', 'second'].map((name) => `test('${name} sees the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n})\n`).join('')
+      const run = await standInRun(t, {
+        device: 'iPhone 17 deleted after a failed close',
+        screen: stateScreen,
+        tests: `import { expect, test } from 'retest'\n${twoTests}`,
+        prepare: (app) => app.behaviours.set('DELETE /session/:session', { hang: true }),
+        deletes: true,
+      })
+      const results = run.result.files.flatMap((file) => file.tests)
+      assert.deepEqual(results.map((result) => result.status), ['error', 'error'], 'each test ran, and its failed close is its error')
+      assert.ok(results.every((result) => result.cleanupFailures?.some((each) => each.message.startsWith('Closing the native app phone:'))), JSON.stringify(results.map((result) => result.cleanupFailures)))
+      assert.equal(run.starts, 2, 'the second test started a runtime of its own')
+      assert.equal(run.events.some((event) => event.type === 'lease.expired'), false, 'no lease outlived its test')
+    })
+    test('two workers take turns on one simulator for a target that reads a network file, so neither is refused the file', { timeout: 60_000, ...nativeApps }, async (t) => {
+      const testFile = (name: string): string => `import { expect, test } from 'retest'\ntest('${name} sees the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n  await new Promise((done) => setTimeout(done, 500))\n})\n`
+      const run = await standInRun(t, {
+        device: 'iPhone 17 read for its network file',
+        network: join(tempFolder('native-network-workers-'), 'network.jsonl'),
+        screen: stateScreen,
+        tests: testFile('first'),
+        moreTests: { 'tests/second.retest.ts': testFile('second') },
+        options: { workers: 2 },
+      })
+      const results = run.result.files.flatMap((file) => file.tests)
+      assert.deepEqual(results.map((result) => result.status), ['passed', 'passed'], JSON.stringify(run.result.files))
     })
   })
 
@@ -738,7 +767,7 @@ test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }
     test('a target that keeps no log covers no console, and says so in its scope and its summary alike', { timeout: 60_000, ...nativeApps }, async (t) => {
       const run = await standInRun(t, {
         screen: stateScreen,
-        tests: `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('reads the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n})\n`,
+        tests: `import { expect, test } from 'retest'\n\ntest('reads the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n})\n`,
       })
       assert.equal(run.result.exitCode, 0, JSON.stringify(run.result.files))
       const started = run.events.find((event) => event.type === 'diagnostics.started')
@@ -1043,8 +1072,8 @@ describe('native runner wiring', () => {
     })
   }
 
-  function lease(needs: readonly ResourceNeed[]): ResourceLease {
-    return new ResourceLease({ request: { attemptId: 'attempt', holder: 'test', scope: 'run', position: 0, needs, pastLeaseMs: 2000, releaseWithinMs: 2000, locks: new SharedLocks(), resources: new SharedLocks() }, locks: undefined, resources: undefined, sessions: undefined })
+  function lease(needs: readonly ResourceNeed[], attemptId = 'attempt'): ResourceLease {
+    return new ResourceLease({ request: { attemptId, holder: 'test', scope: 'run', position: 0, needs, pastLeaseMs: 2000, releaseWithinMs: 2000, locks: new SharedLocks(), resources: new SharedLocks() }, locks: undefined, resources: undefined, sessions: undefined })
   }
 
   test('the native pool refuses startup without the matching acquired resource', async () => {
@@ -1192,6 +1221,20 @@ describe('native runner wiring', () => {
     assert.deepEqual(await pool.close(), [])
   })
 
+  test('an emulator whose boot failed is not booted again: each later test is refused at once with the reason', async () => {
+    let starts = 0
+    const pool = new NativePool({ logFolder: () => '/unused', setupMs: 2000, cleanupMs: 2000, signal: new AbortController().signal, hiddenVariables: [], redact: (text) => text, onLost: () => undefined, start: async () => {
+      starts += 1
+      return { ok: false, idle: true, bootFailed: true, failure: { class: 'setup_failed', message: 'agent-device did not boot the emulator device Pixel_9.' } }
+    } })
+    assert.equal((await pool.ensure('phone', target, owner, lease([need]))).ok, false)
+    const later = await pool.ensure('phone', target, { ...owner, attemptId: 'later' }, lease([need], 'later'))
+    assert.equal(later.ok ? '' : later.failure.message, 'The emulator did not boot for an earlier test, so this test did not run: agent-device did not boot the emulator device Pixel_9. Fix the boot, then run the tests again.')
+    assert.equal(starts, 1)
+    assert.equal(pool.heldApp('later', 'phone'), undefined, 'the later test holds no part of the device')
+    assert.deepEqual(await pool.close(), [])
+  })
+
   test('native cancellation preserves a dispatched unknown outcome and prevents another action', async (t) => {
     const fake = await openFake(t, { platform: 'ios-simulator', screen: () => [{ type: 'Button', identifier: 'save', label: 'Save', frame: { x: 20, y: 100, width: 120, height: 40 } }] })
     const route = 'POST /session/:session/element/:element/click'
@@ -1301,7 +1344,7 @@ describe('native secret fields and the mark', nativeApps, () => {
           ...(field === 'unreadable' ? { omit: ['type'] } : {}),
         })
       },
-      tests: `import { expect, secret, test } from '@rehearsal-labs/retest'\n${fields.map((field) => `
+      tests: `import { expect, secret, test } from 'retest'\n${fields.map((field) => `
         test('required wrong state ${field}', { apps: ['phone'] }, async ({ phone }) => {
           await phone.getByTestId('password-field').fill(secret('password'))
           expect(1).toBe(2)
@@ -1353,7 +1396,7 @@ describe('native secret fields and the mark', nativeApps, () => {
         app.once(route, react)
         return phoneSignIn()
       },
-      tests: `import { secret, test } from '@rehearsal-labs/retest'\n${problems.map((problem) => `
+      tests: `import { secret, test } from 'retest'\n${problems.map((problem) => `
         test('requires confirmed secret input ${problem}', { apps: ['phone'] }, async ({ phone }) => {
           await phone.getByTestId('password-field').fill(secret('password'))
           throw new Error('failed input must stop the body')

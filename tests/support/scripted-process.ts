@@ -101,9 +101,9 @@ export type ScriptedTestOptions = {
   fillSecret?: RunningTestOptions['fillSecret']
   /** Stands between the running test and the fake page, as a driver that answers otherwise would. */
   wrap?: (page: FakePage) => OwnedPage
-  /** Lane D9: the browsers of a test with raw Playwright access. */
+  /** The browsers of a test with raw Playwright access. */
   raw?: RunningTestOptions['raw']
-  /** C-004: the config's test id attribute. */
+  /** The config's test id attribute. */
   testIdAttribute?: string
 }
 
@@ -130,7 +130,7 @@ export type ScriptedTest = {
   finish(): Promise<BodyReport>
 }
 
-/** The app of every scripted test, as milestone 1's single page. */
+/** The app of every scripted test: one page. */
 export const scriptedApp = 'page'
 
 /** Starts a test body whose process the unit test plays, on one fake page. */

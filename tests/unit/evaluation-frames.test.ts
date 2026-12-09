@@ -11,7 +11,7 @@ import type { Criterion, EvaluationRecord, EvidenceSelector } from '../../src/pr
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { TestResult } from '../../src/protocol/result.ts'
 import type { AppPage, PagesContext } from '../../src/runner/test-pages.ts'
-import type { HeldFrame } from '../../fixtures/evaluation-corpus/runner/frame-store.ts'
+import type { HeldFrame } from '../fixtures/evaluation-corpus/runner/frame-store.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -33,7 +33,7 @@ import { parse } from '../../src/protocol/schema.ts'
 import { testStatus } from '../../src/runner/outcome.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { RunStore } from '../../src/store/run-store.ts'
-import { frameStore } from '../../fixtures/evaluation-corpus/runner/frame-store.ts'
+import { frameStore } from '../fixtures/evaluation-corpus/runner/frame-store.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { fakeCalls } from '../support/fake-evaluator.ts'
 import { pageScope } from '../support/page-scope.ts'
@@ -646,7 +646,7 @@ describe('the pixel policy for evaluation screenshots', () => {
       let captures = 0
       const { evaluations, calls, store, budget } = await harness(t, { screenshot: async () => {
         captures++
-        return new Uint8Array(readFileSync(join(import.meta.dirname, '../../fixtures/evaluation-corpus/captures/frames/error-flash/004.png')))
+        return new Uint8Array(readFileSync(join(import.meta.dirname, '../fixtures/evaluation-corpus/captures/frames/error-flash/004.png')))
       }, pixels: {
         decide: (...request) => {
           requests.push(request)
@@ -942,7 +942,7 @@ describe('evaluation diagnostics snapshots', () => {
     const budget = new AttemptBudget({ ...defaultDiagnosticLimits })
     const capture = new SessionCapture({ identity, budget, redactor: new Redactor(), startedAt: at })
     log(capture, 'first')
-    capture.observe({ kind: 'runtime_error', key: 'error', errorKind: 'uncaught', message: 'boom', time: at, stack: [{ function: 'test', line: 1, column: 2 }] })
+    capture.observe({ kind: 'runtime_error', errorKind: 'uncaught', message: 'boom', time: at, stack: [{ function: 'test', line: 1, column: 2 }] })
     capture.observe({ kind: 'request', key: 'request', method: 'GET', url: 'http://app.test/next', time: at })
     const before = structuredClone(budget)
     const view = capture.snapshot()
@@ -1059,7 +1059,7 @@ describe('test.evaluate with frames, diagnostics and absence', async () => {
   const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
   const tag = 'evidence-api'
 
-  const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
@@ -1074,7 +1074,7 @@ export default defineConfig({
 })
 `
 
-  const tests = `import { test } from '@rehearsal-labs/retest'
+  const tests = `import { test } from 'retest'
 
 test('a recorded step', async () => {
   await test.evaluate({ requirement: { pass: 'The notification appears.' }, evidence: { recording: { step: 'save' } } })

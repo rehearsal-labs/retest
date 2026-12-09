@@ -1,4 +1,4 @@
-import { expect, test, type Finders, type Locator, type Page } from '@rehearsal-labs/retest'
+import { expect, test, type Finders, type Locator, type Page } from 'retest'
 
 // Finders on a page and on a locator, picks and patterns. Each marked line fails the type check.
 export const finders: Finders = {} as Page
@@ -10,6 +10,10 @@ export async function deleteSecond(page: Page): Promise<void> {
   await page.getByPlaceholder('Search').fill('release')
   await inbox.getByPlaceholder(/search/i, { exact: false }).fill('release')
   await page.getByLabel(/e-?mail/i).fill('ada@tasks.example')
+  await page.getByText('saved', { exact: false, ignoreCase: true }).hover()
+  await page.getByRole('button', { name: 'SAVE', ignoreCase: true }).click()
+  await page.getByRole('listitem').filter({ hasText: 'MILK', ignoreCase: true }).hover()
+  await page.getByText('Saved', { ignorecase: true }).hover() // type-error TS2561 Object literal may only specify known properties, but 'ignorecase' does not exist in type 'TextOptions'. Did you mean to write 'ignoreCase'?
   await page.reload()
   await page.goBack({ timeout: 2000 })
   await page.goForward()

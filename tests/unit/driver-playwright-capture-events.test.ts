@@ -181,11 +181,11 @@ describe('in-process media recording and frame routing', () => {
         writeFileSync(path, `#!/bin/sh\n${before}exec cat > /dev/null\n`, { mode: 0o755 })
         return path
       }
-      const ready: EncoderProbe = { state: 'ready', version: 'stand-in', codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', encodedInput: ['jpeg'], probeMs: 0 }
+      const ready: EncoderProbe = { state: 'ready', version: 'stand-in', codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', probeMs: 0 }
       const start = (name: string): StartRecording => ({ recordingId: name, identity: { runId: 'run', attemptId: 'k3v9q0x2mb', testId: 'test', app: 'web', sessionId: 'k3v9q0x2mb:web' }, width: 64, height: 48, fps: 10, output: join(folder, name), deadlineMs: 1000 })
       const ends = new PlaywrightMedia(encoder('ends', ''), ready)
       assert.equal((await ends.record(start('ends'), 1000)).kind, 'started')
-      assert.deepEqual(await ends.close(2000), { code: 0, signal: null, forced: true, bye: { type: 'bye', stopped: 1 } })
+      assert.deepEqual(await ends.close(2000), { code: 0, signal: null, forced: true })
       const holds = new PlaywrightMedia(encoder('holds', `sleep 30 &\necho $! > '${held}'\n`), ready)
       assert.equal((await holds.record(start('holds'), 1000)).kind, 'started')
       while (!existsSync(held)) await delay(10)
@@ -204,7 +204,7 @@ describe('in-process media recording and frame routing', () => {
   })
 })
 
-// Lane D7: how the Playwright driver takes the picture a screenshot check compares (C-060, C-061), and what a picture's
+// How the Playwright driver takes the picture a screenshot check compares, and what a picture's
 // options need of a driver.
 describe('compared pictures and masks', () => {
   test("a compared picture is taken as Playwright's toHaveScreenshot takes it unless the check says otherwise", () => {
@@ -249,7 +249,7 @@ describe('compared pictures and masks', () => {
   })
 })
 
-// Lane B3 of the Playwright driver, without a browser: R8's window rule, dialogs, and file inputs.
+// The Playwright driver's page events, without a browser: R8's window rule, dialogs, and file inputs.
 describe('Playwright page events (windows, dialogs, files)', () => {
   function handClock(): { readonly now: () => number; advance(ms: number): void } {
     let at = 1000
@@ -505,7 +505,7 @@ describe('Playwright page events (windows, dialogs, files)', () => {
   })
 })
 
-// Which addresses a route's pattern matches on the Playwright driver (C-041), held to Playwright's own `urlMatches`.
+// Which addresses a route's pattern matches on the Playwright driver, held to Playwright's own `urlMatches`.
 describe("a route's pattern on the Playwright driver matches as Playwright's own urlMatches does", () => {
   type UrlMatches = (baseUrl: string | undefined, url: string, match: string | RegExp | URLPattern) => boolean
 
@@ -626,7 +626,7 @@ describe("a route's pattern on the Playwright driver matches as Playwright's own
   })
 })
 
-// The floor under Playwright's frame stream (lane E, 2 December 2026).
+// The floor under Playwright's frame stream.
 describe('Playwright stream floor and screenshot loop fallback', () => {
   type Listener = (value: unknown) => void
 

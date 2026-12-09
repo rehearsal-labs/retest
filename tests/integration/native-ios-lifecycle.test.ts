@@ -1,16 +1,18 @@
-import type { TaskService } from '../../fixtures/cross-platform/service/task-service.ts'
+import type { TaskService } from '../fixtures/cross-platform/service/task-service.ts'
 import type { NativeAppSession } from '../../src/native/session.ts'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { access, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
-import { IosSimulatorRuntime, listSimulators, simulatorAppProcesses } from '../../src/native/ios-simulator.ts'
+import { startTaskService } from '../fixtures/cross-platform/service/task-service.ts'
+import { IosSimulatorRuntime, listSimulators, removeKeptSimulators, simulatorAppProcesses } from '../../src/native/ios-simulator.ts'
 import { decodePng } from '../../src/native/png.ts'
 import { iosSimulatorResetPolicy } from '../../src/native/reset-policy.ts'
 import { selectedXcodebuild } from '../../src/native/executor-process.ts'
+import { nativePins, testedToolchains } from '../../src/native/executors.ts'
 import { commandOf, endRecorded, recordedIdentity, runCommand, systemTools } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
 import { distinctColours } from '../support/png.ts'
@@ -19,15 +21,16 @@ import { executorBuild, listeningAddresses, listeningOf, logFolder, nativeSkipRe
 // The iOS simulator lifecycle on the real simulator, WebDriverAgent and the TaskPhone fixture: a runtime of its own,
 // install, launch, state, captures with the session id, terminate, delete and nothing left, and the deliberate cases of
 // the lifecycle: a stale reference and a stale executor session, a crash, a cancel after a launch went, and a lost
-// executor. Skipped by name on a machine without the pinned Xcode, the iOS 26.5 runtime or the fixture's build.
+// executor. Then the simulator Retest keeps: on between runtimes, cleaned of what a test left, and removed on request.
+// Skipped by name on a machine without the pinned Xcode, the iOS 26.5 runtime or the fixture's build.
 
 const skip = await nativeSkipReason('ios-simulator')
 const bundleId = 'dev.retest.fixtures.taskphone'
 const interrupted = { class: 'interrupted', message: 'The run was interrupted.' } as const
 
-async function startRuntime(logs: string): Promise<IosSimulatorRuntime> {
+async function startRuntime(logs: string, fresh = true): Promise<IosSimulatorRuntime> {
   const build = await executorBuild('webdriveragent', logs)
-  const started = await IosSimulatorRuntime.start({ target: { appPath: taskPhoneApp, device: 'iPhone 17', runtime: '26.5' }, build, tools: systemTools, logFolder: logs, timeoutMs: 600_000 })
+  const started = await IosSimulatorRuntime.start({ target: { appPath: taskPhoneApp, device: 'iPhone 17', runtime: '26.5', fresh }, build, tools: systemTools, logFolder: logs, timeoutMs: 600_000 })
   if (!started.ok) throw new Error(started.failure.message)
   return started.runtime
 }
@@ -40,19 +43,31 @@ async function nothingLeft(runtime: IosSimulatorRuntime): Promise<void> {
   assert.deepEqual(await listeningAddresses(runtime.port), [], 'nothing listens on the executor port')
 }
 
-// How many certificates the simulator's keychain holds, read from a copy of its database, which the simulator keeps open.
-async function keychainCertificates(udid: string, scratch: string): Promise<number> {
-  const keychains = join(homedir(), 'Library', 'Developer', 'CoreSimulator', 'Devices', udid, 'data', 'Library', 'Keychains')
-  const copy = await mkdtemp(join(scratch, 'keychain-'))
+// A count from one of the simulator's databases, read from a copy of it, since the simulator keeps it open.
+async function countInCopy(options: { udid: string; folder: string; database: string; query: string; scratch: string }): Promise<number> {
+  const folder = join(homedir(), 'Library', 'Developer', 'CoreSimulator', 'Devices', options.udid, 'data', 'Library', options.folder)
+  const copy = await mkdtemp(join(options.scratch, 'database-'))
   try {
-    for (const name of await readdir(keychains)) if (name.startsWith('keychain-2-debug.db')) await copyFile(join(keychains, name), join(copy, name))
-    const counted = await runCommand('/usr/bin/sqlite3', [join(copy, 'keychain-2-debug.db'), 'select count(*) from cert'], { timeoutMs: 30_000 })
+    for (const name of await readdir(folder)) if (name.startsWith(options.database)) await copyFile(join(folder, name), join(copy, name))
+    const counted = await runCommand('/usr/bin/sqlite3', [join(copy, options.database), options.query], { timeoutMs: 30_000 })
     assert.equal(counted.code, 0, counted.stderr)
     return Number(counted.stdout.trim())
   } finally {
     await rm(copy, { recursive: true, force: true })
   }
 }
+
+const keychainCertificates = (udid: string, scratch: string): Promise<number> => countInCopy({ udid, folder: 'Keychains', database: 'keychain-2-debug.db', query: 'select count(*) from cert', scratch })
+const privacyGrants = (udid: string, scratch: string): Promise<number> => countInCopy({ udid, folder: 'TCC', database: 'TCC.db', query: `select count(*) from access where client = '${bundleId}'`, scratch })
+
+async function simctl(...args: string[]): Promise<string> {
+  const result = await runCommand(systemTools.xcrun, ['simctl', ...args], { timeoutMs: 60_000 })
+  assert.equal(result.code, 0, `simctl ${args[0] ?? ''}: ${result.stderr}`)
+  return result.stdout
+}
+
+const photos = async (udid: string): Promise<number> => (await readdir(join(homedir(), 'Library', 'Developer', 'CoreSimulator', 'Devices', udid, 'data', 'Media', 'DCIM'), { recursive: true })).filter((name) => /\.(heic|jpe?g|png)$/i.test(name)).length
+const installed = async (udid: string): Promise<boolean> => (await runCommand(systemTools.xcrun, ['simctl', 'get_app_container', udid, bundleId], { timeoutMs: 30_000 })).code === 0
 
 // The app's tree, looked at again within `timeoutMs` only while the session refuses the tree as another app's: a new
 // simulator posts a system banner a short while after it boots, and while it shows WebDriverAgent serves the home
@@ -118,7 +133,7 @@ describe('the iOS simulator lifecycle on a real simulator', { skip }, () => {
     assert.deepEqual(await listeningOf(runnerApp ?? 0), [`127.0.0.1:${runtime.port}`])
     assert.deepEqual(runtime.execution.os, { name: 'iOS', version: '26.5', build: '23F77' })
     assert.equal(runtime.execution.app.bundleId, bundleId)
-    assert.equal(runtime.execution.xcode.build, '17F42')
+    assert.ok(testedToolchains(nativePins.toolchain, 'webdriveragent').some(({ xcode }) => xcode.build === runtime.execution.xcode.build), runtime.execution.xcode.build)
     assert.deepEqual(runtime.resetPolicy, iosSimulatorResetPolicy.contract)
     // xcodebuild runs as the selected Xcode's own tool, so the process ps shows now is still the one recorded at the start.
     const [xcodebuild] = runtime.executorProcesses
@@ -265,45 +280,77 @@ describe('the iOS simulator lifecycle on a real simulator', { skip }, () => {
   })
 })
 
-describe('a second runtime starts clean', { skip }, () => {
-  test('nothing the app wrote in one runtime is there in the next, and its keychain starts empty', async (t) => {
-    const logs = await logFolder(t, 'ios-second')
+describe('a kept simulator', { skip }, () => {
+  test('stays on between runtimes, the next test on it finds nothing the last one left, and it is removed on request', async (t) => {
+    const logs = await logFolder(t, 'ios-kept')
     // A throwaway self-signed certificate, the one kind of keychain item simctl adds from outside an app.
     const certificate = join(logs, 'retest-keychain-marker.pem')
     const made = await runCommand('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(logs, 'retest-keychain-marker.key'), '-out', certificate, '-subj', '/CN=retest-keychain-marker', '-days', '1'], { timeoutMs: 30_000 })
     assert.equal(made.code, 0, made.stderr)
-    const first = await startRuntime(logs)
+    const first = await startRuntime(logs, false)
+    const { udid } = first
     let marker: string
+    let runner: readonly number[]
+    let added: number
     try {
-      const opened = await first.openSession({ owner: { runId: 'native-ios', testId: 'isolation', attemptId: 'first', app: 'phone' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 30_000)
+      assert.match(first.execution.device?.name ?? '', /^retest-kept-\d+ iPhone 17 \(26\.5\)$/)
+      const opened = await first.openSession({ owner: { runId: 'native-ios', testId: 'kept', attemptId: 'first', app: 'phone' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 30_000)
       if (!opened.ok) throw new Error(opened.failure.message)
       await opened.session.install({ appPath: taskPhoneApp }, 120_000)
       marker = join(await appContainer(first), 'Documents', 'retest-isolation-marker.txt')
       await mkdir(join(marker, '..'), { recursive: true })
       await writeFile(marker, 'written in the first runtime')
-      assert.equal(await keychainCertificates(first.udid, logs), 0, 'a new simulator\'s keychain holds no certificate')
-      const added = await runCommand(systemTools.xcrun, ['simctl', 'keychain', first.udid, 'add-cert', certificate], { timeoutMs: 60_000 })
-      assert.equal(added.code, 0, added.stderr)
-      assert.equal(await keychainCertificates(first.udid, logs), 1, 'the keychain item was written in the first runtime')
+      assert.equal(await keychainCertificates(udid, logs), 0, 'a kept simulator starts with no certificate in its keychain')
+      await simctl('keychain', udid, 'add-cert', certificate)
+      assert.equal(await keychainCertificates(udid, logs), 1, 'the keychain item was written in the first runtime')
+      await simctl('privacy', udid, 'grant', 'photos', bundleId)
+      assert.equal(await privacyGrants(udid, logs), 1)
+      assert.equal(spawnSync(systemTools.xcrun, ['simctl', 'pbcopy', udid], { input: 'retest-pasteboard-marker', timeout: 60_000 }).status, 0)
+      assert.equal(await simctl('pbpaste', udid), 'retest-pasteboard-marker')
+      await simctl('status_bar', udid, 'override', '--time', '9:41')
+      assert.match(await simctl('status_bar', udid, 'list'), /Time: 09:41/)
+      // A photo stays: the clean does not reset the simulator's photo library, which holds sample photos of its own.
+      const before = await photos(udid)
+      await simctl('io', udid, 'screenshot', join(logs, 'photo.png'))
+      await simctl('addmedia', udid, join(logs, 'photo.png'))
+      added = before + 1
+      assert.equal(await photos(udid), added)
+      assert.equal(first.reusable(), false, 'a simulator a test used is not handed on before it is cleaned')
       await opened.session.dispose(30_000)
+      runner = first.identity.processIds
     } finally {
       await first.close(180_000)
     }
-    await nothingLeft(first)
-    assert.equal(await access(marker).then(() => true, () => false), false, 'the first simulator and its containers are gone')
-    const second = await startRuntime(logs)
+    const listed = await listSimulators(systemTools, { timeoutMs: 30_000 })
+    const kept = Array.isArray(listed) ? listed.find((device) => device.udid === udid) : undefined
+    assert.equal(kept?.state, 'Booted', 'the kept simulator stays on')
+    for (const pid of runner) assert.equal((await commandOf(systemTools, pid)).state, 'absent', 'WebDriverAgent is ended')
+    assert.deepEqual(await listeningAddresses(first.port), [], 'nothing listens on the executor port')
+    const second = await startRuntime(logs, false)
     try {
-      assert.notEqual(second.udid, first.udid)
-      const opened = await second.openSession({ owner: { runId: 'native-ios', testId: 'isolation', attemptId: 'second', app: 'phone' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 30_000)
+      assert.equal(second.udid, udid, 'the next runtime finds the kept simulator by its name')
+      assert.equal(second.execution.device?.replaced, undefined)
+      assert.equal(await installed(udid), false, 'the app and its data are removed')
+      assert.equal(await access(marker).then(() => true, () => false), false)
+      assert.equal(await keychainCertificates(udid, logs), 0, 'the keychain is reset')
+      assert.equal(await privacyGrants(udid, logs), 0, 'privacy grants are reset')
+      assert.equal(await simctl('pbpaste', udid), '', 'the pasteboard is empty')
+      assert.equal(await simctl('status_bar', udid, 'list'), 'Current Status Bar Overrides:\n=============================\n', 'no status bar override is left')
+      assert.equal(await photos(udid), added, 'the added photo is still there')
+      const opened = await second.openSession({ owner: { runId: 'native-ios', testId: 'kept', attemptId: 'second', app: 'phone' }, launch: { arguments: [], environment: {} }, redact: (text) => text }, 30_000)
       if (!opened.ok) throw new Error(opened.failure.message)
       await opened.session.install({ appPath: taskPhoneApp }, 120_000)
-      const container = await appContainer(second)
-      assert.equal(await access(join(container, 'Documents', 'retest-isolation-marker.txt')).then(() => true, () => false), false)
-      assert.equal(await keychainCertificates(second.udid, logs), 0, 'the keychain item of the first runtime is not in the second')
       await opened.session.dispose(30_000)
+      // The clean after a test, which a run does before it hands the simulator to the next test of its target.
+      assert.equal(await second.recycle(60_000), true)
+      assert.equal(second.reusable(), true)
+      assert.equal(await installed(udid), false)
     } finally {
       await second.close(180_000)
     }
+    const removed = await removeKeptSimulators(systemTools, { timeoutMs: 120_000 })
+    assert.deepEqual(removed.problems, [])
+    assert.ok(removed.removed.includes(kept?.name ?? ''), removed.removed.join(', '))
     await nothingLeft(second)
   })
 })

@@ -5,9 +5,10 @@ import { dirname, isAbsolute } from 'node:path'
 import { failure } from '../protocol/failures.ts'
 import { describeValue, isPlainObject } from '../protocol/schema.ts'
 
-// C-111: the files an agent session gives a file input, or the file picker a click opens. A session takes absolute paths
-// only. Its calls then carry no file's bytes, so nothing a session or the door answers can hold them, and a session keeps
-// no folder of its own to write a file given by content to. An agent that holds bytes writes them to a file first.
+// The files an agent session gives a file input, or the file picker a click opens. A session takes absolute paths only.
+// Its calls then carry no file's bytes, so nothing a session, `retest session` or `retest mcp` answers can hold them,
+// and a session keeps no folder of its own to write a file given by content to. An agent that holds bytes writes them
+// to a file first.
 
 /** The files an agent named, as a page command carries them, and whether it named them as a list; or why not. */
 export type SessionFiles = { readonly ok: true; readonly files: InputFileRecord[]; readonly list: boolean } | { readonly ok: false; readonly failure: Failure }

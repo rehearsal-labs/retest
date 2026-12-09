@@ -7,7 +7,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { Socket } from 'node:net'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
 import { parse, s } from '../protocol/schema.ts'
 import { childEnvironment, commandOf, endProblem, endRecorded, groupPresence, readOwnStart, readProcessTable, recordedIdentity } from './processes.ts'
@@ -233,7 +233,9 @@ export async function takeDesktopLock(options: { readonly path: string; readonly
  */
 export function holdKernelLock(options: { readonly path: string; readonly tools: NativeTools; readonly name: string }): Promise<{ readonly ok: true; readonly holder: ChildProcess } | { readonly ok: false; readonly reason: string }> {
   return new Promise((resolve) => {
-    const holder = spawn(options.tools.lockf, ['-k', '-s', '-t', '0', options.path, '/bin/sh', '-c', 'echo locked; exec /bin/cat > /dev/null'], { stdio: ['pipe', 'pipe', 'ignore'], detached: true, env: childEnvironment(undefined, options.tools.hiddenVariables) })
+    // Linux has no lockf; its flock holds the same kind of lock and is told to answer a held one as lockf does, with 75.
+    const [program, ...flags] = process.platform === 'linux' ? ['flock', '-n', '-E', '75'] as const : [options.tools.lockf, '-k', '-s', '-t', '0'] as const
+    const holder = spawn(program, [...flags, options.path, '/bin/sh', '-c', 'echo locked; exec /bin/cat > /dev/null'], { stdio: ['pipe', 'pipe', 'ignore'], detached: true, env: childEnvironment(undefined, options.tools.hiddenVariables) })
     let settled = false
     holder.stdout.once('data', () => {
       if (settled) return
@@ -246,12 +248,12 @@ export function holdKernelLock(options: { readonly path: string; readonly tools:
     holder.once('exit', (code) => {
       if (settled) return
       settled = true
-      resolve({ ok: false, reason: code === 75 ? 'held' : `lockf could not take the ${options.name} ${options.path} (exit code ${code ?? 'unknown'}).` })
+      resolve({ ok: false, reason: code === 75 ? 'held' : `${basename(program)} could not take the ${options.name} ${options.path} (exit code ${code ?? 'unknown'}).` })
     })
     holder.once('error', (error) => {
       if (settled) return
       settled = true
-      resolve({ ok: false, reason: `lockf could not run: ${error.message}` })
+      resolve({ ok: false, reason: `${basename(program)} could not run: ${error.message}` })
     })
   })
 }
@@ -396,7 +398,7 @@ function isMine(path: string, record: DesktopLockRecord): boolean {
   }
 }
 
-// A refusal that holds no lock and started nothing that is still running.
-function refused(message: string): DesktopLockRefusal {
+/** A refusal that holds no lock and started nothing that is still running. */
+export function refused(message: string): DesktopLockRefusal {
   return { ok: false, failure: { class: 'setup_failed', message }, idle: true }
 }

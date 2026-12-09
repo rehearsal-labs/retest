@@ -345,8 +345,8 @@ describe('cli harness', () => {
 })
 
 describe('packed package and consumer loading', () => {
-  const packageName = '@rehearsal-labs/retest'
-  const consumerFixtures = join(repositoryRoot, 'fixtures/consumers')
+  const packageName = 'retest'
+  const consumerFixtures = join(repositoryRoot, 'tests/fixtures/consumers')
   const consumerNames = ['everyday', 'plain', 'unsupported'] as const
   const collectionTimeouts = 'collection=15000'
   const tar = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
@@ -452,7 +452,14 @@ test('checks a locator like a value', async ({ page }) => {
         'LICENSE',
         'NOTICE',
         'README.md',
-        'docker/linux/Dockerfile',
+        'crates/supervisor/Cargo.lock',
+        'crates/supervisor/Cargo.toml',
+        'crates/supervisor/NOTICES',
+        'crates/supervisor/build.rs',
+        'crates/supervisor/src/command.rs',
+        'crates/supervisor/src/jobs.rs',
+        'crates/supervisor/src/main.rs',
+        'crates/supervisor/src/reply.rs',
         'docker/linux/chromium-seccomp.json',
         'docs/ci.md',
         'docs/coding-agents.md',
@@ -473,7 +480,9 @@ test('checks a locator like a value', async ({ page }) => {
         'docs/reference/test-api.md',
         'docs/rules.md',
         'docs/run.md',
+        'docs/score.md',
         'docs/start.md',
+        'docs/verify.md',
         'docs/write.md',
         'package.json',
         'skill/SKILL.md',
@@ -483,14 +492,6 @@ test('checks a locator like a value', async ({ page }) => {
         'skill/references/rules.md',
         'skill/references/shape.md',
         'skill/references/write.md',
-        'supervisor/Cargo.lock',
-        'supervisor/Cargo.toml',
-        'supervisor/NOTICES',
-        'supervisor/build.rs',
-        'supervisor/src/command.rs',
-        'supervisor/src/jobs.rs',
-        'supervisor/src/main.rs',
-        'supervisor/src/reply.rs',
       ])
       assert.deepEqual(
         published.filter((path) => path.endsWith('.ts') && !path.endsWith('.d.ts')),
@@ -501,7 +502,7 @@ test('checks a locator like a value', async ({ page }) => {
         assert.ok(published.includes(path), `${path} is published`)
       }
       assert.deepEqual(published.filter((path) => /^dist\/browser\/|\/(cdp|firefox|webkit)\//.test(path)), [], "no code of Retest's own browser drivers is published")
-      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES|docker\/linux\/Dockerfile)$/.test(path)), [], 'no binary is published')
+      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|crates\/supervisor\/NOTICES)$/.test(path)), [], 'no binary is published')
       for (const path of published.filter((file) => file.endsWith('.js'))) {
         const source = join(repositoryRoot, 'src', path.slice('dist/'.length).replace(/\.js$/, '.ts'))
         assert.ok(existsSync(source), `${path} is built from a source file that still exists`)
@@ -509,9 +510,8 @@ test('checks a locator like a value', async ({ page }) => {
     })
 
     test('installing it adds no other package', async () => {
-      assert.deepEqual(readdirSync(join(consumer, 'node_modules/@rehearsal-labs')), ['retest'])
       const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.') && name !== '@types')
-      assert.deepEqual(installed, ['@rehearsal-labs', 'playwright', 'playwright-core'])
+      assert.deepEqual(installed, ['playwright', 'playwright-core', 'retest'])
       const manifest: unknown = JSON.parse(await readFile(join(consumer, 'node_modules', packageName, 'package.json'), 'utf8'))
       assert.ok(typeof manifest === 'object' && manifest !== null)
       assert.deepEqual(Reflect.get(manifest, 'dependencies'), { playwright: '1.65.1' }, 'the package declares playwright alone, pinned')
@@ -611,7 +611,7 @@ test('checks a locator like a value', async ({ page }) => {
       assert.equal(app.submissions(), 1)
       const { timeouts: runBudgets } = onlyEvent(run.events, 'run.started').options
       assert.deepEqual([runBudgets.action, runBudgets.assertion, runBudgets.test], [5000, 3000, 30_000])
-      assertSucceeded(checked, 'TypeScript 6 on fixtures/consumers/everyday')
+      assertSucceeded(checked, 'TypeScript 6 on tests/fixtures/consumers/everyday')
     })
 
     test('a failed check and a thrown error name the TypeScript line, column and stack of the file they happened in', async (t) => {
@@ -754,7 +754,7 @@ describe('init installs what the project needs', () => {
 
   function init(setup: Setup, args: readonly string[]): Promise<ProgramRun> {
     const [node = process.execPath, ...before] = sourceCommand
-    return runProgram(node, [...before, 'init', ...args], setup.project, setup.env)
+    return runProgram(node, [...before, 'init', '--no-mcp', ...args], setup.project, setup.env)
   }
 
   function linesOf(path: string): string[] {
@@ -771,14 +771,14 @@ describe('init installs what the project needs', () => {
     assert.ok(!setup.project.startsWith(repositoryRoot), 'the project lives outside the repository')
     const run = await init(setup, ['--yes'])
     assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`)
-    assert.deepEqual(devDependencies(setup.project), { '@rehearsal-labs/retest': 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' })
+    assert.deepEqual(devDependencies(setup.project), { retest: 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' })
     assert.deepEqual(linesOf(setup.record), ['npm install'])
     assert.deepEqual(linesOf(join(setup.project, 'install-calls.txt')), ['npm install'], 'it ran in the project folder')
     const running = run.stdout.indexOf('  Running npm install\n')
     const output = run.stdout.indexOf('stand-in npm output')
     const installed = run.stdout.indexOf('  The packages are installed.')
     assert.ok(running >= 0 && output > running && installed > output, run.stdout)
-    assert.ok(run.stdout.indexOf('  created  package.json   devDependencies: @rehearsal-labs/retest@latest, typescript@^7.0.2, @types/node@^24.12.0') < running, run.stdout)
+    assert.ok(run.stdout.indexOf('  created  package.json   devDependencies: retest@latest, typescript@^7.0.2, @types/node@^24.12.0') < running, run.stdout)
   })
 
   test('a failed install exits 2 with the command to run by hand, and the files stay', async (t) => {
@@ -788,7 +788,7 @@ describe('init installs what the project needs', () => {
     assert.ok(run.stderr.includes('npm install failed with exit code 1. The files are written; run npm install yourself to install the packages.'), run.stderr)
     assert.deepEqual(linesOf(setup.record), ['npm install'])
     for (const path of ['retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json', '.gitignore']) assert.ok(existsSync(join(setup.project, path)), path)
-    assert.deepEqual(devDependencies(setup.project), { '@rehearsal-labs/retest': 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' })
+    assert.deepEqual(devDependencies(setup.project), { retest: 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' })
     assert.match(run.stdout, /\n {4}npm install +install the packages in package\.json\n/)
   })
 
@@ -798,7 +798,7 @@ describe('init installs what the project needs', () => {
     assert.equal(run.code, 0, run.stderr)
     assert.deepEqual(linesOf(setup.record), [])
     assert.ok(!run.stdout.includes('Running'), run.stdout)
-    assert.deepEqual(devDependencies(setup.project), { '@rehearsal-labs/retest': 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' })
+    assert.deepEqual(devDependencies(setup.project), { retest: 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' })
   })
 
   test('the package manager that started init installs, when nothing in the project names one', async (t) => {

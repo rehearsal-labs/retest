@@ -15,10 +15,10 @@ import { passedWithRawAccess, rawPassedSentence } from '../../protocol/raw-acces
 import { countRuleWarned, isWarned, proofNote } from '../../protocol/warnings.ts'
 import { failingTestView, otherTestView, rawPassedTestView, warnedTestView } from './test-view.ts'
 
-export type { ReportInput, ResultSource } from './report-context.ts'
+export type { ReportInput } from './report-context.ts'
 
 /** The version of the outcome data block's shape. A key added later keeps it; a key changed or removed raises it. */
-export const outcomeDataVersion = 1
+const outcomeDataVersion = 1
 
 /**
  * A run's report as one HTML document, made from its result and its events alone, with the run folder's files read
@@ -63,7 +63,7 @@ export async function buildReport(input: ReportInput): Promise<string> {
   // A test that passed with a warning is shown open, under its own heading, never among the clean passes.
   const note = proofNote({ ruleWarned: countRuleWarned(warnedEntries.map((entry) => entry.test)), warned: warnedEntries.length })
   const warnings = warnedEntries.length === 0 ? undefined : html`<section aria-labelledby="warnings"><h2 id="warnings">Warnings</h2>${note === undefined ? undefined : html`<p>${note}</p>`}${warnedEntries.map((entry) => warnedTestView(entry, context))}</section>`
-  // D151: a test that passed with raw access is shown open under its own heading too, with what it lost.
+  // A test that passed with raw access is shown open under its own heading too, with what it lost.
   const raw = rawEntries.length === 0 ? undefined : html`<section aria-labelledby="raw-access"><h2 id="raw-access">Passed with raw access</h2><p>${rawPassedSentence(rawEntries.length)}</p>${rawEntries.map((entry) => rawPassedTestView(entry, context))}</section>`
   const rest = others.length === 0 ? undefined : html`<section aria-labelledby="other-tests"><h2 id="other-tests">Other tests</h2>${others}</section>`
   const { result } = input

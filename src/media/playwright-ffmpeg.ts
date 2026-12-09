@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
 import { mediaEnvironment } from './client.ts'
 
-// Playwright's own ffmpeg, as the recorder in Retest's own process uses it (decisions D37 and D39 of the round): where
+// Playwright's own ffmpeg, as the recorder in Retest's own process uses it: where
 // `npx playwright install` puts it, what it can do, how a recording is encoded with it and how a kept frame is fitted
 // with it. Playwright's own recorder is never used: it would pass the whole environment and place frames by arrival.
 // Every run of the program has only PATH, the temporary folder and a fixed locale as its environment, so no secret of
@@ -79,7 +79,7 @@ function browsersFolder(env: Readonly<Record<string, string | undefined>>, coreF
 }
 
 /** How a run of ffmpeg ended, what it wrote to its output, and the lines of its error stream. */
-export type FfmpegRun = { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: Buffer; readonly stderr: string; readonly problem?: string }
+type FfmpegRun = { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: Buffer; readonly stderr: string; readonly problem?: string }
 
 /**
  * Runs ffmpeg to its end with `input` on its standard input, within `timeoutMs`, after which it is killed. Its
@@ -88,7 +88,7 @@ export type FfmpegRun = { readonly code: number | null; readonly signal: NodeJS.
  *
  * @example await runFfmpeg(path, ['-hide_banner', '-version'], undefined, 5000)
  */
-export function runFfmpeg(path: string, args: readonly string[], input: Uint8Array | undefined, timeoutMs: number): Promise<FfmpegRun> {
+function runFfmpeg(path: string, args: readonly string[], input: Uint8Array | undefined, timeoutMs: number): Promise<FfmpegRun> {
   return new Promise((settle) => {
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -119,8 +119,8 @@ export type FfmpegProbe = { readonly ok: true; readonly version: string } | { re
 
 /**
  * Asks Playwright's ffmpeg whether it reads a Matroska stream of JPEG frames and writes VP9 in WebM and PNG pictures:
- * the route every recording, kept frame and fitted frame takes. Probe A3 found build 1013 has exactly these, and no
- * H.264, VP8, MP4 or JPEG encoder.
+ * the route every recording, kept frame and fitted frame takes. Build 1013 has exactly these, and no H.264, VP8, MP4
+ * or JPEG encoder.
  *
  * @example await probeFfmpeg(path, 5000) // { ok: true, version: 'ffmpeg version n7.0.1-playwright-build-1013 …' }
  */
@@ -161,13 +161,13 @@ function lastLines(text: string): string {
   return text.trim().split(/\r?\n/).slice(-3).join(' | ')
 }
 
-/** The highest bit rate of a recording: 600 kbit/s (decision D39). */
-export const recordingBitrate = '600k'
+/** The highest bit rate of a recording: 600 kbit/s. */
+const recordingBitrate = '600k'
 
 /**
  * The arguments that encode a Matroska stream of JPEG frames on standard input, one frame per tick at `fps`, into VP9
- * in WebM at `output`, fitted into `width` by `height` with the frame's proportions kept and centred on black, as probe
- * A3 measured it. Never overwrites a file already there.
+ * in WebM at `output`, fitted into `width` by `height` with the frame's proportions kept and centred on black. Never
+ * overwrites a file already there.
  *
  * @example recordingArguments({ width: 320, height: 240, fps: 10, output: '/run/artifacts/a/recording-1.webm.partial' })
  */

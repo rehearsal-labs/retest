@@ -28,6 +28,7 @@ async function writeFastConfig(root: string, config: Record<string, unknown>, wr
   const setFlag = (file: string, on: boolean): Promise<void> =>
     on ? writeFile(join(fast, file), '') : rm(join(fast, file), { force: true })
   const xcodeBuild = typeof config['xcodeBuild'] === 'string' ? config['xcodeBuild'] : '17F42'
+  const xcodeVersion = typeof config['xcodeVersion'] === 'string' ? config['xcodeVersion'] : '26.5'
   const safeXcodeBuild = !/["\\\n\r\t]/.test(xcodeBuild)
   const automation = typeof config['automation'] === 'string' ? config['automation'] : defaultAutomation
   const running = Array.isArray(config['lsappinfoRunning'])
@@ -55,7 +56,7 @@ async function writeFastConfig(root: string, config: Record<string, unknown>, wr
   }
   await Promise.all([
     writeFile(join(fast, 'automation.txt'), `${automation}\n`),
-    writeFile(join(fast, 'xcode-version.txt'), `Xcode 26.5\nBuild version ${xcodeBuild}\n`),
+    writeFile(join(fast, 'xcode-version.txt'), `Xcode ${xcodeVersion}\nBuild version ${xcodeBuild}\n`),
     safeXcodeBuild ? writeFile(join(fast, 'xcode-build.txt'), xcodeBuild) : rm(join(fast, 'xcode-build.txt'), { force: true }),
     setFlag('xcode-fail', config['executorStart'] === 'fail' && config['xcodebuildReplacesRecord'] !== true),
     setFlag('git-dirty', config['dirtySource'] === true),

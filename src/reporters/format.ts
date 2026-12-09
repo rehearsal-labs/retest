@@ -11,7 +11,7 @@ import { describeLeaseParts } from '../runner/resources.ts'
 import { listWords } from '../shared/list-words.ts'
 
 /** How many characters of a recorded value a terminal report shows. `inspect --json` keeps them all. */
-export const shownValueLength = 300
+const shownValueLength = 300
 
 const failureLabels: Record<FailureClass, string> = {
   check_failed: 'Check failed',
@@ -103,7 +103,7 @@ export type PassedApart = { readonly warned?: number; readonly raw?: number }
 
 /**
  * The non-zero counts, worst first. Of the passed tests, those with a warning and those with raw access are counted apart
- * from the clean passes (D151).
+ * from the clean passes.
  *
  * @example countParts({ passed: 2, failed: 1, error: 0, notRun: 0, inconclusive: 0 }) // ['1 failed', '2 passed']
  * @example countParts({ passed: 5, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, { warned: 1, raw: 1 }) // ['3 passed', '1 passed with a warning', '1 passed with raw access']
@@ -169,14 +169,18 @@ export function runNotes(result: { status: RunStatus; complete: boolean; narrowe
   ]
 }
 
+/** The flags of a run that let it write baselines, as `run.started` records them. */
+export type BaselineFlags = { readonly updateScreenshots?: true; readonly updateSnapshots?: true }
+
 /**
- * How many screenshot baselines a run wrote, as reports say it, so a run that wrote them never reads as an ordinary
- * pass: its checks compared nothing with what they wrote.
+ * How many screenshot and ARIA baselines a run wrote, and the flag that wrote them, as reports say it, so a run that
+ * wrote them never reads as an ordinary pass: its checks compared nothing with what they wrote.
  *
- * @example describeBaselinesWritten(2) // '2 written by --update-screenshots'
+ * @example describeBaselinesWritten(2, { updateSnapshots: true }) // '2 written by --update-snapshots'
  */
-export function describeBaselinesWritten(count: number): string {
-  return `${count} written by --update-screenshots`
+export function describeBaselinesWritten(count: number, flags: BaselineFlags = {}): string {
+  const named = [...(flags.updateScreenshots === true ? ['--update-screenshots'] : []), ...(flags.updateSnapshots === true ? ['--update-snapshots'] : [])]
+  return `${count} written by ${named.length === 0 ? '--update-screenshots or --update-snapshots' : named.join(' and ')}`
 }
 
 /**
@@ -334,15 +338,21 @@ export function describeCleanup(record: CleanupRecord): string {
   return `cleanup by the host for ${record.key} ${record.outcome === 'timed_out' ? 'did not finish' : 'failed'}${record.reason === undefined ? '' : `: ${record.reason}`}`
 }
 
+/** A line of a recorded value as a terminal prints it in a diff, cut as `quoteRecorded` cuts a value. */
+export function shownLine(text: string): string {
+  const shown = truncateText(text, shownValueLength)
+  return shown.truncated ? `${shown.text}…` : text
+}
+
 /**
- * A recorded value in quotes, with escapes, cut for a terminal. The note gives the recorded length when
- * any part of it is missing.
+ * A recorded value in quotes, with escapes, cut for a terminal, or as it was written when `written` says a value check
+ * wrote it as code already. The note gives the recorded length when any part of it is missing.
  *
  * @example quoteRecorded({ text: 'Saving…', truncated: false, length: 7 }) // '"Saving…"'
  */
-export function quoteRecorded(value: TruncatedText): string {
+export function quoteRecorded(value: TruncatedText, written = false): string {
   const shown = truncateText(value.text, shownValueLength)
-  const quoted = printable(JSON.stringify(shown.text))
+  const quoted = printable(written ? shown.text : JSON.stringify(shown.text))
   if (!shown.truncated && !value.truncated) return quoted
   return `${quoted}… (${shown.text.length} of ${value.length} characters)`
 }
@@ -436,9 +446,9 @@ export function describeStarted(ready: string, durationMs: number): string {
   return `started, ${ready} answered after ${formatDuration(durationMs)}`
 }
 
-/** @example describeRunning('http://localhost:3000', 200) // 'already running, http://localhost:3000 answered 200' */
-export function describeRunning(ready: string, status?: number): string {
-  return `already running, ${ready} answered${status === undefined ? '' : ` ${status}`}`
+/** @example describeRunning('http://localhost:3000') // 'already running, http://localhost:3000 answered' */
+export function describeRunning(ready: string): string {
+  return `already running, ${ready} answered`
 }
 
 /**

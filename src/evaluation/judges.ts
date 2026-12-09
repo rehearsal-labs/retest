@@ -11,7 +11,7 @@ import { isPlainObject } from '../protocol/schema.ts'
 import { bounded } from '../runner/bounded.ts'
 
 /** Asks a judge one request. What it answers is the project's value, unchecked until the parent reads it. */
-export type JudgeCall = (request: EvaluationRequest) => Promise<unknown>
+type JudgeCall = (request: EvaluationRequest) => Promise<unknown>
 
 /** A judge ready for checks, with the identity it gave, or why it could not be made. */
 export type PreparedJudge = { ok: true; call: JudgeCall; identity: EvaluatorIdentity; close?: () => unknown } | { ok: false; problem: string }
@@ -39,6 +39,19 @@ const maxIdentityLength = 200
 export function judgeVariables(evaluation: LoadedEvaluation | undefined): string[] {
   const judges = [...(evaluation?.judges.values() ?? [])]
   return [...new Set(judges.flatMap((judge) => [...judge.credentials.values()].flatMap((source) => ('env' in source ? [source.env] : []))))]
+}
+
+/**
+ * A judge's credential read from an environment variable, as a check reads it before its judge is made: the value, or
+ * why it cannot be used. No problem quotes a value.
+ *
+ * @example environmentCredential({ judge: 'visual', name: 'apiKey', variable: 'ANTHROPIC_API_KEY' }, {}) // { ok: false, problem: 'The credential apiKey of the judge "visual" reads ANTHROPIC_API_KEY, which is not set. …' }
+ */
+export function environmentCredential({ judge, name, variable }: { judge: string; name: string; variable: string }, env: Readonly<Record<string, string | undefined>>): string | { ok: false; problem: string } {
+  const label = `The credential ${name} of the judge ${JSON.stringify(judge)}`
+  const value = Object.hasOwn(env, variable) ? env[variable] : undefined
+  if (value === undefined || value === '') return { ok: false, problem: `${label} reads ${variable}, which is ${value === undefined ? 'not set' : 'empty'}. Set it in the environment that runs Retest.` }
+  return value.length < minCredentialLength ? { ok: false, problem: `${label}, read from ${variable}, is shorter than ${minCredentialLength} characters, too short to redact safely.` } : value
 }
 
 /**
@@ -164,12 +177,8 @@ export class Judges {
 
   // A value is checked before it is used; no message ever quotes one.
   async #credential(judge: string, name: string, source: LoadedSecretSource, timeoutMs: number): Promise<string | { ok: false; problem: string }> {
+    if ('env' in source) return environmentCredential({ judge, name, variable: source.env }, this.#env)
     const label = `The credential ${name} of the judge ${JSON.stringify(judge)}`
-    if ('env' in source) {
-      const value = Object.hasOwn(this.#env, source.env) ? this.#env[source.env] : undefined
-      if (value === undefined || value === '') return { ok: false, problem: `${label} reads ${source.env}, which is ${value === undefined ? 'not set' : 'empty'}. Set it in the environment that runs Retest.` }
-      return value.length < minCredentialLength ? { ok: false, problem: `${label}, read from ${source.env}, is shorter than ${minCredentialLength} characters, too short to redact safely.` } : value
-    }
     const reading = new AbortController()
     const read = await bounded(
       Promise.resolve().then(() => source.read({ signal: reading.signal })),

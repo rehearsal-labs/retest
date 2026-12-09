@@ -7,7 +7,7 @@ import { singleAppName } from '../protocol/messages.ts'
 import { isWebUrl } from '../protocol/url.ts'
 
 /**
- * The apps a run follows, however they were given. Milestone 1's mode is one app, `page`, with one target of the
+ * The apps a run follows, however they were given. The single-app mode is one app, `page`, with one target of the
  * same name, and its tests have no variants. Base URLs from the command line are already in place.
  */
 export type RunConfig = {
@@ -17,15 +17,15 @@ export type RunConfig = {
   readonly secrets: ReadonlyMap<string, LoadedSecret>
   readonly tags?: readonly string[]
   readonly states?: readonly string[]
-  /** The locks tests may hold. Absent in milestone 1's mode, which has no config to declare them, so any is held. */
+  /** The locks tests may hold. Absent in the single-app mode, which has no config to declare them, so any is held. */
   readonly locks?: readonly string[]
-  /** False in milestone 1's mode, whose tests have no variant and whose browser is the one given. */
+  /** False in the single-app mode, whose tests have no variant and whose browser is the one given. */
   readonly variants: boolean
 }
 
-export type RunConfigResult = { ok: true; config: RunConfig } | { ok: false; failure: Failure }
+type RunConfigResult = { ok: true; config: RunConfig } | { ok: false; failure: Failure }
 
-/** The target of milestone 1's single app: the browser the command line named, with nothing to resolve. */
+/** The target of the single-app mode's app: the browser the command line named, with nothing to resolve. */
 const singleTargetName = singleAppName
 
 /**
@@ -49,7 +49,7 @@ export function runConfig(apps: RunApps): RunConfigResult {
   return { ok: true, config: { ...fromLoaded(config), apps: overridden } }
 }
 
-/** The config collection checks tests against: the loaded one, or milestone 1's single app. */
+/** The config collection checks tests against: the loaded one, or the single-app mode's. */
 export function collectConfig(config: LoadedConfig | undefined): RunConfig {
   return config === undefined ? singleAppConfig() : fromLoaded(config)
 }

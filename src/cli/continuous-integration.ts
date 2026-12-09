@@ -1,7 +1,7 @@
 import type { Environment } from './terminal.ts'
 
 const offValues = new Set(['', '0', 'false'])
-const isEnabled = (value: string | undefined): boolean => value !== undefined && !offValues.has(value.trim().toLowerCase())
+export const isEnabled = (value: string | undefined): boolean => value !== undefined && !offValues.has(value.trim().toLowerCase())
 const nonEmpty = (value: string | undefined): string | undefined => value?.trim() || undefined
 
 /**

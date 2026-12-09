@@ -29,15 +29,23 @@ All locator and page matchers run in Retest's own process, retry until they pass
 | `toHaveId(id \| RegExp, { timeout? })` | Element `id` matches (web only) |
 | `expect(page).toHaveURL(url \| RegExp \| URLPattern, { ignoreCase?, timeout? })` | Whole redacted page URL matches (predicate functions refused under R6) |
 | `expect(page).toHaveTitle(title \| RegExp, { timeout? })` | Page title matches |
+| `expect(page).toHaveSent({ method?, url, query?, headers?, body?, status?, times? }, { timeout? })` | The page sent a request since it opened that matches every part named; `expect(page.context())` reads every page of the context (web only) |
 
 A test reads a secret its run typed as the secret's name, so it checks a field that holds the secret `password` with `toHaveValue('{{password}}')`, never with the value.
+
+`toHaveSent` reads each request's method, address, headers, its body up to 65,536 characters, and its answer's status:
+
+- A `url` that starts with `/` is compared with the request's path, on any origin. Another string is compared with the origin and path. Either may be a `page.route()` glob, and neither holds the query. A `RegExp` searches the whole address.
+- `query` and `headers` match the names given, header names in any case. Headers the browser adds, such as `cookie`, are seen once the answer came. An object `body` matches its parts in a JSON body, a list in it whole and in order. A string matches the whole body.
+- With `status`, the check waits for the answer. With `times`, it passes when the count is reached. `.not` waits only for the answer of a request it may match by `status` or `headers`.
+- A secret matches by its value and shows as `{{name}}`. A miss lists up to three requests closest to the one asked for, and says when one failed or its body was cut.
 
 ### Negation and never-matched checks
 
 - `.not.toBeVisible()`, `.not.toBeAttached()`, `.not.toBeInViewport()`, `.not.toHaveCount(n)` and `.not.toHaveText([...])` pass when zero elements match. Every other `.not` matcher requires 1 match (0 fails `not_found`).
 - If every page check in a test passes on a locator that matched nothing during the test, the test triggers `Warning: R2 must-check` (`never_matched`). Check that an element appeared before checking that it disappeared.
 
-Refused by name (`unsupported`): options `useInnerText`, `indeterminate`, `pseudo`, and matchers `toContainClass`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toHaveValues`, `toMatchAriaSnapshot`.
+Refused by name (`unsupported`): options `useInnerText`, `indeterminate`, `pseudo`, and matchers `toContainClass`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toHaveValues`.
 
 ## Layout matchers
 
@@ -72,6 +80,26 @@ await expect(page.getByTestId('chart')).toHaveScreenshot('chart', {
 - Missing baselines fail rather than silently passing. Failed comparisons save `<name>-<look>-expected.png`, `-actual.png` and `-diff.png` under `artifacts/<attempt>/<app>/`.
 - Checked on Chromium, Firefox and WebKit (elements inside frames checked on Chromium; Firefox and WebKit frame screenshots not yet checked). Refused on Electron and native apps, and when `pixels.<app>.screenshots: 'never'`. While the guard on pictures is on, a failed comparison attaches no expected, actual or diff picture. `.not`, `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are refused.
 
+## ARIA snapshot comparison (`toMatchAriaSnapshot`)
+
+```ts
+await expect(page.getByRole('main')).toMatchAriaSnapshot(`
+  - main:
+    - heading "Checkout" [level=2]
+    - button /Pay/
+`)
+await expect(page).toMatchAriaSnapshot('checkout', { timeout: 5000 })
+```
+
+- Compares the tree Playwright's `ariaSnapshot()` reads, line by line. The whole tree must match, unlike Playwright, where a snapshot may hold only part of the tree. Both sides first lose blank first and last lines and the indentation all their lines share.
+- A name or a text written `/pattern/`, as in `- heading /Order #\d+/` or `- paragraph: /Total: \$\d+/`, matches as a RegExp search in it, while a text in quotes and a `/url:` line are compared as written. Every other line must be equal.
+- Text with a line break, or that starts with `-` once trimmed, is the tree. Other text names a baseline at `__snapshots__/<test-file>/<name>.aria.yml`, one file for every engine and platform. Write baselines with `retest run --update-snapshots` (waits until the tree holds still for 1 second).
+- `expect(page)` compares the tree of `body`. A locator must match one element.
+- A secret the test typed reads as `{{name}}` in the tree, the baseline and the diff. A password field shows `•••`, never its value.
+- Missing baselines fail. A failed comparison prints a line diff.
+- On a phone or Mac app, a locator takes it with the same lines, patterns, baselines and diff. Retest builds the tree from the app's accessibility tree, each element type under one role ([ARIA snapshots on phones and Mac apps](../phones-and-desktop.md#aria-snapshots-on-phones-and-mac-apps)). `expect(app)` has no page form there.
+- Checked on Chromium, Firefox and WebKit, on an iOS 26.5 simulator with WebDriverAgent and on an Android 15 emulator. Electron, Mac apps and iOS through `agent-device` are not yet checked. `.not` and an empty snapshot are refused, and so is Playwright's options-first form `toMatchAriaSnapshot({ name })`.
+
 ## Value matchers and `expect.poll`
 
 Value matchers run immediately in the test process and do not count as page checks (R2). Passing a locator, page or promise fails (`.resolves` and `.rejects` are refused).
@@ -100,5 +128,5 @@ await test.evaluate({
 - **Evidence types:** `{ capture: 'screenshot', app? }`, `{ text, label? }`, `{ recording: { step } | { lastMs }, app? }` (requires `accepts: ['frames']` and recording enabled), `{ diagnostics: 'console' | 'network' | ['console', 'network'], app? }` (requires `accepts: ['text']`).
 - **Frame criteria kinds:** `{ kind: 'state' | 'seen' | 'never', requirement }`. Partial frame capture never allows a pass (becomes `inconclusive`); `seen` without a witnessed frame is always `inconclusive`.
 - **Verdicts:** required `fail` exits 1 (`evaluation_failed`); required `inconclusive` or `error` exits 2; advisory non-pass adds a warning and never stops a run. An AI check whose screenshot or recording frames are blocked by the guard on pictures ends `error` (`Retest took no picture of <app> because a secret it typed may show there.`). A passed AI check never satisfies R2/R3 on its own.
-- **Built-in adapter:** `@rehearsal-labs/retest/evaluation/ai-sdk` (optional peers `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`). Options: `provider` (`'anthropic' | 'openai' | 'azure'`), `model`, `baseURL?` (or `resourceName` for Azure), `temperature?`, `topP?`. Credentials: `{ apiKey: env('...') }`. Custom adapters export a default `EvaluatorFactory`.
+- **Built-in adapter:** `retest/evaluation/ai-sdk` (optional peers `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`). Options: `provider` (`'anthropic' | 'openai' | 'azure'`), `model`, `baseURL?` (or `resourceName` for Azure), `temperature?`, `topP?`. Credentials: `{ apiKey: env('...') }`. Custom adapters export a default `EvaluatorFactory`.
 - Checked against local provider stand-ins for Anthropic, OpenAI and Azure, and one live Azure AI Foundry deployment; live Anthropic and OpenAI calls are not yet checked.

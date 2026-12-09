@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { openApp } from './browser-harness.ts'
-import { budgets, configSource, runCli, runProject, writeProject } from './cli-harness.ts'
+import { appServerCommand, budgets, configSource, freePort, runCli, runProject, writeProject } from './cli-harness.ts'
 
 describe('sharding, report merge and --repeat-each', () => {
-  const passTest = (name: string): string => `import { expect, test } from '@rehearsal-labs/retest'
+  const passTest = (name: string): string => `import { expect, test } from 'retest'
 
 test(${JSON.stringify(name)}, async ({ page }) => {
   await page.goto('/')
@@ -20,7 +20,7 @@ test(${JSON.stringify(name)}, async ({ page }) => {
 })
 `
 
-  const failTest = `import { expect, test } from '@rehearsal-labs/retest'
+  const failTest = `import { expect, test } from 'retest'
 
 test('checks a different title', async ({ page }) => {
   await page.goto('/')
@@ -63,7 +63,7 @@ test('checks a different title', async ({ page }) => {
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
       'tests/alpha.retest.ts': passTest('alpha saves'),
-      'tests/beta.retest.ts': `${passTest('beta saves')}\n${failTest.replace("import { expect, test } from '@rehearsal-labs/retest'\n\n", '')}`,
+      'tests/beta.retest.ts': `${passTest('beta saves')}\n${failTest.replace("import { expect, test } from 'retest'\n\n", '')}`,
       'tests/gamma.retest.ts': passTest('gamma saves'),
       'tests/delta.retest.ts': passTest('delta saves'),
     })
@@ -161,6 +161,32 @@ test('checks a different title', async ({ page }) => {
     }
   })
 
+  test('a file of setups alone is in no share, an empty share runs no setup, and the merge prints no server or browser start', async (t) => {
+    const port = await freePort()
+    const url = `http://127.0.0.1:${port}`
+    const opens = "  await page.goto('/')\n  await expect(page.getByRole('heading')).toHaveText('Served by the app server')\n"
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)}, start: { command: ${JSON.stringify(appServerCommand(port))}, ready: ${JSON.stringify(url)} } }) }, states: ['opened'] }`),
+      'tests/a.setup.retest.ts': `import { expect, test } from 'retest'\n\ntest.setup('opened', async ({ page }) => {\n${opens}})\n`,
+      'tests/b.retest.ts': `import { expect, test } from 'retest'\n\ntest('starts from the opened page', { state: 'opened' }, async ({ page }) => {\n${opens}})\n`,
+    })
+
+    const first = await runProject(t, root, { args: ['--shard=1/2'], reporter: 'human', timeouts: budgets() })
+    assert.equal(first.exit.code, 0, first.stderr)
+    assert.deepEqual(first.result?.files.flatMap((file) => file.tests).map((item) => item.name).sort(), ['opened', 'starts from the opened page'])
+    assert.match(first.stdout, /web {2}started, /)
+    const second = await runProject(t, root, { args: ['--shard=2/2'], reporter: 'human', timeouts: budgets() })
+    assert.equal(second.exit.code, 0, second.stderr)
+    assert.match(second.stdout, /Share 2\/2 has no tests to run\./)
+    assert.deepEqual(second.result?.files, [])
+
+    const merged = await runCli(t, ['report', 'merge', first.output, second.output, '--output', join(root, 'merged')], { cwd: root })
+    assert.equal(merged.exit.code, 0, merged.stderr)
+    assert.match(merged.stdout, /starts from the opened page/)
+    assert.doesNotMatch(merged.stdout, /web {2}started/, 'the merge started no server')
+    assert.doesNotMatch(merged.stdout, /started web=/, 'the merge started no browser')
+  })
+
   test('test.only with three shares runs only what the whole run runs', async (t) => {
     const app = await openApp(t)
     const root = await writeProject(t, {
@@ -192,7 +218,7 @@ test('checks a different title', async ({ page }) => {
     const url = await flakyPage(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
-      'tests/repeat.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('stays ready')}`,
+      'tests/repeat.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('stays ready')}`,
     })
     const run = await runProject(t, root, { args: ['--repeat-each', '3'], reporter: 'agent', timeouts: budgets() })
     assert.equal(run.exit.code, 1, run.stderr)
@@ -214,7 +240,7 @@ test('checks a different title', async ({ page }) => {
     const url = await flakyPage(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
-      'tests/repeat.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('stays ready')}`,
+      'tests/repeat.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('stays ready')}`,
     })
     const run = await runProject(t, root, { args: ['--repeat-each', '3', '--retries', '1'], reporter: 'agent', timeouts: budgets() })
     assert.equal(run.exit.code, 0, run.stderr)
@@ -235,8 +261,8 @@ test('checks a different title', async ({ page }) => {
     const url = await flakyPage(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
-      'tests/alpha.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('alpha first')}\n${readyTest('alpha second')}`,
-      'tests/beta.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('beta')}`,
+      'tests/alpha.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('alpha first')}\n${readyTest('alpha second')}`,
+      'tests/beta.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('beta')}`,
     })
     const retried = await runProject(t, root, { args: ['--shard=1/2', '--retries', '1'], timeouts: budgets() })
     const plain = await runProject(t, root, { args: ['--shard=2/2'], timeouts: budgets() })

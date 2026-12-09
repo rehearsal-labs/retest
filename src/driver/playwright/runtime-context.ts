@@ -63,7 +63,7 @@ export async function captureState(session: PageSession, timeoutMs: number): Pro
   if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
   const call = new Call({ timeoutMs })
   try {
-    // IndexedDB with the rest (C-084).
+    // IndexedDB with the rest.
     const saved = await call.within(session.context.storageState({ indexedDB: true }))
     return {
       cookies: saved.cookies.map(storedCookie),

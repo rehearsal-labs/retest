@@ -23,11 +23,12 @@ import type { HeldEvidence } from './evidence.ts'
 import type { AttemptRecordings } from './frames.ts'
 import type { Judges, PreparedJudge } from './judges.ts'
 import type { JudgedCheck } from './policy.ts'
-import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage, truncateText } from '../protocol/failures.ts'
 import { bounded } from '../runner/bounded.ts'
+import { sha256Hex } from '../shared/sha256.ts'
 import { readAnswer, unsentSettingsOf } from './answer.ts'
-import { gatherEvidence, sha256 } from './evidence.ts'
+import { gatherEvidence } from './evidence.ts'
 import { buildRequest, citable, settle } from './judging.ts'
 import { abortedPromise, evidenceKindOf, judgeAccepts } from './judges.ts'
 import { checkEffect } from './policy.ts'
@@ -146,7 +147,7 @@ export class AttemptEvaluations implements EvaluationRequests {
       criteria: call.criteria,
       context: call.context,
       evidence: call.evidence,
-      timeoutMs: Math.max(1, smallestBudget(call.timeoutMs ?? configured, configured, scope.remainingMs)),
+      timeoutMs: Math.max(1, Math.min(call.timeoutMs ?? configured, configured, scope.remainingMs)),
       location: scope.location,
       stepId: scope.stepId,
     }
@@ -185,7 +186,7 @@ export class AttemptEvaluations implements EvaluationRequests {
         criteria: check.criteria,
         context: check.context,
         evidence: check.evidence,
-        timeoutMs: smallestBudget(check.timeoutMs ?? configured, configured),
+        timeoutMs: Math.min(check.timeoutMs ?? configured, configured),
         location: undefined,
         stepId: undefined,
       })
@@ -362,7 +363,7 @@ export class AttemptEvaluations implements EvaluationRequests {
       verdict: ending.verdict,
       criteria,
       ...(recordedContext === undefined ? {} : { context: recordedContext }),
-      criteriaSha256: sha256(JSON.stringify({ criteria: spec.criteria.map((criterion) => withCriterionRequirement(criterion, redact(criterion.requirement))), context: recordedContext ?? null })),
+      criteriaSha256: sha256Hex(JSON.stringify({ criteria: spec.criteria.map((criterion) => withCriterionRequirement(criterion, redact(criterion.requirement))), context: recordedContext ?? null })),
       evidence: (ending.evidence ?? []).map((held) => held.record),
       ...(justification === undefined ? {} : { justification }),
       ...(reason === undefined ? {} : { reason }),
@@ -392,7 +393,7 @@ export class AttemptEvaluations implements EvaluationRequests {
       verdict: 'not_run',
       criteria,
       ...(recordedContext === undefined ? {} : { context: recordedContext }),
-      criteriaSha256: sha256(JSON.stringify({ criteria, context: recordedContext ?? null })),
+      criteriaSha256: sha256Hex(JSON.stringify({ criteria, context: recordedContext ?? null })),
       evidence: [],
       durationMs: 0,
     }
@@ -422,7 +423,7 @@ export function refusedAnswer(mode: EvaluationMode, reason: Failure): Evaluation
  *
  * @example answerOf(record).verdict // 'pass'
  */
-export function answerOf(record: EvaluationRecord): EvaluationAnswer {
+function answerOf(record: EvaluationRecord): EvaluationAnswer {
   return {
     checkId: record.checkId,
     mode: record.mode,

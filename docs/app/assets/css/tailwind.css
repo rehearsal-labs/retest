@@ -1,0 +1,374 @@
+@import 'tailwindcss';
+@import './ui.css';
+@import './brand.css';
+
+@source '../..';
+@source '../../../shared';
+
+/* ------------------------------------------------------------------
+   Retest's site, set as Rehearsal's marketing site sets its Retest page.
+
+   Colour, radius and control sizes come from Rehearsal's design system (ui.css), unchanged, with
+   one exception: the dark page sits deeper than the app shell so the metal
+   has black to shine against. The surface steps, the raised window, the
+   painted stages and the dot texture are Rehearsal's own and shared with the
+   app (brand.css). This file adds only what a
+   marketing page needs and the app does not: the Geist face, the page
+   container and the display and eyebrow roles.
+------------------------------------------------------------------- */
+
+@font-face {
+  font-family: 'Geist Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Geist Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@theme {
+  /* Geist is the marketing face. The app layer sets Inter; the two sites are
+     read in different places and never side by side. */
+  --font-sans: 'Geist Variable', 'Geist', system-ui, -apple-system, sans-serif;
+  /* Run ids, URLs and section labels are machine output, so they are set in a
+     real monospace rather than in Geist. */
+  --font-mono: ui-monospace, 'SF Mono', 'Menlo', monospace;
+
+  /* The primary button's hover as one solid colour: the design system lays the
+     primary over the page at 90%, which lets the field show through it. */
+  --color-primary-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
+
+  /* The product's own type step between sm and base, for the replicas. */
+  --text-15: 0.9375rem;
+  --text-15--line-height: calc(22 / 15);
+
+  /* The product's workspace surface and status marks (apps/web tailwind.css),
+     so a replica of a product screen is coloured by the same tokens. */
+  --color-page: var(--page);
+  --color-mark-pass: var(--mark-pass);
+  --color-mark-pass-ink: var(--mark-pass-ink);
+  --color-mark-pass-text: var(--mark-pass-text);
+  --color-mark-fail: var(--mark-fail);
+  --color-mark-fail-ink: var(--mark-fail-ink);
+  --color-mark-fail-text: var(--mark-fail-text);
+  --color-mark-block: var(--mark-block);
+  --color-mark-block-ink: var(--mark-block-ink);
+  --color-mark-block-text: var(--mark-block-text);
+  --color-mark-run: var(--mark-run);
+
+  /* Syntax colours for code samples, one per kind of token
+     (CODE_TONE_CLASS in app/utils/code-tokens.ts). */
+  --color-code-keyword: var(--code-keyword);
+  --color-code-string: var(--code-string);
+  --color-code-function: var(--code-function);
+  --color-code-property: var(--code-property);
+  --color-code-number: var(--code-number);
+  --color-code-type: var(--code-type);
+  --color-code-comment: var(--code-comment);
+  --color-code-punctuation: var(--code-punctuation);
+}
+
+:root {
+  color-scheme: light;
+  /* A step darker than the app's, so quiet text holds 4.5:1 on the grey
+     surfaces the page sets it on (5.2:1 on the terminal and the cost boxes). */
+  --muted-foreground: oklch(0.51 0 0);
+
+  --page: var(--background);
+  /* A mark is a shape and may be bright; the words beside it are text, so
+     they take the deeper step of the same hue to stay readable on white. */
+  --mark-pass: var(--color-emerald-600);
+  --mark-pass-ink: var(--card);
+  --mark-pass-text: var(--color-emerald-800);
+  --mark-fail: var(--color-rose-600);
+  --mark-fail-ink: var(--card);
+  --mark-fail-text: var(--color-rose-700);
+  --mark-block: var(--color-amber-600);
+  --mark-block-ink: var(--card);
+  --mark-block-text: var(--color-amber-600);
+  --mark-run: var(--color-sky-600);
+
+  /* A calm editor palette on a monochrome page. Calls and strings carry the
+     colour, so a test reads as what it does and what it types; keywords and
+     keys are a step quieter, punctuation and comments quieter still. Every
+     step holds 4.5:1 on the white and the grey code surfaces. */
+  --code-keyword: oklch(0.5 0.13 305);
+  --code-string: oklch(0.54 0.14 45);
+  --code-function: oklch(0.52 0.17 260);
+  --code-property: oklch(0.48 0.06 240);
+  --code-number: oklch(0.52 0.15 355);
+  --code-type: oklch(0.5 0.09 170);
+  --code-comment: oklch(0.55 0 0);
+  --code-punctuation: oklch(0.5 0 0);
+}
+
+.dark {
+  /* The design system sets this too, but this file is imported after it and
+     `:root` above would otherwise win on the same element. A brand mark drawn
+     with `light-dark()` reads its colour from here. */
+  color-scheme: dark;
+  --background: oklch(0.11 0 0);
+  /* The design system's own dark value, restated because `:root` above
+     changes it for light mode and would otherwise reach dark mode too. */
+  --muted-foreground: oklch(0.708 0 0);
+
+  --page: color-mix(in srgb, var(--muted) 30%, var(--background));
+  --mark-pass: var(--color-emerald-500);
+  --mark-pass-text: var(--color-emerald-500);
+  --mark-fail: var(--color-rose-500);
+  --mark-fail-text: var(--color-rose-500);
+  --mark-block: var(--color-amber-500);
+  --mark-block-text: var(--color-amber-500);
+  --mark-run: var(--color-sky-400);
+
+  /* The same hues lighter and softer, so nothing glows on the dark surfaces. */
+  --code-keyword: oklch(0.76 0.1 305);
+  --code-string: oklch(0.81 0.09 58);
+  --code-function: oklch(0.8 0.1 250);
+  --code-property: oklch(0.8 0.04 240);
+  --code-number: oklch(0.78 0.1 355);
+  --code-type: oklch(0.8 0.08 170);
+  --code-comment: oklch(0.6 0 0);
+  --code-punctuation: oklch(0.68 0 0);
+}
+
+/* A docs page is read for minutes, not glanced at. Its dark background is the
+   product's own, a step above the marketing page's black, so long text sits on
+   a surface rather than on a void. */
+.dark.reading {
+  --background: oklch(0.145 0 0);
+  --page: color-mix(in srgb, var(--muted) 30%, var(--background));
+}
+
+@layer base {
+  /* The app layer locks the body to one screen. A page you scroll cannot. */
+  body {
+    @apply overflow-auto;
+
+    font-feature-settings: 'cv11', 'ss01', 'calt';
+  }
+
+  /* The navigation's section links move the page instead of jumping it. */
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 22%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .site-container {
+    @apply mx-auto w-full max-w-7xl px-6 md:px-8;
+  }
+
+  .display {
+    @apply font-semibold tracking-tight;
+
+    font-feature-settings: 'ss01', 'ss02';
+  }
+
+  .eyebrow {
+    @apply font-mono text-11 font-medium text-muted-foreground;
+  }
+}
+
+/* How a section below the opening arrives (Reveal.vue): one quiet fade and a
+   short lift, once. The prerendered page is the settled page; the hidden
+   starting state exists only under `reveal-armed`, which a script in the head
+   sets before first paint, so a reader whose browser runs no scripts reads
+   every section. A reader who asked for less motion never gets the hidden
+   state at all. */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-armed .reveal {
+    transition:
+      opacity 0.5s cubic-bezier(0.25, 1, 0.5, 1) var(--reveal-delay, 0s),
+      transform 0.5s cubic-bezier(0.25, 1, 0.5, 1) var(--reveal-delay, 0s);
+  }
+
+  .reveal-armed .reveal:not([data-revealed]) {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  /* The head script arms the page before the app's own scripts load. If they
+     are slow or never arrive, every section shows two seconds in anyway. Once
+     the app is live (`reveal-live`, set by Reveal.vue) this is off and each
+     section waits to be seen. */
+  .reveal-armed:not(.reveal-live) .reveal:not([data-revealed]) {
+    animation: reveal-fallback 0.5s cubic-bezier(0.25, 1, 0.5, 1) 2s both;
+  }
+}
+
+@keyframes reveal-fallback {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A docs page's text, rendered from its markdown (shared/docs-source.ts), in
+   the shapes the docs components draw. */
+@layer components {
+  .docs-prose {
+    @apply text-base leading-7 text-foreground/85;
+  }
+
+  .docs-prose > :first-child {
+    margin-top: 0;
+  }
+
+  .docs-prose h2 {
+    @apply mt-14 scroll-mt-32 text-2xl font-semibold tracking-tight text-balance text-foreground lg:scroll-mt-24;
+  }
+
+  .docs-prose h3 {
+    @apply mt-10 scroll-mt-32 text-lg font-semibold tracking-tight text-balance text-foreground lg:scroll-mt-24;
+  }
+
+  .docs-prose h4 {
+    @apply mt-8 scroll-mt-32 text-base font-semibold tracking-tight text-foreground lg:scroll-mt-24;
+  }
+
+  .docs-prose .docs-anchor {
+    @apply ml-1.5 font-normal text-muted-foreground no-underline opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100;
+  }
+
+  .docs-prose h2:hover .docs-anchor,
+  .docs-prose h3:hover .docs-anchor,
+  .docs-prose h4:hover .docs-anchor {
+    opacity: 1;
+  }
+
+  .docs-prose p {
+    @apply mt-5 text-pretty;
+  }
+
+  .docs-prose h2 + p,
+  .docs-prose h3 + p,
+  .docs-prose h4 + p {
+    @apply mt-4;
+  }
+
+  .docs-prose strong {
+    @apply font-semibold text-foreground;
+  }
+
+  .docs-prose a:not(.docs-anchor) {
+    @apply text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-foreground;
+  }
+
+  .docs-prose :not(pre) > code {
+    font-size: 0.875em;
+    @apply rounded-xs bg-muted px-1 py-0.5 font-mono text-foreground break-words;
+  }
+
+  .docs-prose ul {
+    @apply mt-5 list-disc space-y-2 pl-5 marker:text-muted-foreground;
+  }
+
+  .docs-prose ol {
+    @apply mt-5 list-decimal space-y-2 pl-5 marker:text-muted-foreground;
+  }
+
+  .docs-prose li > ul,
+  .docs-prose li > ol {
+    @apply mt-2;
+  }
+
+  .docs-prose li > p {
+    @apply mt-2 first:mt-0;
+  }
+
+  .docs-prose blockquote {
+    @apply mt-5 rounded-xl border border-border bg-surface-1 px-4 py-3.5 text-sm leading-6 text-foreground/85;
+  }
+
+  .docs-prose blockquote > :first-child {
+    margin-top: 0;
+  }
+
+  .docs-prose hr {
+    @apply my-10 border-border;
+  }
+
+  .docs-prose .docs-code-block {
+    @apply mt-5 overflow-hidden rounded-xl border border-border bg-surface-1;
+  }
+
+  .docs-prose .docs-code-head {
+    @apply flex h-9 items-center gap-2 border-b border-border pr-1.5 pl-3.5 text-xs text-muted-foreground;
+  }
+
+  /* The ghost button at size 2xs, as DocsCode draws its copy action. */
+  .docs-prose .docs-code-copy {
+    @apply inline-flex h-6 shrink-0 items-center justify-center gap-1 rounded-sm px-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-all outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:hover:bg-accent/50;
+  }
+
+  .docs-prose .docs-code-copy .docs-copy-done,
+  .docs-prose .docs-code-copy[data-copied] .docs-copy-idle {
+    display: none;
+  }
+
+  .docs-prose .docs-code-copy[data-copied] .docs-copy-done {
+    display: block;
+  }
+
+  .docs-prose .docs-code-pre {
+    @apply overflow-x-auto px-3.5 py-3 font-mono text-13 leading-6 text-foreground;
+  }
+
+  .docs-prose .docs-code-line {
+    @apply block min-h-6;
+  }
+
+  .docs-prose .docs-table-wrap {
+    @apply mt-5 overflow-x-auto rounded-xl border border-border;
+  }
+
+  .docs-prose table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+
+  .docs-prose thead {
+    @apply bg-surface-1;
+  }
+
+  .docs-prose th {
+    @apply h-10 border-b border-border px-4 text-13 font-medium whitespace-nowrap text-muted-foreground;
+  }
+
+  .docs-prose td {
+    @apply border-b border-border px-4 py-3 align-top leading-6 text-foreground/85;
+  }
+
+  .docs-prose tbody tr:last-child td {
+    @apply border-b-0;
+  }
+}

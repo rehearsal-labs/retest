@@ -13,12 +13,14 @@ import { browserNames } from '../../config/types.ts'
 import { createStyle } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { listWords } from '../../shared/list-words.ts'
-import { isCodingAgent } from '../agent-detection.ts'
+import { findTestFiles } from '../../shared/test-files.ts'
+import { isCodingAgent, runningAgents } from '../agent-detection.ts'
 import { flag, parseArguments, value, type ParsedArguments } from '../arguments.ts'
 import { defaultConfigFile } from '../config-file.ts'
 import { UsageError } from '../errors.ts'
 import { statIfPresent } from '../file-system.ts'
-import { chooseInstall, gatherAnswers, readApp } from '../init/answers.ts'
+import { chooseAgents, chooseInstall, gatherAnswers, readAgents, readApp } from '../init/answers.ts'
+import { agentFiles, detectAgents, setUpMcp } from '../init/mcp.ts'
 import { detectPackageManager, installCommand } from '../init/package-manager.ts'
 import { createFile, ignoreRunFolders, missingPackages, readPackageJson, updatePackageJson } from '../init/project-files.ts'
 import { renderChanges, renderInitReport } from '../init/report.ts'
@@ -34,6 +36,8 @@ const options = {
   install: flag("Run the package manager's install without asking"),
   'no-install': flag('Leave the install to you, and print its command'),
   'no-skill': flag('Leave out the skill that teaches coding agents Retest'),
+  mcp: value({ placeholder: '<names>', description: 'Set up the MCP server for these agents: claude, codex, grok-build, antigravity' }),
+  'no-mcp': flag('Set up the MCP server for no coding agent'),
   yes: flag('Ask nothing, and take the default for each question without a flag'),
 }
 
@@ -46,8 +50,10 @@ export const initCommand: Command = {
     'scripts to package.json, and adds .retest/ to .gitignore. A file that is already there is left as is.',
     `It adds ${packageName}, typescript and @types/node to devDependencies when package.json does not list them,`,
     "creating package.json when there is none, and then runs the package manager's install, such as npm install.",
-    `It writes the skill that teaches coding agents Retest to ${agentsSkillFolder}, which Codex and Cursor read,`,
-    `and to ${claudeSkillFolder}, which Claude Code reads. A skill already there is brought up to date.`,
+    `It writes the skill that teaches coding agents Retest to ${agentsSkillFolder}, which Codex, Grok Build and`,
+    `Antigravity CLI read, and to ${claudeSkillFolder}, which Claude Code reads. A skill already there is brought up to date.`,
+    `It adds the retest mcp server to the file each agent you pick reads: ${listWords(Object.values(agentFiles).map((agent) => `${agent.file} for ${agent.label}`), 'and')}.`,
+    'Other servers in the file stay. Run by a coding agent, it sets up that agent only.',
     'It asks questions only at a terminal where no coding agent is detected; each question has a flag.',
   ].join('\n'),
   options,
@@ -56,6 +62,7 @@ export const initCommand: Command = {
     const parsed = parseArguments(options, args)
     const flags = answerFlags(parsed)
     const installFlag = readInstallFlag(parsed)
+    const mcpFlag = readAgents(parsed.value('mcp'), parsed.flag('no-mcp'))
     // The skill is read before anything is written, so a package that lost it stops init with the project unchanged.
     const skill = parsed.flag('no-skill') ? [] : readSkill()
     const { cwd, stdout } = dependencies
@@ -70,26 +77,39 @@ export const initCommand: Command = {
     stdout.write(`\n  ${style.bold(`Retest ${dependencies.version}`)}\n\n`)
     const answers = configExists ? undefined : await askAnswers(flags, { packageJson, manager, dependencies, interactive })
     if (!configExists && answers === undefined) return stopped(dependencies)
+    const running = isCodingAgent(dependencies.env) ? runningAgents(dependencies.env) : undefined
+    const agents = await chooseAgents({ flag: mcpFlag, running, detected: detectAgents(cwd, dependencies.env), yes: flags.yes, prompt: dependencies.prompt, interactive })
+    if (agents === undefined) return stopped(dependencies)
     // The install is asked about only when init adds a package; --install runs it even when it adds none.
     const installing = added.length === 0 ? installFlag === true : await chooseInstall({ flag: installFlag, yes: flags.yes, command: command.text, packages: added, prompt: dependencies.prompt, interactive })
     if (installing === undefined) return stopped(dependencies)
-    if (interactive && (!configExists || (added.length > 0 && installFlag === undefined))) stdout.write('\n')
+    if (interactive && (!configExists || mcpFlag === undefined || (added.length > 0 && installFlag === undefined))) stdout.write('\n')
     const config: FileChange =
       answers === undefined ? { path: defaultConfigFile, change: 'left as is' } : createFile(cwd, defaultConfigFile, configSource(answers))
+    const written = [config, createFile(cwd, exampleTestFile, exampleTestSource), createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd)))]
+    const packageChanges = updatePackageJson(cwd, packageJson, packages)
+    // A config that is there is read only for a workflow or an MCP entry, which name the variables of its secrets, and
+    // after the install, since it imports the packages the install brings.
+    const needsFacts = configExists && (agents.length > 0 || parsed.value('ci') === 'github')
+    const ended = installing && needsFacts ? await startInstall(command, dependencies, '') : undefined
+    if (ended !== undefined) stdout.write('\n')
+    const facts = needsFacts ? await configFacts(cwd, dependencies) : undefined
+    const mcp = setUpMcp(cwd, agents, { manager, secrets: facts?.variables ?? [], platform: process.platform, env: dependencies.env })
     const changes = [
-      config,
-      createFile(cwd, exampleTestFile, exampleTestSource),
-      createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd))),
+      ...written,
       ...(parsed.value('ci') === 'github'
-        ? [workflowChange(createFile(cwd, workflowFile, await workflow(cwd, answers?.browser, configExists, dependencies)), manager)]
+        ? [workflowChange(createFile(cwd, workflowFile, workflow(cwd, answers?.browser, facts)), manager)]
         : []),
-      ...updatePackageJson(cwd, packageJson, packages),
+      ...packageChanges,
       ignoreRunFolders(cwd),
       ...skillChanges(cwd, skill),
+      ...mcp.map((setup) => setup.change),
     ]
     stdout.write(renderChanges(changes, style))
-    const report: Omit<InitReport, 'install'> = { changes, unused: configExists ? unusedFlags(flags) : [], answers, packageJson, manager, style }
-    if (installing) return install({ report, command, dependencies })
+    for (const { byHand } of mcp) if (byHand !== undefined) stdout.write(`\n${byHand}`)
+    if (needsFacts && facts?.variables === undefined) stdout.write(`\n  ${defaultConfigFile} did not load, so init named none of its secrets. Once it loads, run ${manager.exec} retest init again.\n`)
+    const report: Omit<InitReport, 'install'> = { changes, unused: configExists ? unusedFlags(flags) : [], answers, packageJson, manager, style, testFiles: findTestFiles(cwd) }
+    if (installing) return install({ report, command, dependencies, ended })
     stdout.write(renderInitReport({ ...report, install: { state: added.length === 0 ? 'not needed' : 'to do', command } }))
     return 0
   },
@@ -113,14 +133,13 @@ async function askAnswers(flags: AnswerFlags, context: AskContext): Promise<Init
   return gatherAnswers({ flags, defaults, prompt: dependencies.prompt, interactive: context.interactive })
 }
 
-type InstallStep = { report: Omit<InitReport, 'install'>; command: InstallCommand; dependencies: CliDependencies }
+type InstallStep = { report: Omit<InitReport, 'install'>; command: InstallCommand; dependencies: CliDependencies; ended: InstallEnd | undefined }
 
-// The package manager writes to the terminal itself, between the files and the next steps. The files stay whatever
-// becomes of it, and a failure names the command to run by hand.
-async function install({ report, command, dependencies }: InstallStep): Promise<ExitCode> {
+// The package manager writes to the terminal itself, between the files and the next steps, or before the files when
+// init reads a config that is there. The files stay whatever becomes of it, and a failure names the command to run.
+async function install({ report, command, dependencies, ended }: InstallStep): Promise<ExitCode> {
   const { stdout, stderr, signal } = dependencies
-  stdout.write(`\n  Running ${command.text}\n`)
-  const end = await dependencies.runInstall({ command, cwd: dependencies.cwd, signal })
+  const end = ended ?? (await startInstall(command, dependencies))
   if (signal.aborted) {
     stderr.write(`Stopped during ${command.text}. The files are written; run ${command.text} to install the packages.\n`)
     return interruptedExitCode(signal)
@@ -130,6 +149,11 @@ async function install({ report, command, dependencies }: InstallStep): Promise<
   if (problem === undefined) return 0
   stderr.write(`${command.text} ${problem}. The files are written; run ${command.text} yourself to install the packages.\n`)
   return 2
+}
+
+function startInstall(command: InstallCommand, dependencies: CliDependencies, before = '\n'): Promise<InstallEnd> {
+  dependencies.stdout.write(`${before}  Running ${command.text}\n`)
+  return dependencies.runInstall({ command, cwd: dependencies.cwd, signal: dependencies.signal })
 }
 
 function installProblem(end: InstallEnd): string | undefined {
@@ -169,18 +193,25 @@ function workflowChange(change: FileChange, manager: PackageManager): FileChange
 
 // The workflow installs the browser init chose, or those the targets of a config it left as it was run, and names the
 // variables of that config's env() secrets.
-async function workflow(cwd: string, chosen: BrowserName | undefined, configExists: boolean, dependencies: CliDependencies): Promise<string> {
-  if (!configExists || statIfPresent(join(cwd, workflowFile)) !== undefined) return workflowSource(chosen === undefined ? [] : [chosen])
+function workflow(cwd: string, chosen: BrowserName | undefined, facts: ConfigFacts | undefined): string {
+  if (facts === undefined || statIfPresent(join(cwd, workflowFile)) !== undefined) return workflowSource(chosen === undefined ? [] : [chosen])
+  return workflowSource(facts.browsers, facts.variables)
+}
+
+/** The browsers a config's targets run, and the variables its env() secrets and judges' credentials read, if it loads. */
+type ConfigFacts = { browsers: BrowserName[]; variables: string[] | undefined }
+
+async function configFacts(cwd: string, dependencies: CliDependencies): Promise<ConfigFacts> {
   try {
     const loaded = await dependencies.loadConfig(join(cwd, defaultConfigFile))
-    if (!loaded.ok) return workflowSource([])
+    if (!loaded.ok) return { browsers: [], variables: undefined }
     const judged = [...(loaded.config.evaluation?.judges.values() ?? [])].flatMap((judge) => [...judge.credentials.values()])
     const sources = [...[...loaded.config.secrets.values()].map((secret) => secret.source), ...judged]
     const targets = [...loaded.config.apps.values()].flatMap((app) => [...app.targets.values()])
     const browsers = browserNames.filter((name) => targets.some((target) => 'browser' in target && target.browser === name))
-    return workflowSource(browsers, [...new Set(sources.flatMap((source) => ('env' in source ? [source.env] : [])))])
+    return { browsers, variables: [...new Set(sources.flatMap((source) => ('env' in source ? [source.env] : [])))] }
   } catch {
-    return workflowSource([])
+    return { browsers: [], variables: undefined }
   }
 }
 

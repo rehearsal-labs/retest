@@ -33,7 +33,7 @@ import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { Call } from './call.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 import { holdChromeSession } from './chrome-capture.ts'
-import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
+import { closedReason, connectionEnded, connectionRefused, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal, noteContextOptions } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
@@ -68,11 +68,11 @@ export type PageOpener = {
    * engine and the browser the page would open in, which a proxy on WebKit on Windows needs to know.
    */
   readonly refusal: (options: NewPageOptions, where: { readonly engine: WebEngine; readonly browser: Browser }) => Failure | undefined
-  /** What the lanes add to the options of the page's new browser context. */
+  /** What the driver's parts add to the options of the page's new browser context. */
   readonly contextOptions: (options: NewPageOptions) => BrowserContextOptions
   /** The failure a context the browser would not open says, when it names one of the page's settings. */
   readonly openFailure?: ((error: unknown, options: NewPageOptions, engine: WebEngine) => Failure | undefined) | undefined
-  /** The page every lane serves, built once its context and its Playwright page are open. */
+  /** The page every part of the driver serves, built once its context and its Playwright page are open. */
   readonly open: (opened: OpenedPage) => WebSession
 }
 
@@ -139,7 +139,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   }
   const library = await loadPlaywright()
   const type: BrowserType = library[options.engine]
-  // D118: the folders of browsers a run killed outright left go before this one starts, and Playwright makes
+  // The folders of browsers a run killed outright left go before this one starts, and Playwright makes
   // this browser's profile and artifacts folders in a folder of this launch's own, which the close removes.
   for (const problem of await sweepLaunchFolders()) note(problem)
   const folder = await makeLaunchFolder().catch((error: unknown) => {
@@ -163,7 +163,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     const launch = {
       headless: options.headless,
       ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
-      // Chrome's and Edge's channels as Playwright finds them where each installs (C-168).
+      // Chrome's and Edge's channels as Playwright finds them where each installs.
       ...(options.channel === undefined ? {} : { channel: options.channel }),
       env: browserEnvironment(options.hiddenVariables),
       chromiumSandbox: true,
@@ -387,7 +387,7 @@ export class PlaywrightBrowser implements WebRuntime {
 
   async #close(timeoutMs: number): Promise<void> {
     // A browser already lost can leave processes behind that hold its output open, and Playwright's server then waits for
-    // the program's end, all of the close's budget; so they end first (the guard review's reading of m2-guarantees).
+    // the program's end, all of the close's budget; so they end first.
     const lost = this.#lostReason !== undefined
     this.#closeRequested = true
     if (lost) await this.#endProcesses()
@@ -406,7 +406,7 @@ export class PlaywrightBrowser implements WebRuntime {
     if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
     const ended = await groupEnded(this.pid, closeGraceMs)
     if (ended && this.#singleton !== undefined) for (const problem of await removeSingletonFolder(this.#singleton)) this.#note(problem)
-    // The browser's profile and artifacts folders go once nothing of it can write there (D118).
+    // The browser's profile and artifacts folders go once nothing of it can write there.
     if (ended && (await this.#jobEmptied(whole.remainingMs))) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')
     this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
@@ -482,8 +482,8 @@ export class PlaywrightBrowser implements WebRuntime {
 }
 
 /**
- * Why a page cannot open with these options on `engine` on this lane, or undefined when it can: a screen the engine
- * cannot emulate, or a saved state that cannot be restored as it is.
+ * Why a page cannot open with these options on `engine` for its runtime settings, or undefined when it can: a screen
+ * the engine cannot emulate, or a saved state that cannot be restored as it is.
  */
 export function runtimeRefusal(options: NewPageOptions, engine: WebEngine): Failure | undefined {
   return contextRefusal(options, engine)
@@ -535,7 +535,7 @@ const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)
 // A browser that is not installed says how to install it, with retest install, which runs the installer of
 // the Playwright release the driver runs, since each release starts the builds of its own. A program named by its path
 // that ended before it answered as a browser is named.
-function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }, explained?: StartFailureExplanation): string {
+function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined; readonly headless?: boolean }, explained?: StartFailureExplanation): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
   if (explained !== undefined) return `${named} did not start on the Playwright driver: ${explained.text}`
   const exited = launch.executablePath === undefined ? null : processExit.exec(error instanceof Error ? error.message : String(error))
@@ -546,7 +546,7 @@ function launchFailure(named: string, error: unknown, timeoutMs: number, launch:
   const missing = /Executable doesn't exist|distribution '[^']+' is not found/.test(playwrightErrorText(error))
   // Playwright ends a missing channel's first line with its own "Failed to launch browser", which the advice replaces.
   const said = missing ? playwrightErrorText(error).replace(/\s*Failed to launch browser\.?$/, '') : playwrightErrorText(error)
-  const install = missing ? ` ${installAdvice(named, launch.channel)}` : ''
+  const install = missing ? ` ${installAdvice(named, launch.channel, process.env['PLAYWRIGHT_BROWSERS_PATH'], launch.headless)}` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }
 
@@ -570,12 +570,15 @@ export function startedChannel(engine: WebEngine, channel: string | undefined, e
 /**
  * What to run to install a browser the Playwright driver starts: `retest install`, which runs Playwright's installer, for
  * Playwright's own build of an engine and for the stable releases of Chrome and Edge. Their other channels come from
- * Google's and Microsoft's own downloads.
+ * Google's and Microsoft's own downloads. A folder `PLAYWRIGHT_BROWSERS_PATH` names, other than 0, is where Retest
+ * looked for Playwright's own build. A run with `--headed` or `headless: false` needs the full Chromium, which `install --headed` installs.
  *
  * @example installAdvice('Firefox', undefined) // 'Install it with npx retest install firefox.'
  */
-export function installAdvice(named: string, channel: string | undefined): string {
-  if (channel === undefined) return `Install it with npx retest install ${named.toLowerCase()}.`
+export function installAdvice(named: string, channel: string | undefined, browsersPath?: string, headless: boolean = true): string {
+  const looked = browsersPath === undefined || ['', '0'].includes(browsersPath) ? '' : `; Retest looked in ${browsersPath}, the folder PLAYWRIGHT_BROWSERS_PATH names`
+  if (channel === undefined && !headless && named === 'Chromium') return `A run with --headed or headless: false needs the full Chromium. Install it with npx retest install --headed chromium${looked}.`
+  if (channel === undefined) return `Install it with npx retest install ${named.toLowerCase()}${looked}.`
   if (channel === 'chrome' || channel === 'msedge') return `Install it with npx retest install ${channel}.`
   return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; retest install installs the stable release of Chrome and Edge alone.`
 }
@@ -620,7 +623,7 @@ export function endGroup(pid: number): void {
 }
 
 /** Waits up to `waitMs` for a browser's process group to go, and says whether it went. */
-export async function groupEnded(pid: number, waitMs: number): Promise<boolean> {
+async function groupEnded(pid: number, waitMs: number): Promise<boolean> {
   const end = performance.now() + waitMs
   while (groupAlive(pid)) {
     if (performance.now() >= end) return false
@@ -707,7 +710,7 @@ export class NavigationTracker implements NavigationState {
       const pending = this.#requests.get(response.request())
       if (pending === undefined) return
       pending.answered = true
-      // The status of the answer the document comes from, which its navigation's event records (C-065).
+      // The status of the answer the document comes from, which its navigation's event records.
       pending.status = response.status()
     }
     const navigated = (frame: Frame): void => this.#committed(frame)
@@ -847,7 +850,7 @@ export class NavigationTracker implements NavigationState {
     if (request !== undefined) request.committed = true
     this.#url = url
     this.#commits += 1
-    // The whole address, each time it changes, a new query or fragment alone included (C-066).
+    // The whole address, each time it changes, a new query or fragment alone included.
     if (previous?.href !== url.href) this.#addresses.emit(url.href)
     if (request !== undefined || previous === undefined || previous.origin !== url.origin) {
       this.#forgetUpTo(request)
@@ -933,8 +936,8 @@ export class NavigationTracker implements NavigationState {
 
 /**
  * `goto`: opens an address in the main frame and waits for the `load` event of the document it brings, or of a
- * document that replaced it before it loaded, as a client-side redirect does, or for the load state the test named
- * (C-065), and sends the `Referer` the test gave. A move to a fragment of the current document is complete once the
+ * document that replaced it before it loaded, as a client-side redirect does, or for the load state the test named,
+ * and sends the `Referer` the test gave. A move to a fragment of the current document is complete once the
  * browser reports it. An address the browser gets an answer for and opens no document for, as an answer with no
  * content or a download, fails at once, naming it and the page that stayed.
  */
@@ -954,7 +957,7 @@ export async function goto(session: PageSession, command: ResolvedGoto, call: Ca
 
 /**
  * `reload`, `goBack` and `goForward`: the test's own navigations, as a goto is, each waiting for the `load` event of the
- * document it opens, or for the load state the test named (C-065). A move through history with no entry that way goes
+ * document it opens, or for the load state the test named. A move through history with no entry that way goes
  * nowhere and passes, as Playwright's does, and its answer says it stayed. A navigation the browser gives up without
  * opening a document, as for an answer with no content or a download, fails at once, naming the address it asked for and
  * the page that stayed.
@@ -980,7 +983,7 @@ export async function history(session: PageSession, command: { readonly kind: 'r
     return { ok: false, failure: await navigationFailure(session, error, verb, shown, call) }
   }
   const current = session.navigation.url ?? shown
-  // No entry that way is no failure, as in Playwright, whose goBack() and goForward() answer null (C-065).
+  // No entry that way is no failure, as in Playwright, whose goBack() and goForward() answer null.
   if (!moved) return { ok: true, kind, url: current, page: await loadedPage(session, current), stayed: true }
   return { ok: true, kind, url: current, page: await loadedPage(session, current) }
 }
@@ -999,7 +1002,14 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
   const errorText = navigationErrorText(error)
   const abandoned = namesItsReason(errorText) ? undefined : await givenUpAddress(session, call)
   if (abandoned !== undefined) return gaveUp(verb, abandoned, session.navigation.url)
-  return { class: 'not_actionable', message: `Could not ${command}: ${asSentence(errorText)}`, details: { url: address, errorText } }
+  return { class: 'not_actionable', message: `Could not ${command}: ${asSentence(errorText)}${nothingAnswers(errorText, address, session.baseUrl)}`, details: { url: address, errorText } }
+}
+
+// The advice for an address of the app's base URL where nothing accepts the connection: the app is not up there.
+function nothingAnswers(errorText: string, address: string, baseUrl: string | undefined): string {
+  const origin = URL.parse(address)?.origin
+  if (!connectionRefused(errorText) || origin === undefined || origin !== URL.parse(baseUrl ?? '')?.origin) return ''
+  return `\nNothing answers at ${origin}. Start the app there, or set start in retest.config.ts so Retest starts it. See docs/start.md#starting-the-app-server.`
 }
 
 // Whether the browser named a reason of its own for a navigation it had an answer to: a Chromium code other than its

@@ -176,7 +176,7 @@ describe('locators', () => {
       'page',
       'getByRole',
       ['button', { nam: 'Save' }],
-      "getByRole() options take name, description, exact, checked, disabled, expanded, includeHidden, level, pressed and selected, received { nam: 'Save' }.",
+      "getByRole() options take name, description, exact, ignoreCase, checked, disabled, expanded, includeHidden, level, pressed and selected, received { nam: 'Save' }.",
     ],
     ['a level that is not a whole number from 1', 'page', 'getByRole', ['heading', { level: 0 }], 'getByRole() takes level as a whole number from 1, received 0.'],
     ['a state that is not true or false', 'locator', 'getByRole', ['checkbox', { checked: 'yes' }], "getByRole() takes checked as true or false, received 'yes'."],
@@ -189,6 +189,9 @@ describe('locators', () => {
     ['a placeholder of only spaces', 'locator', 'getByPlaceholder', [' '], "getByPlaceholder() takes the text to find, or a RegExp, received ' '."],
     ['exact beside a RegExp name', 'page', 'getByRole', ['button', { name: /save/i, exact: true }], 'getByRole() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'],
     ['exact beside a RegExp text', 'locator', 'getByText', [/saved/, { exact: false }], 'getByText() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'],
+    ['ignoreCase beside a RegExp text', 'page', 'getByText', [/saved/, { ignoreCase: true }], 'getByText() takes ignoreCase only with text. A RegExp says itself how it matches, so leave ignoreCase out.'],
+    ['ignoreCase beside a RegExp hasText', 'locator', 'filter', [{ hasText: /milk/, ignoreCase: true }], 'filter() takes ignoreCase only with text. A RegExp says itself how it matches, so leave ignoreCase out.'],
+    ['a misspelt ignoreCase', 'page', 'getByText', ['Saved', { ignorecase: true }], 'getByText() options take exact and ignoreCase, received { ignorecase: true }.'],
     [
       'a selector engine',
       'locator',
@@ -227,9 +230,9 @@ describe('locators', () => {
       'locator() takes a CSS or XPath selector, received "*retest-look=n". *retest-look= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the *retest-look= engine: give the test { raw: true } and call page.raw().',
     ],
     ['a visible that is not true or false', 'locator', 'filter', [{ visible: 'yes' }], "filter() takes visible as true or false, received 'yes'."],
-    ['a visible on locator(), which only filter() takes', 'page', 'locator', ['li', { visible: true }], 'locator() options take has, hasNot, hasText and hasNotText, received { visible: true }.'],
-    ['a filter option that is not one of filter()', 'locator', 'filter', [{ hastext: 'Milk' }], "filter() options take has, hasNot, hasText, hasNotText and visible, received { hastext: 'Milk' }."],
-    ['a filter option that is not one', 'page', 'locator', ['li', { hastext: 'Milk' }], "locator() options take has, hasNot, hasText and hasNotText, received { hastext: 'Milk' }."],
+    ['a visible on locator(), which only filter() takes', 'page', 'locator', ['li', { visible: true }], 'locator() options take has, hasNot, hasText, hasNotText and ignoreCase, received { visible: true }.'],
+    ['a filter option that is not one of filter()', 'locator', 'filter', [{ hastext: 'Milk' }], "filter() options take has, hasNot, hasText, hasNotText, ignoreCase and visible, received { hastext: 'Milk' }."],
+    ['a filter option that is not one', 'page', 'locator', ['li', { hastext: 'Milk' }], "locator() options take has, hasNot, hasText, hasNotText and ignoreCase, received { hastext: 'Milk' }."],
     ['a has that is not a locator', 'locator', 'filter', [{ has: 'button' }], "filter({ has }) takes a locator, such as page.getByRole('button'), received 'button'."],
     ['a hasText that is not text', 'locator', 'filter', [{ hasText: 3 }], 'filter() takes hasText as a string or a RegExp, received 3.'],
     ['an and() that is not a locator', 'locator', 'and', [{}], "and() takes a locator, such as page.getByRole('button'), received {}."],
@@ -248,7 +251,7 @@ describe('locators', () => {
     })
   }
 
-  test('a locator chosen once chooses again from what it kept, as a step of its own (C-008)', async () => {
+  test('a locator chosen once chooses again from what it kept, as a step of its own', async () => {
     const { runPage, commands } = inProcessRun(file, page)
     const verdict = await runPage(async ({ page: handle }) => {
       await handle.getByRole('listitem').first().nth(2).click()
@@ -261,7 +264,7 @@ describe('locators', () => {
     )
   })
 
-  test("phase D's finders make the recipes the runner reads, in the order they were called", async () => {
+  test("Playwright's finders and filters make the recipes the runner reads, in the order they were called", async () => {
     const { runPage, commands } = inProcessRun(file, page)
     const verdict = await runPage(async ({ page: handle }) => {
       const items = handle.getByRole('listitem')
@@ -760,6 +763,7 @@ describe('native helpers and parent routing', () => {
         await handle.locator({ by: 'role', role: 'button', name: /save/i, pick: 'last' }).tap()
         await handle.getByTestId('tasks').locator({ by: 'text', text: 'Open', exact: false, pick: 1 }).tap()
         await handle.locator({ by: 'label', text: 'Title', pick: 'first' }).press('Enter')
+        await handle.locator({ by: 'placeholder', text: 'Task title', exact: false, pick: 'first' }).fill('Walk')
         await handle.locator({ by: 'role', role: 'button', name: 'Save' }).tap()
         await handle.getByRole('button', { name: 'Save' }).tap()
         await handle.locator('.task').click()
@@ -771,6 +775,7 @@ describe('native helpers and parent routing', () => {
         { kind: 'tap', locator: { by: 'role', role: 'button', name: { pattern: 'save', flags: 'i' }, pick: 'last' } },
         { kind: 'tap', locator: { by: 'text', text: 'Open', exact: false, pick: 1, within: [{ by: 'testId', value: 'tasks' }] } },
         { kind: 'press', locator: { by: 'label', text: 'Title', pick: 'first' }, key: 'Enter' },
+        { kind: 'fill', locator: { by: 'placeholder', text: 'Task title', exact: false, pick: 'first' }, value: 'Walk' },
         { kind: 'tap', locator: { by: 'role', role: 'button', name: 'Save' } },
         { kind: 'tap', locator: { by: 'role', role: 'button', name: 'Save' } },
         { kind: 'click', locator: { by: 'css', selector: '.task' } },
@@ -778,9 +783,8 @@ describe('native helpers and parent routing', () => {
     })
 
     const refusals: [string, unknown, string | RegExp][] = [
-      ['a CSS step', { by: 'css', selector: '.task' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received { by: 'css', selector: '.task' }."],
-      ['a placeholder step', { by: 'placeholder', text: 'Title' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received { by: 'placeholder', text: 'Title' }."],
-      ['a step by nothing it knows', { by: 'xpath', value: '//button' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received { by: 'xpath', value: '//button' }."],
+      ['a CSS step', { by: 'css', selector: '.task' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label, text or placeholder, received { by: 'css', selector: '.task' }."],
+      ['a step by nothing it knows', { by: 'xpath', value: '//button' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label, text or placeholder, received { by: 'xpath', value: '//button' }."],
       ['a key its finder does not take', { by: 'testId', value: 'task-title', name: 'Title' }, "A locator step by testId takes only value and pick, received { by: 'testId', value: 'task-title', name: 'Title' }."],
       ['a role that is not one', { by: 'role', role: 'buton' }, "getByRole() takes an ARIA role such as 'button', received 'buton'."],
       ['text of spaces', { by: 'text', text: '  ' }, "getByText() takes the text to find, or a RegExp, received '  '."],

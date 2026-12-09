@@ -1,5 +1,5 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
-import type { Command } from '../command.ts'
+import type { CliDependencies, Command } from '../command.ts'
 import type { Check } from '../doctor/checks.ts'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -9,13 +9,14 @@ import { retestCommand } from '../../reporters/commands.ts'
 import { plural } from '../../reporters/format.ts'
 import { createStyle, type Style } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
-import { parseArguments, value } from '../arguments.ts'
+import { flag, parseArguments, value } from '../arguments.ts'
 import { defaultConfigFile, findConfig, missingConfig } from '../config-file.ts'
 import { UsageError } from '../errors.ts'
 import { shouldUseColor, terminalMarks } from '../terminal.ts'
 
 const options = {
   config: value({ placeholder: '<path>', description: `Config file. Default: ${defaultConfigFile}` }),
+  'remove-simulators': flag('Delete the iOS simulators Retest keeps between runs, and no others. Runs no check'),
 }
 
 const subjectColumn = 25
@@ -27,8 +28,10 @@ export const doctorCommand: Command = {
   description: [
     `Loads ${defaultConfigFile}, launches each target's browser, and checks that each app answers. In each browser it clicks`,
     'a button on a blank page of its own and takes a picture, within the action timeout, then closes it.',
-    'An app with start is started and stopped again, unless it is already running. Secrets read from the environment',
-    'must be set. A target with a proxy shows its address; the proxy itself is not checked.',
+    'An app with start is started and stopped again, unless it is already running. Secrets and judges\' credentials read',
+    'from the environment must be set. A judge of retest/evaluation/ai-sdk needs ai and its provider\'s package installed.',
+    'An iOS simulator or macOS app needs the Xcode a run accepts.',
+    'A target with a proxy shows its address; the proxy itself is not checked.',
     'Each problem comes with its fix. No test runs.',
     'When a fix points to a log, the logs stay in .retest/doctor. Otherwise they are removed.',
   ].join('\n'),
@@ -37,6 +40,7 @@ export const doctorCommand: Command = {
   async run(args, dependencies) {
     const parsed = parseArguments(options, args)
     if (parsed.positionals.length > 0) throw new UsageError(`doctor takes no files, received ${parsed.positionals.join(' ')}.`)
+    if (parsed.flag('remove-simulators')) return removeSimulators(dependencies)
     const config = await findConfig({ cwd: dependencies.cwd, given: parsed.value('config') }, dependencies)
     if (config === undefined) throw missingConfig('doctor checks the browsers and apps in a config.')
     const timeouts = mergeTimeouts(defaultTimeouts, config.timeouts)
@@ -53,6 +57,15 @@ export const doctorCommand: Command = {
   },
 }
 
+// Deletes the simulators Retest keeps, one line each, and names any a run still holds.
+async function removeSimulators(dependencies: CliDependencies): ReturnType<Command['run']> {
+  const [{ removeKeptSimulators }, { systemTools }] = await Promise.all([import('../../native/ios-simulator.ts'), import('../../native/processes.ts')])
+  const { removed, problems } = await removeKeptSimulators(systemTools, { timeoutMs: 120_000, signal: dependencies.signal })
+  const lines = [...removed.map((name) => `Deleted ${name}.`), ...problems]
+  dependencies.stdout.write(`${lines.length === 0 ? 'Retest keeps no simulator.' : lines.join('\n')}\n`)
+  return problems.length === 0 ? 0 : 2
+}
+
 // The logs are kept only when a problem or its fix names a file among them.
 function pointsInto(checks: readonly Check[], folder: string): boolean {
   return checks.some((check) => !check.ok && [check.text, check.fix].some((line) => line?.includes(folder) === true))
@@ -65,7 +78,7 @@ function removeLogs(folder: string): void {
   if (existsSync(runs) && readdirSync(runs).length === 0) rmSync(runs, { recursive: true, force: true })
 }
 
-export function renderChecks(checks: readonly Check[], config: LoadedConfig, style: Style): string {
+function renderChecks(checks: readonly Check[], config: LoadedConfig, style: Style): string {
   const shown = checks.map(plainNoticeCheck)
   const groupWidth = Math.max(...checks.map((check) => check.group.length)) + 3
   const subjectWidth = Math.max(subjectColumn, ...checks.map((check) => check.subject.length + 3))

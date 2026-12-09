@@ -7,7 +7,7 @@ After this page you can run Retest in GitHub Actions, configure Ubuntu's Chromiu
 Generate a starter workflow with `init`:
 
 ```sh
-npx @rehearsal-labs/retest init --ci github
+npx retest init --ci github
 ```
 
 This writes `.github/workflows/retest.yml`. It checks out the repository, sets up Node `^24.12`, runs `npm ci`, and installs the browsers the config's targets run with `npx retest install --with-deps <browser>...` (Chromium, Firefox and WebKit when it cannot read the config). For Chromium, it adds an AppArmor step after the install. Then it runs `npm run typecheck:e2e` and `npm run test:e2e`, naming each `env()` variable `retest.config.ts` reads (for secrets and judges' credentials) as commented `env:` lines, or writing one example line when no readable config exists. Finally it uploads `.retest/runs`. The generated file has not yet been run on GitHub.
@@ -58,20 +58,50 @@ You can also run Retest in Docker with the seccomp profile below. `chrome()` out
 
 ## Run in a Docker container
 
-Docker's default seccomp profile blocks the user-namespace syscalls Chrome's sandbox requires. Run Retest in Docker with three flags and zero added capabilities:
+Retest runs in Docker with Chrome's sandbox on, as a non-root user, with zero added capabilities. Put this `Dockerfile` beside your `package.json`:
 
-1. A non-root user (`--user node`). Chrome refuses to start its sandbox as root.
-2. The seccomp profile [`docker/linux/chromium-seccomp.json`](../docker/linux/chromium-seccomp.json), which adds only the five namespace/chroot rules Chromium's sandbox needs to Docker's default profile so you can still pass `--cap-drop ALL`.
-3. `--init` to reap zombie processes left when a browser exits.
-
-```sh
-docker run --rm --init --cap-drop ALL \
-  --security-opt seccomp=docker/linux/chromium-seccomp.json \
-  --user node \
-  <image> npx retest run
+```dockerfile
+FROM node:24-trixie-slim
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN apt-get update && apt-get install --yes --no-install-recommends procps
+WORKDIR /home/node/app
+COPY package.json package-lock.json ./
+RUN npm ci \
+  && npx retest install --with-deps chromium \
+  && chown -R node:node /home/node/app
+COPY --chown=node:node . .
 ```
 
-Docker gives `/dev/shm` 64 MB by default; pass `--shm-size` for large pages on Google Chrome. Retest's own Linux CI runs through [`docker/linux/Dockerfile`](../docker/linux/Dockerfile) and [`docker/linux/run.sh`](https://github.com/rehearsal-labs/retest/blob/main/docker/linux/run.sh).
+Put this `.dockerignore` beside it, so the image installs its own `node_modules`:
+
+```text
+node_modules
+.retest
+```
+
+- `node:24-trixie-slim` is Node.js 24 on Debian 13. It has the `node` user the tests run as.
+- `procps` gives Retest `ps`, which it uses to track the browser and server processes it starts. The slim image has no `ps`, and without it every test stops before it runs with `Could not read ownership of process`.
+- The build runs as root, because `--with-deps` installs Chromium's system libraries with `apt-get`.
+- The image gets Chromium's headless shell and Playwright's `ffmpeg`, which a headless run needs, and no full Chromium.
+- `PLAYWRIGHT_BROWSERS_PATH` puts the browsers in `/ms-playwright`, where every user can read them. Without it they go to `/root/.cache/ms-playwright`, which the `node` user cannot open, and the run stops with `Executable doesn't exist`. The variable stays set in the image, so the run as `node` looks in the same folder.
+- `chown` gives the project folder to the `node` user, because the run writes `.retest/runs` there.
+
+Build the image, then run the tests:
+
+```sh
+docker build --tag my-tests .
+docker run --rm --init --cap-drop ALL \
+  --security-opt seccomp=node_modules/retest/docker/linux/chromium-seccomp.json \
+  --user node \
+  my-tests npx retest run
+```
+
+- `--user node` runs the tests as `node`. Chrome refuses to start its sandbox as root.
+- Docker's default seccomp profile blocks the user-namespace calls Chrome's sandbox makes. Retest's package ships a profile at `node_modules/retest/docker/linux/chromium-seccomp.json` ([source](../docker/linux/chromium-seccomp.json)). It is Docker's default profile plus the five namespace and chroot rules Chromium's sandbox needs, so you can still pass `--cap-drop ALL`.
+- Docker reads the profile on the machine that runs `docker run`. Run `npm ci` there first, or copy the file into your repository and name that path.
+- `--init` reaps zombie processes left when a browser exits.
+
+Docker gives `/dev/shm` 64 MB by default; pass `--shm-size` for large pages on Google Chrome.
 
 ## Reports and GitHub Actions
 

@@ -6,7 +6,7 @@ import { errorMessage } from '../protocol/failures.ts'
 import { errorCode } from '../shared/error-code.ts'
 import { LaunchError } from './contract.ts'
 
-// An Electron app as the runner and `retest doctor` know it, whichever launcher starts it: how it is launched, what a
+// An Electron app as the runner and `retest doctor` know it: how it is launched, what a
 // launched app is, the windows it opened, and the checks of its files before anything starts.
 
 // Electron's own build names its binary Electron inside Electron.app on macOS, and electron.exe on Windows.
@@ -123,7 +123,7 @@ export async function checkElectronFiles(executablePath: string, appPath: string
   await checkApp(appPath)
 }
 
-async function checkElectronBinary(path: string): Promise<string> {
+async function checkElectronBinary(path: string): Promise<void> {
   const absolute = resolve(path)
   const stats = await stat(absolute).catch((error: unknown) => {
     const code = errorCode(error)
@@ -138,7 +138,6 @@ async function checkElectronBinary(path: string): Promise<string> {
   await access(absolute, constants.X_OK).catch((error: unknown) => {
     throw new LaunchError(`${absolute} is not executable. Allow it to run, or give another Electron binary.`, { cause: error })
   })
-  return absolute
 }
 
 // Electron shows a dialog of its own for an app it cannot find, and that dialog waits for a person, so a path that

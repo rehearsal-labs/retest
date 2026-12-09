@@ -4,7 +4,7 @@ import type { Locator } from '../../src/driver/playwright/library.ts'
 import type { FilterOptions, Matches, RoleFinderOptions } from '../../src/driver/playwright/locators.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
-import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep } from '../../src/protocol/locator.ts'
+import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep, Matching } from '../../src/protocol/locator.ts'
 import type { LookFacts } from '../../src/protocol/look-facts.ts'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -141,6 +141,11 @@ function written(recipe: LocatorRecipe): string {
   return buildSteps(writtenPage, recipe).locator.calls
 }
 
+// A string as finders.ts hands it to Playwright, through `spacedPattern`, which its own tests cover.
+function spaced(text: string, matching: Matching = {}): string {
+  return String(spacedPattern(text, matching))
+}
+
 describe('one step of a recipe as a Playwright finder', () => {
   test("a test id goes to Playwright's getByTestId, which matches it whole", () => {
     assert.equal(written({ by: 'testId', value: 'save' }), "page.getByTestId('save')")
@@ -154,19 +159,23 @@ describe('one step of a recipe as a Playwright finder', () => {
 
   test("a label is also a select's or a text area's own name, since Playwright's label finder reads the options inside the label", () => {
     assert.equal(written({ by: 'label', text: { pattern: '^Size$', flags: '' } }), wrappedLabel('/^Size$/', '', ''))
-    assert.equal(written({ by: 'label', text: 'size', exact: false }), "page.getByLabel('size', { exact: false })")
+    assert.equal(written({ by: 'label', text: 'size', exact: false, ignoreCase: true }), "page.getByLabel('size', { exact: false })")
+    assert.equal(written({ by: 'label', text: 'Size', exact: false }), `page.getByLabel(${spaced('Size', { exact: false })})`)
     assert.equal(written({ by: 'label', text: 'Size', dialect: 'playwright' }), "page.getByLabel('Size', { exact: false })")
   })
 
   test("a placeholder goes as a pattern that reads its spaces as Retest reads text, since Playwright's compares the attribute as written", () => {
-    assert.equal(written({ by: 'placeholder', text: '  Search  tasks ' }), 'page.getByPlaceholder(/^\\s*Search\\s+tasks\\s*$/)')
-    assert.equal(written({ by: 'placeholder', text: 'search', exact: false }), 'page.getByPlaceholder(/search/i)')
+    assert.equal(written({ by: 'placeholder', text: '  Search  tasks ' }), `page.getByPlaceholder(${spaced('Search tasks')})`)
+    assert.equal(written({ by: 'placeholder', text: 'search', exact: false }), `page.getByPlaceholder(${spaced('search', { exact: false })})`)
     assert.equal(written({ by: 'placeholder', text: 'Search', dialect: 'playwright' }), "page.getByPlaceholder('Search', { exact: false })")
   })
 
-  test('exact: false is a case-insensitive match on any part, as Playwright matches by default', () => {
-    assert.equal(written({ by: 'role', role: 'button', name: 'save', exact: false }), "page.getByRole('button', { name: 'save', exact: false })")
-    assert.equal(written({ by: 'text', text: 'saved', exact: false }), "page.getByText('saved', { exact: false })")
+  test('exact: false matches a part and ignoreCase: true any case; together they are Playwright\'s exact: false (R9)', () => {
+    assert.equal(written({ by: 'role', role: 'button', name: 'save', exact: false, ignoreCase: true }), "page.getByRole('button', { name: 'save', exact: false })")
+    assert.equal(written({ by: 'text', text: 'saved', exact: false, ignoreCase: true }), "page.getByText('saved', { exact: false })")
+    assert.equal(written({ by: 'text', text: 'Save', exact: false }), `page.getByText(${spaced('Save', { exact: false })})`)
+    assert.equal(written({ by: 'text', text: 'saved', ignoreCase: true }), `page.getByText(${spaced('saved', { ignoreCase: true })})`)
+    assert.equal(written({ by: 'role', role: 'button', name: 'save', ignoreCase: true }), `page.getByRole('button', { name: ${spaced('save', { ignoreCase: true })} })`)
   })
 
   test("under Playwright's own dialect the default is Playwright's", () => {
@@ -213,7 +222,7 @@ describe('a recipe of several steps and picks', () => {
   })
 })
 
-describe('the finders of phase D (lane D1)', () => {
+describe('the Playwright finders', () => {
   test("getByRole's states go to Playwright as they are, after the name, the description and exact", () => {
     assert.equal(written({ by: 'role', role: 'heading', level: 2 }), "page.getByRole('heading', { level: 2 })")
     assert.equal(written({ by: 'role', role: 'checkbox', checked: false }), "page.getByRole('checkbox', { checked: false })")
@@ -226,17 +235,17 @@ describe('the finders of phase D (lane D1)', () => {
 
   test('a description is matched whole and case-sensitive unless the recipe says otherwise (R9), as a name is', () => {
     assert.equal(written({ by: 'role', role: 'button', description: 'Charges your card' }), "page.getByRole('button', { description: 'Charges your card', exact: true })")
-    assert.equal(written({ by: 'role', role: 'button', description: 'charges', exact: false }), "page.getByRole('button', { description: 'charges', exact: false })")
+    assert.equal(written({ by: 'role', role: 'button', description: 'charges', exact: false }), `page.getByRole('button', { description: ${spaced('charges', { exact: false })} })`)
     assert.equal(written({ by: 'role', role: 'button', name: { pattern: 'pay', flags: 'i' }, description: 'Charges your card' }), "page.getByRole('button', { name: /pay/i, description: 'Charges your card', exact: true })")
     assert.equal(written({ by: 'role', role: 'button', description: { pattern: 'card$', flags: '' } }), "page.getByRole('button', { description: /card$/ })")
     assert.equal(written({ by: 'role', role: 'button', description: 'charges', dialect: 'playwright' }), "page.getByRole('button', { description: 'charges', exact: false })")
   })
 
   test('alt text and a title go as a pattern that reads the attribute whole, as a placeholder does, since Playwright compares it as written (R9)', () => {
-    assert.equal(written({ by: 'altText', text: ' Company  logo ' }), 'page.getByAltText(/^\\s*Company\\s+logo\\s*$/)')
-    assert.equal(written({ by: 'altText', text: 'logo', exact: false }), 'page.getByAltText(/logo/i)')
+    assert.equal(written({ by: 'altText', text: ' Company  logo ' }), `page.getByAltText(${spaced('Company logo')})`)
+    assert.equal(written({ by: 'altText', text: 'logo', exact: false, ignoreCase: true }), `page.getByAltText(${spaced('logo', { exact: false, ignoreCase: true })})`)
     assert.equal(written({ by: 'altText', text: { pattern: 'mark$', flags: '' } }), 'page.getByAltText(/mark$/)')
-    assert.equal(written({ by: 'title', text: 'Close panel' }), 'page.getByTitle(/^\\s*Close\\s+panel\\s*$/)')
+    assert.equal(written({ by: 'title', text: 'Close panel' }), `page.getByTitle(${spaced('Close panel')})`)
     assert.equal(written({ by: 'title', text: 'Close', dialect: 'playwright' }), "page.getByTitle('Close', { exact: false })")
   })
 
@@ -247,13 +256,14 @@ describe('the finders of phase D (lane D1)', () => {
 
   test("a filter's text goes as a pattern that reads the whole text, case and all, since Playwright's filter has no exact (R9)", () => {
     const items = { by: 'role', role: 'listitem' } as const
-    assert.equal(written({ by: 'filter', hasText: 'Buy milk', within: [items] }), "page.getByRole('listitem').filter({ hasText: /^\\s*Buy\\s+milk\\s*$/ })")
-    assert.equal(written({ by: 'filter', hasNotText: 'Milk', within: [items] }), "page.getByRole('listitem').filter({ hasNotText: /^\\s*Milk\\s*$/ })")
+    assert.equal(written({ by: 'filter', hasText: 'Buy milk', within: [items] }), `page.getByRole('listitem').filter({ hasText: ${spaced('Buy milk')} })`)
+    assert.equal(written({ by: 'filter', hasText: 'buy MILK', ignoreCase: true, within: [items] }), `page.getByRole('listitem').filter({ hasText: ${spaced('buy MILK', { ignoreCase: true })} })`)
+    assert.equal(written({ by: 'filter', hasNotText: 'Milk', within: [items] }), `page.getByRole('listitem').filter({ hasNotText: ${spaced('Milk')} })`)
     assert.equal(written({ by: 'filter', hasText: { pattern: 'milk', flags: 'i' }, within: [items] }), "page.getByRole('listitem').filter({ hasText: /milk/i })")
     assert.equal(written({ by: 'filter', hasText: 'milk', within: [items], dialect: 'playwright' }), "page.getByRole('listitem').filter({ hasText: 'milk' })")
   })
 
-  test("a test id takes a pattern through Playwright's own getByTestId, and another attribute through the selector it builds (C-004)", () => {
+  test("a test id takes a pattern through Playwright's own getByTestId, and another attribute through the selector it builds", () => {
     assert.equal(written({ by: 'testId', value: { pattern: '^task-', flags: 'i' } }), 'page.getByTestId(/^task-/i)')
     assert.equal(written({ by: 'testId', value: 'save', attribute: 'data-test' }), `page.locator('internal:testid=[data-test="save"s]')`)
     assert.equal(written({ by: 'testId', value: { pattern: 'x', flags: '' }, attribute: 'data-cy', within: [{ by: 'role', role: 'list' }] }), "page.getByRole('list').locator('internal:testid=[data-cy=/x/]')")
@@ -276,7 +286,7 @@ describe('the finders of phase D (lane D1)', () => {
       written({ by: 'filter', has: [remove], hasNot: [{ by: 'css', selector: 'del' }], within: [{ by: 'role', role: 'listitem' }] }),
       "page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Remove', exact: true }), hasNot: page.locator('del') })",
     )
-    assert.equal(written({ by: 'and', locator: [{ by: 'title', text: 'Join' }], within: [{ by: 'role', role: 'button' }] }), "page.getByRole('button').and(page.getByTitle(/^\\s*Join\\s*$/))")
+    assert.equal(written({ by: 'and', locator: [{ by: 'title', text: 'Join' }], within: [{ by: 'role', role: 'button' }] }), `page.getByRole('button').and(page.getByTitle(${spaced('Join')}))`)
     const framed = locateIn(writtenPage, { by: 'or', locator: [{ by: 'text', text: 'Empty' }], within: [{ by: 'role', role: 'button' }], frame: [{ by: 'css', selector: 'iframe' }] })
     assert.ok(framed.ok)
     assert.equal(framed.locator.calls, "page.locator('iframe').contentFrame().getByRole('button').or(page.getByText('Empty', { exact: true }))")
@@ -305,7 +315,7 @@ describe('a recipe the translation refuses', () => {
     assert.equal(exact.ok ? 'built' : exact.failure.class, 'usage')
   })
 
-  test("a test's string reaches Playwright only as one CSS or one XPath part, checked again where the selector is built (finding 1)", () => {
+  test("a test's string reaches Playwright only as one CSS or one XPath part, checked again where the selector is built", () => {
     for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'a>>b', '"Saved"']) {
       assert.throws(() => buildSteps(writtenPage, { by: 'css', selector }), (error: unknown) => error instanceof Refusal, selector)
     }
@@ -336,7 +346,7 @@ describe('a recipe inside frames', () => {
   })
 })
 
-// The selector Retest builds for a test id read from the attribute the config names (C-004), held to the Playwright
+// The selector Retest builds for a test id read from the attribute the config names, held to the Playwright
 // release package.json pins: its own `escapeForAttributeSelector` writes each value, and its own `parseSelector` reads
 // each selector back as one part of its test id engine, naming the attribute and the value Retest was given.
 describe('a test id selector for another attribute', () => {
@@ -382,7 +392,7 @@ describe('a test id selector for another attribute', () => {
   for (const attribute of ['data-test', 'data-cy', 'data-qa']) {
     test(`writes text as Playwright's own getByTestId would for ${attribute}, and a pattern with no character its splitter reads`, () => {
       for (const value of values) {
-        // A pattern is not Playwright's escaping, which leaves one with the u or v flag as it is (third review, finding 2).
+        // A pattern is not Playwright's escaping, which leaves one with the u or v flag as it is.
         const writtenValue = typeof value === 'string' ? String(escapeForAttributeSelector(value, true)) : String(selectorPattern(value))
         assert.equal(testIdSelector(attribute, value), `internal:testid=[${attribute}=${writtenValue}]`, String(value))
       }
@@ -405,7 +415,7 @@ describe('a test id selector for another attribute', () => {
   })
 })
 
-// Third review, finding 2: a pattern reaches Playwright's selector with no character its splitter reads, whatever its
+// A pattern reaches Playwright's selector with no character its splitter reads, whatever its
 // flags, and a joined selector is held to the steps Retest built.
 describe('a pattern written for a selector', () => {
   const splitterCharacters = /(^|[^\\])(\\\\)*(['"`]|>>)/
@@ -492,7 +502,7 @@ describe('a joined selector', () => {
     const items = page.getByRole('listitem')
     checkJoined(page, items, ['internal:role'])
     checkJoined(items, items.filter({ hasText: /Done/ }), ['internal:has-text'])
-    // A pattern written as Playwright writes one with the u flag, which this round no longer sends: its quote opens a
+    // A pattern written as Playwright writes one with the u flag, which Retest does not send: its quote opens a
     // run, and the next step is read inside it.
     const swallowed = new JoinedLocator(`${items._selector} >> internal:has-text=/Ada's task/u`)
     const next = new JoinedLocator(`${swallowed._selector} >> internal:has-text=/^\\s*Done\\s*$/`)
@@ -546,8 +556,8 @@ describe('a joined selector', () => {
   })
 })
 
-// Lane D1's check (joined-selector.ts), held to the parts the driver writes into a selector itself: every part of the
-// look engine, the note of password fields in a frame and the note of a secret's field among them.
+// The check of joined selectors (joined-selector.ts), held to the parts the driver writes into a selector itself: every
+// part of the look engine, the note of password fields in a frame and the note of a secret's field among them.
 describe('look engine selector parts', () => {
   const awkward = `Say "hi" >> 'there' \`now\``
 
@@ -607,7 +617,7 @@ describe('look engine selector parts', () => {
   })
 })
 
-// Third review, finding 2, and its note on this lane's fuzz: whole selectors as the driver joins them.
+// Whole selectors as the driver joins them.
 describe('joined selector fuzzing against Playwright parser', () => {
   const seed = 20261202
   const chains = 3000
@@ -917,7 +927,7 @@ describe('joined selector fuzzing against Playwright parser', () => {
       if (locatorProblem(chain) !== undefined) continue
       const located = locateIn(page, chain)
       const framed = frameScope(page, chain)
-      if (!located.ok || !framed.ok) {
+      if (!located.ok) {
         wrong.push(`${JSON.stringify(chain)}: the driver did not build it`)
         continue
       }
@@ -933,7 +943,7 @@ describe('joined selector fuzzing against Playwright parser', () => {
           checkSelector(own.part, [own.engine])
           holds(own.part, [own.engine], 'alone')
           holds(ownPartIn(located.locator, own.engine, own.part)._selector, [...meant(chain), own.engine], `after ${JSON.stringify(chain)}`)
-          holds(ownPartIn(framed.scope, own.engine, own.part)._selector, [...meantFrames(chain), own.engine], `in the document of ${JSON.stringify(chain)}`)
+          holds(ownPartIn(framed, own.engine, own.part)._selector, [...meantFrames(chain), own.engine], `in the document of ${JSON.stringify(chain)}`)
           const joined = orIn(ownPartIn(page, own.engine, own.part), ownPartIn(located.locator, own.engine, own.part))._selector
           holds(joined, [own.engine, `internal:or(${[...meant(chain), own.engine].join(', ')})`], `or after ${JSON.stringify(chain)}`)
           joins += 4
@@ -958,7 +968,7 @@ describe('the look engine', () => {
   })
 
   test("its selectors name it, and carry only Retest's own request names and keys", () => {
-    // The name is made once per process, so no test's string and no page can guess it (phase review, finding 1).
+    // The name is made once per process, so no test's string and no page can guess it.
     assert.match(lookEngineName, /^retest-look-[0-9a-f]{16}$/)
     assert.equal(collectPart('r7', 2), `${lookEngineName}=c:r7:2`)
     assert.equal(answerPart('r7', 3), `${lookEngineName}=a:r7:3:`)
@@ -988,15 +998,19 @@ describe("the engine's answer", () => {
 
 describe("a placeholder by Retest's rule on spaces", () => {
   test('matches whole and case-sensitive with its ends trimmed and each run of whitespace read as one space', () => {
-    const pattern = spacedPattern('Search everything', true)
-    for (const sample of ['Search everything', '  Search   everything ', 'Search\teverything']) assert.ok(pattern.test(sample), sample)
+    const pattern = spacedPattern('Search everything', {})
+    for (const sample of ['Search everything', '  Search   everything ', 'Search\teverything', 'Sea\u00adrch \u200b everything\u200b']) assert.ok(pattern.test(sample), sample)
     for (const sample of ['search everything', 'Search everything now', 'Search']) assert.ok(!pattern.test(sample), sample)
   })
 
-  test('matches any part in any case with exact: false, and reads every character of the text as itself', () => {
-    assert.ok(spacedPattern('SEARCH', false).test('Search  tasks'))
-    assert.ok(spacedPattern('a.b (c)', true).test('a.b (c)'))
-    assert.ok(!spacedPattern('a.b', true).test('axb'))
+  test('matches a part with exact: false, any case with ignoreCase: true, and reads every character of the text as itself', () => {
+    assert.ok(spacedPattern('Search', { exact: false }).test('Search  tasks'))
+    assert.ok(!spacedPattern('SEARCH', { exact: false }).test('Search  tasks'))
+    assert.ok(spacedPattern('SEARCH', { exact: false, ignoreCase: true }).test('Search  tasks'))
+    assert.ok(spacedPattern('search  EVERYTHING', { ignoreCase: true }).test(' Search everything'))
+    assert.ok(spacedPattern('a.b (c)', {}).test('a.b (c)'))
+    assert.ok(!spacedPattern('a.b', {}).test('axb'))
+    assert.ok(spacedPattern('Data\u200bbase', { exact: false }).test('Data\u00adbase admin'))
   })
 })
 
@@ -1120,7 +1134,7 @@ describe('a look the main frame commits during', () => {
   })
 })
 
-// Lane D2, `toBeInViewport` (review finding 5): what a person could see of an element is its own document's part, cut by
+// `toBeInViewport`: what a person could see of an element is its own document's part, cut by
 // every frame on the way up to the top page's viewport. The parts are read in the browser; these are the sums.
 describe('what a person could see of an element in frames', () => {
   const edges = (left: number, top: number, right: number, bottom: number): Edges => ({ left, top, right, bottom })

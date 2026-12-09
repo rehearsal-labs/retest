@@ -14,7 +14,7 @@ export type AskCheckOptions = {
   location: SourceLocation | undefined
   /** From `expect.soft`: a check that does not pass is recorded, and the test goes on. */
   soft: boolean
-  /** The matcher's own `timeout`, which may shorten the assertion budget and never lengthens it. */
+  /** The matcher's own `timeout`, which may be shorter or longer than the assertion budget, never more than the test has left. */
   timeoutMs?: number | undefined
 }
 
@@ -26,19 +26,9 @@ export type AskCheckOptions = {
  */
 export async function askCheck(options: AskCheckOptions): Promise<void> {
   const { run, app, record, recipe, location, stepId, soft } = options
-  const answer = await run.requestCheck({ app, check: record, locator: recipe, timeoutMs: assertionTime(run, options.timeoutMs), location, stepId, soft })
+  const answer = await run.requestCheck({ app, check: record, locator: recipe, timeoutMs: run.assertionBudget(options.timeoutMs), location, stepId, soft })
   run.countAssertion()
   if (answer.ok) return
   if (answer.soft === true) return run.record(answer.failure)
   throw run.fail(answer.failure)
-}
-
-/**
- * How long an assertion may look: its own `timeout`, longer or shorter than the assertion budget, or else that budget,
- * within what the test has left (C-169).
- *
- * @example assertionTime(run, 8000) // 8000 when the assertion budget is 5000 and the test has more left
- */
-export function assertionTime(run: TestRun, ownMs: number | undefined): number {
-  return run.assertionBudget(ownMs)
 }

@@ -95,8 +95,8 @@ export type ContextSettingsConfig = {
 }
 
 /**
- * A device by name: any of Playwright's devices, such as 'Pixel 7', with Playwright's sizes. `DeviceName` keeps the
- * four names Retest 0.5 had, each of which Playwright's table holds.
+ * A device by name: any of Playwright's devices, such as 'Pixel 7', with Playwright's sizes. `DeviceName` names four
+ * of them, each with a touch screen.
  */
 export type EmulatedDevice = DeviceName | PlaywrightDeviceName
 
@@ -106,7 +106,7 @@ export type EmulatedDevice = DeviceName | PlaywrightDeviceName
  * it beside `emulate`, which already sets the size; `proxy` sends the pages' requests through a proxy. The rest are
  * the browser context's settings, `ContextSettingsConfig`.
  */
-export type TargetSettings = ContextSettingsConfig & {
+type TargetSettings = ContextSettingsConfig & {
   readonly headless?: boolean | undefined
   readonly emulate?: EmulatedDevice | CustomEmulation | undefined
   readonly viewport?: Viewport | undefined
@@ -114,9 +114,9 @@ export type TargetSettings = ContextSettingsConfig & {
 }
 
 /**
- * Without `executablePath`, the target runs Playwright's own build of Chromium, which `retest install chromium`
- * installs; Playwright picks its headless build for a headless run. `executablePath`, relative to the config's folder,
- * runs what it names.
+ * Without `executablePath`, the target runs Playwright's own Chromium: its headless shell when headless, which
+ * `retest install chromium` installs, and the full browser when shown, which `retest install --headed chromium` adds.
+ * `executablePath`, relative to the config's folder, runs what it names.
  */
 export type ChromiumOptions = TargetSettings & { readonly executablePath?: string | undefined }
 /** `channel` defaults to stable. */
@@ -124,9 +124,9 @@ export type BrandedOptions = TargetSettings & { readonly channel?: Channel | und
 /** `executablePath` is relative to the config's folder. */
 export type EngineOptions = TargetSettings & { readonly executablePath?: string | undefined }
 
-export type ChromiumTarget = ChromiumOptions & { readonly browser: 'chromium' }
-export type ChromeTarget = BrandedOptions & { readonly browser: 'chrome' }
-export type EdgeTarget = BrandedOptions & { readonly browser: 'edge' }
+type ChromiumTarget = ChromiumOptions & { readonly browser: 'chromium' }
+type ChromeTarget = BrandedOptions & { readonly browser: 'chrome' }
+type EdgeTarget = BrandedOptions & { readonly browser: 'edge' }
 /**
  * Firefox: Playwright's own build, which `retest install firefox` installs, or the build at `executablePath`. Playwright
  * lays no page out as a phone does on Firefox, so a screen with `isMobile` fails the test's setup by name.
@@ -137,14 +137,9 @@ export type FirefoxTarget = EngineOptions & { readonly browser: 'firefox' }
  * Linux and Windows. A proxy fails the test's setup by name on macOS, where WebKit puts it in place too late.
  */
 export type WebKitTarget = EngineOptions & { readonly browser: 'webkit' }
-export type WebTargetConfig = ChromiumTarget | ChromeTarget | EdgeTarget | FirefoxTarget | WebKitTarget
+type WebTargetConfig = ChromiumTarget | ChromeTarget | EdgeTarget | FirefoxTarget | WebKitTarget
 
-/**
- * An app on an iOS simulator. `appPath` is the app's simulator build, its `.app` bundle, relative to the config's
- * folder. `device` and `runtime` name the simulator's device type and iOS version, such as 'iPhone 17' and '26.0'.
- * Retest creates a simulator of its own for the target and deletes it at the end.
- */
-export type NativeLaunchSettings = {
+type NativeLaunchSettings = {
   readonly arguments?: readonly string[] | undefined
   readonly environment?: Readonly<Record<string, string>> | undefined
 }
@@ -158,14 +153,19 @@ export type NativeLaunchSettings = {
  * while a test runs, and only that client's. Without `network`, the app has no network source. A file and client
  * belong to one app: the records cannot tell two apps, or two simulators that run at once, apart.
  */
-export type NativeAppDiagnostics = {
+type NativeAppDiagnostics = {
   readonly logs?: 'stdout' | 'none' | undefined
   readonly network?: { readonly path: string; readonly client: 'ios' | 'macos' } | undefined
 }
 
 /** What every native target takes besides its platform's own keys. */
-export type NativeTargetSettings = NativeLaunchSettings & { readonly diagnostics?: NativeAppDiagnostics | undefined }
+type NativeTargetSettings = NativeLaunchSettings & { readonly diagnostics?: NativeAppDiagnostics | undefined }
 
+/**
+ * An app on an iOS simulator. `appPath` is the app's simulator build, its `.app` bundle, relative to the config's
+ * folder. `device` and `runtime` name the simulator's device type and iOS version, such as 'iPhone 17' and '26.0'.
+ * Retest keeps a simulator of its own for each device type and runtime, and cleans it after each test.
+ */
 export type IosSimulatorTarget = NativeTargetSettings & {
   readonly platform: 'ios-simulator'
   readonly appPath: string
@@ -177,6 +177,8 @@ export type IosSimulatorTarget = NativeTargetSettings & {
    * `environment` and no `diagnostics` yet.
    */
   readonly driver?: 'webdriveragent' | 'agent-device' | undefined
+  /** `true` makes a new simulator for each test and deletes it after, instead of keeping one and cleaning it. */
+  readonly fresh?: boolean | undefined
 }
 
 /**
@@ -184,8 +186,8 @@ export type IosSimulatorTarget = NativeTargetSettings & {
  * installs itself. `appPath` is the APK, relative to the config's folder, which Retest installs afresh for each test;
  * `package` is the application id the APK installs, which Retest launches and which `secretOrigins` names for a
  * secret to be typed into the app. `device` names an emulator or device as agent-device lists it, and `serial` names one
- * by its adb serial, such as 'emulator-5554'; give one of the two. Android is built but has not run on a real emulator
- * or device: treat it as unverified. It takes no launch `arguments`, `environment` or `diagnostics` yet.
+ * by its adb serial, such as 'emulator-5554'; give one of the two. Android is checked on an Android 15 emulator; a
+ * real device is not yet checked. It takes no launch `arguments`, `environment` or `diagnostics` yet.
  */
 export type AndroidTarget = {
   readonly platform: 'android'
@@ -198,14 +200,13 @@ export type AndroidTarget = {
 }
 
 /**
- * An app on the Mac Retest runs on. `appPath` is its `.app` bundle, relative to the config's folder. Retest has no
- * macOS driver yet: the config accepts the target, and a run refuses every test that needs it before starting
- * anything for that test.
+ * An app on the Mac Retest runs on. `appPath` is its `.app` bundle, relative to the config's folder. Retest launches
+ * it at that path and drives it with the `appium-mac2-driver` macOS runner on the Mac's desktop, one test at a time.
  */
 export type MacosTarget = NativeTargetSettings & { readonly platform: 'macos'; readonly appPath: string }
 
 /** A native app's target: a native app has no address, so it never takes `baseUrl`. */
-export type NativeTargetConfig = IosSimulatorTarget | MacosTarget | AndroidTarget
+type NativeTargetConfig = IosSimulatorTarget | MacosTarget | AndroidTarget
 
 /** The platforms a native target names. */
 export type NativePlatform = NativeTargetConfig['platform']
@@ -297,7 +298,7 @@ export type InboxSource = InboxReader | { readonly messages: InboxReader; readon
 
 /**
  * A judge for AI checks. `adapter` makes it: a module path relative to the config, such as './judges/visual.ts', a
- * package such as '@rehearsal-labs/retest/evaluation/ai-sdk', or a function. Retest's own process loads it, the first
+ * package such as 'retest/evaluation/ai-sdk', or a function. Retest's own process loads it, the first
  * time a check uses the judge, and calls its default export with `credentials`, read the way secrets are read, and
  * `options`, which hold JSON values only. `accepts` lists what the judge takes: `text`, `images` and `frames`.
  */
@@ -391,7 +392,7 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  *   opens, only on the origins of the test's apps' base URLs and the inbox's own `origins`.
  * - `testIds`, `tags` and `states` name what tests may use; each is optional, and without it any name type-checks.
  * - `testIdAttribute`: the attribute `getByTestId` reads on a web page, a plain attribute name such as `data-test`,
- *   `data-cy` or `data-qa`; `data-testid` by default. Another attribute needs the Playwright driver.
+ *   `data-cy` or `data-qa`; `data-testid` by default.
  * - `locks` names the shared state tests may hold with `locks`. Without it, a test may hold none.
  * - `evaluation` declares the judges `test.evaluate` uses. Without it, a run has no AI checks.
  * - `diagnostics` sets console and network capture, a strict policy and its limits. Without it, capture is on and

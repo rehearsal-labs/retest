@@ -13,6 +13,7 @@ import { describeLocator } from '../protocol/locator.ts'
 export type PassedPageCheck = {
   readonly app: string
   readonly locator?: LocatorRecipe | undefined
+  readonly label?: string | undefined
   readonly location?: SourceLocation | undefined
   readonly neverMatched: boolean
   readonly madeUpBy?: MadeUpDocument | undefined
@@ -44,7 +45,11 @@ export class MatchedLocators {
   hollow(passed: readonly PassedPageCheck[]): HollowCheck[] {
     return passed.flatMap((check): HollowCheck[] => {
       const where = check.location === undefined ? {} : { location: check.location }
-      const unmatched = check.neverMatched && check.locator !== undefined && !this.has(check.app, check.locator) ? describeLocator(check.locator) : undefined
+      const unmatched = !check.neverMatched
+        ? undefined
+        : check.locator !== undefined
+          ? (this.has(check.app, check.locator) ? undefined : describeLocator(check.locator))
+          : (check.label ?? 'check')
       if (check.madeUpBy !== undefined) return [{ route: check.madeUpBy.route, address: check.madeUpBy.address, ...(unmatched === undefined ? {} : { neverMatched: unmatched }), ...where }]
       return unmatched === undefined ? [] : [{ neverMatched: unmatched, ...where }]
     })

@@ -3,7 +3,7 @@ import type { TestHostCheck } from './host-checks.ts'
 import { failure } from '../protocol/failures.ts'
 
 /** A skipped test as the host's checks name it: its id and where it is declared, and the checks the host keyed to it. */
-export type SkippedTest = {
+type SkippedTest = {
   readonly testId: string
   readonly location: SourceLocation
   readonly hostChecks: readonly TestHostCheck[]

@@ -4,7 +4,6 @@ import type { RunResult } from '../../src/protocol/result.ts'
 import type { Variant } from '../../src/protocol/variant.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { emulationFor } from '../../src/config/devices.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
 import { testId } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -19,7 +18,7 @@ export const tasksFile = 'tests/tasks.retest.ts'
 export const baseUrl = 'http://127.0.0.1:4173'
 export const pageUrl = 'http://127.0.0.1:4173/'
 
-export const tasksSource = `import { expect, test } from '@rehearsal-labs/retest'
+export const tasksSource = `import { expect, test } from 'retest'
 
 test.setup('signs in', async ({ page }) => {
   await page.goto('/sign-in')
@@ -42,7 +41,7 @@ const at = (line: number, column = 3): SourceLocation => ({ file: tasksFile, lin
 const saveButton = { by: 'role', role: 'button', name: 'Save' } as const
 const savedTask = { by: 'testId', value: 'saved-task' } as const
 
-const configSource = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
+const configSource = `import { app, chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: app({ baseUrl: '${baseUrl}', targets: { chromium: chromium(), pixel: chromium({ emulate: 'Pixel 9' }) } }) },
@@ -64,7 +63,7 @@ function scope(test: string, attempt: string, variant: Variant) {
 }
 
 function browserStarted(target: string, emulated: boolean): EventBody {
-  const emulation = emulated ? { emulation: emulationFor('Pixel 9', '154.0.7195.41'), device: 'Pixel 9' } : {}
+  const emulation = emulated ? { emulation: { viewport: { width: 412, height: 923 }, deviceScaleFactor: 2.625, touch: true, isMobile: true }, device: 'Pixel 9' } : {}
   return {
     type: 'browser.started',
     product: 'Chrome',

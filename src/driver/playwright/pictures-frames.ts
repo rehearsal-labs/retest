@@ -3,7 +3,7 @@ import type { Call } from './call.ts'
 import type { ElementHandle, Locator } from './library.ts'
 import { DeadlineReached } from './call.ts'
 
-// C-037: an element inside a frame, measured for a picture by Playwright's own reads. The page's own scripts
+// An element inside a frame, measured for a picture by Playwright's own reads. The page's own scripts
 // reach none of them: whether the element is visible is read in Playwright's utility world of its frame, and its box,
 // and the box of each frame it lies in, come from the browser's own layout, in the top page's coordinates, through
 // Playwright's protocol. They work in a frame of another site as in one of the page's own, so a frame of another site is
@@ -11,7 +11,7 @@ import { DeadlineReached } from './call.ts'
 // only when its box lies inside every frame it is in, and inside the top viewport.
 
 /** Where an element inside frames is: its box, and the box of each frame it lies in, innermost first, in the top page's coordinates. */
-export type FramedPlace = { readonly box: LayoutBox; readonly frames: readonly LayoutBox[] }
+type FramedPlace = { readonly box: LayoutBox; readonly frames: readonly LayoutBox[] }
 
 /**
  * The place of the element `locator` finds now, or `gone` when it left meanwhile, or `hidden` when it, or a frame it is

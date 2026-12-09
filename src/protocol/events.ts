@@ -75,7 +75,7 @@ import { partialTimeoutsSchema, timeoutsSchema, type Timeouts } from './timeouts
 import { variantSchema, type Variant } from './variant.ts'
 
 /**
- * Milestone 1 never produces `inconclusive`. `skipped` is a test that `test.skip`, or a `test.describe.skip` around
+ * `inconclusive` is a test whose required AI check its judge could not decide. `skipped` is a test that `test.skip`, or a `test.describe.skip` around
  * it, kept from running: it is never a pass. A run recorded before skipping existed has none. `unsteady` is a test that
  * failed and then passed on a retry: it is never a pass either, and its result keeps its first failure.
  */
@@ -135,12 +135,15 @@ export type TargetInfo = {
  */
 export type ResourceKind = 'lock' | 'desktop' | 'device' | 'data-folder' | 'sessions'
 
+/** The platform of a device a lease holds: an iOS simulator, or an Android emulator or device. */
+export type DevicePlatform = 'ios-simulator' | 'android'
+
 /**
  * One part of a lease: what it holds, by kind and name, and the apps it serves. A lock serves no app. The desktop's
- * name is `macos`, a device's its simulator and runtime, a data folder's its path, and sessions' their owner, with
- * `count` sessions, one for each app.
+ * name is `macos`, a device's its simulator and runtime or its Android name or serial, with its `platform`, a data
+ * folder's its path, and sessions' their owner, with `count` sessions, one for each app.
  */
-export type LeasePart = { kind: ResourceKind; name: string; apps?: string[]; count?: number }
+export type LeasePart = { kind: ResourceKind; name: string; apps?: string[]; count?: number; platform?: DevicePlatform }
 
 /**
  * What an attempt holds while it runs, once it holds all of it: each part in the order it was acquired, when it was
@@ -166,7 +169,7 @@ export type EventStamp = {
 }
 
 /**
- * `session` is the app the event concerns: `page` in milestone 1's mode, otherwise the app's name. It is the `app` of
+ * `session` is the app the event concerns: `page` in a run without a config, otherwise the app's name. It is the `app` of
  * the record identity in `identity.ts`; events keep the name they have always had.
  */
 type Common = { session?: string }
@@ -213,10 +216,10 @@ type ActionFields = StepScope & {
   input?: 'script'
   /**
    * How many input events the guard on input stopped before any listener of the page heard them, as a press another
-   * element took, which was then sent again until it landed (D46, D70). Absent when it stopped none.
+   * element took, which was then sent again until it landed. Absent when it stopped none.
    */
   stoppedEvents?: number
-  /** No guard on input answered in a document the input went to, so nothing judged the input there (D28). */
+  /** No guard on input answered in a document the input went to, so nothing judged the input there. */
   unguarded?: true
   /**
    * The page had erased the guard on input, as `document.open()` does, and the guard listened again before it judged
@@ -225,6 +228,8 @@ type ActionFields = StepScope & {
   guardErased?: true
   /** A `check` or `uncheck` that clicked the control's own label, because the control is hidden. */
   via?: 'label'
+  /** A step `retest verify`'s skip-action mutant skipped: it sent nothing to the page. */
+  skipped?: true
   /** A `check` or `uncheck` that tapped, on a page that emulates a touch screen. */
   touch?: true
   /** The way a native `swipe` went. */
@@ -266,11 +271,11 @@ type ActionFields = StepScope & {
    */
   timeoutMs?: number
   callTimeoutMs?: number
-  /** The load state a `goto`, `reload`, `goBack` or `goForward` waited for, when the test named one other than `load` (C-065). */
+  /** The load state a `goto`, `reload`, `goBack` or `goForward` waited for, when the test named one other than `load`. */
   waitUntil?: LoadState
-  /** The `Referer` a `goto` sent, as the test gave it (C-065). */
+  /** The `Referer` a `goto` sent, as the test gave it. */
   referer?: string
-  /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
+  /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do. */
   stayed?: true
   /**
    * A call of `page.mouse`, `page.clock`, `page.request`, cookies or storage: its method, and its point, wheel distance,
@@ -378,7 +383,7 @@ export type ChildEvent = Common &
  * its title is known, and says what started it in `cause`, and in `document` whether it committed a new document
  * or moved to a new path within the one the frame held. A navigation a command's input or `goto` started names
  * that command's `stepId` and `location`, however late it committed; any other names the step the test was in when
- * it committed, and no location. A run from before milestone 3 has no `cause`, and an earlier one no `document`. The
+ * it committed, and no location. A run from an earlier release may have no `cause`, or no `document`. The
  * browser's `pid` is also its process group, and so is an app server's. `browser.started` comes once for
  * each app target, the first time it is used; app targets that launch the same browser share its `pid`. An Electron
  * app launches afresh for each test, so each further launch comes too, numbered in `instance`; its `product` is
@@ -420,7 +425,7 @@ export type EventBody =
             files: string[]
             options: {
               /**
-               * Milestone 1's mode: the base URL and the browser given on the command line, the Chromium at a path, or
+               * A run without a config: the base URL and the browser given on the command line, the Chromium at a path, or
                * the engine `browser` names: `chromium`, `firefox` or `webkit`.
                */
               baseUrl?: string
@@ -440,6 +445,9 @@ export type EventBody =
               repeatEach?: number
               /** The run was of Playwright test files, through Retest's compatibility. */
               playwright?: true
+              /** The flags that let the run write screenshot and ARIA baselines. */
+              updateScreenshots?: true
+              updateSnapshots?: true
               reporter: string
               /** The host checks the run was asked to run, by test id or file. */
               hostChecks?: Record<string, HostCheckRecord[]>
@@ -576,7 +584,7 @@ export type EventBody =
             cause?: NavigationCause
             document?: NavigationDocument
             location?: SourceLocation
-            /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
+            /** The HTTP status of the response the new document came from, on a driver that tells it. */
             status?: number
           })
         | (StepScope & {
@@ -691,9 +699,10 @@ export type EventBody =
         /** An AI check the parent ran, from the test's `test.evaluate` or the host's checks, once it ended. Always the parent's. */
         | (StepScope & { type: 'evaluation.finished'; evaluation: EvaluationRecord })
         /**
-         * A screenshot's baseline a run with `--update-screenshots` wrote, from the picture an assertion settled on. Always
-         * the parent's. `path` is the baseline's, POSIX and relative to the project's root; `replaced` says a baseline was
-         * there before. `observationId` names the look whose picture it is, and `session` the app whose page it shows.
+         * A screenshot's baseline a run with `--update-screenshots` wrote, from the picture an assertion settled on, or an
+         * ARIA baseline a run with `--update-snapshots` wrote, from the tree, which has no size. Always the parent's. `path`
+         * is the baseline's, POSIX and relative to the project's root; `replaced` says a baseline was there before.
+         * `observationId` names the look whose picture or tree it is, and `session` the app whose page it shows.
          */
         | (StepScope & {
             type: 'baseline.written'
@@ -701,8 +710,8 @@ export type EventBody =
             observationId: string
             name: string
             path: string
-            width: number
-            height: number
+            width?: number
+            height?: number
             scale?: number
             replaced: boolean
             location?: SourceLocation
@@ -914,6 +923,7 @@ const leasePartSchema: Schema<LeasePart> = s.object({
   name: s.string(),
   apps: s.optional(s.array(s.string())),
   count: s.optional(s.number({ integer: true, min: 1 })),
+  platform: s.optional(s.enum(['ios-simulator', 'android'])),
 })
 const leaseRecordSchema: Schema<LeaseRecord> = s.object({ covers: s.array(leasePartSchema), takenAt: s.string(), releaseWithinMs: s.number({ integer: true, min: 1 }) })
 
@@ -954,13 +964,14 @@ const actionFields = {
   unguarded: s.optional(s.literal(true)),
   guardErased: s.optional(s.literal(true)),
   via: s.optional(s.literal('label')),
+  skipped: s.optional(s.literal(true)),
   touch: s.optional(s.literal(true)),
   direction: s.optional(s.enum(['up', 'down', 'left', 'right'])),
   operation: s.optional(s.enum(['wait', 'dismiss', 'dismissFirstRunCard', 'accept'])),
   button: s.optional(s.string()),
   files: s.optional(s.array(fileRecordSchema)),
   drag: s.optional(dragRecordSchema),
-  // D127: a pointer action's button, modifiers, position, click count and delay, and a double click.
+  // A pointer action's button, modifiers, position, click count and delay, and a double click.
   pointer: s.optional(pointerRecordSchema),
   stroke: s.optional(s.enum(keyStrokes)),
   typed: s.optional(s.enum(typedAs)),
@@ -1069,6 +1080,8 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
       shard: s.optional(s.object({ current: s.number({ integer: true, min: 1 }), total: s.number({ integer: true, min: 1 }) })),
       repeatEach: s.optional(s.number({ integer: true, min: 2 })),
       playwright: s.optional(s.literal(true)),
+      updateScreenshots: s.optional(s.literal(true)),
+      updateSnapshots: s.optional(s.literal(true)),
       reporter: s.string(),
       hostChecks: s.optional(s.record(s.array(hostCheckRecordSchema))),
       hostEvaluations: s.optional(s.record(s.array(hostEvaluationRecordSchema))),
@@ -1286,8 +1299,8 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     observationId: s.string(),
     name: s.string(),
     path: s.string(),
-    width: s.number({ integer: true, min: 1 }),
-    height: s.number({ integer: true, min: 1 }),
+    width: s.optional(s.number({ integer: true, min: 1 })),
+    height: s.optional(s.number({ integer: true, min: 1 })),
     scale: s.optional(s.number({ min: 0 })),
     replaced: s.boolean(),
     location: s.optional(sourceLocationSchema),

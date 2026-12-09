@@ -31,7 +31,7 @@ export type AppBundle = {
 export type OperatingSystem = { readonly name: 'iOS' | 'macOS' | 'Android'; readonly version: string; readonly build: string }
 
 /** The simulator an iOS app ran on: its name, its device type and its id. */
-export type SimulatorDevice = { readonly name: string; readonly type: string; readonly udid: string }
+export type SimulatorDevice = { readonly name: string; readonly type: string; readonly udid: string; readonly replaced?: string }
 
 /** The Android emulator or device an app ran on, as agent-device names it: its name, its adb serial, which kind it is and its model when known. */
 export type AndroidDevice = { readonly name: string; readonly serial: string; readonly kind: 'emulator' | 'device'; readonly model?: string }
@@ -41,7 +41,7 @@ export type AndroidDevice = { readonly name: string; readonly serial: string; re
  * pinned commit, and false for one it took over, whose checkout is at the pinned commit but whose products do not say
  * what they were compiled from.
  */
-export type PinnedExecutor = { readonly name: string; readonly version: string; readonly commit: string; readonly commitVerified: boolean; readonly productsSha256: string; readonly codeDirectoryHash?: string; readonly origin: 'built' | 'adopted' }
+type PinnedExecutor = { readonly name: string; readonly version: string; readonly commit: string; readonly commitVerified: boolean; readonly productsSha256: string; readonly codeDirectoryHash?: string; readonly origin: 'built' | 'adopted' }
 
 /**
  * An executor the project installs as a package: agent-device, an optional peer of Retest, at the version Retest was

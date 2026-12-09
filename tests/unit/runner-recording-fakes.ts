@@ -8,7 +8,6 @@ import type { RunResult } from '../../src/protocol/result.ts'
 import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { ChildOutput, RunOptions } from '../../src/runner/contract.ts'
 import type { RunMediaProcess, StartMedia } from '../../src/runner/run-media.ts'
-import type { ProcessExit } from '../../src/shared/process-exit.ts'
 import type { FakeOptions } from '../support/fake-browser.ts'
 import type { RunRecord } from '../support/run-harness.ts'
 import assert from 'node:assert/strict'
@@ -36,7 +35,7 @@ export type FakeMediaOptions = {
   leftovers?: (output: string, remove: boolean) => Leftovers
 }
 
-const readyEncoder: EncoderProbe = { state: 'ready', version: '9.0.2', codec: 'h264', container: 'mp4', encoder: 'libx264', encodedInput: ['png', 'jpeg'], probeMs: 20 }
+const readyEncoder: EncoderProbe = { state: 'ready', version: '9.0.2', codec: 'h264', container: 'mp4', encoder: 'libx264', probeMs: 20 }
 
 /**
  * One recording as the stand-in process keeps it: what started it, every frame and capture gap it received, and its
@@ -56,9 +55,9 @@ export class FakeRecording {
     this.#media = media
     this.start = start
     this.started = {
-      type: 'started', recordingId: start.recordingId, identity: start.identity, codec: 'h264', container: 'mp4', encoder: 'libx264', encoderVersion: '9.0.2', encoderPid: pid,
-      path: `${start.output}.mp4`, route: 'decoded', width: start.width, height: start.height, fps: start.fps, queueFrames: 60, queueBytes: 64 * 1024 * 1024,
-      maxGapMs: start.maxGapMs ?? 10_000, maxDurationMs: start.maxDurationMs ?? 1_800_000, stallMs: 10_000, ...(start.keepFrames === false ? {} : { framesPath: `${start.output}.frames` }),
+      recordingId: start.recordingId, identity: start.identity, codec: 'h264', container: 'mp4', encoderPid: pid,
+      path: `${start.output}.mp4`, route: 'decoded', width: start.width, height: start.height, fps: start.fps,
+      maxDurationMs: start.maxDurationMs ?? 1_800_000, ...(start.keepFrames === false ? {} : { framesPath: `${start.output}.frames` }),
     }
     this.#ended.promise.catch(() => undefined)
   }
@@ -92,12 +91,12 @@ export class FakeRecording {
     const ok = shown > 0
     if (ok) writeFileSync(this.started.path, 'video')
     const ended: Ended = {
-      type: 'ended', recordingId: this.start.recordingId, identity: this.start.identity, status: ok ? 'ok' : 'no_frames', message: ok ? 'Wrote the video.' : 'No frame came.',
+      identity: this.start.identity, status: ok ? 'ok' : 'no_frames', message: ok ? 'Wrote the video.' : 'No frame came.',
       ...(ok ? { path: this.started.path, placedBy: 'link' as const } : {}),
       frames: { received: shown, shown, superseded: 0, dropped: 0, outOfOrder: 0, outOfRange: 0, undecodable: 0, duplicate: 0, unprocessed: 0, resized: 0 },
-      ...(first === undefined ? {} : { firstTimestampUs: first.timestampUs }), framesBeforeFirst: 0, gaps: [], gapsShortened: 0, endClipped: false,
-      outputFrames: shown, durationUs: first === undefined ? 0 : Math.max(0, end - first.timestampUs), bytesReceived: 0, bytesToEncoder: 0,
-      queue: { peakFrames: 1, peakBytes: 4, saturated: 0 }, captureGaps: this.gaps.slice(0, 64), captureGapsReported: this.gaps.length,
+      ...(first === undefined ? {} : { firstTimestampUs: first.timestampUs }), gaps: [], gapsShortened: 0,
+      outputFrames: shown, durationUs: first === undefined ? 0 : Math.max(0, end - first.timestampUs),
+      captureGapsReported: this.gaps.length,
       evidence: ok ? { status: this.gaps.length === 0 ? 'complete' : 'partial', reasons: this.gaps.length === 0 ? [] : ['capture_gaps'] } : { status: 'unavailable', reasons: ['no_frames'] },
       frameMapEntries: shown, frameMapOmitted: 0, frameMap: this.frames.map((frame) => ({ frameId: frame.frameId, captureUs: frame.timestampUs, fate: 'shown' as const })),
     }
@@ -113,7 +112,7 @@ export class FakeRecording {
 
 /**
  * A stand-in for the recorder: it greets, says its encoder is ready, keeps every recording it starts, and can be made
- * to crash, wedge, or answer `leftovers`. No process runs.
+ * to wedge or answer `leftovers`. No process runs.
  */
 export class FakeMedia implements RunMediaProcess {
   static #nextPid = 900_001
@@ -124,16 +123,10 @@ export class FakeMedia implements RunMediaProcess {
   readonly recordings: FakeRecording[] = []
   readonly leftoverRequests: { output: string; remove: boolean }[] = []
   readonly released: string[] = []
-  readonly #exited = Promise.withResolvers<ProcessExit>()
   closes = 0
-  crashed = false
 
   constructor(options: FakeMediaOptions = {}) {
     this.options = options
-  }
-
-  get exited(): Promise<ProcessExit> {
-    return this.#exited.promise
   }
 
   ready(): Promise<EncoderProbe> {
@@ -141,7 +134,6 @@ export class FakeMedia implements RunMediaProcess {
   }
 
   async record(start: StartRecording): Promise<{ kind: 'started'; recording: FakeRecording }> {
-    if (this.crashed) throw new Error('the media process has ended')
     const recording = new FakeRecording(this, start, this.pid + 1000)
     this.recordings.push(recording)
     return { kind: 'started', recording }
@@ -150,7 +142,7 @@ export class FakeMedia implements RunMediaProcess {
   frames(recordingId: string, request: FrameSequenceRequest): Promise<FrameSequence> {
     const recording = this.recordings.find((each) => each.start.recordingId === recordingId)
     const inside = (recording?.frames ?? []).filter((frame) => frame.timestampUs >= request.fromUs && frame.timestampUs <= request.toUs)
-    const sequence: FrameSequence = { type: 'frames', requestId: 'r', recordingId, status: 'ok', recording: 'running', fromUs: request.fromUs, toUs: request.toUs, inInterval: inside.length, available: inside.length, frames: [], omitted: { byCount: 0, byBytes: 0, undecodable: 0 }, stretches: [], stretchesFound: 0 }
+    const sequence: FrameSequence = { status: 'ok', fromUs: request.fromUs, toUs: request.toUs, inInterval: inside.length, available: inside.length, frames: [], omitted: { byCount: 0, byBytes: 0, undecodable: 0 }, stretches: [], stretchesFound: 0 }
     return Promise.resolve(sequence)
   }
 
@@ -161,21 +153,13 @@ export class FakeMedia implements RunMediaProcess {
 
   leftovers(output: string, options: { remove: boolean }): Promise<Leftovers> {
     this.leftoverRequests.push({ output, remove: options.remove })
-    return Promise.resolve(this.options.leftovers?.(output, options.remove) ?? { type: 'leftovers', requestId: 'l', status: 'ok', output, files: [], removed: false, skipped: [] })
+    return Promise.resolve(this.options.leftovers?.(output, options.remove) ?? { status: 'ok', output, files: [], removed: false, skipped: [] })
   }
 
   close(): Promise<{ code: number | null; signal: NodeJS.Signals | null; forced: boolean; bye: undefined }> {
     this.closes += 1
     if (this.options.closeHangs === true) return new Promise(() => undefined)
-    if (!this.crashed) this.#exited.resolve({ code: 0, signal: null })
-    return Promise.resolve({ code: this.crashed ? null : 0, signal: this.crashed ? 'SIGKILL' : null, forced: false, bye: undefined })
-  }
-
-  /** Ends the process as a crash would: every running recording is lost. */
-  crash(): void {
-    this.crashed = true
-    for (const recording of this.recordings) recording.lose()
-    this.#exited.resolve({ code: null, signal: 'SIGKILL' })
+    return Promise.resolve({ code: 0, signal: null, forced: false, bye: undefined })
   }
 }
 
@@ -289,7 +273,7 @@ export type RecordedRunOptions = {
   signal?: AbortSignal
   folder?: string
   timeouts?: Partial<RunOptions['timeouts']>
-} & Pick<RunOptions, 'recording' | 'media'>
+} & Pick<RunOptions, 'recording'>
 
 /** Loads the project's config and runs its files on fake browsers whose pages offer frames, with the media process given. */
 export async function recordProject(root: string, options: RecordedRunOptions): Promise<RecordedRun> {
@@ -315,10 +299,10 @@ export async function recordProject(root: string, options: RecordedRunOptions): 
       onOutput: (chunk) => void output.push(chunk),
       lastRunFile: false,
       ...(options.recording === undefined ? {} : { recording: options.recording }),
-      // A stand-in media process needs no binary, so a run given one names a place for it unless the test names its own.
-      ...(options.media !== undefined ? { media: options.media } : options.startMedia === undefined ? {} : { media: { executable: '/fake/ffmpeg' } }),
     }
-    result = await new RunSession({ options: runOptions, reporters: options.onEvent === undefined ? [] : [{ name: 'recording-test', onEvent: options.onEvent, onRunEnd: () => undefined }], launch, store, ...(options.startMedia === undefined ? {} : { startMedia: options.startMedia }), ...(options.discoverMedia === undefined ? {} : { discoverMedia: options.discoverMedia }) }).run()
+    // A stand-in media process needs no binary, so a run given one finds a place for it unless the test discovers its own.
+    const discoverMedia = options.discoverMedia ?? (options.startMedia === undefined ? undefined : () => Promise.resolve({ executable: '/fake/ffmpeg' }))
+    result = await new RunSession({ options: runOptions, reporters: options.onEvent === undefined ? [] : [{ name: 'recording-test', onEvent: options.onEvent, onRunEnd: () => undefined }], launch, store, ...(options.startMedia === undefined ? {} : { startMedia: options.startMedia }), ...(discoverMedia === undefined ? {} : { discoverMedia }) }).run()
   } finally {
     store.close()
   }

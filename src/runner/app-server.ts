@@ -13,7 +13,7 @@ import { dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { closeGraceMs } from '../driver/contract.ts'
 import { watchGroup } from '../driver/playwright/runtime-watch.ts'
-import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage, failure, withAlso } from '../protocol/failures.ts'
 import { isWebUrl, withoutCredentials } from '../protocol/url.ts'
 import { withoutVariables } from '../shared/environment.ts'
@@ -140,7 +140,7 @@ export async function startAppServer(options: AppServerOptions, timeoutMs: numbe
   const deadline = new Deadline(timeoutMs, { startedAt })
   const { name, start } = options
   const ready = withoutCredentials(start.ready)
-  const found = await look(start.ready, smallestBudget(probeLimitMs, deadline.commandTimeoutMs), options.signal)
+  const found = await look(start.ready, Math.min(probeLimitMs, deadline.commandTimeoutMs), options.signal)
   if (found === 'answered' || found === 'accepted') return reuse({ options, timeoutMs, deadline, startedAt, look, found })
   const server = await launchServer(options)
   for (;;) {
@@ -148,13 +148,13 @@ export async function startAppServer(options: AppServerOptions, timeoutMs: numbe
     if (server.exit !== undefined) {
       return server.fail(failure('setup_failed', `The server for ${name} exited with ${describeExit(server.exit)} before ${ready} answered. Its output is in ${options.logFile}.`))
     }
-    if ((await look(start.ready, smallestBudget(probeLimitMs, deadline.commandTimeoutMs))) === 'answered') {
+    if ((await look(start.ready, Math.min(probeLimitMs, deadline.commandTimeoutMs))) === 'answered') {
       server.settle()
       return { status: 'started', pid: server.pid, durationMs: elapsedMs(startedAt), get exit() { return server.exit }, stop: (budget) => server.stop(budget) }
     }
     if (deadline.reached) break
     const waitToEndMs = deadline.waitToEndMs
-    const pause = smallestBudget(pollIntervalMs, waitToEndMs)
+    const pause = Math.min(pollIntervalMs, waitToEndMs)
     await sleep(pause)
     if (pause === waitToEndMs) {
       while (!deadline.reached && !interrupted()) await sleep(deadline.waitToEndMs)
@@ -178,7 +178,7 @@ type Reuse = {
 async function reuse({ options, timeoutMs, deadline, startedAt, look, found }: Reuse): Promise<AppServerHandle> {
   const { name, start, signal } = options
   for (let last = found; last !== 'answered'; last = await look(start.ready, deadline.commandTimeoutMs, signal)) {
-    await sleep(smallestBudget(pollIntervalMs, deadline.waitToEndMs))
+    await sleep(Math.min(pollIntervalMs, deadline.waitToEndMs))
     if (signal?.aborted === true) throw new AppServerError(failure('interrupted', `Waiting for the server for ${name} was interrupted.`))
     if (deadline.reached) {
       const ready = withoutCredentials(start.ready)
@@ -277,7 +277,7 @@ async function launch({ name, start, logFile, redactor, hiddenVariables }: AppSe
   const ownershipProblems = ownership.group.capture()
   own(ownership)
   // A process killed outright runs no exit handler, so on macOS and Linux a watcher of the server's process group stands
-  // beside Retest, as beside a browser (D94): when Retest is gone, however it went, the server's group ends. A session
+  // beside Retest, as beside a browser: when Retest is gone, however it went, the server's group ends. A session
   // holder killed outright leaves no server on its port for a later run to reuse. On Windows the runner's job ends it.
   const watcher = watchGroup(pid)
   let exit: ProcessExit | undefined
@@ -413,7 +413,7 @@ async function groupGoneWithin(ownership: OwnedProcessGroup, timeoutMs: number):
   const deadline = new Deadline(timeoutMs)
   while (ownership.remains()) {
     if (deadline.expired) return false
-    await sleep(smallestBudget(20, deadline.remainingMs))
+    await sleep(Math.min(20, deadline.remainingMs))
   }
   return true
 }
@@ -426,7 +426,7 @@ function own(server: ServerOwnership): void {
   process.on('exit', () => {
     for (const live of liveServers) {
       live.settle()
-      live.group.signalNow('SIGKILL')
+      live.group.signal('SIGKILL')
     }
   })
 }

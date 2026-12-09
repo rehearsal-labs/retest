@@ -82,6 +82,7 @@ function app(name: string, ...targets: LoadedTarget[]): [string, LoadedApp] {
 
 const macos: LoadedTarget = { name: 'macos', platform: 'macos', appPath: '/Applications/TaskDesk.app' }
 const iphone: LoadedTarget = { name: 'ios', platform: 'ios-simulator', appPath: '/build/TaskPhone.app', device: 'iPhone 17', runtime: 'iOS 26.5' }
+const android: LoadedTarget = { name: 'android', platform: 'android', appPath: '/build/app-debug.apk', package: 'dev.retest.tasks', device: { serial: 'emulator-5554' }, driver: 'agent-device' }
 const chrome: LoadedTarget = { name: 'chrome', browser: 'chrome', channel: 'stable', headless: true }
 const folder = (path: string): LoadedTarget => ({ name: 'electron', browser: 'electron', executablePath: '/opt/Electron', appPath: '/work/desk', args: [], userDataDir: path })
 const ownFolder: LoadedTarget = { name: 'electron', browser: 'electron', executablePath: '/opt/Electron', appPath: '/work/desk', args: [] }
@@ -97,6 +98,7 @@ const config = new Map<string, LoadedApp>([
   app('admin', macos),
   app('phone', iphone),
   app('tablet', iphone),
+  app('droid', android),
   app('web', chrome),
   app('desk', folder(folderB)),
   app('notes', folder(folderA)),
@@ -180,6 +182,7 @@ describe('the acquisition order', () => {
 
   test('parts are described with the target of each app', () => {
     assert.equal(describeLeaseParts(needsOf(['mac', 'admin', 'desk'], ['inbox']).map(leasePart), { mac: 'macos', admin: 'macos', desk: 'electron' }), `lock inbox, the desktop of mac=macos and admin=macos and the data folder ${folderB} of desk=electron`)
+    assert.equal(describeLeaseParts(needsOf(['phone', 'droid']).map(leasePart), { phone: 'ios', droid: 'android' }), 'the Android device with the serial emulator-5554 of droid=android and the simulator iPhone 17 (iOS 26.5) of phone=ios')
   })
 
   test('a disk whose case rule cannot be read refuses the folder rather than guess', { skip: unreadableFolder }, () => {
@@ -458,6 +461,16 @@ describe('the table one process shares', () => {
     assert.equal(refused.failure.details?.['heldBy'], undefined)
     assert.ok(!JSON.stringify(refused.failure).includes('run one'))
   })
+
+  test('each worker holds a simulator of its own for one device type and runtime, while the desktop stays one', async () => {
+    const shared = tables()
+    const onWorker = (worker: number, app: string): ResourceNeed[] => resourceNeeds({ apps: [app], targets: { phone: 'ios', mac: 'macos' }, config, locks: [], worker })
+    assert.notEqual(onWorker(0, 'phone')[0]?.key, onWorker(1, 'phone')[0]?.key)
+    assert.equal(onWorker(0, 'mac')[0]?.key, onWorker(1, 'mac')[0]?.key)
+    const leases = await Promise.all([0, 1].map(async (worker) => leaseOf(await ask(shared, { attemptId: `a${worker}`, holder: `worker ${worker}`, position: worker, needs: onWorker(worker, 'phone') }))))
+    assert.equal(held(shared), 2, 'both run at once')
+    assert.deepEqual(leases.map((lease) => lease.covers[0]?.name), ['iPhone 17 (iOS 26.5)', 'iPhone 17 (iOS 26.5)'], 'a record names the device type and runtime')
+  })
 })
 
 describe('a lease', () => {
@@ -580,7 +593,7 @@ describe('a stopped run', () => {
 })
 
 /**
- * A stand-in for the native lane's macOS runner, kept to its contract: the desktop serves one session at a time and a
+ * A stand-in for the native driver's macOS runner, kept to its contract: the desktop serves one session at a time and a
  * session ended is free a moment later, when its runtime says so. Each session it opens is a held app whose `whenFree`
  * is that moment, the hook the runner's release reads through `partFree`.
  */
@@ -685,7 +698,7 @@ const passwordVariable = 'RETEST_RESOURCES_PASSWORD'
 const password = 'correct-horse-battery-42'
 
 function configSource(extra = ''): string {
-  return `import { chromium, defineConfig, electron, env } from '@rehearsal-labs/retest'
+  return `import { chromium, defineConfig, electron, env } from 'retest'
 export default defineConfig({
   apps: {
     web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }),
@@ -709,7 +722,7 @@ function holding(name: string, options: string, apps: readonly string[], ms = 0)
 }
 
 function testFile(...tests: string[]): string {
-  return `import { expect, test } from '@rehearsal-labs/retest'\n\n${tests.join('\n\n')}\n`
+  return `import { expect, test } from 'retest'\n\n${tests.join('\n\n')}\n`
 }
 
 // An Electron window as the fake browser serves a page; closing it quits the app, as Electron's own does.
@@ -1217,7 +1230,7 @@ describe('an Electron app in a run', () => {
   test('a data folder on a disk whose case rule cannot be read keeps the test from running, and says why', { skip: unreadableFolder }, async () => {
     // With one named data folder the config has nothing to tell it apart from, so the run is the first to read its disk.
     const root = tempProject({
-      [configFileName]: `import { chromium, defineConfig, electron, env } from '@rehearsal-labs/retest'
+      [configFileName]: `import { chromium, defineConfig, electron, env } from 'retest'
 export default defineConfig({
   apps: {
     web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }),
@@ -1352,7 +1365,7 @@ describe('commands in one session', () => {
         inFlight -= 1
       },
     })
-    const tests = `import { expect, test } from '@rehearsal-labs/retest'
+    const tests = `import { expect, test } from 'retest'
 
 test('sends two at once', async ({ page }) => {
   await Promise.all([page.getByTestId('task-title').fill('Release checklist'), page.getByTestId('save-task').click()])

@@ -34,8 +34,8 @@ import { scriptedTest } from '../support/scripted-process.ts'
 import { capture, passingRun, projectFolder, resultOf } from './reporters-fixtures.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 
-// Lane D9, raw Playwright access, as far as it can be seen without a browser: how a test asks for it, what its process
-// refuses before anything reaches the parent, what the parent refuses before a browser starts, how the parent answers
+// Raw Playwright access, as far as it can be seen without a browser: how a test asks for it, what its process refuses
+// before anything reaches the parent, what the parent refuses before a browser starts, how the parent answers
 // `page.raw()`, the stamp a result carries, and the file of a bound browser Retest removes. The browser itself, on
 // Chromium, Firefox and WebKit, is tests/integration/driver-playwright-raw.test.ts.
 
@@ -245,7 +245,7 @@ describe('the stamp a result carries', () => {
     assert.equal(parse(rawAccessRecordSchema, { loses: ['R9'] }).ok, false)
     assert.equal(
       describeRawAccess(stamp),
-      "R7's guard let the test's own typing through Playwright reach the page; R8 is not enforced for the dialogs, windows and file pickers the test took itself; Retest recorded what the page did, not each call the test made through Playwright; and the test was typed no secret.",
+      "R7's guard lets typing through Playwright reach the page; R8 does not cover dialogs, windows and file pickers handled through Playwright; Retest records what the page did, not each Playwright call; and no secret can be used.",
     )
   })
 
@@ -257,7 +257,7 @@ describe('the stamp a result carries', () => {
   })
 })
 
-describe('a test that passed with raw access, in every report (review of phases C and D, finding 3)', () => {
+describe('a test that passed with raw access, in every report', () => {
   const root = projectFolder()
   const events = passingRun(root).map((event): RetestEvent => (event.type === 'test.finished' && event.status === 'passed' && event.attemptId === 'attempt-1' ? { ...event, rawAccess: rawAccessStamp() } : event))
   const result = resultOf(events)
@@ -350,7 +350,7 @@ function shortFolder(t: TestContext): string {
   return folder
 }
 
-describe("the folder of a shared browser's socket (review of phases C and D, finding 14)", () => {
+describe("the folder of a shared browser's socket", () => {
   check('is the one Playwright 1.65.1 reads from the environment and the temporary folder, in its order', () => {
     const hash = (user: string): string => createHash('sha1').update(user).digest('hex').slice(0, 8)
     assert.deepEqual(socketFolders({ USER: 'ada' }, 'linux', '/tmp'), [join('/tmp', `pw-${hash('ada')}`, 'browser')])

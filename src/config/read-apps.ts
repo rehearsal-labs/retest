@@ -12,7 +12,7 @@ import type {
 } from './loaded.ts'
 import type { Problems } from './problems.ts'
 import type { CustomEmulation, NativePlatform, Viewport } from './types.ts'
-import { configKey } from './problems.ts'
+import { configKey, issueMessage } from './problems.ts'
 import { folderKey } from '../runner/resources.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { resolve } from 'node:path'
@@ -105,7 +105,7 @@ const nativeDiagnostics = s.object({
 })
 const nativeLaunch = { arguments: s.optional(s.array(s.string())), environment: s.optional(s.record(s.string())), diagnostics: s.optional(nativeDiagnostics) }
 const nativeTargetSchema = s.discriminatedUnion('platform', [
-  s.object({ platform: s.literal('ios-simulator'), appPath: s.string(), device: s.string(), runtime: s.string(), driver: s.optional(s.enum(['webdriveragent', 'agent-device'])), ...nativeLaunch }),
+  s.object({ platform: s.literal('ios-simulator'), appPath: s.string(), device: s.string(), runtime: s.string(), driver: s.optional(s.enum(['webdriveragent', 'agent-device'])), fresh: s.optional(s.boolean()), ...nativeLaunch }),
   s.object({ platform: s.literal('macos'), appPath: s.string(), ...nativeLaunch }),
   // Android runs through agent-device alone, and its launch settings and diagnostics are not built yet, so it takes none.
   s.object({ platform: s.literal('android'), appPath: s.string(), package: s.string(), device: s.optional(s.string()), serial: s.optional(s.string()), driver: s.optional(s.literal('agent-device')) }),
@@ -243,13 +243,14 @@ function readStandaloneTarget(name: string, entry: unknown, path: Path, context:
   return { name, ...settings, targets: new Map([[target.name, target]]) }
 }
 
-// A target on its own is named after its browser, or its platform.
+// A target on its own is named after its browser, or its platform. Its schema holds the app's keys, which were taken
+// out before, so an unknown key such as baseURL names baseUrl.
 function readTargetKind(shape: Record<string, unknown>, path: Path, context: ReadContext): LoadedTarget | undefined {
   if (Object.hasOwn(shape, 'platform')) {
     const native = readNativeShape(shape, path, context.problems)
     return native === undefined ? undefined : loadNativeTarget(native.platform, native, path, context)
   }
-  const target = context.problems.check(targetSchema, shape, path)
+  const target = context.problems.check(standaloneTargetSchema, shape, path)
   return target === undefined ? undefined : loadTarget(target.browser, target, path, context)
 }
 
@@ -290,7 +291,7 @@ function browserShape(shape: Record<string, unknown>, path: Path, problems: Prob
   return checkedDeviceName(withoutProxySignIn(withoutRefusedKeys(shape, path, problems), path, problems), path, problems)
 }
 
-// Retest signs in to no proxy (C-081, which stays out): a proxy that asks for a sign-in gets no answer to its 407, and
+// Retest signs in to no proxy: a proxy that asks for a sign-in gets no answer to its 407, and
 // the page's requests through it fail. Playwright's proxy option signs in with `username` and `password`, so each is refused by name where the
 // config names it, and taken out before the schema reads the proxy. No message quotes either value.
 const proxySignIn = `is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. ${rawAccessHas("a proxy's sign-in")}`
@@ -300,7 +301,7 @@ const proxySignIn = `is refused: Retest does not sign in to a proxy, so every re
  *
  * @example withoutProxySignIn({ proxy: { server: 'http://p.local', username: 'ada' } }, ['apps', 'web'], problems) // { proxy: { server: 'http://p.local' } }
  */
-export function withoutProxySignIn(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+function withoutProxySignIn(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
   const proxy = shape['proxy']
   if (!isPlainObject(proxy)) return shape
   const kept: Record<string, unknown> = {}
@@ -348,8 +349,8 @@ function loadBrowserTarget(name: string, target: ParsedBrowserTarget, path: Path
   return { ...base, browser: target.browser, ...executable }
 }
 
-// Retest gives the app its debugging pipe and its data folder. Chromium reads the switches after the app's path too,
-// and the last of two wins, so an argument that names either would take the app away from Retest.
+// Playwright gives the app its debugging port, and Retest its data folder. Chromium reads the switches after the app's
+// path too, and the last of two wins, so an argument that names either would take the app away from Retest.
 function loadElectronTarget(name: string, target: ParsedElectronTarget, path: Path, { problems, folder }: ReadContext): LoadedElectronTarget {
   problems.checkFilled([...path, 'executablePath'], target.executablePath, 'a path')
   problems.checkFilled([...path, 'appPath'], target.appPath, 'a path')
@@ -368,13 +369,13 @@ function loadElectronTarget(name: string, target: ParsedElectronTarget, path: Pa
 function reservedArgumentProblem(argument: string): string | undefined {
   const name = switchName(argument)
   if (name === '--user-data-dir') return 'Retest gives the app its data folder: set userDataDir instead of --user-data-dir'
-  if (name.startsWith('--remote-debugging-')) return `Retest drives the app over a debugging pipe of its own, so the app takes no ${name}`
+  if (name.startsWith('--remote-debugging-')) return `Playwright starts the app with a debugging port of its own, so the app takes no ${name}`
   return undefined
 }
 
 const outsideSwitches: readonly { readonly names: readonly string[]; readonly stems: readonly string[]; readonly reason: string }[] = [
   { names: [], stems: ['--inspect'], reason: "Retest starts the app's inspector itself and keeps its address from every other program" },
-  { names: ['--remote-allow-origins'], stems: [], reason: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it' },
+  { names: ['--remote-allow-origins'], stems: [], reason: 'Playwright drives the app over a debugging port of its own, which no page may reach' },
   { names: ['--disk-cache-dir'], stems: [], reason: "Retest keeps the app's cache in the data folder it removes" },
 ]
 
@@ -387,9 +388,9 @@ function outsideArgumentProblem(argument: string): string | undefined {
 
 // Chromium takes a switch written with one dash or two, and on Windows also with a slash and in any case; Node.js reads
 // an underscore in a flag's name as a dash. A name is compared in that one form. Elsewhere a slash begins a path.
-function switchName(argument: string, platform: NodeJS.Platform = process.platform): string {
+function switchName(argument: string): string {
   const name = (argument.split('=', 1)[0] ?? '').toLowerCase().replaceAll('_', '-')
-  if (platform === 'win32' && /^\/[a-z]/.test(name)) return `--${name.slice(1)}`
+  if (process.platform === 'win32' && /^\/[a-z]/.test(name)) return `--${name.slice(1)}`
   return name.replace(/^-{1,2}/, '--')
 }
 
@@ -412,12 +413,12 @@ function loadNativeTarget(name: string, target: ParsedNativeTarget, path: Path, 
   if (target.platform === 'macos') return { name, platform: 'macos', appPath, ...launch, ...diagnostics }
   problems.checkFilled([...path, 'device'], target.device, 'a device type such as "iPhone 17"')
   problems.checkFilled([...path, 'runtime'], target.runtime, 'an iOS version such as "26.0"')
-  if (target.driver !== 'agent-device') return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, ...launch, ...diagnostics }
+  if (target.driver !== 'agent-device') return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, ...(target.fresh === true ? { fresh: true as const } : {}), ...launch, ...diagnostics }
   // agent-device launches the app with its arguments and no environment of Retest's, and the app's output and network
   // file are read by Retest's own executor path alone, so an agent-device target refuses both by name.
   if (target.environment !== undefined) problems.add([...path, 'environment'], "the agent-device driver launches the app with arguments only, so it takes no environment yet. Remove environment, or use driver: 'webdriveragent'")
   if (target.diagnostics !== undefined) problems.add([...path, 'diagnostics'], "the agent-device driver keeps no app output or network file yet. Remove diagnostics, or use driver: 'webdriveragent'")
-  return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, driver: 'agent-device', ...(target.arguments === undefined ? {} : { arguments: [...target.arguments] }) }
+  return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, driver: 'agent-device', ...(target.fresh === true ? { fresh: true as const } : {}), ...(target.arguments === undefined ? {} : { arguments: [...target.arguments] }) }
 }
 
 // An Android app names its device one way: by the name agent-device lists, or by its adb serial. Its package is the
@@ -547,7 +548,7 @@ function readNativeShape(value: Record<string, unknown>, path: Path, problems: P
     if (android && key !== undefined) problems.add([...path, key], `an Android app takes no ${key === 'diagnostics' ? 'diagnostics' : `launch ${key}`} yet: Retest does not pass them through agent-device`)
     else if (issue.path.startsWith('$.arguments')) problems.add([...path, 'arguments'], 'expected a list of argument strings; argument values are withheld')
     else if (issue.path.startsWith('$.environment')) problems.add([...path, 'environment'], 'expected environment variable names mapped to strings; values are withheld')
-    else problems.issues.push({ key: configKey(path) + issue.path.slice(1), message: issue.message })
+    else problems.issues.push({ key: configKey(path) + issue.path.slice(1), message: issueMessage(issue, nativeTargetSchema, value) })
   }
   return undefined
 }

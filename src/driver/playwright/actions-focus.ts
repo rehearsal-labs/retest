@@ -5,7 +5,7 @@ import type { PageSession } from './session.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { awaitReady, findOne, thrownFailure } from './actions.ts'
 
-// C-070, C-070b: the keyboard focus moved onto an element and taken off it, and an element scrolled into view.
+// The keyboard focus moved onto an element and taken off it, and an element scrolled into view.
 //
 // R7, real-input: the focus goes only where a person could put it. The runner's look before the action holds the element
 // to one match, visible and enabled, as a key's (src/runner/before-action.ts); here the driver checks once at
@@ -21,7 +21,7 @@ import { awaitReady, findOne, thrownFailure } from './actions.ts'
 // browser, inside the time the runner gives.
 
 /** The commands of this file, as `executeAdded` hands them over. */
-export type FocusCommand = Extract<AddedCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' }>
+type FocusCommand = Extract<AddedCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' }>
 
 /** Runs `focus`, `blur` or `scrollIntoView` on the one element the command's locator finds, within the call's time. */
 export async function focusCommand(session: PageSession, command: FocusCommand, call: Call): Promise<CommandResult> {
@@ -32,7 +32,7 @@ export async function focusCommand(session: PageSession, command: FocusCommand, 
   if (command.kind === 'focus') {
     // Before any input: a pinned element the page moved meanwhile ends the wait at once, as moved or stale. The focus goes,
     // as a key does, only to an element a person could reach, which Playwright's own focus() does not ask, so R7 names
-    // every check it fails (D151).
+    // every check it fails.
     const reachable = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { key: true, recipe: command.locator })
     if (!reachable.ok) return reachable
   }

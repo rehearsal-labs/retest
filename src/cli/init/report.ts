@@ -5,13 +5,13 @@ import type { InitAnswers } from './templates.ts'
 import { defaultConfigFile } from '../../reporters/commands.ts'
 import { visibleLength } from '../../reporters/style.ts'
 import { listWords } from '../../shared/list-words.ts'
-import { browserInstallCommand, exampleTestFile } from './templates.ts'
+import { browserInstallCommand } from './templates.ts'
 
 /**
  * Where the install stands once `init` is done: run and finished; to do, because packages were added and the
  * install did not run or failed; or not needed, because no package was added and none was asked for.
  */
-export type InstallState = 'installed' | 'to do' | 'not needed'
+type InstallState = 'installed' | 'to do' | 'not needed'
 
 /**
  * What `init` did and found, for the lines it prints after the files. `unused` are flags a config already there made
@@ -25,6 +25,8 @@ export type InitReport = {
   manager: PackageManager
   install: { state: InstallState; command: InstallCommand }
   style: Style
+  /** Every test file in the folder once `init` is done, as `retest run` finds them. */
+  testFiles: readonly string[]
 }
 
 const nextColumn = 25
@@ -42,7 +44,7 @@ export function renderChanges(changes: readonly FileChange[], style: Style): str
  * What follows the files: whether the packages are installed, what the person must do first, then the next commands:
  * the install when it is still to do, `doctor` and `run`.
  *
- * @example stdout.write(renderInitReport({ changes, unused: [], answers, packageJson, manager, install, style }))
+ * @example stdout.write(renderInitReport({ changes, unused: [], answers, packageJson, manager, install, style, testFiles }))
  */
 export function renderInitReport(report: InitReport): string {
   const { style } = report
@@ -82,17 +84,16 @@ function reportNotes(report: InitReport): string[] {
     notes.push('Add "type": "module" to package.json, so Node reads the tests as ES modules without guessing.')
   }
   if (answers?.browser === 'chromium' || answers?.browser === 'firefox' || answers?.browser === 'webkit') {
-    const named = answers.browser === 'chromium' ? 'Chromium' : answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
+    const named = answers.browser === 'chromium' ? 'Chromium headless shell' : answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
     notes.push(`${answers.browser}() runs Playwright's ${named}. Install it with ${browserInstallCommand([answers.browser])}.`)
   }
   return notes
 }
 
 function nextSteps(report: InitReport): [string, string][] {
-  const { manager, install } = report
-  const example = report.changes.some((change) => change.path === exampleTestFile && change.change === 'created')
+  const { manager, install, testFiles } = report
   const steps: [string, string][] = install.state === 'to do' ? [[install.command.text, 'install the packages in package.json']] : []
   steps.push([`${manager.exec} retest doctor`, 'check the browser and the app'])
-  steps.push([`${manager.exec} retest run`, example ? `run ${exampleTestFile}` : 'run the tests'])
+  steps.push([`${manager.exec} retest run`, testFiles.length === 1 ? `run ${testFiles[0]}` : 'run every test file'])
   return steps
 }

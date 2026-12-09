@@ -1,12 +1,12 @@
 import type { Same } from './support/same.ts'
-import { expect, test, type Download, type FileChooser, type FilePayload, type InputFiles } from '@rehearsal-labs/retest'
+import { expect, test, type Download, type FileChooser, type FilePayload, type InputFiles } from 'retest'
 
 // A file input takes a path, a file by content, or a list of them; a picker's input takes the same; a download gives its
 // file's path as a string. A number is no file, and an action that returns nothing is not one page.fileChooser() or
 // page.download() can wait on.
 export const payload: FilePayload = { name: 'notes.txt', mimeType: 'text/plain', content: 'hello' }
 export const bytes: InputFiles = { name: 'a.png', content: new Uint8Array([1, 2, 3]) }
-// Playwright's name for the bytes (lane D3, C-029).
+// Playwright's name for the bytes.
 export const buffered: FilePayload = { name: 'a.bin', mimeType: 'application/octet-stream', buffer: new Uint8Array([1, 2, 3]) }
 export const list: InputFiles = ['./a.png', payload]
 

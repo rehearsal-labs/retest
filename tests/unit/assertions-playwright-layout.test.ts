@@ -2,7 +2,7 @@ import type { LayoutReading, ReadNode, ReadPage, ReadStyle, ReadTarget } from '.
 import type { Observation, ObservedItem } from '../../src/protocol/commands.ts'
 import type { LayoutCheckRecord } from '../../src/protocol/layout-checks.ts'
 import type { LayoutBox, LayoutLook, LayoutTarget, MeasuredElement } from '../../src/protocol/layout.ts'
-import type { LocatorCheckRecord, PageCheckRecord } from '../../src/protocol/locator-checks.ts'
+import type { LocatorCheckRecord } from '../../src/protocol/locator-checks.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { ImageState, ObservedFacts } from '../../src/protocol/look-facts.ts'
 import type { Responder } from '../support/api/in-process-run.ts'
@@ -26,8 +26,8 @@ import { observationOf } from '../support/observation.ts'
 
 const file = 'tests/unit/assertions-playwright-layout.test.ts'
 
-// Lane D2: how Retest's own process judges Playwright's checks (C-048 to C-050), on looks made up here.
-describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligned)', () => {
+// How Retest's own process judges Playwright's checks, on looks made up here.
+describe('Playwright assertion checks (toBeLoaded, toBeMisaligned)', () => {
   const locator = "getByTestId('x')"
   const shown = (...texts: string[]): ObservedItem[] => texts.map((text) => ({ text, visible: true }))
   const none = observationOf([])
@@ -35,7 +35,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
   const two = observationOf(shown('a', 'b'))
   const passes = (record: LocatorCheckRecord, observation: Observation): boolean => locatorCheck(record).passes(observation)
 
-  describe('C-048: the options a state matcher takes turn it around, under its own name', () => {
+  describe('the options a state matcher takes turn it around, under its own name', () => {
     test('toBeVisible({ visible: false }) is toBeHidden, and its negation needs the one match to show', () => {
       const hiddenOne = observationOf([{ text: 'x', visible: false }])
       const check = locatorCheck({ matcher: 'toBeVisible', visible: false })
@@ -92,7 +92,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
 
     test('toHaveURL takes ignoreCase and a URLPattern, judged on the whole address', () => {
       const look = { url: 'http://127.0.0.1:4173/Tasks/7?open=1', title: 'Tasks', baseUrl: 'http://127.0.0.1:4173/' }
-      const judge = (record: PageCheckRecord): boolean => pageCheck(record).passes(look)
+      const judge = (record: Parameters<typeof pageCheck>[0]): boolean => pageCheck(record).passes(look)
       assert.equal(judge({ matcher: 'toHaveURL', url: '/tasks/7?open=1', ignoreCase: true }), true)
       assert.equal(judge({ matcher: 'toHaveURL', url: '/tasks/7?open=1' }), false)
       const parts = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/Tasks/:id', search: '*', hash: '*' }
@@ -117,7 +117,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
     })
   })
 
-  describe('C-049: matchers that read one more fact of the element', () => {
+  describe('matchers that read one more fact of the element', () => {
     test('each asks its look for the fact it needs, and nothing more', () => {
       assert.deepEqual(lookFactsFor({ matcher: 'toHaveAttribute', name: 'href' }), { attribute: 'href' })
       assert.deepEqual(lookFactsFor({ matcher: 'toHaveCSS', name: 'color', value: 'red' }), { css: 'color' })
@@ -200,6 +200,11 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
         lookFactsRefusal({ matcher: 'toHaveCSS', name: 'color', value: 'red' }, title, webDriverAgentCapabilities)?.message,
         "expect(getByTestId('title')).toHaveCSS() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.",
       )
+      assert.deepEqual(lookFactsRefusal({ matcher: 'toHaveSent', request: { url: '/x' }, scope: 'context' }, undefined, webDriverAgentCapabilities), {
+        class: 'unsupported',
+        message: "toHaveSent() reads requests from browser pages only. Retest's iOS simulator driver cannot see a native app's requests. Check what the app shows after the request instead.",
+        details: { matcher: 'toHaveSent', target: 'native' },
+      })
     })
 
     test("the facts' text is redacted as a look's text is", () => {
@@ -210,7 +215,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
     })
   })
 
-  describe('C-048, C-049: the matchers send what Retest judges, and refuse what stays out by name', () => {
+  describe('the matchers send what Retest judges, and refuse what stays out by name', () => {
     test('each option and matcher reaches the check as its record', async () => {
       const { runPage, messages } = inProcessRun(file, () => ({ ok: true, kind: 'observe', observation: observationOf(shown('x')) }))
       await runPage(async ({ page }) => {
@@ -288,7 +293,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
     })
   })
 
-  describe('C-050: the value matchers Playwright Test has', () => {
+  describe('the value matchers Playwright Test has', () => {
     test('each passes on what it names, negated too, and is written as the test wrote it', async () => {
       const { runPage, events } = inProcessRun(file, () => undefined)
       class Task {
@@ -439,7 +444,7 @@ describe('Playwright assertion checks (C-048 to C-050, toBeLoaded, toBeMisaligne
       assert.equal(loaded.mismatch(image({}, false), locator), `${locator} is not shown, so Retest cannot tell that a person sees its picture.`)
     })
 
-    test('a lazy image the browser has not reached is not loaded, passes neither way, and says to scroll to it (review finding 14)', () => {
+    test('a lazy image the browser has not reached is not loaded, passes neither way, and says to scroll to it', () => {
       const notStarted = image({ complete: false, asked: false, lazy: true, offscreen: true, naturalWidth: 0, naturalHeight: 0 })
       const offscreen = image({ complete: false, asked: true, lazy: true, offscreen: true, naturalWidth: 0, naturalHeight: 0 })
       for (const deferred of [notStarted, offscreen]) assert.deepEqual([loaded.passes(deferred), notLoaded.passes(deferred)], [false, false])

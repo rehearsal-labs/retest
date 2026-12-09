@@ -21,7 +21,7 @@ const fakeJudgeUrl = new URL('../support/fake-evaluator.ts', import.meta.url).hr
 const identityFile = 'tests/saves.retest.ts'
 const identityTestName = 'saves a task'
 
-const identityTests = `import { expect, test } from '@rehearsal-labs/retest'
+const identityTests = `import { expect, test } from 'retest'
 import { taskTitle } from './helpers/titles.ts'
 
 test('${identityTestName}', async ({ page }) => {
@@ -185,7 +185,7 @@ const preparedSignIn = `  await page.goto('/login')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByTestId('account')).toHaveText('Signed in as member-b')`
 
-const preparedTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const preparedTests = `import { expect, secret, test } from 'retest'
 
 test('${preparedNames.seeded}', async ({ page }) => {
 ${preparedSignIn}

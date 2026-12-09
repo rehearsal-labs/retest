@@ -60,7 +60,7 @@ import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
 export const traceWidth = 79
 
 /** How a step of the trace ended: an action that was done, a check or a step that passed, one that failed, or one that never finished. */
-export type TraceOutcome = 'done' | 'passed' | 'failed' | 'unfinished'
+type TraceOutcome = 'done' | 'passed' | 'failed' | 'unfinished'
 
 /** One step of the test as the trace lists it: a `test.step` by its name, or an action or a check outside any step. */
 export type TraceStep = { label: string; outcome: TraceOutcome; durationMs: number }
@@ -69,13 +69,13 @@ export type TraceStep = { label: string; outcome: TraceOutcome; durationMs: numb
  * What failed: the call that failed, as written short, when the test made one; what a check expected and what it saw,
  * as the matcher recorded them, when it recorded both; and otherwise the failure's own words.
  */
-export type TraceFailure = { call?: string; expected?: string; saw?: string; problem?: string; hint?: string }
+type TraceFailure = { call?: string; expected?: string; saw?: string; problem?: string; hint?: string }
 
 /** The first console error: its text, and where the page says it came from, as a file name and a line. */
-export type TraceConsoleError = { text: string; place?: string }
+type TraceConsoleError = { text: string; place?: string }
 
 /** The page's console errors, or why none were captured. `partial` says what a capture that lost some missed. */
-export type TraceConsole =
+type TraceConsole =
   | { state: 'captured'; errors: number; first?: TraceConsoleError; partial?: string }
   | { state: 'not-captured'; reason: string }
 
@@ -83,7 +83,7 @@ export type TraceConsole =
 export type TraceRequest = { method: string; path: string; status?: number; failed?: string; route?: true }
 
 /** The requests that failed, the first of them, and how many in all; or why none were captured. */
-export type TraceNetwork =
+type TraceNetwork =
   | { state: 'captured'; failed: TraceRequest[]; count: number; partial?: string }
   | { state: 'not-captured'; reason: string }
 
@@ -502,15 +502,16 @@ function failureOf(call: FailedCall | undefined, failure: Failure | undefined): 
   const label = callLabel(call)
   if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) {
     const hint = shown?.class !== 'check_failed' ? undefined : (secretHint(call.matcher, call.expected, call.actual) ?? (call.matcher === 'toHaveText' ? wholeTextHint(call.expected.text, call.actual.text, call.comparison) : undefined))
-    return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual), ...(hint === undefined ? {} : { hint: printable(hint) }) }
+    const written = call.locator === undefined && call.sessionId === undefined
+    return { call: label, expected: expectedShown(call.expected, call.comparison, written), saw: quoteRecorded(call.actual, written), ...(hint === undefined ? {} : { hint: printable(hint) }) }
   }
   return problem === undefined ? { call: label } : { call: label, problem }
 }
 
 // What a check expected: a regular expression as the test wrote it, /^Order #\d+ is paid\.$/, since quoting it as text
-// doubles each of its backslashes; any other value quoted.
-function expectedShown(expected: TruncatedText, comparison: string | undefined): string {
-  return comparison?.startsWith('a RegExp') === true && !expected.truncated ? printable(expected.text) : quoteRecorded(expected)
+// doubles each of its backslashes; a value check's value as it wrote it; any other value quoted.
+function expectedShown(expected: TruncatedText, comparison: string | undefined, written: boolean): string {
+  return comparison?.startsWith('a RegExp') === true && !expected.truncated ? printable(expected.text) : quoteRecorded(expected, written)
 }
 
 function ruleOf(failure: Failure | undefined): string | undefined {

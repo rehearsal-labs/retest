@@ -2,7 +2,7 @@ import type { InputDispatch } from '../contract.ts'
 
 // How far an action's input got when the Playwright call Retest handed it to threw (R4). Playwright waits for the
 // element and acts in one call, and says how far it got only in its call log: the lines it attaches to the error as
-// `log`. Probe A2 measured the rule below on Playwright 1.63.0, 1.64.1 and 1.65.1, on Chromium, Firefox and WebKit, on
+// `log`. Retest measured the rule below on Playwright 1.63.0, 1.64.1 and 1.65.1, on Chromium, Firefox and WebKit, on
 // Linux, macOS and Windows, across 1,449 failures, and it never read "not sent" when input had gone. Playwright logs
 // each of these lines before it sends the input it names, so a call log without the line, made only of lines Playwright
 // logs before input, proves the call sent nothing; a line the rule does not know leaves it unknown.
@@ -17,10 +17,10 @@ export type InputAction = 'click' | 'dblclick' | 'hover' | 'tap' | 'check' | 'dr
  * line it logs before input, `done scrolling`, and before `performing <name> action`, so a call log that stops there
  * may have sent them.
  */
-export type KeysHeldThrough = { readonly action: 'click' | 'dblclick' | 'hover' | 'tap'; readonly holding: readonly string[] }
+type KeysHeldThrough = { readonly action: 'click' | 'dblclick' | 'hover' | 'tap'; readonly holding: readonly string[] }
 
 /** How far input got, and why the rule says so, in words for a test or a log. */
-export type InputReading = { readonly state: InputDispatch; readonly reason: string }
+type InputReading = { readonly state: InputDispatch; readonly reason: string }
 
 // The line each pointer action logs just before it sends its first input, and its last line once all of it went.
 const performingLine = /^performing (.+) action$/
@@ -82,7 +82,7 @@ export class InputMayHaveGone extends Error {
 }
 
 /**
- * How far the input of `action` got when Playwright threw `error`, by the rule of probe A2. Without an action, as for
+ * How far the input of `action` got when Playwright threw `error`, by the rule above. Without an action, as for
  * a call to Playwright's keyboard or mouse, which keeps no call log, input that was handed over counts as unknown.
  *
  * @example inputAfterFailure(timeoutWithLog(['attempting click action', 'element is not visible']), 'click') // 'not_sent'
@@ -174,7 +174,7 @@ export function callLog(error: unknown): string[] {
  *
  * @example plainLine('    2 × waiting for element to be visible, enabled and stable') // 'waiting for element to be visible, enabled and stable'
  */
-export function plainLine(line: string): string {
+function plainLine(line: string): string {
   return line
     .trim()
     .replace(/^\d+ × /, '')

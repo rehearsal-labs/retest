@@ -28,7 +28,7 @@ export async function createTemporaryProfile(folder: string, pid: number = proce
 }
 
 /** Removes a temporary profile this process made. */
-export async function discardProfile(path: string): Promise<void> {
+async function discardProfile(path: string): Promise<void> {
   await rm(path, { recursive: true, force: true, maxRetries: 3 })
   madeHere.delete(path)
 }

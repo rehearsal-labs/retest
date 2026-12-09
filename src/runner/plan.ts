@@ -38,7 +38,7 @@ export type PlannedTest = {
 export type PlannedFile = { file: string; ok: true; tests: PlannedTest[]; borrowed?: true } | { file: string; ok: false; failure: Failure }
 
 /** Every setup a loaded file declares, by the state it saves, and whether its file passed its checks. */
-export type Setups = ReadonlyMap<string, { test: PlannedTest; usable: boolean }>
+type Setups = ReadonlyMap<string, { test: PlannedTest; usable: boolean }>
 
 export type Plan = { files: PlannedFile[]; setups: Setups }
 
@@ -146,7 +146,7 @@ function checkTest(file: string, registered: RegisteredTest, config: RunConfig, 
 }
 
 // A run from a config holds only the locks it declares, so a misspelt name cannot leave two tests unguarded.
-// Milestone 1's mode has no config to declare them in, so any name holds.
+// The single-app mode has no config to declare them in, so any name holds.
 function lockProblems(locks: readonly string[], declared: readonly string[] | undefined): string[] {
   if (declared === undefined) return []
   return locks.flatMap((lock) => {
@@ -191,7 +191,7 @@ function declaredSetups(loaded: readonly Checked[]): Map<string, Checked> {
     const state = entry.test.registered.name
     const first = setups.get(state)
     if (first === undefined) setups.set(state, entry)
-    else entry.problems.push(`The state ${JSON.stringify(state)} is also saved by the setup at ${describeLocation(first.test)}. Give each setup its own name.`)
+    else entry.problems.push(`The state ${JSON.stringify(state)} is also saved by the setup at ${formatLine(first.test.registered.location)}. Give each setup its own name.`)
   }
   return setups
 }
@@ -289,10 +289,6 @@ function duplicateBlocks(chains: readonly (readonly DescribeBlock[])[]): Failure
     }
   }
   return problems
-}
-
-function describeLocation(test: PlannedTest): string {
-  return formatLine(test.registered.location)
 }
 
 function listed(names: readonly string[]): string {

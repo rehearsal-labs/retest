@@ -20,17 +20,18 @@ import type { APIResponse, BrowserContext as PlaywrightContext, Clock, Mouse, We
 export type { Clock, Mouse, WebStorage }
 
 /**
- * What `getByRole` asks of an element besides its role. The accessible name and description match whole and
- * case-sensitive, or with `exact: false` a case-insensitive part; a `RegExp` is searched for with its own flags, and
- * `exact` beside it is left out. The states match what the element's ARIA attributes or native state say: `checked`,
+ * What `getByRole` asks of an element besides its role. The accessible name and description match whole and in the
+ * same case. `exact: false` matches a part, and `ignoreCase: true` any case. A `RegExp` is searched for with its own
+ * flags and takes neither. The states match what the element's ARIA attributes or native state say: `checked`,
  * `disabled`, `expanded`, `pressed` and `selected` true or false, and `level` the heading, list item, row or tree item
- * level. `includeHidden` finds elements the accessibility tree leaves out too. Every option but `name` and `exact`
- * needs the Playwright driver.
+ * level. `includeHidden` finds elements the accessibility tree leaves out too. Every option but `name`, `exact` and
+ * `ignoreCase` needs the Playwright driver.
  */
 export type RoleOptions = {
   readonly name?: string | RegExp | undefined
   readonly description?: string | RegExp | undefined
   readonly exact?: boolean | undefined
+  readonly ignoreCase?: boolean | undefined
   readonly checked?: boolean | undefined
   readonly disabled?: boolean | undefined
   readonly expanded?: boolean | undefined
@@ -40,27 +41,28 @@ export type RoleOptions = {
   readonly selected?: boolean | undefined
 }
 
-/**
- * How a native app's `getByRole` reads the accessible name: whole and case-sensitive, or with `exact: false` a
- * case-insensitive part. A `RegExp` name is searched for in the name with its own flags, and takes no `exact`.
- */
-export type NativeRoleOptions = { readonly name?: string | RegExp | undefined; readonly exact?: boolean | undefined }
+/** How a native app's `getByRole` reads the accessible name, as `TextOptions` read text. */
+export type NativeRoleOptions = { readonly name?: string | RegExp | undefined } & TextOptions
 
-/** `exact: false` matches a case-insensitive part of the text instead of the whole text. A `RegExp` takes no `exact`. */
-export type TextOptions = { readonly exact?: boolean | undefined }
+/**
+ * Text matches whole and in the same case. `exact: false` matches a part, and `ignoreCase: true` any case. A `RegExp`
+ * takes neither.
+ */
+export type TextOptions = { readonly exact?: boolean | undefined; readonly ignoreCase?: boolean | undefined }
 
 /**
  * What `filter()` and `locator(selector, options)` keep of their matches. `has` keeps those that hold an element its
  * locator finds inside them, and `hasNot` those that hold none; each takes a locator of the same page and frame, whose
  * steps look inside each match, and which holds no `has`, `hasNot`, `and()` or `or()` of its own. `hasText` keeps those
- * whose whole text is this text, case and all, and `hasNotText` those whose whole text is not; a `RegExp` is searched
- * for in the text instead. Needs the Playwright driver.
+ * whose whole text is this text, case and all, and `hasNotText` those whose whole text is not; `ignoreCase: true`
+ * compares both in any case. A `RegExp` is searched for in the text instead. Needs the Playwright driver.
  */
 export type LocatorOptions<Touch extends boolean = boolean> = {
   readonly has?: Locator<Touch> | undefined
   readonly hasNot?: Locator<Touch> | undefined
   readonly hasText?: string | RegExp | undefined
   readonly hasNotText?: string | RegExp | undefined
+  readonly ignoreCase?: boolean | undefined
 }
 
 /**
@@ -352,7 +354,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    *
    * @example await page.route('/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Stubbed' }]) })
    */
-  route(pattern: RoutePattern, answer: RouteAnswer): Promise<void>
+  route(pattern: RoutePattern, answer: RouteAnswer, options?: RouteOptions): Promise<void>
   /**
    * Removes every route of the page added with `pattern`, written as it was added. A pattern that matches no route fails.
    *
@@ -459,7 +461,7 @@ export interface BrowserContext extends Pick<PlaywrightContext, 'cookies' | 'add
    *
    * @example await page.context().route('/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' })
    */
-  route(pattern: RoutePattern, answer: RouteAnswer): Promise<void>
+  route(pattern: RoutePattern, answer: RouteAnswer, options?: RouteOptions): Promise<void>
   /**
    * Removes every route of the context added with `pattern`, written as it was added. A pattern that matches no route
    * fails.
@@ -480,6 +482,9 @@ export interface BrowserContext extends Pick<PlaywrightContext, 'cookies' | 'add
  * go, and each `behavior` is the same.
  */
 export type UnrouteAllOptions = { readonly behavior?: 'wait' | 'ignoreErrors' | 'default' | undefined }
+
+/** A route's options: it answers one HTTP `method` alone, such as `'POST'` in any case, and lets the others go on. */
+export type RouteOptions = { readonly method?: string | undefined }
 
 /**
  * A frame of an app's page: the document an `<iframe>` or `<frame>` element shows, found again by that element's
@@ -564,7 +569,7 @@ export interface Download {
 
 /**
  * A file given by its content rather than a path: the name the page reads, its bytes or its text, which is written as
- * UTF-8, and, when given, the type the page must read for it. `buffer` is Playwright's name for the bytes (C-029). The
+ * UTF-8, and, when given, the type the page must read for it. `buffer` is Playwright's name for the bytes. The
  * browser types a file by the end of its name, so a `mimeType` it does not give the file fails the call. The files given
  * by content in one call hold at most 50 MiB together.
  */
@@ -669,7 +674,7 @@ export type ApiRequest = Record<'get' | 'post' | 'put' | 'patch' | 'delete' | 'h
 export type ElementPoint = { readonly x: number; readonly y: number }
 
 /**
- * Playwright's options every action leaves out (V13), each a type error that says what to do instead. `force` stays
+ * Playwright's options every action leaves out, each a type error that says what to do instead. `force` stays
  * refused under R7.
  */
 export type LeftOutActionOptions = {
@@ -1014,13 +1019,13 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
 
 /**
  * One step of a native locator written as data, as `locator(step)` takes it: the step `getByTestId`, `getByRole`,
- * `getByLabel` or `getByText` makes, read by that finder's rules, and with `pick` the match `first()`, `last()` or
- * `nth(index)` would keep. CSS and placeholder steps are for web pages.
+ * `getByLabel`, `getByText` or, on Android, `getByPlaceholder` makes, read by that finder's rules, and with `pick` the
+ * match `first()`, `last()` or `nth(index)` would keep. CSS steps are for web pages.
  */
-export type NativeLocatorStep =
+export type NativeLocatorStep<Platform extends NativePlatform = NativePlatform> =
   | { readonly by: 'testId'; readonly value: TestIdValue; readonly pick?: NativeStepPick | undefined }
-  | { readonly by: 'role'; readonly role: AriaRole; readonly name?: string | RegExp | undefined; readonly exact?: boolean | undefined; readonly pick?: NativeStepPick | undefined }
-  | { readonly by: 'label' | 'text'; readonly text: string | RegExp; readonly exact?: boolean | undefined; readonly pick?: NativeStepPick | undefined }
+  | ({ readonly by: 'role'; readonly role: AriaRole; readonly name?: string | RegExp | undefined; readonly pick?: NativeStepPick | undefined } & TextOptions)
+  | ({ readonly by: 'label' | 'text' | ([Platform] extends ['android'] ? 'placeholder' : never); readonly text: string | RegExp; readonly pick?: NativeStepPick | undefined } & TextOptions)
 
 /** The match a step keeps: the first, the last, or the one at an index from 0, counted from the end when negative. */
 export type NativeStepPick = 'first' | 'last' | number
@@ -1029,17 +1034,25 @@ export type NativeStepPick = 'first' | 'last' | number
 export type SwipeDirection = 'up' | 'down' | 'left' | 'right'
 
 /** Finders scoped to the owned native tree; identifiers are accessibility identifiers. */
-export interface NativeFinders<Platform extends NativePlatform> {
+interface NativeFinders<Platform extends NativePlatform> {
   getByTestId(id: TestIdValue): NativeLocator<Platform>
   getByRole(role: AriaRole, options?: NativeRoleOptions): NativeLocator<Platform>
   getByLabel(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>
   getByText(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>
   /**
+   * Finds an Android field whose placeholder hint is this text, or matches this `RegExp`.
+   *
+   * @example await phone.getByPlaceholder('Task title').fill('Release checklist')
+   */
+  readonly getByPlaceholder: Platform extends 'android'
+    ? (text: string | RegExp, options?: TextOptions) => NativeLocator<Platform>
+    : RetestTypeError<'Retest finds native fields by placeholder on Android only. Find the field by its test id or label.'>
+  /**
    * Finds elements by one step written as data, as the finder it names finds them.
    *
    * @example await phone.locator({ by: 'role', role: 'button', name: 'Save', pick: 'last' }).tap()
    */
-  locator(step: NativeLocatorStep): NativeLocator<Platform>
+  locator(step: NativeLocatorStep<Platform>): NativeLocator<Platform>
 }
 
 /**
@@ -1131,7 +1144,7 @@ export interface NativeLocator<Platform extends NativePlatform = NativePlatform>
 export type OptionChoice = string | { readonly value: string }
 
 /**
- * An option as `selectOption` names it (C-020): a string, the option's value or its label, or any of `value`, `label`
+ * An option as `selectOption` names it: a string, the option's value or its label, or any of `value`, `label`
  * and `index`, each of which must match.
  */
 export type SelectOptionValue = string | { readonly value?: string; readonly label?: string; readonly index?: number }

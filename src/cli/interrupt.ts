@@ -4,7 +4,7 @@ import { stoppedExitCode } from '../runner/outcome.ts'
 import { launchesHeldByJob } from '../shared/process-system.ts'
 
 /** Where interrupts come from, such as `process`. */
-export type InterruptSource = { on(event: StopSignal | 'SIGBREAK', listener: () => void): unknown }
+type InterruptSource = { on(event: StopSignal | 'SIGBREAK', listener: () => void): unknown }
 
 export type InterruptOptions = { source: InterruptSource; stderr: Writer; exit: (code: 130 | 143) => void }
 

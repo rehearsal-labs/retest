@@ -5,10 +5,11 @@ import type { TestResult } from '../../src/protocol/result.ts'
 import type { ServeOptions } from './browser-harness.ts'
 import type { DeclaredValue } from './engine-expectations.ts'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
-import { FINDING_FRAME, FINDING_PAGE, TEST_ID_PAGE } from '../../fixtures/task-app/finding-page.ts'
-import { ROW_COUNT } from '../../fixtures/task-app/locators-page.ts'
-import { LONG_TITLE, PLAYWRIGHT_PAGE, SHADOW_PAGE } from '../../fixtures/task-app/lookup-routes.ts'
+import { FINDING_FRAME, FINDING_PAGE, TEST_ID_PAGE } from '../fixtures/task-app/finding-page.ts'
+import { ROW_COUNT } from '../fixtures/task-app/locators-page.ts'
+import { LONG_TITLE, PLAYWRIGHT_PAGE, SHADOW_PAGE } from '../fixtures/task-app/lookup-routes.ts'
 import { BrowserError } from '../../src/driver/browser-error.ts'
 import { observedItemLimit } from '../../src/protocol/commands.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
@@ -36,7 +37,7 @@ import { configSource, eventsOf, resultOf, runProject, writeProject } from './cl
 import { engineExpectations } from './engine-expectations.ts'
 import { engineUnderTest } from './engines.ts'
 
-// Browser locators (role, label, text, concurrency), Phase D finders & R9 selector refusals,
+// Browser locators (role, label, text, concurrency), the other finders, filters and picks & R9 selector refusals,
 // Playwright dialect rules / observePage, and readPage visible-text & navigation reading.
 
 const browser = sharedBrowser()
@@ -80,9 +81,12 @@ test('a name matches exactly by default: case counts, and the whole name must ma
   assert.deepEqual(await texts(page, byRole('button', 'Save dra')), [])
 })
 
-test('exact: false matches any case and any part of the name, in document order', async (t) => {
+test('exact: false matches a part of the name and ignoreCase: true any case, each alone or together, in document order', async (t) => {
   const page = await locatorsPage(t)
-  assert.deepEqual(await texts(page, byRole('button', 'SAVE', false)), ['Save', 'save', '  Save\n    draft  '])
+  assert.deepEqual(await texts(page, { by: 'role', role: 'button', name: 'SAVE', ignoreCase: true }), ['Save', 'save'])
+  assert.deepEqual(await texts(page, byRole('button', 'Save', false)), ['Save', '  Save\n    draft  '])
+  assert.deepEqual(await texts(page, byRole('button', 'SAVE', false)), [])
+  assert.deepEqual(await texts(page, { by: 'role', role: 'button', name: 'SAVE', exact: false, ignoreCase: true }), ['Save', 'save', '  Save\n    draft  '])
   assert.deepEqual(await texts(page, byRole('button', 'dialog', false)), ['×'])
 })
 
@@ -93,7 +97,7 @@ test('names are compared with the ends trimmed and each run of whitespace read a
   assert.deepEqual(await texts(page, byRole('button', 'Archive   task')), ['archive'])
 })
 
-test("role leaves out what aria-hidden, display, hidden and visibility hide, and an inert element on Retest's own drivers; the Playwright driver finds the inert one (C-001)", async (t) => {
+test("role leaves out what aria-hidden, display, hidden and visibility hide, and an inert element on Retest's own drivers; the Playwright driver finds the inert one", async (t) => {
   const page = await locatorsPage(t)
   assert.deepEqual(await observe(page, byRole('button', 'Delete')), observationOf([{ text: 'shown', visible: true }, { text: 'inert', visible: true }]))
   assertOk(await click(page, { ...byRole('button', 'Delete'), pick: 'first' }))
@@ -125,7 +129,7 @@ test('role finds through an open shadow root, in the order the page shows, and s
     if (!looked.ok) return { class: looked.failure.class, message: looked.failure.message }
     return looked.kind === 'observe' ? looked.observation.items.map((item) => item.text) : looked.kind
   }
-  const observed = { trees: await lookup(byRole('button', 'tree', false)), inRoot: await lookup(byRole('button', 'Tree two')) }
+  const observed = { trees: await lookup(byRole('button', 'Tree', false)), inRoot: await lookup(byRole('button', 'Tree two')) }
   locatorsCase.assertOutcome(t, observed, { trees: ['one', 'three', 'two'], inRoot: ['two'] })
   assert.equal((await observe(page, byRole('button', 'Tree framed'))).count, 0)
 })
@@ -165,23 +169,23 @@ test('label finds a form control by each source of its name, and reads its value
   }
 })
 
-test("label finds form controls; Retest's own drivers skip a button with the same name and a hidden field, the Playwright driver finds both (C-003, C-170)", async (t) => {
+test("label finds form controls; Retest's own drivers skip a button with the same name and a hidden field, the Playwright driver finds both", async (t) => {
   const page = await locatorsPage(t)
   assert.equal((await observe(page, byRole('button', 'Email'))).count, 1)
   assert.deepEqual(await texts(page, byLabel('Email')), ['', 'email button'])
   assert.equal((await observe(page, byLabel('Hidden field'))).count, 1)
 })
 
-test('label follows the same exact rule: case and whole name, or any part in any case', async (t) => {
+test('label follows the same rule: the whole name in its case, unless exact is false or ignoreCase is true', async (t) => {
   const page = await locatorsPage(t)
   assert.equal((await observe(page, byLabel('email'))).value, 'email in lower case')
-  const both = await observe(page, byLabel('EMAIL', false))
+  const both = await observe(page, { by: 'label', text: 'EMAIL', exact: false, ignoreCase: true })
   const emails = 3
   assert.equal(both.count, emails)
-  const { value: result, ms } = await timed(fill(page, byLabel('EMAIL', false), 'new@example.test', 5000))
+  const { value: result, ms } = await timed(fill(page, { by: 'label', text: 'EMAIL', exact: false, ignoreCase: true }, 'new@example.test', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
-  assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false }): it matches ${emails} elements, and a locator must match exactly one. Retest did not fill any of them.`)
+  assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false, ignoreCase: true }): it matches ${emails} elements, and a locator must match exactly one. Their texts are "", "" and "email button". Retest did not fill any of them.`)
   assert.ok(ms < 1000, `ambiguity should fail at once, took ${ms} ms`)
   const field = { ...byLabel('Email'), pick: 'first' as const }
   assert.equal((await observe(page, field)).value, 'email by label for')
@@ -203,11 +207,29 @@ test('text skips script, style, template and noscript content', async (t) => {
   assert.equal((await observe(page, byText('/* Welcome back */'))).count, 0)
 })
 
-test('text with exact: false matches any part in any case, and keeps only the innermost match', async (t) => {
+test('text with exact: false matches a part in its case, with ignoreCase: true in any case, and keeps only the innermost match', async (t) => {
   const page = await locatorsPage(t)
-  assert.deepEqual(await texts(page, byText('PLAN', false)), ['Plan'])
-  assert.deepEqual(await texts(page, byText('welcome', false)), ['Welcome back'])
+  assert.deepEqual(await texts(page, { by: 'text', text: 'PLAN', exact: false, ignoreCase: true }), ['Plan'])
+  assert.deepEqual(await texts(page, byText('PLAN', false)), [])
+  assert.deepEqual(await texts(page, { by: 'text', text: 'welcome', exact: false, ignoreCase: true }), ['Welcome back'])
+  assert.deepEqual(await texts(page, byText('Welcome', false)), ['Welcome back'])
+  assert.deepEqual(await texts(page, { by: 'text', text: 'WELCOME BACK', ignoreCase: true }), ['Welcome back'])
   assert.deepEqual(await texts(page, byText('Welcome', true)), [])
+})
+
+test('a soft hyphen or a zero-width space in the text changes none of the four ways to match it (R9)', async (t) => {
+  const site = await servePages(t, { '/': '<p>Re&shy;lease notes</p><p>Data&#8203;base admin</p>' })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  for (const [whole, part] of [['Release notes', 'Release'], ['Database admin', 'Database']] as const) {
+    const ways: LocatorRecipe[] = [
+      { by: 'text', text: whole },
+      { by: 'text', text: whole.toLowerCase(), ignoreCase: true },
+      { by: 'text', text: part, exact: false },
+      { by: 'text', text: part.toLowerCase(), exact: false, ignoreCase: true },
+    ]
+    for (const way of ways) assert.equal((await observe(page, way)).count, 1, JSON.stringify(way))
+  }
 })
 
 test('text finds hidden elements too, and reports them as not visible', async (t) => {
@@ -231,11 +253,11 @@ test('a locator resolves afresh for every command, so a changed name is found by
 
 test('a role that matches more than one element fails an action at once', async (t) => {
   const page = await locatorsPage(t)
-  const { value: result, ms } = await timed(click(page, byRole('button', 'save', false), 5000))
+  const { value: result, ms } = await timed(click(page, { by: 'role', role: 'button', name: 'save', exact: false, ignoreCase: true }, 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
   assert.deepEqual(failure.details, { count: 3 })
-  assert.match(failure.message, /^Could not click getByRole\('button', \{ name: 'save', exact: false \}\): it matches 3 elements/)
+  assert.match(failure.message, /^Could not click getByRole\('button', \{ name: 'save', exact: false, ignoreCase: true \}\): it matches 3 elements/)
   assert.ok(ms < 1000, `took ${ms} ms`)
 })
 
@@ -285,7 +307,7 @@ test('two or three looks at once, started together or a few milliseconds apart, 
   assertOk(await goto(page, '/'))
   const all = byRole('button')
   const last = byRole('button', `Item ${manyButtons - 1}`)
-  const named = byRole('button', 'item', false)
+  const named = byRole('button', 'Item', false)
   for (const pauseMs of [0, 0, 0, 1, 2, 5, 8, 12, 16, 20, 30, 50]) {
     assert.deepEqual(await counts(page, [all, last], pauseMs), [manyButtons, 1], `two looks ${pauseMs} ms apart`)
     assert.deepEqual(await counts(page, [all, last, named], pauseMs), [manyButtons, 1, manyButtons], `three looks ${pauseMs} ms apart`)
@@ -302,7 +324,7 @@ test("a label by Playwright's rules also finds what aria-label or aria-labelledb
   assertOk(await goto(page, '/'))
   const unread: LocatorRecipe = { by: 'label', text: 'unread', exact: false }
   assert.deepEqual([(await observe(page, playwrightDialect(unread))).count, (await observe(page, playwrightDialect(unread))).text], [1, '3'])
-  assert.equal((await observe(page, unread)).count, 1)
+  assert.equal((await observe(page, { ...unread, ignoreCase: true })).count, 1)
   const summary: LocatorRecipe = { by: 'label', text: 'Order summary' }
   assert.equal((await observe(page, playwrightDialect(summary))).text, '2 tasks')
   assert.equal((await observe(page, summary)).count, 1)
@@ -456,7 +478,7 @@ test('a document with no body says so, and finds nothing', async (t) => {
   })
 })
 
-// --- Phase D finders & R9 selector refusals ---
+// --- The other finders, filters and picks & R9 selector refusals ---
 
 type FindingCase = { readonly name: string; readonly body: string; readonly refused?: RegExp; readonly fails?: true }
 
@@ -466,7 +488,7 @@ function ownTextPseudoClass(name: string): RegExp {
 
 const findingCases: readonly FindingCase[] = [
   {
-    name: 'getByRole asks for a level and for states (C-002)',
+    name: 'getByRole asks for a level and for states',
     body: `  await expect(page.getByRole('heading', { level: 2 })).toHaveText('Level two')
   await expect(page.getByRole('heading', { level: 3 })).toHaveText('Level three')
   await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(1)
@@ -483,28 +505,48 @@ const findingCases: readonly FindingCase[] = [
   await expect(page.getByRole('button', { name: 'Hidden action', includeHidden: true })).toHaveCount(1)`,
   },
   {
-    name: 'getByRole matches a description whole and case-sensitive unless exact is false (C-002, R9)',
+    name: 'getByRole matches a description whole and case-sensitive unless exact is false or ignoreCase is true (R9)',
     body: `  await expect(page.getByRole('button', { description: 'Charges your card' })).toHaveText('Pay')
   await expect(page.getByRole('button', { description: 'Charges' })).toHaveCount(0)
   await expect(page.getByRole('button', { description: 'charges your card' })).toHaveCount(0)
-  await expect(page.getByRole('button', { description: 'charges your card', exact: false })).toHaveText(['Pay', 'Refund'])
+  await expect(page.getByRole('button', { description: 'Charges your card', exact: false })).toHaveText(['Pay', 'Refund'])
+  await expect(page.getByRole('button', { description: 'charges your card', exact: false })).toHaveCount(0)
+  await expect(page.getByRole('button', { description: 'charges YOUR card', ignoreCase: true })).toHaveText('Pay')
   await expect(page.getByRole('button', { description: /again$/ })).toHaveText('Refund')
   await expect(page.getByRole('button', { name: /^pay$/i, description: 'Charges your card' })).toHaveCount(1)`,
   },
   {
-    name: 'getByAltText and getByTitle read the attribute whole, case and all, unless exact is false (C-007, R9)',
+    name: 'getByAltText and getByTitle read the attribute whole, case and all, unless exact is false or ignoreCase is true (R9)',
     body: `  await expect(page.getByAltText('Company logo')).toHaveCount(2)
   await expect(page.getByAltText('Company')).toHaveCount(0)
-  await expect(page.getByAltText('company LOGO', { exact: false })).toHaveCount(4)
+  await expect(page.getByAltText('company LOGO', { exact: false, ignoreCase: true })).toHaveCount(4)
+  await expect(page.getByAltText('Company logo', { exact: false })).toHaveCount(3)
+  await expect(page.getByAltText('company LOGO', { ignoreCase: true })).toHaveCount(3)
   await expect(page.getByAltText(/mark$/)).toHaveCount(1)
   await expect(page.getByAltText('Company logo').first()).toBeVisible()
   await expect(page.getByTitle('Close panel')).toHaveText('×')
   await expect(page.getByTitle('Close')).toHaveCount(0)
-  await expect(page.getByTitle('close PANEL', { exact: false })).toHaveCount(3)
+  await expect(page.getByTitle('close PANEL', { exact: false, ignoreCase: true })).toHaveCount(3)
   await expect(page.getByTitle(/now$/)).toHaveText('⨯')`,
   },
   {
-    name: 'XPath finds from the page, and from each element a locator keeps (C-006)',
+    name: 'getByText, a role name, filter() and the text checks take exact and ignoreCase apart (R9)',
+    body: `  const groceries = page.getByRole('list', { name: 'Groceries' })
+  await expect(groceries.getByText('Milk')).toHaveText('Milk')
+  await expect(groceries.getByText('MILK', { ignoreCase: true })).toHaveText(['Milk', 'milk'])
+  await expect(groceries.getByText('milk', { exact: false })).toHaveText(['Not milk', 'milk', 'Oat milk'])
+  await expect(groceries.getByText('MILK', { exact: false, ignoreCase: true })).toHaveCount(4)
+  await expect(page.getByRole('button', { name: 'subscribe' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'SUBSCRIBE', ignoreCase: true })).toHaveText('Subscribe')
+  await expect(page.getByRole('button', { name: 'Sub', exact: false })).toHaveText('Subscribe')
+  await expect(page.getByRole('button', { name: 'sub', exact: false })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'sub', exact: false, ignoreCase: true })).toHaveText('Subscribe')
+  await expect(groceries.getByRole('listitem').filter({ hasText: 'MILK', ignoreCase: true })).toHaveText(['Milk', 'milk'])
+  await expect(groceries.getByRole('listitem').first()).toHaveText('MILK', { ignoreCase: true })
+  await expect(groceries.getByRole('listitem').nth(3)).toContainText('MILK', { ignoreCase: true })`,
+  },
+  {
+    name: 'XPath finds from the page, and from each element a locator keeps',
     body: `  await expect(page.locator('//ul[@aria-label="Groceries"]/li')).toHaveCount(6)
   await expect(page.locator('xpath=//ul[@aria-label="Groceries"]/li[1]')).toHaveText('Milk')
   await expect(page.locator('(//ul[@aria-label="Groceries"]/li)[last()]')).toHaveText('Eggs Gone')
@@ -513,7 +555,7 @@ const findingCases: readonly FindingCase[] = [
   await expect(page.getByText('Bread').locator('..')).toHaveText('Bread Remove')`,
   },
   {
-    name: 'filter keeps matches by has, hasNot, hasText and hasNotText, its text whole and case-sensitive (C-006, C-007, R9)',
+    name: 'filter keeps matches by has, hasNot, hasText and hasNotText, its text whole and case-sensitive (R9)',
     body: `  const items = page.getByRole('list', { name: 'Groceries' }).getByRole('listitem')
   await expect(items.filter({ hasText: 'Milk' })).toHaveText('Milk')
   await expect(items.filter({ hasText: 'milk' })).toHaveText('milk')
@@ -529,13 +571,13 @@ const findingCases: readonly FindingCase[] = [
   await expect(items.filter({ has: page.getByText('Bread'), hasNotText: /remove/i })).toHaveCount(0)`,
   },
   {
-    name: 'locator takes the options filter takes (C-006)',
+    name: 'locator takes the options filter takes',
     body: `  await expect(page.locator('ul[aria-label="Groceries"] li', { hasText: 'Milk' })).toHaveText('Milk')
   await expect(page.locator('ul[aria-label="Groceries"] li', { has: page.locator('button') })).toHaveText('Bread Remove')
   await expect(page.locator('//ul[@aria-label="Groceries"]/li', { hasNotText: /milk/i })).toHaveCount(2)`,
   },
   {
-    name: 'filter keeps the shown copies with visible: true and the hidden ones with false, as toBeVisible judges them (C-007)',
+    name: 'filter keeps the shown copies with visible: true and the hidden ones with false, as toBeVisible judges them',
     body: `  const saves = page.getByTestId('copy-save')
   await expect(saves).toHaveCount(2)
   await expect(saves.filter({ visible: true })).toHaveText('Save')
@@ -549,14 +591,14 @@ const findingCases: readonly FindingCase[] = [
   await expect(page.getByRole('status')).toHaveText('Saved')`,
   },
   {
-    name: 'and keeps what both find, and or adds what either finds, in the order the page shows them (C-007)',
+    name: 'and keeps what both find, and or adds what either finds, in the order the page shows them',
     body: `  await expect(page.getByRole('button').and(page.getByTitle('Subscribe'))).toHaveText('Join')
   await expect(page.getByRole('button', { name: 'Accept' }).or(page.getByText('Nothing to accept'))).toHaveText('Nothing to accept')
   await expect(page.getByRole('button', { name: 'Subscribe' }).or(page.getByRole('button', { name: 'Join' }))).toHaveText(['Join', 'Subscribe'])
   await expect(page.getByRole('button', { name: 'Join' }).and(page.getByText('Subscribe'))).toHaveCount(0)`,
   },
   {
-    name: 'first, last and nth choose again from what the choice before kept (C-008)',
+    name: 'first, last and nth choose again from what the choice before kept',
     body: `  const items = page.getByRole('list', { name: 'Groceries' }).getByRole('listitem')
   await expect(items.first().nth(0)).toHaveText('Milk')
   await expect(items.first().nth(1)).toHaveCount(0)
@@ -566,7 +608,7 @@ const findingCases: readonly FindingCase[] = [
   await expect(items.filter({ hasText: /milk/i }).last().nth(-1)).toHaveText('Oat milk')`,
   },
   {
-    name: 'an action takes the one element a filter, and() or a choice leaves (C-006, C-007, C-008)',
+    name: 'an action takes the one element a filter, and() or a choice leaves',
     body: `  await page.getByRole('button').and(page.getByTitle('Subscribe')).click()
   await expect(page.getByRole('status')).toHaveText('Joined')
   await page.getByRole('button', { name: /^(Join|Subscribe)$/ }).last().nth(0).click()
@@ -576,7 +618,7 @@ const findingCases: readonly FindingCase[] = [
   await expect(items).toHaveCount(5)`,
   },
   {
-    name: 'filter, and and or inside a frame read their locators in the frame (C-006, C-007, C-036)',
+    name: 'filter, and and or inside a frame read their locators in the frame',
     body: `  const card = page.frameLocator('iframe[title="Card"]')
   await expect(card.locator('body').filter({ has: card.getByRole('button', { name: 'Pay now' }) })).toHaveCount(1)
   await expect(card.locator('body').filter({ hasNot: card.getByRole('button') })).toHaveCount(0)
@@ -585,37 +627,37 @@ const findingCases: readonly FindingCase[] = [
   await expect(card.locator('//p', { hasText: 'Total $42.00' })).toBeVisible()`,
   },
   {
-    name: "locator() refuses Playwright's :has-text() by name, on a page whose \"Not saved\" it would match (finding 1, R9)",
+    name: "locator() refuses Playwright's :has-text() by name, on a page whose \"Not saved\" it would match (R9)",
     refused: /^Refused: R9 whole-text\nlocator\(\) takes a CSS or XPath selector, received "p:has-text\(\\"Saved\\"\)"\. :has-text is Playwright's own, not CSS, which matches part of a text and ignores case, and Retest does not take it\.\nUse getByText\(\) or filter\(\{ hasText \}\) instead, which match whole text\. Raw Playwright access has :has-text: give the test \{ raw: true \} and call page\.raw\(\)\.$/,
     body: `  await expect(page.locator('p:has-text("Saved")')).toBeVisible()`,
   },
   {
-    name: "locator() refuses Playwright's :has-text() written with an escape inside the name, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    name: "locator() refuses Playwright's :has-text() written with an escape inside the name, on a list whose \"Not saved\" it would match (R9)",
     refused: ownTextPseudoClass('has-text'),
     body: `  await expect(page.locator('li:has\\\\-text("Saved")')).toHaveCount(1)`,
   },
   {
-    name: "locator() refuses Playwright's :text() written with a hex escape for its first letter, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    name: "locator() refuses Playwright's :text() written with a hex escape for its first letter, on a list whose \"Not saved\" it would match (R9)",
     refused: ownTextPseudoClass('text'),
     body: `  await expect(page.locator('li:\\\\74 ext("Saved")')).toHaveCount(1)`,
   },
   {
-    name: "locator() refuses Playwright's :has-text() written with a hex escape for its last letter, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    name: "locator() refuses Playwright's :has-text() written with a hex escape for its last letter, on a list whose \"Not saved\" it would match (R9)",
     refused: ownTextPseudoClass('has-text'),
     body: `  await expect(page.locator('li:has-tex\\\\74 ("Saved")')).toHaveCount(1)`,
   },
   {
-    name: "locator() refuses Playwright's :has-text() written with a comment after the colon, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    name: "locator() refuses Playwright's :has-text() written with a comment after the colon, on a list whose \"Not saved\" it would match (R9)",
     refused: ownTextPseudoClass('has-text'),
     body: `  await expect(page.locator('li:/**/has-text("Saved")')).toHaveCount(1)`,
   },
   {
-    name: "locator() refuses Playwright's :has-text() written with a quote inside a comment, on a list whose \"Not saved\" it would match (second review, finding 1, R9)",
+    name: "locator() refuses Playwright's :has-text() written with a quote inside a comment, on a list whose \"Not saved\" it would match (R9)",
     refused: ownTextPseudoClass('has-text'),
     body: `  await expect(page.locator('/*"*/li:has-text("Saved")/*"*/')).toHaveCount(1)`,
   },
   {
-    name: 'a pattern with the u or v flag and a quote keeps the steps after it, which find what they say (third review, finding 2)',
+    name: 'a pattern with the u or v flag and a quote keeps the steps after it, which find what they say',
     body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
   const found = items.filter({ hasText: /Ada's task/u })
   await expect(found.filter({ hasText: "Ada's task Done" })).toHaveCount(1)
@@ -623,13 +665,13 @@ const findingCases: readonly FindingCase[] = [
   await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
   },
   {
-    name: 'a negative check after a pattern with the u or v flag and a quote fails where the item is there (third review, finding 2)',
+    name: 'a negative check after a pattern with the u or v flag and a quote fails where the item is there',
     fails: true,
     body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Ada's task/u })
   await expect(found.filter({ hasText: "Ada's task Done" })).toHaveCount(0)`,
   },
   {
-    name: 'a pattern with the u or v flag and a double quote keeps the steps after it, which find what they say (third review, finding 2)',
+    name: 'a pattern with the u or v flag and a double quote keeps the steps after it, which find what they say',
     body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
   const found = items.filter({ hasText: /Say "hi"/u })
   await expect(found.filter({ hasText: 'Say "hi" Done' })).toHaveCount(1)
@@ -637,13 +679,13 @@ const findingCases: readonly FindingCase[] = [
   await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
   },
   {
-    name: 'a negative check after a pattern with the u or v flag and a double quote fails where the item is there (third review, finding 2)',
+    name: 'a negative check after a pattern with the u or v flag and a double quote fails where the item is there',
     fails: true,
     body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Say "hi"/u })
   await expect(found.filter({ hasText: 'Say "hi" Done' })).toHaveCount(0)`,
   },
   {
-    name: 'a pattern with the u or v flag and a backtick keeps the steps after it, which find what they say (third review, finding 2)',
+    name: 'a pattern with the u or v flag and a backtick keeps the steps after it, which find what they say',
     body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
   const found = items.filter({ hasText: /Run \`make\`/v })
   await expect(found.filter({ hasText: 'Run \`make\` Done' })).toHaveCount(1)
@@ -651,13 +693,13 @@ const findingCases: readonly FindingCase[] = [
   await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
   },
   {
-    name: 'a negative check after a pattern with the u or v flag and a backtick fails where the item is there (third review, finding 2)',
+    name: 'a negative check after a pattern with the u or v flag and a backtick fails where the item is there',
     fails: true,
     body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Run \`make\`/v })
   await expect(found.filter({ hasText: 'Run \`make\` Done' })).toHaveCount(0)`,
   },
   {
-    name: 'a pattern with the u or v flag and a >> keeps the steps after it, which find what they say (third review, finding 2)',
+    name: 'a pattern with the u or v flag and a >> keeps the steps after it, which find what they say',
     body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
   const found = items.filter({ hasText: /a >> b/v })
   await expect(found.filter({ hasText: 'Pipe a >> b Done' })).toHaveCount(1)
@@ -665,18 +707,18 @@ const findingCases: readonly FindingCase[] = [
   await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
   },
   {
-    name: 'a negative check after a pattern with the u or v flag and a >> fails where the item is there (third review, finding 2)',
+    name: 'a negative check after a pattern with the u or v flag and a >> fails where the item is there',
     fails: true,
     body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /a >> b/v })
   await expect(found.filter({ hasText: 'Pipe a >> b Done' })).toHaveCount(0)`,
   },
   {
-    name: "locator() refuses an engine of Playwright's that runs in the page's own world (finding 1, R6)",
+    name: "locator() refuses an engine of Playwright's that runs in the page's own world (R6)",
     refused: /^locator\(\) takes a CSS or XPath selector, received "_react=Checkout"\. _react= is one of Playwright's selector engines, which Retest does not take/,
     body: `  await expect(page.locator('_react=Checkout')).toHaveCount(0)`,
   },
   {
-    name: "locator() refuses Retest's own look engine by name, which would answer a match on any page (finding 1)",
+    name: "locator() refuses Retest's own look engine by name, which would answer a match on any page",
     refused: /^locator\(\) takes a CSS or XPath selector, received "\*retest-look=n"\. \*retest-look= is one of Playwright's selector engines/,
     body: `  await expect(page.locator('*retest-look=n')).toHaveCount(1)`,
   },
@@ -687,7 +729,7 @@ const findingCases: readonly FindingCase[] = [
   await expect(items.filter({ has: page.locator('span').filter({ has: page.getByRole('button') }) })).toHaveCount(0)`,
   },
   {
-    name: 'frameLocator finds a frame as frame(locator()) does (C-036)',
+    name: 'frameLocator finds a frame as frame(locator()) does',
     body: `  await expect(page.frameLocator('iframe[title="Card"]').getByRole('button', { name: 'Pay now' })).toHaveText('Pay now')
   await expect(page.frame(page.locator('iframe[title="Card"]')).getByText('Total $42.00')).toBeVisible()
   await expect(page.getByRole('main').frameLocator('iframe').getByText('Total $42.00')).toBeVisible()`,
@@ -696,7 +738,7 @@ const findingCases: readonly FindingCase[] = [
 
 const testIdCases: readonly FindingCase[] = [
   {
-    name: "getByTestId reads the attribute the config names, whole and case-sensitive, as Playwright's does (C-004)",
+    name: "getByTestId reads the attribute the config names, whole and case-sensitive, as Playwright's does",
     body: `  await expect(page.getByTestId('save')).toHaveText('Save')
   await expect(page.getByTestId('Save')).toHaveText('Save in capitals')
   await expect(page.getByTestId('task')).toHaveCount(0)
@@ -705,21 +747,21 @@ const testIdCases: readonly FindingCase[] = [
   await expect(page.getByRole('status')).toHaveText('Saved')`,
   },
   {
-    name: 'getByTestId takes a RegExp, searched for with its own flags (C-004, R9)',
+    name: 'getByTestId takes a RegExp, searched for with its own flags (R9)',
     body: `  await expect(page.getByTestId(/^task-/)).toHaveCount(2)
   await expect(page.getByTestId(/^task-/i)).toHaveCount(3)
   await expect(page.getByTestId(/task/)).toHaveCount(3)
   await expect(page.getByTestId(/^save$/)).toHaveText('Save')`,
   },
   {
-    name: "getByText finds a submit button by its value, as Playwright's does (C-005)",
+    name: "getByText finds a submit button by its value, as Playwright's does",
     body: `  await expect(page.getByText('Send form')).toHaveCount(1)
   await expect(page.getByText('Send')).toHaveCount(0)`,
   },
 ]
 
 function findingTestFile(path: string, chosen: readonly FindingCase[]): string {
-  return `import { expect, test } from '@rehearsal-labs/retest'
+  return `import { expect, test } from 'retest'
 
 test.beforeEach(async ({ page }) => {
   await page.goto(${JSON.stringify(path)})
@@ -743,7 +785,7 @@ async function checkFindingCases(t: TestContext, results: readonly TestResult[],
   }
 }
 
-test("phase D's finders find what they name, and a form Retest refuses fails at the call", async (t) => {
+test("role options, alt text, titles, XPath, filters, picks and frames find what they name, and a form Retest refuses fails at the call", async (t) => {
   const pages = await servePages(t, { '/finding': FINDING_PAGE, '/finding-frame': FINDING_FRAME })
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(pages.url)}`)} } }`),
@@ -795,3 +837,23 @@ test("getByTestId reads the config's attribute and takes a RegExp, and getByText
   const clicks = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'click')
   assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save' }])
 })
+
+test('a whole-text finder that finds nothing says what it found, and never a text that holds a secret (R9)', async (t) => {
+  // The secret's value is made for this run alone, so no file holds it.
+  const value = `v${randomBytes(6).toString('hex')}`
+  const page = `<!doctype html><title>Near</title><a href="#">Sign in to Acme</a><button>sign up</button><p>Welcome ${value} back</p><p>HELLO ${value.toUpperCase()}</p>`
+  const site = await servePages(t, { '/': page })
+  const finds = (name: string, text: string): string => `test(${JSON.stringify(name)}, async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByText(${JSON.stringify(text)})).toBeVisible({ timeout: 500 })\n})\n`
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(site.url)}`)} }, secrets: { password: env('RETEST_NEAR_SECRET') } }`),
+    'tests/near.retest.ts': `import { expect, test } from 'retest'\n${finds('part', 'Sign in')}${finds('case', 'Sign up')}${finds('secret', 'Welcome')}${finds('secret in capitals', 'hello')}`,
+  })
+  const run = await runProject(t, root, { reporter: 'human', env: { RETEST_NEAR_SECRET: value } })
+  assert.match(run.stdout, /\n {4}No element has the text "Sign in"\. Found "Sign in to Acme"\. Your text is a part of it\.\n/)
+  assert.match(run.stdout, /\n {4}No element has the text "Sign up"\. Found "sign up"\. It differs only in case\.\n/)
+  assert.match(run.stdout, /\n {4}getByText\('Welcome'\) matched no element\./)
+  assert.match(run.stdout, /\n {4}getByText\('hello'\) matched no element\./)
+  const written = `${run.stdout}${run.stderr}${JSON.stringify(run.events)}${JSON.stringify(run.result)}`
+  assert.equal(written.toLowerCase().includes(value.toLowerCase()), false, 'the secret is in no output')
+})
+

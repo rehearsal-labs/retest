@@ -142,7 +142,7 @@ jobs:
         with:
           node-version: 24.12.0
       - name: Build and typecheck the docs site
-        working-directory: site
+        working-directory: docs
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund --ignore-scripts
@@ -214,7 +214,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/retest/supervisor
-          key: retest-supervisor-win-x64-${{ env.RETEST_CI_RUST }}-${{ hashFiles('supervisor/Cargo.toml', 'supervisor/Cargo.lock', 'supervisor/build.rs', 'supervisor/src/**') }}
+          key: retest-supervisor-win-x64-${{ env.RETEST_CI_RUST }}-${{ hashFiles('crates/supervisor/Cargo.toml', 'crates/supervisor/Cargo.lock', 'crates/supervisor/build.rs', 'crates/supervisor/src/**') }}
       - name: Build the process supervisor
         if: ${{ matrix.platform == 'windows-x64' && steps.supervisor-cache.outputs.cache-hit != 'true' }}
         shell: bash
@@ -222,7 +222,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install "$RETEST_CI_RUST" --profile minimal
           rustup default "$RETEST_CI_RUST"
-          cargo fetch --locked --manifest-path supervisor/Cargo.toml
+          cargo fetch --locked --manifest-path crates/supervisor/Cargo.toml
           CARGO_NET_OFFLINE=true node dist/cli/main.js install supervisor
       - name: Save cached Windows process supervisor
         if: ${{ matrix.platform == 'windows-x64' && steps.supervisor-cache.outputs.cache-hit != 'true' }}

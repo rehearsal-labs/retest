@@ -6,12 +6,10 @@ import { collectionRoot } from './registry.ts'
 import { callerLocation } from './source-location.ts'
 
 // The members of Playwright's API that Retest leaves out on purpose, by the object a test would call them on, so a call
-// to one fails by name with what to use instead, never as "x is not a function". The rows
-// come from three places: the gaps that stay in phase-d-scope.md (V13), the members behind raw Playwright access in
-// SURFACE part 8, and the members `src/playwright/not-yet.ts` names as left out on purpose, and the frame locator's
-// choices, left out of 0.6.0 by the orchestrator's decision. Every other member Playwright's page, locator and context
-// have that Retest does not build is here too, which tests/unit/api-playwright-members.test.ts reads from Playwright's
-// own types to keep true.
+// to one fails by name with what to use instead, never as "x is not a function". The rows are the gaps Retest keeps,
+// the members behind raw Playwright access, the members `src/playwright/not-yet.ts` names as left out on purpose, and
+// the frame locator's choices. Every other member Playwright's page, locator and context have that Retest does not build
+// is here too, which tests/unit/api-playwright-compat.test.ts reads from Playwright's own types to keep true.
 //
 // Each is a member of the class's prototype that refuses when it is called, or when it is read for a property such as
 // `page.touchscreen`, installed once from this table when the class is defined. The objects are Retest's own classes with
@@ -36,8 +34,9 @@ const scripted = 'it sends an event by script, which is not real input (R7)'
 const htmlHides = "it hands the test the element's HTML, where what was typed into a field can hide"
 const listening = 'Retest hears every dialog, window and file picker itself, and a listener would let one go by unseen (R8)'
 const listenInstead = 'Wait for one event with page.waitForEvent().'
-const ariaInstead = 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().'
+const ariaInstead = 'Compare the tree with expect(locator).toMatchAriaSnapshot(), or check what a person sees with toHaveText() or toBeVisible().'
 const diagnosticsInstead = "The run keeps the page's console, its errors and its requests in its diagnostics: read them with retest inspect."
+const sentInstead = 'Check the requests the page sent, and their answers, with expect(page).toHaveSent().'
 const highlight = 'Retest draws nothing on the page it tests'
 const inspector = 'Retest runs no inspector'
 
@@ -57,8 +56,8 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'addScriptTag', why: pageScript },
     { name: 'exposeFunction', why: pageScript },
     { name: 'exposeBinding', why: pageScript },
-    { name: 'waitForRequest', why: 'requests and responses come with raw access only', instead: 'Wait for what the page shows once the answer arrives.' },
-    { name: 'waitForResponse', why: 'requests and responses come with raw access only', instead: 'Wait for what the page shows once the answer arrives.' },
+    { name: 'waitForRequest', why: 'a request object comes with raw access only', instead: sentInstead },
+    { name: 'waitForResponse', why: 'a request object comes with raw access only', instead: sentInstead },
     { name: 'routeWebSocket', why: 'a made-up socket answers from the test, outside the record' },
     { name: 'routeFromHAR', instead: 'Answer each request with page.route().' },
     { name: 'setContent', why: 'a page it writes would stand in for the app (R6)', instead: 'Serve the page from the app and open it with page.goto().' },
@@ -95,7 +94,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'clearConsoleMessages', instead: diagnosticsInstead },
     { name: 'pageErrors', instead: diagnosticsInstead },
     { name: 'clearPageErrors', instead: diagnosticsInstead },
-    { name: 'requests', why: 'requests and responses come with raw access only', instead: diagnosticsInstead },
+    { name: 'requests', why: 'a request object comes with raw access only', instead: `${sentInstead} ${diagnosticsInstead}` },
     { name: 'video', instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
     { name: 'screencast', read: true, instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
     { name: 'hideHighlight', why: highlight },
@@ -115,7 +114,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'elementHandles', why: 'a handle acts on the element outside the record', instead: 'Act through the locator itself.' },
     { name: 'highlight', why: 'Retest draws nothing on the page it tests' },
     { name: 'screenshot' },
-    { name: 'ariaSnapshot', instead: 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().' },
+    { name: 'ariaSnapshot', instead: ariaInstead },
     { name: 'selectText', why: 'it selects the text by script', instead: 'Press the keys that select all in the field.' },
     { name: 'type', instead: 'Use fill(), or pressSequentially() to type key by key.' },
     { name: 'ariaSnapshotJSON', instead: ariaInstead },
@@ -174,7 +173,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'setOffline', instead: 'Set offline on the target in retest.config.ts.' },
     { name: 'tracing', read: true, why: 'a trace records what was typed into every field' },
   ],
-  // C-030: the rarer members of a download and a file picker. Retest's own have `suggestedFilename` and `multiple` as
+  // The rarer members of a download and a file picker. Retest's own have `suggestedFilename` and `multiple` as
   // properties, `path()`, `saveAs()` and `setFiles()`.
   download: [
     { name: 'url' },
@@ -238,8 +237,8 @@ const fromCentre = "Retest presses at the element's centre and drops at the targ
 const frameByElement = "Open the frame by its element, as in page.frame(page.locator('iframe[name=\"payment\"]'))."
 
 /**
- * Every option Retest leaves out of a member it has: C-034's `runBeforeUnload`, C-028's drag positions and `trial`,
- * C-136's `test.step` options, and C-167's `page.frame({ name, url })`. Raw access gives Playwright's page, so the step's
+ * Every option Retest leaves out of a member it has: `page.close`'s `runBeforeUnload`, `dragTo`'s positions and `trial`,
+ * `test.step`'s options, and `page.frame({ name, url })`. Raw access gives Playwright's page, so the step's
  * options, which belong to Playwright's test runner, say nothing of it.
  */
 export const leftOutOptions: readonly LeftOutOption[] = [

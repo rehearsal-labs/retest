@@ -6,9 +6,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 // history and its session store, on disk in the browser's profile, for as long as the browser runs, so a page that puts
 // a typed secret into its address left the value there, percent-encoded (as measured on all three systems).
 // Chromium and WebKit keep neither. These preferences, written into the profile as the browser starts, keep Firefox
-// from writing either, and from keeping what a field held. None changes what a page can do or see, except that a link
-// to a page already visited no longer shows as visited. Playwright's own preferences already turn the session store's
-// crash resume off and keep no sign-in, which are not enough alone.
+// from writing either, from keeping what a field held, and from writing its HTTP cache into the profile. None changes
+// what a page can do or see, except that a link to a page already visited no longer shows as visited. Playwright's own
+// preferences already turn the session store's crash resume off and keep no sign-in, which are not enough alone.
 //
 // Two writes no preference stops, both of the windows a test closed, which on Linux and Windows the session store keeps
 // one of whatever its limit says. Its first save comes two seconds after the first change in a fresh profile, whatever
@@ -31,6 +31,8 @@ export const firefoxPreferences: Readonly<Record<string, boolean | number>> = {
   'browser.sessionstore.interval.idle': 2_147_483_647,
   // No field's value is kept to be offered again, in formhistory.sqlite.
   'browser.formfill.enable': false,
+  // The HTTP cache keeps what it fetched in memory alone, so no address it fetched is written to cache2 in the profile.
+  'browser.cache.disk.enable': false,
 }
 
 /**
@@ -39,13 +41,13 @@ export const firefoxPreferences: Readonly<Record<string, boolean | number>> = {
  *
  * @example firefoxProfile(['firefox', '-no-remote', '-profile', '/tmp/playwright_firefoxdev_profile-a1', '-juggler-pipe']) // '/tmp/playwright_firefoxdev_profile-a1'
  */
-export function firefoxProfile(commandLine: readonly string[]): string | undefined {
+function firefoxProfile(commandLine: readonly string[]): string | undefined {
   const at = commandLine.indexOf('-profile')
   return at === -1 ? undefined : commandLine[at + 1]
 }
 
 /** The file Firefox's session store writes while the browser runs, relative to the profile. */
-export const sessionRecoveryFile: readonly string[] = ['sessionstore-backups', 'recovery.jsonlz4']
+const sessionRecoveryFile: readonly string[] = ['sessionstore-backups', 'recovery.jsonlz4']
 
 /** How long a launch waits for Firefox's first session save, which comes two seconds after the launch's own page. */
 export const firstSaveWaitMs: number = 5000

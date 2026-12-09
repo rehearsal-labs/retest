@@ -9,12 +9,14 @@ const IGNORED_DIRS = new Set([
   '.claude',
   '.retest',
   'node_modules',
+  '.nuxt',
+  '.output',
+  '.wrangler',
   'dist',
   'coverage',
   'supervisor',
   'fixtures',
   'examples',
-  'proofs',
 ]);
 
 const LINK_PATTERN = /\[[^\]]*\]\(([^)]+)\)/g;

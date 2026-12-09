@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { startTaskService } from '../../fixtures/cross-platform/service/task-service.ts'
+import { startTaskService } from '../fixtures/cross-platform/service/task-service.ts'
 import { listSimulators } from '../../src/native/ios-simulator.ts'
 import { systemTools } from '../../src/native/processes.ts'
 import { budgets, configSource, filesHolding, runProject, writeProject } from './cli-harness.ts'
@@ -19,7 +19,7 @@ const app = target === 'ios-simulator' ? 'phone' : 'desk'
 const bundle = target === 'ios-simulator' ? 'dev.retest.fixtures.taskphone' : 'dev.retest.fixtures.taskdesk'
 const unavailable = await nativeSkipReason(target)
 
-const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const source = `import { expect, secret, test } from 'retest'
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 for (const expected of ['ready', 'wrong']) test(expected, { apps: ['${app}'] }, async ({${app}:page}) => {
  await expect(page.getByTestId('service-status')).toContainText('Connected to ')
@@ -53,7 +53,7 @@ test(`recorded evidence on real ${target}, with matching recording-off verdicts`
   const loader = observationLoader(observed)
   const fake = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
   const native = target === 'ios-simulator'
-    ? `{platform:'ios-simulator',appPath:${JSON.stringify(taskPhoneApp)},device:'iPhone 17',runtime:'26.5',arguments:['-reset','-serviceURL',${JSON.stringify(service.url)}]}`
+    ? `{platform:'ios-simulator',appPath:${JSON.stringify(taskPhoneApp)},device:'iPhone 17',runtime:'26.5',fresh:true,arguments:['-reset','-serviceURL',${JSON.stringify(service.url)}]}`
     : `{platform:'macos',appPath:${JSON.stringify(taskDeskApp)},arguments:['-reset','-windowFrame','20,60,700,480','-serviceURL',${JSON.stringify(service.url)}]}`
   const make = async (record: boolean) => writeProject(t, {
     'retest.config.ts': configSource(`{ apps:{${app}:${native}}, secrets:{value:env('RETEST_EVIDENCE_SECRET')}, secretOrigins:{value:[${JSON.stringify(bundle)}]}, recording:{record:${record},fps:10,size:{width:320,height:240}}, evaluation:{judges:{fake:{adapter:${JSON.stringify(fake)},accepts:['images']}}} }`),

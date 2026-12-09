@@ -1,7 +1,7 @@
 import type { RouteAnswerRecord, RouteCall, RoutePattern as RoutePatternRecord, RouteScope, UrlPatternObject, UrlPatternParts } from '../protocol/routes.ts'
 import type { TestRun } from './test-run.ts'
 import { textPatternOf } from '../protocol/locator.ts'
-import { abortReasons, describeRoutePattern, routeAnswerProblem, routePatternProblem } from '../protocol/routes.ts'
+import { abortReasons, describeRoutePattern, headerName, routeAnswerProblem, routePatternProblem } from '../protocol/routes.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { formatValue } from './format-value.ts'
@@ -22,12 +22,12 @@ const unrouteBehaviors: ReadonlySet<unknown> = new Set(['wait', 'ignoreErrors', 
  *
  * @example await route({ run, app: 'web', scope: 'page' }, 'http://127.0.0.1:4173/api/tasks', { status: 200, contentType: 'application/json', body: '[]' })
  */
-export function route({ run, app, scope }: RouteTarget, pattern: unknown, answer: unknown): Promise<void> {
+export function route({ run, app, scope }: RouteTarget, pattern: unknown, answer: unknown, options: unknown): Promise<void> {
   const location = run.location()
   const call: RouteCall = `${scope}.route`
   const read = readPattern(pattern, call, run)
   const record = readAnswer(answer, call, run)
-  return run.changeRoutes({ app, label: `${call}(${describeRoutePattern(read)})`, request: { kind: 'add', pattern: read, answer: record, ...contextOf(scope) }, location })
+  return run.changeRoutes({ app, label: `${call}(${describeRoutePattern(read)})`, request: { kind: 'add', pattern: read, answer: record, ...readRouteOptions(options, call, run), ...contextOf(scope) }, location })
 }
 
 /**
@@ -70,6 +70,17 @@ function readUnrouteOptions(options: unknown, call: RouteCall, run: TestRun): vo
   if (unknown !== undefined) throw misuse(`${call}() has no option ${JSON.stringify(unknown[0])}. Its only option is behavior.`, run)
   const behavior = options['behavior']
   if (behavior !== undefined && !unrouteBehaviors.has(behavior)) throw misuse(`${call}() takes behavior as 'wait', 'ignoreErrors' or 'default', received ${formatValue(behavior)}.`, run)
+}
+
+// A route's one option is the HTTP method it answers: a token, as a header's name is, in any case, sent in upper case.
+function readRouteOptions(options: unknown, call: RouteCall, run: TestRun): { method?: string } {
+  if (options === undefined) return {}
+  if (!isPlainObject(options)) throw misuse(`${call}() takes options such as { method: 'POST' }, received ${formatValue(options)}.`, run)
+  const unknown = Object.keys(options).find((key) => key !== 'method' && options[key] !== undefined)
+  if (unknown !== undefined) throw misuse(`${call}() has no option ${JSON.stringify(unknown)}. Its only option is method.`, run)
+  const method = options['method']
+  if (method !== undefined && (typeof method !== 'string' || !headerName.test(method))) throw misuse(`${call}() takes method as one HTTP method, such as 'POST', received ${formatValue(method)}.`, run)
+  return typeof method === 'string' ? { method: method.toUpperCase() } : {}
 }
 
 // A pattern is a glob, a RegExp, or the browser's URLPattern, which crosses to the parent as its parts.

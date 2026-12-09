@@ -17,6 +17,7 @@ import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { monotonicClock } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
+import { ariaBaselineFile } from '../protocol/aria-snapshot.ts'
 import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, pictureOptionsOf, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
 import { comparePixels, differencePicture, samePixels } from '../shared/image-diff.ts'
 import { readPng, writePng } from '../shared/png.ts'
@@ -29,7 +30,7 @@ import { artifactPath } from '../store/artifacts.ts'
 // itself in a run that updates them.
 
 /** The text chunk a baseline keeps its device scale factor in, so a picture taken at another scale fails by name. */
-export const scaleKeyword = 'retest:scale'
+const scaleKeyword = 'retest:scale'
 
 /** A look's command, as the test process sent it. */
 export type PictureCommand = Extract<PageCommand, { kind: 'observeScreenshot' }>
@@ -48,14 +49,17 @@ type WrittenBaseline = { ok: true; replaced: boolean; again: boolean } | { ok: f
  */
 export class ScreenshotBaselines {
   readonly update: boolean
+  /** Whether the run writes ARIA baselines, from `--update-snapshots`, as `update` does pictures. */
+  readonly updateSnapshots: boolean
   readonly #root: string
   readonly #platform: string
   readonly #written = new Map<string, string>()
   readonly #cache = new Map<string, { size: number; modifiedMs: number; read: ReadBaseline }>()
 
-  constructor(options: { rootDir: string; update: boolean; platform?: string }) {
+  constructor(options: { rootDir: string; update: boolean; updateSnapshots?: boolean; platform?: string }) {
     this.#root = options.rootDir
     this.update = options.update
+    this.updateSnapshots = options.updateSnapshots === true
     this.#platform = options.platform ?? `${process.platform}-${process.arch}`
   }
 
@@ -92,10 +96,28 @@ export class ScreenshotBaselines {
   /** Writes a baseline in place of any there, from a settled picture and the scale it was taken at. */
   write(path: string, picture: RgbaImage, scale: number | undefined): WrittenBaseline {
     const digest = `${scale ?? ''}:${sha256Hex(picture.data)}:${picture.width}x${picture.height}`
+    return this.#store(path, digest, () => writePng(picture, scale === undefined ? {} : { text: { [scaleKeyword]: String(scale) } }), 'picture')
+  }
+
+  /** Reads an ARIA baseline's text. */
+  readText(path: string): { ok: true; text: string } | Exclude<ReadBaseline, { ok: true }> {
+    try {
+      return { ok: true, text: readFileSync(join(this.#root, ...path.split('/')), 'utf8') }
+    } catch (error) {
+      return isMissing(error) ? { ok: false, missing: true } : { ok: false, missing: false, problem: `Retest could not read the baseline at ${path}: ${errorMessage(error)}` }
+    }
+  }
+
+  /** Writes an ARIA baseline's text in place of any there, once each run, as `write` does a picture. */
+  writeText(path: string, text: string): WrittenBaseline {
+    return this.#store(path, sha256Hex(text), () => text, 'tree')
+  }
+
+  #store(path: string, digest: string, content: () => Uint8Array | string, what: 'picture' | 'tree'): WrittenBaseline {
     const earlier = this.#written.get(path)
     if (earlier !== undefined) {
       if (earlier === digest) return { ok: true, replaced: true, again: true }
-      return { ok: false, failure: failure('usage', `Two checks in this run took different pictures for the baseline at ${path}, so Retest kept the first. Give each picture its own name.`) }
+      return { ok: false, failure: failure('usage', `Two checks in this run took different ${what}s for the baseline at ${path}, so Retest kept the first. Give each ${what} its own name.`) }
     }
     const file = join(this.#root, ...path.split('/'))
     const partial = `${file}.${process.pid}-${Date.now()}.partial`
@@ -103,7 +125,7 @@ export class ScreenshotBaselines {
     try {
       replaced = exists(file)
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(partial, writePng(picture, scale === undefined ? {} : { text: { [scaleKeyword]: String(scale) } }), { flag: 'wx' })
+      writeFileSync(partial, content(), { flag: 'wx' })
       renameSync(partial, file)
     } catch (error) {
       rmSync(partial, { force: true })
@@ -119,23 +141,23 @@ export class ScreenshotBaselines {
  * One app's page as a screenshot check takes pictures of it: the page, the web engine it runs on, and why none may be
  * taken, for a page Retest compares no pictures of.
  */
-export type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; refusal?: string }
+type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; refusal?: string }
 
 /**
  * A picture a look took, as the parent keeps it: its bytes, scale, clip and pixels, when the parent asked for it on the
  * monotonic clock, since when the check's pictures have been the same, from the first of the run of equal ones, and
- * whether Retest scrolled the element into view for this picture or one before it in its check (C-059).
+ * whether Retest scrolled the element into view for this picture or one before it in its check.
  */
 export type KeptPicture = { png: Uint8Array; scale?: number; clip?: LayoutBox; decoded?: PngPicture; askedAt: number; sameSince: number; scrolled?: true }
 
 /** What a look's picture came to: the look the test process is told of, the picture kept, and the page it looked at. */
-export type TakenLook = { ok: true; look: ScreenshotLook; picture?: KeptPicture; page?: PageFacts } | { ok: false; failure: Failure; refused?: true }
+type TakenLook = { ok: true; look: ScreenshotLook; picture?: KeptPicture; page?: PageFacts } | { ok: false; failure: Failure; refused?: true }
 
 /** What the parent does with a judged screenshot assertion: the files it left, and a failure that now stands in for it. */
-export type SettledAssertion = { attachments?: Attachment[]; failure?: Failure }
+type SettledAssertion = { attachments?: Attachment[]; failure?: Failure }
 
 /** A judged screenshot assertion, as the parent is about to write it. */
-export type JudgedPicture = {
+type JudgedPicture = {
   passed: boolean
   check: ScreenshotCheckRecord
   observationId: string
@@ -144,7 +166,7 @@ export type JudgedPicture = {
 }
 
 /** A look the parent served: its id, the app and command it answered, what the test process was told, and the picture. */
-export type ServedPicture = { observationId: string; app: string; command: PictureCommand; look: ScreenshotLook; picture: KeptPicture | undefined }
+type ServedPicture = { observationId: string; app: string; command: PictureCommand; look: ScreenshotLook; picture: KeptPicture | undefined }
 
 /**
  * What the running test asks of an attempt's screenshot checks. A look `take` refuses, with `refused`, is refused
@@ -154,7 +176,21 @@ export type ScreenshotAccess = {
   take(app: string, command: PictureCommand, timeoutMs: number, signal: AbortSignal): Promise<TakenLook>
   keep(served: ServedPicture): void
   settle(judged: JudgedPicture): SettledAssertion
+  ariaBaseline(name: string): AriaBaseline
+  writeAria(written: AriaWritten): Failure | undefined
 }
+
+/**
+ * An ARIA baseline as a check compares with it: where it is, and its text, read; or no text in a run that writes ARIA
+ * baselines; or the failure of a baseline that is missing, empty or cannot be read.
+ */
+type AriaBaseline = { path: string; text?: string } | { failure: Failure }
+
+/** Where a baseline a passed check wrote came from: the app, the look it settled on, and the check's name, step and place. */
+export type BaselineSource = { app: string; name: string; path: string; observationId: string; stepId?: string | undefined; location?: SourceLocation | undefined }
+
+/** The tree a passed ARIA check settled on, to be written as its baseline. */
+type AriaWritten = BaselineSource & { tree: string }
 
 type Served = { app: string; key: string; command: PictureCommand; picture: KeptPicture | undefined; look: ScreenshotLook; followed: boolean }
 
@@ -252,25 +288,45 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const written = this.#baselines.write(look.baseline, decoded, scale)
     if (!written.ok) return { failure: written.failure }
     if (written.again) return {}
+    const size = { width: decoded.width, height: decoded.height, ...(scale === undefined ? {} : { scale }) }
+    this.#emitWritten({ ...judged, app, name: judged.check.name, path: look.baseline }, written.replaced, size)
+    return {}
+  }
+
+  ariaBaseline(name: string): AriaBaseline {
+    const path = ariaBaselineFile(this.#testFile, name)
+    if (this.#baselines.updateSnapshots) return { path }
+    const read = this.#baselines.readText(path)
+    if (read.ok) return read.text.trim() === '' ? { failure: failure('setup_failed', `The baseline at ${path} is empty. Run with --update-snapshots to write it again.`) } : { path, text: read.text }
+    if (!read.missing) return { failure: failure('setup_failed', read.problem) }
+    return { failure: failure('check_failed', `No baseline named ${JSON.stringify(name)} exists at ${path}. Run with --update-snapshots to save the tree as the baseline.`) }
+  }
+
+  writeAria(written: AriaWritten): Failure | undefined {
+    const done = this.#baselines.writeText(written.path, `${written.tree}\n`)
+    if (!done.ok) return done.failure
+    if (!done.again) this.#emitWritten(written, done.replaced, {})
+    return undefined
+  }
+
+  #emitWritten(written: BaselineSource, replaced: boolean, size: { width?: number; height?: number; scale?: number }): void {
     const { testId, attemptId } = this.#context
+    const { app, observationId, name, path, stepId, location } = written
     const body: EventBody = {
       type: 'baseline.written',
       testId,
       attemptId,
-      ...(judged.stepId === undefined ? {} : { stepId: judged.stepId }),
+      ...(stepId === undefined ? {} : { stepId }),
       session: app,
       sessionId: this.#identity(app).sessionId,
-      observationId: judged.observationId,
-      name: judged.check.name,
-      path: look.baseline,
-      width: decoded.width,
-      height: decoded.height,
-      ...(scale === undefined ? {} : { scale }),
-      replaced: written.replaced,
-      ...(judged.location === undefined ? {} : { location: judged.location }),
+      observationId,
+      name,
+      path,
+      ...size,
+      replaced,
+      ...(location === undefined ? {} : { location }),
     }
     this.#context.emit(body)
-    return {}
   }
 
   // A failed comparison leaves the picture, and, when there is a baseline to compare it with, the baseline and the

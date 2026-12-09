@@ -9,7 +9,7 @@ happened, and ends with what to do.
 - Instead: add the origin to `secretOrigins` in `retest.config.ts` if it belongs there, and fill the field with `secret('password')`.
 
 **R2 must-check.** A test that proved nothing is never a clean pass. A forgotten `await` fails.
-- Retest says: `There are no checks in this test.` Or: `Nothing in this test checked the page.` Or: `Only a hook or a fixture checked the page.`
+- Retest says: `No check ran in this test.` Or: `Nothing in this test checked the page.` Or: `Only a hook or a fixture checked the page.`
 - Instead: end with an `expect` on the page for what the person should see.
   A warning keeps the test green, but it is not proof, and it fails a strict run.
 
@@ -41,7 +41,7 @@ happened, and ends with what to do.
   If it does not, the app is wrong.
 
 **R9 whole-text.** Names and text match whole and with their case, unless the test says otherwise.
-- Retest says: `getByRole('button', { name: 'Pay' })` matched no element, beside "Pay now".
-- Instead: write the whole text, `{ name: 'Pay now' }`. For part of it: `{ exact: false }`.
+- Retest says: `No element has the text "Sign in". Found "Sign in to Acme". Your text is a part of it.`
+- Instead: when you write a test, write the whole text a person sees. On a red test, the page may be wrong. Read `retest guide fix`, and change the app, not the check.
 
 What to do with a refusal or a warning: `retest guide refused`.

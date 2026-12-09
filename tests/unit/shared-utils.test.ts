@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { Session } from '../../fixtures/cross-platform/service/accounts.ts'
-import type { SyncPolicy, TaskView } from '../../fixtures/cross-platform/service/store.ts'
+import type { Session } from '../fixtures/cross-platform/service/accounts.ts'
+import type { SyncPolicy, TaskView } from '../fixtures/cross-platform/service/store.ts'
 import type { OutputRedactor } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/native/processes.ts'
 import type { RgbaImage } from '../../src/shared/png.ts'
@@ -27,7 +27,7 @@ import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
 import { crc32, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
-import { TaskStore } from '../../fixtures/cross-platform/service/store.ts'
+import { TaskStore } from '../fixtures/cross-platform/service/store.ts'
 import { CliError } from '../../src/cli/errors.ts'
 import { readSkill, readTopic, skillFolder, topicNames } from '../../src/cli/init/skill.ts'
 import { compilerErrorLines } from '../../src/cli/install/compiler-errors.ts'
@@ -36,8 +36,8 @@ import { checkMedia } from '../../src/cli/install/media-doctor.ts'
 import { rustAtLeast } from '../../src/cli/install/media-tools.ts'
 import { readMachine } from '../../src/cli/install/process-start.ts'
 import { installSupervisor } from '../../src/cli/install/supervisor-install.ts'
-import { minimumSupervisorRust } from '../../src/cli/install/supervisor-pins.ts'
-import { inspectSupervisor } from '../../src/cli/install/supervisor-record.ts'
+import { minimumSupervisorRust, supervisorSourceDigest } from '../../src/cli/install/supervisor-pins.ts'
+import { checkSupervisorSource, inspectSupervisor, supervisorPackageRoot } from '../../src/cli/install/supervisor-record.ts'
 import { chromium } from '../../src/config/define.ts'
 import { writeRedactedLog } from '../../src/driver/playwright/redacted-log.ts'
 import { takeDesktopLock } from '../../src/native/desktop-lock.ts'
@@ -50,12 +50,14 @@ import {
   browserLogFile,
   childLogFile,
   defaultRunFolder,
+  diagnosticsFile,
   eventsFile,
   failureScreenshotFile,
   resultFile,
   slug,
   stateFile,
   statesFolder,
+  stepFile,
   targetBrowserLogFile,
   testId,
   testTitle,
@@ -68,6 +70,7 @@ import { keepFolderToUser, runOwnedTool } from '../../src/shared/private-file.ts
 import { readHeldProcess } from '../../src/shared/process-system.ts'
 import { maximumRecordBytes, openRegularFile, readFileSha256, readRecordText } from '../../src/shared/regular-file.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
+import { referenceProblem } from '../../src/store/artifacts.ts'
 import { filesHolding } from '../integration/secret-search.ts'
 import { unixOnly, windowsOnly } from '../support/platform-skip.ts'
 import { tempProject } from '../support/project.ts'
@@ -197,7 +200,7 @@ describe('png', () => {
   })
 
   test('real screenshots from Chrome, Firefox and WebKit read as the native decoder reads them, and survive a round trip', () => {
-    const folder = new URL('../../fixtures/evaluation-corpus/captures/screenshots/', import.meta.url)
+    const folder = new URL('../fixtures/evaluation-corpus/captures/screenshots/', import.meta.url)
     for (const name of ['chromium-saved.png', 'firefox-saved.png', 'webkit-saved.png']) {
       const bytes = readFileSync(new URL(name, folder))
       const picture = readPng(bytes)
@@ -568,25 +571,50 @@ describe('run folder', () => {
       assert.notEqual(childLogFile('a/b.retest.ts'), childLogFile('a-b.retest.ts'))
     })
 
-    test('failure screenshots are named by a test slug of at most 40 characters and the attempt id', () => {
+    test("an attempt's files are named by the test's title, the attempt id, then the app and its target", () => {
       const id = testId('examples/task.retest.ts', 'saves a task')
-      const path = failureScreenshotFile(id, 'k3v9q0x2mb')
-      assert.match(path, /^artifacts\/examples-task-retest-ts-sa-[a-z0-9]{13}-k3v9q0x2mb-failure\.png$/)
-      assert.notEqual(path, failureScreenshotFile(id, 'k3v9q0x2mc'), 'each attempt has its own file')
-      assert.notEqual(path, failureScreenshotFile(testId('examples/task.retest.ts', 'saves a task twice'), 'k3v9q0x2mb'))
-      const long = failureScreenshotFile(testId('tests/a/very/deep/folder/file.retest.ts', 'x'.repeat(500)), 'k3v9q0x2mb')
-      assert.ok(long.length <= 'artifacts/'.length + 40 + '-k3v9q0x2mb-failure.png'.length, long)
+      assert.equal(failureScreenshotFile(id, 'k3v9q0x2mb'), 'artifacts/saves-a-task-k3v9q0x2mb-failure.png')
+      assert.equal(failureScreenshotFile(id, 'k3v9q0x2mb', 'web'), 'artifacts/saves-a-task-k3v9q0x2mb-web-failure.png')
+      assert.equal(failureScreenshotFile(id, 'k3v9q0x2mb', 'desktop', 'chromium'), 'artifacts/saves-a-task-k3v9q0x2mb-desktop_chromium-failure.png')
+      assert.equal(diagnosticsFile(id, 'k3v9q0x2mb', 'web'), 'diagnostics/saves-a-task-k3v9q0x2mb-web.jsonl')
+      assert.equal(stepFile(testId('examples/task.retest.ts', testTitle('archives a task', ['archive'])), 'k3v9q0x2mb', '1.png'), 'artifacts/archive-archives-a-task-k3v9q0x2mb-steps/1.png')
+      const long = failureScreenshotFile(testId('tests/a/very/deep/folder/file.retest.ts', 'checks every field of the very long sign up form'), 'k3v9q0x2mb', 'web')
+      assert.equal(long, 'artifacts/checks-every-field-of-the-very-k3v9q0x2mb-web-failure.png', 'a long title is cut at a word, never the id')
+      assert.equal(failureScreenshotFile(testId('a.retest.ts', 'x'.repeat(500)), 'k3v9q0x2mb'), `artifacts/${'x'.repeat(32)}-k3v9q0x2mb-failure.png`)
+      assert.equal(failureScreenshotFile(testId('a.retest.ts', '日本語のテスト'), 'k3v9q0x2mb'), 'artifacts/test-k3v9q0x2mb-failure.png')
     })
 
-    test('a test with several apps names each screenshot with its app', () => {
-      const id = testId('tests/share.retest.ts', 'shares a task')
-      const owner = failureScreenshotFile(id, 'k3v9q0x2mb', 'owner')
-      const member = failureScreenshotFile(id, 'k3v9q0x2mb', 'member')
-      assert.match(owner, /^artifacts\/tests-share-retest-ts-shar-[a-z0-9]{13}-k3v9q0x2mb-owner-[a-z0-9]{13}-failure\.png$/)
-      assert.notEqual(owner, member)
-      assert.notEqual(failureScreenshotFile(id, 'k3v9q0x2mb', 'Web'), failureScreenshotFile(id, 'k3v9q0x2mb', 'web'))
-      assert.notEqual(owner, failureScreenshotFile(id, 'k3v9q0x2mb'))
-      assert.doesNotMatch(failureScreenshotFile(id, 'k3v9q0x2mb', '../../etc'), /\.\./)
+    test('no two files of a run share a name, even on a file system that ignores case', () => {
+      const title = testId('a.retest.ts', 'saves a task')
+      const names = [
+        // Two files, two describe blocks, two targets, a retry, a repeat and another share are each an attempt of their own.
+        failureScreenshotFile(title, 'k3v9q0x2mb'),
+        failureScreenshotFile(testId('b.retest.ts', 'saves a task'), 'k3v9q0x2mc'),
+        failureScreenshotFile(testId('a.retest.ts', testTitle('saves a task', ['owner'])), 'k3v9q0x2md'),
+        failureScreenshotFile(testId('a.retest.ts', testTitle('saves a task', ['member'])), 'k3v9q0x2me'),
+        failureScreenshotFile(title, 'Attempt'),
+        failureScreenshotFile(title, 'attempt'),
+        // One attempt's apps and targets.
+        ...[['web'], ['Web'], ['desktop', 'chrome'], ['desktop', 'chromium'], ['desktop', 'Chrome'], ['desktop-chrome'], ['web/popup-1'], ['../../etc']].map(([app, target]) => failureScreenshotFile(title, 'k3v9q0x2mb', app, target)),
+      ]
+      assert.equal(new Set(names.map((name) => name.toLowerCase())).size, names.length, names.join('\n'))
+      for (const name of names) assert.equal(name, name.toLowerCase())
+      assert.doesNotMatch(failureScreenshotFile(title, 'k3v9q0x2mb', '../../etc'), /\.\./)
+    })
+
+    test('names are safe on Windows, macOS and Linux', () => {
+      const titles = ['CON', 'aux.', 'nul', 'a:b*c?d"e<f>g|h', 'ends with a dot.', 'ends with a space ', '../../etc/passwd', 'C:\\Windows\\System32', 'Café déjà vu', '']
+      for (const title of titles) {
+        for (const [app, target] of [[], ['web'], ['LPT1', 'COM1.'], ['a:b', ' x ']]) {
+          for (const path of [failureScreenshotFile(testId('tests/x.retest.ts', title), 'k3v9q0x2mb', app, target), diagnosticsFile(testId('tests/x.retest.ts', title), 'k3v9q0x2mb', app, target), stepFile(testId('tests/x.retest.ts', title), 'k3v9q0x2mb', 'steps.json')]) {
+            assert.equal(referenceProblem(path), undefined, path)
+            for (const part of path.split('/')) {
+              assert.match(part, /^[a-z0-9][a-z0-9_-]*(\.[a-z]+)?$/, path)
+              assert.doesNotMatch(part.split('.')[0] ?? '', /^(con|prn|aux|nul|com\d|lpt\d)$/, path)
+            }
+          }
+        }
+      }
     })
 
     test('app servers and further browsers each get a log of their own', () => {
@@ -1021,22 +1049,6 @@ describe('desktop legacy record', () => {
       const { process: identity } = await fixture(t, gone)
       assert.equal(await processRuns({ pid: identity.pid, startedAt: 'old-zone start' }), gone ? false : undefined)
     })
-    test(`legacy local install generation whose PID is ${gone ? 'absent is passed over' : 'present is refused by file'}`, async t => {
-      const { root, process: identity } = await fixture(t, gone)
-      const machine = await readMachine({ platform: process.platform })
-      assert.ok(machine.ok)
-      const folder = join(root, 'install.lock')
-      const file = join(folder, '1.json')
-      await mkdir(folder)
-      const original = JSON.stringify({ version: 1, token: 'legacy', machine: machine.machine.id, host: machine.machine.host, pid: identity.pid, start: 123456, since: new Date().toISOString(), command: identity.command })
-      await writeFile(file, original)
-      const taken = await takeInstallLock(folder)
-      try {
-        assert.equal(taken.ok, gone, taken.ok ? '' : taken.message)
-        if (gone) assert.ok(existsSync(join(folder, '2.json')))
-        else { assert.ok(!taken.ok && taken.message.includes(file)); assert.equal(await readFile(file, 'utf8'), original) }
-      } finally { if (taken.ok) await taken.release() }
-    })
   }
 
   for (const reader of ['native', 'media', 'install'] as const) {
@@ -1065,27 +1077,11 @@ describe('desktop legacy record', () => {
     })
   }
 
-  for (const gone of [true, false]) {
-    test(`pre-machine-tag local install generation with a string start and ${gone ? 'absent' : 'present'} PID follows the absence rule`, async t => {
-      const { root, process: identity } = await fixture(t, gone)
-      const folder = join(root, 'install.lock')
-      const file = join(folder, '1.json')
-      await mkdir(folder)
-      await writeFile(file, JSON.stringify({ version: 1, token: 'legacy-local', pid: identity.pid, startedAt: 'old-zone start', command: identity.command }))
-      const taken = await takeInstallLock(folder)
-      try {
-        assert.equal(taken.ok, gone)
-        if (!gone) assert.ok(!taken.ok && taken.message.includes(file))
-        else assert.ok(existsSync(join(folder, '2.json')))
-      } finally { if (taken.ok) await taken.release() }
-    })
-  }
-
   test('an absent foreign install holder is never treated as a gone local holder', async t => {
     const { root, process: identity } = await fixture(t, true)
     const folder = join(root, 'install.lock')
     await mkdir(folder)
-    await writeFile(join(folder, '1.json'), JSON.stringify({ version: 1, token: 'foreign', machine: 'another boot namespace', host: 'another host', pid: identity.pid, start: 'old-zone start', command: identity.command }))
+    await writeFile(join(folder, '1.json'), JSON.stringify({ version: 2, token: 'foreign', machine: 'another boot namespace', host: 'another host', pid: identity.pid, start: { clock: 'utc-seconds', value: 1 }, since: new Date().toISOString(), command: identity.command }))
     const taken = await takeInstallLock(folder)
     try { assert.equal(taken.ok, false) } finally { if (taken.ok) await taken.release() }
     assert.ok(!existsSync(join(folder, '2.json')))
@@ -1093,8 +1089,8 @@ describe('desktop legacy record', () => {
 
   test('a media sweep refuses a present legacy owner by its exact events file and safe removal condition', async () => {
     const root = tempProject({
-      'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`,
-      'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})`,
+      'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`,
+      'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})`,
     })
     const previous = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fakeMediaStarter().start })
     const current = newRunFolder()
@@ -1501,5 +1497,10 @@ describe('install compiler errors', () => {
     for (const version of ['rustc 1.81.0', 'rustc 1.87.9', 'rustc 1.88.0-nightly', 'not rustc']) assert.equal(rustAtLeast(version, minimumSupervisorRust), false, version)
     assert.equal(rustAtLeast('rustc 1.88.0 (abc 2025-06-26)', minimumSupervisorRust), true)
     assert.equal(rustAtLeast('cargo 1.98.1 (abc 2026-09-30)', minimumSupervisorRust), true)
+  })
+
+  test("the package's supervisor source matches its pins under the digest supervisors installed by 0.3.0 to 0.6.0 recorded", async () => {
+    assert.equal(supervisorSourceDigest, '7790e5960f4247f8370a6b361d7f183b2b153f938c3a3fc091e723edd7f4e8a8')
+    assert.equal(await checkSupervisorSource(supervisorPackageRoot()), undefined)
   })
 })

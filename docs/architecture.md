@@ -1,6 +1,6 @@
 # Retest architecture
 
-How Retest is built, as of release 0.7.0. The [start guide](start.md) and [reference](reference/README.md) say what each part does for a test; this page says
+How Retest is built, as of release 2.0.0. The [start guide](start.md) and [reference](reference/README.md) say what each part does for a test; this page says
 where it lives and why it is split as it is.
 
 Retest owns its runner, test API, checks, trust rules, events and reports. Playwright 1.65.1, pinned exactly, is its one
@@ -43,7 +43,8 @@ src/
   store/        the run folder
   shared/       process ownership, paths and small helpers every part uses
   cli/          the commands: run, list, doctor, install, licences, init, inspect, report
-supervisor/     retest-supervisor, in Rust, for Windows
+crates/
+  supervisor/   retest-supervisor, in Rust, for Windows
 ```
 
 Dependencies point inward. The runner knows the driver contract and emits events; it never imports a driver's
@@ -64,7 +65,7 @@ alerts, which its sessions name.
 
 The Playwright driver serves Chromium, Chrome, Edge, Firefox, WebKit and Electron, each with a declaration of its own:
 Firefox lays no page out as a phone does, and WebKit on macOS takes no proxy. The native drivers keep their own waiting
-and matching this round.
+and matching.
 
 ## 4. A run
 
@@ -112,5 +113,5 @@ are judged only from evidence Retest captured, and have an inconclusive outcome.
 ## 8. Open source and Rehearsal
 
 The library, the drivers, the checks, the protocol and the local reports are Apache-2.0. Rehearsal is a separate product
-that consumes Retest through its public entries (`@rehearsal-labs/retest/runner` and `/protocol`); Retest never imports
+that consumes Retest through its public entries (`retest/runner` and `/protocol`); Retest never imports
 Rehearsal's code.

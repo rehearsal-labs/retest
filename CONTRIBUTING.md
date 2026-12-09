@@ -15,7 +15,7 @@ npm run build    # writes dist/, with the JSON Schemas of events and results
 
 Run the command line from source with `node --conditions=retest-source src/cli/main.ts`, or from the build with `node dist/cli/main.js`.
 
-You need Rust only to change `supervisor/`, which holds what Retest starts on Windows. It builds with Rust 1.88 or later. Run its tests with `cargo test` in its folder. The recording tests read videos back with ffmpeg and ffprobe, so install both.
+You need Rust only to change `crates/supervisor/`, which holds what Retest starts on Windows. It builds with Rust 1.88 or later. Run its tests with `cargo test` in its folder. The recording tests read videos back with ffmpeg and ffprobe, so install both.
 
 ## Run the checks
 
@@ -32,9 +32,9 @@ The integration tests launch real browsers and never skip a missing one:
 
 - `RETEST_TEST_BROWSER` is the first browser, or Google Chrome where macOS installs it.
 - `RETEST_TEST_SECOND_BROWSER` is a second, different Chromium build, such as Playwright's Chromium.
-- `RETEST_TEST_HEADLESS_SHELL` is Playwright's headless shell, which a headless `chromium()` target runs, and `RETEST_TEST_PLAYWRIGHT_CHROMIUM` Playwright's Chromium of the same release; the shell's comparison with Chromium runs when both are set. `node dist/cli/main.js install chromium` installs both, and `node scripts/ci/playwright-paths.ts` names them in CI. The Linux image and the macOS and Windows CI set both.
+- `RETEST_TEST_HEADLESS_SHELL` is Playwright's headless shell, which a headless `chromium()` target runs, and `RETEST_TEST_PLAYWRIGHT_CHROMIUM` Playwright's Chromium of the same release; the shell's comparison with Chromium runs when both are set. `node dist/cli/main.js install --headed chromium` installs both, and `node scripts/ci/playwright-paths.ts` names them in CI. The Linux image and the macOS and Windows CI set both.
 - The Firefox and WebKit files run Playwright's Firefox and WebKit, which `node dist/cli/main.js install firefox webkit` installs.
-- On Windows, the integration files also need the supervisor: run `node dist/cli/main.js install supervisor`, or set `RETEST_SUPERVISOR_BINARY` to a build of `supervisor/`.
+- On Windows, the integration files also need the supervisor: run `node dist/cli/main.js install supervisor`, or set `RETEST_SUPERVISOR_BINARY` to a build of `crates/supervisor/`.
 - The iOS simulator and macOS files need Xcode, the simulator runtime, Automation Mode and Screen Recording. They put windows on your screen, so leave the desktop alone while they run.
 
 Run one file with:
@@ -57,7 +57,7 @@ Keep real browser and process checks for the signals themselves. Record elapsed 
 
 ## Rules every change keeps
 
-- **No new runtime dependencies.** Playwright 1.65.1, pinned exactly, is Retest's one runtime npm package, and drives every browser. The AI SDK packages and agent-device are optional peers. Do not add Puppeteer, Selenium, Vitest or another test framework, even as an internal helper.
+- **No new runtime dependencies.** Playwright 1.65.1, pinned exactly, is Retest's one runtime npm package, and drives every browser. The AI SDK packages and agent-device are optional peers. Do not add another browser library or test framework, even as an internal helper.
 - **Nothing is claimed before it runs.** A browser, a platform or a behaviour counts as working only after a test exercised it on the real target. A mock proves a protocol unit, nothing more. Write down what ran, and on what.
 - **Checks look again. Actions never repeat.** An assertion keeps reading until its deadline. An action is sent once. An action whose outcome is unknown is reported as unknown, never sent again.
 - **A passing test keeps its meaning.** Never remove, loosen or skip an assertion to make a test pass.

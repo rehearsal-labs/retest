@@ -120,7 +120,7 @@ export function settle(answer: CheckedAnswer, criteria: readonly Criterion[], ev
  *
  * @example incompleteReason(['shown'], evidence)
  */
-export function incompleteReason(capped: readonly string[], incomplete: readonly HeldEvidence[]): string {
+function incompleteReason(capped: readonly string[], incomplete: readonly HeldEvidence[]): string {
   const named = capped.map((id) => JSON.stringify(id)).join(', ')
   const sequences = incomplete.map((held) => `${held.record.id}: ${held.record.reason ?? 'frames are missing'}`).join(' ')
   return `The judge passed ${named}, but it did not see every frame of the interval, so Retest leaves ${capped.length === 1 ? 'it' : 'them'} undecided. ${sequences}`
@@ -131,7 +131,7 @@ export function incompleteReason(capped: readonly string[], incomplete: readonly
  *
  * @example absenceReason(['calm'])
  */
-export function absenceReason(ruled: readonly string[]): string {
+function absenceReason(ruled: readonly string[]): string {
   const named = ruled.map((id) => JSON.stringify(id)).join(', ')
   return `Frames of a recording are samples and cannot prove an absence. A failure of an absence criterion must cite a seen frame showing the forbidden content. Retest leaves ${named} undecided. Prove an absence with an assertion or a recorded event instead.`
 }

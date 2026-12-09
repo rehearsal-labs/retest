@@ -20,8 +20,8 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { DesktopLock, takeDesktopLock } from '../../src/native/desktop-lock.ts'
 import { freeOnLoopback, freePort, selectedXcodebuild, watchExecutor, xcodebuildShim } from '../../src/native/executor-process.ts'
-import { ensureExecutorBuild, facebookBsdHeader, folderChecksum, nativePins, pinKey, readBuildRecord } from '../../src/native/executors.ts'
-import { commandOf, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, readProcessTable, runCommand, systemTools, terminationGraceMs } from '../../src/native/processes.ts'
+import { ensureExecutorBuild, facebookBsdHeader, folderChecksum, nativePins, pinKey, readBuildRecord, testedToolchains } from '../../src/native/executors.ts'
+import { commandOf, endProblem, endRecorded, exitHooks, killRecordedNow, listProcesses, offExit, OwnedProcess, processExists, readProcessTable, runCommand, systemTools, terminationGraceMs } from '../../src/native/processes.ts'
 import { NativeError } from '../../src/native/session.ts'
 import { makeOwnedFolder, sweepOwnedFolders } from '../../src/native/temporary-folders.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
@@ -218,26 +218,26 @@ describe('native processes', () => {
   })
 
   test('a synchronous process-start failure answers exit 127 without claiming ownership or starting input', macDriver, async (t) => {
-    const before = process.listenerCount('exit')
+    const before = exitHooks.size
     t.mock.method(childProcess, 'spawn', () => { throw new Error('spawn ENOMEM') })
     syncBuiltinESMExports()
     t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
     const result = await runCommand('/bin/echo', ['must not run'], { timeoutMs: 1000 })
     assert.deepEqual(result, { code: 127, signal: null, stdout: '', stderr: 'spawn ENOMEM', timedOut: false, stopped: false, started: false, cleanupProblems: [] })
-    assert.equal(process.listenerCount('exit'), before, 'a process that never started has no ownership exit hook')
+    assert.equal(exitHooks.size, before, 'a process that never started has no ownership exit hook')
   })
 
   test('a long-running process stops its recorded descendants, and its exit hook goes with them', macDriver, async (t) => {
     const tool = await grandchildTool(t)
-    const before = process.listenerCount('exit')
+    const before = exitHooks.size
     const owned = await OwnedProcess.start({ command: tool.path, args: [], logFile: join(dirname(tool.path), 'log', 'process.log') })
-    assert.equal(process.listenerCount('exit'), before + 1)
+    assert.equal(exitHooks.size, before + 1)
     assert.equal(await startedBefore(tool, owned.exited), 'started', 'the tool started its grandchild before it ended')
     const grandchild = await tool.grandchild()
     assert.deepEqual(await owned.stop(0), [])
     assert.notEqual(owned.exit, undefined)
     assert.equal(processExists(grandchild), false)
-    assert.equal(process.listenerCount('exit'), before)
+    assert.equal(exitHooks.size, before)
   })
 
   test('a tool sees neither hidden variables nor an inherited TEST_RUNNER_ variable, and sees what it is given', macDriver, async (t) => {
@@ -347,11 +347,11 @@ describe('native processes', () => {
   test('a process group that ends on its own takes its exit hook with it', macDriver, async (t) => {
     const folder = await mkdtemp(join(tmpdir(), 'retest-native-processes-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
-    const before = process.listenerCount('exit')
+    const before = exitHooks.size
     const owned = await OwnedProcess.start({ command: '/bin/sh', args: ['-c', 'exit 0'], logFile: join(folder, 'process.log') })
     await owned.waitForExit(5000)
-    for (let tries = 0; tries < 50 && process.listenerCount('exit') > before; tries += 1) await sleep(20)
-    assert.equal(process.listenerCount('exit'), before, 'no hook is left to signal a group id that is gone')
+    for (let tries = 0; tries < 50 && exitHooks.size > before; tries += 1) await sleep(20)
+    assert.equal(exitHooks.size, before, 'no hook is left to signal a group id that is gone')
   })
 
   test('malformed recorded pids and blank commands permit no reading or destructive signal', async (t) => {
@@ -463,7 +463,7 @@ describe('native processes', () => {
     const state = { processes: options.initialAbsent === true || options.initialReadFails === true ? [] : [root, descendant], failRead: false }
     const signals: { pid: number; signal: NodeJS.Signals | 0 }[] = []
     let first = true
-    const before = new Set(process.listeners('exit'))
+    const before = new Set(exitHooks)
     const logFile = join(folder, 'output.log')
     const owned = new OwnedProcess(child, logFile, openSync(logFile, 'a', 0o600), {
       command: '/owned/executor', args: [], logFile, temporaryFolders: [temporary],
@@ -477,7 +477,7 @@ describe('native processes', () => {
         signal: (pid, signal) => { signals.push({ pid, signal }) },
       },
     })
-    const [hook, removeHook] = process.listeners('exit').filter((listener) => !before.has(listener))
+    const [hook, removeHook] = [...exitHooks].filter((listener) => !before.has(listener))
     assert.ok(hook)
     assert.ok(removeHook)
     let closed = false
@@ -507,11 +507,11 @@ describe('native processes', () => {
   test('native exit cleanup reads ownership again and never signals a changed descendant or a numeric group', async (t) => {
     const fake = await fakeOwnedProcess(t)
     fake.state.failRead = true
-    fake.hook(0)
+    fake.hook()
     assert.deepEqual<typeof fake.signals>(fake.signals, [], 'a failed host reading authorizes no exit-hook signal')
     fake.state.failRead = false
     fake.state.processes = [fake.root, { ...fake.descendant, startedAt: 'another-birth' }]
-    fake.hook(0)
+    fake.hook()
     assert.deepEqual(fake.signals, [{ pid: fake.root.pid, signal: 'SIGKILL' }])
     assert.ok(fake.signals.every((entry) => entry.pid > 0), 'each signal addresses a verified positive pid')
   })
@@ -625,7 +625,7 @@ describe('native processes', () => {
     const problems = await fake.owned.finishOutput(1)
     assert.match(problems.join(' '), /remain|ownership could not be verified/)
     assert.equal(await readFile(join(fake.temporary, 'fixture'), 'utf8'), 'retained fixture')
-    fake.hook(0)
+    fake.hook()
     assert.deepEqual(fake.signals, [], 'group membership is never signal authority')
     fake.state.processes = []
     await fake.waitClosed()
@@ -851,7 +851,7 @@ describe('native processes', () => {
   test('the exit hook deletes the temporary output even while members of the group remain', async (t) => {
     const fake = await fakeOwnedProcess(t)
     fake.state.processes = [fake.root, fake.descendant, { ...fake.descendant, pid: fake.descendant.pid + 1, parentPid: 1, startedAt: 'unrecorded-birth' }]
-    fake.removeHook(0)
+    fake.removeHook()
     assert.equal(await readFile(join(fake.temporary, 'fixture'), 'utf8').catch(() => 'absent'), 'absent')
   })
 
@@ -931,7 +931,7 @@ describe('native processes', () => {
     const calls: string[] = []
     let cleaning = false
     const logFile = join(folder, 'output.log')
-    const before = new Set(process.listeners('exit'))
+    const before = new Set(exitHooks)
     const owned = new OwnedProcess(child, logFile, openSync(logFile, 'a', 0o600), {
       command: '/owned/executor', args: [], logFile,
       ownershipSystem: {
@@ -957,7 +957,7 @@ describe('native processes', () => {
     } finally {
       cleaning = false; entries = []
       if (child.exitCode === null) { Object.defineProperty(child, 'exitCode', { value: 0, configurable: true }); child.emit('exit', 0, null); child.emit('close', 0, null) }
-      for (const hook of process.listeners('exit')) if (!before.has(hook)) process.off('exit', hook)
+      for (const hook of [...exitHooks]) if (!before.has(hook)) offExit(hook)
       await owned.finishOutput(1000)
     }
   })
@@ -1514,8 +1514,8 @@ describe('native executors', { concurrency: 4 }, () => {
     return { webdriveragent, mac2 }
   }
 
-  function ensure(fake: FakeTools, options: { readonly executor: 'webdriveragent' | 'mac2'; readonly sources: { readonly webdriveragent: string; readonly mac2: string }; readonly adoptFrom?: readonly string[] }): ReturnType<typeof ensureExecutorBuild> {
-    return ensureExecutorBuild({ ...options, pins: testPins, cacheRoot: join(fake.root, 'cache'), logFile: join(fake.root, 'build.log'), timeoutMs: 30_000, tools: fake.tools, architecture: 'arm64' })
+  function ensure(fake: FakeTools, options: { readonly executor: 'webdriveragent' | 'mac2'; readonly sources: { readonly webdriveragent: string; readonly mac2: string }; readonly adoptFrom?: readonly string[]; readonly timeoutMs?: number }): ReturnType<typeof ensureExecutorBuild> {
+    return ensureExecutorBuild({ ...options, pins: testPins, cacheRoot: join(fake.root, 'cache'), logFile: join(fake.root, 'build.log'), timeoutMs: options.timeoutMs ?? 30_000, tools: fake.tools, architecture: 'arm64' })
   }
 
   async function builds(fake: FakeTools): Promise<number> {
@@ -1528,13 +1528,31 @@ describe('native executors', { concurrency: 4 }, () => {
     return fake
   }
 
-  test('the pin is the tested set the Phase 1 record names', () => {
+  test('the pin names the tested toolchain', () => {
     assert.deepEqual(nativePins.toolchain.xcode, { version: '26.5', build: '17F42' })
     assert.deepEqual(nativePins.toolchain.iosRuntimes, [{ version: '26.5', build: '23F77' }])
     assert.equal(nativePins.executors.webdriveragent.commit, '9d1d17ddb59e6097ddc3324b23ca9f4174507b12')
     assert.equal(nativePins.executors.mac2.commit, 'f38257191fa9f273a684f6a9c8c2b16d1272bd09')
     assert.equal(nativePins.executors.webdriveragent.licenses[0]?.sha256, 'd9910c6ba5e4c29ae415ee3ce875c9e18a60d8bc4d7fe2c2d104db2a718b1bb4')
     assert.equal(nativePins.executors.mac2.licenses[0]?.sha256, 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4')
+  })
+
+  test('on Xcode 27.0 WebDriverAgent builds into a folder of its own, and the macOS runner is refused with the Xcode to install', darwinOnly, async (t) => {
+    assert.deepEqual(testedToolchains(nativePins.toolchain, 'webdriveragent').map(({ xcode, sdkVersion }) => [xcode.build, sdkVersion]), [['17F42', '26.5'], ['27A266a', '27.0']])
+    assert.deepEqual(testedToolchains(nativePins.toolchain, 'mac2').map(({ xcode }) => xcode.build), ['17F42'])
+    const fake = await setUp(t, { xcodeVersion: '27.0', xcodeBuild: '27A266a' })
+    const source = await sources(fake)
+    const built = await ensure(fake, { executor: 'webdriveragent', sources: source })
+    assert.ok(built.ok, built.ok ? '' : built.failure.message)
+    if (!built.ok) return
+    const later = testedToolchains(testPins.toolchain, 'webdriveragent').at(-1)
+    assert.ok(later !== undefined)
+    assert.deepEqual([built.action, built.build.xcode, built.build.sdk], ['built', { version: '27.0', build: '27A266a' }, 'iphonesimulator27.0'])
+    assert.ok(built.folder.endsWith(`webdriveragent-16.13.6-${pinKey(testPins.executors.webdriveragent, later, 'arm64')}`))
+    assert.notEqual(pinKey(testPins.executors.webdriveragent, later, 'arm64'), pinKey(testPins.executors.webdriveragent, testPins.toolchain, 'arm64'))
+    const mac = await ensure(fake, { executor: 'mac2', sources: source })
+    assert.equal(!mac.ok && mac.failure.message, 'The macOS runner is pinned to Xcode 26.5 (17F42) and this Mac has Xcode 27.0 (27A266a). It uses XCTest internals, so only a tested Xcode build is used. Install Xcode 26.5 (17F42) and select it with xcode-select.')
+    assert.equal(await builds(fake), 1, 'nothing was built for the macOS runner')
   })
 
   test('a build key changes with anything that changes the build and with nothing else', () => {
@@ -1662,19 +1680,25 @@ describe('native executors', { concurrency: 4 }, () => {
     return { end }
   }
 
-  test('a build another live process holds is refused; a lock its dead holder left is taken over', darwinOnly, async (t) => {
+  test('a build another live process holds is waited for, and refused when it is held past the build\'s time; a lock its dead holder left is taken over', darwinOnly, async (t) => {
     const fake = await setUp(t)
     const source = await sources(fake)
     const folder = join(fake.root, 'cache', `webdriveragent-16.13.6-${pinKey(testPins.executors.webdriveragent, testPins.toolchain, 'arm64')}`)
     await mkdir(folder, { recursive: true })
     const holder = await lockHolder(t, join(folder, 'build.lock'))
-    const held = await ensure(fake, { executor: 'webdriveragent', sources: source })
+    const held = await ensure(fake, { executor: 'webdriveragent', sources: source, timeoutMs: 300 })
     assert.match(!held.ok ? held.failure.message : '', /Another process holds the build lock .*build\.lock: it is building this executor/)
     assert.equal(await builds(fake), 0, 'nothing was built while the lock was held')
+    // A second start of the same executor, as two iOS targets of one run start at once, waits for the first.
+    const waiting = ensure(fake, { executor: 'webdriveragent', sources: source })
+    await sleep(300)
+    assert.equal(await builds(fake), 0)
     await holder.end()
+    const waited = await waiting
+    assert.equal(waited.ok && waited.action, 'built')
     await writeFile(join(folder, 'build.lock'), '999999')
     const taken = await ensure(fake, { executor: 'webdriveragent', sources: source })
-    assert.equal(taken.ok && taken.action, 'built')
+    assert.equal(taken.ok && taken.action, 'reused')
   })
 
   test('a build lock whose file is still empty, as a holder leaves it before writing anything, is never taken over', darwinOnly, async (t) => {
@@ -1684,7 +1708,7 @@ describe('native executors', { concurrency: 4 }, () => {
     await mkdir(folder, { recursive: true })
     await lockHolder(t, join(folder, 'build.lock'))
     assert.equal(await readFile(join(folder, 'build.lock'), 'utf8'), '')
-    const held = await ensure(fake, { executor: 'webdriveragent', sources: source })
+    const held = await ensure(fake, { executor: 'webdriveragent', sources: source, timeoutMs: 1000 })
     assert.equal(held.ok, false)
     assert.equal(await builds(fake), 0)
   })

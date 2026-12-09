@@ -3,6 +3,7 @@ import type { CommandResult, Observation, PageCommand } from '../protocol/comman
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { describeMatches } from '../protocol/commands.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../protocol/option-choices.ts'
@@ -11,15 +12,14 @@ import { shorten } from '../protocol/text.ts'
 import { wordedAnswer } from './rule-facts.ts'
 import { tapOf } from './touch-pointer.ts'
 
-// What the runner does before every action, once for every driver that leaves it the look (SURFACE part 5,
-// "Who does what"). It looks through the driver's own look, the one a check uses, until each element the action names
-// matches exactly one element: several fail at once as `ambiguous`, none fails as `not_found` once the time is up, and
-// nothing is sent meanwhile. While a document is on its way, it does not look (C-054). It judges, from the same look,
-// what R7 asks of the element before input: a key needs an element a person could reach. Then the action goes to the
-// driver with what is left of its time, and Playwright's own wait runs inside it (V5). Every refusal here is worded
-// here, once; the words are those the drivers gave before the look moved up, so a test reads the same failure. On a page
-// that offers element identity, the look at the action's own element is keyed and the action is pinned to that key, so
-// the input reaches the element the runner judged or nothing.
+// What the runner does before every action, once for every driver that leaves it the look. It looks through the
+// driver's own look, the one a check uses, until each element the action names matches exactly one element: several
+// fail at once as `ambiguous`, none fails as `not_found` once the time is up, and nothing is sent meanwhile. While a
+// document is on its way, it does not look. It judges, from the same look, what R7 asks of the element before input: a
+// key needs an element a person could reach. Then the action goes to the driver with what is left of its time, and
+// Playwright's own wait runs inside it. Every refusal is worded here, once, so a test reads the same failure on every
+// driver. On a page that offers element identity, the look at the action's own element is keyed and the action is
+// pinned to that key, so the input reaches the element the runner judged or nothing.
 
 /**
  * What the runner needs of a page to look before an action: its look, whether a document is on its way, whether it
@@ -28,7 +28,7 @@ import { tapOf } from './touch-pointer.ts'
 export type LookingPage = Pick<OwnedPage, 'execute' | 'openingDocument' | 'runnerLooks' | 'emulatesTouch' | 'lookToAct'> & Partial<Pick<ElementIdentity, 'dispatchTo'>>
 
 /** One action to look before: the page, the command, its time, the signal that stops it, and whether its page emulates a touch screen. */
-export type ActionLook = {
+type ActionLook = {
   readonly page: LookingPage
   readonly command: PageCommand
   readonly deadline: Deadline
@@ -40,7 +40,7 @@ export type ActionLook = {
  * The look before an action passed, whether the runner looked at all, and the key of the element the action is for when
  * the look was keyed; or why the action was refused, with nothing sent.
  */
-export type ActionLooked = { readonly ok: true; readonly looked: boolean; readonly key?: string } | { readonly ok: false; readonly failure: Failure }
+type ActionLooked = { readonly ok: true; readonly looked: boolean; readonly key?: string } | { readonly ok: false; readonly failure: Failure }
 
 const firstPauseMs = 20
 const longestPauseMs = 200
@@ -48,8 +48,9 @@ const longestPauseMs = 200
 /**
  * Looks before the action until every element it names matches exactly one element and R7 allows the input, within the
  * action's time, on a page whose driver leaves the look to the runner (`runnerLooks`). Any other page, and any action
- * that names no element, passes at once: the phone and Mac drivers look for themselves this round. A look the page fails, as one whose time ran out while a document was on its way, fails the action with the
- * look's own failure, and nothing is sent.
+ * that names no element, passes at once: the phone and Mac drivers look for themselves. A look the page fails, as one
+ * whose time ran out while a document was on its way, fails the action with the look's own failure, and nothing is
+ * sent.
  *
  * @example const looked = await lookBeforeAction({ page, command: { kind: 'click', locator }, deadline, signal, touch: false })
  */
@@ -66,7 +67,7 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
     let key: string | undefined
     for (const [index, { recipe }] of held.entries()) {
       // The action's own element is looked at keyed where the page can, so the action can be pinned to it; a drag's
-      // target is not pinned, and is looked at as before.
+      // target is not pinned, and gets a plain look.
       const keyed = index === 0 ? await page.lookToAct?.(recipe, deadline.commandTimeoutMs, signal) : undefined
       const answer = keyed?.result ?? (await page.execute({ kind: 'observe', locator: recipe }, deadline.commandTimeoutMs, signal))
       // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did. A
@@ -106,10 +107,10 @@ export async function sendAction(page: LookingPage, command: BrowserCommand, tim
 
 /**
  * How an action is sent outside a running test: the signal that stops it, and its token. Whether its page emulates a
- * touch screen is asked of the page, every time, so a caller such as the door's session passes
- * nothing for it; `touch` only says so for a page that cannot.
+ * touch screen is asked of the page, every time, so a caller such as an agent session passes nothing for it; `touch`
+ * only says so for a page that cannot.
  */
-export type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
+type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
 
 /**
  * `sendAction` for a caller that keeps how far the page's input got, as an agent session does: the page's own
@@ -161,7 +162,7 @@ export function toldInput(page: Pick<OwnedPage, 'runnerLooks'>, command: Browser
 /**
  * Sends an action the runner looked before, `send` handing the page what is left of the action's time and the key of the
  * element the look found, when it was keyed, and while the page answers that the element changed since the runner's look
- * (`stale`, nothing sent; SURFACE part 5), looks again and sends again within that time, pinned to what that look found.
+ * (`stale`, nothing sent), looks again and sends again within that time, pinned to what that look found.
  * The page's answer names the action's whole time. Once the time is up after a stale answer, the runner's own last look
  * says what it found: several elements, none, or one that kept changing.
  *
@@ -225,9 +226,9 @@ export function inWholeTime(result: CommandResult, handedMs: number, wholeMs: nu
 
 /**
  * Waits, within `deadline`, while the page says its main frame is on its way to another document: from the moment the
- * page asks for it until it commits or the browser gives it up (C-054, D97). The runner holds every look so, a check's,
- * an action's and a host check's, on every page that tells it; a page that does not, as a native app's, is looked at as
- * before. A look sent once the time is up while the page is still opening fails in the page's
+ * page asks for it until it commits or the browser gives it up. The runner holds every look so, a check's, an action's
+ * and a host check's, on every page that tells it; a page that does not, as a native app's, is looked at without
+ * waiting. A look sent once the time is up while the page is still opening fails in the page's
  * own words, which name the address it was opening. True when it waited at all.
  *
  * @example await awaitDocument(page, deadline, signal)
@@ -242,7 +243,7 @@ export async function awaitDocument(page: Pick<OwnedPage, 'openingDocument'>, de
 }
 
 /** An element an action names, and for a drag which end of it the element is. */
-export type HeldElement = { readonly recipe: LocatorRecipe; readonly role?: 'source' | 'target' }
+type HeldElement = { readonly recipe: LocatorRecipe; readonly role?: 'source' | 'target' }
 
 /**
  * The elements an action names, each of which must match exactly one element before the action goes: none for an
@@ -284,10 +285,10 @@ export function heldElements(command: PageCommand): HeldElement[] {
  * `described`, the verb with the element, as "Could not …" says it. A click on a page that emulates a touch screen is a
  * tap (R7), and is named as one.
  */
-export type ActionPhrase = { readonly verb: string; readonly described: string }
+type ActionPhrase = { readonly verb: string; readonly described: string }
 
 /**
- * The phrase of an action for its refusals, in the words the drivers used before the look moved into the runner.
+ * The phrase of an action for its refusals.
  *
  * @example actionPhrase({ kind: 'press', locator: { by: 'testId', value: 'field' }, key: 'Enter' }, false).described // "press Enter on getByTestId('field')"
  */
@@ -304,7 +305,7 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
     case 'scroll':
       return command.locator === undefined ? { verb: command.kind, described: `${command.kind} the page` } : on(command.kind, command.locator)
     case 'press': {
-      // Text typed on the page's keyboard is named by its length, never by its text (C-023).
+      // Text typed on the page's keyboard is named by its length, never by its text.
       const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
       return command.locator === undefined ? { verb, described: verb } : on(`${verb} on`, command.locator)
     }
@@ -329,10 +330,10 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
 }
 
 /** What one look before an action decided: the action may go, it is refused at once, or it waits for the next look. */
-export type LookJudgement = { readonly kind: 'ready' } | { readonly kind: 'refused'; readonly failure: Failure } | { readonly kind: 'waiting'; readonly failure: Failure }
+type LookJudgement = { readonly kind: 'ready' } | { readonly kind: 'refused'; readonly failure: Failure } | { readonly kind: 'waiting'; readonly failure: Failure }
 
 /** One look to judge: the action, its phrase, the elements it names, what the look saw of each, and the action's whole time. */
-export type JudgedLook = {
+type JudgedLook = {
   readonly command: PageCommand
   readonly phrase: ActionPhrase
   readonly held: readonly HeldElement[]
@@ -353,13 +354,14 @@ export function judgeLook({ command, phrase, held, observations, waitedMs }: Jud
   for (const [index, element] of held.entries()) {
     const count = observations[index]?.count ?? 0
     if (count <= 1) continue
-    if (drag) return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: ${describeLocator(element.recipe)} matches ${count} elements, and a locator must match exactly one. Retest did not drag.`, details: { element: element.role ?? 'source', count } } }
-    return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: it matches ${count} elements, and a locator must match exactly one. Retest did not ${phrase.verb} any of them.`, details: { count } } }
+    const matches = describeMatches(observations[index]?.items ?? [])
+    if (drag) return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: ${describeLocator(element.recipe)} matches ${count} elements, and a locator must match exactly one.${matches} Retest did not drag.`, details: { element: element.role ?? 'source', count } } }
+    return { kind: 'refused', failure: { class: 'ambiguous', message: `Could not ${phrase.described}: it matches ${count} elements, and a locator must match exactly one.${matches} Retest did not ${phrase.verb} any of them.`, details: { count } } }
   }
   const missing = held.findIndex((_element, index) => (observations[index]?.count ?? 0) === 0)
   if (missing !== -1) return { kind: 'waiting', failure: notFound({ phrase, element: held[missing], observation: observations[missing], drag, waitedMs }) }
   const [first] = observations
-  // R7: the focus goes, as a key does, only to an element a person could reach (C-070b).
+  // R7: the focus goes, as a key does, only to an element a person could reach.
   if ((command.kind === 'press' || command.kind === 'focus') && first !== undefined) {
     const unreachable = first.visible !== true ? 'visible' : first.enabled !== true ? 'enabled' : undefined
     if (unreachable !== undefined) return { kind: 'waiting', failure: keyUnreachable(phrase, unreachable, waitedMs) }
@@ -383,11 +385,11 @@ function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', wait
 /**
  * A look's failure as the action's: the page names a look as "read" and its locator, as in "Retest could not read
  * getByTestId('save'): the confirm dialog the test was given still holds the page", and the action it stood for is named
- * in its place, as the page named the action before the runner looked first. Anything else is kept as it is.
+ * in its place. Anything else is kept as it is.
  *
  * @example asActionFailure({ class: 'not_actionable', message: "Retest could not read getByTestId('save'): …" }, save, phrase).message // "Retest could not click getByTestId('save'): …"
  */
-export function asActionFailure(failure: Failure, recipe: LocatorRecipe, phrase: ActionPhrase): Failure {
+function asActionFailure(failure: Failure, recipe: LocatorRecipe, phrase: ActionPhrase): Failure {
   const looked = `read ${describeLocator(recipe)}`
   return failure.message.includes(looked) ? { ...failure, message: failure.message.replace(looked, phrase.described) } : failure
 }

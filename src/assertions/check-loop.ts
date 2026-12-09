@@ -8,19 +8,22 @@ import type { CheckRecord, LocatorCheckRecord, PageCheckRecord, PageLook } from 
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screenshot.ts'
 import type { Look } from './look-until.ts'
+import { recordedLimit } from '../protocol/aria-snapshot.ts'
+import { describeMatches } from '../protocol/commands.ts'
 import { elapsedMs } from '../protocol/deadline.ts'
-import { failure, truncateText } from '../protocol/failures.ts'
+import { failure, truncateText, withLocation } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
-import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor, pageCheck } from '../protocol/locator-checks.ts'
+import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
-import { pictureWaits, screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
+import { baselineHoldMs, pictureWaits, screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
 import { lookUntil } from './look-until.ts'
+import { pageCheckOf, sentDecided } from './sent-check.ts'
 
 /** A look a check sends: at a locator's elements, at the page, a layout measure, or a picture. */
-export type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
+type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
 
 /** An assertion as a check writes it, before the runner judges it again on the look it names. */
-export type CheckAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
+type CheckAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
 
 /**
  * One check of an app's page, as the test file's process asks for it: the matcher and its arguments, the element it was
@@ -61,7 +64,7 @@ type Looked = { attempts: number; timeoutMs: number }
 /**
  * How one kind of check looks and decides: the look it sends, what it reads from the answer, when it may stop looking,
  * whether what it saw passes, what its assertion says, and why it failed. `ambiguous` says a look found several
- * elements where the check needs one, which no later look is waited for (C-043), or an element the check is not made on
+ * elements where the check needs one, which no later look is waited for, or an element the check is not made on
  * at all. `delays` spaces its looks, as a picture's are.
  */
 type Plan<Observed> = {
@@ -91,7 +94,7 @@ export async function runCheck(request: CheckRequest, options: CheckOptions): Pr
   if (isLayoutCheck(check)) return runPlan(layoutPlan(check, locator), request, options)
   if (isPageCheck(check)) return runPlan(pagePlan(check), request, options)
   if (locator === undefined) throw new Error(`A ${check.matcher} check reached the check loop without its locator; checkShapeProblem refuses such a request first.`)
-  return runPlan(locatorPlan(check, locator), request, options)
+  return runPlan(locatorPlan(check, locator, options.time), request, options)
 }
 
 /**
@@ -146,35 +149,37 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
   if (passed) return { assertion: { type: 'assertion.passed', ...fields }, failure: undefined, soft: false }
   // Only the check's own verdict is softened; a page that could not be read stops the test as usual.
   if (stopped !== undefined) return { assertion: { type: 'assertion.failed', ...fields, failure: stopped }, failure: stopped, soft: false }
-  const unmet = withPlace(plan.unmet(last, { attempts, timeoutMs }), location)
+  const unmet = withLocation(plan.unmet(last, { attempts, timeoutMs }), location)
   return { assertion: { type: 'assertion.failed', ...fields, ...(request.soft ? { soft: true as const } : {}), failure: unmet }, failure: unmet, soft: request.soft }
 }
 
-function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Observation> {
+function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: RunTime): Plan<Observation> {
   const check = locatorCheck(record)
+  const limit = recordedLimit(record.matcher)
   // The one element a check is not made on at all, as an element that is not an image for toBeLoaded, by name.
   const refusedOn = (observation: Observation): string | undefined => (observation.count === 1 ? check.refused?.(observation, describeLocator(recipe)) : undefined)
-  // A check that needs a fact every look does not read asks its looks for it (C-049).
+  // A check that needs a fact every look does not read asks its looks for it.
   const facts = lookFactsFor(record)
+  const steady = record.matcher === 'toMatchAriaSnapshot' && !('text' in record) ? steadyTree(check.passes, time) : undefined
   return {
     command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true, ...(facts === undefined ? {} : { facts }) }),
     read: (result) => (result.kind === 'observe' ? result.observation : undefined),
-    settled: check.passes,
+    settled: steady === undefined ? check.passes : steady.settled,
     ambiguous: (observation) => (check.single && observation.count > 1) || refusedOn(observation) !== undefined,
-    passes: check.passes,
+    passes: steady === undefined ? check.passes : (observation) => check.passes(observation) && steady.isSteady(),
     described: (last) => ({
       matcher: check.matcher,
       locator: recipe,
-      expected: truncateText(check.expected),
-      actual: last === undefined ? null : nullableText(check.actual(last)),
+      expected: truncateText(check.expected, limit),
+      actual: last === undefined ? null : nullableText(check.actual(last), limit),
       ...(check.comparison === undefined ? {} : { comparison: check.comparison }),
     }),
     unmet: (last, { attempts, timeoutMs }) => {
       const named = describeLocator(recipe)
       const looked = lookedFor(attempts, timeoutMs)
       const details = {
-        expected: truncateText(check.expected),
-        received: last === undefined ? null : nullableText(check.actual(last)),
+        expected: truncateText(check.expected, limit),
+        received: last === undefined ? null : nullableText(check.actual(last), limit),
         attempts,
         timeoutMs,
         ...(check.comparison === undefined ? {} : { comparison: check.comparison }),
@@ -184,31 +189,66 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Ob
         return { ...failure('not_found', `${named} matched no element.${step === undefined ? '' : ` ${step}`} ${looked}`), details }
       }
       // Several matches end the check on the look that found them, so how long it looked says nothing.
-      if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.`), details }
+      if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.${describeMatches(last.items)}`), details }
       const refused = refusedOn(last)
       if (refused !== undefined) return { ...failure('unsupported', refused), details }
+      if (steady !== undefined && check.passes(last) && !steady.isSteady()) {
+        return { ...failure('check_failed', `The ARIA tree of ${named} kept changing and never settled for ${baselineHoldMs} ms, so no baseline was written. ${looked}`), details }
+      }
       return { ...failure('check_failed', `${check.mismatch(last, named)} ${looked}`), details }
     },
   }
 }
 
-// A look at the page holds its address and title, and the app's base URL a relative address is read against.
-function pagePlan(record: PageCheckRecord): Plan<PageLook> {
-  const check = pageCheck(record)
+// A tree a run writes as an ARIA baseline must have read the same for `baselineHoldMs`, so a page that shows a loading
+// state for a moment never writes that state. A tree that never holds still fails the check, and no baseline is written.
+function steadyTree(passes: (observation: Observation) => boolean, time: RunTime): { settled(observation: Observation): boolean; isSteady(): boolean } {
+  let held: { tree: string | undefined; since: number } | undefined
+  let isSteady = false
   return {
-    command: (after) => ({ kind: 'observePage', ...(after === undefined ? {} : { after }), check: true }),
+    settled: (observation) => {
+      if (!passes(observation)) {
+        held = undefined
+        isSteady = false
+        return false
+      }
+      const tree = observation.facts?.aria
+      if (held === undefined || held.tree !== tree) {
+        held = { tree, since: time.now() }
+        isSteady = false
+        return false
+      }
+      isSteady = time.now() - held.since >= baselineHoldMs
+      return isSteady
+    },
+    isSteady: () => isSteady,
+  }
+}
+
+// A look at the page holds its address and title, and the app's base URL a relative address is read against; for
+// toHaveSent, the requests sent too. Its negation judges what was sent without waiting for more, once a request it may
+// match by its answer has the answer.
+function pagePlan(record: PageCheckRecord): Plan<PageLook> {
+  const check = pageCheckOf(record)
+  const sent = record.matcher === 'toHaveSent' ? record : undefined
+  const decided = (look: PageLook): boolean => sent !== undefined && sentDecided(sent.request, sent.not === true, look)
+  return {
+    command: (after) => ({ kind: 'observePage', ...(after === undefined ? {} : { after }), check: true, ...(sent === undefined ? {} : { requests: sent.scope ?? 'page' }), ...(sent?.request.headers === undefined ? {} : { allHeaders: true }) }),
     read: (result) => {
       if (result.kind !== 'observePage') return undefined
       return result.baseUrl === undefined ? result.observation : { ...result.observation, baseUrl: result.baseUrl }
     },
-    settled: check.passes,
-    ambiguous: () => false,
+    settled: (look) => check.passes(look) && (sent?.not !== true || decided(look)),
+    ambiguous: decided,
     passes: check.passes,
     described: (last) => ({ matcher: check.matcher, expected: truncateText(check.expected), actual: last === undefined ? null : nullableText(check.actual(last)), comparison: check.comparison }),
     unmet: (last, { attempts, timeoutMs }) => {
       if (last === undefined) return noLook(timeoutMs)
       const details = { expected: truncateText(check.expected), received: nullableText(check.actual(last)), attempts, timeoutMs, comparison: check.comparison }
-      return { ...failure('check_failed', `${check.mismatch(last)} ${lookedFor(attempts, timeoutMs)}`), details }
+      // A check decided by one look did not wait, so it says nothing of looking again.
+      const looked = decided(last) ? '' : ` ${lookedFor(attempts, timeoutMs)}`
+      const [first, ...lines] = check.mismatch(last).split('\n')
+      return { ...failure('check_failed', [`${first}${looked}`, ...lines].join('\n')), details }
     },
   }
 }
@@ -296,10 +336,6 @@ function noLook(timeoutMs: number): Failure {
   return failure('timeout', `The page answered no look within ${timeoutMs} ms.`)
 }
 
-function withPlace(problem: Failure, location: SourceLocation | undefined): Failure {
-  return location === undefined ? problem : { ...problem, location }
-}
-
-export function nullableText(text: string | null): TruncatedText | null {
-  return text === null ? null : truncateText(text)
+export function nullableText(text: string | null, limit?: number): TruncatedText | null {
+  return text === null ? null : truncateText(text, limit)
 }

@@ -151,7 +151,7 @@ describe('target drivers and doctor', () => {
 
     test('a web app whose only target has a typo reports the typo alone, and nothing of its kind', () => {
       const typo = { apps: { web: { baseUrl: 'http://127.0.0.1:4173', targets: { chrome: { browser: 'chrome', headles: false } } } } }
-      assert.equal(problems(typo), `${path}: apps.web.targets.chrome.headles: unknown key`)
+      assert.equal(problems(typo), `${path}: apps.web.targets.chrome.headles: unknown key. Did you mean headless?`)
     })
 
     test('a native target takes no browser settings, and needs its app, device and runtime', () => {
@@ -177,7 +177,7 @@ describe('target drivers and doctor', () => {
   // WebKit runs on the Playwright driver, so its attempts are not refused at planning: one whose program is missing fails
   // its setup by name, as a native app with no bundle does, and nothing stands in for it.
   describe('a run refuses at planning each attempt whose target has no driver yet', async () => {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -189,7 +189,7 @@ export default defineConfig({
   defaultApp: 'web',
 })
 `
-    const tests = `import { expect, test } from '@rehearsal-labs/retest'
+    const tests = `import { expect, test } from 'retest'
 
 test('runs on Chromium', async ({ page }) => {
   await page.goto('/tasks')
@@ -270,7 +270,7 @@ for (const app of ['webkit', 'iphone', 'mac'] as const) {
     // A WebKit app's start command runs as a web app's does, beside the browser it asks for; here the server never answers,
     // and that is the failure, whatever became of the browser.
     test('a WebKit app’s start command runs as a web app’s does, and a server that never answers is the failure', async () => {
-      const config = `import { defineConfig } from '@rehearsal-labs/retest'
+      const config = `import { defineConfig } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -278,7 +278,7 @@ export default defineConfig({
   },
 })
 `
-      const tests = `import { test } from '@rehearsal-labs/retest'
+      const tests = `import { test } from 'retest'
 
 test('syncs on WebKit', async () => {})
 `
@@ -292,10 +292,10 @@ test('syncs on WebKit', async () => {})
       assert.deepEqual([record.browsers.length, record.result.browser], [0, null])
     })
 
-    // Native apps are no longer refused, so their start command runs as a web app's does: inside the attempt's lease,
+    // A native app's start command runs as a web app's does: inside the attempt's lease,
     // before the app it serves, which does not start once its server fails.
     test('a native app’s start command runs inside its lease, before its app, and a server that never answers is the failure', nativeApps, async () => {
-      const config = `import { defineConfig } from '@rehearsal-labs/retest'
+      const config = `import { defineConfig } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -303,7 +303,7 @@ export default defineConfig({
   },
 })
 `
-      const tests = `import { test } from '@rehearsal-labs/retest'
+      const tests = `import { test } from 'retest'
 
 test('syncs on the Mac', async () => {})
 `
@@ -322,7 +322,7 @@ test('syncs on the Mac', async () => {})
     // On Windows the macOS app is refused at planning, so the start command its app names is never run, and a web test of
     // the same config runs.
     test('on Windows a native app’s start command never runs: the app is refused by its key, and the web test beside it runs', { skip: windowsOnly('the refusal reads the machine it runs on') }, async () => {
-      const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -332,7 +332,7 @@ export default defineConfig({
   defaultApp: 'web',
 })
 `
-      const tests = `import { expect, test } from '@rehearsal-labs/retest'
+      const tests = `import { expect, test } from 'retest'
 
 test('runs on Chromium', async ({ page }) => {
   await page.goto('/tasks')
@@ -358,14 +358,14 @@ test('syncs on the Mac', { apps: ['mac'] }, async () => {})
     // A test on a web app and a WebKit app readies each in the order the test names them: here Chromium, then WebKit, whose
     // missing program keeps the test from running; the browser launched for the web app is closed.
     test('a test on a web app and a WebKit app whose program is missing readies Chromium, fails at WebKit, and closes the browser it launched', async () => {
-      const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }), webkit: { browser: 'webkit', executablePath: 'no-webkit-build', baseUrl: 'http://127.0.0.1:4173' } },
   defaultApp: 'web',
 })
 `
-      const tests = `import { test } from '@rehearsal-labs/retest'
+      const tests = `import { test } from 'retest'
 
 test('creates on Chromium, checks on WebKit', { apps: ['web', 'webkit'] }, async () => {})
 `
@@ -382,14 +382,14 @@ test('creates on Chromium, checks on WebKit', { apps: ['web', 'webkit'] }, async
     // A native app has a driver now, so a test on a web app and a native app takes its lease and makes each app ready in
     // the order the test names them: here Chromium, then the Mac app, whose missing bundle keeps the test from running.
     test('a test on a web app and a native app takes its lease, then readies each app in turn, and closes the browser it launched', nativeApps, async () => {
-      const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }), mac: { platform: 'macos', appPath: 'build/Tasks.app' } },
   defaultApp: 'web',
 })
 `
-      const tests = `import { test } from '@rehearsal-labs/retest'
+      const tests = `import { test } from 'retest'
 
 test('creates on the web, checks on the Mac', { apps: ['web', 'mac'] }, async () => {})
 `
@@ -408,14 +408,14 @@ test('creates on the web, checks on the Mac', { apps: ['web', 'mac'] }, async ()
     // A WebKit target's attempts are real attempts of their own target and take that target's share of the browsers; a
     // WebKit target whose program is missing launches none of them, and Chromium's tests still pass in theirs.
     test('a WebKit target whose program is missing takes its own share of the browsers, launches none, and Chromium’s tests still pass', async () => {
-      const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }), webkit: { browser: 'webkit', executablePath: 'no-webkit-build', baseUrl: 'http://127.0.0.1:4173' } },
   defaultApp: 'web',
 })
 `
-      const tests = `import { expect, test } from '@rehearsal-labs/retest'
+      const tests = `import { expect, test } from 'retest'
 
 test('runs on Chromium', async ({ page }) => {
   await page.goto('/tasks')
@@ -436,7 +436,7 @@ for (const name of ['one', 'two', 'three']) test(\`runs on WebKit \${name}\`, { 
   })
 
   describe('a setup only refused tests need', () => {
-    const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig, env } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -452,7 +452,7 @@ export default defineConfig({
   states: ['signed-in'],
 })
 `
-    const setup = `import { expect, secret, test } from '@rehearsal-labs/retest'
+    const setup = `import { expect, secret, test } from 'retest'
 
 test.setup('signed-in', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/login')
@@ -460,11 +460,11 @@ test.setup('signed-in', { apps: ['web'] }, async ({ web }) => {
   await expect(web.getByTestId('missing')).toBeVisible()
 })
 `
-    const sync = `import { test } from '@rehearsal-labs/retest'
+    const sync = `import { test } from 'retest'
 
 test('syncs', { apps: ['web', 'webkit'], state: { web: 'signed-in' } }, async () => {})
 `
-    const syncOnMac = `import { test } from '@rehearsal-labs/retest'
+    const syncOnMac = `import { test } from 'retest'
 
 test('syncs on the Mac', { apps: ['web', 'mac'], state: { web: 'signed-in' } }, async () => {})
 `
@@ -636,10 +636,10 @@ describe('planning refusals', () => {
 
   describe('in a run', () => {
     test('a test of two macOS apps is not run, by name, and nothing starts for it', nativeApps, async () => {
-      const config = `import { defineConfig } from '@rehearsal-labs/retest'
+      const config = `import { defineConfig } from 'retest'
 export default defineConfig({ apps: { desk: { platform: 'macos', appPath: '/fixture/TaskDesk.app' }, notes: { platform: 'macos', appPath: '/fixture/Notes.app' } } })
 `
-      const tests = `import { test } from '@rehearsal-labs/retest'
+      const tests = `import { test } from 'retest'
 test('uses two desktop apps', { apps: ['desk', 'notes'] }, async () => {})
 `
       const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/a.retest.ts': tests }), { files: ['tests/a.retest.ts'] })
@@ -651,10 +651,10 @@ test('uses two desktop apps', { apps: ['desk', 'notes'] }, async () => {})
     })
 
     test('a setup on an Electron app is refused before its body runs, and the test that starts from its state is not run', async () => {
-      const config = `import { defineConfig, electron } from '@rehearsal-labs/retest'
+      const config = `import { defineConfig, electron } from 'retest'
 export default defineConfig({ apps: { desktop: electron({ executablePath: '/opt/Electron.app/Contents/MacOS/Electron', appPath: '/work/desktop' }) } })
 `
-      const tests = `import { test } from '@rehearsal-labs/retest'
+      const tests = `import { test } from 'retest'
 test.setup('signed in', async () => {
   throw new Error('the body of a refused setup never runs')
 })
@@ -671,7 +671,7 @@ test('starts signed in', { state: 'signed in' }, async () => {})
 })
 
 describe('test controls in a run', () => {
-  const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
   locks: ['inbox', 'account'],
@@ -700,7 +700,7 @@ export default defineConfig({
   }
 
   describe('a run with skipped tests', () => {
-    const skipping = `import { expect, test } from '@rehearsal-labs/retest'
+    const skipping = `import { expect, test } from 'retest'
 ${passes('runs')}
 test.skip('waits for a fix', async ({ page }) => {
   await expect(page.getByTestId('never-there')).toBeVisible()
@@ -769,13 +769,13 @@ test.describe.skip('archive', (test) => {
   describe('a run with test.only', () => {
     const files = {
       'retest.config.ts': config,
-      'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+      'tests/a.retest.ts': `import { expect, test } from 'retest'
 test.only('focused', async () => {
   expect(1).toBe(1)
 })
 ${passes('left out')}
 `,
-      'tests/b.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+      'tests/b.retest.ts': `import { expect, test } from 'retest'
 ${passes('also left out')}
 test.describe.only('block', (test) => {
   ${passes('inside the block')}
@@ -826,7 +826,7 @@ test.describe.only('block', (test) => {
     })
 
     test('without only in the files, a run that forbids it runs as usual', async () => {
-      const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n${passes('plain')}\n` }), {
+      const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/a.retest.ts': `import { expect, test } from 'retest'\n${passes('plain')}\n` }), {
         files: ['tests/a.retest.ts'],
         forbidOnly: 'CI is set.',
         strict: false,
@@ -845,7 +845,7 @@ const waitFor = async (name) => {
   while (!existsSync(signal(name))) await new Promise((resolve) => setTimeout(resolve, 20))
 }
 `
-    const testFile = (body: string): string => `import { expect, test } from '@rehearsal-labs/retest'\n${signals}\n${body}\n`
+    const testFile = (body: string): string => `import { expect, test } from 'retest'\n${signals}\n${body}\n`
 
     async function waitForFile(path: string): Promise<void> {
       const end = performance.now() + 20_000
@@ -949,7 +949,7 @@ test('short budget', { locks: ['inbox'], timeout: ${budgetMs} }, async () => {
     test('a call that sets its own time fails within it, and its event records the time it set', async () => {
       const files = {
         'retest.config.ts': config,
-        'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+        'tests/a.retest.ts': `import { expect, test } from 'retest'
 test('gives up early', async ({ page }) => {
   await page.getByTestId('missing').click({ timeout: 150 })
 })
@@ -966,7 +966,7 @@ test('lengthens its time', async ({ page }) => {
       assert.equal(early.failure?.message, "getByTestId('missing') matched no element in 150 ms.")
       const failed = eventsOfType(record.events, 'action.failed')
       assert.deepEqual(failed.map((event) => [event.command, event.timeoutMs]), [['click', 150]])
-      // C-169: a longer timeout is the call's own, cut only to what the test has left.
+      // A longer timeout is the call's own, cut only to what the test has left.
       const completed = eventsOfType(record.events, 'action.completed').filter((event) => event.testId === testNamed(record.result, 'lengthens its time').testId)
       assert.deepEqual(completed.map((event) => [event.command, event.callTimeoutMs]), [['click', 60000]])
       assert.ok(completed.every((event) => event.timeoutMs !== undefined && event.timeoutMs > 500), 'a longer timeout is given past the action budget')
@@ -988,7 +988,7 @@ describe('skipped host checks and narrowed rebuilds', () => {
     delete process.env[keyVariable]
   })
 
-  const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig, env } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
   evaluation: {
@@ -999,7 +999,7 @@ export default defineConfig({
 `
 
   const file = 'tests/a.retest.ts'
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 test('runs', async () => {
   expect(1).toBe(1)
 })
@@ -1083,7 +1083,7 @@ test.skip('skipped by the test', async () => {
   })
 
   describe('result.json and a result rebuilt from the events', () => {
-    const marked = `import { expect, test } from '@rehearsal-labs/retest'
+    const marked = `import { expect, test } from 'retest'
 test('ordinary', async () => {
   expect(1).toBe(1)
 })
@@ -1102,7 +1102,7 @@ test.describe.only('block', (test) => {
   })
 })
 `
-    const plainSource = `import { expect, test } from '@rehearsal-labs/retest'
+    const plainSource = `import { expect, test } from 'retest'
 test('in another file', async () => {
   expect(1).toBe(1)
 })

@@ -2,8 +2,8 @@ import type { FixtureName } from './options.ts'
 import { startService, type Service } from './programs.ts'
 
 const CLIS: Readonly<Record<FixtureName, readonly string[]>> = {
-  'task-app': ['fixtures/task-app/cli.ts', '--mode', 'ok'],
-  'search-app': ['fixtures/search-app/cli.ts'],
+  'task-app': ['tests/fixtures/task-app/cli.ts', '--mode', 'ok'],
+  'search-app': ['tests/fixtures/search-app/cli.ts'],
 }
 
 /** What each fixture stands for in the report. */

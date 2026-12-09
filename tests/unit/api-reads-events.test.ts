@@ -38,7 +38,7 @@ function pageWithFacts(): Responder {
   }
 }
 
-describe('page.url() and page.title() (C-066, C-067)', () => {
+describe('page.url() and page.title()', () => {
   check('page.url() gives the whole address at once, as the parent last told it, and sends nothing', async () => {
     const { runPage, run, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'), { addresses: { page: 'http://127.0.0.1:4173/tasks?tab=2#top' } })
     const read: string[] = []
@@ -73,7 +73,7 @@ describe('page.url() and page.title() (C-066, C-067)', () => {
   })
 })
 
-describe('the options of a navigation (C-065)', () => {
+describe('the options of a navigation', () => {
   check("goto carries waitUntil and referer, a load state of load is the default and goes as none, and the time stays the call's own", async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'))
     const verdict = await runPage(async ({ page }) => {
@@ -106,7 +106,7 @@ describe('the options of a navigation (C-065)', () => {
   })
 })
 
-describe('the reads and waits of an element and of the page (C-068, C-069)', () => {
+describe('the reads and waits of an element and of the page', () => {
   check('each read crosses to the parent as data, and gives the value alone', async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithFacts())
     const read: unknown[] = []
@@ -197,7 +197,7 @@ describe('the reads and waits of an element and of the page (C-068, C-069)', () 
   })
 })
 
-describe('the actions of C-070 and C-070b', () => {
+describe('clear(), focus(), blur() and scrollIntoViewIfNeeded()', () => {
   check('clear, focus, blur and scrollIntoViewIfNeeded are actions of their own, each with its own time', async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'))
     const verdict = await runPage(async ({ page }) => {
@@ -377,7 +377,9 @@ describe('page.waitForEvent() and routes', () => {
       const verdict = await harness.runPage(async ({ page: app }) => {
         await app.route('/api/tasks', { body: '[]' })
         await app.route(new URLPattern({ pathname: '/api/tasks/:id' }), { status: 404 })
+        await app.route('**/api/cart', { status: 500 }, { method: 'post' })
         await app.context().route('**/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' })
+        await app.context().route('**/api/cart', { status: 503 }, { method: 'DELETE' })
         await app.context().unroute('**/terms')
         await app.context().unrouteAll({ behavior: 'ignoreErrors' })
         await app.unrouteAll()
@@ -393,7 +395,9 @@ describe('page.waitForEvent() and routes', () => {
           pattern: { urlPattern: { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/api/tasks/:id', search: '*', hash: '*' } },
           answer: { status: 404 },
         },
+        { kind: 'add', pattern: '**/api/cart', answer: { status: 500 }, method: 'POST' },
         { kind: 'add', pattern: '**/terms', answer: { contentType: 'text/html', body: '<h1>Terms</h1>' }, scope: 'context' },
+        { kind: 'add', pattern: '**/api/cart', answer: { status: 503 }, method: 'DELETE', scope: 'context' },
         { kind: 'remove', pattern: '**/terms', scope: 'context' },
         { kind: 'removeAll', scope: 'context' },
         { kind: 'removeAll' },
@@ -406,6 +410,9 @@ describe('page.waitForEvent() and routes', () => {
         (app: AppPage) => Reflect.apply(app.context().route, app.context(), ['**/api', { status: 2.5 }]),
         (app: AppPage) => Reflect.apply(app.unrouteAll, app, [{ behavior: 'later' }]),
         (app: AppPage) => Reflect.apply(app.route, app, [42, { body: '' }]),
+        (app: AppPage) => Reflect.apply(app.route, app, ['**/api/cart', { status: 500 }, { method: 'GET POST' }]),
+        (app: AppPage) => Reflect.apply(app.route, app, ['**/api/cart', { status: 500 }, 'POST']),
+        (app: AppPage) => Reflect.apply(app.context().route, app.context(), ['**/api/cart', { status: 500 }, { times: 1 }]),
       ]) {
         const harness = inProcessRun(file, deletedPage)
         const verdict = await harness.runPage(({ page: app }) => {
@@ -417,6 +424,9 @@ describe('page.waitForEvent() and routes', () => {
         'context.route() takes status as a whole number, such as 404, received 2.5.',
         "page.unrouteAll() takes behavior as 'wait', 'ignoreErrors' or 'default', received 'later'.",
         "page.route() takes a glob such as '**/api/tasks' or '/api/tasks', a RegExp or a URLPattern, received 42.",
+        "page.route() takes method as one HTTP method, such as 'POST', received 'GET POST'.",
+        "page.route() takes options such as { method: 'POST' }, received 'POST'.",
+        'context.route() has no option "times". Its only option is method.',
       ])
     })
   })

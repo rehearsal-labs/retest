@@ -14,18 +14,15 @@ import { loadPlaywright } from './library.ts'
 
 // The way Retest reads the page where its own scripts cannot fake it, for the layout checks and the clip of an
 // element's picture. A finder registered with `contentScript: true` runs in Playwright's utility world on all three
-// engines, apart from the page's own world (probe A1, route 1), so a page that replaces `getBoundingClientRect`,
+// engines, apart from the page's own world, so a page that replaces `getBoundingClientRect`,
 // `getComputedStyle` or `querySelectorAll` changes nothing it reads. One read is one Playwright query, run in one task
 // in the page: the finder starts the read, each located element is handed to it by chaining the finder after the
-// recipe's own Playwright locator, and the finder measures with Retest's own layout function, the one the old Chromium
-// driver runs in its isolated world, so its numbers are today's. The answer comes back as the text of an element the
+// recipe's own Playwright locator, and the finder measures with Retest's own layout function (page-scripts.ts). The
+// answer comes back as the text of an element the
 // finder made and never put in the document, which no page script can reach.
 
-// The finder's name, made once per process, so no page can name it.
-const engineName = `retest-measure-${randomBytes(8).toString('hex')}`
-
-/** The name of the measure's selector engine in this process. */
-export const measureEngineName: string = engineName
+/** The name of the measure's selector engine, made once per process, so no page can name it. */
+export const measureEngineName: string = `retest-measure-${randomBytes(8).toString('hex')}`
 
 // The finder's source. Its state lives in its closure, one per document and world; a read is keyed by an id, since
 // Playwright may run one query more than once, and a repeat answers with the first answer.
@@ -104,7 +101,7 @@ let registering: Promise<void> | undefined
 // action's guard read right after a click.
 function registered(): Promise<void> {
   registering ??= loadPlaywright()
-    .then((library) => library.selectors.register(engineName, { content: engineSource }, { contentScript: true }))
+    .then((library) => library.selectors.register(measureEngineName, { content: engineSource }, { contentScript: true }))
     .catch((error: unknown) => {
       registering = undefined
       throw error
@@ -121,7 +118,7 @@ export function registerMeasureEngine(): Promise<void> {
 export type MeasuredTarget = { readonly locator: Locator; readonly steps: readonly LocatedStep[] }
 
 /** The viewport a read saw: the device scale factor, and how far the visual viewport is scrolled into the document. */
-export type ReadViewport = { readonly scale: number; readonly left: number; readonly top: number }
+type ReadViewport = { readonly scale: number; readonly left: number; readonly top: number }
 
 /**
  * What one read answered: the layout reading as Retest's layout function reads it, the page it read, the viewport, and
@@ -154,7 +151,7 @@ const answerSchema = s.union([
  * @example measurePart('5f0c…', { op: 'begin' }) // 'retest-measure-3f9c…=eyJpZCI6…'
  */
 export function measurePart(id: string, request: Record<string, unknown>): string {
-  return ownPart(engineName, Buffer.from(JSON.stringify({ id, ...request })).toString('base64url'))
+  return ownPart(measureEngineName, Buffer.from(JSON.stringify({ id, ...request })).toString('base64url'))
 }
 
 /**
@@ -170,19 +167,19 @@ export async function measurePage(scope: FinderScope<Locator>, targets: readonly
   await call.within(registered())
   const id = randomUUID()
   const part = (request: Record<string, unknown>): string => measurePart(id, request)
-  let read = ownPartIn(scope, engineName, part({ op: 'begin' }))
+  let read = ownPartIn(scope, measureEngineName, part({ op: 'begin' }))
   const slots: string[] = []
   targets.forEach((target, index) => {
     const slot = `t${index}`
     slots.push(slot)
-    read = orIn(read, ownPartIn(target.locator, engineName, part({ op: 'mark', slot })))
+    read = orIn(read, ownPartIn(target.locator, measureEngineName, part({ op: 'mark', slot })))
     target.steps.forEach((step, place) => {
-      read = orIn(read, ownPartIn(step.kept, engineName, part({ op: 'mark', slot: `t${index}s${place}kept` })))
-      if (step.pick !== undefined) read = orIn(read, ownPartIn(step.matched, engineName, part({ op: 'mark', slot: `t${index}s${place}matched` })))
+      read = orIn(read, ownPartIn(step.kept, measureEngineName, part({ op: 'mark', slot: `t${index}s${place}kept` })))
+      if (step.pick !== undefined) read = orIn(read, ownPartIn(step.matched, measureEngineName, part({ op: 'mark', slot: `t${index}s${place}matched` })))
     })
   })
   const each = options.eachMost === undefined ? {} : { each: true, eachMost: options.eachMost }
-  const measured = ownPartIn(read, engineName, part({ op: 'measure', targets: slots, words: options.words, limit: options.limit, ...each }))
+  const measured = ownPartIn(read, measureEngineName, part({ op: 'measure', targets: slots, words: options.words, limit: options.limit, ...each }))
   const text = await measured.textContent({ timeout: call.deadline.commandTimeoutMs })
   const answer = parse(answerSchema, text === null ? null : JSON.parse(text))
   if (!answer.ok) throw new Error(`Retest's layout look answered what Retest cannot read: ${answer.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)

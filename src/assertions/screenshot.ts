@@ -22,7 +22,7 @@ export type MaskReader = (value: unknown) => LocatorRecipe | string
 
 const optionNames = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'timeout', 'mask', 'maskColor', 'animations', 'caret', 'scale']
 
-// Playwright's options Retest leaves out (V13), each with what raw Playwright access has in its place.
+// Playwright's options Retest leaves out, each with what raw Playwright access has in its place.
 const leftOut: Readonly<Record<string, string>> = {
   fullPage: 'page.screenshot({ fullPage })',
   clip: 'page.screenshot({ clip })',
@@ -73,7 +73,7 @@ export function readScreenshotCall(name: unknown, options: unknown, readMask: Ma
   return timeout === undefined ? { record } : { record, timeoutMs: timeout }
 }
 
-// The options that say how the picture is taken (C-060, C-061), or the sentence for the first one Retest cannot take.
+// The options that say how the picture is taken, or the sentence for the first one Retest cannot take.
 function readPictureOptions(read: (key: string) => unknown, readMask: MaskReader): PictureOptions | string {
   const options: PictureOptions = {}
   const mask = read('mask')

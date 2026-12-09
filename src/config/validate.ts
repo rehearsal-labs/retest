@@ -13,7 +13,7 @@ import { describeChoices, describeValue, isPlainObject, s } from '../protocol/sc
 import { retriesProblem } from '../protocol/retries.ts'
 import { maxTimeout, partialTimeoutsSchema } from '../protocol/timeouts.ts'
 import { variantKey } from '../protocol/variant.ts'
-import { configKey, Problems } from './problems.ts'
+import { configKey, Problems, unknownKey } from './problems.ts'
 import { readApps } from './read-apps.ts'
 import { checkContextSecrets } from './read-context.ts'
 import { readEvaluation } from './read-evaluation.ts'
@@ -49,7 +49,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     return undefined
   }
   for (const key of Object.keys(value)) {
-    if (!configKeys.has(key)) problems.add([key], 'unknown key')
+    if (!configKeys.has(key)) problems.add([key], unknownKey(key, configKeys))
   }
   const declaredApps = isPlainObject(value['apps']) ? Object.keys(value['apps']) : []
   const apps = readApps(value['apps'], { problems, folder: dirname(file) })
@@ -96,7 +96,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   }
 }
 
-// The attribute a web page's test ids are read from: a plain attribute name, since it goes into a selector (C-004).
+// The attribute a web page's test ids are read from: a plain attribute name, since it goes into a selector.
 // The default attribute is left out, so only another one reaches the runner.
 function readTestIdAttribute(value: unknown, problems: Problems): string | undefined {
   if (value === undefined) return undefined

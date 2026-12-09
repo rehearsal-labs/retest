@@ -1,9 +1,9 @@
-import { app, chrome, chromium, defineConfig, edge, env, firefox, webkit } from '@rehearsal-labs/retest'
+import { app, chrome, chromium, defineConfig, edge, env, firefox, webkit } from 'retest'
 
 // What the type check catches while a config is written. None of these configs is registered.
 export const channel = chrome({ channel: 'nightly' }) // type-error TS2322 Type '"nightly"' is not assignable to type
 export const device = chromium({ emulate: 'Pixel 99' }) // type-error TS2820 Did you mean '"Pixel 9"'?
-// Lane D5: Playwright's devices by name, and a browser context's settings, the password always a secret by name.
+// Playwright's devices by name, and a browser context's settings, the password always a secret by name.
 export const playwrightDevice = webkit({ emulate: 'iPhone 15 landscape' })
 export const contextSettings = firefox({ locale: 'de-DE', timezoneId: 'Europe/Berlin', colorScheme: 'dark', httpCredentials: { username: 'ada', password: { secret: 'basic' } } })
 export const passwordAsText = chrome({ httpCredentials: { username: 'ada', password: 'hunter2' } }) // type-error TS2322 Type 'string' is not assignable to type 'NamedSecret'
@@ -11,7 +11,7 @@ export const misspelt = edge({ chanel: 'beta' }) // type-error TS2561 Did you me
 export const misspeltBeside = edge({ headless: true, chanel: 'beta' }) // type-error TS2322 Type 'string' is not assignable to type 'never'
 export const noTouch = chromium({ emulate: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 } }) // type-error TS2322 Property 'touch' is missing
 export const envName = env(42) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type 'string'
-// headlessShell is no longer an option: Playwright picks the headless build of Chromium itself.
+// headlessShell is not an option: Playwright picks the headless build of Chromium itself.
 export const shell = chromium({ headless: true, headlessShell: true }) // type-error TS2322 is not assignable to type 'never'
 export const shellOnChrome = chrome({ headlessShell: true }) // type-error TS2353 Object literal may only specify known properties
 

@@ -18,16 +18,16 @@ import { endingHolder, isAlive, readLastHolder } from './holder-files.ts'
 import { checkPlace, configOf, currentAddress, holderPlace } from './place.ts'
 import { endAnswerSchema, refusal, refusedAs, startingCalls, startVariable } from './wire.ts'
 
-// What a door uses to reach its project's session holder: one call, one answer. A call that needs a holder starts one
-// when none answers, and says what became of the one before; any other call answers from the holder's files. A run
-// always gets a holder of its own: the client ends the project's holder, which closes what it held, and starts a new
-// one with its own environment, so the run types the secrets of the command that asked for it. The client holds
-// nothing between calls, and the only process it leaves running is the holder it started, which ends on its own. A
-// client that started the holder keeps its start mark, so its later calls type the secrets of its environment, which
-// is the holder's.
+// What `retest session` and `retest mcp` use to reach their project's session holder: one call, one answer. A call that
+// needs a holder starts one when none answers, and says what became of the one before; any other call answers from the
+// holder's files. A run always gets a holder of its own: the client ends the project's holder, which closes what it
+// held, and starts a new one with its own environment, so the run types the secrets of the command that asked for it.
+// The client holds nothing between calls, and the only process it leaves running is the holder it started, which ends
+// on its own. A client that started the holder keeps its start mark, so its later calls type the secrets of its
+// environment, which is the holder's.
 
 /** How to start a holder: its project's place, the start mark to give it, and the environment it runs with. */
-export type HolderStart = { readonly place: HolderPlace; readonly token: string; readonly env: Readonly<Record<string, string | undefined>> }
+type HolderStart = { readonly place: HolderPlace; readonly token: string; readonly env: Readonly<Record<string, string | undefined>> }
 
 /** Starts a holder and says how its start went. */
 export type StartHolder = (start: HolderStart) => Promise<HolderStartMessage>
@@ -56,13 +56,13 @@ export type CallOptions = { readonly signal?: AbortSignal }
 export type ClientAnswer = ({ readonly ok: true; readonly answer: unknown } | { readonly ok: false; readonly failure: Failure }) & { readonly lastHolder?: LastHolder }
 
 /** How long a client waits to connect to a holder that is there. */
-export const connectWithinMs = 2000
+const connectWithinMs = 2000
 
 /** How long a client waits for an answer once connected. Every call the holder runs has its own, shorter, budgets. */
-export const defaultAnswerWithinMs: number = 10 * 60_000
+const defaultAnswerWithinMs: number = 10 * 60_000
 
 /** How long a starting holder has to say it is ready before the client that started it ends it. */
-export const startWithinMs = 20_000
+const startWithinMs = 20_000
 
 /** How long a holder that answered `end` has to leave its place before a run gives up on starting its own. */
 export const endWithinMs = 10_000
@@ -71,7 +71,7 @@ export const endWithinMs = 10_000
  * How long a client waits for a holder to answer `end`. The holder closes every session and browser first, each within
  * its own budget. One that takes longer is then waited for as a holder that is ending.
  */
-export const endAnswerWithinMs = 30_000
+const endAnswerWithinMs = 30_000
 
 /**
  * How long after a holder last renewed its ending mark the mark still names it. An ending holder renews it every few
@@ -86,7 +86,7 @@ const probeAnswerMs = 1000
 const holderEntry = fileURLToPath(new URL(`./holder-main${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 
 /**
- * A door's way to its project's session holder.
+ * A caller's way to its project's session holder.
  *
  * @example const answer = await new SessionClient({ config, env: process.env }).call({ call: 'list', args: {} })
  */
@@ -206,7 +206,7 @@ export class SessionClient {
   #exchange(place: HolderPlace, config: string, call: SessionCall, signal: AbortSignal | undefined, answerWithin?: number): Promise<Exchanged> {
     // On Windows the holder's pipe is named in its record; with none, no holder runs.
     const address = currentAddress(place)
-    if (address === undefined) return Promise.resolve({ kind: 'absent', code: undefined })
+    if (address === undefined) return Promise.resolve({ kind: 'absent' })
     const context: CallContext = { id: `c-${randomUUID()}`, retest: retestVersion, config, ...(this.#starter === undefined ? {} : { starter: this.#starter }) }
     const answerWithinMs = Math.min(this.#options.answerWithinMs ?? defaultAnswerWithinMs, answerWithin ?? Number.POSITIVE_INFINITY)
     return exchange(address, context, call, { connectWithinMs, answerWithinMs, ...(signal === undefined ? {} : { signal }) })
@@ -230,7 +230,7 @@ export class SessionClient {
  *
  * @example const started = await forkHolder({ place, token: randomUUID(), env: process.env })
  */
-export function forkHolder(start: HolderStart): Promise<HolderStartMessage> {
+function forkHolder(start: HolderStart): Promise<HolderStartMessage> {
   const { promise, resolve } = Promise.withResolvers<HolderStartMessage>()
   let child: ChildProcess
   try {

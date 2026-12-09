@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession, WriteRequest } from '../contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
@@ -16,7 +16,7 @@ import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
-import type { TreeReading, TreeRequest } from './tree.ts'
+import type { Control, TreeReading, TreeRequest } from './tree.ts'
 import { BrowserError } from '../browser-error.ts'
 import { heldByDialog } from '../dialogs.ts'
 import { originAndPath } from '../../shared/page-url.ts'
@@ -43,22 +43,21 @@ import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
 import { InputRequestTracker } from './input-requests.ts'
-import { addRouteIn, collectDiagnostics, followProxy, madeUpDocumentsOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
+import { addRouteIn, collectDiagnostics, failRequests, followProxy, madeUpDocumentsOf, networkContextOptions, networkRefusal, onRouteRefused, onWriteRequest, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { waitForLoadState } from './runtime-load-states.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 import { typeSequentially } from './actions-typing.ts'
-import { readTree } from './tree.ts'
+import { readControls, readTree } from './tree.ts'
 
-// The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
-// each command to the lane that owns it, gives every member of the contract to the lane file that answers it, and keeps
-// what every command shares: its time, the titles settled before it starts, the page's loss, what the page opened while
-// it ran, and how a thrown Playwright error becomes the command's failure. Only the foundation changes this file; a lane
-// that builds a member changes the lane function this file calls.
+// The thin page class: one page of the Playwright driver, as the runner holds it, composed of the driver's parts. It
+// routes each command to the file that owns it, gives every member of the contract to the file that answers it, and
+// keeps what every command shares: its time, the titles settled before it starts, the page's loss, what the page opened
+// while it ran, and how a thrown Playwright error becomes the command's failure.
 
-/** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
+/** How the browser opens a page of this driver: each part's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
   refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
   contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options), ...browsersContextOptions(options) }),
@@ -108,7 +107,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   madeUpResponses(): number {
     return madeUpDocumentsOf(this.#session).responses()
   }
-  /** A wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
+  /** A wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives. */
   readonly waitsForEvents = true
 
   /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
@@ -166,7 +165,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.url
   }
 
-  /** The main frame's whole address, as Playwright's `page.url()` gives it, which the test's `page.url()` reads (C-066). */
+  /** The main frame's whole address, as Playwright's `page.url()` gives it, which the test's `page.url()` reads. */
   get address(): string {
     return this.#session.page.url()
   }
@@ -277,7 +276,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.onNavigation(listener)
   }
 
-  /** The main frame's whole address each time it changes (C-066). */
+  /** The main frame's whole address each time it changes. */
   onAddress(listener: (address: string) => void): () => void {
     return this.#navigation.onAddress(listener)
   }
@@ -330,19 +329,32 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return onRouteRefused(this.#session, listener)
   }
 
-  /** The page as a short tree of roles and names, for the door's look (tree.ts). */
+  /** The page as a short tree of roles and names, for the agent's look (tree.ts). */
   readTree(request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> {
     return readTree(this.#session, request, timeoutMs, signal)
   }
 
-  /** A route by Playwright's rules, of the page or of its browser context (C-041, C-042). */
-  addRouteIn(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-    return addRouteIn(this.#session, scope, pattern, answer, timeoutMs)
+  /** The controls the page shows, for `retest score` (tree.ts). */
+  readControls(roles: ReadonlySet<string>, timeoutMs: number, signal?: AbortSignal): Promise<Control[]> {
+    return readControls(this.#session, roles, timeoutMs, signal)
+  }
+
+  /** A route by Playwright's rules, of the page or of its browser context. */
+  addRouteIn(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number, method?: string): Promise<RequestResult> {
+    return addRouteIn(this.#session, scope, pattern, answer, timeoutMs, method)
   }
 
   /** Takes away the routes of the page or of its browser context added with `pattern`, or every one of them. */
   removeRoutesIn(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
     return removeRoutesIn(this.#session, scope, pattern, timeoutMs)
+  }
+
+  onWriteRequest(listener: (sent: WriteRequest, routed: () => boolean) => void): () => void {
+    return onWriteRequest(this.#session, listener)
+  }
+
+  failRequests(request: WriteRequest, fails: () => boolean, timeoutMs: number): Promise<RequestResult> {
+    return failRequests(this.#session, request, fails, timeoutMs)
   }
 
   /**
@@ -423,7 +435,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
         return click(session, command, call)
       case 'fill':
         if (isSecretFill(command)) return fillSecret(session, command, call)
-        // Typed key by key at the caret, as pressSequentially types it (C-023).
+        // Typed key by key at the caret, as pressSequentially types it.
         return command.sequentially === true ? typeSequentially(session, command, call) : fill(session, command, call)
       case 'tap':
         return tap(session, command, call)
@@ -455,7 +467,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
  *
  * @example describeAdded({ kind: 'blur', locator: { by: 'testId', value: 'title' } }) // "blur getByTestId('title')"
  */
-export function describeAdded(command: AddedCommand): string {
+function describeAdded(command: AddedCommand): string {
   switch (command.kind) {
     case 'focus':
     case 'blur':
@@ -521,7 +533,7 @@ export function describeCommand(command: BrowserCommand, baseUrl: string | undef
     case 'fill':
       return `fill ${describeLocator(command.locator)}${command.secret === undefined ? '' : ` with ${secretPlaceholder(command.secret)}`}`
     case 'press': {
-      // Text typed on the page's keyboard is named by its length, never by its text (C-023).
+      // Text typed on the page's keyboard is named by its length, never by its text.
       const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
       return command.locator === undefined ? verb : `${verb} on ${describeLocator(command.locator)}`
     }

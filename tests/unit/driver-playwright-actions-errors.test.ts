@@ -22,6 +22,7 @@ import {
   closedReason,
   commandStopped,
   connectionEnded,
+  connectionRefused,
   failureFromPlaywright,
   isAborted,
   isBetweenDocuments,
@@ -76,7 +77,7 @@ describe('driver answers contract', () => {
     for (const [command, result, expected] of cases) assert.deepEqual(answerOf(command, result, { stopped: false }), expected, JSON.stringify(result))
   })
 
-  test("after the runner looked, no match and several matches are the runner's to say, and a driver that says them is at fault (lane C2)", () => {
+  test("after the runner looked, no match and several matches are the runner's to say, and a driver that says them is at fault", () => {
     const looked = { stopped: false, lookedFirst: true }
     assert.deepEqual(answerOf(click, failed({ class: 'not_found', message: 'none' }), looked), { answer: 'fault', answered: 'not_found' })
     assert.deepEqual(answerOf(click, failed({ class: 'ambiguous', message: 'two' }), looked), { answer: 'fault', answered: 'ambiguous' })
@@ -145,7 +146,7 @@ describe('driver capabilities contract', () => {
     'agent-device ios': nativeCapabilities('ios-simulator', true),
   }
 
-  test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
+  test('the list holds every capability once, by group', () => {
     assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
     assert.equal(new Set(capabilityNames).size, capabilityNames.length)
     assert.equal(capabilityNames.length, 60)
@@ -249,7 +250,7 @@ describe('driver capabilities contract', () => {
     assert.equal(playwrightCapabilities('firefox', 'linux'), playwrightOnFirefox)
   })
 
-  test('only the Playwright driver declares raw access, on Chromium, Firefox and WebKit on every system, and never for an Electron app (lane D9)', () => {
+  test('only the Playwright driver declares raw access, on Chromium, Firefox and WebKit on every system, and never for an Electron app', () => {
     for (const [name, declaration] of Object.entries(declarations)) {
       const expected = declaration.driver === 'playwright' && declaration.drives !== 'electron'
       assert.equal(declaration.capabilities.has('raw'), expected, `${name} raw`)
@@ -304,7 +305,7 @@ describe('driver capabilities contract', () => {
     assert.deepEqual([...declared.capabilities], ['click', 'extra.inspector'])
   })
 
-  test('the Playwright driver presses twice, at a point, with any button, holding keys and waiting before each release; no other driver does (lane D3)', () => {
+  test('the Playwright driver presses twice, at a point, with any button, holding keys and waiting before each release; no other driver does', () => {
     const pointer = ['doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay', 'extra.everyKey', 'holdKeys', 'typeKeys', 'extra.selectOptionForms'] as const
     for (const [name, declaration] of Object.entries(declarations)) {
       for (const capability of pointer) assert.equal(declaration.capabilities.has(capability), declaration.driver === 'playwright', `${name} ${capability}`)
@@ -388,7 +389,7 @@ describe('Playwright action call-log input state and failures', () => {
     assert.equal(inputAfterFailure(playwrightError('locator.setInputFiles: Timeout 1500ms exceeded.', resolved, 'TimeoutError'), 'setInputFiles'), 'unknown')
   })
 
-  test('a log line the rule does not know, as a later release would word one, reads unknown, never not sent (review of phase B, finding 6)', () => {
+  test('a log line the rule does not know, as a later release would word one, reads unknown, never not sent', () => {
     const reworded = [...resolved, '  - attempting tap action', '    - dispatching tap action']
     assert.equal(readInputState('tap', playwrightError('locator.tap: Timeout 1500ms exceeded.', reworded, 'TimeoutError')).state, 'unknown')
     assert.equal(readInputState('click', playwrightError('locator.click: Target crashed ', [...resolved, '  - clicking at the element'])).state, 'unknown')
@@ -434,7 +435,7 @@ describe('Playwright action call-log input state and failures', () => {
     assert.equal(mobileWheel('Target page, context or browser has been closed', "scroll getByTestId('terms')", webkit, true), undefined)
   })
 
-  test('a pointer action that holds keys presses them after "done scrolling", so a log that stops there is unknown (lane D3)', () => {
+  test('a pointer action that holds keys presses them after "done scrolling", so a log that stops there is unknown', () => {
     const checks = [...resolved, '  - attempting click action', '    - waiting for element to be visible, enabled and stable', '    - element is visible, enabled and stable', '    - scrolling into view if needed']
     const atKeys = playwrightError('locator.click: Timeout 1500ms exceeded.', [...checks, '    - done scrolling'], 'TimeoutError')
     const holding: InputAction = { action: 'click', holding: ['Shift'] }
@@ -520,6 +521,12 @@ describe('Playwright error translation and withInputSaid', () => {
       assert.equal(navigationErrorText(refused), 'net::ERR_CONNECTION_REFUSED')
       assert.equal(navigationErrorText(thrown('page.goto: NS_ERROR_CONNECTION_REFUSED')), 'NS_ERROR_CONNECTION_REFUSED')
       assert.equal(navigationErrorText(thrown('page.goto: Could not connect to server')), 'Could not connect to server')
+    })
+
+    test('say nothing accepted the connection in the words of each engine and system', () => {
+      const refusedTexts = ['net::ERR_CONNECTION_REFUSED', 'NS_ERROR_CONNECTION_REFUSED', 'Could not connect to the server.', 'Could not connect to server', 'Could not connect to 127.0.0.1: Connection refused']
+      for (const text of refusedTexts) assert.equal(connectionRefused(text), true, text)
+      for (const text of ['net::ERR_NAME_NOT_RESOLVED', 'NS_ERROR_UNKNOWN_HOST', 'net::ERR_PROXY_CONNECTION_FAILED', 'Could not connect: Connection refused by proxy']) assert.equal(connectionRefused(text), false, text)
     })
 
     test('are read from anything thrown, an error or not', () => {

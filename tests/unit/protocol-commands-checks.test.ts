@@ -8,6 +8,7 @@ import type { OptionChoiceRecord } from '../../src/protocol/option-choices.ts'
 import type { ParseResult } from '../../src/protocol/schema.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { ariaLines, ariaMatches, ariaShown, ariaSnapshotProblem, quoteAriaBaseline } from '../../src/protocol/aria-snapshot.ts'
 import { commandResultSchema, pageCommandSchema } from '../../src/protocol/commands.ts'
 import { retestEventSchema } from '../../src/protocol/events.ts'
 import {
@@ -28,10 +29,7 @@ import {
   hiddenCheck,
   locatorCheck,
   locatorCheckRecordSchema,
-  textCheck,
   textsCheck,
-  valueCheck,
-  visibleCheck,
 } from '../../src/protocol/locator-checks.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
 import {
@@ -93,7 +91,7 @@ describe('select and option choices', () => {
   }
 
   test("an option by its label or by its value, and by selectOption's forms, never anything else", () => {
-    // Lane D3 (C-020): selectOption's bare string is `text`, and its object names any of label, value and index.
+    // selectOption's bare string is `text`, and its object names any of label, value and index.
     const records: OptionChoiceRecord[] = [{ label: 'Canada' }, { value: 'ca' }, { label: '' }, { label: 'Canada', value: 'ca' }, { text: 'Canada' }, { index: 0 }, { value: 'ca', index: 1 }]
     for (const value of records) assert.deepEqual(parse(optionChoiceRecordSchema, JSON.parse(JSON.stringify(value))), { ok: true, value })
     for (const value of ['Canada', { value: 1 }, {}, { index: -1 }, { text: 'Canada', label: 'Canada' }, { name: 'Canada' }]) {
@@ -175,12 +173,9 @@ describe('containsAnything and locator checks', () => {
 
   test('locatorCheck builds from each record the check the matcher polls with', () => {
     const pairs: [LocatorCheckRecord, LocatorCheck][] = [
-      [{ matcher: 'toBeVisible' }, visibleCheck()],
       [{ matcher: 'toBeHidden' }, hiddenCheck()],
-      [{ matcher: 'toHaveText', text: 'Saved' }, textCheck('Saved')],
       [{ matcher: 'toHaveText', texts: ['One', 'Two'] }, textsCheck(['One', 'Two'])],
       [{ matcher: 'toHaveCount', count: 2 }, countCheck(2)],
-      [{ matcher: 'toHaveValue', value: 'Ada' }, valueCheck('Ada')],
     ]
     for (const [record, direct] of pairs) {
       const built = locatorCheck(record)
@@ -266,7 +261,7 @@ describe('reads and waits', () => {
     assert.ok(parse(parentMessageSchema, { type: 'run', testId: 't', attemptId: 'a', timeouts: { collection: 1, setup: 1, test: 1, action: 1, navigation: 1, assertion: 1, cleanup: 1 }, apps: ['web'], addresses: { web: 'about:blank' } }).ok)
   })
 
-  test('the commands of lane D6 and their options are data the runner checks again', () => {
+  test('the navigation, element and load-state commands and their options are data the runner checks again', () => {
     for (const command of [
       { kind: 'goto', url: '/', waitUntil: 'domcontentloaded', referer: 'https://example.com/' },
       { kind: 'goBack', waitUntil: 'commit' },
@@ -318,7 +313,7 @@ describe('trust rules and refusals', () => {
       assert.doesNotMatch(trustRules[rule].guards, /—/, 'no em dash')
     }
     assert.equal(mustCheckRule, 'R2')
-    assert.equal(mustCheckWarning('no_checks').message, 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.')
+    assert.equal(mustCheckWarning('no_checks').message, 'Warning: R2 must-check\nNo check ran in this test.\nAdd an expect() on the page for what the person should see at the end.')
     assert.equal(isRuleId('R7'), true)
     for (const other of ['R0', 'R10', 'r7', 7, undefined, 'R7 real-input']) assert.equal(isRuleId(other), false, String(other))
   })
@@ -332,7 +327,7 @@ describe('trust rules and refusals', () => {
     })
     assert.equal(ruleOf(failure), 'R7')
     assert.equal(ruleLine('R2', 'warning'), 'Warning: R2 must-check')
-    assert.equal(ruleMessage('R2', 'warning', { happened: 'There are no checks in this test.', todo: 'Add an expect().' }).split('\n')[0], 'Warning: R2 must-check')
+    assert.equal(ruleMessage('R2', 'warning', { happened: 'No check ran in this test.', todo: 'Add an expect().' }).split('\n')[0], 'Warning: R2 must-check')
 
     const location = { file: 'tests/a.retest.ts', line: 3, column: 5 }
     assert.deepEqual(ruleRefusal('R6', { class: 'usage', happened: 'a', todo: 'b', location }).location, location)
@@ -727,5 +722,74 @@ describe('observedRecord and observation ids', () => {
 
     assert.deepEqual([1, 2, 13].map(formatObservationId), ['o1', 'o2', 'o13'])
     for (const sequence of [0, -1, 1.5, Number.NaN, 2 ** 53]) assert.throws(() => formatObservationId(sequence), RangeError)
+  })
+})
+
+// The trees here are what Playwright 1.65.1's ariaSnapshot() writes for each page, read on Chromium, Firefox and WebKit.
+describe('ARIA snapshots', () => {
+  test('a name or a text written /pattern/ matches by it, on a line Playwright single-quotes or not, and nothing else is a pattern', () => {
+    const matches = (expected: string, received: string): boolean => ariaMatches([expected], [received])
+    assert.ok(matches('- heading /Order #\\d+/ [level=2]', `- 'heading "Order #12" [level=2]'`), 'a name that holds " #"')
+    assert.ok(matches('- button /Step 1: Pay/', `- 'button "Step 1: Pay"'`), "a name that holds ': ', in a key the snapshot left unquoted")
+    assert.ok(matches(`- 'button /Sam''s: Pay/'`, `- 'button "Sam''s: Pay"'`), 'a single quote doubled inside the quotes')
+    assert.ok(matches('- link /[a/b]c/', '- link "bc"'), 'a slash in a character class')
+    assert.ok(matches('- paragraph: /Order #\\d+/', '- paragraph: "Order #12"'), 'a text in double quotes')
+    assert.ok(matches('- text: /Total: \\$\\d+/', '- text: "Total: $49"'), 'a text pattern that holds ": "')
+    assert.ok(matches('- paragraph: /Order \\d+/', '- paragraph: Order 4821'), 'a text without quotes')
+    assert.ok(!matches('- paragraph: /Order #\\d+/', '- paragraph: Total'))
+    assert.ok(!matches('- paragraph: "/a+/"', '- paragraph: aaa'), 'a quoted text is no pattern')
+    assert.ok(!matches('- /url: /c.+/', '- /url: /c++/ref'), 'a property is no pattern')
+    const copied = '- link "C":\n  - /url: /c++/ref\n- link "Login":\n  - /url: /(auth/login'
+    assert.equal(ariaSnapshotProblem({ text: copied }), undefined, 'a copied tree with /url: lines is no usage error')
+    assert.ok(ariaMatches(ariaLines(copied), ariaLines(copied)))
+    assert.match(ariaSnapshotProblem({ text: '- paragraph: /(foo/' }) ?? '', /^has the pattern \/\(foo\/, which is not a RegExp/)
+    assert.equal(ariaSnapshotProblem({ name: 'page', text: '- paragraph: /(foo/' }), undefined, "a baseline's text that only looks like a pattern")
+    assert.ok(ariaMatches(['- paragraph: /(foo/'], ['- paragraph: /(foo/']))
+  })
+
+  test('a baseline is read without its byte order mark and Windows line endings, and a diff pairs a pattern past an added line', () => {
+    assert.deepEqual(ariaLines('\uFEFF- main:\r\n  - button "Pay"\r\n'), ['- main:', '  - button "Pay"'])
+    const expected = ['- list:', '  - listitem: /Row \\d+/', '  - button /Pay \\$\\d+/']
+    const received = ['- list:', '  - listitem: Row 1', '  - listitem: Row 2', '  - button "Pay $49"']
+    assert.equal(ariaShown(expected, received), ['- list:', '  - listitem: /Row \\d+/', '  - listitem: Row 2', '  - button /Pay \\$\\d+/'].join('\n'))
+  })
+
+  test('literal /.../ page text is YAML-quoted when saved as a baseline and matched literally, never as a RegExp', () => {
+    const raw = [
+      '- main:',
+      '  - text: /api/',
+      '  - paragraph: /.*/',
+      `  - 'heading "A: B"': /a\\b/`,
+      '  - paragraph: "/already/"',
+      '  - text: /api/v1',
+      '  - text: /',
+      '  - link "Docs":',
+      '    - /url: /api/',
+    ].join('\n')
+    const saved = quoteAriaBaseline(raw)
+    assert.equal(saved, [
+      '- main:',
+      '  - text: "/api/"',
+      '  - paragraph: "/.*/"',
+      `  - 'heading "A: B"': "/a\\\\b/"`,
+      '  - paragraph: "/already/"',
+      '  - text: /api/v1',
+      '  - text: /',
+      '  - link "Docs":',
+      '    - /url: /api/',
+    ].join('\n'))
+    assert.equal(quoteAriaBaseline(saved), saved, 'quoting a saved baseline is idempotent')
+    assert.ok(ariaMatches(ariaLines(saved), ariaLines(raw)), 'a quoted baseline matches the unquoted web tree')
+    assert.ok(ariaMatches(ariaLines(saved), ariaLines(saved)), 'and matches an already-quoted native tree')
+    assert.equal(ariaMatches(['- paragraph: "/.*/"'], ['- paragraph: anything']), false, 'quoted "/.*/" is literal, not a RegExp')
+    assert.equal(ariaMatches(['- paragraph: "/api/"'], ['- paragraph: /api/v2']), false, 'quoted "/api/" matches only /api/')
+    assert.ok(ariaMatches(['- paragraph: /api/'], ['- paragraph: /api/v2']), 'an unquoted /api/ written by hand stays a RegExp')
+    assert.ok(ariaMatches(['- text: /api/'], ['- text: "/api/"']), 'an unquoted RegExp still matches a quoted native value')
+    assert.equal(ariaSnapshotProblem({ text: '- paragraph: "/(foo/"' }), undefined, 'quoted text is never parsed as a RegExp')
+    assert.equal(
+      ariaShown(['- main:', '  - paragraph: "/api/"', '  - button "Pay $49"'], ['- main:', '  - paragraph: /api/', '  - button "Pay $59"']),
+      ['- main:', '  - paragraph: "/api/"', '  - button "Pay $59"'].join('\n'),
+      'a diff keeps an unchanged quoted literal line equal to the baseline',
+    )
   })
 })

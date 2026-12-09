@@ -322,11 +322,6 @@
     "linux-x64": 1,
     "linux-arm64": 1
   },
-  "tests/integration/reference-flow.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 1,
-    "linux-arm64": 1
-  },
   "tests/integration/report-html.test.ts": {
     "macos-arm64": 40,
     "linux-x64": 8,
@@ -558,7 +553,7 @@
     "linux-x64": 1,
     "linux-arm64": 1
   },
-  "tests/unit/media-install-policy.test.ts": {
+  "tests/unit/media-discovery-leftovers-pixels.test.ts": {
     "macos-arm64": 5,
     "linux-x64": 3,
     "linux-arm64": 3

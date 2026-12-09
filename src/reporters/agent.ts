@@ -9,6 +9,7 @@ import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessTitle,
 import { countRuleWarned, countWarned, proofNote, warningLines as testWarningLines } from '../protocol/warnings.ts'
 import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
 import { formatInspectCommand, formatKeepCommand } from './commands.ts'
+import { diffShown } from './diff.ts'
 import {
   callLocator,
   callName,
@@ -33,6 +34,7 @@ import {
   formatDetail,
   formatDuration,
   messageLines,
+  plural,
   quoteRecorded,
   runNotes,
   splitCounts,
@@ -58,7 +60,7 @@ import { acrossTargets, describeNotEnforced, runTargets, targetSummaries, unenfo
 export type AgentReporterOptions = { stdout: Writer; runFolder: string; plain?: PlainRun }
 
 /** A run `retest run` started without `--keep`: true for `--strict`, false for `--no-strict`, absent for neither. */
-export type PlainRun = { readonly strict?: boolean | undefined }
+type PlainRun = { readonly strict?: boolean | undefined }
 
 /**
  * The short report for a coding agent, printed once the run ends: counts, one block per failure, and a
@@ -97,7 +99,7 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   const targets = runTargets(record, result)
   const cards = failureCards(result, { record, runFolder, targets })
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
-  const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten)}`]
+  const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten, record.started?.options)}`]
   // A strict run's failure for its warned tests comes after the failed tests' cards.
   const [before, after] = runFailureToShow(result)?.details?.['warned'] === undefined ? [runFailureLines(result), []] : [[], runFailureLines(result)]
   const lines = [firstLine(result, targets), ...warnedLine(result), ...rawPassedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...before, ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
@@ -198,7 +200,15 @@ function failureLines(card: FailureCard): string[] {
   if (message !== undefined) lines.push(...indent(messageLines(message)))
   const waited = `waited ${describeWait(call, milliseconds)}`
   const values = recordedValues(call)
-  lines.push(values === undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected)} received ${quoteRecorded(values.actual)} ${waited}`)
+  // An ARIA tree's difference is a line diff, as the card shows it, never cut before its first different line.
+  const diff = values !== undefined && call.type === 'assertion.failed' && call.matcher === 'toMatchAriaSnapshot' ? diffShown(values.expected.text, values.actual.text, 40) : undefined
+  if (diff !== undefined && values !== undefined) {
+    const marks = { same: ' ', expected: '-', received: '+' }
+    lines.push('  - expected + received', ...(diff.before > 0 ? [`  … ${plural(diff.before, 'line')} before`] : []), ...diff.lines.map((line) => `  ${marks[line.kind]} ${line.text}`), ...(diff.after > 0 ? [`  … ${plural(diff.after, 'more line')}`] : []))
+    const sides = [['expected', values.expected], ['received', values.actual]] as const
+    lines.push(...sides.filter(([, value]) => value.truncated).map(([side, value]) => `  ${side} shows ${value.text.length} of ${value.length} characters`))
+  }
+  lines.push(values === undefined || diff !== undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected, values.written)} received ${quoteRecorded(values.actual, values.written)} ${waited}`)
   if (hint !== undefined) lines.push(`  hint ${hint}`)
   if (values !== undefined && call.type === 'assertion.failed' && call.comparison !== undefined) lines.push(`  compared ${call.comparison}`)
   return lines
@@ -224,7 +234,7 @@ function warnedLine(result: RunResult): string[] {
   return [`warning: ${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}${note === undefined ? '' : ` ${note}`}`]
 }
 
-// D151: how many tests passed with raw access and no warning, said once near the top beside the warned ones.
+// How many tests passed with raw access and no warning, said once near the top beside the warned ones.
 // It is no rule's warning, and says nothing of proof.
 function rawPassedLine(result: RunResult): string[] {
   const raw = countRawPassed(result.files.flatMap((file) => file.tests))
@@ -244,7 +254,7 @@ function notRunLines(test: TestResult, reason: Failure | undefined, targets: Run
   return reason === undefined ? [heading] : [heading, ...indent(failureText(reason))]
 }
 
-// Each action of the test's last attempt that went unguarded, whatever the test's status (D28), so an
+// Each action of the test's last attempt that went unguarded, whatever the test's status, so an
 // agent never reads a pass whose input R7's guard on input did not hold as a plain one.
 function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): string[] {
   const actions = unguarded.filter((action) => action.testId === test.testId && action.attemptId === test.attemptId)

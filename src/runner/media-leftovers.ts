@@ -15,13 +15,13 @@ import { createArtifactFolder, readArtifactFile, referenceProblem, resolveRefere
  * A Retest process, by pid and start time as `ps` prints it, or on Windows as its creation time in 100 ns intervals, so a
  * pid used again by another process is never taken for it.
  */
-export type ProcessMark = { readonly startTimeVersion?: number; readonly pid: number; readonly startedAt?: string | undefined }
+type ProcessMark = { readonly startTimeVersion?: number; readonly pid: number; readonly startedAt?: string | undefined }
 
 /**
  * A run that recorded and did not finish: its id, its folder, the Retest process that owned its media process, and the
  * output of each recording it began, as a reference in its folder without the video's extension.
  */
-export type UnfinishedRun = { readonly runId: string; readonly folder: string; readonly owner: ProcessMark; readonly outputs: readonly string[] }
+type UnfinishedRun = { readonly runId: string; readonly folder: string; readonly owner: ProcessMark; readonly outputs: readonly string[] }
 
 // How many run folders beside this one are read, newest first, and how much of each one's events.
 const maxFolders = 16
@@ -87,7 +87,7 @@ export async function processRuns(mark: ProcessMark): Promise<boolean | undefine
  */
 export async function ownStartTime(): Promise<string | undefined> {
   const launches = heldLaunches()
-  if (launches === undefined) return (await processStartTimes([process.pid]))?.get(process.pid)
+  if (launches === undefined) return processStartTime()
   try {
     return await heldStart(launches, process.pid)
   } catch {
@@ -104,21 +104,19 @@ async function heldStart(launches: JobLaunches, pid: number): Promise<string | u
   return (await supervisor.processAsync(pid)).process?.startedAt
 }
 
-// One reading for the pids asked; this process is always among those read, so `ps` succeeds when the others are gone.
-async function processStartTimes(pids: readonly number[]): Promise<Map<number, string> | undefined> {
-  const asked = [...new Set([...pids, process.pid])].filter((pid) => Number.isSafeInteger(pid) && pid > 0)
+// When this process started, as `ps` prints it, or undefined when `ps` could not be read.
+async function processStartTime(): Promise<string | undefined> {
   let text: string
   try {
-    text = await readMetadataProcessAsync({ command: '/bin/ps', args: ['-o', 'pid=,lstart=', '-p', asked.join(',')], environment: { PATH: '/usr/bin:/bin', LC_ALL: 'C', TZ: 'UTC0' } })
+    text = await readMetadataProcessAsync({ command: '/bin/ps', args: ['-o', 'pid=,lstart=', '-p', String(process.pid)], environment: { PATH: '/usr/bin:/bin', LC_ALL: 'C', TZ: 'UTC0' } })
   } catch {
     return undefined
   }
-  const times = new Map<number, string>()
   for (const line of text.split('\n')) {
     const fields = /^\s*(\d+)\s+(.+?)\s*$/.exec(line)
-    if (fields?.[1] !== undefined && fields[2] !== undefined) times.set(Number(fields[1]), fields[2].replace(/\s+/g, ' '))
+    if (fields?.[1] !== undefined && fields[2] !== undefined && Number(fields[1]) === process.pid) return fields[2].replace(/\s+/g, ' ')
   }
-  return times
+  return undefined
 }
 
 function modifiedMs(folder: string): number | undefined {

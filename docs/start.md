@@ -6,36 +6,37 @@ After this page you can install Retest, configure your app and browser, verify t
 
 - Node.js 24.12 or later on macOS, Linux or Windows x64. Retest runs `.ts` test files with Node's own TypeScript transformer. TypeScript is only for type checking.
 - A browser installed through `retest install`, or Google Chrome or Microsoft Edge installed on your machine. Retest downloads nothing unless you ask.
+- On Linux, Retest reads the processes it starts with `/bin/ps`. Slim images such as `node:24-slim` leave it out: install the `procps` package on Debian and Ubuntu.
 - On Windows x64, Retest also needs its process supervisor (`retest install supervisor`), which requires Rust 1.88 or later and Visual Studio Build Tools.
 
 ## Initialize a project
 
 ```sh
-npx --yes @rehearsal-labs/retest init --yes --browser chromium
+npx --yes retest init --yes --browser chromium
 npx retest install --with-deps chromium
 ```
 
 Once your app answers at `http://localhost:3000` (or `start` is set in `retest.config.ts`), run `npx retest doctor` and `npx retest run`.
-
-Give `npx` the full package name `@rehearsal-labs/retest` before Retest is installed. On npm, `retest` alone is another package. After installation, run `npx retest`.
 
 `retest init` creates files that are missing and never overwrites files you already have:
 
 - `retest.config.ts` with the type registration block.
 - `tests/example.retest.ts`.
 - `tests/tsconfig.json`, extending your project's `tsconfig.json` when present.
-- `package.json` updates: adds `test:e2e` and `typecheck:e2e` scripts and dev dependencies (`@rehearsal-labs/retest`, `typescript`, `@types/node`).
+- `package.json` updates: adds `test:e2e` and `typecheck:e2e` scripts and dev dependencies (`retest`, `typescript`, `@types/node`).
 - `.gitignore`: adds `.retest/`.
 - Coding-agent skills in `.agents/skills/retest` and `.claude/skills/retest`, updated when they differ from the installed version. Pass `--no-skill` to omit them.
+- The `retest mcp` server in the file each coding agent you pick reads: `.mcp.json` for Claude Code, `.codex/config.toml` for Codex, `.cursor/mcp.json` for Grok Build and `.agents/mcp_config.json` for Antigravity CLI. Other servers in the file stay ([Set it up with `retest init`](coding-agents.md#set-it-up-with-retest-init)).
 - `.github/workflows/retest.yml` when you pass `--ci github`.
 
 `init` asks questions only at an interactive terminal with no coding agent detected. Every answer has a flag:
 
 ```sh
-npx --yes @rehearsal-labs/retest init \
+npx --yes retest init \
   --app web=http://localhost:3000 \
   --start "npm run dev" \
   --browser chromium \
+  --mcp claude \
   --install
 ```
 
@@ -50,14 +51,19 @@ npx --yes @rehearsal-labs/retest init \
 `retest install` installs browsers through Playwright 1.65.1's installer and builds Retest's pinned native tools:
 
 ```sh
-npx retest install --with-deps chromium   # Playwright's Chromium and headless shell, plus Linux system libraries
+npx retest install --with-deps chromium   # Chromium's headless shell and ffmpeg, plus Linux system libraries
+npx retest install --headed chromium      # Also the full Chromium, for --headed and headless: false
 npx retest install firefox webkit         # Playwright's Firefox and WebKit
 npx retest install chrome msedge          # Google Chrome and Microsoft Edge
-npx retest install --list                 # Show pinned builds and cache state; downloads nothing
+npx retest install --list                 # List Retest's pinned native tools; downloads nothing
 ```
+
+- `npx retest install chromium`, and `npx retest install` with no engine, install the headless shell alone. A headless run starts it.
+- `--headed` and `headless: false` need the full Chromium. Without it, `retest run --headed` and `retest doctor` stop with the command that installs it, `npx retest install --headed chromium`.
 
 - Playwright stores browsers in `~/Library/Caches/ms-playwright` (macOS), `~/.cache/ms-playwright` (Linux) or `%LOCALAPPDATA%\ms-playwright` (Windows), or in `PLAYWRIGHT_BROWSERS_PATH`.
 - Retest stores pinned builds in `~/Library/Caches/retest` (macOS), `$XDG_CACHE_HOME/retest` or `~/.cache/retest` (Linux), or `%LOCALAPPDATA%\retest` (Windows).
+- `retest install --list` lists Retest's pinned native tools, not browsers. `retest doctor` checks each browser your config names.
 - `retest run`, `retest doctor` and `retest install --list` never download anything.
 - Run `retest licences [engine]` to print the verified licence notices kept with installed pinned builds.
 
@@ -66,7 +72,7 @@ npx retest install --list                 # Show pinned builds and cache state; 
 Retest reads `retest.config.ts` in the current folder, or the file `--config <path>` names. The config loads in Retest's own process only; test files never import it.
 
 ```ts
-import { app, chrome, chromium, defineConfig, env } from '@rehearsal-labs/retest'
+import { app, chrome, chromium, defineConfig, env } from 'retest'
 
 const config = defineConfig({
   apps: {
@@ -88,7 +94,7 @@ const config = defineConfig({
 
 export default config
 
-declare module '@rehearsal-labs/retest' {
+declare module 'retest' {
   interface Register {
     config: typeof config
   }
@@ -125,6 +131,9 @@ npx retest doctor
 - Clicks a button on a blank page of its own in each browser, then takes a picture, within the action timeout (10 s by default). An emulated phone gets a tap. No app page is touched. A browser that fails this is a problem, since its tests would fail the same way. The line says what failed and which browser to try.
 - Starts and stops each app's `start` server (or checks that `baseUrl` answers).
 - Verifies that every `env()` secret variable is set and valid.
+- Verifies that each judge's `env()` credential is set, as a run reads it, and that a `retest/evaluation/ai-sdk` judge's packages are installed. It never shows the value and never calls the model.
+- Checks the installed Xcode for each iOS simulator or macOS target that a pinned executor drives, as a run checks it.
+- Asks `agent-device` whether it lists the emulator or device each Android target names. It boots nothing.
 - Checks pinned build checksums and macOS Screen Recording permission when a macOS app is configured.
 - Checks Playwright's `ffmpeg` when the config records an app.
 
@@ -135,7 +144,7 @@ npx retest doctor
 Create `tests/task.retest.ts`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('adds a task and checks the list', async ({ page }) => {
   await page.goto('/')

@@ -8,9 +8,12 @@ import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ScreenshotCheckRecord, ScreenshotLook, ScreenshotRequest } from '../protocol/screenshot.ts'
 import type { Redactor } from './redactor.ts'
 import { isDeepStrictEqual } from 'node:util'
+import { recordedLimit } from '../protocol/aria-snapshot.ts'
+import { describeMatches } from '../protocol/commands.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
-import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText, pageCheck } from '../protocol/locator-checks.ts'
+import { pageCheckOf, sentMatchCount } from '../assertions/sent-check.ts'
+import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator, locatorRecipeSchema } from '../protocol/locator.ts'
 import { formatObservationId } from '../protocol/observation-record.ts'
 import { cleanTitle, recordedTitle } from '../protocol/page-facts.ts'
@@ -25,7 +28,7 @@ export type PageFields = { pageUrl?: string; pageTitle?: string }
  * redacted and whole, and the page it read, as the look itself read it. A look at the page itself holds what it saw
  * of the page, as sent, and the app's base URL. A layout look holds what it was asked to measure and what it measured.
  */
-export type ServedObservation =
+type ServedObservation =
   | (PageFields & { app: string; sessionId: string; locator: LocatorRecipe; observation: Observation })
   | { app: string; sessionId: string; page: PageLook }
   | (PageFields & { app: string; sessionId: string; request: LayoutRequest; layout: LayoutLook })
@@ -35,7 +38,7 @@ export type ServedObservation =
  * Where an assertion looked, as the parent knows it: its app, the session of that app's page in this attempt, and the
  * document the parent last saw that page commit, with its title when it has one.
  */
-export type AssertionPage = PageFields & { app: string | undefined; sessionId?: string }
+type AssertionPage = PageFields & { app: string | undefined; sessionId?: string }
 
 type SentAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
 type AssertionBody = Extract<EventBody, { type: 'assertion.passed' | 'assertion.failed' }>
@@ -102,7 +105,8 @@ export class ServedObservations {
     if (check === undefined) return refused(`sent ${assertion.type} for ${describeLocator(locator)} without the check it made`)
     const rule = locatorCheck(check)
     const recorded = locatorCheck(this.#redactLocatorCheck(check))
-    const judged = { matcher: recorded.matcher, expected: truncateText(recorded.expected), ...(recorded.comparison === undefined ? {} : { comparison: recorded.comparison }) }
+    const limit = recordedLimit(check.matcher)
+    const judged = { matcher: recorded.matcher, expected: truncateText(recorded.expected, limit), ...(recorded.comparison === undefined ? {} : { comparison: recorded.comparison }) }
     if (observationId === undefined) {
       if (sessionId !== undefined) return refused(`sent the session ${quoteText(sessionId)} of a look without the look's id`)
       if (kept.type === 'assertion.passed') return refused(`sent assertion.passed for ${describeLocator(locator)} without naming the look it rested on`)
@@ -122,7 +126,7 @@ export class ServedObservations {
       return refused(`sent assertion.passed for expect(${describeLocator(locator)}).${rule.matcher}(), which fails on ${observationId}, the look it named, where ${matched(observation.count)}`)
     }
     const actual = recorded.actual(this.#redactor?.redactObservation(observation) ?? observation)
-    const written = { ...judged, actual: actual === null ? null : truncateText(actual), observationId, ...pageFields(served.pageUrl, served.pageTitle), sessionId: served.sessionId }
+    const written = { ...judged, actual: actual === null ? null : truncateText(actual, limit), observationId, ...pageFields(served.pageUrl, served.pageTitle), sessionId: served.sessionId }
     return { ok: true, event: kept.type === 'assertion.passed' ? { ...kept, ...written, judgedBy: 'parent', ...this.#neverMatched(served.app, locator, observation) } : { ...kept, ...written } }
   }
 
@@ -141,8 +145,8 @@ export class ServedObservations {
   #judgePage(assertion: SentAssertion, check: PageCheckRecord, page: AssertionPage): Judged {
     const { check: _check, observationId, sessionId, pageUrl: _claimedPage, pageTitle: _claimedTitle, ...claimed } = assertion
     const { matcher: _matcher, expected: _expected, actual: _actual, comparison: _comparison, ...kept } = claimed
-    const rule = pageCheck(check)
-    const recorded = pageCheck(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
+    const rule = pageCheckOf(check)
+    const recorded = pageCheckOf(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
     const judged = { matcher: recorded.matcher, expected: truncateText(recorded.expected), comparison: recorded.comparison }
     if (observationId === undefined) {
       if (sessionId !== undefined) return refused(`sent the session ${quoteText(sessionId)} of a look without the look's id`)
@@ -166,7 +170,8 @@ export class ServedObservations {
     const actual = recorded.actual(shown)
     const pageRead = pageFields(shown.url ?? undefined, shown.title === null || shown.title === '' ? undefined : recordedTitle(shown.title))
     const written = { ...judged, actual: actual === null ? null : truncateText(actual), observationId, ...pageRead, sessionId: served.sessionId }
-    return { ok: true, event: kept.type === 'assertion.passed' ? { ...kept, ...written, judgedBy: 'parent' } : { ...kept, ...written } }
+    const unmatched = check.matcher === 'toHaveSent' && sentMatchCount(check.request, look) === 0 ? { neverMatched: true as const } : {}
+    return { ok: true, event: kept.type === 'assertion.passed' ? { ...kept, ...written, judgedBy: 'parent', ...unmatched } : { ...kept, ...written } }
   }
 
   // A layout assertion is judged on a layout look of its own app that measured what its check needs: the element it was
@@ -260,8 +265,8 @@ export class ServedObservations {
       return { ...failure(reason.class, this.#redactText(reason.message)), details: judgedDetails(this.#redactText(rule.expected), rule.actual(served.layout), rule.comparison) }
     }
     if (isPageCheck(check)) {
-      if (!('page' in served) || pageCheck(check).passes(served.page)) return undefined
-      const recorded = pageCheck(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
+      if (!('page' in served) || pageCheckOf(check).passes(served.page)) return undefined
+      const recorded = pageCheckOf(this.#redactor === undefined ? check : mapPageCheckText(check, (text) => this.#redactText(text)))
       const look = served.page
       const shown = { ...look, url: look.url === null ? null : this.#redactText(look.url), title: look.title === null ? null : this.#redactText(look.title) }
       return { ...failure('check_failed', recorded.mismatch(shown)), details: judgedDetails(recorded.expected, recorded.actual(shown), recorded.comparison) }
@@ -281,7 +286,7 @@ export class ServedObservations {
       const step = observation.emptyStep === undefined ? undefined : describeEmptyStep(shown, observation.emptyStep)
       return { ...failure('not_found', `${locator} matched no element.${step === undefined ? '' : ` ${step}`}`), details }
     }
-    if (recorded.single && observation.count > 1) return { ...failure('ambiguous', `${locator} matched ${observation.count} elements, and ${recorded.matcher} needs exactly one.`), details }
+    if (recorded.single && observation.count > 1) return { ...failure('ambiguous', `${locator} matched ${observation.count} elements, and ${recorded.matcher} needs exactly one.${describeMatches(observation.items)}`), details }
     const refused = observation.count === 1 ? recorded.refused?.(observation, locator) : undefined
     if (refused !== undefined) return { ...failure('unsupported', refused), details }
     return { ...failure('check_failed', recorded.mismatch(observation, locator)), details }

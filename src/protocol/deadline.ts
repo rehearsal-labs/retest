@@ -67,15 +67,6 @@ export class Deadline {
 }
 
 /**
- * The smallest of several budgets, as when a command's own budget meets the time its test has left.
- *
- * @example smallestBudget(10_000, deadline.remainingMs)
- */
-export function smallestBudget(first: number, ...others: number[]): number {
-  return Math.min(first, ...others)
-}
-
-/**
  * Whole milliseconds since `since` on `clock`, never below zero.
  *
  * @example const startedAt = monotonicClock(); await work(); elapsedMs(startedAt)

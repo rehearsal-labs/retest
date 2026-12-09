@@ -8,8 +8,8 @@ import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { parseRequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
@@ -30,7 +30,7 @@ await mkdir(out, { recursive: true })
 /** A real service child, with its exact command recorded. No output from the app or service is saved raw. */
 async function service(folder: string): Promise<{ url: string; path: string; stop(): Promise<void> }> {
   const path = join(folder, 'service-network.jsonl')
-  const child = spawn(process.execPath, ['--conditions=retest-source', 'fixtures/cross-platform/service/server.ts', '--port', '0', '--network-log', path], { cwd: resolve('.'), env: {}, stdio: ['ignore', 'pipe', 'ignore'] })
+  const child = spawn(process.execPath, ['--conditions=retest-source', 'tests/fixtures/cross-platform/service/server.ts', '--port', '0', '--network-log', path], { cwd: resolve('.'), env: {}, stdio: ['ignore', 'pipe', 'ignore'] })
   const address = new Promise<string>((resolve, reject) => {
     let first = ''
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { if (first.includes('\n')) return; first += chunk; const line = first.split('\n')[0] ?? ''; if (first.includes('\n')) /^http:\/\/127\.0\.0\.1:\d+$/.test(line) ? resolve(line) : reject(new Error('The fixture service gave no loopback address.')) })

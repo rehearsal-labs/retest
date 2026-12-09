@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
-import { accountColour } from '../../fixtures/task-app/shared-records.ts'
+import { accountColour } from '../fixtures/task-app/shared-records.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { assertJudged, assertReleased, eventsOf, readEvents, readResult, RetestProcess, scratchFolder } from './cli-harness.ts'
 
@@ -14,7 +14,7 @@ import { assertJudged, assertReleased, eventsOf, readEvents, readResult, RetestP
 // holders counter of the task app, and a host program of their own that may run several runs at once.
 
 /** The password the task app takes for every account. */
-export { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
+export { TASK_APP_PASSWORD } from '../fixtures/task-app/sign-in.ts'
 
 /**
  * A `test.setup` that signs one participant's app in as `account` and saves the state under `state`, with the password

@@ -82,11 +82,6 @@ export function ownershipOf(started: StartedRun): OwnedProcessGroup {
   return owner
 }
 
-export function killOwned(owner: OwnedProcessGroup, pid: number): void {
-  assert.ok(owner.verifiedIdentity(pid), 'only a recorded launch descendant can be killed')
-  process.kill(pid, 'SIGKILL')
-}
-
 export async function finishRecordingRun(started: StartedRun, owner?: OwnedProcessGroup): Promise<FinishedRun> {
   const run = await finishRun(started)
   assert.ok(run.result)

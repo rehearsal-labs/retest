@@ -1,11 +1,11 @@
-import type { RetestEvent } from '@rehearsal-labs/retest/protocol'
-import type { HostCheck, Reporter } from '@rehearsal-labs/retest/runner'
+import type { RetestEvent } from 'retest/protocol'
+import type { HostCheck, Reporter } from 'retest/runner'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { chromium, defineConfig } from '@rehearsal-labs/retest'
-import { defaultTimeouts, readRunFolder, resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
+import { chromium, defineConfig } from 'retest'
+import { defaultTimeouts, readRunFolder, resolveSecrets, runFiles, validateConfig } from 'retest/runner'
 
 // A host: a program that runs Retest on its own machines, for an app someone else wrote. It builds the config in
 // memory, gives every secret as a function, writes the test file itself, sends the browser through its own proxy,
@@ -13,9 +13,9 @@ import { defaultTimeouts, readRunFolder, resolveSecrets, runFiles, validateConfi
 //
 //   node host.ts <app url> <proxy url> <outbox file> <run folder>
 //
-// The target runs Playwright's Chromium, which npx retest install chromium installs. HOST_PASSWORD holds the test
-// account's password, and HOST_TOKEN stands for the host's own credentials. The test process sees neither: it gets only
-// the variables in testEnvironment.
+// The target runs Playwright's Chromium headless shell, which npx retest install chromium installs. HOST_PASSWORD holds
+// the test account's password, and HOST_TOKEN stands for the host's own credentials. The test process sees neither: it
+// gets only the variables in testEnvironment.
 
 const [appUrl = '', proxyUrl = '', outbox = '', outputDir = ''] = process.argv.slice(2)
 

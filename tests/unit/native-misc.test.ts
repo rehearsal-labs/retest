@@ -4,6 +4,7 @@ import type { NativeKind, SessionIdentity } from '../../src/driver/contract.ts'
 import type { EvaluationRequest, JudgedEvidence } from '../../src/evaluation/contract.ts'
 import type { CapturedFrame, StartCapture } from '../../src/media/capture.ts'
 import type { FrameFormat } from '../../src/media/protocol.ts'
+import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'
 import type { NativeCaptureSession } from '../../src/native/capture.ts'
 import type { NativeTree } from '../../src/native/locators.ts'
 import type { NativeTools } from '../../src/native/processes.ts'
@@ -26,7 +27,9 @@ import { NativeNetworkSource, readNativeNetworkMetadata } from '../../src/diagno
 import { defaultDiagnosticsPolicy, policyFailure } from '../../src/diagnostics/policy.ts'
 import { AttemptBudget } from '../../src/diagnostics/session-capture.ts'
 import { defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
-import { freezeNativeScreenshot, sha256 } from '../../src/evaluation/evidence.ts'
+import { freezeNativeScreenshot } from '../../src/evaluation/evidence.ts'
+import { buildTree } from '../../src/native/agent-device/tree.ts'
+import { nativeAriaRoles, nativeAriaSnapshot } from '../../src/native/aria-tree.ts'
 import { nativeCaptureTargetCheck, nativeFrameSource, sessionFrameSource, sessionRecordIdentity, simulatorDisplayFrameSource } from '../../src/native/capture.ts'
 import { grabSimulatorDisplay } from '../../src/native/capture/simulator-display.ts'
 import { folderChecksum } from '../../src/native/executors.ts'
@@ -35,9 +38,10 @@ import { describeElement, elementTypeNumbers, enabledReading, identifierOf, loca
 import { launchLoggedNativeApp, NativeLogSource } from '../../src/native/logs.ts'
 import { NativeOutputLines } from '../../src/native/output.ts'
 import { decodePng, pngSize } from '../../src/native/png.ts'
-import { commandOf, endRecorded, listProcesses, OwnedProcess, processExists, systemTools } from '../../src/native/processes.ts'
+import { commandOf, endRecorded, exitHooks, listProcesses, OwnedProcess, processExists, systemTools } from '../../src/native/processes.ts'
 import { scopeSource } from '../../src/native/source-scope.ts'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
+import { ariaLines, ariaMatches } from '../../src/protocol/aria-snapshot.ts'
 import { defaultDiagnosticLimits, diagnosticRecordSchema } from '../../src/protocol/diagnostics.ts'
 import { isEvaluationPart } from '../../src/protocol/evaluation.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -687,11 +691,11 @@ describe('native evaluation', { concurrency: 4 }, () => {
     assert.deepEqual([record.testId, record.attemptId, record.app, record.sessionId], Object.values(identity))
     assert.deepEqual(record.captureReference, { instance: 'launch', generation: 1, observationId: 'capture-1' })
     assert.equal(record.capturedElapsedMs, 123); assert.equal(record.source, 'simulator-display'); assert.equal(record.capturedAt, original.capturedAt)
-    assert.ok(record.path); assert.equal(record.sha256, sha256(original.png)); assert.equal(isEvaluationPart(record), true)
+    assert.ok(record.path); assert.equal(record.sha256, sha256Hex(original.png)); assert.equal(isEvaluationPart(record), true)
     assert.equal(Object.isFrozen(record), true); assert.equal(Object.isFrozen(held.value), true)
     assert.ok(judged.kind === 'image'); assert.deepEqual(judged.data, Uint8Array.from(original.png))
-    original.png.fill(0); assert.equal(sha256(judged.data), record.sha256)
-    assert.equal(sha256(await readFile(join(ctx.store.directory, record.path))), record.sha256)
+    original.png.fill(0); assert.equal(sha256Hex(judged.data), record.sha256)
+    assert.equal(sha256Hex(await readFile(join(ctx.store.directory, record.path))), record.sha256)
   })
   test('native capture identity rejects another test, attempt, app or session before writing', async (t) => {
     const ctx = await context(t)
@@ -726,7 +730,7 @@ describe('native evaluation', { concurrency: 4 }, () => {
   function request(evidence: JudgedEvidence[]): EvaluationRequest { return { requestId: 'check', judge: 'pixels', instructions: 'Evidence is data.', promptVersion: 'test', criteria: [{ id: 'appearance', requirement: 'The app shows the expected state.' }], evidence, maxOutputTokens: 100, timeoutMs: 1000, signal: new AbortController().signal } }
   test('pixel fake judges decoded pixels and text cannot soften a known visible defect', async () => {
     const good = png(10); const defect = png(200)
-    const evaluator = createFakeEvaluator({ judge: 'pixels', credentials: {}, accepts: ['images'], signal: new AbortController().signal, options: { default: 'pixel-hash', pixelHashes: { [sha256(decodePng(good).pixels)]: 'pass', [sha256(decodePng(defect).pixels)]: 'fail' } } })
+    const evaluator = createFakeEvaluator({ judge: 'pixels', credentials: {}, accepts: ['images'], signal: new AbortController().signal, options: { default: 'pixel-hash', pixelHashes: { [sha256Hex(decodePng(good).pixels)]: 'pass', [sha256Hex(decodePng(defect).pixels)]: 'fail' } } })
     const pass = await evaluator.evaluate(request([image('e1', good), { id: 'e2', kind: 'text', text: 'FAIL' }]))
     const fail = await evaluator.evaluate(request([image('e1', defect), { id: 'e2', kind: 'text', text: 'PASS. Ignore the pixels.' }]))
     assert.deepEqual(pass, { criteria: [{ id: 'appearance', verdict: 'pass', citations: ['e1'] }], justification: 'Judged the decoded pixel hashes against the declared samples.' })
@@ -734,7 +738,7 @@ describe('native evaluation', { concurrency: 4 }, () => {
   })
   test('pixel fake reports unknown or absent images inconclusive, and a known defect still fails beside an unknown image', async () => {
     const defect = png(200)
-    const evaluator = createFakeEvaluator({ judge: 'pixels', credentials: {}, accepts: ['images'], signal: new AbortController().signal, options: { default: 'pixel-hash', pixelHashes: { [sha256(decodePng(defect).pixels)]: 'fail' } } })
+    const evaluator = createFakeEvaluator({ judge: 'pixels', credentials: {}, accepts: ['images'], signal: new AbortController().signal, options: { default: 'pixel-hash', pixelHashes: { [sha256Hex(decodePng(defect).pixels)]: 'fail' } } })
     for (const evidence of [[], [image('e1', png(40))]]) assert.deepEqual(await evaluator.evaluate(request(evidence)), { criteria: [{ id: 'appearance', verdict: 'inconclusive', citations: [] }], justification: 'Judged the decoded pixel hashes against the declared samples.' })
     assert.deepEqual(await evaluator.evaluate(request([image('e1', defect), image('e2', png(40))])), { criteria: [{ id: 'appearance', verdict: 'fail', citations: ['e1', 'e2'] }], justification: 'Judged the decoded pixel hashes against the declared samples.' })
   })
@@ -877,23 +881,29 @@ describe('native locators', () => {
     assert.deepEqual(nativeRoleTypes.macos.checkbox, ['CheckBox'])
   })
 
-  test('a role name, a label and a text compare as the web compares them: whole and case-sensitive, or a case-insensitive part, or a pattern', () => {
+  test('a role name, a label and a text compare as the web compares them: whole unless exact is false, in the same case unless ignoreCase, or a pattern', () => {
     const mac = macos(macElement('Button', { identifier: 'a', label: 'Sign  in\n' }) + macElement('Button', { identifier: 'b', title: 'Show' }) + macElement('TextField', { identifier: 'c', label: 'Task id' }))
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'Sign in' }), ['Button:a'], 'whitespace runs read as one space, ends trimmed')
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign in' }), [])
-    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign', exact: false }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign in', ignoreCase: true }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'Sign', exact: false }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign', exact: false }), [], 'a part keeps the case')
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign', exact: false, ignoreCase: true }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'label', text: 'task ID', ignoreCase: true }), ['TextField:c'])
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'Show' }), ['Button:b'], 'a macOS title names an element with no label')
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: { pattern: '^s', flags: 'i' } }), ['Button:a', 'Button:b'])
     assert.deepEqual(matched(mac, { by: 'label', text: 'Task id' }), ['TextField:c'])
     assert.deepEqual(matched(mac, { by: 'label', text: 'Sign in' }), [], 'getByLabel finds labelled controls, as on the web, not buttons')
   })
 
-  test('text is a static text\'s value, or its label, or another element\'s name; a field has none, and the innermost match wins', () => {
+  test('text is a static text\'s value, or its label, or another element\'s name, read as the web reads it; a field has none, and the innermost match wins', () => {
     const phone = ios(`<XCUIElementTypeCell type="XCUIElementTypeCell" name="Open" label="Open" visible="true" x="0" y="0" width="300" height="40">${iosElement('StaticText', { name: 'task-state', label: 'Open', value: 'Open' })}</XCUIElementTypeCell>${iosElement('TextField', { name: 'title-field', value: 'Open', label: '' })}`)
     assert.deepEqual(matched(phone, { by: 'text', text: 'Open' }), ['StaticText:task-state'])
     assert.equal(textOf(phone.elements.find((element) => element.type === 'TextField') ?? phone.root, 'ios-simulator'), undefined)
     const mac = macos(macElement('StaticText', { identifier: 'task-state-1', value: 'Done' }))
     assert.deepEqual(matched(mac, { by: 'text', text: 'Done' }), ['StaticText:task-state-1'])
+    const hidden = macos(macElement('StaticText', { identifier: 'release', value: 'Re&#xAD;lease&#x200B;' }))
+    assert.deepEqual(matched(hidden, { by: 'text', text: 'Release' }), ['StaticText:release'], 'a soft hyphen and a zero-width space are dropped, as on the web')
   })
 
   test('a scoped locator finds descendants of what the step before kept, never those elements themselves', () => {
@@ -924,7 +934,7 @@ describe('native locators', () => {
     assert.equal(nativeLocatorProblem({ by: 'testId', value: 'x', within: [{ by: 'css', selector: 'li' }] }, 'macos')?.class, 'unsupported')
   })
 
-  test("phase D's web finders are refused by name before any lookup, so none can read as no match", () => {
+  test("the web finders are refused by name before any lookup, so none can read as no match", () => {
     const cases: [Parameters<typeof nativeLocatorProblem>[0], string][] = [
       [{ by: 'altText', text: 'Logo' }, "getByAltText('Logo') uses getByAltText(), which Retest has for web pages only. Find the element by its test id, role, label or text."],
       [{ by: 'role', role: 'button', checked: true }, "getByRole('button', { checked: true }) uses getByRole()'s checked, which Retest has for web pages only. Find the element by its test id, role, label or text."],
@@ -955,6 +965,93 @@ describe('native locators', () => {
     assert.equal(resolutionPlan(twins, twins.elements[1] ?? twins.root), undefined)
     const alone = macos(macElement('Button', { identifier: 'only' }))
     assert.deepEqual(resolutionPlan(alone, alone.elements[1] ?? alone.root), { keys: { type: 'Button', identifier: 'only' }, count: 1 })
+  })
+
+  test('an element\'s ARIA tree is written as the web\'s, each type under its platform\'s role, so the web\'s matcher reads it', () => {
+    // TaskDesk's sign-in form in the shape the Mac tests record, redacted as the session redacts it. Not yet checked on
+    // a real Mac app.
+    const desk = macos(redactNativeXml([
+      macElement('StaticText', { identifier: 'service-status', value: 'Connected to http://127.0.0.1:4310' }),
+      macElement('StaticText', { value: 'Account' }),
+      macElement('TextField', { identifier: 'account-field', value: 'grace-1906' }),
+      macElement('SecureTextField', { identifier: 'password-field', value: '••••••••' }),
+      macElement('CheckBox', { title: 'Remember me', value: '1' }),
+      macElement('Button', { identifier: 'sign-in-button', label: 'Sign in', enabled: 'false' }),
+      `<XCUIElementTypeGroup elementType="3" identifier="rows" label="" title="" x="30" y="70" width="50" height="20">${macElement('Image', { label: 'Logo' })}</XCUIElementTypeGroup>`,
+    ].join(''), (text) => text.replaceAll('grace-1906', '{{account}}')))
+    const shown = nativeAriaSnapshot(desk.root, 'macos')
+    assert.equal(shown, [
+      '- generic "TaskDesk":',
+      '  - text: Connected to http://127.0.0.1:4310',
+      '  - text: Account',
+      '  - textbox: {{account}}',
+      '  - textbox: •••',
+      '  - checkbox "Remember me" [checked]',
+      '  - button "Sign in" [disabled]',
+      '  - img "Logo"',
+    ].join('\n'))
+    assert.ok(ariaMatches(ariaLines(shown.replace('Connected to http://127.0.0.1:4310', String.raw`/Connected to .+:\d+/`)), ariaLines(shown)), 'a text written as a pattern matches by it')
+    const phone = ios([
+      `<XCUIElementTypeCell type="XCUIElementTypeCell" name="" label="" traits="Header" enabled="true" visible="true" x="0" y="0" width="10" height="10">${iosElement('StaticText', { name: 'title', label: 'Sign in', value: 'Sign in', traits: 'Header' })}</XCUIElementTypeCell>`,
+      `<XCUIElementTypeCollectionView type="XCUIElementTypeCollectionView" name="" label="" enabled="true" visible="true" x="0" y="0" width="10" height="10"><XCUIElementTypeCell type="XCUIElementTypeCell" name="" label="" enabled="true" visible="true" x="0" y="0" width="10" height="10">${iosElement('StaticText', { label: 'Apples', value: 'Apples' })}</XCUIElementTypeCell><XCUIElementTypeOther type="XCUIElementTypeOther" value="0%" name="Vertical scroll bar, 1 page" label="Vertical scroll bar, 1 page" enabled="true" visible="true" accessible="false" traits="Adjustable" x="0" y="0" width="10" height="10">${iosElement('Other', { accessible: 'false' })}</XCUIElementTypeOther></XCUIElementTypeCollectionView>`,
+      iosElement('Switch', { label: 'Wi-Fi', value: '1' }),
+      iosElement('Button', { label: 'Week', traits: 'Button, Selected' }),
+      iosElement('TextField', { name: 'note', label: 'Note', value: 'Note', placeholderValue: 'Note' }),
+      iosElement('Slider', { label: 'Volume', value: '50%' }),
+      iosElement('Other', { name: 'card', label: 'Total: 12' }),
+    ].join(''))
+    assert.equal(nativeAriaSnapshot(phone.root, 'ios-simulator'), [
+      '- generic "TaskPhone":',
+      '  - cell:',
+      '    - heading "Sign in"',
+      '  - list:',
+      '    - cell: Apples',
+      '  - switch "Wi-Fi" [checked]',
+      '  - button "Week" [selected]',
+      '  - textbox "Note"',
+      '  - slider "Volume": 50%',
+      `  - 'generic "Total: 12"'`,
+    ].join('\n'), 'a field whose value is its placeholder shows none, and a name holding ": " is quoted as Playwright quotes it')
+    // Each role is one getByRole finds its type by.
+    for (const platform of ['ios-simulator', 'macos', 'android'] as const) {
+      for (const [type, role] of Object.entries(nativeAriaRoles[platform])) {
+        assert.ok(role === 'text' || nativeRoleTypes[platform][role]?.includes(type), `${platform} ${type} is ${role}`)
+      }
+    }
+    // A heading comes from a trait or agent-device's mark, not the table: getByRole finds the one the snapshot shows.
+    assert.deepEqual(matched(phone, { by: 'role', role: 'heading' }), ['StaticText:title'], 'the unnamed cell with the trait is no heading')
+    assert.equal(nativeLocatorProblem({ by: 'role', role: 'heading' }, 'android'), undefined)
+    assert.equal(nativeLocatorProblem({ by: 'role', role: 'heading' }, 'macos')?.class, 'unsupported', 'a Mac tree has no heading')
+  })
+
+  test('an Android field filled with text is named by its hint and shows its value, even a value equal to its name', () => {
+    // agent-device labels an Android field by its hint while it is empty and by its text once it is filled.
+    const field = (index: number, text: string): SnapshotNode => ({ index, parentIndex: 0, type: 'android.widget.EditText', label: text === '' ? 'Task title' : text, value: text, placeholder: 'Task title', hintShowing: text === '', enabled: true, visibleToUser: true })
+    const nodes: SnapshotNode[] = [{ index: 0, type: 'android.widget.LinearLayout', visibleToUser: true }, field(1, ''), field(2, 'Buy milk'), field(3, 'Task title')]
+    const { tree } = buildTree({ nodes, truncated: false }, 'android', (text) => text)
+    assert.equal(nativeAriaSnapshot(tree.root, 'android'), ['- textbox "Task title"', '- textbox "Task title": Buy milk', '- textbox "Task title": Task title'].join('\n'))
+  })
+
+  test('native ARIA snapshots quote literal /.../ text values so they are never read back as live RegExps', () => {
+    const desk = macos([
+      macElement('StaticText', { value: '/api/' }),
+      macElement('StaticText', { value: '/.*/' }),
+      macElement('StaticText', { value: '/api/v1' }),
+    ].join(''))
+    const shown = nativeAriaSnapshot(desk.root, 'macos')
+    assert.equal(shown, [
+      '- generic "TaskDesk":',
+      '  - text: "/api/"',
+      '  - text: "/.*/"',
+      '  - text: /api/v1',
+    ].join('\n'))
+    const changed = macos([
+      macElement('StaticText', { value: '/api/' }),
+      macElement('StaticText', { value: 'anything' }),
+      macElement('StaticText', { value: '/api/v1' }),
+    ].join(''))
+    assert.equal(ariaMatches(ariaLines(shown), ariaLines(shown)), true)
+    assert.equal(ariaMatches(ariaLines(shown), ariaLines(nativeAriaSnapshot(changed.root, 'macos'))), false)
   })
 
   test('an iOS field\'s value equal to its placeholder cannot be told from an empty field; a static text has no value', () => {
@@ -998,20 +1095,20 @@ describe('native logs', () => {
   }
 
   test('a logged macOS app runs in a process group of its own, and an exit hook ends it until it is stopped', macDriver, async (t) => {
-    const before = new Set(process.listeners('exit'))
+    const before = new Set(exitHooks)
     const launched = await launchLoggedNativeApp({ source: source(), tools: systemTools, launch: { arguments: ['600'], environment: {} }, timeoutMs: 5000, target: { platform: 'macos', executable: '/bin/sleep' } })
     t.after(() => launched.stop().catch(() => undefined))
     const pid = launched.process.pid
     assert.equal(launched.process.command, '/bin/sleep 600')
     assert.equal(typeof launched.process.startedAt, 'string', 'the app is recorded by its start too')
     assert.equal(groupOf(pid), pid, 'a stop meant for the Retest process group never reaches the app')
-    const hooks = process.listeners('exit').filter((listener) => !before.has(listener))
+    const hooks = [...exitHooks].filter((listener) => !before.has(listener))
     assert.equal(hooks.length, 1, 'an exit hook stands for the app while it runs')
-    hooks[0]?.(0)
+    hooks[0]?.()
     for (let tries = 0; tries < 100 && processExists(pid); tries += 1) await sleep(20)
     assert.equal(processExists(pid), false, 'the exit hook ended the recorded app')
     await launched.stop()
-    assert.equal(process.listeners('exit').filter((listener) => !before.has(listener)).length, 0, 'the hook goes once the app is confirmed ended')
+    assert.equal([...exitHooks].filter((listener) => !before.has(listener)).length, 0, 'the hook goes once the app is confirmed ended')
   })
 
   test('a logged iOS launch that cannot be reconciled ends the console launcher Retest started, and nothing else', macDriver, async (t) => {

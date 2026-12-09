@@ -4,11 +4,11 @@ import type { CaptureSourceName } from '../protocol/identity.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { JudgedFrames, JudgedStretch } from './contract.ts'
 import type { EvaluationLimits } from './budget.ts'
-import { createHash } from 'node:crypto'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { slug } from '../protocol/run-folder.ts'
+import { attemptStem, slug } from '../protocol/run-folder.ts'
 import { bounded } from '../runner/bounded.ts'
+import { sha256Hex } from '../shared/sha256.ts'
 import { markMessage } from '../media/policy.ts'
 import { mediaFramesCap } from './budget.ts'
 
@@ -44,13 +44,13 @@ export interface AttemptRecordings {
 }
 
 /** Frames evidence the parent holds: what the judge receives, and what the record keeps. */
-export type HeldFrames = { frames: JudgedFrames; record: EvidenceRecord }
+type HeldFrames = { frames: JudgedFrames; record: EvidenceRecord }
 
 /**
  * Why frames could not be gathered: `missing` leaves the check inconclusive, `refused` makes it an error. `record`
  * is the unavailable evidence the check's record names.
  */
-export type FramesProblem = { kind: 'missing' | 'refused'; reason: string; record: EvidenceRecord }
+type FramesProblem = { kind: 'missing' | 'refused'; reason: string; record: EvidenceRecord }
 
 export type GatheredFrames = { ok: true; value: HeldFrames } | { ok: false; problem: FramesProblem }
 
@@ -130,8 +130,8 @@ export async function gatherFrames(options: FramesOptions): Promise<GatheredFram
  *
  * @example evaluationFrameFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1', 'e2', 0, 'jpeg')
  */
-export function evaluationFrameFile(testId: string, attemptId: string, app: string, checkId: string, evidenceId: string, index: number, format: 'png' | 'jpeg'): string {
-  return `artifacts/${slug(testId, 40)}-${slug(attemptId, 24)}-${slug(app, 24)}-${slug(checkId, 32)}-${slug(evidenceId, 20)}-frame-${String(index + 1).padStart(3, '0')}.${format === 'png' ? 'png' : 'jpg'}`
+function evaluationFrameFile(testId: string, attemptId: string, app: string, checkId: string, evidenceId: string, index: number, format: 'png' | 'jpeg'): string {
+  return `artifacts/${attemptStem(testId, attemptId, app)}-${slug(checkId, 32)}-${slug(evidenceId, 20)}-frame-${String(index + 1).padStart(3, '0')}.${format === 'png' ? 'png' : 'jpg'}`
 }
 
 type Interval = { fromUs: number; toUs: number }
@@ -219,7 +219,7 @@ function freeze(options: FramesOptions, sequence: FrameSequence, interval: Inter
       return { ok: false, problem: { kind: 'refused', reason, record: unavailableRecord(options, reason, step, interval) } }
     }
     const frameId = `${id}-f${index + 1}`
-    const sha256 = createHash('sha256').update(data).digest('hex')
+    const sha256 = sha256Hex(data)
     frames.push({
       id: frameId,
       frameId: frame.frameId,
@@ -264,7 +264,7 @@ function freeze(options: FramesOptions, sequence: FrameSequence, interval: Inter
     capturedAt: new Date().toISOString(),
     ...(capturedElapsedMs === undefined ? {} : { capturedElapsedMs }),
     ...(source === undefined ? {} : { source }),
-    sha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
+    sha256: sha256Hex(JSON.stringify(manifest)),
     bytes,
     status,
     ...(reason === undefined ? {} : { reason }),
@@ -294,7 +294,7 @@ function freeze(options: FramesOptions, sequence: FrameSequence, interval: Inter
 }
 
 /** What `missingParts` reads: the sequence, the end of what was stored when short of the interval, and the frames not sent. */
-export type MissingFacts = { sequence: FrameSequence; stored: number | undefined; interval: Interval; notSent: readonly FrameNotSentRecord[]; redact: (text: string) => string }
+type MissingFacts = { sequence: FrameSequence; stored: number | undefined; interval: Interval; notSent: readonly FrameNotSentRecord[]; redact: (text: string) => string }
 
 /**
  * What is missing from a frame sequence, in Retest's words, or nothing when it is complete. Frames that reached the
@@ -305,7 +305,7 @@ export type MissingFacts = { sequence: FrameSequence; stored: number | undefined
  *
  * @example missingParts({ sequence, stored: undefined, interval, notSent: [], redact }) // ['1 frame that reached the media process not kept']
  */
-export function missingParts(facts: MissingFacts): string[] {
+function missingParts(facts: MissingFacts): string[] {
   const { sequence, stored, interval, notSent } = facts
   const parts: string[] = []
   const lost = sequence.inInterval - sequence.available
@@ -392,7 +392,7 @@ function unavailableRecord(options: FramesOptions, reason: string, step: string 
     sessionId: formatSessionId(attemptId, app),
     capturedAt: new Date().toISOString(),
     ...(capturedElapsedMs === undefined ? {} : { capturedElapsedMs }),
-    sha256: createHash('sha256').update('').digest('hex'),
+    sha256: sha256Hex(''),
     bytes: 0,
     status: 'unavailable',
     reason,

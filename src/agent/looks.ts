@@ -27,7 +27,7 @@ export type ElementRef = { readonly sessionId: string; readonly observationId: s
  * Why a reference was refused: another session's, a look never served, one no longer kept, another document, a list
  * that changed or is shorter, or, on a driver that cannot hold an element, one of several elements or a place.
  */
-export type RefRefusal = 'other-session' | 'unknown-look' | 'expired' | 'new-document' | 'changed' | 'no-element' | 'malformed'
+type RefRefusal = 'other-session' | 'unknown-look' | 'expired' | 'new-document' | 'changed' | 'no-element' | 'malformed'
 
 /**
  * A look a session served: its id, the document it read (counted from 0 as the session's page opens new ones), the

@@ -124,7 +124,7 @@ export type NativeExecutionRecord = {
   platform: 'ios-simulator' | 'macos' | 'android'
   app: { bundleId: string; version?: string; build?: string; path: string; sha256: string }
   os: { name: 'iOS' | 'macOS' | 'Android'; version: string; build: string }
-  device?: { name: string; type: string; udid: string }
+  device?: { name: string; type: string; udid: string; replaced?: string }
   android?: { name: string; serial: string; kind: 'emulator' | 'device'; model?: string }
   executor: { name: string; version: string; commit: string; commitVerified: boolean; productsSha256: string; codeDirectoryHash?: string; origin: 'built' | 'adopted' } | { name: 'agent-device'; version: string; package: 'agent-device' }
   xcode?: { version: string; build: string }
@@ -251,7 +251,7 @@ export type Ending = { kind: EndingKind; checkId?: string; notRun?: string[] }
 const hex = s.string()
 const names = s.array(s.string())
 
-export const moduleRecordSchema: Schema<ModuleRecord> = s.object({ path: s.string(), sha256: hex })
+const moduleRecordSchema: Schema<ModuleRecord> = s.object({ path: s.string(), sha256: hex })
 
 export const bundleRecordSchema: Schema<BundleRecord> = s.object({ sha256: hex, modules: s.array(moduleRecordSchema) })
 
@@ -311,7 +311,7 @@ export const nativeExecutionIdentitySchema: Schema<NativeExecutionRecord> = s.ob
   platform: s.enum(['ios-simulator', 'macos', 'android']),
   app: s.object({ bundleId: s.string(), version: s.optional(s.string()), build: s.optional(s.string()), path: s.string(), sha256: hex }),
   os: s.object({ name: s.enum(['iOS', 'macOS', 'Android']), version: s.string(), build: s.string() }),
-  device: s.optional(s.object({ name: s.string(), type: s.string(), udid: s.string() })),
+  device: s.optional(s.object({ name: s.string(), type: s.string(), udid: s.string(), replaced: s.optional(s.string()) })),
   android: s.optional(s.object({ name: s.string(), serial: s.string(), kind: s.enum(['emulator', 'device']), model: s.optional(s.string()) })),
   executor: s.union([
     s.object({ name: s.string(), version: s.string(), commit: s.string(), commitVerified: s.boolean(), productsSha256: hex, codeDirectoryHash: s.optional(s.string()), origin: s.enum(['built', 'adopted']) }),
@@ -320,11 +320,11 @@ export const nativeExecutionIdentitySchema: Schema<NativeExecutionRecord> = s.ob
   xcode: s.optional(s.object({ version: s.string(), build: s.string() })),
 })
 
-export const nativeStartingStateSchema: Schema<NativeStartingState> = s.object({
+const nativeStartingStateSchema: Schema<NativeStartingState> = s.object({
   appData: s.enum(['reset', 'kept']), keychain: s.enum(['reset', 'kept']), boundary: s.string(), appReset: s.optional(s.literal(true)), notIsolated: names,
 })
 
-export const notEnforcedSchema: Schema<NotEnforced> = s.object({ rule: s.enum(['R7', 'R8']), part: s.enum(['dialog', 'file-picker', 'window', 'key']), capability: s.string() })
+const notEnforcedSchema: Schema<NotEnforced> = s.object({ rule: s.enum(['R7', 'R8']), part: s.enum(['dialog', 'file-picker', 'window', 'key']), capability: s.string() })
 
 export const executionRecordSchema: Schema<ExecutionRecord> = s.object({
   bundle: s.optional(bundleRecordSchema),

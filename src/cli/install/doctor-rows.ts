@@ -6,8 +6,11 @@ import type { NativeTools } from '../../native/processes.ts'
 import type { Check } from '../doctor/checks.ts'
 import type { Environment } from '../terminal.ts'
 import { lstat } from 'node:fs/promises'
+import { errorMessage } from '../../protocol/failures.ts'
 import { agentDeviceTarget } from '../../config/native-targets.ts'
+import { readAndroidTarget } from '../../native/agent-device/runtime.ts'
 import { agentDeviceVersion, loadAgentDevice } from '../../native/agent-device/package.ts'
+import { checkXcode, nativePins } from '../../native/executors.ts'
 import { buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, findPin, inspectBuild, pinnedBuilds } from './builds.ts'
 import { screenRecordingAllowed, screenRecordingGrant, screenRecordingHolder } from '../../native/macos-app.ts'
 import { systemTools } from '../../native/processes.ts'
@@ -15,15 +18,17 @@ import { retestCommand } from '../../reporters/commands.ts'
 
 /**
  * What `checkNativeTarget` reads beyond the target: the pins and the platform, this machine's unless a test passes
- * others, and how agent-device is loaded for a target that runs through it.
+ * others, how agent-device is loaded for a target that runs through it, and the tools Xcode is read with, the system's
+ * unless a test passes fakes.
  */
-export type NativeRowOptions = { readonly pins?: readonly BuildPin[]; readonly platform?: BuildPlatform | undefined; readonly loadAgentDevice?: AgentDeviceLoader }
+export type NativeRowOptions = { readonly pins?: readonly BuildPin[]; readonly platform?: BuildPlatform | undefined; readonly loadAgentDevice?: AgentDeviceLoader; readonly tools?: NativeTools; readonly signal?: AbortSignal | undefined }
 
 /**
- * The row `doctor` gives a native target, read from the cache alone: the executor its runtime drives, WebDriverAgent
- * for an iOS simulator app and the macOS runner for a macOS app, as built and recorded in Retest's cache, or that it is
- * not built yet, or what in it no longer matches its record; then that the app bundle is where `appPath` says. Nothing
- * is built, started or downloaded; what the app holds, the simulator, Xcode and Automation Mode are left to a run.
+ * The row `doctor` gives a native target: the installed Xcode, checked as a run checks it before it builds or starts an
+ * executor; the executor its runtime drives, WebDriverAgent for an iOS simulator app and the macOS runner for a macOS
+ * app, as built and recorded in Retest's cache, or that it is not built yet, or what in it no longer matches its record;
+ * then that the app bundle is where `appPath` says. Nothing is built, started or downloaded; what the app holds, the
+ * simulator and Automation Mode are left to a run.
  *
  * @example await checkNativeTarget({ app: 'phone', subject: "{ platform: 'ios-simulator', … }", target, env: process.env })
  */
@@ -47,7 +52,9 @@ export async function checkNativeTarget(request: { readonly app: string; readonl
     const machine = platform === undefined ? `${process.platform} ${process.arch}` : describePlatform(platform)
     return { ...check, ok: false, text: `Retest builds the ${engine} executor only on macOS arm64, and this machine is ${machine}, so the target ${target.name} of the app ${app} cannot start.` }
   }
-  const inspection = await inspectBuild(pin, folders)
+  const xcode = await checkXcode(options.tools ?? systemTools, nativePins.toolchain, engine, options.signal)
+  if (!xcode.ok) return { ...check, ok: false, text: xcode.failure.message }
+  const inspection = await inspectBuild(pin, folders, { toolchain: xcode.toolchain })
   const permissions = engine === 'mac2' ? '; a macOS runner built again needs its permissions granted again' : ''
   if (inspection.state === 'missing') return { ...check, ok: false, text: `${describePin(pin)} is not built in Retest's cache`, fix: `Run ${retestCommand} install ${engine} to build it from its pinned commit; otherwise the first run builds it.` }
   if (inspection.state !== 'installed') return { ...check, ok: false, text: `${describePin(pin)} in ${inspection.folder} does not match its record: ${inspection.problems.join(' ')}`, fix: `Remove ${inspection.folder} and run ${retestCommand} install ${engine} again${permissions}.` }
@@ -59,8 +66,8 @@ export async function checkNativeTarget(request: { readonly app: string; readonl
 
 /**
  * The row `doctor` gives a target that runs through agent-device: whether the release Retest was checked with is
- * installed beside Retest, and whether the app is where `appPath` says. agent-device is loaded and nothing of it is
- * started: no daemon, no device and no runner. An Android target's row says it has not run on a real emulator or device.
+ * installed beside Retest, and whether the app is where `appPath` says. For an iOS target nothing of agent-device is
+ * started. For an Android target its daemon starts to list the devices, and the row says whether the one named is there.
  *
  * @example await checkAgentDeviceTarget({ group: 'phone', subject }, target) // { ok: true, text: 'agent-device 0.21.36 is installed, and the app is there; doctor starts neither' }
  */
@@ -69,8 +76,11 @@ export async function checkAgentDeviceTarget(check: { readonly group: string; re
   if (!loaded.ok) return { ...check, ok: false, text: loaded.failure.message }
   const present = await lstat(target.appPath).then((stats) => (target.platform === 'android' ? stats.isFile() : stats.isDirectory()), () => false)
   if (!present) return { ...check, ok: false, text: `No ${target.platform === 'android' ? 'APK' : 'app'} at ${target.appPath}, the path appPath gives.`, fix: 'Build the app there, or change the path.' }
-  const unverified = target.platform === 'android' ? '; Android through agent-device has not run on a real emulator or device yet' : ''
-  return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, and the ${target.platform === 'android' ? 'APK' : 'app'} is there; doctor starts neither${unverified}` }
+  if (target.platform !== 'android') return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, and the app is there; doctor starts neither` }
+  const device = await readAndroidTarget(target.device, loaded.start, systemTools).catch((error: unknown) => ({ ok: false as const, problem: `Retest could not ask agent-device for the Android devices: ${errorMessage(error)}` }))
+  if (!device.ok) return { ...check, ok: false, text: device.problem, fix: 'Check that agent-device is installed and runs, then run doctor again.' }
+  const name = 'serial' in target.device ? target.device.serial : target.device.name
+  return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists ${name} as ${device.running ? 'running' : 'an emulator a run boots'}` }
 }
 
 /** What `checkScreenRecording` reads with: the tools, the system's unless a test passes fakes, and a stop. */

@@ -28,7 +28,7 @@ type SecretOriginKeys<Config extends RetestConfig> = {
  * @example
  * const config = defineConfig({ apps: { web: chromium({ baseUrl: 'http://localhost:3000' }) } })
  * export default config
- * declare module '@rehearsal-labs/retest' { interface Register { config: typeof config } }
+ * declare module 'retest' { interface Register { config: typeof config } }
  */
 export function defineConfig<const Config extends RetestConfig>(
   config: Config & NoExtraKeys<Config, RetestConfig> & SecretOriginKeys<Config>,
@@ -46,8 +46,8 @@ export function app<const App extends AppConfig>(options: App & NoExtraKeys<App,
 }
 
 /**
- * Chromium: Playwright's own build, which `retest install chromium` installs, whose headless build Playwright picks for
- * a headless run; or the browser at `executablePath`.
+ * Chromium: Playwright's own build, whose headless shell `retest install chromium` installs for a headless run, and
+ * whose full browser `retest install --headed chromium` adds for a shown one; or the browser at `executablePath`.
  *
  * @example chromium({ emulate: 'Pixel 9' })
  * @example chromium({ executablePath: '/opt/chromium/chrome' })

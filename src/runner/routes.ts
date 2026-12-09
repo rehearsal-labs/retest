@@ -6,7 +6,6 @@ import type { RouteAnswerSummary, RouteReply, RouteRequest } from '../protocol/r
 import type { TestHost } from './dialogs.ts'
 import { originAndPath } from '../shared/page-url.ts'
 import { notSupported, undeclared } from '../driver/capabilities.ts'
-import { smallestBudget } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { describeRoutePattern, describeRouteRequest, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
@@ -24,7 +23,7 @@ type RouteMessage = Extract<ChildMessage, { type: 'route' }>
  * ends, and Retest removes nothing before then. A refused change is the parent's own failure, as a refused wait for a
  * file is, which fails the test whatever its process claims; so is a request whose route's answer the browser refused,
  * which the page failed in its place. A pattern is redacted whole before it is cut, so no part of a secret is left at
- * the cut. A page takes routes by Playwright's rules, of the page or of its browser context (C-041, C-042).
+ * the cut. A page takes routes by Playwright's rules, of the page or of its browser context.
  */
 export class TestRoutes {
   readonly #host: TestHost
@@ -60,7 +59,7 @@ export class TestRoutes {
     const problem = routeRequestProblem(request)
     if (problem !== undefined) return { ok: false, failure: problem }
     const remaining = this.#host.remainingMs()
-    const budget = Math.max(1, remaining === undefined ? timeoutMs : smallestBudget(timeoutMs, remaining))
+    const budget = Math.max(1, remaining === undefined ? timeoutMs : Math.min(timeoutMs, remaining))
     // A page whose driver did not declare routes is never asked, and one that declared them with no way to change them
     // gives the same error.
     const refused = undeclared(page.capabilities, ['routes'])
@@ -122,7 +121,6 @@ function stepOf(stepId: string | undefined): { stepId?: string } {
   return stepId === undefined ? {} : { stepId }
 }
 
-
 function answerOf(request: RouteRequest): { answer?: RouteAnswerSummary } {
   return request.kind === 'add' ? { answer: summarizeRouteAnswer(request.answer) } : {}
 }
@@ -137,7 +135,7 @@ type PlaywrightRoutes = {
 async function byPlaywright(routes: PlaywrightRoutes, request: RouteRequest, budget: number): Promise<RouteReply> {
   const scope = request.scope ?? 'page'
   if (request.kind === 'add') {
-    const added = await routes.add(scope, request.pattern, request.answer, budget)
+    const added = await routes.add(scope, request.pattern, request.answer, budget, request.method)
     return added.ok ? { ok: true, kind: 'added' } : added
   }
   const removed = await routes.remove(scope, request.kind === 'remove' ? request.pattern : undefined, budget)

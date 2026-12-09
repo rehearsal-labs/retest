@@ -7,16 +7,12 @@ import type { TestResult } from '../protocol/result.ts'
 import { failure } from '../protocol/failures.ts'
 
 /** Who a recording belongs to and where it is: its identity, its number in the session, its id in the run. */
-export type RecordingPlace = { identity: RecordIdentity; sequence: number; recordingId: string }
+type RecordingPlace = { identity: RecordIdentity; sequence: number; recordingId: string }
 
-/**
- * What the run knows of a recording besides `recordSource`'s report: the video and the partial file as references in
- * the run folder, and whether the media process that held it was lost.
- */
-export type RecordingFacts = {
+/** What the run knows of a recording besides `recordSource`'s report: the video and the partial file as references in the run folder. */
+type RecordingFacts = {
   path?: string | undefined
   partialPath?: string | undefined
-  mediaLost: boolean
 }
 
 /**
@@ -36,7 +32,7 @@ export function unstartedRecording(place: RecordingPlace, code: EvidenceGapCode,
  * else is `unavailable`, with why. Superseded frames are no loss: the video shows one frame per tick. A recording whose
  * capture ended before the attempt did is partial even when its video is whole, since the session went on unseen.
  *
- * @example endedRecording(place, report, { mediaLost: false }).status // 'complete'
+ * @example endedRecording(place, report, { path: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4' }).status // 'complete'
  */
 export function endedRecording(place: RecordingPlace, report: SourceRecording, facts: RecordingFacts): RecordingRecord {
   const { identity } = place
@@ -137,7 +133,6 @@ function unavailableGaps(report: SourceRecording, facts: RecordingFacts, identit
   if (report.status === 'unavailable') return [gap('capture_unavailable', reason, identity)]
   if (report.status === 'lost') {
     const kept = facts.partialPath === undefined ? '' : ` A partial file is kept at ${facts.partialPath}; whether it plays was not checked.`
-    if (facts.mediaLost) return [gap('media_process_lost', `The media process ended while this recording ran: ${reason}${kept}`, identity)]
     return [gap('recording_lost', `No ending came for this recording: ${reason}${kept}`, identity)]
   }
   const { ended } = report

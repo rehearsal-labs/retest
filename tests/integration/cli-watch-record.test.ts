@@ -28,7 +28,7 @@ import {
 } from './cli-harness.ts'
 
 function taskTest(name: string, expected: string): string {
-  return `import { expect, test } from '@rehearsal-labs/retest'
+  return `import { expect, test } from 'retest'
 
 test(${JSON.stringify(name)}, async ({ page }) => {
   await page.goto('/')
@@ -163,7 +163,7 @@ test('watch mode ignores a file written during every run after two runs and exit
   // Part 1: app writes app.log during every run; after two runs watch ignores app.log, and q after failed run exits 1.
   const loopRoot = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} }) } }`),
-    'tests/fail.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/fail.retest.ts': `import { expect, test } from 'retest'
 
 test('checks status', async ({ page }) => {
   await page.goto('/')
@@ -191,7 +191,7 @@ test('checks status', async ({ page }) => {
   // Part 2: pressing q during an active run interrupts it and exits 130.
   const slowRoot = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} }) } }`),
-    'tests/slow.retest.ts': `import { test } from '@rehearsal-labs/retest'
+    'tests/slow.retest.ts': `import { test } from 'retest'
 
 test('waits on slow page', async ({ page }) => {
   await page.goto('/slow')
@@ -211,7 +211,7 @@ test('waits on slow page', async ({ page }) => {
 
 test('--record keeps excluded apps off, refuses off when required is true, and controls retention', { timeout: 90_000 }, async (t) => {
   const app = await openApp(t)
-  const suiteSource = `import { expect, test } from '@rehearsal-labs/retest'
+  const suiteSource = `import { expect, test } from 'retest'
 
 test('passes', async ({ page }) => {
   await page.goto('/')
@@ -252,7 +252,7 @@ test('fails', async ({ page }) => {
   // Config excludes admin (apps: { admin: false }); neither --record on nor --record on-failure records admin.
   const excludedRoot = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${target}, admin: ${target} }, defaultApp: 'web', recording: { record: true, apps: { admin: false }, fps: 10, size: { width: 320, height: 240 } } }`),
-    'tests/both.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/both.retest.ts': `import { expect, test } from 'retest'
 
 test('uses web and admin', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
   await web.goto('/')

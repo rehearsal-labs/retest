@@ -10,7 +10,7 @@ import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { errorCode } from '../shared/error-code.ts'
 import { nativePins } from './executors.ts'
-import { commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, OwnedProcess, processExists, runCommand } from './processes.ts'
+import { commandOf, describeCommand, endProblem, endRecorded, killRecordedNow, listProcesses, offExit, onExit, OwnedProcess, processExists, runCommand } from './processes.ts'
 import { makeOwnedFolder, sweepOwnedFolders } from './temporary-folders.ts'
 import { ExecutorClient } from './webdriver-client.ts'
 
@@ -52,7 +52,7 @@ export type StartExecutorOptions = {
 }
 
 /** The processes a start has recorded so far, each with its command line and start. */
-export type StartedProcesses = { readonly xcodebuild: StartedProcess; readonly runnerApps: readonly StartedProcess[]; readonly untied: readonly StartedProcess[] }
+type StartedProcesses = { readonly xcodebuild: StartedProcess; readonly runnerApps: readonly StartedProcess[]; readonly untied: readonly StartedProcess[] }
 
 // The ports the executors serve on when told nothing, which another tool driving the same executor would use too.
 const executorDefaultPorts: readonly number[] = Object.values(nativePins.executors).map((pin) => pin.defaultPort)
@@ -118,7 +118,7 @@ export async function startExecutor(options: StartExecutorOptions): Promise<{ re
   const client = new ExecutorClient({ executor: options.executor, host: '127.0.0.1', port: options.port })
   const claimed = new Map<number, StartedProcess>()
   const lastResort = (): void => killRecordedNow(claimed.values(), options.tools)
-  process.on('exit', lastResort)
+  onExit(lastResort)
   // Telling the caller can fail, as writing a lock record can; the start then stops what it started.
   let toldFailure: string | undefined
   let untiedTold: readonly StartedProcess[] = []
@@ -150,7 +150,7 @@ export async function startExecutor(options: StartExecutorOptions): Promise<{ re
       }
       leftRunning.push(entry)
     }
-    process.off('exit', lastResort)
+    offExit(lastResort)
     return { ok: false, failure: { ...failure, message: `${failure.message} The executor log is ${options.logFile}.`, ...(problems.length === 0 ? {} : { details: { also: `cleanup_failed: ${problems.join(' ')}` } }) }, leftRunning }
   }
   const xcodebuildCommand = await commandOf(options.tools, runner.pid)
@@ -191,7 +191,7 @@ export async function startExecutor(options: StartExecutorOptions): Promise<{ re
       } else if (claimed.size !== 1) {
         return giveUp({ class: 'setup_failed', message: 'No runner app appeared where this start runs it, so the executor answering is not tied to this start.' }, appeared, xcodebuild)
       }
-      process.off('exit', lastResort)
+      offExit(lastResort)
       return { ok: true, process: runner, os: status.value.os, xcodebuild, runnerApps: [...claimed.values()] }
     }
     if (finalRead) return giveUp({ class: 'setup_failed', message: `The executor did not answer /status within ${options.bounds.timeoutMs} ms.` }, appeared, xcodebuild)

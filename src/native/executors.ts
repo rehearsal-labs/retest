@@ -7,6 +7,7 @@ import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, open, readdir, readFile, readlink, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { errorMessage } from '../protocol/failures.ts'
 import { parse, s } from '../protocol/schema.ts'
 import { readFileSha256, readRecordText } from '../shared/regular-file.ts'
@@ -38,7 +39,7 @@ export type PinnedLicense = {
  * A file under a licence of its own that is compiled into an executor: its leading comment, which carries the
  * copyright and the licence grant, is copied beside every build.
  */
-export type HeaderNotice = { readonly from: ExecutorName; readonly path: string; readonly copiedAs: string; readonly spdx: string }
+type HeaderNotice = { readonly from: ExecutorName; readonly path: string; readonly copiedAs: string; readonly spdx: string }
 
 /** One executor as the pin names it, and how it is built. */
 export type ExecutorPin = {
@@ -71,6 +72,8 @@ export type ToolchainPin = {
   readonly sdkVersion: string
   readonly iosRuntimes: readonly { readonly version: string; readonly build: string }[]
   readonly architectures: readonly string[]
+  /** Later Xcode builds some of the executors were tested with too, each with its own SDK. */
+  readonly alsoTested: readonly { readonly xcode: { readonly version: string; readonly build: string }; readonly sdkVersion: string; readonly executors: readonly ExecutorName[] }[]
 }
 
 /** The tested set: the toolchain and both executors. */
@@ -101,13 +104,15 @@ export const facebookBsdHeader: string = [
   'of patent rights can be found in the PATENTS file in the same directory.',
 ].join('\n')
 
-/** The set this release was tested with, on Xcode 26.5 (17F42) and the iOS 26.5 runtime (23F77), on Apple silicon. */
+/** The set this release was tested with, on Xcode 26.5 (17F42), 27.0 (27A266a) for WebDriverAgent, and the iOS 26.5 runtime (23F77), on Apple silicon. */
 export const nativePins: NativePinSet = {
   toolchain: {
     xcode: { version: '26.5', build: '17F42' },
     sdkVersion: '26.5',
     iosRuntimes: [{ version: '26.5', build: '23F77' }],
     architectures: ['arm64'],
+    // The macOS runner's tests put windows on the screen, and were not run on Xcode 27.0.
+    alsoTested: [{ xcode: { version: '27.0', build: '27A266a' }, sdkVersion: '27.0', executors: ['webdriveragent'] }],
   },
   executors: {
     webdriveragent: {
@@ -236,8 +241,8 @@ export type EnsureBuildOptions = {
   readonly architecture?: string | undefined
 }
 
-/** A build that is ready, and how it came to be: found in the cache, taken over from an earlier build, or built now. */
-export type EnsuredBuild = { readonly ok: true; readonly build: ExecutorBuild; readonly action: 'reused' | 'adopted' | 'built'; readonly folder: string }
+/** A build that is ready, how it came to be (found in the cache, taken over from an earlier build, or built now), and the tested Xcode it is keyed by. */
+type EnsuredBuild = { readonly ok: true; readonly build: ExecutorBuild; readonly action: 'reused' | 'adopted' | 'built'; readonly folder: string; readonly toolchain: ToolchainPin }
 
 /** The answer of `ensureExecutorBuild`: a ready build, or the setup failure that says why there is none. */
 export type EnsureBuildResult = EnsuredBuild | { readonly ok: false; readonly failure: Failure }
@@ -254,20 +259,22 @@ export type EnsureBuildResult = EnsuredBuild | { readonly ok: false; readonly fa
  * @example await ensureExecutorBuild({ executor: 'mac2', sources, logFile, timeoutMs: 1_200_000, tools: systemTools })
  */
 export async function ensureExecutorBuild(options: EnsureBuildOptions): Promise<EnsureBuildResult> {
-  const pins = options.pins ?? nativePins
-  const pin = pins.executors[options.executor]
+  const given = options.pins ?? nativePins
+  const pin = given.executors[options.executor]
   const architecture = options.architecture ?? process.arch
-  if (!pins.toolchain.architectures.includes(architecture)) {
-    return refused(`The native executors are pinned and tested on ${pins.toolchain.architectures.join(', ')}, not on ${architecture}.`)
+  if (!given.toolchain.architectures.includes(architecture)) {
+    return refused(`The native executors are pinned and tested on ${given.toolchain.architectures.join(', ')}, not on ${architecture}.`)
   }
-  const xcode = await checkXcode(options.tools, pins.toolchain, options.signal)
-  if (xcode !== undefined) return { ok: false, failure: xcode }
+  const xcode = await checkXcode(options.tools, given.toolchain, options.executor, options.signal)
+  if (!xcode.ok) return xcode
+  // A build is keyed by the tested Xcode that makes it, with that Xcode's SDK.
+  const pins: NativePinSet = { ...given, toolchain: xcode.toolchain }
   const source = await checkSource(pins, pin, options.sources, options.tools, options.signal)
   if (source !== undefined) return { ok: false, failure: source }
   const key = pinKey(pin, pins.toolchain, architecture)
   const folder = join(options.cacheRoot ?? defaultExecutorCache(), `${pin.name}-${pin.version}-${key}`)
   await mkdir(folder, { recursive: true })
-  const lock = await takeBuildLock(folder, options.tools)
+  const lock = await takeBuildLock(folder, options)
   if (!lock.ok) return { ok: false, failure: lock.failure }
   try {
     const recorded = await readBuildRecord(folder)
@@ -275,15 +282,15 @@ export async function ensureExecutorBuild(options: EnsureBuildOptions): Promise<
     if (recorded.kind === 'found') {
       const problem = await verifyRecordedBuild(recorded.build, pin, key)
       if (problem !== undefined) return refused(`${problem} Remove ${folder} to build ${pin.title} again; a macOS runner built again needs its permissions granted again.`)
-      return { ok: true, build: await refreshNotices({ pin, pins, key, architecture, folder, options }, recorded.build), action: 'reused', folder }
+      return { ok: true, build: await refreshNotices({ pin, pins, key, architecture, folder, options }, recorded.build), action: 'reused', folder, toolchain: pins.toolchain }
     }
     const context: RecordContext = { pin, pins, key, architecture, folder, options }
     for (const candidate of options.adoptFrom ?? []) {
       const adopted = await adoptBuild(candidate, context)
-      if (adopted !== undefined) return { ok: true, build: adopted, action: 'adopted', folder }
+      if (adopted !== undefined) return { ok: true, build: adopted, action: 'adopted', folder, toolchain: pins.toolchain }
     }
     const built = await buildInto(context)
-    return built.ok ? { ok: true, build: built.build, action: 'built', folder } : built
+    return built.ok ? { ok: true, build: built.build, action: 'built', folder, toolchain: pins.toolchain } : built
   } finally {
     await lock.release()
   }
@@ -345,22 +352,33 @@ const lockFile = 'build.lock'
 type RecordContext = { readonly pin: ExecutorPin; readonly pins: NativePinSet; readonly key: string; readonly architecture: string; readonly folder: string; readonly options: EnsureBuildOptions }
 
 /**
- * Why the installed Xcode is not the pinned one, or undefined when it is.
+ * Each Xcode an executor was tested with, as the toolchain its builds on that Xcode are keyed by, the pinned one first.
  *
- * @example await checkXcode(systemTools, nativePins.toolchain) // undefined
+ * @example testedToolchains(nativePins.toolchain, 'mac2').map((toolchain) => toolchain.xcode.build) // ['17F42']
  */
-export async function checkXcode(tools: NativeTools, toolchain: ToolchainPin, signal?: AbortSignal): Promise<Failure | undefined> {
+export function testedToolchains(toolchain: ToolchainPin, executor: ExecutorName): ToolchainPin[] {
+  const later = toolchain.alsoTested.filter((tested) => tested.executors.includes(executor))
+  return [toolchain, ...later.map((tested) => ({ ...toolchain, xcode: tested.xcode, sdkVersion: tested.sdkVersion }))]
+}
+
+/**
+ * The toolchain of the installed Xcode when `executor` was tested with it, or why it was not, with the Xcode to install.
+ *
+ * @example (await checkXcode(systemTools, nativePins.toolchain, 'mac2')).ok // true on Xcode 26.5 (17F42)
+ */
+export async function checkXcode(tools: NativeTools, toolchain: ToolchainPin, executor: ExecutorName, signal?: AbortSignal): Promise<{ readonly ok: true; readonly toolchain: ToolchainPin } | { readonly ok: false; readonly failure: Failure }> {
+  const tested = testedToolchains(toolchain, executor)
+  const named = tested.map(({ xcode }) => `${xcode.version} (${xcode.build})`).join(' or ')
+  const install = `Install Xcode ${named} and select it with xcode-select.`
   const result = await runCommand(tools.xcodebuild, ['-version'], { timeoutMs: 30_000, signal, hiddenVariables: tools.hiddenVariables })
-  if (result.code !== 0) return { class: 'setup_failed', message: `Xcode is needed for native apps and ${describeCommand('xcodebuild -version', result)}. Install Xcode ${toolchain.xcode.version} (${toolchain.xcode.build}) and select it with xcode-select.` }
+  if (result.code !== 0) return refused(`Xcode is needed for native apps and ${describeCommand('xcodebuild -version', result)}. ${install}`)
   const version = /^Xcode (\S+)/m.exec(result.stdout)?.[1]
   const build = /^Build version (\S+)/m.exec(result.stdout)?.[1]
-  if (build === toolchain.xcode.build) return undefined
+  const matched = tested.find(({ xcode }) => xcode.build === build)
+  if (matched !== undefined) return { ok: true, toolchain: matched }
   const found = version === undefined ? 'an Xcode Retest cannot read' : `Xcode ${version} (${build ?? 'unknown build'})`
-  return {
-    class: 'setup_failed',
-    message: `The native executors are pinned to Xcode ${toolchain.xcode.version} (${toolchain.xcode.build}) and this Mac has ${found}. Both executors use XCTest internals, so only the tested Xcode build is used.`,
-    details: { pinnedXcode: toolchain.xcode.build, foundXcode: build ?? 'unknown' },
-  }
+  const message = `${executor === 'mac2' ? 'The macOS runner' : 'WebDriverAgent'} is pinned to Xcode ${named} and this Mac has ${found}. It uses XCTest internals, so only a tested Xcode build is used. ${install}`
+  return { ok: false, failure: { class: 'setup_failed', message, details: { pinnedXcode: tested.map(({ xcode }) => xcode.build).join(' '), foundXcode: build ?? 'unknown' } } }
 }
 
 async function checkSource(pins: NativePinSet, pin: ExecutorPin, sources: Readonly<Record<ExecutorName, string>>, tools: NativeTools, signal: AbortSignal | undefined): Promise<Failure | undefined> {
@@ -595,9 +613,12 @@ async function readCodeDirectoryHash(app: string, tools: NativeTools): Promise<s
 
 // One build at a time per cache folder, across processes, held by the same kernel lock as the desktop: the kernel
 // lets it go when its holder ends in any way, so no taker judges whether a holder is alive and two never both build.
-async function takeBuildLock(folder: string, tools: NativeTools): Promise<{ readonly ok: true; release(): Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
+// A taker waits for a holder within the build's time, since the holder may only be reading the build both need.
+async function takeBuildLock(folder: string, options: EnsureBuildOptions): Promise<{ readonly ok: true; release(): Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
   const path = join(folder, lockFile)
-  const held = await holdKernelLock({ path, tools, name: 'build lock' })
+  const take = (): ReturnType<typeof holdKernelLock> => holdKernelLock({ path, tools: options.tools, name: 'build lock' })
+  let held = await take()
+  for (const until = performance.now() + options.timeoutMs; !held.ok && held.reason === 'held' && options.signal?.aborted !== true && performance.now() < until; ) held = await sleep(250).then(take)
   if (held.ok) return { ok: true, release: () => endHolder(held.holder) }
   if (held.reason === 'held') return refused(`Another process holds the build lock ${path}: it is building this executor into ${folder}.`)
   return refused(held.reason)

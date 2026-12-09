@@ -7,10 +7,11 @@ import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInstall } from '../../src/cli/init/package-install.ts'
+import { programFileName } from '../../src/media/host.ts'
 import { detectPackageManager, installCommand } from '../../src/cli/init/package-manager.ts'
 import { missingPackages } from '../../src/cli/init/project-files.ts'
 import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
@@ -50,6 +51,13 @@ async function init(project: string, args: string[], options: InitOptions = {}) 
 // Every file the skill puts in a project, in both places it goes.
 const skillPaths = skillDestinations.flatMap((destination) => readSkill().map((file) => `${destination}/${file.path}`))
 
+// The MCP question when no agent is found, so none is ticked.
+const mcpQuestion =
+  '  Set up the Retest MCP server for which coding agents?\n    [ ] claude       Claude Code\n    [ ] codex        Codex\n    [ ] grok-build   Grok Build\n    [ ] antigravity  Antigravity CLI\n  Names with commas, or none (none) › '
+
+// The file each agent reads MCP servers from, in the order init names them.
+const mcpFiles = ['.mcp.json', '.codex/config.toml', '.cursor/mcp.json', '.agents/mcp_config.json']
+
 function read(project: string, path: string): string {
   return readFileSync(join(project, path), 'utf8')
 }
@@ -82,7 +90,7 @@ describe('init in a new project', () => {
         '  created  tests/example.retest.ts',
         '  created  tests/tsconfig.json',
         '  created  package.json   scripts: "test:e2e", "typecheck:e2e"',
-        '  created  package.json   devDependencies: @rehearsal-labs/retest@latest, typescript@^7.0.2, @types/node@^24.12.0',
+        '  created  package.json   devDependencies: retest@latest, typescript@^7.0.2, @types/node@^24.12.0',
         '  created  .gitignore     .retest/',
         '  created  .agents/skills/retest/',
         '  created  .claude/skills/retest/',
@@ -114,7 +122,7 @@ describe('init in a new project', () => {
     assert.equal(
       read(project, 'retest.config.ts'),
       [
-        "import { chrome, defineConfig } from '@rehearsal-labs/retest'",
+        "import { chrome, defineConfig } from 'retest'",
         '',
         'const config = defineConfig({',
         '  apps: {',
@@ -127,7 +135,7 @@ describe('init in a new project', () => {
         'export default config',
         '',
         '// Lets every test file see your app names, secrets, test ids and tags.',
-        "declare module '@rehearsal-labs/retest' {",
+        "declare module 'retest' {",
         '  interface Register {',
         '    config: typeof config',
         '  }',
@@ -138,11 +146,11 @@ describe('init in a new project', () => {
     assert.equal(
       read(project, 'tests/example.retest.ts'),
       [
-        "import { expect, test } from '@rehearsal-labs/retest'",
+        "import { expect, test } from 'retest'",
         '',
-        "test('shows the home page', async ({ page }) => {",
+        "test('loads the home page', async ({ page }) => {",
         "  await page.goto('/')",
-        "  await expect(page.getByRole('main')).toBeVisible()",
+        "  await expect(page.locator('body')).toBeAttached()",
         '})',
         '',
       ].join('\n'),
@@ -175,7 +183,7 @@ describe('init in a new project', () => {
           private: true,
           type: 'module',
           scripts: { 'test:e2e': 'retest run', 'typecheck:e2e': 'tsc -p tests/tsconfig.json' },
-          devDependencies: { '@rehearsal-labs/retest': 'latest', '@types/node': '^24.12.0', typescript: '^7.0.2' },
+          devDependencies: { '@types/node': '^24.12.0', retest: 'latest', typescript: '^7.0.2' },
         },
         null,
         2,
@@ -206,7 +214,7 @@ describe('init in a new project', () => {
     const project = temporaryFolder()
     await init(project, ['--yes', '--ci', 'github'])
     const before = snapshot(project)
-    const { code, stdout, installs } = await init(project, ['--yes', '--ci', 'github'])
+    const { code, stdout, installs } = await init(project, ['--yes', '--ci', 'github'], { config: loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) } }) })
     assert.equal(code, 0)
     assert.deepEqual(snapshot(project), before)
     assert.deepEqual(installs, [], 'package.json lists every package, so nothing is installed')
@@ -226,7 +234,16 @@ describe('init in a new project', () => {
         '  left as is  .claude/skills/retest/',
       ].join('\n'),
     )
-    assert.match(stdout, /npx retest run {11}run the tests\n$/)
+    assert.match(stdout, /npx retest run {11}run tests\/example\.retest\.ts\n$/)
+  })
+
+  test('the run line names every test file when the folder already holds tests of its own', async () => {
+    const project = temporaryFolder()
+    mkdirSync(join(project, 'tests'))
+    writeFileSync(join(project, 'tests/task.retest.ts'), '')
+    const { code, stdout } = await init(project, ['--yes'])
+    assert.equal(code, 0)
+    assert.match(stdout, /npx retest run {11}run every test file\n$/)
   })
 })
 
@@ -341,10 +358,10 @@ describe('init without questions', () => {
     const { code, stdout } = await init(project, ['--app', 'admin=http://localhost:4000', '--start', 'npm run dev', '--browser', 'chromium'])
     assert.equal(code, 0)
     const config = read(project, 'retest.config.ts')
-    assert.match(config, /^import \{ chromium, defineConfig \} from '@rehearsal-labs\/retest'\n/)
-    assert.match(config, /\n {4}\/\/ chromium\(\) runs Playwright's Chromium, which npx retest install chromium installs, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
+    assert.match(config, /^import \{ chromium, defineConfig \} from 'retest'\n/)
+    assert.match(config, /\n {4}\/\/ chromium\(\) runs Playwright's Chromium headless shell, which npx retest install chromium installs, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
     assert.match(config, /\n {6}baseUrl: 'http:\/\/localhost:4000',\n {6}start: \{ command: 'npm run dev', ready: 'http:\/\/localhost:4000' \},\n/)
-    assert.match(stdout, /\n\n {2}chromium\(\) runs Playwright's Chromium\. Install it with npx retest install --with-deps chromium\.\n\n {2}Next\n/)
+    assert.match(stdout, /\n\n {2}chromium\(\) runs Playwright's Chromium headless shell\. Install it with npx retest install --with-deps chromium\.\n\n {2}Next\n/)
   })
 
   test('an address alone names the app web; quotes in a command are escaped', async () => {
@@ -395,7 +412,7 @@ describe('init without questions', () => {
 describe('init at a terminal', () => {
   test('asks each question without a flag, explains an answer that does not fit, and asks again', async () => {
     const project = temporaryFolder()
-    const prompt = answering(['', 'npm run dev', 'edgy', 'edge', ''])
+    const prompt = answering(['', 'npm run dev', 'edgy', 'edge', '', ''])
     const { code, stdout, installs } = await init(project, [], { prompt, isTTY: true })
     assert.equal(code, 0)
     assert.deepEqual(prompt.questions, [
@@ -403,7 +420,8 @@ describe('init at a terminal', () => {
       '  How do you start the app? (none) › ',
       '  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
       '  Answer chromium, chrome, edge, firefox or webkit. Did you mean edge?\n  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
-      '  Install @rehearsal-labs/retest, typescript and @types/node with npm install? (yes) › ',
+      mcpQuestion,
+      '  Install retest, typescript and @types/node with npm install? (yes) › ',
     ])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }], 'enter takes yes')
     assert.match(read(project, 'retest.config.ts'), /web: edge\(\{\n {6}baseUrl: 'http:\/\/localhost:3000',\n {6}start: \{ command: 'npm run dev'/)
@@ -414,13 +432,13 @@ describe('init at a terminal', () => {
     const project = temporaryFolder()
     writeFileSync(join(project, 'package.json'), '{ "type": "module", "scripts": { "dev": "vite" } }')
     const prompt = answering(['bad address', 'http://localhost:5173', 'none', ''])
-    await init(project, ['--browser', 'chrome'], { prompt, isTTY: true })
+    await init(project, ['--browser', 'chrome', '--no-mcp'], { prompt, isTTY: true })
     assert.deepEqual(prompt.questions.slice(0, 3), [
       '  What should the tests open? (http://localhost:3000) › ',
       '  Write a full http or https address, such as http://localhost:3000.\n  What should the tests open? (http://localhost:3000) › ',
       '  How do you start the app? (npm run dev, or none) › ',
     ])
-    assert.deepEqual(prompt.questions.slice(3), ['  Install @rehearsal-labs/retest, typescript and @types/node with npm install? (yes) › '], 'the browser has a flag')
+    assert.deepEqual(prompt.questions.slice(3), ['  Install retest, typescript and @types/node with npm install? (yes) › '], 'the browser has a flag')
     assert.doesNotMatch(read(project, 'retest.config.ts'), /start:/)
   })
 
@@ -464,10 +482,10 @@ describe('init beside existing files', () => {
     const { stdout, installs } = await init(project, ['--yes'])
     assert.equal(
       read(project, 'package.json'),
-      '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test",\n        "typecheck:e2e": "tsc -p tests/tsconfig.json"\n    },\n    "devDependencies": {\n        "@rehearsal-labs/retest": "latest",\n        "@types/node": "^24.12.0",\n        "typescript": "6.0.3"\n    },\n    "type": "module"\n}\n',
+      '{\n    "name": "shop",\n    "scripts": {\n        "test:e2e": "playwright test",\n        "typecheck:e2e": "tsc -p tests/tsconfig.json"\n    },\n    "devDependencies": {\n        "@types/node": "^24.12.0",\n        "retest": "latest",\n        "typescript": "6.0.3"\n    },\n    "type": "module"\n}\n',
     )
     assert.match(stdout, /\n {2}updated {5}package\.json {3}scripts: "typecheck:e2e"\n {2}left as is {2}package\.json {3}scripts: "test:e2e"\n {2}updated {5}package\.json {3}"type": "module"\n/)
-    assert.match(stdout, /\n {2}updated {5}package\.json {3}devDependencies: @rehearsal-labs\/retest@latest, @types\/node@\^24\.12\.0\n/)
+    assert.match(stdout, /\n {2}updated {5}package\.json {3}devDependencies: retest@latest, @types\/node@\^24\.12\.0\n/)
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }])
     assert.doesNotMatch(stdout, /Add "type"/)
     const common = temporaryFolder()
@@ -504,7 +522,7 @@ describe('init beside existing files', () => {
     const project = temporaryFolder()
     writeFileSync(join(project, 'retest.config.ts'), '// mine\n')
     const prompt = answering([])
-    const { code, stdout } = await init(project, ['--app', 'http://localhost:4000', '--browser', 'edge', '--no-install'], { prompt, isTTY: true })
+    const { code, stdout } = await init(project, ['--app', 'http://localhost:4000', '--browser', 'edge', '--no-install', '--no-mcp'], { prompt, isTTY: true })
     assert.equal(code, 0)
     assert.deepEqual(prompt.questions, [])
     assert.equal(read(project, 'retest.config.ts'), '// mine\n')
@@ -532,7 +550,7 @@ describe('init beside existing files', () => {
 })
 
 describe('init and the skill for coding agents', () => {
-  test('writes the skill where Codex and Cursor read it and where Claude Code reads it, as Retest ships it', async () => {
+  test('writes the skill where Codex and Grok Build read it and where Claude Code reads it, as Retest ships it', async () => {
     const project = temporaryFolder()
     const { code, stderr } = await init(project, ['--yes', '--no-install'])
     assert.equal(code, 0, stderr)
@@ -580,10 +598,316 @@ describe('init and the skill for coding agents', () => {
   test('its help names both places the skill goes, and --no-skill', async () => {
     const fake = fakeCli({ cwd: temporaryFolder() })
     assert.equal(await fake.cli(['help', 'init']), 0)
-    assert.match(fake.stdout.text, /It writes the skill that teaches coding agents Retest to \.agents\/skills\/retest, which Codex and Cursor read,\nand to \.claude\/skills\/retest, which Claude Code reads\. A skill already there is brought up to date\./)
+    assert.match(fake.stdout.text, /It writes the skill that teaches coding agents Retest to \.agents\/skills\/retest, which Codex, Grok Build and\nAntigravity CLI read, and to \.claude\/skills\/retest, which Claude Code reads\. A skill already there is brought up to date\./)
     assert.match(fake.stdout.text, /\n {2}--no-skill {16}Leave out the skill that teaches coding agents Retest\n/)
   })
 })
+
+describe('init and the MCP server', () => {
+  const written = (project: string): string[] => mcpFiles.filter((file) => existsSync(join(project, file)))
+
+  test('at a terminal it asks once, ticking the agents on PATH or in the project; enter takes them, and names pick others', async () => {
+    const bin = temporaryFolder()
+    writeFileSync(join(bin, programFileName('claude')), '')
+    const env = { PATH: bin }
+    const flags = ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--no-install']
+    const project = temporaryFolder()
+    mkdirSync(join(project, '.cursor'))
+    writeFileSync(join(project, '.cursor/mcp.json'), '{ "mcpServers": { "docs": { "url": "https://example.com/mcp" } } }\n')
+    const prompt = answering(['claud', ''])
+    assert.equal((await init(project, flags, { prompt, isTTY: true, env })).code, 0)
+    const question =
+      '  Set up the Retest MCP server for which coding agents?\n    [x] claude       Claude Code\n    [ ] codex        Codex\n    [x] grok-build   Grok Build\n    [ ] antigravity  Antigravity CLI\n  Names with commas, or none (claude, grok-build) › '
+    assert.deepEqual(prompt.questions, [question, `  Name claude, codex, grok-build or antigravity, with commas between, or answer none. Did you mean claude?\n${question}`])
+    assert.deepEqual(written(project), ['.mcp.json', '.cursor/mcp.json'])
+    assert.deepEqual(serverNames(project, '.cursor/mcp.json'), ['docs', 'retest'])
+    const picked = temporaryFolder()
+    await init(picked, flags, { prompt: answering(['codex antigravity']), isTTY: true, env })
+    assert.deepEqual(written(picked), ['.codex/config.toml', '.agents/mcp_config.json'])
+  })
+
+  test('run by a coding agent it asks nothing and sets up that agent only; --mcp names others, and --no-mcp none', async () => {
+    const prompt = answering([])
+    const codex = temporaryFolder()
+    assert.equal((await init(codex, ['--yes', '--no-install'], { prompt, isTTY: true, env: { CODEX_THREAD_ID: 'thread-7f3a' } })).code, 0)
+    assert.deepEqual(written(codex), ['.codex/config.toml'])
+    const named = temporaryFolder()
+    await init(named, ['--yes', '--no-install', '--mcp', 'antigravity,claude'], { prompt, isTTY: true, env: { CLAUDECODE: '1' } })
+    assert.deepEqual(written(named), ['.mcp.json', '.agents/mcp_config.json'])
+    const none = temporaryFolder()
+    await init(none, ['--yes', '--no-install', '--no-mcp'], { prompt, isTTY: true, env: { CLAUDECODE: '1' } })
+    assert.deepEqual(written(none), [])
+    assert.deepEqual(prompt.questions, [])
+    const both = await init(temporaryFolder(), ['--yes', '--mcp', 'claude', '--no-mcp'])
+    assert.equal(both.code, 2)
+    assert.match(both.stderr, /--mcp and --no-mcp answer the same question\. Give one of them\./)
+    const typo = await init(temporaryFolder(), ['--yes', '--mcp', 'claude,grokbuild'])
+    assert.equal(typo.code, 2)
+    assert.match(typo.stderr, /--mcp takes claude, codex, grok-build or antigravity, with commas between, received "claude,grokbuild"\. Did you mean grok-build\?/)
+  })
+
+  test("writes each agent's entry with the package manager and the config's secrets, keeps the other servers, and leaves a right entry as it is", { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    writeFileSync(join(project, 'retest.config.ts'), '// existing\n')
+    writeFileSync(join(project, 'package.json'), '{ "type": "module", "packageManager": "pnpm@10.4.0", "devDependencies": { "retest": "*", "typescript": "*", "@types/node": "*" } }\n')
+    for (const folder of ['.codex', '.cursor', '.agents']) mkdirSync(join(project, folder))
+    writeFileSync(join(project, '.mcp.json'), '{\n    "mcpServers": {\n        "github": { "command": "gh-mcp", "env": { "TOKEN": "${GH_TOKEN}" } }\n    },\n    "extra": true\n}\n')
+    writeFileSync(join(project, '.codex/config.toml'), 'model = "gpt-5.5"  # mine\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"')
+    writeFileSync(join(project, '.cursor/mcp.json'), '{ "mcpServers": { "docs": { "url": "https://example.com/mcp" }, "retest": { "command": "npx", "args": ["retest", "mcp"], "env": { "MY_FLAG": "1" }, "timeout": 900 } } }')
+    writeFileSync(join(project, '.agents/mcp_config.json'), '{\n  "mcpServers": {\n    "sqlite": { "command": "node", "args": ["db.js"], "timeoutSeconds": 600 }\n  }\n}\n')
+    const config = loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) }, secrets: { password: env('APP_PASSWORD') } })
+    const all = ['--no-install', '--mcp', 'claude,codex,grok-build,antigravity']
+    const { code, stdout } = await init(project, all, { config })
+    assert.equal(code, 0)
+    assert.ok(
+      stdout.includes(
+        [
+          '  updated     .mcp.json                 retest server for Claude Code',
+          '  updated     .codex/config.toml        retest server for Codex, once you trust the project',
+          '  updated     .cursor/mcp.json          retest server for Grok Build',
+          '  updated     .agents/mcp_config.json   retest server for Antigravity CLI',
+        ].join('\n'),
+      ),
+      stdout,
+    )
+    const launch = ['"command": "pnpm",', '"args": [', '  "exec",', '  "retest",', '  "mcp"', '],']
+    const indent = (spaces: number, lines: readonly string[]): string[] => lines.map((line) => `${' '.repeat(spaces)}${line}`)
+    assert.equal(
+      read(project, '.mcp.json'),
+      [
+        '{',
+        '    "mcpServers": {',
+        '        "github": {',
+        '            "command": "gh-mcp",',
+        '            "env": {',
+        '                "TOKEN": "${GH_TOKEN}"',
+        '            }',
+        '        },',
+        '        "retest": {',
+        '            "type": "stdio",',
+        ...indent(12, launch.map((line) => line.replace(/^ {2}/, '    '))),
+        '            "env": {',
+        '                "APP_PASSWORD": "${APP_PASSWORD}",',
+        '                "PATH": "${PATH}",',
+        '                "TMPDIR": "${TMPDIR:-/tmp}"',
+        '            }',
+        '        }',
+        '    },',
+        '    "extra": true',
+        '}',
+        '',
+      ].join('\n'),
+    )
+    assert.equal(
+      read(project, '.codex/config.toml'),
+      'model = "gpt-5.5"  # mine\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"\n\n[mcp_servers.retest]\ncommand = "pnpm"\nargs = ["exec", "retest", "mcp"]\nenv_vars = ["APP_PASSWORD", "PATH", "TMPDIR"]\ntool_timeout_sec = 600\n',
+    )
+    assert.equal(
+      read(project, '.cursor/mcp.json'),
+      [
+        '{',
+        '  "mcpServers": {',
+        '    "docs": {',
+        '      "url": "https://example.com/mcp"',
+        '    },',
+        '    "retest": {',
+        ...indent(6, launch),
+        '      "env": {',
+        '        "MY_FLAG": "1",',
+        '        "APP_PASSWORD": "${env:APP_PASSWORD}",',
+        '        "PATH": "${env:PATH}"',
+        '      },',
+        '      "timeout": 900,',
+        '      "type": "stdio"',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    )
+    assert.equal(
+      read(project, '.agents/mcp_config.json'),
+      [
+        '{',
+        '  "mcpServers": {',
+        '    "sqlite": {',
+        '      "command": "node",',
+        '      "args": [',
+        '        "db.js"',
+        '      ],',
+        '      "timeoutSeconds": 600',
+        '    },',
+        '    "retest": {',
+        ...indent(6, launch),
+        '      "timeoutSeconds": 600',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    )
+    const before = snapshot(project)
+    const again = await init(project, all, { config })
+    assert.deepEqual(snapshot(project), before)
+    assert.equal(again.stdout.match(/ {2}left as is {2}\S+ +retest server for /g)?.length, 4, again.stdout)
+    const mine = '{ "mcpServers": { "retest": { "command": "pnpm", "args": ["exec", "retest", "mcp"], "timeoutSeconds": 1200 } } }\n'
+    writeFileSync(join(project, '.agents/mcp_config.json'), mine)
+    await init(project, ['--no-install', '--mcp', 'antigravity'], { config })
+    assert.equal(read(project, '.agents/mcp_config.json'), mine)
+  })
+
+  test('a file it cannot change safely is left as is, and the lines to set by hand are printed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(join(project, '.codex/config.toml'), '[mcp_servers.retest]\ncommand = "node"\n')
+    writeFileSync(join(project, '.mcp.json'), '// not JSON\n')
+    const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'claude,codex'])
+    assert.equal(code, 0)
+    assert.equal(read(project, '.codex/config.toml'), '[mcp_servers.retest]\ncommand = "node"\n')
+    assert.equal(read(project, '.mcp.json'), '// not JSON\n')
+    assert.ok(
+      stdout.includes(
+        [
+          '  left as is  .mcp.json            set the retest server by hand, below',
+          '  left as is  .codex/config.toml   set the retest server by hand, below',
+          '',
+          '  .mcp.json is not a JSON object of mcpServers, so init left it as is. Add the retest server yourself:',
+          '    {',
+          '      "mcpServers": {',
+          '        "retest": {',
+          '          "type": "stdio",',
+          '          "command": "npx",',
+          '          "args": [',
+          '            "retest",',
+          '            "mcp"',
+          '          ],',
+          '          "env": {',
+          '            "PATH": "${PATH}",',
+          '            "TMPDIR": "${TMPDIR:-/tmp}"',
+          '          }',
+          '        }',
+          '      }',
+          '    }',
+          '',
+          '  .codex/config.toml has a retest table that init does not change. Check that it holds these lines:',
+          '    [mcp_servers.retest]',
+          '    command = "npx"',
+          '    args = ["retest", "mcp"]',
+          '    env_vars = ["PATH", "TMPDIR"]',
+          '    tool_timeout_sec = 600',
+          '',
+          '  Next',
+        ].join('\n'),
+      ),
+      stdout,
+    )
+  })
+
+  test('a config that is there is read after the install, one that does not load is named, and Codex servers in another form are left', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    writeFileSync(join(project, 'retest.config.ts'), '// existing\n')
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(join(project, '.codex/config.toml'), 'mcp_servers.docs.command = "docs-mcp"\n')
+    const config = loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) }, secrets: { password: env('SHOP_PASSWORD') } })
+    let installed = false
+    const loadConfig: CliDependencies['loadConfig'] = async () => {
+      if (!installed) throw new Error("Cannot find package 'retest'")
+      return { ok: true, config }
+    }
+    const { code, stdout } = await init(project, ['--yes', '--mcp', 'claude,codex'], { loadConfig, install: () => ((installed = true), { kind: 'exited', code: 0 }) })
+    assert.equal(code, 0)
+    assert.ok(stdout.indexOf('  Running npm install') < stdout.indexOf('.mcp.json'), stdout)
+    assert.match(read(project, '.mcp.json'), /"SHOP_PASSWORD": "\$\{SHOP_PASSWORD\}"/)
+    assert.equal(read(project, '.codex/config.toml'), 'mcp_servers.docs.command = "docs-mcp"\n')
+    assert.ok(stdout.includes('  .codex/config.toml sets its MCP servers in a form init does not edit. Add these lines to it yourself:\n    [mcp_servers.retest]\n'), stdout)
+    installed = false
+    const again = await init(project, ['--yes', '--no-install', '--mcp', 'claude'], { loadConfig })
+    assert.ok(again.stdout.includes('\n  retest.config.ts did not load, so init named none of its secrets. Once it loads, run npx retest init again.\n'), again.stdout)
+  })
+
+  test('a file that links outside the project is left as is and its lines are printed, while a link inside is followed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    const elsewhere = temporaryFolder()
+    writeFileSync(join(elsewhere, 'mcp.json'), '{ "mcpServers": {} }\n')
+    mkdirSync(join(elsewhere, 'codex'))
+    mkdirSync(join(project, '.cursor'))
+    symlinkSync(join(elsewhere, 'mcp.json'), join(project, '.cursor/mcp.json'))
+    symlinkSync(join(elsewhere, 'codex'), join(project, '.codex'))
+    mkdirSync(join(project, 'shared'))
+    writeFileSync(join(project, 'shared/mcp.json'), '{}\n')
+    symlinkSync(join(project, 'shared/mcp.json'), join(project, '.mcp.json'))
+    const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'claude,codex,grok-build'])
+    assert.equal(code, 0)
+    assert.equal(read(elsewhere, 'mcp.json'), '{ "mcpServers": {} }\n')
+    assert.equal(existsSync(join(elsewhere, 'codex/config.toml')), false)
+    assert.deepEqual(serverNames(project, 'shared/mcp.json'), ['retest'], 'a link inside the project is written through')
+    assert.ok(
+      stdout.includes(
+        [
+          '  updated     .mcp.json            retest server for Claude Code',
+          '  left as is  .codex/config.toml   set the retest server by hand, below',
+          '  left as is  .cursor/mcp.json     set the retest server by hand, below',
+          '',
+          '  .codex/config.toml is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:',
+          '    [mcp_servers.retest]',
+        ].join('\n'),
+      ),
+      stdout,
+    )
+    assert.ok(stdout.includes('\n  .cursor/mcp.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n    {\n'), stdout)
+  })
+
+  test('a link outside is never read into the printed lines, a link loop does not crash, and an in-project folder starting with ".." is allowed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    const elsewhere = temporaryFolder()
+    const outsideContent = '{ "mcpServers": { "retest": { "command": "npx", "args": ["retest", "mcp"], "env": { "SECRET_TOKEN": "outside-secret-value" } } } }\n'
+    writeFileSync(join(elsewhere, 'mcp.json'), outsideContent)
+    mkdirSync(join(project, '.cursor'))
+    symlinkSync(join(elsewhere, 'mcp.json'), join(project, '.cursor/mcp.json'))
+    symlinkSync(join(project, '.codex'), join(project, '.codex'))
+    mkdirSync(join(project, '.agents'))
+    symlinkSync(join(project, '.agents/mcp_config.json'), join(project, '.agents/mcp_config.json'))
+    mkdirSync(join(project, '..shared'))
+    writeFileSync(join(project, '..shared/mcp.json'), '{}\n')
+    symlinkSync(join(project, '..shared/mcp.json'), join(project, '.mcp.json'))
+    const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'claude,codex,grok-build,antigravity'])
+    assert.equal(code, 0)
+    assert.equal(read(elsewhere, 'mcp.json'), outsideContent)
+    assert.doesNotMatch(stdout, /outside-secret-value|SECRET_TOKEN/)
+    assert.ok(stdout.includes('\n  .cursor/mcp.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n'), stdout)
+    assert.ok(stdout.includes('\n  .codex/config.toml is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:\n'), stdout)
+    assert.ok(stdout.includes('\n  .agents/mcp_config.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n'), stdout)
+    assert.deepEqual(serverNames(project, '..shared/mcp.json'), ['retest'])
+  })
+
+  test('Codex TOML with quoted mcp_servers or retest keys is left as is with by-hand lines', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const cases = [
+      ["[mcp_servers.'retest']\ncommand = \"node\"\n", 'has a retest table that init does not change'],
+      ['["mcp_servers".retest]\ncommand = "node"\n', 'has a retest table that init does not change'],
+      ["['mcp_servers'.'retest']\ncommand = \"node\"\n", 'has a retest table that init does not change'],
+      ['["mcp_servers"]\nretest = { command = "node" }\n', 'sets its MCP servers in a form init does not edit'],
+      ["['mcp_servers']\nretest = { command = \"node\" }\n", 'sets its MCP servers in a form init does not edit'],
+      ['"mcp_servers" = { docs = { command = "docs-mcp" } }\n', 'sets its MCP servers in a form init does not edit'],
+      ["'mcp_servers' = { docs = { command = \"docs-mcp\" } }\n", 'sets its MCP servers in a form init does not edit'],
+    ] as const
+    for (const [content, reason] of cases) {
+      const project = temporaryFolder()
+      mkdirSync(join(project, '.codex'))
+      writeFileSync(join(project, '.codex/config.toml'), content)
+      const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'codex'])
+      assert.equal(code, 0)
+      assert.equal(read(project, '.codex/config.toml'), content)
+      assert.match(stdout, / {2}left as is {2}\.codex\/config\.toml +set the retest server by hand, below\n/)
+      assert.ok(stdout.includes(`.codex/config.toml ${reason}`), stdout)
+    }
+  })
+})
+
+function serverNames(project: string, path: string): string[] {
+  const data: unknown = JSON.parse(read(project, path))
+  assert.ok(isPlainObject(data) && isPlainObject(data['mcpServers']), read(project, path))
+  return Object.keys(data['mcpServers'])
+}
 
 /** package.json's fields in the order they are written, and its dev dependencies in theirs. */
 function packageOrder(project: string): { fields: string[]; devDependencies: [string, unknown][] } {
@@ -592,23 +916,23 @@ function packageOrder(project: string): { fields: string[]; devDependencies: [st
   return { fields: Object.keys(data), devDependencies: Object.entries(data['devDependencies']) }
 }
 
-const allPackages = '{ "type": "module", "devDependencies": { "@rehearsal-labs/retest": "0.5.1", "typescript": "6.0.3", "@types/node": "24.19.0" } }'
-const installQuestion = '  Install @rehearsal-labs/retest, typescript and @types/node with npm install? (yes) › '
+const allPackages = '{ "type": "module", "devDependencies": { "retest": "0.5.1", "typescript": "6.0.3", "@types/node": "24.19.0" } }'
+const installQuestion = '  Install retest, typescript and @types/node with npm install? (yes) › '
 const nextWithInstall = /\n {2}Next\n {4}npm install {14}install the packages in package\.json\n {4}npx retest doctor /
 
 describe('the packages init adds', () => {
   test('Retest at the caret of the version that runs, or latest from a checkout, TypeScript 7 and the types of Node 24', () => {
-    assert.deepEqual(projectPackages('0.6.0'), { '@rehearsal-labs/retest': '^0.6.0', typescript: '^7.0.2', '@types/node': '^24.12.0' })
-    assert.deepEqual(projectPackages('0.0.0'), { '@rehearsal-labs/retest': 'latest', typescript: '^7.0.2', '@types/node': '^24.12.0' })
-    assert.deepEqual(Object.keys(projectPackages('1.2.3')), ['@rehearsal-labs/retest', 'typescript', '@types/node'], 'the order a person reads them in')
+    assert.deepEqual(projectPackages('0.6.0'), { retest: '^0.6.0', typescript: '^7.0.2', '@types/node': '^24.12.0' })
+    assert.deepEqual(projectPackages('0.0.0'), { retest: 'latest', typescript: '^7.0.2', '@types/node': '^24.12.0' })
+    assert.deepEqual(Object.keys(projectPackages('1.2.3')), ['retest', 'typescript', '@types/node'], 'the order a person reads them in')
   })
 
   test('a package either dependency list names, at any version, is left alone; one only a peer names is added', () => {
     const wanted = projectPackages('0.6.0')
     const found = (data: Record<string, unknown>): PackageJson => ({ data, indent: '  ', finalNewline: true })
     assert.deepEqual(missingPackages(undefined, wanted), wanted)
-    assert.deepEqual(missingPackages(found({ dependencies: { '@rehearsal-labs/retest': 'file:../retest.tgz' }, devDependencies: { typescript: '4.9.5' } }), wanted), { '@types/node': '^24.12.0' })
-    assert.deepEqual(missingPackages(found({ devDependencies: { '@types/node': '*', typescript: 'workspace:*', '@rehearsal-labs/retest': '0.1.0' } }), wanted), {})
+    assert.deepEqual(missingPackages(found({ dependencies: { retest: 'file:../retest.tgz' }, devDependencies: { typescript: '4.9.5' } }), wanted), { '@types/node': '^24.12.0' })
+    assert.deepEqual(missingPackages(found({ devDependencies: { '@types/node': '*', typescript: 'workspace:*', retest: '0.1.0' } }), wanted), {})
     assert.deepEqual(missingPackages(found({ peerDependencies: { typescript: '>=5' } }), wanted), wanted)
   })
 
@@ -618,15 +942,15 @@ describe('the packages init adds', () => {
     const { stdout } = await init(sorted, ['--yes'], { version: '0.6.0' })
     assert.deepEqual(packageOrder(sorted), {
       fields: ['type', 'devDependencies', 'scripts'],
-      devDependencies: [['@rehearsal-labs/retest', '^0.6.0'], ['@types/node', '^24.12.0'], ['eslint', '9.0.0'], ['typescript', '^7.0.2'], ['vite', '7.0.0']],
+      devDependencies: [['@types/node', '^24.12.0'], ['eslint', '9.0.0'], ['retest', '^0.6.0'], ['typescript', '^7.0.2'], ['vite', '7.0.0']],
     })
-    assert.match(stdout, /\n {2}updated {2}package\.json {3}devDependencies: @rehearsal-labs\/retest@\^0\.6\.0, typescript@\^7\.0\.2, @types\/node@\^24\.12\.0\n/)
+    assert.match(stdout, /\n {2}updated {2}package\.json {3}devDependencies: retest@\^0\.6\.0, typescript@\^7\.0\.2, @types\/node@\^24\.12\.0\n/)
     const unsorted = temporaryFolder()
     writeFileSync(join(unsorted, 'package.json'), '{ "name": "shop", "devDependencies": { "vite": "7.0.0", "eslint": "9.0.0" }, "type": "module", "dependencies": { "typescript": "5.9.3" } }')
     await init(unsorted, ['--yes'], { version: '0.6.0' })
     assert.deepEqual(packageOrder(unsorted), {
       fields: ['name', 'devDependencies', 'type', 'dependencies', 'scripts'],
-      devDependencies: [['vite', '7.0.0'], ['eslint', '9.0.0'], ['@rehearsal-labs/retest', '^0.6.0'], ['@types/node', '^24.12.0']],
+      devDependencies: [['vite', '7.0.0'], ['eslint', '9.0.0'], ['retest', '^0.6.0'], ['@types/node', '^24.12.0']],
     })
     assert.match(read(unsorted, 'package.json'), /"dependencies": \{\n {4}"typescript": "5\.9\.3"\n {2}\}/)
   })
@@ -679,7 +1003,7 @@ describe('the install question', () => {
     assert.deepEqual((await init(quiet, ['--app', 'http://localhost:3000', '--install'])).installs, [{ command: 'npm install', cwd: quiet }])
     const terminal = temporaryFolder()
     const prompt = answering([])
-    const { installs } = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--install'], { prompt, isTTY: true })
+    const { installs } = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--install', '--no-mcp'], { prompt, isTTY: true })
     assert.deepEqual(prompt.questions, [])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: terminal }])
   })
@@ -724,7 +1048,7 @@ describe('the install question', () => {
   test('at a terminal, no declines it, and an answer that does not fit is asked again', async () => {
     const project = temporaryFolder()
     const prompt = answering(['', 'none', '', 'maybe', 'No'])
-    const { code, stdout, installs } = await init(project, [], { prompt, isTTY: true })
+    const { code, stdout, installs } = await init(project, ['--no-mcp'], { prompt, isTTY: true })
     assert.equal(code, 0)
     assert.deepEqual(prompt.questions.slice(3), [installQuestion, `  Answer yes or no.\n${installQuestion}`])
     assert.deepEqual(installs, [])
@@ -733,7 +1057,7 @@ describe('the install question', () => {
 
   test('an install question left unanswered writes nothing', async () => {
     const project = temporaryFolder()
-    const { code, stderr, installs } = await init(project, [], { prompt: answering(['', 'none', '']), isTTY: true })
+    const { code, stderr, installs } = await init(project, ['--no-mcp'], { prompt: answering(['', 'none', '']), isTTY: true })
     assert.equal(code, 2)
     assert.equal(stderr, 'A question had no answer, so nothing was written.\n')
     assert.deepEqual(installs, [])
@@ -745,9 +1069,9 @@ describe('the install question', () => {
     writeFileSync(join(project, 'retest.config.ts'), '// mine\n')
     writeFileSync(join(project, 'package.json'), '{ "type": "module", "devDependencies": { "typescript": "6.0.3" } }')
     const prompt = answering(['yes'])
-    const { code, installs } = await init(project, [], { prompt, isTTY: true })
+    const { code, installs } = await init(project, ['--no-mcp'], { prompt, isTTY: true })
     assert.equal(code, 0)
-    assert.deepEqual(prompt.questions, ['  Install @rehearsal-labs/retest and @types/node with npm install? (yes) › '])
+    assert.deepEqual(prompt.questions, ['  Install retest and @types/node with npm install? (yes) › '])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }])
   })
 
@@ -755,7 +1079,7 @@ describe('the install question', () => {
     const terminal = temporaryFolder()
     writeFileSync(join(terminal, 'package.json'), allPackages)
     const prompt = answering([])
-    const asked = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome'], { prompt, isTTY: true })
+    const asked = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--no-mcp'], { prompt, isTTY: true })
     assert.deepEqual([prompt.questions, asked.installs], [[], []])
     assert.doesNotMatch(asked.stdout, /npm install/)
     const yes = temporaryFolder()
@@ -849,7 +1173,7 @@ describe('init with Firefox or WebKit', () => {
       const { code, stdout } = await init(project, ['--yes', '--no-install', '--browser', browser, '--ci', 'github'])
       assert.equal(code, 0)
       const config = read(project, 'retest.config.ts')
-      assert.match(config, new RegExp(`^import \\{ defineConfig, ${browser} \\} from '@rehearsal-labs/retest'$`, 'm'))
+      assert.match(config, new RegExp(`^import \\{ defineConfig, ${browser} \\} from 'retest'$`, 'm'))
       assert.match(config, new RegExp(`^    web: ${browser}\\(\\{$`, 'm'))
       assert.match(read(project, '.github/workflows/retest.yml'), new RegExp(`^      - run: npx retest install --with-deps ${browser}$`, 'm'))
       assert.ok(stdout.includes(`${browser}() runs Playwright's ${named}. Install it with npx retest install --with-deps ${browser}.`), stdout)

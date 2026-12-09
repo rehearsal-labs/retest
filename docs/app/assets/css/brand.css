@@ -1,0 +1,27 @@
+/* ------------------------------------------------------------------
+   Rehearsal's own surfaces, beside the design system rather than in it.
+
+   A site imports this after ui.css. The
+   design system stays as it was copied; nothing here changes a token it
+   defines.
+------------------------------------------------------------------- */
+
+@theme {
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-border-strong: var(--border-strong);
+}
+
+/* Two steps off the page and a border that holds against either of them, so
+   a window can stand on a card and read as an object rather than a panel. */
+:root {
+  --surface-1: oklch(0.985 0 0);
+  --surface-2: oklch(0.968 0 0);
+  --border-strong: oklch(0.86 0 0);
+}
+
+.dark {
+  --surface-1: oklch(0.16 0 0);
+  --surface-2: oklch(0.2 0 0);
+  --border-strong: oklch(1 0 0 / 18%);
+}

@@ -54,7 +54,7 @@ See [Conformance](../compatibility/conformance.md), [Firefox differences](../com
 | iOS simulator (`agent-device` 0.21.36) | Checked on iOS 26.5 simulator (macOS arm64) | Retest's own simulator tests skip on Macs with fewer than 4 CPU cores, such as 3-core CI runners; R8 `dialog` not enforced (`notEnforced`); recording not built yet |
 | macOS apps (`appium-mac2-driver`) | Checked on macOS arm64 | Runs in CI on `macos-26`; `alert.*` helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
 | Electron 44.5.1 | Checked on macOS arm64 and Windows x64 | Downloads and popups checked on macOS only; `page.mouse`, `page.clock`, `page.request`, `page.localStorage` and `page.sessionStorage` refused by name; mocked responses, frames, Linux and packaged apps not yet checked |
-| Android (`agent-device` 0.21.36) | **Not yet checked** | Built and unit-tested against a stand-in only; never run on an emulator or device in the test suite; `secret()` refused under R1 |
+| Android (`agent-device` 0.21.36) | Checked on an Android 15 emulator (Linux x64, in Docker) | System image `android-35;google_apis;x86_64` revision 9; not run in Retest's own test suite; R8 `dialog` not enforced (`notEnforced`); `secret()` refused under R1; recording not built yet |
 | Real iPhones, iPads, Android devices, Windows native apps | Not built yet | |
 
 ## Not built yet

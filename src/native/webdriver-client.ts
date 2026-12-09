@@ -326,7 +326,7 @@ function readRect(value: JsonValue): Rect | undefined {
  *
  * @example elementId({ 'element-6066-11e4-a52e-4f735466cecf': '5A' }) // '5A'
  */
-export function elementId(value: JsonValue): string | undefined {
+function elementId(value: JsonValue): string | undefined {
   if (!isPlainObject(value)) return undefined
   const id = value[elementKey] ?? value['ELEMENT']
   return typeof id === 'string' ? id : undefined

@@ -1,15 +1,14 @@
 import type { MediaExit } from './client.ts'
 import type { EncoderProbe, Ended, FrameSequence, FrameSequenceRequest, Hello, LeftoverFile, Leftovers, Released, StartRecording } from './protocol.ts'
-import type { ProcessExit } from '../shared/process-exit.ts'
 import { lstatSync, unlinkSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
 import { MEDIA_PROTOCOL_VERSION } from './protocol.ts'
 import { findPlaywrightFfmpeg, playwrightFfmpegFix, probeFfmpeg } from './playwright-ffmpeg.ts'
-import { PlaywrightRecording } from './playwright-recording.ts'
+import { PlaywrightRecording, settleWithin } from './playwright-recording.ts'
 
-// The recorder a run uses for every session it records, in Retest's own process over Playwright's own ffmpeg
-// (decision D37 of the round). It answers what the run asks of its recorder: its greeting
+// The recorder a run uses for every session it records, in Retest's own process over Playwright's own ffmpeg.
+// It answers what the run asks of its recorder: its greeting
 // and encoder probe, recordings, the kept frames of an interval, their release, what killed runs left, and its close.
 // It starts no program of its own: each recording starts one ffmpeg, which ends with it.
 
@@ -41,32 +40,28 @@ export async function startPlaywrightMedia(location: PlaywrightMediaLocation, ti
   const probed = await probeFfmpeg(ffmpeg, Math.min(timeoutMs, probeTimeoutMs))
   const probeMs = Math.round(performance.now() - started)
   const encoder: EncoderProbe = probed.ok
-    ? { state: 'ready', version: probed.version, codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', encodedInput: ['jpeg'], probeMs }
+    ? { state: 'ready', version: probed.version, codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', probeMs }
     : probed.missing !== undefined
-      ? { state: 'unavailable', version: probed.version ?? '', missing: probed.missing, message: probed.message, probeMs }
+      ? { state: 'unavailable', version: probed.version ?? '', message: probed.message, probeMs }
       : { state: 'failed', message: probed.message, probeMs }
   return new PlaywrightMedia(ffmpeg, encoder)
 }
 
 /**
- * The recorder in Retest's own process. Its `pid` is Retest's own, since it runs there; `exited` settles when it is
- * closed. Each recording's encoder is a child of this process that ends with its recording, and `close` stops every one.
+ * The recorder in Retest's own process. Its `pid` is Retest's own, since it runs there. Each recording's encoder is a
+ * child of this process that ends with its recording, and `close` stops every one.
  */
 export class PlaywrightMedia {
   readonly hello: Hello
   readonly pid: number = process.pid
-  readonly exited: Promise<ProcessExit>
   readonly #ffmpeg: string
   readonly #encoder: EncoderProbe
   readonly #recordings = new Map<string, PlaywrightRecording>()
-  readonly #exit = Promise.withResolvers<ProcessExit>()
-  #requests = 0
   #closing: Promise<MediaExit> | undefined
 
   constructor(ffmpeg: string, encoder: EncoderProbe) {
     this.#ffmpeg = ffmpeg
     this.#encoder = encoder
-    this.exited = this.#exit.promise
     const revision = /^ffmpeg-(\d+)$/.exec(basename(dirname(ffmpeg)))?.[1]
     this.hello = {
       type: 'hello',
@@ -93,7 +88,7 @@ export class PlaywrightMedia {
     if (encoder.state !== 'ready') throw new Error(`Playwright's ffmpeg cannot record: ${'message' in encoder ? encoder.message : 'it was not asked yet'}`)
     if (this.#recordings.has(start.recordingId)) throw new Error(`recording ${start.recordingId} already started`)
     if ([...this.#recordings.values()].some((recording) => recording.output === start.output && !recording.closed)) throw new Error(`Another recording writes to ${start.output}.`)
-    const recording = new PlaywrightRecording({ start, ffmpeg: this.#ffmpeg, encoderVersion: encoder.version })
+    const recording = new PlaywrightRecording({ start, ffmpeg: this.#ffmpeg })
     this.#recordings.set(start.recordingId, recording)
     const problem = recording.open()
     if (problem !== undefined) return { kind: 'ended', ended: await recording.ended }
@@ -104,8 +99,7 @@ export class PlaywrightMedia {
   async frames(recordingId: string, request: FrameSequenceRequest, timeoutMs: number): Promise<FrameSequence> {
     const recording = this.#recordings.get(recordingId)
     if (recording === undefined) throw new Error(`The recorder knows no recording ${recordingId}.`)
-    this.#requests += 1
-    const answer = await within(recording.frames(request, `q${this.#requests}`), timeoutMs)
+    const answer = await settleWithin(recording.frames(request), timeoutMs)
     if (answer === undefined) throw new Error(`The recorder did not answer the frames of ${recordingId} within ${timeoutMs} ms.`)
     return answer
   }
@@ -124,10 +118,8 @@ export class PlaywrightMedia {
    * files are removed.
    */
   leftovers(output: string, options: { remove: boolean }, _timeoutMs: number): Promise<Leftovers> {
-    this.#requests += 1
-    const requestId = `q${this.#requests}`
     if ([...this.#recordings.values()].some((recording) => recording.output === output && !recording.closed)) {
-      return Promise.resolve({ type: 'leftovers', requestId, status: 'in_use', message: `A recording of this run writes to ${output}.`, output, files: [], removed: false, skipped: [] })
+      return Promise.resolve({ status: 'in_use', message: `A recording of this run writes to ${output}.`, output, files: [], removed: false, skipped: [] })
     }
     // Retest makes no MP4 or thumbnail now, but a run folder written by 0.6 may still hold their partial files.
     const candidates: readonly [string, LeftoverFile['kind']][] = [
@@ -156,15 +148,15 @@ export class PlaywrightMedia {
         for (const file of found) unlinkSync(file.path)
         removed = true
       } catch (error) {
-        return Promise.resolve({ type: 'leftovers', requestId, status: 'ok', message: `Not every leftover could be removed: ${errorMessage(error)}`, output, files: found, removed: false, skipped })
+        return Promise.resolve({ status: 'ok', message: `Not every leftover could be removed: ${errorMessage(error)}`, output, files: found, removed: false, skipped })
       }
     }
-    return Promise.resolve({ type: 'leftovers', requestId, status: 'ok', output, files: found, removed, skipped })
+    return Promise.resolve({ status: 'ok', output, files: found, removed, skipped })
   }
 
   /**
    * Closes the recorder: every recording still running ends `stopped`, every finishing one gets the time left to end,
-   * every recording's kept frames are removed, and `exited` settles. A second call waits for the first.
+   * every recording's kept frames are removed. A second call waits for the first.
    * `forced` says an encoder was killed; it rejects when an encoder's end is not seen within `timeoutMs`.
    */
   close(timeoutMs: number): Promise<MediaExit> {
@@ -175,32 +167,19 @@ export class PlaywrightMedia {
   async #close(timeoutMs: number): Promise<MediaExit> {
     const until = performance.now() + timeoutMs
     const recordings = [...this.#recordings.values()]
-    let stopped = 0
     let forced = false
     for (const recording of recordings) {
       if (recording.closed) continue
-      stopped += 1
       forced = recording.stop('The recorder closed before the recording was finished.') || forced
     }
-    await within(Promise.all(recordings.map((recording) => recording.ended)), timeoutMs)
+    await settleWithin(Promise.all(recordings.map((recording) => recording.ended)), timeoutMs)
     for (const recording of recordings) {
       // A recording still finishing when the time is up is stopped, so no encoder outlives the run.
       forced = recording.stop('The recorder closed before the recording was finished.') || forced
       recording.release()
     }
     const gone = await Promise.all(recordings.map((recording) => recording.encoderGone(until - performance.now())))
-    const exit: ProcessExit = { code: 0, signal: null }
-    this.#exit.resolve(exit)
     if (gone.includes(false)) throw new Error(`${gone.filter((ended) => !ended).length} of Playwright's ffmpeg encoders did not end within the recorder's ${timeoutMs} ms close.`)
-    return { ...exit, forced, bye: { type: 'bye', stopped } }
-  }
-}
-
-async function within<T>(work: Promise<T>, timeoutMs: number): Promise<T | undefined> {
-  let timer: NodeJS.Timeout | undefined
-  try {
-    return await Promise.race([work, new Promise<undefined>((settle) => { timer = setTimeout(settle, Math.max(1, timeoutMs), undefined) })])
-  } finally {
-    clearTimeout(timer)
+    return { code: 0, signal: null, forced }
   }
 }

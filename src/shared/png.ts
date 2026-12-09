@@ -20,7 +20,7 @@ export class PngError extends Error {
 }
 
 /** The most bytes a decoded picture may take, filter bytes included, so a damaged file cannot ask for all memory. */
-export const maxPictureBytes: number = 512 * 1024 * 1024
+const maxPictureBytes: number = 512 * 1024 * 1024
 
 const signature = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 const readable = 'Retest reads 8-bit RGB and RGBA PNGs without interlacing, as browsers write them'

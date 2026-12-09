@@ -1,13 +1,14 @@
 import type { LocatorTarget, PageTarget } from '../api/app-page.ts'
 import type { Scope } from '../api/context.ts'
-import type { ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
+import type { BrowserContext, ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
 import type { RetestTypeError } from '../config/register.ts'
 import type { AlignEdge, LayoutCheckRecord } from '../protocol/layout-checks.ts'
 import type { ExpectedText, LocatorCheckRecord, PageCheckRecord } from '../protocol/locator-checks.ts'
 import type { UrlPatternObject } from '../protocol/routes.ts'
+import type { SentMatch } from '../protocol/sent-requests.ts'
 import type { MaskReader, ScreenshotCallProblem } from './screenshot.ts'
 import type { Called, OrderMatcher, ThrownExpectation, ValueCheck } from './value-checks.ts'
-import { locatorTarget, pageTarget } from '../api/app-page.ts'
+import { contextTarget, locatorTarget, pageTarget } from '../api/app-page.ts'
 import { requireScope } from '../api/context.ts'
 import { RetestError } from '../api/failure.ts'
 import { formatValue } from '../api/format-value.ts'
@@ -16,16 +17,19 @@ import { isThenable } from '../api/operation.ts'
 import { urlPatternParts } from '../api/route.ts'
 import { Secret } from '../api/secret.ts'
 import { failure } from '../protocol/failures.ts'
+import { ariaSnapshotProblem } from '../protocol/aria-snapshot.ts'
 import { alignEdges, misaligned } from '../protocol/layout-checks.ts'
 import { containsAnything, imageLoaded } from '../protocol/locator-checks.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
-import { isPlainObject } from '../protocol/schema.ts'
+import { isPlainObject, parse } from '../protocol/schema.ts'
+import { sentMatchSchema } from '../protocol/sent-requests.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { askCheck } from './ask-check.ts'
 import { pollValue } from './poll-value.ts'
 import { readScreenshotCall } from './screenshot.ts'
+import { sentMatchProblem } from './sent-check.ts'
 import { assertValue } from './value.ts'
 import {
   closeToCheck,
@@ -91,6 +95,7 @@ const misplaced = {
   toHaveScreenshot: 'toHaveScreenshot is for locators and pages. Use toEqual on a value.',
   screenshotNot: 'toHaveScreenshot has no .not. Save a baseline of the picture you expect instead.',
   screenshotNative: 'toHaveScreenshot compares web pages. Retest compares no picture of a native app yet.',
+  ariaNot: 'toMatchAriaSnapshot has no .not, since a tree that differs in any line would pass it. Write the tree you expect instead.',
   twice: '.not is written once.',
   webOnly: "This matcher reads a state of a web page's element. A native app's elements have none Retest reads.",
   toContainClass: 'toContainClass is not in Retest. Use toHaveClass(/(^|\\s)selected(\\s|$)/), which finds one whole class among the others in the class attribute.',
@@ -100,11 +105,10 @@ const misplaced = {
   toHaveAccessibleDescription: 'toHaveAccessibleDescription is not in Retest. Check the text of the element that describes it with toHaveText().',
   toHaveAccessibleErrorMessage: "toHaveAccessibleErrorMessage is not in Retest. Check the error's own element with toHaveText(), and the field with toHaveAttribute('aria-invalid', 'true').",
   toHaveValues: 'toHaveValues is not in Retest. Check the first chosen value with toHaveValue(), or read them all with page.evaluate() and check them with toEqual(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().',
-  toMatchAriaSnapshot: 'toMatchAriaSnapshot is not in Retest. Check each part you need with getByRole() and toBeVisible() or toHaveText().',
   useInnerText: "useInnerText is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
   indeterminate: "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed').",
   pseudo: "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
-  // C-061: Playwright's rarer screenshot options, in the words readScreenshotCall refuses them with.
+  // Playwright's rarer screenshot options, in the words readScreenshotCall refuses them with.
   screenshotFullPage: 'toHaveScreenshot({ fullPage }) is not in Retest. Raw Playwright access has page.screenshot({ fullPage }): give the test { raw: true } and call page.raw().',
   screenshotClip: 'toHaveScreenshot({ clip }) is not in Retest. Raw Playwright access has page.screenshot({ clip }): give the test { raw: true } and call page.raw().',
   screenshotOmitBackground: 'toHaveScreenshot({ omitBackground }) is not in Retest. Raw Playwright access has page.screenshot({ omitBackground }): give the test { raw: true } and call page.raw().',
@@ -114,7 +118,7 @@ const misplaced = {
 
 type Misplaced = typeof misplaced
 
-// Playwright Test's asymmetric matchers, which Retest leaves out in 0.6.0, each with what to write instead with the value
+// Playwright Test's asymmetric matchers, which Retest leaves out, each with what to write instead with the value
 // matchers it has, and `expect.not`, which holds their negations.
 const asymmetric = {
   any: "expect.any() is not in Retest. Check the field on its own, such as expect(typeof task.id).toBe('number') or expect(task.due).toBeInstanceOf(Date).",
@@ -134,9 +138,26 @@ export const asymmetricMatchers: readonly (keyof Asymmetric)[] = Object.freeze(O
 
 /**
  * A matcher's own options: `timeout`, in milliseconds, sets that check's time, shorter or longer than the assertion
- * budget, never more than the test has left (C-169).
+ * budget, never more than the test has left.
  */
 export type AssertionOptions = { readonly timeout?: number | undefined }
+
+/** A value an object body of `toHaveSent` may hold, a secret among them, at any depth. */
+type SentValue = string | number | boolean | null | Secret | readonly SentValue[] | { readonly [key: string]: SentValue }
+
+/**
+ * The request `toHaveSent` looks for: a request meets each part given. `url` is a path, an address or a glob as
+ * `page.route()` takes it, all without the query, or a `RegExp`. `body` is an object the JSON body holds, the whole body, or a `RegExp`. `times` is an exact count.
+ */
+export type SentRequestMatch = {
+  readonly method?: string | readonly string[] | undefined
+  readonly url: string | RegExp
+  readonly query?: Readonly<Record<string, string | Secret>> | undefined
+  readonly headers?: Readonly<Record<string, string | Secret>> | undefined
+  readonly body?: { readonly [key: string]: SentValue } | readonly SentValue[] | string | RegExp | undefined
+  readonly status?: number | readonly number[] | undefined
+  readonly times?: number | undefined
+}
 
 /** An option of Playwright's that Retest leaves out: the type check gives the sentence the run gives. */
 type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo' | 'screenshotFullPage' | 'screenshotClip' | 'screenshotOmitBackground' | 'screenshotStylePath' | 'screenshotSignal'> = RetestTypeError<Misplaced[Option]>
@@ -145,34 +166,34 @@ type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo' | 's
  * A text matcher's options: `ignoreCase: true` compares in any case, and `false` takes the `i` flag off a `RegExp`.
  * Text is read from the element's text nodes, so Playwright's `useInnerText` is not taken.
  */
-export type TextAssertionOptions = AssertionOptions & { readonly ignoreCase?: boolean | undefined; readonly useInnerText?: NotInRetest<'useInnerText'> }
+type TextAssertionOptions = AssertionOptions & { readonly ignoreCase?: boolean | undefined; readonly useInnerText?: NotInRetest<'useInnerText'> }
 
 /** `toBeVisible`'s options: `visible: false` checks the element is hidden, as `toBeHidden()` does. */
-export type VisibleOptions = AssertionOptions & { readonly visible?: boolean | undefined }
+type VisibleOptions = AssertionOptions & { readonly visible?: boolean | undefined }
 
 /** `toBeChecked`'s options: `checked: false` checks the element is unchecked. */
-export type CheckedOptions = AssertionOptions & { readonly checked?: boolean | undefined; readonly indeterminate?: NotInRetest<'indeterminate'> }
+type CheckedOptions = AssertionOptions & { readonly checked?: boolean | undefined; readonly indeterminate?: NotInRetest<'indeterminate'> }
 
 /** `toBeEnabled`'s options: `enabled: false` checks the element is disabled. */
-export type EnabledOptions = AssertionOptions & { readonly enabled?: boolean | undefined }
+type EnabledOptions = AssertionOptions & { readonly enabled?: boolean | undefined }
 
 /** `toBeEditable`'s options: `editable: false` checks the element is disabled or read only. */
-export type EditableOptions = AssertionOptions & { readonly editable?: boolean | undefined }
+type EditableOptions = AssertionOptions & { readonly editable?: boolean | undefined }
 
 /** `toBeAttached`'s options: `attached: false` checks no element matches. */
-export type AttachedOptions = AssertionOptions & { readonly attached?: boolean | undefined }
+type AttachedOptions = AssertionOptions & { readonly attached?: boolean | undefined }
 
 /** `toBeInViewport`'s options: `ratio`, from 0 to 1, is how much of the element the viewport must show at least. */
-export type ViewportOptions = AssertionOptions & { readonly ratio?: number | undefined }
+type ViewportOptions = AssertionOptions & { readonly ratio?: number | undefined }
 
 /**
  * `toBeMisaligned`'s options: `with` names other elements, a locator or a list of them on the same page, whose matches
  * are compared beside the locator's own.
  */
-export type AlignOptions = AssertionOptions & { readonly with?: Locator | readonly Locator[] | undefined }
+type AlignOptions = AssertionOptions & { readonly with?: Locator | readonly Locator[] | undefined }
 
 /** `toHaveCSS`'s options. Playwright's `pseudo` is not taken. */
-export type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'pseudo'> }
+type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'pseudo'> }
 
 /**
  * `toHaveScreenshot`'s options. `threshold` is the colour distance, from 0 to 1, above which a pixel counts as
@@ -291,7 +312,7 @@ export interface LocatorMatchers {
  * Matchers of a web page's element, as they are and after `.not`, each reading a state Playwright's checks read, in a
  * place the page's own scripts cannot reach. They run on the Playwright driver.
  */
-export interface WebLocatorMatchers {
+interface WebLocatorMatchers {
   /**
    * Waits until exactly one element matches and it takes typing: not disabled, and not read only. With
    * `editable: false`, until it is disabled or read only. An element that is neither a field nor editable content
@@ -366,7 +387,6 @@ export interface WebLocatorMatchers {
   readonly toHaveAccessibleDescription: RetestTypeError<Misplaced['toHaveAccessibleDescription']>
   readonly toHaveAccessibleErrorMessage: RetestTypeError<Misplaced['toHaveAccessibleErrorMessage']>
   readonly toHaveValues: RetestTypeError<Misplaced['toHaveValues']>
-  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['toMatchAriaSnapshot']>
 }
 
 /**
@@ -426,13 +446,25 @@ export interface LocatorAssertions extends LocatorMatchers, WebLocatorMatchers, 
    * @example await expect(page.getByTestId('chart')).toHaveScreenshot('chart', { maxDiffPixels: 50 })
    */
   toHaveScreenshot(name: string, options?: ScreenshotOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and its ARIA tree, as Playwright's `ariaSnapshot()` writes it, matches the
+   * snapshot: text with a line break, or that starts with `-`, is the tree; any other text names a baseline beside the
+   * test file, which a run with `--update-snapshots` writes. The whole tree must match, line by line, unlike Playwright's
+   * partial match. A name or a text written `/pattern/` matches by that RegExp. A secret reads as `{{name}}` in the tree.
+   *
+   * @example await expect(page.getByRole('main')).toMatchAriaSnapshot(`
+   *   - heading "Checkout" [level=2]
+   *   - button "Pay"
+   * `)
+   */
+  toMatchAriaSnapshot(snapshot: string, options?: AssertionOptions): Promise<void>
 }
 
 /** The matchers of a web page's element, refused on a native app's locator. */
 type NativeRefusals = { readonly [Matcher in keyof WebLocatorMatchers]: RetestTypeError<Misplaced['webOnly']> }
 
 /** A locator's matchers after `.not`. */
-export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals {
+interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals {
   readonly [misaligned]: RetestTypeError<Misplaced['layout']>
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
@@ -440,8 +472,15 @@ export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals
   readonly toHaveClippedText: RetestTypeError<Misplaced['layout']>
   readonly not: NativeNegatedLocatorAssertions
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
+  /**
+   * Waits until exactly one element matches and its tree matches the snapshot, as on the web. The tree is the app's
+   * accessibility tree, each element type under the role Retest's table gives it, in the lines Playwright writes.
+   *
+   * @example await expect(phone.getByRole('list')).toMatchAriaSnapshot('sign-in')
+   */
+  toMatchAriaSnapshot(snapshot: string, options?: AssertionOptions): Promise<void>
 }
-export interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
+interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
   readonly [misaligned]: RetestTypeError<Misplaced['layout']>
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
@@ -449,11 +488,13 @@ export interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeR
   readonly toHaveClippedText: RetestTypeError<Misplaced['layout']>
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['ariaNot']>
 }
 
 export interface NegatedLocatorAssertions extends LocatorMatchers, WebLocatorMatchers, LayoutMatchers {
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNot']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['ariaNot']>
 }
 
 /** A page's matchers, as they are and after `.not`. Each looks at the page again until it passes or time runs out. */
@@ -483,8 +524,16 @@ export interface PageMatchers {
    * @example await expect(page).not.toScrollHorizontally()
    */
   toScrollHorizontally(options?: AssertionOptions): Promise<void>
+  /** Waits until the page sent a matching request since it opened. Negated, it judges what was sent so far. */
+  toHaveSent(request: SentRequestMatch, options?: AssertionOptions): Promise<void>
   readonly toBe: RetestTypeError<Misplaced['toBe']>
   readonly toEqual: RetestTypeError<Misplaced['toEqual']>
+}
+
+/** Matchers for a page's browser context, on the requests of every page in it, popups included. */
+export interface ContextAssertions {
+  toHaveSent(request: SentRequestMatch, options?: AssertionOptions): Promise<void>
+  readonly not: Pick<ContextAssertions, 'toHaveSent'>
 }
 
 /** Matchers for an app's page. They look again until they pass or time runs out, so await them. */
@@ -503,16 +552,23 @@ export interface PageAssertions extends PageMatchers {
    * @example await expect(page).toHaveScreenshot('dashboard')
    */
   toHaveScreenshot(name: string, options?: ScreenshotOptions): Promise<void>
+  /**
+   * Waits until the ARIA tree of the page's body matches the snapshot, as a locator's does.
+   *
+   * @example await expect(page).toMatchAriaSnapshot('checkout')
+   */
+  toMatchAriaSnapshot(snapshot: string, options?: AssertionOptions): Promise<void>
 }
 
 /** A page's matchers after `.not`. */
 export interface NegatedPageAssertions extends PageMatchers {
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNot']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['ariaNot']>
 }
 
 /** Matchers that compare a value. `Result` is `void` for `expect`, and a promise for `expect.poll`. */
-export interface ValueMatchers<Actual, Result> {
+interface ValueMatchers<Actual, Result> {
   /**
    * Checks that the value is `expected`, compared with `Object.is`. `expected` must have the value's type.
    *
@@ -523,7 +579,7 @@ export interface ValueMatchers<Actual, Result> {
    * Checks that the value equals `expected` deeply, as Playwright Test's: primitives by `Object.is`, own keys with a key
    * set to undefined left out, whatever the class, `Date`, `RegExp`, `URL` and `Error` each by what they show, `Map` and
    * `Set` by member in any order. Private fields are not seen. A buffer, a Promise, a weak collection, a Blob or a File
-   * is refused by name (C-051).
+   * is refused by name.
    *
    * @example expect(task).toEqual({ title: 'Release checklist', done: false })
    */
@@ -568,14 +624,14 @@ type Thrower<Actual> = [Actual] extends [(...args: never[]) => infer Returned]
 type NumberMatcher<Actual, Name extends string> = [Actual] extends [number | bigint] ? (bound: number | bigint) => void : RetestTypeError<`${Name} compares numbers.`>
 
 /**
- * The rest of Playwright Test's value matchers, which `expect` checks at once (C-050). A value check is the test's
+ * The rest of Playwright Test's value matchers, which `expect` checks at once. A value check is the test's
  * own: it never counts as a check of the page.
  */
-export interface MoreValueMatchers<Actual> {
+interface MoreValueMatchers<Actual> {
   /**
    * Checks that the value equals `expected` deeply and strictly, as Playwright Test's: the same constructor, own keys
    * set to undefined included, the same holes in arrays. Private fields are not seen. The values `toEqual` refuses are
-   * refused here too (C-051).
+   * refused here too.
    *
    * @example expect(new Task('Release')).toStrictEqual(new Task('Release'))
    */
@@ -647,7 +703,7 @@ export interface MoreValueMatchers<Actual> {
 type ValueRefusals = { readonly [Matcher in keyof WebLocatorMatchers]: RetestTypeError<'This matcher is for locators. Use toBe on a value.'> }
 
 /** A value's matchers after `.not`. */
-export interface NegatedValueAssertions<Actual> extends ValueMatchers<Actual, void>, MoreValueMatchers<Actual> {
+interface NegatedValueAssertions<Actual> extends ValueMatchers<Actual, void>, MoreValueMatchers<Actual> {
   readonly not: RetestTypeError<Misplaced['twice']>
 }
 
@@ -695,6 +751,8 @@ export type Assertions<Actual> =
       ? LocatorAssertions
       : [Actual] extends [Page | ElectronPage]
         ? PageAssertions
+      : [Actual] extends [BrowserContext]
+        ? ContextAssertions
       : [Actual] extends [PromiseLike<unknown>]
         ? RetestTypeError<'Await the promise before expect().'>
         : [Actual] extends [Secret]
@@ -702,7 +760,7 @@ export type Assertions<Actual> =
           : ValueAssertions<Actual>
 
 /** The matchers `expect.poll` offers for the value its function returns. */
-export type PollFor<Value> =
+type PollFor<Value> =
   IsAny<Value> extends true
     ? RetestTypeError<'expect.poll() read a value typed any. Give its function a return type.'>
     : [Value] extends [never]
@@ -772,7 +830,7 @@ function poll(read: unknown, options?: unknown): unknown {
   return new PollExpectation(scope, read, settings)
 }
 
-// An asymmetric matcher refused by name, inside a test as `unsupported` (C-050 leaves them out); `expect.not` is refused
+// An asymmetric matcher refused by name, inside a test as `unsupported`; `expect.not` is refused
 // as it is read.
 function leftOut(name: keyof Asymmetric): () => never {
   return () => {
@@ -813,6 +871,8 @@ function expectation(actual: unknown, soft: boolean): unknown {
   if (target !== undefined) return new LocatorExpectation(scope, target, { soft, negated: false })
   const page = pageTarget(actual)
   if (page !== undefined) return new PageExpectation(scope, page, { soft, negated: false })
+  const context = contextTarget(actual)
+  if (context !== undefined) return contextExpectation(new PageExpectation(scope, context, { soft, negated: false }, true))
   if (isThenable(actual)) throw misuse('Await the promise before expect().', scope.run)
   if (actual instanceof Secret) throw misuse('A secret cannot be compared or printed.', scope.run)
   return new ValueExpectation(scope, actual, soft)
@@ -1023,9 +1083,10 @@ class LocatorExpectation {
     throw notInRetest('toHaveValues', misplaced.toHaveValues, this.#scope)
   }
 
-  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
-  toMatchAriaSnapshot(_expected?: unknown, _options?: unknown): never {
-    throw notInRetest('toMatchAriaSnapshot', misplaced.toMatchAriaSnapshot, this.#scope)
+  toMatchAriaSnapshot(snapshot: unknown, options?: unknown): Promise<void> {
+    if (this.#sense.negated) throw misuse(misplaced.ariaNot, this.#scope.run)
+    const { timeoutMs } = this.#read('toMatchAriaSnapshot', options)
+    return this.#assert(ariaRecord(snapshot, this.#scope), timeoutMs)
   }
 
   toOverlap(other: unknown, options?: unknown): Promise<void> {
@@ -1114,16 +1175,24 @@ class PageExpectation {
   readonly #scope: Scope
   readonly #target: PageTarget
   readonly #sense: Sense
+  // A check of the page's browser context, made through `expect(page.context())`.
+  readonly #context: boolean
 
-  constructor(scope: Scope, target: PageTarget, sense: Sense) {
+  constructor(scope: Scope, target: PageTarget, sense: Sense, context = false) {
     this.#scope = scope
     this.#target = target
     this.#sense = sense
+    this.#context = context
   }
 
   get not(): PageExpectation {
     if (this.#sense.negated) throw misuse(misplaced.twice, this.#scope.run)
-    return new PageExpectation(this.#scope, this.#target, { ...this.#sense, negated: true })
+    return new PageExpectation(this.#scope, this.#target, { ...this.#sense, negated: true }, this.#context)
+  }
+
+  toHaveSent(request: unknown, options?: unknown): Promise<void> {
+    const { timeoutMs } = readMatcherOptions('toHaveSent', options, this.#scope)
+    return this.#assert({ matcher: 'toHaveSent', request: readSentMatch(request, this.#scope), ...(this.#context ? { scope: 'context' as const } : {}) }, timeoutMs)
   }
 
   toHaveURL(url: unknown, options?: unknown): Promise<void> {
@@ -1175,6 +1244,20 @@ class PageExpectation {
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
   }
 
+  // The page's tree is its body's, as Playwright's page.ariaSnapshot() reads it.
+  toMatchAriaSnapshot(snapshot: unknown, options?: unknown): Promise<void> {
+    const { run, stepId } = this.#scope
+    const { app } = this.#target
+    const { soft, negated } = this.#sense
+    const location = run.location()
+    if (negated) throw misuse(misplaced.ariaNot, run)
+    if (this.#target.run !== run) throw misuse('This page belongs to another test. Use the page this test was given.', run)
+    const { timeoutMs } = readMatcherOptions('toMatchAriaSnapshot', options, this.#scope)
+    const record = ariaRecord(snapshot, this.#scope)
+    const label = `${soft ? 'expect.soft' : 'expect'}(page).toMatchAriaSnapshot()`
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: { by: 'css', selector: 'body' }, record, location, soft, timeoutMs }), app)
+  }
+
   toBe(): never {
     throw misuse(misplaced.toBe, this.#scope.run)
   }
@@ -1190,12 +1273,41 @@ class PageExpectation {
     const location = run.location()
     if (this.#target.run !== run) throw misuse('This page belongs to another test. Use the page this test was given.', run)
     const record: PageCheckRecord = negated ? { ...matched, not: true } : matched
-    const label = `${soft ? 'expect.soft' : 'expect'}(page)${negated ? '.not' : ''}.${matched.matcher}()`
+    const label = `${soft ? 'expect.soft' : 'expect'}(${this.#context ? 'page.context()' : 'page'})${negated ? '.not' : ''}.${matched.matcher}()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record, location, soft, timeoutMs }), app)
   }
 }
 
-// The value matchers `expect.poll` does not take, refused there by name (C-052 stays a gap).
+// `expect(page.context())`: toHaveSent alone, on every page of the context.
+function contextExpectation(page: PageExpectation): ContextAssertions {
+  return { get not() { return contextExpectation(page.not) }, toHaveSent: (request, options) => page.toHaveSent(request, options) }
+}
+
+// toHaveSent's request as the parent judges it: one method or status as a list, a RegExp as a pattern, the body as JSON
+// or text, and a secret as its placeholder, which a request's value matches once the parent redacted it.
+function readSentMatch(given: unknown, scope: Scope): SentMatch {
+  if (!isPlainObject(given)) throw misuse(`toHaveSent() takes the request to look for, such as { method: 'POST', url: '/api/cart' }, received ${formatValue(given)}.`, scope.run)
+  const { method, url, body, status } = given
+  const unwritten = body === undefined || typeof body === 'string' || body instanceof RegExp ? undefined : unwrittenValue(body)
+  if (unwritten !== undefined) throw misuse(`toHaveSent() cannot read its request: its body holds ${unwritten}, which JSON does not carry. Pass strings, finite numbers, true, false, null, lists and objects, or a RegExp as the whole body.`, scope.run)
+  const list = (value: unknown): unknown => (value === undefined ? undefined : [value].flat())
+  const sentBody = body === undefined ? undefined : typeof body === 'string' ? { text: body } : body instanceof RegExp ? { pattern: textPatternOf(body) } : { json: JSON.stringify(body) }
+  const read = parse(sentMatchSchema, JSON.parse(JSON.stringify({ ...given, method: list(method), url: url instanceof RegExp ? textPatternOf(url) : url, body: sentBody, status: list(status) })))
+  const problem = read.ok ? sentMatchProblem(read.value) : `${read.issues.map((issue) => `${issue.path.replace(/^\$\.?/, '')} (${issue.message})`).join(', ')}.`
+  if (!read.ok || problem !== undefined) throw misuse(`toHaveSent() cannot read its request: ${problem}`, scope.run)
+  return read.value
+}
+
+// The first value of a body object that JSON would drop or change: a RegExp, undefined, NaN, a BigInt or a loop.
+function unwrittenValue(value: unknown, within: readonly object[] = []): string | undefined {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || value instanceof Secret) return undefined
+  if (typeof value === 'number') return Number.isFinite(value) ? undefined : formatValue(value)
+  if (typeof value === 'object' && within.includes(value)) return 'an object that holds itself'
+  if (!Array.isArray(value) && !isPlainObject(value)) return formatValue(value)
+  return Object.values(value).map((item) => unwrittenValue(item, [...within, value])).find((found) => found !== undefined)
+}
+
+// The value matchers `expect.poll` does not take, refused there by name.
 const pollLeavesOut = [
   'toStrictEqual', 'toContainEqual', 'toMatchObject', 'toHaveLength', 'toHaveProperty', 'toBeTruthy', 'toBeFalsy', 'toBeNull', 'toBeUndefined',
   'toBeDefined', 'toBeNaN', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual', 'toBeCloseTo', 'toBeInstanceOf',
@@ -1538,7 +1650,7 @@ class PollExpectation {
     return this.#poll(matchCheck(pattern))
   }
 
-  // `.not` and the value matchers beyond these four stay out of expect.poll (C-052), each refused by name.
+  // `.not` and the value matchers beyond these four stay out of expect.poll, each refused by name.
   get not(): never {
     throw notInRetest('expect.poll().not', 'expect.poll().not is not in Retest. Poll for the value you expect, with toBe, toEqual, toContain or toMatch.', this.#scope)
   }
@@ -1663,14 +1775,24 @@ function caseOption(values: Readonly<Record<string, boolean | number>>): { ignor
   return typeof ignoreCase === 'boolean' ? { ignoreCase } : {}
 }
 
-// A matcher or an option of Playwright's that Retest leaves out on purpose (C-048, C-049): `unsupported`, by name.
+// A matcher or an option of Playwright's that Retest leaves out on purpose: `unsupported`, by name.
 function notInRetest(matcher: string, message: string, scope: Scope): RetestError {
   const { run } = scope
   return run.fail({ ...failure('unsupported', message, run.location()), details: { matcher } })
 }
 
+// toMatchAriaSnapshot's snapshot: the tree, when the text has a line break or starts with `-`, and else a baseline's name.
+function ariaRecord(snapshot: unknown, scope: Scope): LocatorCheckRecord {
+  if (typeof snapshot !== 'string') throw misuse(`toMatchAriaSnapshot() takes the tree or the name of its baseline first, and options after it, such as toMatchAriaSnapshot('checkout', { timeout: 5000 }), received ${formatValue(snapshot)}.`, scope.run)
+  const inline = snapshot.includes('\n') || snapshot.trim().startsWith('-') || snapshot.trim() === ''
+  const record = inline ? { matcher: 'toMatchAriaSnapshot' as const, text: snapshot } : { matcher: 'toMatchAriaSnapshot' as const, name: snapshot }
+  const problem = ariaSnapshotProblem(record)
+  if (problem !== undefined) throw misuse(`toMatchAriaSnapshot() ${problem}`, scope.run)
+  return record
+}
+
 // What toHaveScreenshot throws for options it cannot take: a misuse as `usage`, an option Retest leaves out as
-// `unsupported` (C-061).
+// `unsupported`.
 function screenshotProblem(problem: ScreenshotCallProblem, scope: Scope): RetestError {
   return problem.kind === 'leftOut' ? notInRetest(`toHaveScreenshot({ ${problem.option ?? ''} })`, problem.message, scope) : misuse(problem.message, scope.run)
 }

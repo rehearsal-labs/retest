@@ -14,16 +14,18 @@ Default folder: `.retest/runs/<ISO-timestamp>/` (override with `--output <dir>`)
 <run>/logs/<file-slug>.log                                test file stdout and stderr
 <run>/logs/browser-<target>.log                           browser stderr (logs/browser.log without config)
 <run>/logs/app-<name>.log                                 managed app server stdout and stderr
-<run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png failure screenshots
-<run>/artifacts/<test-slug>-<attempt>-steps/steps.json    step viewer index for a failed recorded attempt (pictures `1.png`, ...)
+<run>/artifacts/<title>-<attempt>[-<app>[_<target>]]-failure.png  failure screenshots
+<run>/artifacts/<title>-<attempt>-steps/steps.json        step viewer index for a failed recorded attempt (pictures `1.png`, ...)
 <run>/artifacts/<attempt>/<app>/recording-1.webm          VP9 WebM recording
-<run>/artifacts/<test>-<attempt>-<app>-<check>-<id>-frame-001.jpg  frames extracted for AI checks (.png when resized)
+<run>/artifacts/<title>-<attempt>-<app>-<check>-<id>-frame-001.jpg  frames extracted for AI checks (.png when resized)
 <run>/artifacts/<attempt>/<app>/downloads/<name>          saved downloads
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png    screenshot comparison expected/actual/diff images
-<run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl     console, runtime error and network records
+<run>/diagnostics/<title>-<attempt>[-<app>[_<target>]].jsonl  console, runtime error and network records
 <run>/electron/<app-target>/<launch>/windows.json         Electron window tracking log
 .retest/last-run.json                                     last run failures and unsteady tests for --last-failed
 ```
+
+An attempt's files start with `<title>-<attempt>`: the test's title as lowercase words, describe blocks first, cut at a word to 32 characters, then the attempt id, which keeps every attempt's files apart. A file of one app adds `-<app>`, and `_<target>` when the test runs on more than one of that app's targets, as in `artifacts/saves-a-task-in-each-desktop-psqs55mktl-desktop_chromium-failure.png`. A name holds only lowercase letters, digits, `-` and `_`, so it is the same on every file system. A name that holds anything else, or is longer than 24 characters, becomes a slug ending in a hash.
 
 Temporary `<run>/states/` (saved sign-in cookies) and `<run>/uploads/<attempt>/` (files staged on disk from uploaded content) exist only while a run is active and are deleted when a run ends cleanly.
 
@@ -40,6 +42,7 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 - Rule R2 warning records carry `reason`: `no_checks`, `page_not_checked`, `hook_checks`, `never_matched`, `made_up_page` or `stale_check`.
 - A strict run's failure for warned tests uses class `no_assertions` (labelled `Warning in a strict run`). A dead `start` app server uses class `session_lost` (labelled `Server lost`). A failure caught by test code keeps its check message and carries `details.rule: "R5"`.
 - Runs split into shares (`--shard`) record `shard` (`{ current, total, fingerprint }`) in `result.json` and `shard` in `run.started.options`.
+- Runs with `--update-screenshots` or `--update-snapshots` record `updateScreenshots` or `updateSnapshots` as `true` in `run.started.options`, and the reports name that flag beside the baselines it wrote.
 - Repeated runs (`--repeat-each` 2 or more) record `repeatEach` on the run and `repeat` (from 1) on each repeated test result and attempt event.
 - In runs from a config, `result.browsers` lists each target once, sorted by app name, then target name.
 - `result.browser` is the first entry of `result.browsers`, or `null` when no browser started.
@@ -51,7 +54,7 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 - A retried test in `result.json` keeps its first attempt's fields and failure, adds `attempts` (from `2`), and gets `status: 'unsteady'` only when a retry passes with no rule warning.
 - A run exiting `0` with at least one unsteady test records `status: 'unsteady'` and `counts.unsteady` in `run.finished` and `result.json` ([Retries](../run.md#retries)).
 - When a run learns a secret mid-run (such as from a function source or inbox), Retest atomically rewrites `events.jsonl` via `events.jsonl.partial` before `run.finished` so saved files hold `{{name}}`.
-- Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `@rehearsal-labs/retest/protocol`).
+- Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `retest/protocol`).
 - `result.json`, `events.jsonl` and `junit.xml` count setups with tests. The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, with a `Setups` row when the run has setups.
 - Readers built from newer releases read older v1 folders; older strict readers reject folders carrying newer optional v1 fields.
 
@@ -59,7 +62,7 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 
 Each session diagnostics artifact is JSONL (`capture.started`, records in arrival order, `capture.finished`) with record types `console` (`c1`, ...), `runtime_error` (`e1`, ...), `network.request`, `network.response`, `network.finished`, `network.failed` and `network.pending` (`n1`, ...).
 
-- Capture states: `complete`, `partial` (limits hit, unreadable event or lost page), `unavailable`, `not_captured` (such as popups) or `disabled`. `not_captured` fails no strict rule and no `requireComplete` check; summaries count `"1 page not captured"`, and `report.html` does not call that evidence complete.
+- Capture states: `complete`, `partial` (limits hit, unreadable event or lost page), `unavailable`, `not_captured` (such as popups) or `disabled`. `not_captured` fails no strict rule and no `requireComplete` check; summaries count `"1 popup not captured"`, and `report.html` does not call that evidence complete.
 - Left out by design: request/response headers and bodies, shared workers, URL credentials, query strings (`?...`), fragments (`#...`) and token-like path segments (`...`).
 - Default limits per attempt (all apps combined): 1000 console entries in 1 MiB, 1000 request hops in 2 MiB, 4096 chars per text, 20 stack frames.
 - On Chromium, console and network cover top-level document, same-site and cross-site frames, dedicated workers and service workers. Firefox and WebKit cover the same except service workers.
@@ -90,7 +93,7 @@ Retest writes known secrets as `{{name}}` in text files. Pictures and videos sho
 - **The guard on pictures:** a secret fill turns the guard on for its session before the first key. It comes off only if this fill turned it on (and no later secret fill began) and the driver proves the field hides its text or no input was sent. A driver that says nothing counts as showing it. A fill that fails after keys were sent keeps the guard on.
 - **Fields that hide text:** `<input type="password">` in browsers and Electron (Microsoft Edge counts as showing it, because Edge draws a reveal button), and a secure field on iPhone and Mac. Retest reads the field kind once, at the fill; a password field later switched to show its text is not followed. An iPhone secure field shows the last typed character for a moment, and Retest treats it as hidden.
 - **What the guard blocks:** while the guard is on, no picture and no frame goes to a judge, an AI check or an agent, no failure picture is kept, and a failed `toHaveScreenshot()` attaches no expected, actual or diff picture. Videos and step pictures go on, for people.
-- **Evidence and AI checks:** keeping a failure picture out for this guard leaves attempt evidence `complete`. An AI check refused its screenshot or recording frames ends with verdict `error` and `Retest took no picture of <app> because a secret it typed may show there.` A one-time code from an inbox does not turn the guard on.
+- **Evidence and AI checks:** keeping a failure picture out for this guard leaves attempt evidence `complete`. The card reads `Screenshot not saved: Retest took no failure screenshot of <app> because a secret it typed may show there.` In a recorded run, it adds `Step pictures and video of <app> may show the secret.` An AI check refused its screenshot or recording frames ends with verdict `error` and `Retest took no picture of <app> because a secret it typed may show there.` A one-time code from an inbox does not turn the guard on.
 - **Removed settings:** `recording.nativeWithholding` is refused (`is no longer read, so remove it`), and `RETEST_NATIVE_WITHHOLDING` is no longer read.
 - **Step pictures:** in recorded runs, a failed attempt keeps the picture and page tree for up to its last 200 steps whenever `pixels.<app>.screenshots` allows screenshots.
 - **0.6.0 run folders:** Retest no longer writes `capture.withheld`, `capture.resumed`, `capture.masked_entry`, `capture.native_entry`, the `pixels_withheld` gap reason, `frames.withheld`, `withheld` stretch counts, `valueWithheld`, `textWithheld`, `unread` (on trees) or `details.withheld` on an agent's refused frame. Run folders written by 0.6.0 still read, and `retest inspect` still prints `"its value withheld"` for them.

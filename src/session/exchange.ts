@@ -1,19 +1,18 @@
 import type { CallContext, SessionCall, SessionReply } from './wire.ts'
 import { connect } from 'node:net'
-import { errorCode } from '../shared/error-code.ts'
 import { longestMessage, readReply, writeRequest } from './wire.ts'
 
 // One call on one connection: connect to a holder's socket or pipe, write the call's line, read the answer's line, and
 // close. Every way it can go is an answer, never a throw, and nothing it opened outlives it.
 
 /**
- * How one call went: `answered`, with the holder's answer; `absent`, nobody listens there (`code` is the system's,
- * such as `ENOENT` or `ECONNREFUSED`); `cut`, a holder took the call and closed or broke before it answered, or its
- * answer was not one of the wire; `stopped`, the caller's signal stopped it.
+ * How one call went: `answered`, with the holder's answer; `absent`, nobody listens there; `cut`, a holder took the call
+ * and closed or broke before it answered, or its answer was not one of the wire; `stopped`, the caller's signal
+ * stopped it.
  */
 export type Exchanged =
   | { readonly kind: 'answered'; readonly reply: SessionReply }
-  | { readonly kind: 'absent'; readonly code: string | undefined }
+  | { readonly kind: 'absent' }
   | { readonly kind: 'cut'; readonly problem: string }
   | { readonly kind: 'stopped' }
 
@@ -47,7 +46,7 @@ export function exchange(address: string, context: CallContext, call: SessionCal
   }
   const stop = (): void => finish({ kind: 'stopped' })
   options.signal?.addEventListener('abort', stop, { once: true })
-  timer = setTimeout(() => finish({ kind: 'absent', code: 'ETIMEDOUT' }), options.connectWithinMs)
+  timer = setTimeout(() => finish({ kind: 'absent' }), options.connectWithinMs)
   socket.once('connect', () => {
     connected = true
     clearTimeout(timer)
@@ -70,10 +69,10 @@ export function exchange(address: string, context: CallContext, call: SessionCal
     else finish({ kind: 'answered', reply: read.reply })
   })
   socket.on('error', (error: Error) => {
-    finish(connected ? { kind: 'cut', problem: `The connection to the session holder broke: ${error.message}` } : { kind: 'absent', code: errorCode(error) })
+    finish(connected ? { kind: 'cut', problem: `The connection to the session holder broke: ${error.message}` } : { kind: 'absent' })
   })
   socket.on('close', () => {
-    finish(connected ? { kind: 'cut', problem: 'The session holder closed the connection before it answered.' } : { kind: 'absent', code: undefined })
+    finish(connected ? { kind: 'cut', problem: 'The session holder closed the connection before it answered.' } : { kind: 'absent' })
   })
   return promise
 }

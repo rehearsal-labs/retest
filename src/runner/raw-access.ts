@@ -10,7 +10,7 @@ import { nativeCapabilities } from '../native/capabilities.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 
-// The runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
+// The runner's side of raw Playwright access. A test asks for it
 // with `{ raw: true }`. Before anything starts, the runner refuses such a test where raw access cannot keep its
 // conditions: on a driver that does not declare `raw` (an Electron app, a native app), with the one error, and on a
 // target that gives its pages a secret. A test it lets run gets a browser launched for it alone, which the test's
@@ -18,13 +18,13 @@ import { ruleRefusal } from '../protocol/rules.ts'
 // raw access was used once the browser was shared.
 
 /** What the test's process is told to join: where the browser listens, and which of Playwright's engines it is. */
-export type SharedBrowser = { readonly endpoint: string; readonly engine: RawEngine }
+type SharedBrowser = { readonly endpoint: string; readonly engine: RawEngine }
 
 /**
  * A browser launched for one test with raw access alone, which can share itself with that test's process. Only the
  * Playwright driver's browsers can, and only those launched to be shared; `shareRaw` is absent on every other.
  */
-export type ShareableBrowser = OwnedBrowser & { readonly shareRaw: (timeoutMs: number) => Promise<SharedBrowser> }
+type ShareableBrowser = OwnedBrowser & { readonly shareRaw: (timeoutMs: number) => Promise<SharedBrowser> }
 
 /**
  * Whether a browser was launched for one test with raw access alone, and so can be shared with it.
@@ -36,7 +36,7 @@ export function isShareable(browser: OwnedBrowser): browser is ShareableBrowser 
 }
 
 /** What decides whether a test with raw access may start. */
-export type RawStart = {
+type RawStart = {
   /** The test asked for raw access. */
   readonly raw: boolean
   readonly targets: Variant
@@ -68,7 +68,7 @@ export function rawRefusal(start: RawStart): Failure | undefined {
  *
  * @example targetDeclaration({ name: 'web', browser: 'firefox', headless: true }).who // 'The Playwright driver on Firefox'
  */
-export function targetDeclaration(target: LoadedTarget): DriverDeclaration {
+function targetDeclaration(target: LoadedTarget): DriverDeclaration {
   if ('platform' in target) return nativeCapabilities(target.platform, target.driver === 'agent-device')
   if (target.browser === 'electron') return playwrightElectronCapabilities
   return playwrightCapabilities(target.browser === 'firefox' || target.browser === 'webkit' ? target.browser : 'chromium')

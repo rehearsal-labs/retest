@@ -15,6 +15,8 @@ const docPages: Readonly<Record<string, string>> = {
   'docs/start': 'Get started',
   'docs/write': 'Write tests',
   'docs/run': 'Run tests',
+  'docs/verify': 'Verify tests',
+  'docs/score': 'Score a page',
   'docs/fix': 'Fix failures',
   'docs/ci': 'CI and containers',
   'docs/rules': 'Trust rules',

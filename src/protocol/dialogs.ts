@@ -6,7 +6,7 @@ import { ruleMessage } from './rules.ts'
 /** The kinds of JavaScript dialog a page can open. */
 export type DialogType = 'alert' | 'confirm' | 'prompt' | 'beforeunload'
 
-export const dialogTypes: readonly DialogType[] = ['alert', 'confirm', 'prompt', 'beforeunload']
+const dialogTypes: readonly DialogType[] = ['alert', 'confirm', 'prompt', 'beforeunload']
 
 /**
  * A dialog as the test file's process receives it: its id within the attempt, its kind, the text the page showed and a
@@ -36,7 +36,7 @@ export const dialogTextLimit = 300
 
 export const dialogTypeSchema: Schema<DialogType> = s.enum(['alert', 'confirm', 'prompt', 'beforeunload'])
 
-export const dialogRecordSchema: Schema<DialogRecord> = s.object({ id: s.string(), type: dialogTypeSchema, message: s.string(), defaultValue: s.string() })
+const dialogRecordSchema: Schema<DialogRecord> = s.object({ id: s.string(), type: dialogTypeSchema, message: s.string(), defaultValue: s.string() })
 
 export const dialogRequestSchema: Schema<DialogRequest> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('wait'), waitForEvent: s.optional(s.literal(true)) }),

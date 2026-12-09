@@ -41,7 +41,7 @@ export function targetsView(test: TestResult, context: ReportContext): Markup {
   return html`${target}<div class="table-wrap"><table><thead><tr><th scope="col">App</th><th scope="col">Session</th><th scope="col">Engine</th><th scope="col">Product</th><th scope="col">Build</th><th scope="col">Also</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted small">Ran with ${ran}</p>`
 }
 
-// A target's browser is its first one; Milestone 1's single browser serves the one app, `page`, and names no app.
+// A target's browser is its first one; the one browser of a run with no config serves `page` and names no app.
 function browserFor(app: string, test: TestResult, context: ReportContext): Browser | undefined {
   const target = test.variant?.[app]
   const named = context.record.browsers.find((browser) => browser.instance === undefined && browser.app === app && browser.target?.name === target)

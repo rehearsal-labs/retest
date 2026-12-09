@@ -112,7 +112,7 @@ function refusalLines(engine: string, refusal: PinRefusal, indent: string, style
 }
 
 /** One pin in the JSON document `retest install --list --json` prints. */
-export type ListedBuild = {
+type ListedBuild = {
   readonly engine: string
   readonly title: string
   readonly version: string

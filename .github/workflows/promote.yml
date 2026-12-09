@@ -34,7 +34,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PACKAGE_NAME: '@rehearsal-labs/retest'
+  PACKAGE_NAME: 'retest'
   # A jq program over the list of versions npm has: prints the highest one that is not below $version, or nothing.
   # Versions compare as semver, so a prerelease sits below its release.
   NOT_BELOW: |
@@ -427,14 +427,14 @@ jobs:
           npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
       - name: Build the docs site
         if: steps.cloudflare.outputs.deploy == 'true'
-        working-directory: site
+        working-directory: docs
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund --ignore-scripts
           npm run generate
       - name: Deploy the docs site
         if: steps.cloudflare.outputs.deploy == 'true'
-        working-directory: site
+        working-directory: docs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

@@ -4,15 +4,16 @@ import type { HostCheckResult } from '../protocol/host-check.ts'
 import { hollowChecksWarning, mustCheckWarning, type HollowCheck, type MustCheckReason, type TestWarning } from '../protocol/warnings.ts'
 
 /**
- * The checks of a test's body that passed, as the runner wrote them: `page` it judged itself on a look it served, `value`
- * the test file's process judged on a value only it holds, such as `expect(1).toBe(1)`. `hollow` holds the passed checks
+ * The checks of a test's body that passed, as the runner wrote them: `page` it judged itself on a look it served, or the
+ * test file's process judged once a download had reached the test, as a check of the file the page gave; `value` the
+ * test file's process judged on a value only it holds, such as `expect(1).toBe(1)`. `hollow` holds the passed checks
  * of the page, among `page`, that proved nothing about the app: each on a locator that matched nothing in the whole
  * test, or on a page a route of the test made up. `hooks` counts the passed checks of the page that hooks and fixtures made.
  */
 export type BodyChecks = { readonly page: number; readonly value: number; readonly hooks?: number; readonly hollow?: readonly HollowCheck[] }
 
 /** Everything an attempt checked, from the runner's own records: its body's checks, its host checks and its AI checks. */
-export type AttemptChecks = {
+type AttemptChecks = {
   readonly body: BodyChecks
   readonly hostChecks: readonly HostCheckResult[]
   readonly evaluations: readonly EvaluationRecord[]

@@ -25,12 +25,14 @@ export type BrowserInstall = { readonly ok: true } | { readonly ok: false; reado
 export type BrowserInstallRequest = {
   readonly browser: InstalledBrowser
   readonly withDeps: boolean
+  /** With chromium, the full Chromium too; without, its headless shell alone, which a headless run starts. */
+  readonly headed: boolean
   readonly env: Environment
   readonly signal: AbortSignal
 }
 
 const browserTitles: Readonly<Record<InstalledBrowser, string>> = {
-  chromium: "Playwright's Chromium",
+  chromium: "Playwright's Chromium headless shell",
   firefox: "Playwright's Firefox",
   webkit: "Playwright's WebKit",
   chrome: 'Google Chrome',
@@ -51,9 +53,10 @@ export function isInstalledBrowser(name: string): name is InstalledBrowser {
 
 /**
  * Installs one browser with Playwright's installer, release 1.65.1, as `npx playwright install` would, with the system
- * libraries it needs when `withDeps` asks. Nothing is printed while it runs; the answer says how it ended.
+ * libraries it needs when `withDeps` asks. Chromium is its headless shell alone unless `headed` asks for the full browser
+ * too. Nothing is printed while it runs; the answer says how it ended.
  *
- * @example await installBrowser({ browser: 'firefox', withDeps: false, env: process.env, signal })
+ * @example await installBrowser({ browser: 'firefox', withDeps: false, headed: false, env: process.env, signal })
  */
 export async function installBrowser(request: BrowserInstallRequest): Promise<BrowserInstall> {
   let cli: string
@@ -64,7 +67,7 @@ export async function installBrowser(request: BrowserInstallRequest): Promise<Br
   }
   const env: Record<string, string | undefined> = { ...request.env }
   quietPlaywright(env)
-  const args = [cli, 'install', ...(request.withDeps ? ['--with-deps'] : []), request.browser]
+  const args = [cli, ...installerArguments(request)]
   return new Promise((resolve) => {
     const output: string[] = []
     const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'], signal: request.signal })
@@ -94,12 +97,18 @@ export async function installBrowser(request: BrowserInstallRequest): Promise<Br
  *
  * @example describeBrowserInstall('firefox', { ok: true }, style) // "  ✓ firefox          Playwright's Firefox, from Playwright 1.65.1's installer, installed\n"
  */
-export function describeBrowserInstall(browser: InstalledBrowser, result: BrowserInstall, style: Style, column: number): string {
+export function describeBrowserInstall(browser: InstalledBrowser, result: BrowserInstall, style: Style, column: number, headed: boolean = false): string {
   if (!result.ok) return `  ${style.red(style.marks.failed)} ${browser.padEnd(column)}${result.message}\n`
-  return `  ${style.green(style.marks.passed)} ${browser.padEnd(column)}${browserTitles[browser]}, from Playwright ${playwrightVersion}'s installer, installed\n`
+  const title = browser === 'chromium' && headed ? "Playwright's Chromium and its headless shell" : browserTitles[browser]
+  return `  ${style.green(style.marks.passed)} ${browser.padEnd(column)}${title}, from Playwright ${playwrightVersion}'s installer, installed\n`
 }
 
 // Playwright's command line, beside its package.json: the package exports no path to it.
+/** What Playwright's installer is told: Chromium is its headless shell alone unless `headed`. @example installerArguments({ browser: 'chromium', withDeps: false, headed: false }) // ['install', '--only-shell', 'chromium'] */
+export function installerArguments(request: Pick<BrowserInstallRequest, 'browser' | 'withDeps' | 'headed'>): string[] {
+  return ['install', ...(request.withDeps ? ['--with-deps'] : []), ...(request.browser === 'chromium' && !request.headed ? ['--only-shell'] : []), request.browser]
+}
+
 function playwrightCli(): string {
   const require = createRequire(import.meta.url)
   const manifest = require.resolve('playwright/package.json')

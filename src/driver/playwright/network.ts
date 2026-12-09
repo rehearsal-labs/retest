@@ -1,4 +1,4 @@
-import type { MadeUpDocument, NewPageOptions, ProxyOptions, RequestResult, WebEngine } from '../contract.ts'
+import type { MadeUpDocument, NewPageOptions, ProxyOptions, RequestResult, WebEngine, WriteRequest } from '../contract.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page, Request } fr
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../browser-error.ts'
+import { isTokenSegment } from '../../diagnostics/sanitize.ts'
 import { withoutCredentials } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
@@ -21,11 +22,11 @@ import { playwrightCapabilities } from './capabilities.ts'
 // Firefox and WebKit. Each page's routes and records are kept here, by the Playwright page, and reached through the page
 // class. network-routes.ts answers the routes and keeps which documents a route served; network-records.ts collects the
 // records from Playwright's events. It also holds the routes of a browser context, which answer every page of it, its
-// popups' first documents included (C-042), and Playwright's own pattern rules (C-041, network-patterns.ts).
+// popups' first documents included, and Playwright's own pattern rules (network-patterns.ts).
 //
 // The proxy is a setting of the page's own browser context, so every request of the page and of its frames and workers
 // goes through it, and Retest never signs in to one: a proxy's user name and password are never passed. Playwright's
-// loopback rule holds (C-080): on Chromium, a loopback address goes through the proxy unless `bypass` names one.
+// loopback rule holds: on Chromium, a loopback address goes through the proxy unless `bypass` names one.
 
 /** The routes of each page, made with its first change. */
 const pageRoutes = new WeakMap<Page, RouteTable>()
@@ -48,7 +49,7 @@ const changeCommand = 'change the routes'
 const windowsWebKitProxies = new WeakMap<Browser, Map<BrowserContext, string>>()
 
 /**
- * Why a page cannot open with these options on this lane, or undefined when it can, as measured on GitHub's machines.
+ * Why a page cannot open with these network options, or undefined when it can, as measured on GitHub's machines.
  * On macOS, Playwright's WebKit puts a new page's proxy in place only after the page's first requests have gone, through
  * the proxy of a page before it or around any proxy, so a proxy is refused there by name. On Windows, it keeps one proxy
  * for its whole browser, the one of the context set up last, so a page whose proxy differs from that of a page already
@@ -101,8 +102,8 @@ function describeProxyKey(key: string): string {
 }
 
 /**
- * What the page's new browser context is given for this lane: its proxy's server, and the bypass rules as Playwright
- * takes them, one text with commas. Playwright's loopback rule holds (C-080): Chromium sends a loopback address through
+ * What the page's new browser context is given for its network: its proxy's server, and the bypass rules as Playwright
+ * takes them, one text with commas. Playwright's loopback rule holds: Chromium sends a loopback address through
  * the proxy unless a rule names a loopback host, and Firefox and WebKit send it through.
  *
  * @example networkContextOptions({ proxy: { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>'] } }) // { proxy: { server: 'http://127.0.0.1:8080', bypass: '<-loopback>' } }
@@ -120,14 +121,14 @@ export function networkContextOptions(options: NewPageOptions): Pick<BrowserCont
  * every page of it, its popups' first documents included, and Playwright then answers no request of the context from the
  * browser's cache, as it does for any context that routes.
  */
-export function addRouteIn(session: PageSession, scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+export function addRouteIn(session: PageSession, scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number, method?: string): Promise<RequestResult> {
   const refused = routeRefusal(session, answer, scope)
   if (refused !== undefined) return Promise.resolve({ ok: false, failure: refused })
   return changeRoutes(session, timeoutMs, (bound) => {
     // The context's documents are followed from before its first route holds a request, so none a route served goes
     // unmarked (network-documents.ts).
     documentsOf(session.context, session.onListenerError).routed()
-    return tableOf(session, scope).add(pattern, answer, bound)
+    return tableOf(session, scope).add(pattern, answer, bound, method)
   })
 }
 
@@ -141,7 +142,7 @@ const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
  *
  * @example routeRefusal(webKitSession, { status: 302, headers: { location: '/next' } })?.class // 'unsupported'
  */
-export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord, scope: RouteScope = 'page'): Failure | undefined {
+function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord, scope: RouteScope = 'page'): Failure | undefined {
   if (session.engine !== 'webkit' || 'abort' in answer || !redirectStatuses.has(answer.status ?? 200)) return undefined
   if (!Object.keys(answer.headers ?? {}).some((name) => name.toLowerCase() === 'location')) return undefined
   return notSupported(playwrightCapabilities('webkit'), {
@@ -157,6 +158,92 @@ export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: Route
  */
 export function removeRoutesIn(session: PageSession, scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
   return changeRoutes(session, timeoutMs, (bound) => tableOf(session, scope).remove(pattern, bound))
+}
+
+/**
+ * For verify: tells of each same-site POST, PUT, PATCH or DELETE fetch or XHR the page sends, whether a route of the
+ * test answered it once routed, and its response status once known. A redirect's later hops are the same request, and
+ * are not told again.
+ */
+export function onWriteRequest(session: PageSession, listener: (sent: WriteRequest, routed: () => boolean, status?: () => number | undefined) => void): () => void {
+  const heard = (request: Request): void => {
+    const sent = writeOf(request)
+    if (sent !== undefined && request.redirectedFrom() === null && sameSiteApi(sent.origin, session.page.url())) {
+      listener(sent, () => markOf(session.page, session.context, request) !== undefined, () => request.existingResponse()?.status())
+    }
+  }
+  session.page.on('request', heard)
+  return () => void session.page.off('request', heard)
+}
+
+/**
+ * For verify's network-fail mutant: a route of the page's browser context, under every route of the test, answers fetch
+ * or XHR requests of this page like `failed`, whatever the query, with status 500 and the mutant's JSON while `fails`
+ * says so (fulfilling only `failed.occurrence` when set). The failed request never reaches the app; any other goes on.
+ */
+export function failRequests(session: PageSession, failed: WriteRequest, fails: (count?: number) => boolean, timeoutMs: number): Promise<RequestResult> {
+  const like = (sent: WriteRequest | undefined): boolean => sent?.method === failed.method && sent.origin === failed.origin && sent.path === failed.path
+  let count = 0
+  return changeRoutes(session, timeoutMs, async (bound) => {
+    await bound(session.context.route((url) => url.origin === failed.origin, (route, request) => {
+      if (!like(writeOf(request)) || frameOf(request)?.page() !== session.page || !fails(count + 1)) return route.fallback()
+      count += 1
+      if (failed.occurrence !== undefined && count !== failed.occurrence) return route.fallback()
+      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"retest-mutant"}' })
+    }))
+    return { ok: true as const }
+  })
+}
+
+const uuidSegment = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const hexIdSegment = /^(?=.*\d)(?=.*[a-f])[0-9a-f]{8,}$/i
+const plainWordSegment = /^[a-z]+(?:[-_][a-z]+)*$/
+const multiPartPublicSuffixes: ReadonlySet<string> = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'co.jp', 'ne.jp', 'or.jp', 'co.za', 'co.in', 'co.kr',
+  'com.br', 'com.cn', 'com.hk', 'com.mx', 'com.sg', 'com.tw',
+])
+
+/**
+ * Whether a URL path segment looks like a record id or token rather than a static REST resource name.
+ * Preserves numeric, UUID, JWT, hex and opaque token normalization without collapsing plain hyphenated words.
+ */
+export function isIdSegment(segment: string): boolean {
+  if (/^\d+$/.test(segment) || uuidSegment.test(segment) || hexIdSegment.test(segment)) return true
+  return isTokenSegment(segment) && !plainWordSegment.test(segment)
+}
+
+/**
+ * Whether a request origin belongs to the same site as `pageUrl`: same origin, same host on another port (such as
+ * `localhost:3000` -> `localhost:4000`), or sibling subdomains sharing a registrable domain (`app.example.com` ->
+ * `api.example.com`).
+ */
+export function sameSiteApi(sentOrigin: string, pageUrl: string): boolean {
+  const sent = URL.parse(sentOrigin)
+  const page = URL.parse(pageUrl)
+  if (sent === null || page === null) return false
+  if (sent.origin !== 'null' && sent.origin === page.origin) return true
+  if (sent.hostname !== '' && sent.hostname === page.hostname) return true
+  const sentSite = siteOf(sent.hostname)
+  return sentSite !== undefined && sentSite === siteOf(page.hostname)
+}
+
+function siteOf(host: string): string | undefined {
+  if (host === '' || host.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(host)) return undefined
+  const labels = host.replace(/\.$/, '').split('.')
+  if (labels.length < 2) return undefined
+  const lastTwo = labels.slice(-2).join('.')
+  if (multiPartPublicSuffixes.has(lastTwo)) return labels.length >= 3 ? labels.slice(-3).join('.') : undefined
+  return lastTwo
+}
+
+// A request that may write, by its method, origin and path, each id in the path written `:id` so the record the first
+// run made matches the one a later run makes (`isIdSegment`).
+function writeOf(request: Request): WriteRequest | undefined {
+  const address = URL.parse(request.url())
+  if (address === null || !['fetch', 'xhr'].includes(request.resourceType()) || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) return undefined
+  return { method: request.method(), origin: address.origin, path: address.pathname.split('/').map((segment) => (isIdSegment(segment) ? ':id' : segment)).join('/') }
 }
 
 /**
@@ -229,11 +316,11 @@ export function throughProxy(session: PageSession, result: CommandResult): Comma
 
 /**
  * Whether an address goes around the proxy by its bypass rules: its host is named, or ends with a name given as
- * `.example.com` or `*.example.com`. Loopback addresses go through, by Playwright's rule (C-080).
+ * `.example.com` or `*.example.com`. Loopback addresses go through, by Playwright's rule.
  *
  * @example goesAround('http://localhost:4173/', { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>', 'localhost'] }) // true
  */
-export function goesAround(url: string, proxy: ProxyOptions): boolean {
+function goesAround(url: string, proxy: ProxyOptions): boolean {
   const host = URL.parse(url)?.hostname.toLowerCase()
   if (host === undefined) return false
   return proxy.bypass.some((rule) => {

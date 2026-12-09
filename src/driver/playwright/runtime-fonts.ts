@@ -4,8 +4,8 @@ import type { BrowserContext, Page } from './library.ts'
 // The font a Chromium page on macOS sets CSS `monospace` in. Headless Chrome as Playwright drives it takes
 // `monospace` as Courier on macOS, where a person's Chrome in a window takes it as Menlo, so a
 // line set in it measures a pixel shorter (the same Chrome each way; no launch switch,
-// viewport, locale or language changes it). The ruling: a person's Chrome is the measure. So every Chromium page on
-// macOS is given Menlo as its fixed font, through Chrome's own protocol, the one call B5 measured to change it. The page's
+// viewport, locale or language changes it). A person's Chrome is the measure, so every Chromium page on
+// macOS is given Menlo as its fixed font, through Chrome's own protocol, the one call measured to change it. The page's
 // session to Chrome stays open with the page, since Chrome keeps the setting for as long as the session that made it.
 
 /** Whether pages of `engine` on this system need their fixed font set: Chromium on macOS. */

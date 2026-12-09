@@ -25,7 +25,7 @@ import { listWords } from '../../shared/list-words.ts'
 import { relativePosixPath } from '../../shared/posix-path.ts'
 import { isCodingAgent } from '../agent-detection.ts'
 import { readTargetPairs } from '../app-pairs.ts'
-import { flag, list, parseArguments, value, type ParsedArguments } from '../arguments.ts'
+import { flag, list, parseArguments, value, type FlagOption, type ListOption, type ParsedArguments, type ValueOption } from '../arguments.ts'
 import { configBaseUrls, singleBaseUrl } from '../base-urls.ts'
 import { defaultConfigFile, findConfig, missingConfig } from '../config-file.ts'
 import { gitHubStepSummary, gitHubWorkspace, isContinuousIntegration, isGitHubActions, onlyInContinuousIntegration } from '../continuous-integration.ts'
@@ -81,6 +81,7 @@ const options = {
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
+  'update-snapshots': flag('Write every ARIA baseline the run compares against\nfrom the tree it read, and pass those checks'),
   strict: flag('Fail the run on a rule\'s warning, even when the config says strict: false.\nA run is strict by default'),
   'no-strict': flag('Let a test with a rule\'s warning pass the run with exit 0'),
   headed: flag('Show every browser window'),
@@ -93,6 +94,18 @@ const options = {
     choices: recordModes,
   }),
   watch: flag('Run the chosen tests, then watch for changes and run again.\nPress q or Ctrl+C to stop'),
+}
+
+/** The options `verify` takes as `run` takes them. */
+export const runPlanOptions: { config: ValueOption; browser: ValueOption; 'base-url': ListOption; timeouts: ValueOption; output: ValueOption; playwright: FlagOption; agent: FlagOption; 'no-agent': FlagOption } = {
+  config: options.config,
+  browser: options.browser,
+  'base-url': options['base-url'],
+  timeouts: options.timeouts,
+  output: options.output,
+  playwright: options.playwright,
+  agent: options.agent,
+  'no-agent': options['no-agent'],
 }
 
 export const runCommand: Command = {
@@ -156,11 +169,15 @@ function watchRunEnd(reporter: Reporter): WatchedReporter {
   }
 }
 
-type RunPlan = { options: RunOptions; reporter: ReporterName; runFolder: string }
+export type RunPlan = { options: RunOptions; reporter: ReporterName; runFolder: string }
 type Parsed = ParsedArguments<typeof options>
 
 // Every check happens here, before the runner starts, so a bad command line never begins a run.
-async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<RunPlan> {
+/** A command line as `planRun` reads it: `run`'s, or `verify`'s, whose options `run` alone has read as not given. */
+type PlanArguments = { positionals: string[]; given: string[]; value(name: string): string | undefined; list(name: string): string[]; flag(name: string): boolean }
+
+/** Plans a run from its command line, for `run` and `verify`. */
+export async function planRun(parsed: PlanArguments, dependencies: CliDependencies): Promise<RunPlan> {
   const { cwd } = dependencies
   const mode = await chooseMode(parsed, dependencies)
   const config = mode.kind === 'config' ? mode.config : undefined
@@ -182,6 +199,8 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
   if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
   if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
+  if (parsed.flag('watch') && parsed.flag('update-snapshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-snapshots.')
+  refuseBaselineUpdate(parsed, dependencies.env)
   const recording = recordingOverride(parsed.value('record'), config?.recording)
   const runFolder = parsed.value('output') ?? defaultRunFolder(new Date())
   const outputDir = resolve(cwd, runFolder)
@@ -203,6 +222,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
+    ...(parsed.flag('update-snapshots') ? { updateSnapshots: true as const } : {}),
     ...strictOption(parsed),
     ...(retries === undefined ? {} : { retries }),
     ...(recording === undefined ? {} : { recording }),
@@ -216,6 +236,16 @@ function strictOption(parsed: Parsed): { strict?: boolean } {
   if (parsed.flag('strict') && parsed.flag('no-strict')) throw new UsageError('Use --strict or --no-strict, not both.')
   if (parsed.flag('strict')) return { strict: true }
   return parsed.flag('no-strict') ? { strict: false } : {}
+}
+
+// Coding agents and CI must not overwrite snapshot or screenshot baselines to make a run pass.
+function refuseBaselineUpdate(parsed: PlanArguments, env: CliDependencies['env']): void {
+  const flags = (['update-screenshots', 'update-snapshots'] as const).filter((name) => parsed.flag(name))
+  if (flags.length === 0) return
+  const who = isCodingAgent(env) || parsed.flag('agent') ? 'a coding agent' : isContinuousIntegration(env) ? 'CI' : undefined
+  if (who === undefined) return
+  const named = listWords(flags.map((name) => `--${name}`), 'and')
+  throw new UsageError(`${named} cannot run from ${who}: baselines must not be overwritten to make a run pass. A person must run it locally in a terminal.`)
 }
 
 function readCount(flagName: string, value: string | undefined, least?: number, most?: number): number | undefined {
@@ -256,13 +286,18 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
   return { kind: 'browser', browser }
 }
 
-// Chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a program named
-// chromium in this folder is written ./chromium.
 function browserApps(parsed: Parsed, browser: string, cwd: string): RunApps {
   const baseUrl = singleBaseUrl(parsed.list('base-url'))
-  const url = baseUrl === undefined ? {} : { baseUrl }
+  return { kind: 'browser', ...browserChoice(browser, cwd), ...(baseUrl === undefined ? {} : { baseUrl }) }
+}
+
+/**
+ * A --browser value: chromium, firefox and webkit name an engine; anything else is a Chromium's path, so a
+ * program named chromium in this folder is written ./chromium.
+ */
+export function browserChoice(browser: string, cwd: string): { browserName: SingleBrowserName } | { browserPath: string } {
   const engine = singleBrowserNames.find((name) => name === browser)
-  return engine === undefined ? { kind: 'browser', browserPath: resolve(cwd, browser), ...url } : { kind: 'browser', browserName: engine, ...url }
+  return engine === undefined ? { browserPath: resolve(cwd, browser) } : { browserName: engine }
 }
 
 const singleBrowserNames: readonly SingleBrowserName[] = ['chromium', 'firefox', 'webkit']
@@ -338,7 +373,7 @@ async function createReporters(plan: RunPlan, dependencies: CliDependencies): Pr
 
 // A plain run never reuses an app server a session holds: the project's session holder, when one runs, ends first, and
 // the client says so to a later call naming one of its sessions. The client loads only for a run of a config.
-async function endProjectHolder(config: string, dependencies: CliDependencies): Promise<void> {
+export async function endProjectHolder(config: string, dependencies: CliDependencies): Promise<void> {
   const { SessionClient } = await import('../../session/client.ts')
   const ended = await new SessionClient({ config, env: dependencies.env, signal: dependencies.signal }).endForRun()
   if (!ended.ok) throw new CliError(ended.failure.message)

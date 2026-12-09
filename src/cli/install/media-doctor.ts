@@ -21,7 +21,7 @@ export async function checkMedia(config: LoadedConfig, env: MediaEnvironment): P
 }
 
 /** Whether Playwright's ffmpeg is installed and can record what a recording needs. */
-export async function playwrightFfmpegRow(env: MediaEnvironment): Promise<Check> {
+async function playwrightFfmpegRow(env: MediaEnvironment): Promise<Check> {
   const found = findPlaywrightFfmpeg(env)
   if (!found.ok) return { group: 'media', subject: 'ffmpeg', ok: false, text: found.message, fix: playwrightFfmpegFix }
   const probed = await probeFfmpeg(found.path, playwrightProbeMs)

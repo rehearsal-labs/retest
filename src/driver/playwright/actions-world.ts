@@ -6,7 +6,7 @@ import { orIn, ownPart, ownPartIn } from './joined-selector.ts'
 
 // What the actions read of the page before and after their input, read where the page's own scripts cannot reach.
 // Playwright runs a selector engine registered with `contentScript: true` in its own utility world on Chromium, Firefox
-// and WebKit (probe A2, fact 5; probe A1, route 1), where the page's changes to the DOM's functions do not reach. This
+// and WebKit, where the page's changes to the DOM's functions do not reach. This
 // file registers one such engine, named `retest-action-` and a part made for the process, before any page opens, since
 // Playwright gives each document only the engines registered when it first queries it. A read is a selector of that
 // engine after the element's own locator: the engine runs on the element, or on the document for the page, answers with
@@ -155,7 +155,7 @@ const engineSource = String.raw`(() => {
   const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }
     if (named(control, 'input')) {
-      // C-014: a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
+      // A date, time, range or colour field is set by script (actions-script.ts), and a line break in a
       // one-line field goes in as the browser takes it, as Playwright's fill puts it in.
       if (scriptedTypes.includes(control.type)) return { status: 'script', type: control.type }
       if (!fieldTypes.includes(control.type)) return { status: 'unsupported', reason: 'field', element: describeField(control) }
@@ -197,7 +197,7 @@ const engineSource = String.raw`(() => {
     return at === undefined ? 0 : Math.max(0, Math.ceil(1100 - (performance.now() - at)))
   }
   // An option matches a choice when every key the choice names matches: its label, its value, its index, and for
-  // selectOption's bare string (C-020) its value or its label.
+  // selectOption's bare string its value or its label.
   const matchesChoice = (option, choice) =>
     (choice.label === undefined || normalize(option.label) === normalize(choice.label)) &&
     (choice.value === undefined || option.value === choice.value) &&
@@ -393,12 +393,10 @@ const engineSource = String.raw`(() => {
   }
   const pageView = () => {
     const view = viewport()
-    const active = focusedElement()
-    const inFrame = active !== null && (named(active, 'iframe') || named(active, 'frame'))
     // Playwright's Firefox and WebKit emulate a touch screen with no touch points, but every engine then reports a
     // coarse pointer (measured on Playwright 1.65.1).
     const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches
-    return { centre: { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 }, scale: visualViewport.scale, touch, frameFocus: inFrame ? describe(active) : null }
+    return { centre: { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 }, scale: visualViewport.scale, touch }
   }
   // The viewport's size, and the frame element a press at a point of it would reach, through open shadow roots.
   const pointView = (x, y) => {
@@ -417,6 +415,24 @@ const engineSource = String.raw`(() => {
     const box = each.getBoundingClientRect()
     return style.visibility === 'visible' && each.checkVisibility?.({ opacityProperty: true }) !== false && box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0
   }
+  // A box a container with hidden overflow cuts off whole, as a closed drawer or a collapsed panel is. A fixed box
+  // escapes the containers around it, and is off the canvas when it lies wholly outside the viewport.
+  const cutOff = (each) => {
+    const box = each.getBoundingClientRect()
+    let at = each
+    while (at.parentElement !== null && getComputedStyle(at).position !== 'fixed') {
+      at = at.parentElement
+      const { overflowX, overflowY } = getComputedStyle(at)
+      const outer = at.getBoundingClientRect()
+      if (['hidden', 'clip'].includes(overflowX) && (box.right <= outer.left || box.left >= outer.right)) return true
+      if (['hidden', 'clip'].includes(overflowY) && (box.bottom <= outer.top || box.top >= outer.bottom)) return true
+    }
+    const panel = at.getBoundingClientRect()
+    const { clientWidth, clientHeight } = each.ownerDocument.documentElement
+    return getComputedStyle(at).position === 'fixed' && (panel.right <= 0 || panel.bottom <= 0 || panel.left >= clientWidth || panel.top >= clientHeight)
+  }
+  // The start of an element's tag, with the attributes that find it in the source, in the source's order.
+  const tagOf = (each) => '<' + each.localName + [...each.attributes].filter(({ name }) => ['id', 'class', 'type', 'name'].includes(name)).map(({ name, value }) => ' ' + name + '="' + value + '"').join('') + '>'
   // A role and a text as Playwright reads them: a role's first word; a list's chosen options only; no frame's text.
   const roleOf = (each) => (each.getAttribute('role') || '').trim().split(/\s+/)[0]
   const lineText = (node) => {
@@ -435,7 +451,7 @@ const engineSource = String.raw`(() => {
       if (lined.has(child) || child.matches('a[href], button, input, select, textarea, output, iframe') || ['listbox', 'combobox', 'status', 'alert', 'button', 'link'].includes(roleOf(child))) return []
       return [...(idOf(child) !== null && seen(child) ? [{ id: idOf(child), text: normalize(lineText(child)) }] : []), ...idsIn(child)]
     })
-    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root) })
+    const lineOf = (root) => ({ text: normalize(lineText(root)), shown: seen(root) && !(request.controls && cutOff(root)), id: idOf(root), ids: request.attribute === null ? [] : idsIn(root), ...(request.controls ? { tag: tagOf(root) } : {}) })
     return Array.from({ length: request.count }, (_, index) => (roots[index] === undefined ? null : lineOf(roots[index])))
   }
   const read = (root, request) => {
@@ -526,7 +542,7 @@ export type ActionRead =
   | { readonly read: 'text-held' }
   | { readonly read: 'page' }
   | { readonly read: 'point'; readonly x: number; readonly y: number }
-  | { readonly read: 'lines'; readonly query: string; readonly count: number; readonly attribute: string | null }
+  | { readonly read: 'lines'; readonly query: string; readonly count: number; readonly attribute: string | null; readonly controls?: true }
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled
@@ -536,7 +552,7 @@ export type ActionRead =
 export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean; readonly at?: { readonly x: number; readonly y: number } }
 
 /** Where a read runs: on the one element a locator finds, or on the page's document. */
-export type ReadScope = { readonly locator: Locator } | { readonly page: Page }
+type ReadScope = { readonly locator: Locator } | { readonly page: Page }
 
 /**
  * Asks the engine one read on `scope` and checks its answer against `schema`. Playwright's `textContent()` waits until

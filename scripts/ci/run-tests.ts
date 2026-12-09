@@ -112,49 +112,26 @@ function save(): Promise<void> {
   return saveChain
 }
 
-const requestedConcurrency = Number(process.env['RETEST_CI_CONCURRENCY'] ?? '')
-const concurrency = Number.isInteger(requestedConcurrency) && requestedConcurrency >= 1 ? Math.min(requestedConcurrency, toRun.length) : 1
-
-async function runOne(file: string, buffered: boolean): Promise<void> {
+async function runOne(file: string): Promise<void> {
   if (stoppedBy !== undefined) return
-  if (!buffered) process.stdout.write(`::group::${file}\n`)
+  process.stdout.write(`::group::${file}\n`)
   const started = performance.now()
-  const chunks: Buffer[] = []
   const outcome = await new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     const args = ['--conditions=retest-source', '--test', '--test-concurrency=1', '--test-reporter=tap', file]
-    const child = spawn(process.execPath, args, { stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit', env: environment })
+    const child = spawn(process.execPath, args, { stdio: 'inherit', env: environment })
     active.add(child)
-    if (buffered) {
-      child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
-      child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk))
-    }
     child.once('error', (error) => { active.delete(child); reject(error) })
     child.once('close', (exitCode, signal) => { active.delete(child); resolve({ exitCode, signal }) })
   })
   const result: FileResult = { file, durationMs: Math.round(performance.now() - started), ...outcome }
   results.push(result)
   await save()
-  if (buffered) {
-    process.stdout.write(`::group::${file}\n`)
-    if (chunks.length > 0) process.stdout.write(Buffer.concat(chunks))
-  }
   process.stdout.write('::endgroup::\n')
   if (result.exitCode !== 0) process.stdout.write(`::error file=${file}::Test file failed, exit ${result.exitCode ?? result.signal}.\n`)
 }
 
 try {
-  let cursor = 0
-  const buffered = concurrency > 1
-  const workers = Array.from({ length: concurrency }, async () => {
-    while (stoppedBy === undefined) {
-      const index = cursor
-      cursor += 1
-      const file = toRun[index]
-      if (file === undefined) break
-      await runOne(file, buffered)
-    }
-  })
-  await Promise.all(workers)
+  for (const file of toRun) await runOne(file)
 } catch (error) {
   executionFailed = true
   await save()

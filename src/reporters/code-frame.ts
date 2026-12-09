@@ -6,7 +6,7 @@ import { readRecordText } from '../shared/regular-file.ts'
 import { errorCode } from '../shared/error-code.ts'
 import { splitLines } from './diff.ts'
 
-export type CodeFrameLine = { number: number; text: string; marked: boolean }
+type CodeFrameLine = { number: number; text: string; marked: boolean }
 
 /** The lines around a location, or why they could not be shown. */
 export type CodeFrame = { ok: true; lines: CodeFrameLine[] } | { ok: false; problem: string }

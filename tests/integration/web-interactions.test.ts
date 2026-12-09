@@ -6,9 +6,9 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { layoutPage } from '../../fixtures/layout/page.ts'
-import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
-import { startTaskApp } from '../../fixtures/task-app/server.ts'
+import { layoutPage } from '../fixtures/layout/page.ts'
+import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../fixtures/task-app/files-page.ts'
+import { startTaskApp } from '../fixtures/task-app/server.ts'
 import { resultFile } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { readPng } from '../../src/shared/png.ts'
@@ -49,7 +49,7 @@ describe('drag and drop', () => {
     covered: 'a covered target fails the drag',
   } as const
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(names.board)}, async ({ page }) => {
   await page.goto('/drag')
@@ -112,7 +112,7 @@ test(${JSON.stringify(names.covered)}, async ({ page }) => {
 describe('dialogs', () => {
   const password = 'dialog-secret-3f9a1c'
 
-  const testsFor = (appUrl: string): string => `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const testsFor = (appUrl: string): string => `import { expect, secret, test } from 'retest'
 
 test('accepts a confirm', async ({ page }) => {
   await page.goto('/dialogs')
@@ -290,14 +290,14 @@ app.on('window-all-closed', () => app.quit())
       'app/package.json': JSON.stringify({ name: 'retest-startup-alert', private: true, main: 'main.mjs' }),
       'app/main.mjs': STARTUP_MAIN,
       'app/index.html': STARTUP_PAGE,
-      'tests/start.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+      'tests/start.retest.ts': `import { expect, test } from 'retest'
 
 test('starts past its alert', async ({ page }) => {
   await expect(page.getByTestId('status')).toHaveText('After the alert')
 })
 `,
     })
-    await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from '@rehearsal-labs/retest'\n\nexport default defineConfig({ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(root, 'app'))} }) } })\n` })
+    await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from 'retest'\n\nexport default defineConfig({ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(root, 'app'))} }) } })\n` })
     const run = await runProject(t, root, { timeouts: budgets() })
     assert.equal(run.exit.code, 0, run.stderr)
     const started = testNamed(run, 'starts past its alert')
@@ -317,7 +317,7 @@ describe('files', () => {
   } as const
 
   const tests = (received: string) => `import { readFile } from 'node:fs/promises'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test(${JSON.stringify(names.flow)}, async ({ page }) => {
   await page.goto('/files')
@@ -448,7 +448,7 @@ test(${JSON.stringify(names.nothing)}, async ({ page }) => {
     assert.match(html, /download broken\.csv stopped/)
   })
 
-  const engineTests = `import { expect, test } from '@rehearsal-labs/retest'
+  const engineTests = `import { expect, test } from 'retest'
 
 for (const app of ['fox', 'kit']) {
   test(app + ' finds a field by its label beside a submit input, and a file input by its label alone', { apps: [app] }, async (pages) => {
@@ -480,7 +480,7 @@ for (const app of ['fox', 'kit']) {
     assert.equal(run.exit.code, 0, run.stderr)
   })
 
-  const secretTests = `import { secret, test } from '@rehearsal-labs/retest'
+  const secretTests = `import { secret, test } from 'retest'
 
 test('a download that holds a secret is not kept', async ({ page }) => {
   await page.goto('/files')
@@ -534,7 +534,7 @@ test('setInputFiles is refused by name', async ({ page }) => {
     ])
   })
 
-  const electronTests = `import { expect, test } from '@rehearsal-labs/retest'
+  const electronTests = `import { expect, test } from 'retest'
 
 test('the window takes files by label and through its picker', async ({ page }) => {
   await page.getByLabel('Attachment').setInputFiles({ name: 'notes.txt', content: 'hello' })
@@ -550,7 +550,7 @@ test('an action that starts no download fails page.download() when its time runs
 
   test('an Electron app takes files through a run, and waits for a download as a Chrome page does', { skip: noElectron }, async (t) => {
     const root = await writeProject(t, {
-      'retest.config.ts': `import { defineConfig, electron } from '@rehearsal-labs/retest'\n\nexport default defineConfig({ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: './app' }) } })\n`,
+      'retest.config.ts': `import { defineConfig, electron } from 'retest'\n\nexport default defineConfig({ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: './app' }) } })\n`,
       'app/package.json': JSON.stringify({ name: 'retest-files-electron', private: true, main: 'main.mjs' }),
       'app/main.mjs': ELECTRON_FILES_MAIN,
       'app/index.html': ELECTRON_FILES_PAGE,
@@ -583,7 +583,7 @@ describe('frames', () => {
 
   function checkoutTests(payment: string): string {
     const address = JSON.stringify(`/frames?payment=${encodeURIComponent(payment)}`)
-    return `import { expect, secret, test } from '@rehearsal-labs/retest'
+    return `import { expect, secret, test } from 'retest'
 
 test('pays in the payment frame', async ({ page }) => {
   await page.goto(${address})
@@ -641,7 +641,7 @@ test('frame() refuses a locator made on another frame', async ({ page }) => {
     const app = await openApp(t)
     const other = await openApp(t)
     const payment = other.url.replace('127.0.0.1', 'localhost')
-    const config = `import { chrome, defineConfig, env } from '@rehearsal-labs/retest'
+    const config = `import { chrome, defineConfig, env } from 'retest'
 
 export default defineConfig({
   apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) },
@@ -701,11 +701,11 @@ export default defineConfig({
   })
 
   test('an Electron window refuses a locator inside a frame by name, and sends it nothing', { skip: noElectron }, async (t) => {
-    const config = `import { defineConfig, electron } from '@rehearsal-labs/retest'
+    const config = `import { defineConfig, electron } from 'retest'
 
-export default defineConfig({ apps: { desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(repositoryRoot, 'fixtures/electron'))} }) } })
+export default defineConfig({ apps: { desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(repositoryRoot, 'tests/fixtures/electron'))} }) } })
 `
-    const tests = `import { test } from '@rehearsal-labs/retest'
+    const tests = `import { test } from 'retest'
 
 test('looks inside a frame of the window', async ({ page }) => {
   await page.frame(page.locator('iframe')).getByRole('button', { name: 'Pay' }).click()
@@ -721,7 +721,7 @@ test('looks inside a frame of the window', async ({ page }) => {
 
 describe('popups', () => {
   function tests(appUrl: string, partner: string): string {
-    return `import { expect, test } from '@rehearsal-labs/retest'
+    return `import { expect, test } from 'retest'
 
 test('drives the page a link opens', async ({ page }) => {
   await page.goto('/popups')
@@ -895,7 +895,7 @@ async function signalAlerting() {
 
   function capturedTests(partner: string): string {
     const partnerPath = JSON.stringify(`/popups?partner=${encodeURIComponent(partner)}`)
-    return `import { expect, secret, test } from '@rehearsal-labs/retest'
+    return `import { expect, secret, test } from 'retest'
 
 test('a popup has the emulation of the page that opened it', async ({ page }) => {
   await page.goto('/popups')
@@ -987,6 +987,7 @@ describe('routes', () => {
     popup: 'a popup has routes of its own, apart from those of the page that opened it',
     unknown: 'unroute of a pattern no route was added with fails',
     written: 'a secret written into a long pattern or a regular expression stays a secret',
+    method: "a route with a method leaves the address's other methods alone, and a route without one answers them all",
   } as const
 
   const longPattern = `**/${'a'.repeat(185)}${password}/never`
@@ -1003,7 +1004,7 @@ describe('routes', () => {
   await expect(page.getByTestId('tasks')).toHaveText('Opener')
 })`
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(names.stubs)}, async ({ page }) => {
   await page.route('**/api/tasks', { status: 200, contentType: 'application/json', body: JSON.stringify([{ title: 'Stubbed' }]) })
@@ -1031,6 +1032,19 @@ test(${JSON.stringify(names.written)}, async ({ page }) => {
   await page.route(${JSON.stringify(longPattern)}, { body: 'never asked' })
   await page.route(/never\\/tok\\.en\\$7\\/q$/, { body: 'never asked' })
   await page.unroute(${JSON.stringify(`${longPattern}r`)})
+})
+
+test(${JSON.stringify(names.method)}, async ({ page }) => {
+  await page.route('**/api/tasks', { status: 500, headers: { 'x-saved-by': 'the POST route' } }, { method: 'post' })
+  await page.goto('/routes')
+  await expect(page.getByTestId('tasks')).toHaveText('Real task')
+  await page.getByTestId('post').click()
+  await expect(page.getByTestId('post-status')).toHaveText('posted 500 the POST route')
+  await page.route('**/api/tasks', { contentType: 'application/json', headers: { 'x-saved-by': 'every method' }, body: '[]' })
+  await page.reload()
+  await expect(page.getByTestId('tasks-status')).toHaveText('loaded 0')
+  await page.getByTestId('post').click()
+  await expect(page.getByTestId('post-status')).toHaveText('posted 200 every method')
 })
 `
 
@@ -1087,6 +1101,10 @@ test(${JSON.stringify(names.written)}, async ({ page }) => {
     assert.equal(writtenRoutes[1]?.pattern, '/never\\/{{token}}$/')
     for (const part of [password.slice(0, 15), token, 'tok\\.en\\$7']) assert.deepEqual(filesHolding(run.output, part), [], `no file of the run holds ${part}`)
 
+    const method = testNamed(run, names.method)
+    assert.equal(method.status, 'passed', JSON.stringify(method.failure))
+    assert.equal(reached['POST /routes/api/tasks'], undefined, 'a route answered each post, and none reached the server')
+
     const report = await runCli(t, ['report', run.output])
     assert.equal(report.exit.code, 0, report.stderr)
     const html = readFileSync(join(run.output, 'report.html'), 'utf8')
@@ -1107,7 +1125,7 @@ describe('viewport', () => {
       'retest.config.ts': configSource(`{
   apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)}, viewport: { width: 1280, height: 720 } }) },
 }`),
-      'tests/viewport.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+      'tests/viewport.retest.ts': `import { expect, test } from 'retest'
 
 test('the page is 1280 by 720', async ({ page }) => {
   await page.goto('/device')
@@ -1139,7 +1157,7 @@ test('a wrong size fails at its check', async ({ page }) => {
 })
 
 describe('layout matchers', () => {
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('the narrow page shows each layout problem', { apps: ['narrow'] }, async ({ narrow }) => {
   await narrow.goto('/')
@@ -1238,7 +1256,7 @@ describe('screenshots', () => {
   const update = [...matching, '--update-screenshots']
   const swatchColour = [217, 79, 48]
 
-  const pageTests = `import { expect, test } from '@rehearsal-labs/retest'
+  const pageTests = `import { expect, test } from 'retest'
 
 test('the page matches its baseline', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/stable')
@@ -1282,7 +1300,7 @@ test('a page that never stops moving does not settle', { apps: ['web'] }, async 
 `
 
   const rawTests = `import { writeFileSync } from 'node:fs'
-import { test } from '@rehearsal-labs/retest'
+import { test } from 'retest'
 
 let ids = {}
 process.on('message', (message) => { if (message && message.type === 'run') ids = { testId: message.testId, attemptId: message.attemptId } })
@@ -1357,7 +1375,7 @@ test('raw looks', { apps: ['web'] }, async ({ web }) => {
     assert.equal(updated.exit.code, 0, updated.stdout + updated.stderr)
     assert.equal(updated.result?.baselinesWritten, 2)
     assert.deepEqual(eventsOf(updated.events, 'baseline.written').map((event) => [event.name, event.path, event.width, event.height, event.replaced]).sort(), [['loaded', loaded, 400, 300, false], ['page', page, 400, 300, false]])
-    assert.match(updated.stdout, /Baselines\s+2 written by --update-screenshots/)
+    assert.match(updated.stdout, /Baselines\s+2 written by --update-screenshots$/m)
     const saved = picture(root, page)
     assert.deepEqual([saved.width, saved.height], [400, 300])
     assert.deepEqual(rgb(picture(root, loaded), 80, 100), swatchColour, "the loading page's baseline is its final state, not its grey")

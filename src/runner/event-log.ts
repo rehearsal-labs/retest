@@ -5,7 +5,7 @@ import type { Reporter } from '../reporters/reporter.ts'
 import type { RunStore } from '../store/run-store.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 
-export type EventLogOptions = {
+type EventLogOptions = {
   runId: string
   store: RunStore
   reporters: readonly Reporter[]

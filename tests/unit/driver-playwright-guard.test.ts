@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Call } from '../../src/driver/playwright/call.ts'
-import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
+import { inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource, guardStraysPassSource } from '../../src/driver/playwright/guard-source.ts'
 import { InputRequestTracker } from '../../src/driver/playwright/input-requests.ts'
 
@@ -58,7 +58,7 @@ describe('a press', () => {
     assert.deepEqual(judge(seen({ pressesStopped: 1, stopped: 3, intercepted: cover }), arming('click'), undefined), { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' })
   })
 
-  // The guard stopped the release another element took, so R7 names it (D151, review 3 finding 7).
+  // The guard stopped the release another element took, so R7 names it.
   test('that started on the element and was released on another went half, and fails at once under R7', () => {
     const judged = judge(seen({ pressesReached: 1, stopped: 2, partial: { event: 'pointerup', by: '<div id="cover">' } }), arming('click'), undefined)
     assert.deepEqual(judged, {
@@ -207,7 +207,7 @@ describe('the page sources', () => {
     assert.doesNotThrow(() => new Function(`return ${guardFinderSource(names)}`))
   })
 
-  test('make a guard that lets typing nothing armed go on only when it was made shareable and is told so (lane D9)', () => {
+  test('make a guard that lets typing nothing armed go on only when it was made shareable and is told so', () => {
     assert.match(guardInitSource(names), /createGuard\(P, "retest-report-name", false\)/)
     assert.match(guardInitSource(names, true), /createGuard\(P, "retest-report-name", true\)/)
     const passing = guardStraysPassSource(names)
@@ -215,7 +215,7 @@ describe('the page sources', () => {
     for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!passing.includes(forbidden), `the script holds ${forbidden}`)
   })
 
-  test('make no second guard in a window that has one: the init script asks the bridge before it makes one (lane E)', () => {
+  test('make no second guard in a window that has one: the init script asks the bridge before it makes one', () => {
     const source = guardInitSource(names)
     const asked = source.indexOf('!heard("retest-request-name")')
     assert.ok(asked > 0 && asked < source.lastIndexOf('createGuard(P, "retest-report-name"'), 'it asks before it makes a guard')
@@ -231,7 +231,7 @@ describe('the page sources', () => {
     const source = guardInitSource(names)
     for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!source.includes(forbidden), `the init script holds ${forbidden}`)
     // Its one use of the console is `console.debug`, taken before any page script runs, by which a select armed for a
-    // report tells Retest the options it holds (lane B2); nothing typed goes there.
+    // report tells Retest the options it holds; nothing typed goes there.
     assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
     assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
   })
@@ -248,36 +248,35 @@ test("a click a frame heard nothing of, whose press the page's own guard stopped
   assert.equal(takenAroundFrame(inFrame, reachedInFrame, around, 'click'), inFrame, 'a press the frame heard is judged by the frame alone')
 })
 
-describe("what the guard did for a command (review of phase B, finding 3)", () => {
+describe("what the guard did for a command", () => {
   test('adds up over every input of the command, and is not in place once any input went unguarded', () => {
     const call = new Call({ timeoutMs: 1000 })
     assert.equal(call.guard, undefined)
-    call.noteGuard({ stoppedEvents: 2, landedOn: '<div id="cover">', inPlace: true })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: false })
-    call.noteGuard({ stoppedEvents: 1, landedOn: '<span>', inPlace: true })
-    assert.deepEqual(call.guard, { stoppedEvents: 3, landedOn: '<div id="cover">', inPlace: false })
+    call.noteGuard({ stoppedEvents: 2, inPlace: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: false })
+    call.noteGuard({ stoppedEvents: 1, inPlace: true })
+    assert.deepEqual(call.guard, { stoppedEvents: 3, inPlace: false })
   })
 
   test('says the page erased the guard once any input was judged after the page erased it, and stays in place', () => {
     const call = new Call({ timeoutMs: 1000 })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true })
-    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: true })
-    assert.deepEqual(call.guard, { stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: true, erased: true })
+    call.noteGuard({ stoppedEvents: 0, inPlace: true })
+    assert.deepEqual(call.guard, { stoppedEvents: 0, inPlace: true, erased: true })
     const result = keepGuardRecord({ ok: true, kind: 'fill' }, call.guard)
     assert.deepEqual(inputGuardFactsOf(result), { stoppedEvents: 0, inPlace: true, erased: true })
   })
 
   test("goes out with the command's result, and a result with no guarded input has none", () => {
-    const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, landedOn: undefined, inPlace: false })
-    assert.deepEqual(guardRecordOf(result), { stoppedEvents: 0, landedOn: undefined, inPlace: false })
-    // In the shape the runner reads from a page (lane C2's inputGuardOf).
+    const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, inPlace: false })
+    // In the shape the runner reads from a page (inputGuardOf).
     assert.deepEqual(inputGuardFactsOf(result), { stoppedEvents: 0, inPlace: false })
-    assert.equal(guardRecordOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
+    assert.equal(inputGuardFactsOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
   })
 })
 
-describe('a pointer action (review of phase B, findings 7 and 10)', () => {
+describe('a pointer action', () => {
   test('during which the guard held back a navigation the page set off says so, and does not try again', () => {
     const judged = judge(seen({ pressesStopped: 1, stopped: 3, intercepted: cover, leaving: 'http://127.0.0.1:5000' }), arming('click'), undefined)
     assert.deepEqual(judged, {
@@ -305,7 +304,7 @@ describe('a pointer action (review of phase B, findings 7 and 10)', () => {
   })
 })
 
-describe('every disarm Retest sends names its arming (review 3, finding 4)', () => {
+describe('every disarm Retest sends names its arming', () => {
   // A disarm that names no arming ends whatever the document has armed, the next command's arming among them, so each
   // one Retest sends in the background names the arming it ends. Only the finder, within one query of its own, sends
   // one that names none (guard-source.ts).
@@ -316,7 +315,7 @@ describe('every disarm Retest sends names its arming (review 3, finding 4)', () 
     for (const disarm of disarms) assert.match(disarm, /\barming\b/, `${disarm} names no arming`)
   })
 
-  test("the guard's own unknown outcome names why under its own key, never as a lost page's reason (finding 8)", () => {
+  test("the guard's own unknown outcome names why under its own key, never as a lost page's reason", () => {
     const judged = judge({ status: 'absent' }, { recipe: save, action: 'click', focus: false, origins: undefined, secret: undefined, multiline: false }, undefined)
     assert.ok(judged.kind === 'failed')
     assert.equal(judged.failure.class, 'outcome_unknown')
@@ -343,7 +342,7 @@ describe('the requests an input sent (R2)', () => {
   // A tracker of a page that tells of its requests and its end as Playwright's does, on a clock the test moves.
   const tracked = (): { tracker: InputRequestTracker; at: (ms: number) => void; emit: (event: string, request?: Request) => void } => {
     const heard = new Map<string, (request?: Request) => void>()
-    const page = { on: (event: string, listener: (request?: Request) => void): unknown => (heard.set(event, listener), page) }
+    const page = { on: (event: string, listener: (request?: Request) => void): unknown => (heard.set(event, listener), page), context: () => ({ on: () => undefined }) }
     const tracker = new InputRequestTracker(page as unknown as Page)
     let now = 0
     tracker.clock = () => now

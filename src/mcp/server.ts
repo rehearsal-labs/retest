@@ -3,6 +3,7 @@ import type { AnswerText } from '../session/answer-text.ts'
 import type { SessionCall } from '../session/wire.ts'
 import type { Guide } from './guide.ts'
 import type { RequestId, RpcError } from './messages.ts'
+import type { CommandCall } from './tools.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { answerText } from '../session/answer-text.ts'
@@ -11,26 +12,28 @@ import { skillGuide } from './guide.ts'
 import { errorLine, isRequestId, legacyVersions, metaKeys, modernVersions, readMessage, resultLine, rpcCodes } from './messages.ts'
 import { findTool, tools } from './tools.ts'
 
-// `retest mcp`: a Model Context Protocol server with five tools and the guide, spoken directly over standard input and
+// `retest mcp`: a Model Context Protocol server with seven tools and the guide, spoken directly over standard input and
 // output. It speaks both eras of the protocol, as 2026-07-28 lets a server do: a client that sends `initialize` gets a
 // handshake revision for the life of the process, and a request that names 2026-07-28 in its `_meta` is answered on
-// its own. Each tool makes one call through the session client and answers with the text `retest session` prints for
-// the same call. A cancelled request stops its call in the session holder. The server decides nothing about a
-// session; it remembers which ones its own calls opened, and closes those when it ends, so a client that starts it
-// again is not held back by the sessions of the one before.
+// its own. A session tool makes one call through the session client and answers with the text `retest session` prints
+// for the same call; verify and score run here, as their commands do. A cancelled request stops its call. The server
+// decides nothing about a session; it remembers which ones its own calls opened, and closes those when it ends, so a
+// client that starts it again is not held back by the sessions of the one before.
 
 /** What every tool's call goes through: the session client, or a fake of it. `options.signal` stops one call. */
 export type SessionCaller = { call(call: SessionCall, options?: CallOptions): Promise<ClientAnswer> }
 
 /**
  * How a server is made. `connect` makes the session client, once, at the first tool call. `checkConfig` reads the
- * config file's place before each call and gives the sentence the command line gives when it is not there. `send`
+ * config file's place before each session call and gives the sentence the command line gives when it is not there.
+ * `runCommand` runs verify or score in this process, until `signal` stops it, and gives the text to answer. `send`
  * writes one whole line to standard output and `log` one line to standard error; nothing else is written anywhere.
  */
 export type McpServerOptions = {
   readonly version: string
   readonly connect: () => Promise<SessionCaller>
   readonly checkConfig: () => string | undefined
+  readonly runCommand: (command: CommandCall, signal: AbortSignal) => Promise<AnswerText>
   readonly send: (line: string) => void
   readonly log: (line: string) => void
   readonly guide?: Guide
@@ -46,7 +49,7 @@ type Params = Readonly<Record<string, unknown>>
 const ttlMs = 0
 
 /** How long the server waits, as it ends, for the sessions it opened to close. */
-export const closeOnEndWithinMs = 15_000
+const closeOnEndWithinMs = 15_000
 
 const capabilities = { tools: {}, resources: {} }
 
@@ -116,7 +119,7 @@ export class McpServer {
     this.#ended.resolve()
   }
 
-  // Closes each session this server opened, within `closeOnEndWithinMs` in all. One closed meanwhile by another door
+  // Closes each session this server opened, within `closeOnEndWithinMs` in all. One closed meanwhile by another client
   // answers that it ended, which is nothing to do.
   async #closeOpened(): Promise<void> {
     const caller = this.#caller
@@ -232,13 +235,17 @@ export class McpServer {
     if (tool === undefined) return this.#error(id, invalidParams(`Unknown tool: ${name}. The tools are ${tools.map((each) => each.definition.name).join(', ')}.`))
     const read = tool.read(params['arguments'] === undefined ? {} : params['arguments'])
     if (!read.ok) return this.#complete(id, era, toolResult({ ok: false, text: read.problem }))
-    const problem = this.#options.checkConfig()
+    const { call } = read
+    // verify and score follow their own command's rule for the config.
+    const problem = 'command' in call ? undefined : this.#options.checkConfig()
     if (problem !== undefined) return this.#complete(id, era, toolResult({ ok: false, text: problem }))
     const key = idKey(id)
     const controller = new AbortController()
     this.#running.set(key, controller)
     const settled = (): boolean => this.#ending || controller.signal.aborted
-    const work: Promise<void> = this.#answer(read.call, controller.signal)
+    // A command runs in this process, so a cancelled one is waited for until it has stopped, as an interrupt stops it.
+    const answering: Promise<AnswerText | undefined> = 'command' in call ? this.#options.runCommand(call, controller.signal) : this.#answer(call, controller.signal)
+    const work: Promise<void> = answering
       .then(
         (shown) => {
           if (shown !== undefined && !settled()) this.#complete(id, era, toolResult(shown))
@@ -256,8 +263,8 @@ export class McpServer {
     this.#pending.add(work)
   }
 
-  // One call through the session client, and the text both doors read for its answer. Undefined when the request was
-  // cancelled first: the call is stopped in the holder, and nobody is told.
+  // One call through the session client, and the text `retest session` prints for its answer too. Undefined when the
+  // request was cancelled first: the call is stopped in the holder, and nobody is told.
   async #answer(call: SessionCall, signal: AbortSignal): Promise<AnswerText | undefined> {
     this.#caller ??= this.#options.connect()
     const caller = await this.#caller

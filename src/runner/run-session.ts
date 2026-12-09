@@ -21,7 +21,7 @@ import type { Reporter } from '../reporters/reporter.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactReference, RetentionMoment } from '../store/artifacts.ts'
 import type { RunStore } from '../store/run-store.ts'
-import type { LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
+import type { LaunchBrowser, LaunchElectron, Opened, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
 import type { ChildOutput, RunOptions, Selection, StopReason } from './contract.ts'
 import type { HostChecks, TestHostCheck } from './host-checks.ts'
 import type { RunOutcome } from './outcome.ts'
@@ -96,6 +96,7 @@ import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, pr
 import { endedAfterFinishing, endedBeforeTest, fileProcessFailure, laterTestsReason, reportedErrors } from './process-failures.ts'
 import { AttemptFiles } from './files.ts'
 import { keepOptionProblem, PageKeeper } from './held-page.ts'
+import { AttemptMutation, mutationKey, type Mutation } from './mutants.ts'
 import { AttemptInbox } from './inbox.ts'
 import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
@@ -119,7 +120,7 @@ import { timerMs } from './timer.ts'
 import { AttemptPopups } from './popups.ts'
 import { captureFailure, disposePages, openPage, saveState } from './test-pages.ts'
 
-export type RunSessionOptions = {
+type RunSessionOptions = {
   options: RunOptions
   reporters: readonly Reporter[]
   /** Starts every browser in the Playwright driver's place: tests pass a stand-in; absent, the driver starts it. */
@@ -134,6 +135,8 @@ export type RunSessionOptions = {
   discoverMedia?: DiscoverMedia
   /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
   keep?: KeepPages
+  /** Verify's part in the run: each attempt's facts are recorded, or each test's mutant is run (`verify.ts`). */
+  mutation?: Mutation
 }
 
 type ReadyTarget = WebReadyTarget | ReadyNativeTarget
@@ -166,13 +169,12 @@ function pageLost(verdict: Failure | undefined): boolean {
 
 // Why a page a test's page opened has no diagnostics: Retest watches only the pages a test begins with.
 const notCaptured = 'popups are not captured'
-// Why such a page has no recording: a browser's popup, and a window of an Electron app other than its first (C-035, C-095).
+// Why such a page has no recording: a browser's popup, and a window of an Electron app other than its first.
 const popupNotRecorded = 'Popups are not captured, so Retest did not record this page.'
 const windowNotRecorded = "Retest records an Electron app's first window only, so it did not record this window."
 
-type Opened<T> = { ok: true; value: T } | { ok: false; failure: Failure }
 /**
- * One attempt as its events and result name it, and the host checks it has. `variant` is absent in milestone 1's
+ * One attempt as its events and result name it, and the host checks it has. `variant` is absent in the single-app
  * mode.
  */
 type Described = {
@@ -187,6 +189,8 @@ type Described = {
   hostPreparations: TestPreparation[]
   /** Which retry of the test the attempt is, from 1. Absent on its first attempt. */
   retry?: number
+  /** Verify's part in the attempt, in a run of verify's. */
+  mutation?: AttemptMutation
 }
 /**
  * `paths` names every module the file's process said it had loaded when the attempt ended. `leftOpen` holds the browsers
@@ -331,7 +335,7 @@ export class RunSession {
   /** Where each screenshot's baseline is, and, in a run that updates them, what the run wrote. */
   readonly #baselines: ScreenshotBaselines
   readonly #allFiles: string[]
-  readonly #files: string[]
+  #files: string[]
   readonly #shard: Shard | undefined
   readonly #repeatEach: number | undefined
   #shardState: { fingerprint: string; allowEmptyShare: boolean } | undefined
@@ -410,6 +414,7 @@ export class RunSession {
   readonly #recording: RecordingSettings
   /** Keeps a page open past the run's end, in a run of one test that asks. */
   readonly #keeper: PageKeeper | undefined
+  readonly #mutation: Mutation | undefined
   readonly #retries: number
   readonly #pixels: ReadonlyMap<string, AppPixelRules>
   /** Whether any app of the run is recorded; only then is a media process ever started, or evidence written. */
@@ -437,15 +442,16 @@ export class RunSession {
   readonly #partialReferences: ArtifactReference[] = []
   #mediaReleased = false
 
-  constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
+  constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep, mutation }: RunSessionOptions) {
     const { apps, timeouts } = options
     this.#options = options
+    this.#mutation = mutation
     this.#workers = options.workers ?? defaultWorkers()
     this.#collectionWorkers = collectionWorkers(options.workers)
     this.#browserCount = options.browsers ?? defaultBrowsers(this.#workers)
     this.#store = store
     this.#rootDir = resolve(options.rootDir)
-    this.#baselines = new ScreenshotBaselines({ rootDir: this.#rootDir, update: options.updateScreenshots === true })
+    this.#baselines = new ScreenshotBaselines({ rootDir: this.#rootDir, update: options.updateScreenshots === true, updateSnapshots: options.updateSnapshots === true })
     this.#allFiles = options.files.map((file) => relativePosixPath(this.#rootDir, resolve(this.#rootDir, file)))
     const shardProblems = shardRepeatProblems(options.shard, options.repeatEach)
     const valid = shardProblems.length === 0
@@ -540,8 +546,10 @@ export class RunSession {
     // A run that keeps a page keeps the first failure's, so it runs no retry, whatever the config says.
     this.#retries = keep === undefined ? (options.retries ?? (apps.kind === 'config' ? apps.config.retries : undefined) ?? 0) : 0
     // The host's block replaces the config's; one that cannot be read refuses the run before it loads anything.
+    // A mutant attempt breaks the app on purpose, so diagnostics.strict does not judge it (otherwise an injected 500 kills a hollow test).
     const diagnostics = resolveDiagnostics(options.diagnostics, apps.kind === 'config' ? apps.config.diagnostics : undefined)
-    this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
+    const resolved = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
+    this.#diagnostics = this.#mutation?.mutants === undefined ? resolved : { ...resolved, strict: undefined }
     if (!diagnostics.ok) this.#hostProblems.push(diagnostics.failure)
     // Recording is off unless asked. A run that records nothing starts no media process and writes no evidence status.
     const pixels = apps.kind === 'config' ? (apps.config.pixels ?? new Map<string, AppPixelRules>()) : new Map<string, AppPixelRules>()
@@ -554,7 +562,7 @@ export class RunSession {
     // A web page, a simulator's display or a Mac app records in Retest's own process over Playwright's ffmpeg.
     if (this.#recordsApps) {
       this.#media = new RunMedia({
-        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => discoverMedia === undefined ? discoverPlaywrightMedia(process.env) : discoverMedia(options.media, process.env, timeouts.setup, signal),
+        location: signal => discoverMedia === undefined ? discoverPlaywrightMedia(process.env) : discoverMedia(process.env, timeouts.setup, signal),
         start: startMedia ?? startPlaywrightMedia,
         env: withoutVariables(process.env, this.#hiddenVariables),
         signal: options.signal,
@@ -579,7 +587,8 @@ export class RunSession {
     const interrupt = (): void => this.#interrupt()
     signal.addEventListener('abort', interrupt, { once: true })
     try {
-      this.#emitRunStarted()
+      // A share knows its files only once every file is loaded, and its start names them.
+      if (this.#shard === undefined) this.#emitRunStarted()
       if (signal.aborted) this.#interrupt()
       const files = await this.#runFiles()
       await this.#release()
@@ -620,6 +629,8 @@ export class RunSession {
         ...(this.#shard === undefined ? {} : { shard: this.#shard }),
         ...(this.#repeatEach === undefined ? {} : { repeatEach: this.#repeatEach }),
         ...(this.#options.playwright === true ? { playwright: true as const } : {}),
+        ...(this.#options.updateScreenshots === true ? { updateScreenshots: true as const } : {}),
+        ...(this.#options.updateSnapshots === true ? { updateSnapshots: true as const } : {}),
         reporter: this.#reporterNames,
         ...checks,
       },
@@ -653,7 +664,10 @@ export class RunSession {
     const problem = configured.ok ? selectionProblem(selection, this.#allFiles, configured.config) : configured.failure
     const secrets = apps.kind === 'config' ? secretValuesProblem(apps.secrets) : undefined
     for (const found of [problem, secrets, this.#hostChecksProblem, this.#evaluations.shapeProblem, ...this.#hostProblems]) if (found !== undefined) this.#failRun(found)
-    if (!configured.ok) return this.#files.map((file) => this.#collectionFailed(file, this.#notLoaded()))
+    if (!configured.ok) {
+      if (this.#shard !== undefined) this.#emitRunStarted()
+      return this.#files.map((file) => this.#collectionFailed(file, this.#notLoaded()))
+    }
     const { wholePlan, wholeSchedule, plan, schedule } = await this.#plan(configured.config, selection)
     const planned: Planned = { config: configured.config, plan }
     if (this.#shard !== undefined) this.#shardState = { fingerprint: selectionFingerprint(wholePlan, wholeSchedule, { total: this.#shard.total, strict: this.#isStrict(), repeatEach: this.#repeatEach }), allowEmptyShare: wholeSchedule.visits.length > 0 }
@@ -842,8 +856,10 @@ export class RunSession {
     const activeFocus = focus !== undefined && this.#stopReason === undefined && this.#options.forbidOnly === undefined ? focus : undefined
     const wholeSchedule = scheduleRun(wholePlan, selection, config.variants, activeFocus, this.#repeatEach)
     const sliced = this.#shard === undefined ? { plan: wholePlan, schedule: wholeSchedule } : shardPlan(wholePlan, new Set(this.#files), selection, config.variants, activeFocus, this.#repeatEach)
+    // A file's collection names only the tests the selection runs or skips, so its count is what the run will do.
+    const chosen = new Set([...sliced.schedule.visits.flatMap((visit) => visit.attempts), ...sliced.schedule.skipped].map((attempt) => attempt.test.testId))
     for (const file of sliced.plan.files) {
-      if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.map((test) => collectedTest(test, config)) })
+      if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.filter((test) => chosen.has(test.testId)).map((test) => collectedTest(test, config)) })
       else this.#events.emit({ type: 'collection.failed', file: file.file, failure: file.failure })
     }
     if (focus !== undefined && this.#stopReason === undefined) this.#narrow(focus.narrowed)
@@ -854,6 +870,11 @@ export class RunSession {
   // failed load kept, come back in the order the files were given, whichever load ends first.
   async #collectAll(): Promise<CollectedTests[]> {
     const loads = await mapInWorkers(this.#allFiles, this.#collectionWorkers, (file) => this.#collect(file))
+    // Shares split the files that hold a test. A file of setups alone is in none, and each share runs the setups it needs.
+    if (this.#shard !== undefined) {
+      this.#files = shardFiles(loads.flatMap(({ collected }) => (collected.ok && collected.tests.every((test) => test.setup === true) ? [] : [collected.file])), this.#shard)
+      this.#emitRunStarted()
+    }
     for (const { collected, held } of loads) if (held !== undefined && this.#files.includes(collected.file)) this.#writeHeld(collected.file, held)
     return loads.map(({ collected }) => collected)
   }
@@ -1068,7 +1089,7 @@ export class RunSession {
     const skip = this.#stopReason ?? place.notRunReason ?? this.#missingState(described, planned.plan)
     if (skip !== undefined) return { result: this.#notRun(described, skip) }
     if (child.exit !== undefined) return { result: this.#notRun(described, endedBeforeTest(child.exit)) }
-    const held = await this.#acquire(described, planned.config)
+    const held = await this.#acquire(described, planned.config, place.worker)
     if (!held.ok) return { result: this.#notRun(described, held.failure) }
     const launched = new Map<string, ReadyTarget>()
     let leftOpen: readonly OwnedBrowser[] = []
@@ -1089,10 +1110,10 @@ export class RunSession {
   // The attempt's needs, from its apps and locks, acquired stage by stage within their bounds, each stage's event
   // written as it is granted. The wait counts against no budget of the test. One that cannot have everything does not
   // run, holding nothing.
-  async #acquire(described: Described, config: RunConfig): Promise<{ ok: true; lease: ResourceLease } | { ok: false; failure: Failure }> {
+  async #acquire(described: Described, config: RunConfig, worker: number): Promise<{ ok: true; lease: ResourceLease } | { ok: false; failure: Failure }> {
     const { testId: holder, attemptId } = described
     const { sessions, timeouts } = this.#options
-    const needs = this.#needs(described, config)
+    const needs = this.#needs(described, config, worker)
     if (!needs.ok) return needs
     const position = this.#lockOrder.get(attemptKey(described)) ?? Number.MAX_SAFE_INTEGER
     const draw = sessions === undefined ? undefined : { budget: sessions.budget, owner: sessions.owner, waitMs: sessions.waitMs ?? timeouts.setup }
@@ -1136,16 +1157,16 @@ export class RunSession {
 
   // The attempt's needs. Reading a data folder's real path and its volume's case rule can fail, and then the attempt does
   // not run: two names for one folder could otherwise hold two leases.
-  #needs({ test, targets }: Described, config: RunConfig): Opened<ResourceNeed[]> {
+  #needs({ test, targets }: Described, config: RunConfig, worker: number): Opened<ResourceNeed[]> {
     try {
-      return { ok: true, value: resourceNeeds({ apps: test.apps, targets, config: config.apps, locks: test.registered.locks ?? [], owner: this.#options.sessions?.owner }) }
+      return { ok: true, value: resourceNeeds({ apps: test.apps, targets, config: config.apps, locks: test.registered.locks ?? [], owner: this.#options.sessions?.owner, worker }) }
     } catch (error) {
       return { ok: false, failure: failure('setup_failed', `Not run: Retest could not read where a data folder of the test is, or whether its disk ignores case: ${errorMessage(error)}`) }
     }
   }
 
-  // Each stage of an acquisition as it is granted: the locks as Phase 1 recorded them, the desktop, devices and data
-  // folders, and the sessions, which a run stopped meanwhile never records.
+  // Each stage of an acquisition as it is granted: the locks, the desktop, devices and data folders, and the sessions,
+  // which a run stopped meanwhile never records.
   #recordStage(described: Described, stage: AcquiredStage): void {
     const { testId, attemptId, test } = described
     const redact = (text: string): string => this.#redactor.redact(text)
@@ -1353,7 +1374,7 @@ export class RunSession {
 
   // Closes the attempt's browser contexts and says which stayed open. With session limits a stopped run still closes
   // them, within the cleanup budget, since other attempts wait for those sessions; without, a stopped run leaves them to
-  // close with their browsers, as before.
+  // close with their browsers.
   async #closePages(context: PagesContext, pages: readonly AppPage[]): Promise<ClosedPages> {
     if (this.#options.sessions === undefined) return { cleanupFailures: await disposePages(context, pages), leftOpen: [] }
     const cleanup = this.#options.timeouts.cleanup
@@ -1651,6 +1672,11 @@ export class RunSession {
       }
       opened.value.identify?.(session)
       pages.push({ app, page: opened.value, browser, touch: runtime.kind === 'ios-simulator' || runtime.kind === 'android' || emulation?.touch === true, session })
+      const failing = await described.mutation?.failOn(app, opened.value, context.timeouts.setup)
+      if (failing !== undefined && !failing.ok) {
+        await disposePages(context, pages)
+        return failing
+      }
       if (browser instanceof NativeBrowserAdapter) {
         const native = { sessionId: session.sessionId, app, target: targetsName(described.targets, app), product: browser.product, identity: browser.identity.execution }
         this.#nativeStarts.push(native)
@@ -1675,6 +1701,9 @@ export class RunSession {
       appOrigins,
       secret: (name, destination) => this.#secrets.settingValue(name, destination, call),
     })
+    // Playwright sends the credentials as `Basic` and their base64, which is hidden under the password's name.
+    const sent = resolved.ok ? resolved.settings.httpCredentials : undefined
+    if (sent !== undefined && loaded.httpCredentials !== undefined) this.#redactor.learn(loaded.httpCredentials.password.secret, Buffer.from(`${sent.username}:${sent.password}`).toString('base64'))
     return resolved.ok ? { ok: true, value: resolved.settings } : resolved
   }
 
@@ -1727,7 +1756,8 @@ export class RunSession {
   // until the caller closes it, after the host checks.
   async #runBody(child: TestFileProcess, pages: readonly AppPage[], described: Described, config: RunConfig, evaluations: AttemptEvaluations, steps: AttemptSteps | undefined): Promise<{ report: BodyReport; running: RunningTest; popups: AttemptPopups }> {
     const { test, testId: id, attemptId, variant } = described
-    const timeouts = { ...this.#options.timeouts, ...(test.registered.timeout === undefined ? {} : { test: test.registered.timeout }) }
+    const { mutation } = described
+    const timeouts = { ...this.#options.timeouts, ...(test.registered.timeout === undefined ? {} : { test: test.registered.timeout }), ...(mutation?.mutant === undefined ? {} : { assertion: mutation.mutant.waitMs }) }
     const appOrigins = test.apps.flatMap((app) => originOf(config.apps.get(app)?.baseUrl) ?? [])
     // An Electron app shows whatever origin it serves, so a fill on its window takes only the origins `secretOrigins` lists.
     // A window the app opened later, which page.popup() gave the test, is the app's as much as its first.
@@ -1786,10 +1816,12 @@ export class RunSession {
       ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
       ...this.#testIdAttribute(),
       ...(steps === undefined ? {} : { stepPictures: (app: string, skipped: string | undefined) => steps.take(app, skipped) }),
+      ...(mutation === undefined ? {} : { mutation }),
     })
-    // The test is known as running only while its body runs, as before: a browser lost while it settles is the
+    // The test is known as running only while its body runs: a browser lost while it settles is the
     // next test's problem, not this one's.
     const active = { running, browsers: pages.map(({ browser }) => browser) }
+    const watched = await this.#mutation?.watch?.(pages.map(({ page }) => page), (text) => this.#redactor.redact(text))
     this.#running.add(active)
     let report: BodyReport
     try {
@@ -1798,6 +1830,8 @@ export class RunSession {
       this.#running.delete(active)
     }
     await running.settle(this.#settleBudget())
+    if (mutation !== undefined) this.#mutation?.facts.set(mutationKey(id, variant), mutation.facts((text) => this.#redactor.redact(text)))
+    await watched?.(mutationKey(id, variant), report.failure === undefined)
     return { report, running, popups }
   }
 
@@ -1867,7 +1901,7 @@ export class RunSession {
     const shown = finished.retry !== undefined && status === 'passed' ? 'unsteady' : status
     // A test whose file's process ended runs no retry it had left, and its last attempt says so.
     const stopped = finished.processEnded === true && this.#stopReason === undefined && (finished.retry ?? 0) < this.#retries && retryable({ status: shown, failure: problem, cleanupFailures, warning })
-    // A test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
+    // A test that used raw access says so, and what it lost, on its result and its test.finished.
     const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
     const unguarded = {
       ...(finished.unguardedSteps === undefined ? {} : { unguardedSteps: finished.unguardedSteps }),
@@ -1960,6 +1994,7 @@ export class RunSession {
       hostChecks: testHostChecks(this.#hostChecks, test),
       hostEvaluations: this.#evaluations.hostChecksFor(test),
       hostPreparations: testPreparations(this.#preparations, test),
+      ...(this.#mutation === undefined ? {} : { mutation: new AttemptMutation(this.#mutation.mutants?.get(mutationKey(test.testId, planned.config.variants ? targets : undefined))) }),
     }
     return planned.config.variants ? { ...described, variant: targets } : described
   }
@@ -1996,7 +2031,7 @@ export class RunSession {
     if (media === undefined) return undefined
     const { cleanup, setup } = this.#options.timeouts
     const recorder = new AttemptRecorder({
-      media: () => media,
+      media,
       runId: this.#runId,
       runFolder: this.#store.directory,
       testId: described.testId,
@@ -2098,6 +2133,7 @@ export class RunSession {
       attemptId: described.attemptId,
       variant: described.variant,
       named: described.variant !== undefined,
+      namedTargets: namedTargets(described),
     })
   }
 
@@ -2138,7 +2174,7 @@ export class RunSession {
 
   #pagesContext(described: Described): PagesContext {
     return {
-      pixels: { decide: (identity, use) => decidePixels(this.#pixels.get(this.#popupRoots.get(identity.app) ?? identity.app) ?? defaultAppPixelRules, this.#marks.has(identity.sessionId), identity.app, use) },
+      pixels: { decide: (identity, use) => decidePixels(this.#pixels.get(this.#popupRoots.get(identity.app) ?? identity.app) ?? defaultAppPixelRules, this.#marks.has(identity.sessionId), identity.app, use, !this.#popupRoots.has(identity.app) && recordsApp(this.#recording, identity.app, this.#pixels)) },
       store: this.#store,
       timeouts: this.#options.timeouts,
       stopped: this.#stopped.promise,
@@ -2146,6 +2182,7 @@ export class RunSession {
       connected: (browser) => this.#connected(browser),
       release: (work) => void this.#releases.push(work.catch(() => undefined)),
       named: described.variant !== undefined,
+      namedTargets: namedTargets(described),
       emit: (body) => this.#emitFor(described, body),
       redact: (text) => this.#redactor.redact(text),
       testId: described.testId,
@@ -2372,7 +2409,7 @@ export class RunSession {
     return this.#options.strict ?? !(this.#options.apps.kind === 'config' && this.#options.apps.config.strict === false)
   }
 
-  // The config's attribute for test ids, when it names one other than data-testid (C-004).
+  // The config's attribute for test ids, when it names one other than data-testid.
   #testIdAttribute(): { testIdAttribute?: string } {
     const attribute = this.#options.apps.kind === 'config' ? this.#options.apps.config.testIdAttribute : undefined
     return attribute === undefined ? {} : { testIdAttribute: attribute }
@@ -2472,6 +2509,11 @@ function describePath(test: PlannedTest): { describePath?: string[] } {
 
 function setupMark(test: PlannedTest): { setup?: true } {
   return test.registered.setup === true ? { setup: true } : {}
+}
+
+// A file name carries an app's target only when the test runs on more than one of that app's targets.
+function namedTargets({ test, variant = {} }: Described): ReadonlyMap<string, string> {
+  return new Map(Object.entries(variant).filter(([app]) => new Set(test.variants.map((each) => each[app])).size > 1))
 }
 
 // Base URLs keep their credentials for the browser; everything recorded or printed goes without them.

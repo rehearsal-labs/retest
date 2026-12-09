@@ -50,7 +50,7 @@ import { capture } from './reporters-fixtures.ts'
 // Config apps, target matrices, device emulation, and base URL overrides
 // ---------------------------------------------------------------------------
 
-const appsImports = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'\n`
+const appsImports = `import { app, chromium, defineConfig } from 'retest'\n`
 
 const matrixConfig = `${appsImports}
 export default defineConfig({
@@ -63,7 +63,7 @@ export default defineConfig({
 })
 `
 
-const matrixTests = `import { expect, test } from '@rehearsal-labs/retest'
+const matrixTests = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/tasks')
@@ -137,11 +137,12 @@ describe('a test whose app has two targets', async () => {
     })
   })
 
-  test('a failure takes a screenshot named with the app', () => {
-    const [evidence] = results[2]?.evidence ?? []
-    assert.equal(evidence?.app, 'web')
-    assert.match(evidence?.path ?? '', /-web-[a-z0-9]+-failure\.png$/)
-    assert.ok(existsSync(join(record.folder, evidence?.path ?? 'missing')))
+  test('a failure takes a screenshot named with the test, its app and the target it ran on', () => {
+    const [stable, beta] = [results[2]?.evidence?.[0], results[3]?.evidence?.[0]]
+    assert.equal(stable?.app, 'web')
+    assert.match(stable?.path ?? '', /^artifacts\/shows-a-note-[a-z0-9]{10}-web_stable-failure\.png$/)
+    assert.match(beta?.path ?? '', /^artifacts\/shows-a-note-[a-z0-9]{10}-web_beta-failure\.png$/)
+    for (const path of [stable?.path, beta?.path]) assert.ok(existsSync(join(record.folder, path ?? 'missing')))
   })
 
   test('.retest/last-run.json lists each run that did not pass, with its variant key', () => {
@@ -174,7 +175,7 @@ export default defineConfig({
   defaultApp: 'owner',
 })
 `
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('shares a task', { apps: ['owner', 'member'] }, async ({ owner, member }) => {
   await owner.goto('/')
@@ -233,7 +234,7 @@ export default defineConfig({
   defaultApp: 'phone',
 })
 `
-    const tests = `import { expect, test } from '@rehearsal-labs/retest'
+    const tests = `import { expect, test } from 'retest'
 test('opens', { apps: ['phone', 'desk'] }, async ({ phone, desk }) => {
   await phone.goto('/')
   await phone.getByTestId('save-task').click()
@@ -315,7 +316,7 @@ export default defineConfig({
   ${runs}
 })
 `
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 test('syncs', { apps: ['web', 'admin'] }, async ({ web }) => {
   await expect(web.getByTestId('save-task')).toBeVisible()
 })
@@ -345,7 +346,7 @@ test('syncs', { apps: ['web', 'admin'] }, async ({ web }) => {
 const secretVariable = 'RETEST_UNIT_PASSWORD'
 const secretPassword = 'hunter2-7391'
 
-const secretsConfig = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+const secretsConfig = `import { chromium, defineConfig, env } from 'retest'
 
 let reads = 0
 
@@ -356,7 +357,7 @@ export default defineConfig({
 })
 `
 
-const secretsTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const secretsTests = `import { expect, secret, test } from 'retest'
 
 test('signs in', async ({ page }) => {
   await page.goto('/login')
@@ -444,13 +445,13 @@ describe('a secret value that appears inside identifiers', () => {
   test('is hidden in free text and nowhere else: paths, ids, names and locators stay as they are', async () => {
     const value = 'xample'
     const root = tempProject({
-      'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      'retest.config.ts': `import { chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
   secrets: { password: () => '${value}' },
 })
 `,
-      'tests/example.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+      'tests/example.retest.ts': `import { expect, secret, test } from 'retest'
 test.describe('xample block', () => {
   test('signs in as xample', async ({ page }) => {
     await page.goto('/xample')
@@ -495,7 +496,7 @@ describe('a secret value too short to redact', () => {
 // ---------------------------------------------------------------------------
 
 describe('choosing tests in a run', () => {
-  const config = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { app, chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: {
     web: app({
@@ -506,7 +507,7 @@ export default defineConfig({
   tags: ['smoke', 'slow'],
 })
 `
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('saves a task', { tags: ['smoke'] }, async ({ page }) => {
   await expect(page.getByTestId('save-task')).toBeVisible()
@@ -532,7 +533,6 @@ test.describe('archive', { tags: ['slow'] }, () => {
     assert.deepEqual(ran(record), ['archive > archives a task web=stable', 'archive > archives "one" web=stable', 'archive > archives "two" web=stable'])
     const listed = eventsOfType(record.events, 'collection.completed')[0]?.tests.map((entry) => [entry.name, entry.describePath, entry.tags])
     assert.deepEqual(listed, [
-      ['saves a task', undefined, ['smoke']],
       ['archives a task', ['archive'], ['slow']],
       ['archives "one"', ['archive'], ['slow']],
       ['archives "two"', ['archive'], ['slow']],
@@ -551,8 +551,6 @@ test.describe('archive', { tags: ['slow'] }, () => {
     assert.deepEqual(ran(record), ['archive > archives "one" web=beta', 'archive > archives "two" web=beta'])
     const rows = eventsOfType(record.events, 'collection.completed')[0]?.tests.map((entry) => [entry.name, entry.location.line, entry.row])
     assert.deepEqual(rows, [
-      ['saves a task', 3, undefined],
-      ['archives a task', 8, undefined],
       ['archives "one"', 12, 1],
       ['archives "two"', 12, 2],
     ])
@@ -561,7 +559,7 @@ test.describe('archive', { tags: ['slow'] }, () => {
   })
 
   test('the rerun line of a failed row names its row', async () => {
-    const rows = `import { expect, test } from '@rehearsal-labs/retest'
+    const rows = `import { expect, test } from 'retest'
 
 test.for([{ id: 'save-task' }, { id: 'hidden-note' }])('shows $id', async ({ page }, { id }) => {
   await expect(page.getByTestId(id)).toBeVisible()
@@ -594,7 +592,7 @@ test.for([{ id: 'save-task' }, { id: 'hidden-note' }])('shows $id', async ({ pag
     const root = tempProject({
       'retest.config.ts': config,
       'tests/tasks.retest.ts': tests,
-      'tests/flaky.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+      'tests/flaky.retest.ts': `import { expect, test } from 'retest'
 test('shows a note', async ({ page }) => {
   await expect(page.getByTestId('hidden-note')).toBeVisible()
 })
@@ -617,7 +615,7 @@ test('shows a note', async ({ page }) => {
 // Saved sign-in states and test.setup discovery
 // ---------------------------------------------------------------------------
 
-const stateConfig = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
+const stateConfig = `import { app, chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: {
     web: app({
@@ -629,7 +627,7 @@ export default defineConfig({
 })
 `
 
-const stateArchive = `import { expect, test } from '@rehearsal-labs/retest'
+const stateArchive = `import { expect, test } from 'retest'
 
 test('starts signed in', { state: 'signed-in' }, async ({ page }) => {
   await expect(page.getByTestId('session')).toHaveText('Signed in')
@@ -640,7 +638,7 @@ test('starts signed out', async ({ page }) => {
 })
 `
 
-const stateSignIn = (expected: string) => `import { expect, test } from '@rehearsal-labs/retest'
+const stateSignIn = (expected: string) => `import { expect, test } from 'retest'
 
 test.setup('signed-in', async ({ page }) => {
   await page.goto('/login')
@@ -772,7 +770,7 @@ test('a test beside the setup', async ({ page }) => {
   })
 
   test('when no file saves the state, the file that names it fails collection, and the message names the state', async () => {
-    const root = tempProject({ 'retest.config.ts': stateConfig, 'tests/archive.retest.ts': stateArchive, 'tests/other.retest.ts': alsoInSignIn.replace('\n', "import { expect, test } from '@rehearsal-labs/retest'\n") })
+    const root = tempProject({ 'retest.config.ts': stateConfig, 'tests/archive.retest.ts': stateArchive, 'tests/other.retest.ts': alsoInSignIn.replace('\n', "import { expect, test } from 'retest'\n") })
     const record = await runProject(root, { files: ['tests/archive.retest.ts'] })
     assert.equal(record.result.files.length, 1)
     assert.equal(record.result.files[0]?.collection, 'failed')
@@ -1139,7 +1137,7 @@ describe('the inbox on the wire', () => {
 })
 
 describe('an inbox in a run', async () => {
-  const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig } from 'retest'
 
 const message = (link: string) => ({
   subject: 'Your sign-in code',
@@ -1158,7 +1156,7 @@ export default defineConfig({
   },
 })
 `
-  const tests = `import { expect, inbox, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, inbox, test } from 'retest'
 
 test('signs in with the code and the link from the inbox', async ({ page }) => {
   const message = await inbox('owner').latest({ subject: 'sign-in code' })
@@ -1278,10 +1276,10 @@ test('a read that finds nothing fails, naming the inbox', async () => {
 describe('a run whose config declares no inbox', async () => {
   const record = await runProject(
     tempProject({
-      'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      'retest.config.ts': `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: '${inboxOrigin}', executablePath: '/fake/chromium' }) } })
 `,
-      'tests/inbox.retest.ts': `import { inbox, test } from '@rehearsal-labs/retest'
+      'tests/inbox.retest.ts': `import { inbox, test } from 'retest'
 
 test('reads an inbox the config does not declare', async () => {
   await inbox('owner').latest()
@@ -1306,7 +1304,7 @@ test('reads an inbox the config does not declare', async () => {
 // ---------------------------------------------------------------------------
 
 describe('lastRunFile', () => {
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('fails', async ({ page }) => {
   await page.goto('/')
@@ -1384,14 +1382,14 @@ test('fails', async ({ page }) => {
 // ---------------------------------------------------------------------------
 
 describe('a run that keeps its page', () => {
-  const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig, env } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }), admin: chromium({ baseUrl: 'http://127.0.0.1:4173' }) },
   defaultApp: 'web',
   secrets: { password: env('RETEST_UNIT_HELD_PASSWORD') },
 })
 `
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('saves a draft', async ({ page }) => {
   await page.goto('/')

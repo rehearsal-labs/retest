@@ -43,7 +43,7 @@ async function load(): Promise<Playwright> {
     loading = undefined
     throw new LaunchError(`Retest drives browsers through the playwright package, release ${playwrightVersion}, and it could not be loaded: ${errorMessage(error)}. Install it with npm install playwright@${playwrightVersion}.`, { cause: error })
   }
-  // The actions lane's selector engine, which Playwright gives a document only when registered before it first
+  // The actions' selector engine, which Playwright gives a document only when registered before it first
   // queries it, so before any page opens (actions-world.ts).
   await registerActionEngine(library)
   // Every look runs in Playwright's own world through Retest's look engine (finders-engine.ts), which each context of

@@ -2,12 +2,11 @@ import type { NativeKind } from '../driver/contract.ts'
 import type { Capability, CapabilityAdvice, DriverDeclaration } from '../driver/capabilities.ts'
 import { declareDriver } from '../driver/capabilities.ts'
 
-// What the native drivers declare, as measured in their code on 30 November 2026: WebDriverAgent for iOS simulator
-// apps, the mac2 runner for apps on this Mac, and agent-device for Android apps and, when a target asks for it, iOS
-// simulator apps. A native session takes fills, clicks or taps, keys and scrolls; the rest of a web page's actions,
-// navigation and records belong to the web drivers. The phone drivers keep their own waiting and matching this round,
-// so R7, R8 and R9 are still enforced inside their own code (SURFACE.md part 5), but for R8's dialog part, which stands
-// on `alerts`: agent-device has none, so its sessions name that part as not enforced.
+// What the native drivers declare: WebDriverAgent for iOS simulator apps, the mac2 runner for apps on this Mac, and
+// agent-device for Android apps and, when a target asks for it, iOS simulator apps. A native session takes fills,
+// clicks or taps, keys and scrolls; the rest of a web page's actions, navigation and records belong to the web drivers.
+// The phone drivers keep their own waiting and matching, so R7, R8 and R9 are enforced inside their own code, but for
+// R8's dialog part, which stands on `alerts`: agent-device has none, so its sessions name that part as not enforced.
 
 // What a web page has and a native app does not, in a native driver's own words.
 const notWeb: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {

@@ -1,6 +1,7 @@
 import type { TestContext } from 'node:test'
-import type { RequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import type { RequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import type { WindowsRecord } from '../../src/driver/electron.ts'
+import type { VerifyResult } from '../../src/protocol/verify.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -10,15 +11,15 @@ import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { parseRequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
-import { budgets, eventsOf, filesHolding, freePort, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeFiles, writeProject } from './cli-harness.ts'
+import { budgets, eventsOf, filesHolding, freePort, repositoryRoot, resultOf, runCli, runProject, scratchFolder, testNamed, writeFiles, writeProject } from './cli-harness.ts'
 import { endService } from './service-teardown.ts'
 
 // Electron core integration tests: CLI locators/actions/checks/windows/data folders/secrets/logging,
@@ -34,10 +35,10 @@ const unverified =
     : false
 const reachUnverified =
   process.platform === 'linux'
-    ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), so no Electron app was run'
+    ? 'unverified: Retest refuses every Electron app on Linux, so no Electron app was run'
     : unverified
 const missingBinary = `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary.`
-const fixtureApp = join(repositoryRoot, 'fixtures/electron')
+const fixtureApp = join(repositoryRoot, 'tests/fixtures/electron')
 const firstPage = pathToFileURL(join(fixtureApp, 'renderer/index.html')).href
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
 const judgeKey = 'judge-key-for-the-electron-run-5c2e'
@@ -54,7 +55,7 @@ const names = {
   closed: 'once the app closes its first window, no other window is reachable',
 } as const
 
-const coreConfig = `import { defineConfig, electron, env } from '@rehearsal-labs/retest'
+const coreConfig = `import { defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -70,7 +71,7 @@ export default defineConfig({
 `
 
 const coreTests = `import { setTimeout as sleep } from 'node:timers/promises'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(names.flow)}, async ({ page }) => {
   await expect(page).toHaveURL(${JSON.stringify(firstPage)})
@@ -327,7 +328,7 @@ test("a data folder the config names is the app's from one launch to the next: R
   const reported = realpathSync(named)
   const root = await writeProject(t, {
     'retest.config.ts': coreConfig.replace(`appPath: ${JSON.stringify(fixtureApp)},`, `appPath: ${JSON.stringify(fixtureApp)},\n      userDataDir: ${JSON.stringify(named)},`),
-    'tests/desktop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/desktop.retest.ts': `import { expect, test } from 'retest'
 
 test('opens on the named folder', async ({ page }) => {
   await expect(page.getByTestId('task-total')).toHaveText('0 tasks')
@@ -360,7 +361,7 @@ test('an Electron target whose binary is missing fails setup by name, and no bro
   const missing = join(fixtureApp, 'no-such-binary', 'Electron')
   const root = await writeProject(t, {
     'retest.config.ts': coreConfig.replace(JSON.stringify(electronBinary), JSON.stringify(missing)),
-    'tests/desktop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/desktop.retest.ts': `import { expect, test } from 'retest'
 
 test('needs the app', async ({ page }) => {
   await expect(page.getByTestId('task-total')).toHaveText('0 tasks')
@@ -390,7 +391,7 @@ test("the window's first address is known before input, and a secret is typed on
   const name = 'types the secret on the window it opened'
   const root = await writeProject(t, {
     'retest.config.ts': served,
-    'tests/desktop.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/desktop.retest.ts': `import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(name)}, async ({ page }) => {
   await page.getByLabel('Title').fill(secret('password'))
@@ -468,7 +469,7 @@ test("what the app prints of a typed secret reaches its log as the placeholder, 
   assert.equal(log.includes('The list holds 1 task.'), false)
 })
 
-// Electron reach boundaries (C-094, C-095, C-098).
+// Electron reach boundaries.
 
 const deskMain = `import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
@@ -494,7 +495,7 @@ const notesPage = `<!doctype html><meta charset="utf-8"><title>Notes</title>
 <script>console.log('notes window line')</script>`
 
 const reachNames = { opened: 'opens notes in a second window', compared: 'compares the window with a baseline' } as const
-const reachTests = `import { expect, test } from '@rehearsal-labs/retest'
+const reachTests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(reachNames.opened)}, async ({ page }) => {
   const notes = await page.popup(() => page.getByRole('button', { name: 'Open notes' }).click())
@@ -516,7 +517,7 @@ test("an Electron app's first window is captured and recorded, a second window i
     'tests/reach.retest.ts': reachTests,
   })
   const config = `{ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(root, 'app'))} }) }, recording: { record: true, fps: 10, size: { width: 320, height: 240 } } }`
-  await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from '@rehearsal-labs/retest'\n\nexport default defineConfig(${config})\n` })
+  await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from 'retest'\n\nexport default defineConfig(${config})\n` })
   const run = await runProject(t, root, { timeouts: budgets() })
 
   const opened = testNamed(run, reachNames.opened)
@@ -548,7 +549,7 @@ test("an Electron app's first window is captured and recorded, a second window i
 
 // Electron + Web cross-app flow against the cross-platform fixture service.
 
-const serverScript = join(repositoryRoot, 'fixtures/cross-platform/service/server.ts')
+const serverScript = join(repositoryRoot, 'tests/fixtures/cross-platform/service/server.ts')
 const [ada] = SEEDED_ACCOUNTS
 assert.ok(ada !== undefined && ada.id === 'ada')
 const flowPassword = ada.password
@@ -558,7 +559,7 @@ const flowTimeouts = budgets({ assertion: 6000, test: 40_000 })
 const flowName = 'creates a task in Electron, marks it done on the web, and sees it done in Electron'
 
 const flowTestSource = `import { randomUUID } from 'node:crypto'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(flowName)}, { apps: ['desktop', 'web'] }, async ({ desktop, web }) => {
   const title = 'Release checklist ' + randomUUID().slice(0, 8)
@@ -592,7 +593,7 @@ test(${JSON.stringify(flowName)}, { apps: ['desktop', 'web'] }, async ({ desktop
 })
 `
 
-const signInSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const signInSource = `import { expect, secret, test } from 'retest'
 
 test('signs in to the service in the Electron window', { apps: ['desktop'] }, async ({ desktop }) => {
   await desktop.getByTestId('account').fill('ada')
@@ -611,7 +612,7 @@ function flowConfigSource({ service, web, secretOrigins }: FlowConfigOptions): s
     `desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(fixtureApp)}, args: [${JSON.stringify(`--service=${service}`)}] }),`,
     ...(web ? [`web: chrome({ baseUrl: ${JSON.stringify(service)} }),`] : []),
   ]
-  return `import { chrome, defineConfig, electron, env } from '@rehearsal-labs/retest'
+  return `import { chrome, defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -737,4 +738,31 @@ test('the password is typed into the Electron window only when secretOrigins nam
   const signInsAfter = service.requests().filter((request) => request.path === '/api/sign-in' && request.client === 'electron')
   assert.equal(signInsAfter.length, 1)
   for (const run of [accepted, refused]) assert.deepEqual(filesHolding(run.output, flowPassword), [])
+})
+
+const verifiedSource = `${signInSource}
+test('signs in and reads the heading that was there before', { apps: ['desktop'] }, async ({ desktop }) => {
+  await desktop.getByTestId('account').fill('ada')
+  await desktop.getByTestId('password').fill(secret('password'))
+  await desktop.getByTestId('sign-in').click()
+  await expect(desktop.getByRole('heading', { name: 'Tasks on the service' })).toBeVisible()
+})
+`
+
+test("retest verify on an Electron window: skipping the click kills the test that checks what it changed, the other survives, and network-fail has none of the window's requests to break", { timeout: 300_000, skip: reachUnverified }, async (t) => {
+  assert.ok(existsSync(electronBinary), missingBinary)
+  const service = await startService(t)
+  const root = await writeProject(t, { 'retest.config.ts': flowConfigSource({ service: service.url, web: false, secretOrigins: true }), 'tests/sign-in.retest.ts': verifiedSource })
+  const run = await runCli(t, ['verify', '--json', '--timeouts', flowTimeouts], { cwd: root, env: flowEnvironment })
+
+  assert.equal(run.exit.code, 1, `${run.stdout}\n${run.stderr}`)
+  const result = JSON.parse(run.stdout) as VerifyResult
+  // The app's main process sends the sign-in, so the window sends no write request of its own.
+  assert.deepEqual(result.tests.map(({ name, baseline, mutants }) => [name, baseline, mutants.map((mutant) => `${mutant.name}: ${mutant.outcome}`)]), [
+    ['signs in to the service in the Electron window', 'passed', ['network-fail: not_applicable', 'skip-action: killed']],
+    ['signs in and reads the heading that was there before', 'passed', ['network-fail: not_applicable', 'skip-action: survived']],
+  ])
+  // Only the first run signed in: each mutant run skipped its click, which sent nothing.
+  assert.equal(service.requests().filter((request) => request.path === '/api/sign-in' && request.client === 'electron').length, 2)
+  assert.deepEqual(filesHolding(join(root, '.retest'), flowPassword), [])
 })

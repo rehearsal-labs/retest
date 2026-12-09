@@ -5,7 +5,7 @@ import type { ValueCheck } from './value-checks.ts'
 import { callInScope } from '../api/context.ts'
 import { RetestError, thrownMessage } from '../api/failure.ts'
 import { formatValue } from '../api/format-value.ts'
-import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs } from '../protocol/deadline.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { pollDelay } from './look-until.ts'
 import { reportAssertion } from './report.ts'
@@ -39,11 +39,11 @@ export async function pollValue(options: ValuePoll): Promise<void> {
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0
   let last: Exclude<Look, { kind: 'late' }> | undefined
-  // A value the check does not compare at all ends the poll with its refusal by name (C-051).
+  // A value the check does not compare at all ends the poll with its refusal by name.
   let notCompared: string | undefined
   for (;;) {
     const waitToEndMs = deadline.waitToEndMs
-    const delay = smallestBudget(waitBefore(attempts, options.intervals), waitToEndMs)
+    const delay = Math.min(waitBefore(attempts, options.intervals), waitToEndMs)
     if (delay > 0) await sleep(delay)
     // A timer can fire early. A pause cut to the end must finish before the final read starts.
     if (delay > 0 && delay === waitToEndMs) {

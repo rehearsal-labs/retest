@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { RequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import type { RequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
@@ -10,9 +10,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { SEEDED_ACCOUNTS } from '../../fixtures/cross-platform/service/accounts.ts'
-import { CLIENT_HEADER } from '../../fixtures/cross-platform/service/clients.ts'
-import { parseRequestRecord } from '../../fixtures/cross-platform/service/request-log.ts'
+import { SEEDED_ACCOUNTS } from '../fixtures/cross-platform/service/accounts.ts'
+import { CLIENT_HEADER } from '../fixtures/cross-platform/service/clients.ts'
+import { parseRequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
 import { nativePins } from '../../src/native/executors.ts'
 import { listSimulators } from '../../src/native/ios-simulator.ts'
@@ -29,15 +29,15 @@ import { browserPath } from '../support/test-browser.ts'
 
 // The reference flow of the cross-platform fixture once per web engine: TaskPhone on an iOS 26.5 simulator, the web
 // front end in Chrome, then Firefox, then WebKit, and TaskDesk on this Mac, one test on all three against one fixture
-// service, as tests/integration/reference-flow.test.ts runs it on Chrome. For each engine the same test file runs twice:
-// on a service whose sync works, where it passes, and on one started with `--broken-sync=web:macos`, where the desk sees
-// the phone's task but never the web's change to it, and the test fails at the desk's state check, naming the task.
-// Each run records the engine that drove the web, its product, version and build, and the test checks them. Every run
-// takes the simulator and the desktop, so the file runs only under the heavy-gate lock.
+// service. For each engine the same test file runs twice: on a service whose sync works, where it passes, and on one
+// started with `--broken-sync=web:macos`, where the desk sees the phone's task but never the web's change to it, and the
+// test fails at the desk's state check, naming the task. Each run records the engine that drove the web, its product,
+// version and build, and the test checks them. Every run takes the simulator and the desktop, so the file runs only
+// under the heavy-gate lock.
 
 const unverified = (await nativeSkipReason('ios-simulator')) ?? (await nativeSkipReason('macos'))
-const serverScript = join(repositoryRoot, 'fixtures/cross-platform/service/server.ts')
-const flowFile = join(repositoryRoot, 'fixtures/cross-platform/tests/reference-flow.retest.ts')
+const serverScript = join(repositoryRoot, 'tests/fixtures/cross-platform/service/server.ts')
+const flowFile = join(repositoryRoot, 'tests/fixtures/cross-platform/tests/reference-flow.retest.ts')
 const flowName = 'creates a task on the phone, marks that task done on the web and sees it done on the desk, by its id'
 const taskDeskExecutable = '/TaskDesk.app/Contents/MacOS/TaskDesk'
 const runnerApp = nativePins.executors.webdriveragent.runnerApp
@@ -156,11 +156,11 @@ async function startService(t: TestContext, flags: readonly string[]): Promise<S
 }
 
 function configSource(service: string, engine: WebEngine): string {
-  return `import { chrome, defineConfig, env } from '@rehearsal-labs/retest'
+  return `import { chrome, defineConfig, env } from 'retest'
 
 export default defineConfig({
   apps: {
-    phone: { platform: 'ios-simulator', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', arguments: ['-reset', '-serviceURL', ${JSON.stringify(service)}] },
+    phone: { platform: 'ios-simulator', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', fresh: true, arguments: ['-reset', '-serviceURL', ${JSON.stringify(service)}] },
     web: ${engine.target(service)},
     desk: { platform: 'macos', appPath: ${JSON.stringify(taskDeskApp)}, arguments: ['-reset', '-windowFrame', '20,60,700,480', '-serviceURL', ${JSON.stringify(service)}] },
   },

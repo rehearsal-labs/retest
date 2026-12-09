@@ -3,12 +3,12 @@ import type { Deadline } from '../../protocol/deadline.ts'
 import type { BrowserContext, Page } from './library.ts'
 import type { InputRequestTracker } from './input-requests.ts'
 
-// What every lane of the driver is handed for one page: the Playwright page and its context, what the page was opened
+// What every part of the driver is handed for one page: the Playwright page and its context, what the page was opened
 // with, how its navigations stand, and whether it is gone. The thin page class in page.ts builds it once per page and
-// passes it to each lane's functions; no lane keeps a page of its own.
+// passes it to each part's functions; no part keeps a page of its own.
 
 /**
- * How the page's main frame stands, as the navigation lane (runtime.ts) follows it. Every lane reads it; only runtime.ts
+ * How the page's main frame stands, as runtime.ts follows it. Every part of the driver reads it; only runtime.ts
  * changes how it is followed.
  */
 export interface NavigationState {
@@ -48,7 +48,7 @@ export interface NavigationState {
   onNavigation(listener: (navigation: PageNavigation) => void): () => void
 }
 
-/** One page of the Playwright driver as its lanes see it. */
+/** One page of the Playwright driver as its parts see it. */
 export type PageSession = {
   readonly engine: WebEngine
   readonly page: Page

@@ -16,11 +16,11 @@ export type SkillFile = { path: string; text: string }
 export const skillFolder: string = fileURLToPath(new URL('../../../skill/', import.meta.url))
 
 /** The file a coding agent reads first. Its list of topics is what `retest guide` prints with no topic. */
-export const skillEntry = 'SKILL.md'
+const skillEntry = 'SKILL.md'
 
 const topicFolder = 'references'
 
-/** Where Codex and Cursor read a project's skills. The folder's name is the skill's `name`, as the Agent Skills format asks. */
+/** Where Codex and Grok Build read a project's skills. The folder's name is the skill's `name`, as the Agent Skills format asks. */
 export const agentsSkillFolder = '.agents/skills/retest'
 
 /** Where Claude Code reads a project's skills. It does not read `.agents/skills`. */

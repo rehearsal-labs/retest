@@ -24,10 +24,7 @@ export const textMatchHelper: string = String.raw`
 
 // How the page's tree reaches through open shadow roots. `parentOf` is an element's parent element, or for the top of
 // a shadow tree its host, and `holds` whether a node is inside another, its own tree or a shadow tree inside it.
-// `drawnIn` says a node is drawn inside an element as the page lays it out, through the slots that show it, and
-// `reaches` that input at a node reaches an element, either way. `elementAt` and `focusedElement` follow the hit test
-// and the focus into open shadow roots, where the document alone stops at the host. `outsideClosedRoots` says a node is
-// in no closed root: a closed root keeps its inside to itself.
+// `outsideClosedRoots` says a node is in no closed root: a closed root keeps its inside to itself.
 const treeHelper = String.raw`
   const parentOf = (node) => node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
   const holds = (root, node) => {
@@ -37,38 +34,6 @@ const treeHelper = String.raw`
       current = tree instanceof ShadowRoot ? tree.host : null
     }
     return false
-  }
-  const shownParent = (node) => node.assignedSlot ?? parentOf(node)
-  const drawnIn = (element, node) => {
-    for (let current = node; current !== null && current !== undefined; current = shownParent(current)) if (current === element) return true
-    return false
-  }
-  const reaches = (element, node) => holds(element, node) || drawnIn(element, node)
-  // The document names the host for what its open root draws at a point, and a root names the host again for the
-  // host's own text that one of its slots draws: that text's slot is what is drawn there.
-  const slotAt = (host, x, y) => {
-    if (!host.shadowRoot) return null
-    for (const child of host.childNodes) {
-      if (child.nodeType !== Node.TEXT_NODE || !child.assignedSlot) continue
-      const range = document.createRange()
-      range.selectNodeContents(child)
-      if ([...range.getClientRects()].some((box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)) return child.assignedSlot
-    }
-    return null
-  }
-  const elementAt = (x, y) => {
-    let found = document.elementFromPoint(x, y)
-    while (found !== null && found.shadowRoot) {
-      const inner = found.shadowRoot.elementFromPoint(x, y)
-      if (inner === null || inner === found) break
-      found = inner
-    }
-    return found === null ? null : (slotAt(found, x, y) ?? found)
-  }
-  const focusedElement = () => {
-    let focused = document.activeElement
-    while (focused !== null && focused.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
-    return focused
   }
   // Only an open root is its host's shadowRoot. A closed root, or the browser's own inside a control, is not; and
   // reading such a root's mode stops Chrome's renderer for the browser's own.
@@ -377,13 +342,6 @@ const helpers = String.raw`
     }
     return { found: roots ?? [], empty: null, invalid: null, shadow: null }
   }
-  // A document inside a frame that is hidden in the page shows none of its elements, whatever its own styles say.
-  const isVisible = (element) => {
-    if (globalThis.retestFrameHidden === true) return false
-    if (!element.checkVisibility() || getComputedStyle(element).visibility !== 'visible') return false
-    const box = element.getBoundingClientRect()
-    return box.width > 0 && box.height > 0
-  }
 `
 
 // A page's title as it has it, up to Retest's limit and never inside a surrogate pair, so no page can send a title
@@ -425,7 +383,7 @@ export const layoutFunction: string = `function readLayout(words, limit, queries
     const style = getComputedStyle(element)
     return {
       display: style.display,
-      visibility: globalThis.retestFrameHidden === true ? 'hidden' : style.visibility,
+      visibility: style.visibility,
       opacity: Number(style.opacity),
       position: style.position,
       overflowX: style.overflowX,

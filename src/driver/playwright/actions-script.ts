@@ -10,7 +10,7 @@ import { scriptedFields } from '../../protocol/real-input.ts'
 import { shorten } from '../../protocol/text.ts'
 import { afterInputAnswered, awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 
-// C-014: R7's named exception. A date, time, month, week, datetime-local, range or colour field has no
+// R7's named exception. A date, time, month, week, datetime-local, range or colour field has no
 // keyboard route that works alike in every browser, so Playwright's fill sets its value by script and sends the page
 // `input` and `change`, and so does Retest, once the field is visible, enabled, editable and not covered. Playwright
 // 1.65.1 reports such a fill done whatever the field kept, as an empty date field when the value is not a date, so
@@ -20,7 +20,7 @@ import { afterInputAnswered, awaitReady, deliverUnguarded, thrownFailure } from 
 /** The input types whose value Playwright sets by script: those R7's named exception allows (real-input.ts). */
 export const scriptedTypes: typeof scriptedFields = scriptedFields
 
-export type ScriptedType = (typeof scriptedTypes)[number]
+type ScriptedType = (typeof scriptedTypes)[number]
 
 // A value each type takes, for the failure of one it did not.
 const examples: Readonly<Record<ScriptedType, string>> = {

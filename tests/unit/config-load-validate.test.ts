@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { isContinuousIntegration, onlyInContinuousIntegration } from '../../src/cli/continuous-integration.ts'
 import { app, chrome, chromium, defineConfig, edge, env } from '../../src/config/define.ts'
-import { configFileName, findConfigFile, loadConfig } from '../../src/config/load.ts'
+import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { Problems } from '../../src/config/problems.ts'
 import { defaultRecordingSettings, readPixels, readRecording, recordsApp, resolveRecording } from '../../src/config/read-recording.ts'
 import { validateConfig } from '../../src/config/validate.ts'
@@ -15,6 +15,7 @@ import { defaultAppPixelRules } from '../../src/media/policy.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { maxTimeout } from '../../src/protocol/timeouts.ts'
 import { tempProject } from '../support/project.ts'
+import { escapePattern } from './builds-fixtures.ts'
 import { fakeCli, playing } from './cli-fixtures.ts'
 import { browserPath, file, passingRun, projectFolder } from './reporters-fixtures.ts'
 
@@ -40,11 +41,6 @@ function problems(value: unknown): string[] {
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 function sameType<A, B>(check: Same<A, B>): void {
   assert.equal(check, true)
-}
-
-// A path inside a pattern: a Windows path's backslashes and a folder's dots are literal.
-function escapePattern(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 describe('defineConfig and app', () => {
@@ -140,7 +136,7 @@ describe('target constructors', () => {
   })
 })
 
-const typedConfig = `import { app, chromium, defineConfig, env } from '@rehearsal-labs/retest'
+const typedConfig = `import { app, chromium, defineConfig, env } from 'retest'
 
 type Port = number
 const port: Port = 4173
@@ -153,19 +149,6 @@ export default defineConfig({
   tags: ['smoke'],
 })
 `
-
-describe('findConfigFile', () => {
-  test('finds retest.config.ts in the root, and nothing where there is none', () => {
-    const root = tempProject({ [configFileName]: typedConfig })
-    assert.equal(findConfigFile(root), join(root, configFileName))
-    assert.equal(findConfigFile(tempProject({})), undefined)
-  })
-
-  test('resolves a given path against the root, whether or not it exists', () => {
-    const root = tempProject({})
-    assert.equal(findConfigFile(root, 'config/retest.ci.ts'), join(root, 'config/retest.ci.ts'))
-  })
-})
 
 describe('loadConfig', () => {
   test('imports a TypeScript config with its types stripped, and validates its default export', async () => {
@@ -180,7 +163,7 @@ describe('loadConfig', () => {
   })
 
   test('an invalid config is a usage failure naming the file and the key', async () => {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'localhost:3000' }) } })
 `
     const root = tempProject({ [configFileName]: config })
@@ -224,7 +207,7 @@ export default defineConfig({ apps: { web: chromium({ baseUrl: 'localhost:3000' 
 // The config loads in Retest's own process, which Node does not start with its TypeScript transformer, so these load
 // it through the hooks that call the transformer themselves.
 describe('loadConfig with TypeScript beyond type stripping', () => {
-  const everydayConfig = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const everydayConfig = `import { chromium, defineConfig } from 'retest'
 import { Budget, Target } from '@config/budgets'
 import { port } from './settings/port'
 
@@ -296,7 +279,7 @@ export function stackHere(): string {
   })
 
   test('a CommonJS config, a JSX line and a decorator each fail naming the construct and the file', async () => {
-    const commonJs = tempProject({ [configFileName]: `const { defineConfig } = require('@rehearsal-labs/retest')\nmodule.exports = defineConfig({ apps: {} })\n` })
+    const commonJs = tempProject({ [configFileName]: `const { defineConfig } = require('retest')\nmodule.exports = defineConfig({ apps: {} })\n` })
     const refused = await loadConfig(join(commonJs, configFileName))
     assert.ok(!refused.ok)
     assert.equal(
@@ -337,7 +320,7 @@ export function stackHere(): string {
       'support/titles.ts': 'export type Title = string\n',
       'support/plain.js': 'export const shown = 1\n',
       [configFileName]: `import { hidden } from './support/plain.js'\nexport default { hidden }\n`,
-      'package.config.ts': `import { notThere } from '@rehearsal-labs/retest'\nexport default { notThere }\n`,
+      'package.config.ts': `import { notThere } from 'retest'\nexport default { notThere }\n`,
     })
     const plain = await loadConfig(join(missingValue, configFileName))
     assert.ok(!plain.ok)
@@ -557,6 +540,13 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(problems({ apps: { web: chromium({ executablePath: '' }) } }), ['apps.web.executablePath: expected a path, received ""'])
   })
 
+  test('an unknown key names the nearest key its object takes, when a typo could explain it', () => {
+    const address = 'http://127.0.0.1:4173'
+    assert.deepEqual(problems({ apps: { web: { browser: 'firefox', baseURL: address } } }), ['apps.web.baseURL: unknown key. Did you mean baseUrl?'])
+    assert.deepEqual(problems({ apps: { web: { targets: { chromium: chromium() }, baseURL: address } } }), ['apps.web.baseURL: unknown key. Did you mean baseUrl?'])
+    assert.deepEqual(problems({ apps: { web: chromium({ baseUrl: address }) }, secret: {} }), ['secret: unknown key. Did you mean secrets?'])
+  })
+
   test('app settings belong to the app, never to a target inside it', () => {
     const inside = { targets: { beta: { ...chrome({ channel: 'beta' }), baseUrl: 'http://127.0.0.1:4173', start: { command: 'x', ready: 'http://x' } } } }
     assert.deepEqual(problems({ apps: { web: inside } }), [
@@ -566,7 +556,7 @@ describe('validateConfig: what it rejects', () => {
   })
 
   test('base URLs and the start command', () => {
-    // Found in the milestone 2 review: a target with a wrong setting hid the checks of its base URL and start.
+    // A target with a wrong setting still gets the checks of its base URL and start.
     assert.deepEqual(problems({ apps: { web: { ...chromium({ baseUrl: 'localhost:3000', start: { command: ' ', ready: 'x' } }), headless: 'yes' } } }), [
       'apps.web.baseUrl: expected an http or https URL, received "localhost:3000"',
       'apps.web.start.command: expected a command, received " "',
@@ -590,7 +580,7 @@ describe('validateConfig: what it rejects', () => {
   })
 
   test('emulation: an unknown device names the nearest known one, and a screen of your own is checked', () => {
-    // Playwright's table names the devices (C-076, tests/unit/config-targets-devices.test.ts).
+    // Playwright's table names the devices (tests/unit/config-targets-devices.test.ts).
     assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 99' } } }), [
       'apps.phone.emulate: expected one of Playwright\'s devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?',
     ])
@@ -630,8 +620,8 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(at({ bypass: [] }), ['apps.web.proxy.server: missing required key'])
     assert.deepEqual(at({ server: 8080 }), ['apps.web.proxy.server: expected string, received 8080'])
     assert.deepEqual(at({ server: 'http://proxy.local:8080', bypass: 'localhost' }), ['apps.web.proxy.bypass: expected array, received "localhost"'])
-    // C-081 stays out: Playwright's username and password are each refused by name, with the raw-access sentence, and
-    // neither value is quoted.
+    // Retest signs in to no proxy: Playwright's username and password are each refused by name, with the raw-access
+    // sentence, and neither value is quoted.
     const refusedSignIn = `is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. ${rawSignIn}`
     const named = at({ server: 'http://proxy.local:8080', username: 'ada', password: 'hunter2' })
     assert.deepEqual(named, [`apps.web.proxy.username: ${refusedSignIn}`, `apps.web.proxy.password: ${refusedSignIn}`])
@@ -737,7 +727,7 @@ describe('validateConfig: what it rejects', () => {
   test('test ids, tags, states and timeouts', () => {
     assert.deepEqual(problems({ apps: webApps, testIds: { save: 1 } }), ['testIds.save: expected string, received 1'])
     assert.deepEqual(problems({ apps: webApps, testIds: 'save-task' }), ['testIds: expected object or array, received "save-task"'])
-    // C-004: the attribute test ids are read from goes into a selector, so it is a plain attribute name.
+    // The attribute test ids are read from goes into a selector, so it is a plain attribute name.
     assert.equal(loaded({ apps: webApps, testIdAttribute: 'data-test' }).testIdAttribute, 'data-test')
     assert.equal(loaded({ apps: webApps, testIdAttribute: 'data-testid' }).testIdAttribute, undefined)
     assert.equal(loaded({ apps: webApps }).testIdAttribute, undefined)
@@ -754,7 +744,7 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(problems({ apps: webApps, states: ['signed-in', 'signed-in'] }), ['states[1]: repeats states[0]'])
     assert.deepEqual(problems({ apps: webApps, timeouts: { acton: 5, test: 0, action: maxTimeout + 1 } }), [
       'timeouts.test: expected integer >= 1, received 0',
-      'timeouts.acton: unknown key',
+      'timeouts.acton: unknown key. Did you mean action?',
     ])
     assert.deepEqual(problems({ apps: webApps, timeouts: { action: maxTimeout + 1 } }), [
       `timeouts.action: expected integer <= ${maxTimeout}, received ${maxTimeout + 1}`,

@@ -11,7 +11,7 @@ import { Deadline } from '../../protocol/deadline.ts'
 import { openRegularFile, readFileSha256, readRecordText } from '../../shared/regular-file.ts'
 import { compilerErrorLines } from './compiler-errors.ts'
 import { takeInstallLock } from './lock.ts'
-import { maximumSupervisorBinaryBytes, supervisorExecutable, supervisorSourceDigest, supervisorSourceFiles, supervisorTarget, supervisorVersion } from './supervisor-pins.ts'
+import { maximumSupervisorBinaryBytes, supervisorExecutable, supervisorSourceDigest, supervisorSourceFiles, supervisorSourcePath, supervisorTarget, supervisorVersion } from './supervisor-pins.ts'
 import { checkSupervisorSource, inspectSupervisor, supervisorFolder, supervisorInstallCommand, supervisorLockPath, supervisorNoticePins, supervisorPackageRoot } from './supervisor-record.ts'
 import { probeSupervisor, readSupervisorRust, runSupervisorTool } from './supervisor-tools.ts'
 
@@ -22,7 +22,7 @@ export type SupervisorInstallOptions = {
 export type SupervisorInstallResult = { readonly ok: true; readonly action: 'installed' | 'already_installed'; readonly inspection: SupervisorInspection } | { readonly ok: false; readonly message: string; readonly stopped: boolean }
 
 /** The sentence `retest install supervisor` gives where no supervisor is needed. */
-export const supervisorNotNeeded: string = 'retest-supervisor is for Windows. On macOS and Linux Retest needs nothing installed to end what it starts.'
+const supervisorNotNeeded: string = 'retest-supervisor is for Windows. On macOS and Linux Retest needs nothing installed to end what it starts.'
 
 /**
  * Where cargo puts its output for a supervisor build: a short folder of its own in the system's temporary folder. The
@@ -32,7 +32,7 @@ export const supervisorNotNeeded: string = 'retest-supervisor is for Windows. On
  *
  * @example supervisorBuildFolder() // 'C:\\Users\\ada\\AppData\\Local\\Temp\\retest-supervisor-4120-9f2c41aa'
  */
-export function supervisorBuildFolder(): string {
+function supervisorBuildFolder(): string {
   return join(tmpdir(), `retest-supervisor-${process.pid}-${randomBytes(4).toString('hex')}`)
 }
 
@@ -94,8 +94,8 @@ async function installLocked(options: SupervisorInstallOptions, target: Supervis
   await mkdir(staging, { recursive: true })
   const source = join(staging, 'source')
   for (const file of supervisorSourceFiles) {
-    const from = join(root, ...file.path.split('/'))
-    const to = join(source, ...file.path.split('/'))
+    const from = supervisorSourcePath(root, file.path)
+    const to = supervisorSourcePath(source, file.path)
     const reading = await readRecordText(from)
     if (reading.kind !== 'text') return refuse(`${from} cannot be copied: ${reading.kind === 'missing' ? 'missing' : reading.problem}.`)
     await mkdir(dirname(to), { recursive: true })
@@ -103,7 +103,7 @@ async function installLocked(options: SupervisorInstallOptions, target: Supervis
   }
   const copiedProblem = await checkSupervisorSource(source, { signal: options.signal })
   if (copiedProblem !== undefined) return refuse(copiedProblem)
-  const args = ['build', '--release', '--locked', ...(options.offline === true ? ['--offline'] : []), '--manifest-path', join(source, 'supervisor', 'Cargo.toml'), '--target', target, '--target-dir', build]
+  const args = ['build', '--release', '--locked', ...(options.offline === true ? ['--offline'] : []), '--manifest-path', supervisorSourcePath(source, 'supervisor/Cargo.toml'), '--target', target, '--target-dir', build]
   options.report(`Building retest-supervisor ${supervisorVersion} with ${tools.rustcVersion}; Cargo.lock is pinned.`)
   const built = await run(tools.cargo, args, { env: options.env, signal: options.signal, cwd: source, timeoutMs: 30 * 60_000, environment: { RUSTC: tools.rustc, CARGO_TARGET_DIR: build } })
   const afterProblem = await checkSupervisorSource(source, { signal: options.signal })
@@ -125,7 +125,7 @@ async function installLocked(options: SupervisorInstallOptions, target: Supervis
   if (hash.kind === 'other') return refuse(hash.problem)
   if (hash.kind !== 'file') return refuse('The built supervisor cannot be checked as a regular file.')
   for (const file of supervisorSourceFiles.filter((file) => file.path === 'LICENSE' || file.path === 'supervisor/NOTICES')) {
-    const read = await readRecordText(join(root, ...file.path.split('/')))
+    const read = await readRecordText(supervisorSourcePath(root, file.path))
     if (read.kind !== 'text') return refuse(`The pinned licence ${file.path} cannot be read.`)
     await writeFile(join(staging, file.path === 'LICENSE' ? 'LICENSE' : 'THIRD-PARTY-NOTICES.txt'), read.text, { flag: 'wx' })
   }

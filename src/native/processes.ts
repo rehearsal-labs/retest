@@ -236,6 +236,14 @@ export type OwnedProcessOptions = {
 // can hold what XCTest named its typing activities by.
 const temporaryDeletionWaitMs = terminationGraceMs + 1000
 
+// One exit listener runs every native last-resort hook, in the order added, since a run may keep many alive at once.
+const nativeExitHooks = new Set<() => void>()
+const runExitHooks = (): void => { for (const hook of nativeExitHooks) hook() }
+/** The hooks that run as this process exits, as `onExit` added them and until `offExit` takes them out. */
+export const exitHooks: ReadonlySet<() => void> = nativeExitHooks
+export const onExit = (hook: () => void): void => { if (nativeExitHooks.size === 0) process.on('exit', runExitHooks); nativeExitHooks.add(hook) }
+export const offExit = (hook: () => void): void => { if (nativeExitHooks.delete(hook) && nativeExitHooks.size === 0) process.off('exit', runExitHooks) }
+
 /**
  * A long-running process this run started, such as the xcodebuild that hosts an executor, as the leader of a process
  * group of its own with its output in a log file. An exit hook ends only freshly verified recorded pids, and deletes
@@ -311,7 +319,7 @@ export class OwnedProcess {
         catch (error) { this.#problems.push(`Could not delete the executor's temporary output: ${redact(errorMessage(error))}`) }
       }
     }
-    if ((options.temporaryFolders?.length ?? 0) > 0) process.on('exit', removeNow)
+    if ((options.temporaryFolders?.length ?? 0) > 0) onExit(removeNow)
     this.#processExited = new Promise((resolve) => {
       child.once('exit', (code, signal) => { this.#exit = { code, signal }; resolve({ code, signal }) })
       child.once('error', () => resolve({ code: 127, signal: null }))
@@ -326,7 +334,7 @@ export class OwnedProcess {
         void this.#group.whenGone(temporaryDeletionWaitMs).then(() => Promise.all((options.temporaryFolders ?? []).map((folder) => rm(folder, { recursive: true, force: true, maxRetries: 2 })))).catch((error: unknown) => {
           this.#problems.push(`Could not delete the executor's temporary output: ${redact(errorMessage(error))}`)
         }).then(() => {
-          process.off('exit', removeNow)
+          offExit(removeNow)
           resolve({ code, signal })
         })
       })
@@ -420,10 +428,10 @@ class GroupGuard {
     child.once('close', () => { this.#outputClosed = true; void this.release() })
     this.#lastResort = () => {
       // An exit hook cannot wait, so this reading blocks; it never signals an unrecorded pid or a numeric group.
-      this.#owner?.signalNow('SIGKILL')
+      this.#owner?.signal('SIGKILL')
     }
     if (this.#owner !== undefined) {
-      process.on('exit', this.#lastResort)
+      onExit(this.#lastResort)
       this.#hooked = true
     }
   }
@@ -536,7 +544,7 @@ class GroupGuard {
     if (!this.#hooked || !this.#exited) return
     if (await this.remains()) return
     if (!this.#hooked) return
-    process.off('exit', this.#lastResort)
+    offExit(this.#lastResort)
     clearInterval(this.#tracking)
     this.#hooked = false
   }
@@ -868,7 +876,7 @@ export function groupPresence(pgid: number): 'present' | 'absent' | { readonly u
  * that ended and was given to another process is left alone. `ps` runs without the hidden variables, as every tool
  * does. Meant for an exit hook, which needs synchronous readings.
  *
- * @example process.on('exit', () => killRecordedNow(runnerApps, tools))
+ * @example onExit(() => killRecordedNow(runnerApps, tools))
  */
 export function killRecordedNow(records: Iterable<RecordedProcess>, tools: Pick<NativeTools, 'ps' | 'hiddenVariables'>): void {
   for (const record of records) {

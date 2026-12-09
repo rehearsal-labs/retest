@@ -13,7 +13,7 @@ import { runChecks } from '../../src/cli/doctor/checks.ts'
 import { buildEngines, buildFolder, buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, environmentVariable, findPin, inspectBuild, inspectBuilds, pinnedBuilds, pinRefusal, recordFile, unpinnedMessage } from '../../src/cli/install/builds.ts'
 import { checkNativeTarget, checkScreenRecording } from '../../src/cli/install/doctor-rows.ts'
 import { chrome, chromium } from '../../src/config/define.ts'
-import { folderChecksum, nativePins, pinKey } from '../../src/native/executors.ts'
+import { checkXcode, folderChecksum, nativePins, pinKey } from '../../src/native/executors.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
 import { unixOnly } from '../support/platform-skip.ts'
@@ -418,10 +418,12 @@ describe('build records, cache inspection, and doctor checks', () => {
     const mac: LoadedNativeTarget = { name: 'macos', platform: 'macos', appPath }
 
     describe("doctor's row for a native target", () => {
-      test('names the executor built in the cache and the app, says it starts nothing, and names a damaged one with its fix', async () => {
+      const fakeShells = { skip: unixOnly('the fake Xcode tools are shell scripts') }
+
+      test('names the executor built in the cache and the app, says it starts nothing, and names a damaged one with its fix', fakeShells, async (t) => {
         const { home, folders } = temporaryCache()
         const pin = standInExecutorPin('mac2')
-        const options = { platform: 'mac-arm64' as const, pins: [pin] }
+        const options = { platform: 'mac-arm64' as const, pins: [pin], tools: (await fakeTools(t)).tools }
         const request = { app: 'desk', subject: "{ platform: 'macos' }", target: mac, env: homeEnvironment(home) }
         assert.deepEqual(await checkNativeTarget(request, options), { group: 'desk', subject: "{ platform: 'macos' }", ok: false, text: "WebDriverAgentMac (appium-mac2-driver) 4.3.6 is not built in Retest's cache", fix: 'Run npx retest install mac2 to build it from its pinned commit; otherwise the first run builds it.' })
         const folder = await writeExecutorStandIn(folders, pin)
@@ -433,17 +435,31 @@ describe('build records, cache inspection, and doctor checks', () => {
         assert.deepEqual(await checkNativeTarget(request, options), { group: 'desk', subject: "{ platform: 'macos' }", ok: false, text: `WebDriverAgentMac (appium-mac2-driver) 4.3.6 in ${folder} does not match its record: ${join(folder, 'licenses/Stand-in-LICENSE.txt')} is missing.`, fix: `Remove ${folder} and run npx retest install mac2 again; a macOS runner built again needs its permissions granted again.` })
       })
 
-      test('reads WebDriverAgent for an iOS simulator app, and says why there is nothing to read without a cache or a pin', async () => {
+      test('reads WebDriverAgent for an iOS simulator app, and says why there is nothing to read without a cache or a pin', fakeShells, async (t) => {
         const { home, folders } = temporaryCache()
         const pin = standInExecutorPin('webdriveragent')
         const request = { app: 'phone', subject: 'phone', target: iphone, env: homeEnvironment(home) }
         const folder = await writeExecutorStandIn(folders, pin)
-        const row = await checkNativeTarget(request, { platform: 'mac-arm64', pins: [pin] })
+        const row = await checkNativeTarget(request, { platform: 'mac-arm64', pins: [pin], tools: (await fakeTools(t)).tools })
         assert.equal(row.ok, true)
         assert.equal(row.detail, folder)
         assert.match(row.text, /^WebDriverAgent 16\.13\.6 built in Retest's cache/)
         assert.deepEqual(await checkNativeTarget({ ...request, env: {} }, { platform: 'mac-arm64', pins: [pin] }), { group: 'phone', subject: 'phone', ok: false, text: `${cacheVariable()} is not set to an absolute folder, so Retest has no cache to read the WebDriverAgent 16.13.6 build from.` })
         assert.deepEqual(await checkNativeTarget(request, { platform: 'linux-x64', pins: [pin] }), { group: 'phone', subject: 'phone', ok: false, text: 'Retest builds the webdriveragent executor only on macOS arm64, and this machine is Linux x64, so the target ios-simulator of the app phone cannot start.' })
+      })
+
+      test('refuses an Xcode the run refuses, in the run\'s words, though the executor is built', fakeShells, async (t) => {
+        const { home, folders } = temporaryCache()
+        const fake = await fakeTools(t)
+        await fake.configure({ xcodeBuild: '28A100' })
+        for (const [engine, target] of [['webdriveragent', iphone], ['mac2', mac]] as const) {
+          const refusal = await checkXcode(fake.tools, nativePins.toolchain, engine)
+          assert.match(refusal.ok ? '' : refusal.failure.message, /this Mac has Xcode 26\.5 \(28A100\)\..+ Install Xcode .+ and select it with xcode-select\.$/)
+          const pin = standInExecutorPin(engine)
+          await writeExecutorStandIn(folders, pin)
+          const request = { app: 'app', subject: 'app', target, env: homeEnvironment(home) }
+          assert.deepEqual(await checkNativeTarget(request, { platform: 'mac-arm64', pins: [pin], tools: fake.tools }), { group: 'app', subject: 'app', ok: false, text: refusal.ok ? '' : refusal.failure.message })
+        }
       })
     })
 

@@ -12,7 +12,6 @@ import { dirname, join } from 'node:path'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../driver/contract.ts'
 import { ElectronLaunchError } from '../driver/electron.ts'
 import { BrowserError } from '../driver/browser-error.ts'
-import { emulationFor } from '../config/devices.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { slug } from '../protocol/run-folder.ts'
 import { withoutCredentials } from '../protocol/url.ts'
@@ -42,7 +41,7 @@ export type ReadyTarget = { browser: OwnedBrowser; runtime: WebRuntimeIdentity; 
 export type Opened<T> = { ok: true; value: T } | { ok: false; failure: Failure }
 
 /**
- * A browser as an app target first used it. The info names no app or target in milestone 1's mode. When a target's
+ * A browser as an app target first used it. The info names no app or target in the single-app mode. When a target's
  * tests are spread over several browsers, the first says how many in `instances`, and each further one its number
  * in `instance`, from 2.
  */
@@ -267,7 +266,7 @@ export class BrowserPool {
 
   /**
    * A browser of the target launched for one test with raw Playwright access alone, never one another test
-   * shares: the test's process joins it, and would see every page of a shared one (probe A5). Only the Playwright
+   * shares: the test's process joins it, and would see every page of a shared one. Only the Playwright
    * driver's browsers can be shared, so a target it does not run is refused by name. It is told as the target's browser
    * is, with a log of its own. The caller closes it with `closeOwn` as its test ends; the pool closes it with the rest
    * should the run end first.
@@ -302,7 +301,7 @@ export class BrowserPool {
       if (this.#closing === undefined && this.#own.has(browser)) this.#options.onLost(browser, reason)
     })
     this.#announceOwn(app, plan, browser, id)
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const context = contextOf(plan)
     const runtime = webRuntimeIdentity(browser, plan.engine ?? 'chromium')
     return { ok: true, value: { browser, runtime, ...(emulation === undefined ? {} : { emulation }), ...(plan.target.proxy === undefined ? {} : { proxy: plan.target.proxy }), ...(context === undefined ? {} : { context }) } }
@@ -398,7 +397,7 @@ export class BrowserPool {
       return { ok: false, failure: launched?.failure ?? failure('setup_failed', 'The browser was closed.') }
     }
     const { browser } = launched
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const context = contextOf(plan)
     this.#announce(app, plan, browser, instance)
     return { ok: true, key, ...(engine === undefined ? {} : { engine }), ...(emulation === undefined ? {} : { emulation }), ...(target.proxy === undefined ? {} : { proxy: target.proxy }), ...(context === undefined ? {} : { context }) }
@@ -425,10 +424,10 @@ export class BrowserPool {
     const playwright = await import('../driver/playwright/index.ts')
     const engine = engineOf(driver.target)
     const headless = this.#options.headless && driver.target.headless
-    // Chrome and Edge start from Playwright's channels, where each installs (C-168).
+    // Chrome and Edge start from Playwright's channels, where each installs.
     const channel = playwrightChannel(driver.target)
     const executablePath = channel === undefined && 'executablePath' in driver.target ? driver.target.executablePath : undefined
-    // A device by name is Playwright's, with Playwright's sizes (C-076).
+    // A device by name is Playwright's, with Playwright's sizes.
     const device = typeof driver.target.emulate === 'string' ? await namedDevice(playwright, app.name, driver.target) : undefined
     if (device !== undefined && !device.ok) return device
     const key = JSON.stringify(['playwright', engine, executablePath ?? channel ?? null, headless, driver.target.emulate ?? null, instance])
@@ -633,7 +632,7 @@ export class BrowserPool {
   #announce(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, instance: number): void {
     const { target, build: readBuild } = plan
     const { product, version, userAgent, pid, executablePath } = browser
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const device = typeof target.emulate === 'string' ? { device: target.emulate } : {}
     const proxy = target.proxy === undefined ? {} : { proxy: recordedProxy(target.proxy) }
     const described: TargetInfo = { name: target.name, ...(emulation === undefined ? {} : { emulation }), ...device, ...proxy }
@@ -653,7 +652,7 @@ export class BrowserPool {
   #announceOwn(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, id: string): void {
     const { target, build: readBuild } = plan
     const { product, version, userAgent, pid, executablePath } = browser
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const device = typeof target.emulate === 'string' ? { device: target.emulate } : {}
     const proxy = target.proxy === undefined ? {} : { proxy: recordedProxy(target.proxy) }
     const described: TargetInfo = { name: target.name, ...(emulation === undefined ? {} : { emulation }), ...device, ...proxy }
@@ -680,13 +679,13 @@ export function engineOf(target: WebTarget): WebEngine {
 }
 
 // What a target's pages emulate in the browser that serves them: one of Playwright's devices, or the target's own screen.
-function emulationOf({ target, device }: BrowserPlan, browser: OwnedBrowser): Emulation | undefined {
+function emulationOf({ target, device }: BrowserPlan): Emulation | undefined {
   if (device !== undefined) return device.emulation
   const { emulate } = target
   if (emulate === undefined) return undefined
   // The plan reads every device by name from Playwright's table, and fails setup for a name it does not hold.
   if (typeof emulate === 'string') throw new Error(`The pool planned no device for ${JSON.stringify(emulate)}.`)
-  return emulationFor(emulate, browser.version)
+  return { ...emulate, viewport: { ...emulate.viewport } }
 }
 
 // A target's context settings, with the screen of the Playwright device it names when it gives no screen of its own.

@@ -5,7 +5,7 @@ import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { SupervisedProcess } from '../../src/shared/process-supervisor.ts'
-import type { TaskApp, TaskAppOptions } from '../../fixtures/task-app/server.ts'
+import type { TaskApp, TaskAppOptions } from '../fixtures/task-app/server.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { after, before } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { startTaskApp } from '../../fixtures/task-app/server.ts'
+import { startTaskApp } from '../fixtures/task-app/server.ts'
 import { groupAlive } from '../../src/driver/playwright/runtime.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
@@ -110,7 +110,7 @@ export async function openPage(t: TestContext, browser: OwnedBrowser, baseUrl?: 
 }
 
 // An action as the runner sends it: the look before it, and, on a page with a touch screen, a click as a tap, which the
-// runner asks of the page itself (R7, review finding 2).
+// runner asks of the page itself (R7).
 function act(page: OwnedPage, command: BrowserCommand, timeoutMs: number): Promise<CommandResult> {
   return sendAction(page, command, timeoutMs)
 }
@@ -123,8 +123,11 @@ export async function openApp(t: TestContext, options?: TaskAppOptions): Promise
 
 export type Pages = { url: string; posts(path: string): number }
 
-/** `hold` gives a promise each page request waits for before it is answered, as a slow or silent server would. */
-export type ServeOptions = { hold?: () => Promise<void> }
+/**
+ * `hold` gives a promise each page request waits for before it is answered, as a slow or silent server would.
+ * `cacheControl` replaces the pages' `no-store`, for a page a browser's cache may keep.
+ */
+export type ServeOptions = { hold?: () => Promise<void>; cacheControl?: string }
 
 /** Serves fixed HTML at each path, counts POST requests by path, and never finishes a response to `/hang`. */
 export async function servePages(t: TestContext, pages: Record<string, string>, options: ServeOptions = {}): Promise<Pages> {
@@ -142,7 +145,7 @@ export async function servePages(t: TestContext, pages: Record<string, string>, 
       return
     }
     const html = pages[path]
-    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': options.cacheControl ?? 'no-store' })
     response.end(html ?? 'Not found')
   })
   server.listen(0, '127.0.0.1')

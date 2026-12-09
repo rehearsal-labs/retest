@@ -3,7 +3,7 @@ import type { Failure } from '../protocol/failures.ts'
 // What a driver tells the runner of a page's made-up responses: how a route's change reached the page, and a route's
 // answer the driver did not serve.
 
-/** How a route's change reached the page: the route is in place, or how many went, or why nothing changed. */
+/** How a route's removal reached the page: how many routes went, or why nothing changed. */
 export type RouteRemoval = { readonly ok: true; readonly removed: number } | { readonly ok: false; readonly failure: Failure }
 
 /**

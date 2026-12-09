@@ -24,7 +24,7 @@ export class StoppedBetweenKeys extends Error {
 }
 
 /** One run of typing key by key: the characters, the guard's word between them, and how each goes. */
-export type KeyByKey = {
+type KeyByKey = {
   readonly characters: readonly string[]
   readonly between: Between
   readonly call: Call
@@ -56,7 +56,7 @@ export async function typeKeyByKey({ characters, between, call, pauseMs, send }:
 }
 
 /** Where the typing went, for its failure: the element as the test named it, or the page's keyboard. */
-export type TypedWhere = {
+type TypedWhere = {
   readonly into: string | undefined
   /** A secret by its placeholder, whose length is never told; plain text by how many characters it has. */
   readonly text: { readonly secret: string } | { readonly characters: number }

@@ -20,7 +20,7 @@ export type Attempt = { readonly command: string; readonly timeoutMs: number; re
  * What is known as the error arrives: why the page is gone, when the driver saw it go, and the signal that stops the
  * command.
  */
-export type ErrorContext = Attempt & { readonly lost?: string | undefined; readonly signal?: AbortSignal | undefined }
+type ErrorContext = Attempt & { readonly lost?: string | undefined; readonly signal?: AbortSignal | undefined }
 
 // The words Playwright 1.65.1 uses when the page, its context or its browser has gone before or during a call.
 const closedWords = /Target page, context or browser has been closed|Target closed|Target crashed|Page crashed|page crashed|Browser has been closed|browser has disconnected|Browser closed|Connection closed|has been disconnected/
@@ -59,8 +59,21 @@ export function navigationErrorText(error: unknown): string {
   return playwrightErrorText(error).replace(/ at \S+$/, '')
 }
 
+// What each engine says when nothing accepts the connection (docs/compatibility): Chromium and Firefox name it, and
+// WebKit says it could not connect, in other words on macOS, Windows and Linux.
+const refusedWords = /^net::ERR_CONNECTION_REFUSED$|^NS_ERROR_CONNECTION_REFUSED$|^Could not connect to (?:the )?server\.?$|^Could not connect to .+: Connection refused$/
+
 /**
- * A refusal a lane decides where it does not know the words of the command it stops, such as a look that finds a
+ * Whether a navigation error's own words (`navigationErrorText`) say that nothing accepted the connection, on any engine.
+ *
+ * @example connectionRefused('Could not connect to the server.') // true
+ */
+export function connectionRefused(errorText: string): boolean {
+  return refusedWords.test(errorText)
+}
+
+/**
+ * A refusal the driver decides where it does not know the words of the command it stops, such as a look that finds a
  * frame's element is no frame: thrown through the command, and worded by `failureFromPlaywright` with the command's
  * own words and whether its input went.
  */
@@ -171,7 +184,7 @@ export function timedOut({ command, timeoutMs, inputSent }: Attempt): Failure {
  *
  * @example pinGone("click getByTestId('save')", false).details // { stale: true, inputSent: false }
  */
-export function pinGone(command: string, inputSent: boolean): Failure {
+function pinGone(command: string, inputSent: boolean): Failure {
   if (inputSent) return { class: 'outcome_unknown', message: `Retest began to ${command}, then the page removed its element, so it cannot tell whether that took effect.`, details: { inputSent: true } }
   return { class: 'not_actionable', message: `Could not ${command}: the page removed the element the look before it found as Retest came to act, so Retest sent nothing.`, details: { stale: true, inputSent: false } }
 }

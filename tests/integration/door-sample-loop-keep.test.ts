@@ -13,8 +13,7 @@ import { agentVariables } from '../../src/cli/agent-detection.ts'
 import { isPlainObject, parse } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { closeAnswerSchema, listAnswerSchema } from '../../src/session/wire.ts'
-import { errorCode } from '../../src/shared/error-code.ts'
-import { answersAt, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { answersAt, browserGone, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
@@ -35,7 +34,7 @@ const commandWithinMs = 180_000
 const cardholder = 'Ada Canary 93f1'
 const engine = engineUnderTest()
 
-const bannerSource = `import { expect, test } from '@rehearsal-labs/retest'
+const bannerSource = `import { expect, test } from 'retest'
 
 test('pays with the cookie banner open', async ({ page }) => {
   await page.goto('/')
@@ -51,7 +50,7 @@ test('pays with the cookie banner open', async ({ page }) => {
 })
 `
 
-const greenSource = `import { expect, test } from '@rehearsal-labs/retest'
+const greenSource = `import { expect, test } from 'retest'
 
 test('shows the lamps', async ({ page }) => {
   await page.goto('/')
@@ -70,21 +69,21 @@ function shopFiles(): Record<string, string> {
     if (statSync(file).isFile()) files[path.split(sep).join('/')] = readFileSync(file, 'utf8')
   }
   const config = files['retest.config.ts'] ?? ''
-  assert.ok(config.includes("import { chrome, defineConfig } from '@rehearsal-labs/retest'") && config.includes('  apps: {\n'), 'the shop config is as this test reads it')
+  assert.ok(config.includes("import { chrome, defineConfig } from 'retest'") && config.includes('  apps: {\n'), 'the shop config is as this test reads it')
   files['retest.config.ts'] = engine.name === 'chromium' ? withSecret(config) : onEngine()
   return { ...files, [bannerTest]: bannerSource, [greenTest]: greenSource }
 }
 
 function withSecret(config: string): string {
   return config
-    .replace("import { chrome, defineConfig } from '@rehearsal-labs/retest'", "import { chrome, defineConfig, env } from '@rehearsal-labs/retest'")
+    .replace("import { chrome, defineConfig } from 'retest'", "import { chrome, defineConfig, env } from 'retest'")
     .replace('  apps: {\n', "  secrets: { cardholder: env('SHOP_CARDHOLDER') },\n  apps: {\n")
 }
 
 function onEngine(): string {
   const settings = 'baseUrl, viewport: { width: 1280, height: 800 }, start: { command: `node server.ts --port ${port}`, ready: `${baseUrl}/` }'
   return [
-    "import { defineConfig, env } from '@rehearsal-labs/retest'",
+    "import { defineConfig, env } from 'retest'",
     '',
     "const port = process.env['SHOP_PORT'] ?? '4310'",
     'const baseUrl = `http://127.0.0.1:${port}`',
@@ -103,7 +102,7 @@ function lineOf(files: Readonly<Record<string, string>>, file: string, text: str
 async function shopProject(t: TestContext, files: Readonly<Record<string, string>>, prefix = 'retest-door-'): Promise<Shop> {
   const folder = await scratchFolder(t, prefix)
   await writeFiles(folder, files)
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const port = await freePort()
@@ -210,17 +209,6 @@ function answerOf<T>(command: Command, schema: Schema<T>): T {
   const read = parse(schema, printed['answer'])
   assert.ok(read.ok, read.ok ? '' : JSON.stringify(read.issues))
   return read.value
-}
-
-function browserGone(pid: number): boolean {
-  if (isRunning(pid)) return false
-  if (process.platform === 'win32') return true
-  try {
-    process.kill(-pid, 0)
-    return false
-  } catch (error) {
-    return errorCode(error) === 'ESRCH'
-  }
 }
 
 function holderPid(shop: Shop): number | undefined {

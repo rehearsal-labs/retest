@@ -12,8 +12,8 @@ import { notSupported } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
 // Browsers and targets: a page's browser context settings beside its screen, proxy and saved state, by
-// Playwright's names (C-082); Playwright's devices by name (C-076); and a new viewport size on an open page (C-163). A
-// page with no viewport of its own keeps Playwright's, 1280 by 720, on every engine and whether it shows or not (C-077):
+// Playwright's names; Playwright's devices by name; and a new viewport size on an open page. A
+// page with no viewport of its own keeps Playwright's, 1280 by 720, on every engine and whether it shows or not:
 // nothing here sets one. HTTP credentials always go to one origin (R1), which the runner gives; a header, a client
 // certificate, a HAR, a video or a trace of Playwright's is never asked for.
 
@@ -68,8 +68,7 @@ export function browsersOpenFailure(error: unknown, settings: ContextSettings | 
 
 /**
  * The screen of one of Playwright's devices by its name, as the page emulates it, with the size `window.screen` reads,
- * or undefined when Playwright has no device of that name. Playwright's sizes and user agent hold, also for the four
- * names Retest's own table shares.
+ * or undefined when Playwright has no device of that name.
  *
  * @example await playwrightDevice('Pixel 7') // { emulation: { viewport: { width: 412, height: 839 }, deviceScaleFactor: 2.625, touch: true, isMobile: true, userAgent: '…' }, screen: { width: 412, height: 915 } }
  */
@@ -96,7 +95,7 @@ function screenOf(device: object): { readonly width: number; readonly height: nu
 }
 
 /** One of Playwright's devices as a page emulates it: its screen, and the size `window.screen` reads, when it gives one. */
-export type PlaywrightDevice = { readonly emulation: Emulation; readonly screen?: { readonly width: number; readonly height: number } }
+type PlaywrightDevice = { readonly emulation: Emulation; readonly screen?: { readonly width: number; readonly height: number } }
 
 /**
  * The name of Playwright's device closest to `name`, when it is close enough to be a typo, for a refusal that suggests it.

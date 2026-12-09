@@ -419,8 +419,8 @@ describe('redaction', () => {
       assert.deepEqual([tested?.failure?.message, tested?.cleanupFailures?.[0]?.message], ['saw {{password}}', '{{password}} stayed'])
     })
 
-    // Found by the milestone 2 verification: a page that put the value in its address wrote it percent-encoded, and
-    // the redactor knew only the value as typed.
+    // A page that puts the value in its address writes it percent-encoded, and the redactor must know more than the
+    // value as typed.
     test('hides a value in every form a URL gives it, and never a look-alike that decodes to something else', () => {
       const redactor = taught({ password: "it's a p@ss word/2" })
       const cases = [
@@ -437,6 +437,16 @@ describe('redaction', () => {
       }
       assert.equal(redactor.redact("it's a p@ss word/3 and it%27s+a+p%40ss+word%2F3"), "it's a p@ss word/3 and it%27s+a+p%40ss+word%2F3", 'another value stays')
       assert.equal(taught({ token: 'abcd-1234_ok' }).redact('abcd-1234_ok abcd%2D1234_ok'), '{{token}} abcd%2D1234_ok', 'only the forms a URL writes')
+    })
+
+    // Playwright's ARIA tree joins a value's whitespace, writes it in double
+    // quotes, escaped, when YAML needs them, and single-quotes a key whose name holds ': '.
+    test('hides a value in every form an ARIA tree writes it', () => {
+      const redactor = taught({ token: 'x: "y" \\ z', note: ' line one\n line  two ', name: `it's: "q"` })
+      const tree = String.raw`- textbox "Token": "x: \"y\" \\ z"
+- textbox "Note": line one line two
+- 'button "it''s: \"q\""'`
+      assert.equal(redactor.redact(tree), `- textbox "Token": "{{token}}"\n- textbox "Note": {{note}}\n- 'button "{{name}}"'`)
     })
 
     test('hides a value written into an address, in the navigation event, the page URL of an action and a check, and the addresses of apps', () => {
@@ -589,7 +599,7 @@ describe('redaction', () => {
       })
     })
 
-    test("phase D's locator texts are free text in every step and in every locator a step holds: a description, alt text, a title, XPath and a filter's text", () => {
+    test("locator texts are free text in every step and in every locator a step holds: a description, alt text, a title, XPath and a filter's text", () => {
       const redactor = taught({ password: 'hunter2' })
       const locator: LocatorRecipe = {
         by: 'or',
@@ -729,6 +739,29 @@ describe('redaction', () => {
       const slow = { class: 'timeout' as const, message: 'slow' }
       assert.equal(new Redactor().redactFailure(slow), slow)
     })
+
+    test('redacts Basic auth base64 tokens carrying a registered secret, with no false positives', () => {
+      const redactor = taught({ password: 'hunter2', short: 'pass' })
+      // "bob:hunter2" shifts base64 byte alignment so base64("hunter2") is not even a substring.
+      const bob = Buffer.from('bob:hunter2').toString('base64')
+      const alice = Buffer.from('alice:hunter2').toString('base64')
+      const guest = Buffer.from('alice:guest').toString('base64')
+      const placeholderOnly = Buffer.from('alice:{{short}}').toString('base64')
+      assert.equal(bob.includes(Buffer.from('hunter2').toString('base64')), false)
+      assert.equal(redactor.redact(`Basic ${bob}`), 'Basic {{password}}')
+      assert.equal(redactor.redact(`Authorization: Basic ${alice}`), 'Authorization: Basic {{password}}')
+      assert.equal(redactor.redact(`basic ${bob}`), 'basic {{password}}')
+      assert.equal(redactor.redact(`{"authorization":"Basic ${alice}"}`), '{"authorization":"Basic {{password}}"}')
+      assert.equal(redactor.redact(`Basic ${guest}`), `Basic ${guest}`, 'a Basic token with no secret stays untouched')
+      assert.equal(redactor.redact(`Basic ${placeholderOnly}`), `Basic ${placeholderOnly}`, 'a placeholder is not treated as a secret')
+      assert.equal(redactor.redact(redactor.redact(`Basic ${bob}`)), 'Basic {{password}}', 'idempotent')
+      const look = redactor.redactPageLook({
+        url: 'https://app.test/',
+        title: 'App',
+        requests: [{ method: 'GET', url: 'https://app.test/api', headers: { authorization: `Basic ${bob}` }, status: 200 }],
+      })
+      assert.equal(look.requests?.[0]?.headers['authorization'], 'Basic {{password}}')
+    })
   })
 
   describe('a look at the page', () => {
@@ -750,6 +783,22 @@ describe('redaction', () => {
       redactor.learn('token', 'tok-5512')
       const look = redactor.redactPageLook({ url: 'https://app.test/?a=tok-55', title: 'Hi tok-5', cut: ['url', 'title'] })
       assert.deepEqual(look, { url: 'https://app.test/?a=', title: 'Hi', cut: ['url', 'title'] })
+    })
+
+    test("each request's address, header values and body are redacted, and a cut body keeps back a tail that may begin a value", () => {
+      const redactor = new Redactor()
+      redactor.learn('token', 'tok-5512')
+      const cut = `{"a":"${'x'.repeat(65530)}tok-55…`
+      const look = redactor.redactPageLook({
+        url: 'https://app.test/',
+        title: 'App',
+        requests: [
+          { method: 'POST', url: 'https://app.test/api/tok-5512?key=tok-5512', headers: { authorization: 'Bearer tok-5512', accept: '*/*' }, body: '{"token":"tok-5512"}', status: 201 },
+          { method: 'POST', url: 'https://app.test/api', headers: {}, body: cut },
+        ],
+      })
+      assert.deepEqual(look.requests?.[0], { method: 'POST', url: 'https://app.test/api/{{token}}?key={{token}}', headers: { authorization: 'Bearer {{token}}', accept: '*/*' }, body: '{"token":"{{token}}"}', status: 201 })
+      assert.equal(look.requests?.[1]?.body?.slice(-11), 'x{{token}}…')
     })
   })
 

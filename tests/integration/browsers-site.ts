@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 
-// Lane D5's site for the browser context settings: a page that reads back each setting into an element of its own, a
+// The site for the browser context settings: a page that reads back each setting into an element of its own, a
 // page behind HTTP authentication, a service worker to register, and a page that keeps a record in IndexedDB. It
 // counts the requests to each path and notes whether each came with credentials, so a case can see what reached it.
 

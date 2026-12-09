@@ -11,10 +11,10 @@ import { isMissingFile } from '../../shared/error-code.ts'
 import { checkFileIdentity, readFileSha256, readRecordText } from '../../shared/regular-file.ts'
 import { rustAtLeast } from './media-tools.ts'
 import { readSupervisorRecord, supervisorFolder } from './supervisor-locate.ts'
-import { maximumSupervisorBinaryBytes, maximumSupervisorSourceBytes, minimumSupervisorRust, supervisorExecutable, supervisorSourceDigest, supervisorSourceFiles, supervisorTarget, supervisorVersion } from './supervisor-pins.ts'
+import { maximumSupervisorBinaryBytes, maximumSupervisorSourceBytes, minimumSupervisorRust, supervisorExecutable, supervisorSourceDigest, supervisorSourceFiles, supervisorSourcePath, supervisorTarget, supervisorVersion } from './supervisor-pins.ts'
 
 export type { SupervisorEnvironment, SupervisorRecord } from './supervisor-locate.ts'
-export { locateSupervisor, supervisorFolder, supervisorInstallCommand } from './supervisor-locate.ts'
+export { supervisorFolder, supervisorInstallCommand } from './supervisor-locate.ts'
 
 export type SupervisorInspection = {
   readonly engine: 'supervisor'; readonly version: string; readonly target: SupervisorTarget
@@ -37,7 +37,7 @@ export async function checkSupervisorSource(root: string, options: FileReadContr
   const deadline = options.deadline ?? new Deadline(15_000, { signal: options.signal })
   const hash = createHash('sha256')
   for (const file of supervisorSourceFiles) {
-    const path = join(root, ...file.path.split('/'))
+    const path = supervisorSourcePath(root, file.path)
     const reading = await readFileSha256(path, { maximumBytes: maximumSupervisorSourceBytes, deadline, ...(options.signal === undefined ? {} : { signal: options.signal }) })
     if (reading.kind !== 'file') return reading.kind === 'other' ? reading.problem : `${path} is missing. Reinstall the Retest package with its supervisor source and notices.`
     if (reading.sha256 !== file.sha256) return `${path} has SHA-256 ${reading.sha256}, not the pinned ${file.sha256}. Reinstall the Retest package; cargo was not run.`

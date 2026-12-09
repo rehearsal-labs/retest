@@ -24,7 +24,7 @@ Both take no arguments.
 Passing a parameter fails collection and points to `test.beforeEach()` or `test.afterEach()`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 let seeded = ''
 
@@ -65,7 +65,7 @@ Retest sets up a fixture the first time a test or hook names it in `{ ... }`.
 Code after `await use(value)` runs after `afterEach` hooks, last set up first, even when a test fails.
 
 ```ts runnable
-import { expect, test as base } from '@rehearsal-labs/retest'
+import { expect, test as base } from 'retest'
 
 type TaskForm = { save(title: string): Promise<void> }
 
@@ -106,17 +106,17 @@ test('saves a task through a fixture', async ({ form, page }) => {
 Available on `page`, frames and locators (chaining narrows matches inside the parent match):
 
 - `getByTestId(id | RegExp)`: exact match on `data-testid` (or `testIdAttribute`), or `RegExp` search (web only).
-- `getByRole(role, { name?, exact?, description?, checked?, disabled?, expanded?, includeHidden?, level?, pressed?, selected? })`: extra options beyond `name` and `exact` are web only. Table rows match by joined cell text.
-- `getByLabel(text | RegExp, { exact? })`: form controls and labelled file inputs.
-- `getByText(text | RegExp, { exact? })`: innermost elements matching text (skips `script`, `style`, `template`, `noscript`).
-- `getByPlaceholder(text | RegExp, { exact? })`: matches the `placeholder` attribute.
-- `getByAltText(text | RegExp, { exact? })` and `getByTitle(text | RegExp, { exact? })`: web only.
-- `locator(selector, { has?, hasNot?, hasText?, hasNotText? })`: plain CSS or XPath (`//`, `..`, `xpath=`). Filter options are web only.
-- `filter({ has?, hasNot?, hasText?, hasNotText?, visible? })`, `and(other)`, `or(other)`: web only; nested one level deep, same page and frame.
+- `getByRole(role, { name?, exact?, ignoreCase?, description?, checked?, disabled?, expanded?, includeHidden?, level?, pressed?, selected? })`: extra options beyond `name`, `exact` and `ignoreCase` are web only. Table rows match by joined cell text.
+- `getByLabel(text | RegExp, { exact?, ignoreCase? })`: form controls and labelled file inputs.
+- `getByText(text | RegExp, { exact?, ignoreCase? })`: innermost elements matching text (skips `script`, `style`, `template`, `noscript`).
+- `getByPlaceholder(text | RegExp, { exact?, ignoreCase? })`: matches the `placeholder` attribute.
+- `getByAltText(text | RegExp, { exact?, ignoreCase? })` and `getByTitle(text | RegExp, { exact?, ignoreCase? })`: web only.
+- `locator(selector, { has?, hasNot?, hasText?, hasNotText?, ignoreCase? })`: plain CSS or XPath (`//`, `..`, `xpath=`). Filter options are web only.
+- `filter({ has?, hasNot?, hasText?, hasNotText?, ignoreCase?, visible? })`, `and(other)`, `or(other)`: web only; nested one level deep, same page and frame.
 - `first()`, `last()`, `nth(index)`: negative index counts from the end.
 - `page.frame(locator)` and `frameLocator(selector)`: look inside an `<iframe>` or `<frame>` (nestable).
 
-Matching rules (R9): strings trim whitespace, collapse internal whitespace runs to one space, and match whole and case-sensitive unless `exact: false`. `RegExp` searches anywhere in the trimmed text and cannot be paired with `exact`. Every finder traverses open shadow roots automatically; closed shadow roots stay unreachable.
+Matching rules (R9): strings drop zero-width spaces and soft hyphens, trim whitespace and collapse internal whitespace runs to one space. They match the whole text in the same case. `exact: false` matches a part, and `ignoreCase: true` any case; pass both for a part in any case. In a filter, `ignoreCase` reads `hasText` and `hasNotText`. A `RegExp` searches anywhere in the trimmed text and takes neither option. Every finder traverses open shadow roots automatically; closed shadow roots stay unreachable.
 
 ## Actions and pointer options
 
@@ -263,9 +263,11 @@ A plain password typed without `secret()` reads as itself. A locator may hold a 
 - `page.dialog(action, { timeout? })` returns `{ type, message, defaultValue, accept(text?), dismiss() }`.
 - `page.popup(action, { timeout? })` returns a new `Page` handle (`popup.close()` closes it).
 - `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download', { timeout? })`: arm before the triggering action; predicates refused under R6.
-- `page.route(pattern, answer)`, `page.unroute(pattern)`, `page.unrouteAll()`, `page.context().route/unroute/unrouteAll()`:
+- `page.route(pattern, answer, { method? })`, `page.unroute(pattern)`, `page.unrouteAll()`, `page.context().route/unroute/unrouteAll()`:
   - `pattern`: Playwright glob (relative paths resolve against `baseUrl`), `RegExp` or `URLPattern`.
   - `answer`: `{ status?, headers?, contentType?, body? }` or `{ abort }` (`aborted`, `accessdenied`, `addressunreachable`, `blockedbyclient`, `blockedbyresponse`, `connectionaborted`, `connectionclosed`, `connectionfailed`, `connectionrefused`, `connectionreset`, `failed`, `internetdisconnected`, `namenotresolved`, `timedout`).
+  - `method`: one HTTP method, such as `'POST'`, in any case. The route answers that method alone. A request of another method goes on as if the route were not there.
+- `expect(page).toHaveSent(request)` and `expect(page.context()).toHaveSent(request)` check the requests the page, or every page of the context, sent since it opened ([Matchers](matchers.md)).
 
 ## Secrets and inboxes
 
@@ -280,7 +282,7 @@ Each names why when helpful, names the Retest alternative, and ends with `Raw Pl
 Refusals on `test`, `test.describe` and `test.step` read `<owner>.<member>() is not in Retest` with any alternative and no raw-access line.
 Refusals on `page.on()`, `page.once()` and `page.off()` use `Refused: R8 nothing-unasked` and point to `page.waitForEvent()` and raw access.
 
-- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest`, `waitForResponse`, `routeWebSocket`, `routeFromHAR`, `setContent`, `setExtraHTTPHeaders`, `touchscreen` (taps without naming an element; use `locator.tap()`), `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `pdf`, `screenshot`, `opener`, `content`, `innerHTML` (HTML can hide typed secrets; use `toHaveText()`), `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.; selector-string reads work).
+- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest` and `waitForResponse` (use `expect(page).toHaveSent()`), `routeWebSocket`, `routeFromHAR`, `setContent`, `setExtraHTTPHeaders`, `touchscreen` (taps without naming an element; use `locator.tap()`), `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `pdf`, `screenshot`, `opener`, `content`, `innerHTML` (HTML can hide typed secrets; use `toHaveText()`), `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.; selector-string reads work).
 - **Locator:** `evaluate`, `evaluateAll`, `evaluateHandle`, `elementHandle`, `elementHandles`, `highlight`, `screenshot`, `type`, `innerHTML` (use `toHaveText()`), `dispatchEvent`, `drop`, `contentFrame`, `page`.
 - **Frame locator:** `first`, `last`, `nth`, `owner`.
 - **Context:** `pages`, `clock` (not in Retest; use `page.clock` or raw access), `setExtraHTTPHeaders`, `grantPermissions`, `clearPermissions`, `routeFromHAR`, `routeWebSocket`, `addInitScript`, `exposeFunction`, `exposeBinding`, `on`/`once`/`off`, `newPage`, `close`, `tracing`.

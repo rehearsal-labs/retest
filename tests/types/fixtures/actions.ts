@@ -1,5 +1,5 @@
 import type { Same } from './support/same.ts'
-import { expect, test, type Locator, type OptionChoice, type Page, type ScrollDelta } from '@rehearsal-labs/retest'
+import { expect, test, type Locator, type OptionChoice, type Page, type ScrollDelta } from 'retest'
 
 // select, check, uncheck and scroll. What the types cannot see, such as an empty list or a delta of 0, is refused when
 // the test runs.
@@ -26,7 +26,7 @@ test('chooses, ticks and scrolls', async ({ page }) => {
   await page.getByTestId('terms').scroll({ x: -40.5, y: 1200 })
   await page.scroll({ y: maybeY })
   await page.scroll({ x: 120 })
-  // Playwright's forms of selectOption, which resolves with the values chosen (C-020).
+  // Playwright's forms of selectOption, which resolves with the values chosen.
   const chosenValues: string[] = await country.selectOption({ label: 'Canada' })
   await country.selectOption('ca')
   await page.getByLabel('Remember me').setChecked(true)

@@ -10,18 +10,15 @@ import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './er
 import { ownPart, ownPartIn } from './joined-selector.ts'
 
 // The page's text for host checks, read where the page cannot change the answer. A finder registered with
-// `contentScript` runs in Playwright's own world on all three engines (probe A1): the page's scripts share the document
+// `contentScript` runs in Playwright's own world on all three engines: the page's scripts share the document
 // with it, but not one function, so replacing `innerText`, `includes` or `JSON.parse` in the page changes nothing it
-// reads. One query answers every question of a reading in one task of the page, as Retest 0.5.2's `readPage` did, so
+// reads. One query answers every question of a reading in one task of the page, so
 // every answer comes from the same moment: whether the document has a body, whether its visible text holds
 // each query, and its title. Only those answers leave the page, as the text of an element the finder makes and never
 // puts in the document; the text itself never does.
 
-// Made once per process, so no test's string can name the finder.
-const finderName = `retest_page_reading_${randomBytes(8).toString('hex')}`
-
-/** The name of the page reading's selector engine in this process. */
-export const pageReadingEngineName: string = finderName
+/** The name of the page reading's selector engine, made once per process, so no test's string can name it. */
+export const pageReadingEngineName: string = `retest_page_reading_${randomBytes(8).toString('hex')}`
 
 /**
  * The finder, as Playwright evaluates it in its own world of every document a query reaches. Its selector is the
@@ -69,7 +66,7 @@ const answerSchema = s.object({ body: s.boolean(), found: s.array(s.boolean()), 
 export function pageReadingSelector(queries: readonly TextQuery[]): string {
   const asked = { queries: queries.map((query) => ({ text: query.text, ignoreCase: query.ignoreCase })) }
   const body = encodeURIComponent(JSON.stringify(asked)).replace(/[!'()*~]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
-  return ownPart(finderName, body)
+  return ownPart(pageReadingEngineName, body)
 }
 
 /** Reads a reading's answer, as the finder wrote it, for `asked` questions; anything else is refused, never read in part. */
@@ -90,7 +87,7 @@ const registered = new WeakMap<Playwright, Promise<void>>()
 export function registerPageReading(library: Playwright): Promise<void> {
   let registering = registered.get(library)
   if (registering === undefined) {
-    registering = library.selectors.register(finderName, { content: pageReadingSource }, { contentScript: true })
+    registering = library.selectors.register(pageReadingEngineName, { content: pageReadingSource }, { contentScript: true })
     registered.set(library, registering)
   }
   return registering
@@ -131,6 +128,6 @@ export async function readPageText(session: PageSession, queries: readonly TextQ
 
 // Every question of a reading, answered by one query in Playwright's own world of the main frame's document.
 async function readAll(session: PageSession, call: Call, queries: readonly TextQuery[]): Promise<ReadingAnswer> {
-  const text = await call.within(ownPartIn(session.page, finderName, pageReadingSelector(queries)).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  const text = await call.within(ownPartIn(session.page, pageReadingEngineName, pageReadingSelector(queries)).textContent({ timeout: call.deadline.commandTimeoutMs }))
   return readingAnswer(text, queries.length)
 }

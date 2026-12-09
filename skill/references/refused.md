@@ -19,7 +19,7 @@ Every refusal starts with the rule's id and ends with what to do:
 A warning keeps the test green. Retest does not accept that test as proof, so the run fails:
 
     Warning: R2 must-check
-    There are no checks in this test.
+    No check ran in this test.
     Add an expect() on the page for what the person should see at the end.
 
 - "There are no checks": the test checks nothing. Add an `expect` on the page.

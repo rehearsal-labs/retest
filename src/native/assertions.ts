@@ -9,12 +9,12 @@ import type { NativeReference } from './session.ts'
 import { hostTime } from '../api/run-time.ts'
 import { pollDelay } from '../assertions/look-until.ts'
 import { observedItemLimit } from '../protocol/commands.ts'
-import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs } from '../protocol/deadline.ts'
 import { truncateText } from '../protocol/failures.ts'
 import { locatorCheck, oneLabelNote } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
-import { unverifiedSentence } from './actionability.ts'
+import { overSentence, unverifiedSentence } from './actionability.ts'
 import { checkedReading, describeElement, enabledReading, fieldTypes, labelAsText, locate, platformName, readValue, selectedReading, textReading, valueReading, visibilityReading } from './locators.ts'
 import { nullableText } from '../assertions/check-loop.ts'
 
@@ -146,7 +146,7 @@ function platformRefusal(record: NativeCheckRecord, matches: readonly NativeElem
  * the attribute it is read from, or an iOS field's value equals its placeholder, which an empty field and one holding
  * that text both give. Such a check passes in neither direction, and fails naming which.
  */
-export function unjudged(record: NativeCheckRecord, matches: readonly NativeElement[], recipe: LocatorRecipe, platform: NativeKind): Failure | undefined {
+function unjudged(record: NativeCheckRecord, matches: readonly NativeElement[], recipe: LocatorRecipe, platform: NativeKind): Failure | undefined {
   const locator = describeLocator(recipe)
   if (record.matcher === 'toBeHidden' && record.not !== true) {
     const unseen = matches.slice(0, observedItemLimit).find((element) => visibilityReading(element, platform).kind === 'unreported')
@@ -263,7 +263,7 @@ export async function pollNative(options: NativePollOptions): Promise<NativeAsse
   })
   for (;;) {
     const waitToEndMs = deadline.waitToEndMs
-    const delay = smallestBudget(pollDelay(attempts), waitToEndMs)
+    const delay = Math.min(pollDelay(attempts), waitToEndMs)
     if (delay > 0) await sleep(delay, signal).catch(() => undefined)
     if (delay > 0 && delay === waitToEndMs) {
       while (!deadline.reached && !signal.aborted) await sleep(deadline.waitToEndMs, signal).catch(() => undefined)
@@ -295,7 +295,8 @@ function lookedTooLong(check: LocatorCheck, recipe: LocatorRecipe, last: NativeL
     const step = observation?.emptyStep === undefined ? undefined : describeEmptyStep(recipe, observation.emptyStep)
     const located = last === undefined ? undefined : locate(last.tree, recipe)
     const unverified = located?.ok === true && located.unverified !== undefined ? ` ${unverifiedSentence(located.unverified, platform)}` : ''
-    return { class: 'not_found', message: `${locator} matched no element.${step === undefined ? '' : ` ${step}`}${unverified} ${looked}`, details }
+    const over = last === undefined ? '' : overSentence(last.tree)
+    return { class: 'not_found', message: `${locator} matched no element.${step === undefined ? '' : ` ${step}`}${unverified}${over} ${looked}`, details }
   }
   if (check.single && observation.count > 1) return { class: 'ambiguous', message: `${locator} matched ${observation.count} elements, and ${check.matcher} needs exactly one. ${looked}`, details }
   const [element] = last?.matches ?? []

@@ -25,7 +25,7 @@ import { endedPid } from './native-fake-tools.ts'
 import { fakeMediaStarter, recordProject } from './runner-recording-fakes.ts'
 
 describe('recording in a run', () => {
-  const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, secret, test } from 'retest'
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -55,7 +55,7 @@ test('types a secret and fails', async ({ page }) => {
 `
 
   function config(block = ''): string {
-    return `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    return `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
@@ -261,7 +261,7 @@ export default defineConfig({
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/tasks.retest.ts': tests })
     const missing = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: fakeMediaStarter({ refuse: 'spawn ENOENT' }).start })
     const required = tempProject({ 'retest.config.ts': config('recording: { record: true, required: true },'), 'tests/tasks.retest.ts': tests })
-    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], media: { executable: '/missing/ffmpeg' }, startMedia: fakeMediaStarter({ refuse: 'spawn /missing/ffmpeg ENOENT' }).start })
+    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], startMedia: fakeMediaStarter({ refuse: 'spawn /missing/ffmpeg ENOENT' }).start })
 
     test("keeps every test's outcome and names the missing evidence on each", () => {
       for (const run of [missing, strict]) {
@@ -289,7 +289,7 @@ export default defineConfig({
   })
 
   describe('a passing run that requires evidence it cannot have', async () => {
-    const passing = `import { expect, test } from '@rehearsal-labs/retest'
+    const passing = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -312,15 +312,15 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  describe('a media process that crashes during a test', async () => {
-    const two = `import { expect, test } from '@rehearsal-labs/retest'
+  describe('a recording lost during a test', async () => {
+    const two = `import { expect, test } from 'retest'
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 test('first', async ({ page }) => {
   await page.goto('/')
   await pause(100)
-  await page.getByTestId('task-title').fill('crash now')
+  await page.getByTestId('task-title').fill('lose it')
   await pause(100)
   await expect(page.getByTestId('save-task')).toBeVisible()
 })
@@ -338,7 +338,7 @@ test('second', async ({ page }) => {
       startMedia: media.start,
       fake: {
         onCommand: (command) => {
-          if (command.kind === 'fill' && command.value === 'crash now') media.started[0]?.crash()
+          if (command.kind === 'fill' && command.value === 'lose it') media.started[0]?.recordings[0]?.lose()
         },
       },
     })
@@ -350,23 +350,19 @@ test('second', async ({ page }) => {
       assert.equal(run.result.exitCode, 0)
     })
 
-    test('names the lost recording, and the next test records on a new process', () => {
+    test('names the lost recording, and the next test records on the same process', () => {
       assert.equal(first?.recordings?.[0]?.status, 'unavailable')
-      assert.equal(first?.recordings?.[0]?.gaps[0]?.code, 'media_process_lost')
-      const lost = eventsOfType(run.events, 'media.lost')
-      assert.equal(lost.length, 1)
-      assert.deepEqual({ recordings: lost[0]?.recordings, restart: lost[0]?.restart }, { recordings: 1, restart: true })
-      assert.equal(media.started.length, 2)
+      assert.equal(first?.recordings?.[0]?.gaps[0]?.code, 'recording_lost')
+      assert.equal(media.started.length, 1)
       assert.equal(second?.recordings?.[0]?.status, 'complete')
-      assert.deepEqual(eventsOfType(run.events, 'media.started').map((event) => event.media.start), [1, 2])
-      assert.equal(eventsOfType(run.events, 'media.closed').length, 2, 'both processes were confirmed closed')
+      assert.equal(eventsOfType(run.events, 'media.closed').length, 1)
       assert.deepEqual(run.result.evidenceStatus?.attempts, { complete: 1, partial: 0, unavailable: 1, notRequested: 0 })
       assert.deepEqual(rebuildRecordedResult(run.events), run.written)
     })
   })
 
   describe('a wedged media process', async () => {
-    const one = `import { expect, test } from '@rehearsal-labs/retest'
+    const one = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -394,7 +390,7 @@ test('saves a task', async ({ page }) => {
   })
 
   describe('an interrupted run that records', async () => {
-    const slow = `import { test } from '@rehearsal-labs/retest'
+    const slow = `import { test } from 'retest'
 
 test('waits', async ({ page }) => {
   await page.goto('/')
@@ -428,7 +424,7 @@ test('waits', async ({ page }) => {
   })
 
   describe('leftovers of a killed run', async () => {
-    const one = `import { expect, test } from '@rehearsal-labs/retest'
+    const one = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -500,8 +496,8 @@ test('saves a task', async ({ page }) => {
 
   test('two attempts of the same test in one run preserve both recordings', async () => {
     const root = tempProject({
-      'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({ apps: { web: { baseUrl: 'http://127.0.0.1:4173', targets: { first: chromium({ executablePath: '/fake/chrome' }), second: chromium({ executablePath: '/fake/chrome' }) } } }, recording: { record: true } })`,
-      'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('same test',async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})`,
+      'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({ apps: { web: { baseUrl: 'http://127.0.0.1:4173', targets: { first: chromium({ executablePath: '/fake/chrome' }), second: chromium({ executablePath: '/fake/chrome' }) } } }, recording: { record: true } })`,
+      'tests/one.retest.ts': `import { expect,test } from 'retest'; test('same test',async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})`,
     })
     const media = fakeMediaStarter()
     const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: media.start })
@@ -522,7 +518,7 @@ test('saves a task', async ({ page }) => {
   })
 
   test('interruption before recording starts emits no fabricated recording or media process', async () => {
-    const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/one.retest.ts': `import {test} from '@rehearsal-labs/retest'; test('one',async({page})=>{await page.goto('/')})` })
+    const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/one.retest.ts': `import {test} from 'retest'; test('one',async({page})=>{await page.goto('/')})` })
     const media = fakeMediaStarter()
     const controller = new AbortController()
     controller.abort('SIGINT')
@@ -580,13 +576,13 @@ describe('session evidence references', () => {
   })
 
   describe('in a run from a config, each app’s screenshot names its own session', async () => {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { owner: chromium({ baseUrl: 'http://127.0.0.1:4173' }), member: chromium({ baseUrl: 'http://127.0.0.1:4173' }) },
 })
 `
-    const tests = `import { expect, test } from '@rehearsal-labs/retest'
+    const tests = `import { expect, test } from 'retest'
 
 test('shares a task', { apps: ['owner', 'member'] }, async ({ owner }) => {
   await expect(owner.getByTestId('hidden-note')).toBeVisible()

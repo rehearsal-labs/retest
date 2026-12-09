@@ -165,7 +165,7 @@ export class AgentHost {
   readonly #hidden: readonly string[]
   readonly #ownRedactor = new Redactor()
   readonly #declaredSecrets: AgentSecrets | undefined
-  // Each owner's own hiding (C-113): the values its sessions read and typed, and the host's, so a placeholder never
+  // Each owner's own hiding: the values its sessions read and typed, and the host's, so a placeholder never
   // tells one owner that a text is another owner's secret. `#allValues` hides every owner's values in what no owner
   // reads, such as the browsers' logs.
   readonly #owners = new Map<string, { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined }>()
@@ -414,7 +414,7 @@ export class AgentHost {
     const launcher = 'channel' in target ? channelLauncher(target.channel) : (standIns.get(this)?.[engine] ?? driverLaunchers[engine])
     this.#logs += 1
     const logFile = join(this.#logFolder, `agent-${name}-${this.#logs}.log`)
-    const options = { executablePath: 'channel' in target ? target.channel : target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#allValues.redact(text), redactStream: () => this.#allValues.stream() }
+    const options = { executablePath: 'channel' in target ? target.channel : target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#allValues.redact(text) }
     let starting: Promise<OwnedBrowser>
     try {
       starting = Promise.resolve(launcher(options, timeoutMs))
@@ -596,7 +596,7 @@ function targetProblems(name: string, target: unknown): string[] {
 }
 
 // An option an agent meets left out is named with why and what to use instead; "unknown key" is left for a name that
-// is nobody's (C-109, C-115, C-118).
+// is nobody's.
 function keyProblem(label: string, key: string, leftOut: Readonly<Record<string, LeftOut>>): string {
   const named = Object.hasOwn(leftOut, key) ? leftOut[key] : undefined
   return named === undefined ? `${label}: unknown key` : leftOutLine(label, named)
@@ -662,7 +662,7 @@ function definedTimeouts(timeouts: Partial<AgentTimeouts> | undefined): Partial<
  *
  * @example const own = new TeachingRedactor(all); own.learn('password', 'hunter2'); all.redact('hunter2') // '{{password}}'
  */
-export class TeachingRedactor extends Redactor {
+class TeachingRedactor extends Redactor {
   readonly #also: Redactor
 
   constructor(also: Redactor) {

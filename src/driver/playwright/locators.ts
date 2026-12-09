@@ -8,10 +8,10 @@ import { pinnedTo } from './finders-identity.ts'
 import { frameScope, stepIn } from './finders.ts'
 import { checkJoined } from './joined-selector.ts'
 
-// The one entry point every lane uses to turn a locator recipe into Playwright locators. It checks the recipe as the
-// parent does, finds the frame the recipe names, and builds one step after another, each inside the elements the step
-// before it kept. How a single step becomes a Playwright finder, and how frames are found, is the finders lane's, in
-// finders.ts; this file only composes them, and only the foundation changes it. The building is written over any
+// The one entry point every part of the driver uses to turn a locator recipe into Playwright locators. It checks the
+// recipe as the parent does, finds the frame the recipe names, and builds one step after another, each inside the
+// elements the step before it kept. How a single step becomes a Playwright finder, and how frames are found, is in
+// finders.ts; this file only composes them. The building is written over any
 // locator type with Playwright's finders, so a test can follow it with no browser.
 
 /** The options Playwright's `getByRole` takes. */
@@ -72,14 +72,14 @@ export type StepContext<L> = { readonly dialect: LocatorDialect | undefined; rea
 export type LocatedStep<L = Locator> = { readonly kept: L; readonly matched: L; readonly pick: LocatorPick | undefined }
 
 /** A recipe as locators of one type: the whole recipe's locator, and each of its steps in order; or why there is none. */
-export type LocatedIn<L> = { readonly ok: true; readonly locator: L; readonly steps: readonly LocatedStep<L>[] } | { readonly ok: false; readonly failure: Failure }
+type LocatedIn<L> = { readonly ok: true; readonly locator: L; readonly steps: readonly LocatedStep<L>[] } | { readonly ok: false; readonly failure: Failure }
 
 /** A recipe as Playwright locators. */
 export type Located = LocatedIn<Locator>
 
 /**
  * Builds the Playwright locator a recipe names on `page`, or the failure that refuses the recipe: a recipe the parent
- * refuses as `usage`, or a part the finders lane has not built yet, by name.
+ * refuses as `usage`.
  *
  * @example locate(page, { by: 'role', role: 'button', name: 'Save' }) // { ok: true, locator: page.getByRole('button', { name: 'Save', exact: true }), steps }
  */
@@ -95,9 +95,7 @@ export function locate(page: Page, recipe: LocatorRecipe): Located {
 export function locateIn<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): LocatedIn<L> {
   const problem = locatorProblem(recipe)
   if (problem !== undefined) return { ok: false, failure: problem }
-  const framed = frameScope(scope, recipe)
-  if (!framed.ok) return framed
-  return { ok: true, ...buildSteps(framed.scope, recipe, scope) }
+  return { ok: true, ...buildSteps(frameScope(scope, recipe), recipe, scope) }
 }
 
 /**
@@ -147,7 +145,7 @@ function isFinder(step: LocatorStep): boolean {
  *
  * @example stepEngines({ by: 'filter', hasText: 'Milk', visible: true }, undefined) // ['internal:has-text', 'retest-look-…']
  */
-export function stepEngines(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
+function stepEngines(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
   switch (step.by) {
     case 'testId':
       return ['internal:testid']

@@ -54,14 +54,6 @@
   "overrides": [
     {
       "files": [
-        "proofs/**/*.ts"
-      ],
-      "rules": {
-        "unicorn/no-invalid-fetch-options": "off"
-      }
-    },
-    {
-      "files": [
         "tests/**/*.test.ts"
       ],
       "plugins": [
@@ -77,12 +69,11 @@
     "node_modules/**",
     ".retest/**",
     ".claude/**",
-    "fixtures/**",
+    "tests/fixtures/**",
     "examples/**",
-    "media/**",
-    "supervisor/**",
+    "crates/supervisor/**",
     "coverage/**",
     "tests/types/fixtures/**",
-    "site/**"
+    "docs/**"
   ]
 }

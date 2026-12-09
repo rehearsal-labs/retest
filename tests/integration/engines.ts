@@ -19,7 +19,7 @@ export type EngineName = 'chromium' | 'firefox' | 'webkit'
  * How a test launches an engine's browser: where its log goes, whether it shows, and how its output is redacted when a
  * test asks. The engine knows its executable.
  */
-export type EngineLaunch = Pick<LaunchOptions, 'logFile' | 'headless' | 'redact' | 'redactStream'>
+export type EngineLaunch = Pick<LaunchOptions, 'logFile' | 'headless' | 'redact'>
 
 /**
  * One engine as the integration tests use it. `launch` starts its browser for a test that drives the driver directly.
@@ -87,6 +87,15 @@ export function engineUnderTest(): TestEngine {
   const found = Object.entries(engines).find(([name]) => name === named)?.[1]
   if (found === undefined) throw new Error(`RETEST_TEST_ENGINE names ${JSON.stringify(named)}, and the integration tests have no such engine: ${Object.keys(engines).join(', ')}.`)
   return found
+}
+
+/**
+ * The engine of that name, whatever RETEST_TEST_ENGINE says.
+ *
+ * @example engineNamed('webkit').label // 'WebKit'
+ */
+export function engineNamed(name: EngineName): TestEngine {
+  return engines[name]
 }
 
 /**

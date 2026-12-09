@@ -4,14 +4,12 @@ import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { app, chrome, chromium, defineConfig, electron, env, firefox, webkit } from '../../src/config/define.ts'
-import { deviceNames, emulationFor } from '../../src/config/devices.ts'
+import { deviceNames } from '../../src/config/devices.ts'
 import { agentDeviceTarget, describeAndroidDevice, nativeRuntimeKey } from '../../src/config/native-targets.ts'
 import { playwrightDeviceNames } from '../../src/config/playwright-devices.ts'
 import { validateConfig } from '../../src/config/validate.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { resetPolicyFor } from '../../src/native/reset-policy.ts'
-import { emulationSchema } from '../../src/protocol/emulation.ts'
-import { parse } from '../../src/protocol/schema.ts'
 import { attemptRefusal, targetDriver } from '../../src/runner/target-drivers.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 
@@ -61,7 +59,7 @@ describe('agent-device targets', () => {
       assert.equal(agentDeviceTarget(target)?.driver, 'agent-device')
       assert.equal(nativeRuntimeKey(target), 'iPhone 17 (26.5)')
       assert.equal(resetPolicyFor('ios-simulator', 'agent-device').contract.appData, 'reset')
-      assert.match(resetPolicyFor('ios-simulator', 'agent-device').cleared.map((item) => item.how).join(' '), /agent-device's runner app/)
+      assert.match(resetPolicyFor('ios-simulator', 'agent-device').notIsolated.map((item) => item.state).join(' '), /agent-device's XCTest runner/)
     })
 
     test('an environment and diagnostics are refused by name, since agent-device launches with arguments only', () => {
@@ -132,8 +130,8 @@ describe('agent-device targets', () => {
   })
 })
 
-// Lane D5: a browser target's context settings by Playwright's names (C-082), Playwright's devices by name on the
-// Playwright driver (C-076), and the options Retest refuses by name, read from a config.
+// A browser target's context settings by Playwright's names, Playwright's devices by name on the Playwright driver, and
+// the options Retest refuses by name, read from a config.
 describe('browser context settings and device names', () => {
   const baseUrl = 'http://127.0.0.1:4173'
 
@@ -303,51 +301,25 @@ describe('browser context settings and device names', () => {
 })
 
 describe('devices', () => {
-  test('the table has the four devices the plan names', () => {
+  test('the list has the four device names', () => {
     assert.deepEqual([...deviceNames], ['Pixel 9', 'Galaxy S24', 'iPhone 17', 'iPad Pro 11'])
   })
 
   // TouchDeviceName is every device name; this keeps that type honest.
-  test('every device has a touch screen and a mobile layout, in portrait', () => {
+  test("every named device has a touch screen and a mobile layout, in portrait, in Playwright's table", async () => {
+    const { devices } = await loadPlaywright()
     for (const name of deviceNames) {
-      const emulation = emulationFor(name, '154.0.7195.41')
-      assert.equal(parse(emulationSchema, emulation).ok, true, name)
-      assert.equal(emulation.touch, true, name)
-      assert.equal(emulation.isMobile, true, name)
-      assert.ok(emulation.viewport.height > emulation.viewport.width, name)
-      assert.ok(emulation.deviceScaleFactor >= 1, name)
+      const device = devices[name]
+      assert.ok(device !== undefined, name)
+      assert.equal(device.hasTouch, true, name)
+      assert.equal(device.isMobile, true, name)
+      assert.ok(device.viewport.height > device.viewport.width, name)
     }
   })
-
-  test('an Android device says it runs the browser own major version of Chrome', () => {
-    for (const name of ['Pixel 9', 'Galaxy S24'] as const) {
-      assert.match(emulationFor(name, '154.0.7195.41').userAgent ?? '', /\(Linux; Android 10; K\).* Chrome\/154\.0\.0\.0 Mobile Safari\/537\.36$/)
-    }
-    assert.match(emulationFor('Pixel 9', '153').userAgent ?? '', /Chrome\/153\.0\.0\.0 /)
-    assert.match(emulationFor('Pixel 9', 'unknown').userAgent ?? '', /Chrome\/unknown\.0\.0\.0 /)
-  })
-
-  test('an Apple device keeps its own Safari user agent', () => {
-    assert.match(emulationFor('iPhone 17', '154.0.1.2').userAgent ?? '', /^Mozilla\/5\.0 \(iPhone; .* Mobile\/15E148 Safari\/604\.1$/)
-    assert.match(emulationFor('iPad Pro 11', '154.0.1.2').userAgent ?? '', /^Mozilla\/5\.0 \(Macintosh; .* Safari\/605\.1\.15$/)
-  })
-
-  test('a screen of the config own is used as it is, and a copy is returned each time', () => {
-    const own = { viewport: { width: 800, height: 600 }, deviceScaleFactor: 1, touch: false, isMobile: false }
-    const emulation = emulationFor(own, '154.0.0.0')
-    assert.deepEqual(emulation, own)
-    assert.notEqual(emulation, own)
-    assert.notEqual(emulation.viewport, own.viewport)
-    assert.equal('userAgent' in emulation, false, 'without a user agent the browser keeps its own')
-    const first = emulationFor('Pixel 9', '154')
-    first.viewport.width = 1
-    assert.equal(emulationFor('Pixel 9', '154').viewport.width, 412)
-  })
-
 })
 
-// Lane D5 (C-076): the typed list of Playwright's devices is the table of the Playwright release Retest runs, so a
-// config's device name is checked as it is written and as it loads, and Retest's own four names are among them.
+// The typed list of Playwright's devices is the table of the Playwright release Retest runs, so a config's device name
+// is checked as it is written and as it loads, and Retest's own four names are among them.
 describe('Playwright devices table', () => {
   test("the list of Playwright's devices is the table of the Playwright release Retest runs, in its order", async () => {
     const { devices } = await loadPlaywright()
@@ -459,7 +431,7 @@ describe('Electron targets', () => {
         },
       })
       assert.deepEqual(message.sort(), [
-        'apps.desktop.appPth: unknown key',
+        'apps.desktop.appPth: unknown key. Did you mean appPath?',
         'apps.desktop.emulate: unknown key',
         'apps.desktop.headless: unknown key',
         'apps.desktop.proxy: unknown key',
@@ -477,7 +449,7 @@ describe('Electron targets', () => {
       ])
     })
 
-    test('arguments that would take the debugging pipe or the data folder away from Retest, naming the switch alone', () => {
+    test('arguments that would take the debugging port or the data folder away from Retest, naming the switch alone', () => {
       const lines = problems({
         apps: {
           desktop: electron({
@@ -489,8 +461,8 @@ describe('Electron targets', () => {
       })
       assert.deepEqual(lines, [
         'apps.desktop.args[1]: Retest gives the app its data folder: set userDataDir instead of --user-data-dir',
-        'apps.desktop.args[2]: Retest drives the app over a debugging pipe of its own, so the app takes no --remote-debugging-port',
-        'apps.desktop.args[3]: Retest drives the app over a debugging pipe of its own, so the app takes no --remote-debugging-pipe',
+        'apps.desktop.args[2]: Playwright starts the app with a debugging port of its own, so the app takes no --remote-debugging-port',
+        'apps.desktop.args[3]: Playwright starts the app with a debugging port of its own, so the app takes no --remote-debugging-pipe',
         'apps.desktop.args[4]: Retest gives the app its data folder: set userDataDir instead of --user-data-dir',
       ])
       assert.equal(lines.join('\n').includes('/home/someone'), false, 'no message quotes the value an argument carries')
@@ -499,7 +471,7 @@ describe('Electron targets', () => {
     test('switches that open a port or keep a cache folder Retest does not guard, while logging, net log, tracing, crash dump, diagnostic and V8 log switches are allowed', () => {
       const families = {
         inspector: "Retest starts the app's inspector itself and keeps its address from every other program",
-        origins: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it',
+        origins: 'Playwright drives the app over a debugging port of its own, which no page may reach',
         cache: "Retest keeps the app's cache in the data folder it removes",
       }
       const refused: readonly (readonly [string, keyof typeof families, string])[] = [

@@ -5,7 +5,7 @@ import { variantKey } from '../protocol/variant.ts'
 /**
  * A file's results in the order its tests are declared, each test's runs in the order of its variants: the order
  * collection lists them in, so `result.json` and a result rebuilt from the events agree, whatever order the attempts
- * ran or were recorded in. `variants` false is milestone 1's mode, whose results have no variant.
+ * ran or were recorded in. `variants` false is the single-app mode, whose results have no variant.
  *
  * @example inDeclarationOrder(record.tests, file.tests, config.variants)
  */

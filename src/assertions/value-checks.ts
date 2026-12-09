@@ -61,7 +61,7 @@ export function sameCheck(expected: unknown): ValueCheck {
 
 /**
  * Why `check` does not compare `actual` at all, as its refusal by name, or undefined when it compares it: a value whose
- * equality Playwright Test would decide on its own keys alone, such as an instance of a class (C-051, equality.ts).
+ * equality Playwright Test would decide on its own keys alone, such as an instance of a class (equality.ts).
  *
  * @example notComparedBy(equalCheck(new Point(1, 2)), new Point(1, 2)) // 'toEqual does not compare an instance of Point in Retest: …'
  */
@@ -80,7 +80,7 @@ export function equalCheck(expected: unknown): ValueCheck {
   return deepCheck('toEqual', expected, equalComparison, looseDifference)
 }
 
-/** Passes when the value equals `expected` under `strictComparison`, as Playwright Test's `toStrictEqual` (C-050). */
+/** Passes when the value equals `expected` under `strictComparison`, as Playwright Test's `toStrictEqual`. */
 export function strictEqualCheck(expected: unknown): ValueCheck {
   return deepCheck('toStrictEqual', expected, strictComparison, strictDifference)
 }
@@ -131,7 +131,7 @@ export function containCheck(expected: unknown): ValueCheck {
   }
 }
 
-/** Passes when an array or another iterable holds an item equal to `expected` under `equalComparison` (C-050). */
+/** Passes when an array or another iterable holds an item equal to `expected` under `equalComparison`. */
 export function containEqualCheck(expected: unknown): ValueCheck {
   const written = formatValue(expected)
   const holds = (actual: unknown): boolean => (itemsOf(actual) ?? []).some((item) => looseDifference(item, expected) === undefined)

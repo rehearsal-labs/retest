@@ -22,22 +22,14 @@ function stats(overrides: Partial<CaptureStats> = {}): CaptureStats {
 
 function ended(status: Ended['status'], received = 0): Ended {
   return {
-    type: 'ended',
-    recordingId: 'rec-1',
     identity: { ...recordingIdentity },
     status,
     message: status === 'ok' ? 'The video is written.' : `The recording ended ${status}.`,
     frames: { received, shown: received, superseded: 0, dropped: 0, outOfOrder: 0, outOfRange: 0, undecodable: 0, duplicate: 0, unprocessed: 0, resized: 0 },
-    framesBeforeFirst: 0,
     gaps: [],
     gapsShortened: 0,
-    endClipped: false,
     outputFrames: received,
     durationUs: 0,
-    bytesReceived: 0,
-    bytesToEncoder: 0,
-    queue: { peakFrames: 0, peakBytes: 0, saturated: 0 },
-    captureGaps: [],
     captureGapsReported: 0,
     evidence: status === 'ok' ? { status: 'complete', reasons: [] } : { status: 'unavailable', reasons: [status] },
     frameMapEntries: 0,
@@ -47,24 +39,17 @@ function ended(status: Ended['status'], received = 0): Ended {
 }
 
 const started: Started = {
-  type: 'started',
   recordingId: 'rec-1',
   identity: { ...recordingIdentity },
   route: 'decoded',
   codec: 'h264',
   container: 'mp4',
-  encoder: 'libx264',
-  encoderVersion: '9.0.2',
   encoderPid: 4242,
   path: '/tmp/rec-1.mp4',
   width: 800,
   height: 600,
   fps: 10,
-  queueFrames: 60,
-  queueBytes: 64 * 1024 * 1024,
-  maxGapMs: 10_000,
   maxDurationMs: 2000,
-  stallMs: 10_000,
 }
 
 /** A recording that keeps what it was sent and answers each frame as `outcome` says. */
@@ -121,7 +106,7 @@ class FakeRecording implements RecordingTarget {
   }
 }
 
-/** A media process that starts the one recording it is given, or answers as told. */
+/** A recorder that starts the one recording it is given, or answers as told. */
 class FakeMedia implements MediaRecorder {
   readonly starts: StartRecording[] = []
   readonly #answer: () => Promise<{ kind: 'started'; recording: RecordingTarget } | { kind: 'ended'; ended: Ended }>
@@ -381,7 +366,7 @@ describe('recordSource names the recording and every frame, and reports what cap
     const source = new FakeSource()
     const media = new FakeMedia(() => Promise.reject(new RangeError('the identity’s runId is empty')))
     const report = await recordSource(source, media, options(new AbortController().signal, { runId: '' }))
-    assert.deepEqual([report.status, report.reason], ['not_started', 'The media process started no recording: the identity’s runId is empty'])
+    assert.deepEqual([report.status, report.reason], ['not_started', 'Retest could not start the recording: the identity’s runId is empty'])
     assert.equal(media.starts[0]?.identity.runId, '')
     assert.equal(source.capture, undefined)
   })
@@ -463,7 +448,7 @@ describe('recordSource names the recording and every frame, and reports what cap
     assert.deepEqual(report.problems, ['The recording refused a frame: the frame id has 129 characters; the most is 128'], 'the same failure is named once')
   })
 
-  test('a look id the media process does not take is left off the frame, which is still sent', async () => {
+  test('a look id a recording does not take is left off the frame, which is still sent', async () => {
     const recording = new FakeRecording()
     const source = new FakeSource()
     const clock = new TestClock()
@@ -475,7 +460,7 @@ describe('recordSource names the recording and every frame, and reports what cap
     stop.abort()
     const report = await running
     assert.deepEqual(recording.sent.map((each) => [each.frameId, each.observationId]), [['1', undefined]])
-    assert.deepEqual(report.problems, ['A frame named a look id the media process does not take, so it was sent without one.'])
+    assert.deepEqual(report.problems, ['A frame named a look id that is empty, too long or holds a control character, so it was sent without one.'])
   })
 })
 
@@ -556,18 +541,14 @@ describe('recordSource stops on time, whatever the source does', () => {
     const running = recordSource(source, FakeMedia.starting(recording), options(new AbortController().signal))
     await captureStarted(source)
     const gap = { captureUs: 1000, shortenedByUs: 500 }
-    const stderr = ['frame=    1']
-    const captureGap = { fromUs: 10, toUs: 20, reason: 'capture_failed' }
     const entry = { frameId: '1', captureUs: 10, fate: 'shown' as const, videoUs: 0, outputFrames: 1 }
     const reasons: Ended['evidence']['reasons'] = ['capture_gaps']
-    const ending: Ended = { ...ended('ok'), gaps: [gap], captureGaps: [captureGap], frameMap: [entry], evidence: { status: 'partial', reasons }, encoder: { exitCode: 0, signal: null, stderr, lines: 1 } }
+    const ending: Ended = { ...ended('ok'), gaps: [gap], frameMap: [entry], evidence: { status: 'partial', reasons } }
     recording.end(ending)
     const report = await running
     own.sessionId = 'k3v9q0x2mb:phone'
     problems.push('added afterwards')
     gap.shortenedByUs = 0
-    stderr.push('added afterwards')
-    captureGap.toUs = 99
     entry.videoUs = 99
     reasons.push('frames_dropped')
     ending.frames.received = 99
@@ -575,8 +556,6 @@ describe('recordSource stops on time, whatever the source does', () => {
     assert.deepEqual(report.identity, identity, 'changing the source’s identity changes nothing in the report')
     assert.deepEqual(report.capture?.problems, ['Chrome did not take a frame’s acknowledgement'])
     assert.deepEqual(report.ended?.gaps, [{ captureUs: 1000, shortenedByUs: 500 }])
-    assert.deepEqual(report.ended?.encoder?.stderr, ['frame=    1'])
-    assert.deepEqual(report.ended?.captureGaps, [{ fromUs: 10, toUs: 20, reason: 'capture_failed' }])
     assert.equal(report.ended?.frameMap[0]?.videoUs, 0)
     assert.deepEqual(report.ended?.evidence.reasons, ['capture_gaps'])
     assert.equal(report.ended?.frames.received, 0)
@@ -597,15 +576,10 @@ describe('recordSource stops on time, whatever the source does', () => {
       kept?.frames,
       kept?.gaps,
       kept?.gaps[0],
-      kept?.queue,
-      kept?.captureGaps,
-      kept?.captureGaps[0],
       kept?.evidence,
       kept?.evidence.reasons,
       kept?.frameMap,
       kept?.frameMap[0],
-      kept?.encoder,
-      kept?.encoder?.stderr,
     ]
     assert.ok(held.every((each) => each !== undefined && Object.isFrozen(each)), 'every object in the report is there and frozen')
   })
@@ -843,7 +817,7 @@ describe('a source that cannot capture says so, and nothing pretends it recorded
     assert.notEqual(refused.ended, missing, 'the report keeps its own copy of the ending')
     const gone = await recordSource(source, new FakeMedia(() => Promise.reject(new Error('the media process has ended with code 2'))), options(new AbortController().signal))
     assert.equal(gone.status, 'not_started')
-    assert.equal(gone.reason, 'The media process started no recording: the media process has ended with code 2')
+    assert.equal(gone.reason, 'Retest could not start the recording: the media process has ended with code 2')
     assert.equal(source.capture, undefined)
   })
 })

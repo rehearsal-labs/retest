@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { TaskApp } from '../../fixtures/task-app/server.ts'
+import type { TaskApp } from '../fixtures/task-app/server.ts'
 import type { OwnedBrowser, OwnedPage, ResolvedInputFiles, SessionIdentity } from '../../src/driver/contract.ts'
 import type { DiagnosticRecord, DiagnosticsSummary } from '../../src/protocol/diagnostics.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { HELD_IMAGE_MS, READS_TITLE } from '../../fixtures/task-app/reads-page.ts'
+import { HELD_IMAGE_MS, READS_TITLE } from '../fixtures/task-app/reads-page.ts'
 import { leftOutMembers, leftOutMessage } from '../../src/api/left-out.ts'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
@@ -20,7 +20,7 @@ import { assertOk, byTestId, byText, click, failureOf, fill, goto, observe, obse
 import { budgets, configSource, eventsOf, filesHolding, runProject, runRetest, testNamed, textHolds, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 
-// Playwright driver finders, hostile isolated-world reads, surface-row contracts, navigation/page reads,
+// Playwright driver finders, hostile isolated-world reads, single action and record contracts, navigation/page reads,
 // and expect checks. Direct driver tests share one Chromium browser; runner/check suites run on Chromium
 // (cross-engine parity is covered by conformance-{chrome,firefox,webkit}.test.ts).
 
@@ -133,7 +133,7 @@ test("XPath runs in Playwright's own world: a page that replaces document.evalua
   assert.equal(facts.observation.title, 'Hostile', "the page's own evaluate was never called")
 })
 
-// --- Surface rows (bucket C) ---
+// --- Single action and record contracts ---
 
 async function surfacePageOf(t: TestContext, body: string, others: Readonly<Record<string, string>> = {}): Promise<OwnedPage> {
   const site = await servePages(t, { '/': `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">${body}`, ...others })
@@ -142,7 +142,7 @@ async function surfacePageOf(t: TestContext, body: string, others: Readonly<Reco
   return page
 }
 
-test('C-005: getByText finds a submit input by its value and a button by its text, and each takes its click', async (t) => {
+test('getByText finds a submit input by its value and a button by its text, and each takes its click', async (t) => {
   const page = await surfacePageOf(
     t,
     `<form onsubmit="event.preventDefault(); document.querySelector('[data-testid=done]').textContent = 'sent'"><input type="submit" value="Send order"></form>
@@ -156,7 +156,7 @@ test('C-005: getByText finds a submit input by its value and a button by its tex
   assert.equal((await observe(page, 'done')).text, 'saved')
 })
 
-test('C-011: a click on an element marked aria-disabled is not sent, and fails as not ready once its time is up', async (t) => {
+test('a click on an element marked aria-disabled is not sent, and fails as not ready once its time is up', async (t) => {
   const page = await surfacePageOf(t, `<button data-testid="pay" aria-disabled="true" onclick="document.querySelector('[data-testid=done]').textContent = 'clicked'">Pay</button><p data-testid="done"></p>`)
   const failure = failureOf(await click(page, 'pay', 1000))
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
@@ -164,7 +164,7 @@ test('C-011: a click on an element marked aria-disabled is not sent, and fails a
   assert.equal((await observe(page, 'done')).text, '', 'the page heard no click')
 })
 
-test('C-012: fill refuses a text box marked aria-readonly and types nothing, and fills the same box unmarked', async (t) => {
+test('fill refuses a text box marked aria-readonly and types nothing, and fills the same box unmarked', async (t) => {
   const page = await surfacePageOf(
     t,
     `<div data-testid="kept" role="textbox" contenteditable="true" aria-readonly="true">kept</div>
@@ -178,7 +178,7 @@ test('C-012: fill refuses a text box marked aria-readonly and types nothing, and
   assert.equal((await observe(page, 'open')).text, 'written')
 })
 
-test('C-013: fill types into a field that never stops moving and one far below, and a disabled field ends not_actionable with no rule', async (t) => {
+test('fill types into a field that never stops moving and one far below, and a disabled field ends not_actionable with no rule', async (t) => {
   const page = await surfacePageOf(
     t,
     `<style>@keyframes slide { from { transform: translateX(0) } to { transform: translateX(160px) } } .moving { animation: slide 0.3s linear infinite alternate }</style>
@@ -190,11 +190,11 @@ test('C-013: fill types into a field that never stops moving and one far below, 
   assert.equal((await observe(page, 'below')).value, 'far down')
   const failure = failureOf(await fill(page, 'off', 'never', 1000))
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
-  assert.equal(failure.details?.['rule'], undefined, `D151: a disabled field's wait is no rule's refusal: ${JSON.stringify(failure)}`)
+  assert.equal(failure.details?.['rule'], undefined, `a disabled field's wait is no rule's refusal: ${JSON.stringify(failure)}`)
   assert.equal((await observe(page, 'off')).value, '')
 })
 
-test('C-015: a fill arrives as one input with the whole text and no key, capitals and signs included', async (t) => {
+test('a fill arrives as one input with the whole text and no key, capitals and signs included', async (t) => {
   const page = await surfacePageOf(
     t,
     `<input data-testid="name"><p data-testid="heard"></p><script>
@@ -213,7 +213,7 @@ test('C-015: a fill arrives as one input with the whole text and no key, capital
   assert.equal((await observe(page, 'heard')).text, 'input:Ada Lovelace & Co. #1!', 'one input with the whole text, and no key event')
 })
 
-test('C-037: setInputFiles gives an input inside a frame its file, and the frame hears the change', async (t) => {
+test('setInputFiles gives an input inside a frame its file, and the frame hears the change', async (t) => {
   const path = join(await scratchFolder(t), 'report.txt')
   writeFileSync(path, 'twelve bytes')
   const inner = `<!doctype html><input type="file" data-testid="upload"><p data-testid="heard"></p><script>
@@ -275,7 +275,7 @@ const surfaceFetching = `<p data-testid="done"></p><script>
     .then(() => { document.querySelector('[data-testid="done"]').textContent = 'fetched' })
 </script>`
 
-test('C-104: a response record names no protocol and no cache, which Playwright does not give', async (t) => {
+test('a response record names no protocol and no cache, which Playwright does not give', async (t) => {
   const { records } = await capturedSurface(t, surfaceFetching, { '/data': 'data' }, (page) => observeUntil(page, 'done', (seen) => seen.text === 'fetched'))
   const responses = records.filter((record) => record.type === 'network.response')
   assert.ok(responses.length >= 3, `the page, its data and the missing path answered: ${JSON.stringify(responses)}`)
@@ -285,7 +285,7 @@ test('C-104: a response record names no protocol and no cache, which Playwright 
   }
 })
 
-test("C-106: a finished request carries no transferred bytes rather than zero, and its duration from Playwright's timing", async (t) => {
+test("a finished request carries no transferred bytes rather than zero, and its duration from Playwright's timing", async (t) => {
   const { records } = await capturedSurface(t, surfaceFetching, { '/data': 'data' }, (page) => observeUntil(page, 'done', (seen) => seen.text === 'fetched'))
   const finished = records.filter((record) => record.type === 'network.finished')
   assert.ok(finished.length > 0, `requests finished: ${JSON.stringify(records)}`)
@@ -297,7 +297,7 @@ test("C-106: a finished request carries no transferred bytes rather than zero, a
   assert.ok(finished.some((record) => typeof Reflect.get(record, 'durationMs') === 'number'), 'Playwright timed at least one request')
 })
 
-test('C-105: a rejection the page handles later counts as a runtime error, and nothing is marked handled later', async (t) => {
+test('a rejection the page handles later counts as a runtime error, and nothing is marked handled later', async (t) => {
   const page = `<p data-testid="done"></p><script>
   const later = Promise.reject(new Error('rejected first, handled later'))
   setTimeout(() => {
@@ -320,10 +320,10 @@ test('C-105: a rejection the page handles later counts as a runtime error, and n
 
 const ownUserAgent: Readonly<Record<'chromium' | 'firefox' | 'webkit', RegExp>> = { chromium: /Chrome\/\d+/, firefox: /\bFirefox\/\d+/, webkit: /\bAppleWebKit\/\d+/ }
 
-test("C-083: browser.started names the product, version, build and user agent read from the browser, and the browser's process", async (t) => {
+test("browser.started names the product, version, build and user agent read from the browser, and the browser's process", async (t) => {
   const engine = engineUnderTest().name
   const app = await openApp(t)
-  const root = await writeProject(t, { 'tests/open.retest.ts': "import { test } from '@rehearsal-labs/retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n})\n" })
+  const root = await writeProject(t, { 'tests/open.retest.ts': "import { test } from 'retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n})\n" })
   const run = await runRetest(t, { files: ['tests/open.retest.ts'], cwd: root, baseUrl: app.url, timeouts: budgets(), args: ['--no-strict'] })
   assert.equal(run.exit.code, 0, run.stderr)
   const started = eventsOf(run.events, 'browser.started')
@@ -339,14 +339,14 @@ test("C-083: browser.started names the product, version, build and user agent re
   assert.ok(Number.isInteger(record.pid) && record.pid > 0, `the browser's process id: ${record.pid}`)
 })
 
-test("C-071: a run records the page an action went to, a baseline's scale, a failure picture's source and the capture's engine", async (t) => {
+test("a run records the page an action went to, a baseline's scale, a failure picture's source and the capture's engine", async (t) => {
   const engine = engineUnderTest().name
   const site = await servePages(t, {
     '/': '<!doctype html><title>First page</title><a data-testid="go" href="/second">Go on</a>',
     '/second': '<!doctype html><title>Second page</title><h1 data-testid="heading">Second</h1>',
   })
   const root = await writeProject(t, {
-    'tests/records.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/records.retest.ts': `import { expect, test } from 'retest'
 
 test('records', async ({ page }) => {
   await page.goto('/')
@@ -371,7 +371,7 @@ test('records', async ({ page }) => {
   assert.equal(testNamed(run, 'records').diagnostics?.[0]?.scope?.engine, engine, "the capture's engine")
 })
 
-// --- Navigation & page reads (C-065 to C-070b, Chromium) ---
+// --- Navigation & page reads (Chromium) ---
 
 const cardSecret = 'card-4242-value'
 const querySecret = 'query-7Q-secret'
@@ -405,7 +405,7 @@ const readNames = {
 } as const
 
 function readsTestSource(app: TaskApp): string {
-  return `import { expect, secret, test } from '@rehearsal-labs/retest'
+  return `import { expect, secret, test } from 'retest'
 
 const base = ${JSON.stringify(app.url)}
 
@@ -706,7 +706,7 @@ test('navigation and page reads on the Playwright driver', async (t) => {
   }
 })
 
-// --- Expect checks (C-043 to C-050, Chromium) ---
+// --- Expect checks (Chromium) ---
 
 const checksPage = String.raw`<!doctype html>
 <html><head><title>Checks</title>
@@ -796,21 +796,21 @@ ${rectLies}
 </body></html>`
 
 const checkNames = {
-  ambiguous: 'C-043: a check about one element fails ambiguous on its first look',
-  hidden: 'C-044: toBeHidden with several matches fails ambiguous',
-  text: 'C-045: a string drops invisible characters, and a RegExp meets the text as the page has it',
-  label: 'C-046: toHaveValue follows a label to its control',
-  plainInside: 'C-047: a plain element inside aria-disabled is enabled',
-  roleInside: 'C-047: a button inside aria-disabled is disabled',
-  insideButton: 'C-047: the text inside a disabled button is disabled',
-  options: "C-048: the options Playwright's checks take",
-  facts: 'C-049: matchers that read one more fact of the element',
-  viewport: 'C-049: toBeInViewport reads what the viewport and a scrolled container show',
-  refusedMatcher: 'C-049: toHaveRole is refused by name',
-  refusedOption: 'C-048: useInnerText is refused by name',
-  predicate: 'C-048: toHaveURL with a function is refused under R6',
-  values: 'C-050: value matchers and their negations',
-  valueFails: 'C-050: a value matcher that does not pass fails at once',
+  ambiguous: 'a check about one element fails ambiguous on its first look',
+  hidden: 'toBeHidden with several matches fails ambiguous',
+  text: 'a string drops invisible characters, and a RegExp meets the text as the page has it',
+  label: 'toHaveValue follows a label to its control',
+  plainInside: 'a plain element inside aria-disabled is enabled',
+  roleInside: 'a button inside aria-disabled is disabled',
+  insideButton: 'the text inside a disabled button is disabled',
+  options: "the options Playwright's checks take",
+  facts: 'matchers that read one more fact of the element',
+  viewport: 'toBeInViewport reads what the viewport and a scrolled container show',
+  refusedMatcher: 'toHaveRole is refused by name',
+  refusedOption: 'useInnerText is refused by name',
+  predicate: 'toHaveURL with a function is refused under R6',
+  values: 'value matchers and their negations',
+  valueFails: 'a value matcher that does not pass fails at once',
   checkedLabel: 'toBeChecked follows a label to its box and reads aria-checked on an option',
   imagesLoaded: 'toBeLoaded passes on a loaded image and a picture, and its negation on a broken one',
   imageBroken: 'toBeLoaded fails on a broken image',
@@ -826,7 +826,7 @@ const checkNames = {
   lazyScrolled: 'a lazy image is judged once the page scrolls to it',
 } as const
 
-const checksTestSource = `import { expect, test } from '@rehearsal-labs/retest'
+const checksTestSource = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(checkNames.ambiguous)}, async ({ page }) => {
   await page.goto('/checks')
@@ -1080,9 +1080,9 @@ test("Playwright's checks as Retest judges them", async (t) => {
   const finished = await runProject(t, root, { env: engine.environment, timeouts: budgets({ assertion: 20_000, test: 120_000 }) })
   assert.notEqual(finished.exit.code, 0, finished.stderr)
 
-  const ambiguous = assertCheckFailed(finished, checkNames.ambiguous, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toHaveText needs exactly one\.$/)
+  const ambiguous = assertCheckFailed(finished, checkNames.ambiguous, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toHaveText needs exactly one\. Their texts are "Milk", "Bread" and "Eggs"\.$/)
   assert.ok(ambiguous.durationMs < 10_000, `the ambiguous check ended at once: ${ambiguous.durationMs} ms`)
-  const hidden = assertCheckFailed(finished, checkNames.hidden, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toBeHidden needs exactly one\.$/)
+  const hidden = assertCheckFailed(finished, checkNames.hidden, 'ambiguous', /^getByRole\('listitem'\) matched 3 elements, and toBeHidden needs exactly one\. Their texts are "Milk", "Bread" and "Eggs"\.$/)
   assert.ok(hidden.durationMs < 10_000, `toBeHidden ended at once: ${hidden.durationMs} ms`)
 
   assertCheckPassed(finished, checkNames.text)

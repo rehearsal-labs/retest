@@ -15,7 +15,7 @@ const firefoxMobileLayout = {
 const webKitMobileWheel = {
   class: 'unsupported',
   message: "Not supported: scroll\nThe Playwright driver on WebKit cannot scroll getByTestId('terms') with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit.\nScroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.",
-  // Refused before any input, the mouse's move onto the element included (lane G1).
+  // Refused before any input, the mouse's move onto the element included.
   details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: false },
 }
 const titleWithEscape = '\u009bBell tab \u001b[2J'
@@ -209,7 +209,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   {
     engine: 'firefox',
     suite: 'browser-context',
-    case: ['a place and the permission to read it reach the page (C-082)'],
+    case: ['a place and the permission to read it reach the page'],
     reason: "Playwright's Firefox gives the page the place without asking, and its Permissions API still answers prompt for it.",
     documented: { item: 6, title: 'A granted place still reads as `prompt`.' },
     observed: { place: '52.52,13.4', permission: 'prompt' },
@@ -217,7 +217,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   {
     engine: 'firefox',
     suite: 'browser-context',
-    case: ["one of Playwright's phones by name lays the page out at its screen (C-076)"],
+    case: ["one of Playwright's phones by name lays the page out at its screen"],
     reason: "Playwright does not lay a page out as a phone's on Firefox, so the driver refuses a phone by name rather than open a page that only looks like one.",
     documented: { item: 2, title: "A phone's layout is refused." },
     observed: { refused: firefoxMobileLayout.message },

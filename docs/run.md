@@ -43,7 +43,7 @@ A selection that matches nothing, or only skipped tests, exits 2.
 
 Configure browser targets in `retest.config.ts`:
 
-- `chromium({ executablePath?, headless?, emulate?, viewport?, proxy? })`: runs Playwright's Chromium, using Playwright's headless shell when headless. With `--headed` or `headless: false`, runs full Playwright Chromium. The headless shell has no PDF viewer, no Widevine and no `window.chrome`. Use `chrome()`, or Chromium with a window, for those tests.
+- `chromium({ executablePath?, headless?, emulate?, viewport?, proxy? })`: runs Playwright's Chromium, using Playwright's headless shell when headless. With `--headed` or `headless: false`, runs full Playwright Chromium, which `npx retest install --headed chromium` installs. The headless shell has no PDF viewer, no Widevine and no `window.chrome`. Use `chrome()`, or Chromium with `headless: false`, for those tests.
 - `chrome({ channel?, ... })`: runs installed Google Chrome (`stable`, `beta`, `dev`, `canary`). Only `chrome()` stable is checked in Retest's suite; beta, dev and canary are not yet checked.
 - `edge({ channel?, ... })`: runs installed Microsoft Edge. Only launching the stable channel is checked (where Edge is installed on macOS and Windows); running tests on Edge, Linux and preview channels are not yet checked.
 - `firefox({ ... })` and `webkit({ ... })`: run Playwright's Firefox and WebKit builds on macOS, Linux and Windows.
@@ -114,6 +114,7 @@ npx retest run --shard=4/4 --output retest-share-4
 ```
 
 - Retest sorts test files by path and cuts them into `n` shares of near equal size.
+- A file that holds only setups is in no share. Each share runs the setups its own tests start from.
 - Every share plans the whole selection first. `test.only`, filters and setups mean the same in each share.
 - A share with no tests exits 0 and prints `Share <i>/<n> has no tests to run.`, only when the whole selection has tests to run. When the whole selection matches nothing or only skipped tests, every share exits 2 with the same message a whole run gives.
 - Every share must get the same files, filters (`--grep`, `--tag`, `--target`, `--last-failed`), strict setting and `--repeat-each`. Each share writes a fingerprint of the selection that `retest report merge` compares.
@@ -156,7 +157,7 @@ Both take a whole number from `0` to `100`.
 
 ```ts
 // retest.config.ts
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
+import { chrome, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chrome({ baseUrl: 'http://127.0.0.1:4310' }) },
@@ -217,12 +218,13 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 ## Reporters and output
 
 - `--reporter human`: default terminal report for people.
-- `--reporter agent`: compact report ending with the next `inspect` and `--keep` commands. Selected automatically when a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT`) is set; pass `--no-agent` to force human output, or `--agent` to force agent output.
+- `--reporter agent`: compact report ending with the next `inspect` and `--keep` commands. Selected automatically when a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `ANTIGRAVITY_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT`) is set; pass `--no-agent` to force human output, or `--agent` to force agent output.
 - `--reporter jsonl`: streams only versioned JSONL event lines to stdout.
 - `--reporter html`: prints the human report and writes `<run>/report.html`.
 - `--reporter junit`: prints the human report and writes `<run>/junit.xml`. See [CI and containers](ci.md#reports-and-github-actions) for JUnit and GitHub Actions output.
 - `--output <dir>`: write the run folder to `<dir>` (must be empty or new) instead of `.retest/runs/<time>`.
 - `--update-screenshots`: rewrite baselines for every `toHaveScreenshot()` check in the run.
+- `--update-snapshots`: write baselines for every named `toMatchAriaSnapshot()` check in the run.
 
 The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, adding a `Setups` row when the run has setups. The terminal names each file as `1 test and 1 setup`, and its `Checks` row counts the tests' checks only. `result.json`, `events.jsonl` and `junit.xml` count setups with tests.
 
@@ -280,7 +282,7 @@ Pass `--watch` to run the chosen tests and watch the project folder. On each fil
 npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
 ```
 
-- `--watch` cannot go with `--output`, `--update-screenshots` or `--keep`.
+- `--watch` cannot go with `--output`, `--update-screenshots`, `--update-snapshots` or `--keep`.
 - Watch ignores dot folders, `node_modules`, `__screenshots__` folders and each run's output folder.
 - Watch does not read `retest.config.ts` again after start. Press Ctrl+C and run `retest run --watch` again to pick up config changes.
 - On Linux, a project with very many folders can reach the system's watch limit (`ENOSPC` or `EMFILE`).

@@ -23,7 +23,7 @@ import { locate } from './locators.ts'
 // reads the secret's value and decides where it may go; the driver is handed the text and those origins, and checks the
 // place again at the moment of typing, since only it can see that moment.
 //
-// How a secret is typed, on Chromium, Firefox and WebKit alike (DECISIONS.md D27 to D30):
+// How a secret is typed, on Chromium, Firefox and WebKit alike:
 // 1. While the main frame is opening another document, nothing is looked at: the field is looked for in the document
 //    that arrives, whose origin decides.
 // 2. The look finds exactly one field, and Playwright's own checks, run in its own world, find it visible, enabled and
@@ -46,7 +46,7 @@ import { locate } from './locators.ts'
 // `DEBUG` before Playwright loads (library.ts), and only the first line of a Playwright error, its addresses cut, goes
 // into a failure, which the runner redacts (errors.ts).
 
-/** Whether a fill is this lane's: it carries a secret, or is bound to the origins it may be typed on. */
+/** Whether a fill is a secret fill: it carries a secret, or is bound to the origins it may be typed on. */
 export function isSecretFill(command: ResolvedFill): boolean {
   return command.secret !== undefined || command.allowedOrigins !== undefined
 }
@@ -113,7 +113,7 @@ async function typeSecret(session: PageSession, command: ResolvedFill, call: Cal
 }
 
 // The text goes in with insertText alone: at once for a fill, or one character at a time for pressSequentially, each
-// `delay` milliseconds after the last (C-023), and never through Playwright's own typing. Key by key, the guard
+// `delay` milliseconds after the last, and never through Playwright's own typing. Key by key, the guard
 // is asked before each character after the first whether the field may still take it.
 async function insertSecret(session: PageSession, command: ResolvedFill, call: Call, between: Between): Promise<void> {
   if (command.sequentially !== true) return call.within(session.page.keyboard.insertText(command.value))
@@ -169,7 +169,7 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
         details: { field: refused.field },
       }
     case 'read-only':
-      // A read-only field holds Playwright's own fill back the same way, so no rule names it (D151).
+      // A read-only field holds Playwright's own fill back the same way, so no rule names it.
       return { class: 'not_actionable', message: `Could not fill ${field} with ${shown}: it is read-only.`, details: { check: 'editable', inputSent: false } }
     case 'unfocused':
       return ruleRefusal('R7', {
@@ -217,7 +217,7 @@ const unreadyChecks: Readonly<Record<Exclude<FieldState, 'ready'>, 'visible' | '
 
 /**
  * Waits until Playwright's own checks find the field visible, enabled and editable, within the fill's time, as
- * Playwright's fill waits (V5); `insertText` itself waits for nothing. A field that is no field at all is left to the
+ * Playwright's fill waits; `insertText` itself waits for nothing. A field that is no field at all is left to the
  * arming, which names what it is.
  */
 async function awaitEditable(field: Locator, recipe: LocatorRecipe, call: Call): Promise<Failure | undefined> {

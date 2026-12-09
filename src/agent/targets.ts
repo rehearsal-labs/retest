@@ -50,10 +50,12 @@ export function channelLauncher(channel: string): AgentLauncher {
 }
 
 async function launchOn(engine: WebEngine, options: LaunchOptions, timeoutMs: number): Promise<OwnedBrowser> {
-  const { launchPlaywright } = await import('../driver/playwright/index.ts')
+  const { launchPlaywright, playwrightExecutable } = await import('../driver/playwright/index.ts')
   const hidden = options.hiddenVariables === undefined ? {} : { hiddenVariables: options.hiddenVariables }
   const redact = options.redact === undefined ? {} : { redact: options.redact }
-  return launchPlaywright({ engine, executablePath: options.executablePath, headless: options.headless, logFile: options.logFile, ...hidden, ...redact }, timeoutMs)
+  // Playwright's own build starts as a run's does, with no program named, so a headless Chromium is the headless shell.
+  const named = options.executablePath === (await playwrightExecutable(engine)) ? {} : { executablePath: options.executablePath }
+  return launchPlaywright({ engine, ...named, headless: options.headless, logFile: options.logFile, ...hidden, ...redact }, timeoutMs)
 }
 
 /**
@@ -77,6 +79,6 @@ export function runtimeIdentity(browser: OwnedBrowser, engine: WebEngine): WebRu
 }
 
 /** Whether a browser is a web runtime, which states its identity. */
-export function isWebRuntime(browser: OwnedBrowser): browser is WebRuntime {
+function isWebRuntime(browser: OwnedBrowser): browser is WebRuntime {
   return 'identity' in browser && isPlainObject(browser.identity) && browser.identity['kind'] === 'web'
 }

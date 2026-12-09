@@ -1,12 +1,15 @@
 import type { BrowserName } from '../../config/types.ts'
+import type { CodingAgent } from '../agent-detection.ts'
 import type { Prompt } from '../prompt.ts'
 import type { InitAnswers } from './templates.ts'
 import { browserNames } from '../../config/types.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { listWords } from '../../shared/list-words.ts'
+import { codingAgents } from '../agent-detection.ts'
 import { splitPair } from '../app-pairs.ts'
 import { UsageError } from '../errors.ts'
 import { suggest } from '../suggest.ts'
+import { agentFiles } from './mcp.ts'
 
 /** An app and the address the tests open. */
 export type AppAddress = { app: string; url: string }
@@ -24,6 +27,9 @@ export type AnswerContext = { flags: AnswerFlags; defaults: AnswerDefaults; prom
  * the install command and the packages it installs.
  */
 export type InstallContext = { flag: boolean | undefined; yes: boolean; command: string; packages: readonly string[]; prompt: Prompt; interactive: boolean }
+
+/** What the MCP question needs: the flags' list, the agents running `init` when one is, and the agents found. */
+export type AgentContext = { flag: CodingAgent[] | undefined; running: CodingAgent[] | undefined; detected: readonly CodingAgent[]; yes: boolean; prompt: Prompt; interactive: boolean }
 
 const defaultAppName = 'web'
 const noStart = 'none'
@@ -73,6 +79,43 @@ export async function chooseInstall(context: InstallContext): Promise<boolean | 
     if (word === 'n' || word === 'no') return accept(false)
     return reject('Answer yes or no.')
   })
+}
+
+/**
+ * The agents to set the MCP server up for: the flag's, else those running `init`, else at a terminal the person's pick
+ * from a list with `detected` ticked, else `detected` with `--yes`. Undefined when the person stops answering.
+ *
+ * @example await chooseAgents({ flag: undefined, running: ['codex'], detected: [], yes: false, prompt, interactive: false }) // ['codex']
+ */
+export async function chooseAgents(context: AgentContext): Promise<CodingAgent[] | undefined> {
+  const { detected } = context
+  if (context.flag !== undefined) return context.flag
+  if (context.running !== undefined) return context.running
+  if (!context.interactive) return context.yes ? [...detected] : []
+  const rows = codingAgents.map((agent) => `    [${detected.includes(agent) ? 'x' : ' '}] ${agent.padEnd(13)}${agentFiles[agent].label}`)
+  const question = `Set up the Retest MCP server for which coding agents?\n${rows.join('\n')}\n  Names with commas, or none (${detected.length === 0 ? 'none' : detected.join(', ')})`
+  return ask(context.prompt, question, (answer) => {
+    if (answer === '') return accept([...detected])
+    if (answer.toLowerCase() === 'none') return accept([])
+    const agents = agentNames(answer)
+    return agents.ok ? agents : reject(`Name ${listWords(codingAgents)}, with commas between, or answer none.${agents.problem}`)
+  })
+}
+
+/** `--mcp` names the agents, `--no-mcp` none, and neither leaves them to be asked. @example readAgents('claude,codex', false) */
+export function readAgents(text: string | undefined, none: boolean): CodingAgent[] | undefined {
+  if (text !== undefined && none) throw new UsageError('--mcp and --no-mcp answer the same question. Give one of them.')
+  const agents = text === undefined ? accept(none ? [] : undefined) : agentNames(text)
+  if (agents.ok) return agents.value
+  throw new UsageError(`--mcp takes ${listWords(codingAgents)}, with commas between, received ${JSON.stringify(text)}.${agents.problem}`)
+}
+
+function agentNames(text: string): Reading<CodingAgent[]> {
+  const names = text.toLowerCase().split(/[\s,]+/).filter((name) => name !== '')
+  const unknown = names.find((name) => !codingAgents.some((agent) => agent === name))
+  if (unknown === undefined && names.length > 0) return accept(codingAgents.filter((agent) => names.includes(agent)))
+  const guess = unknown === undefined ? undefined : suggest(unknown, codingAgents)
+  return reject(guess === undefined ? '' : ` Did you mean ${guess}?`)
 }
 
 /**

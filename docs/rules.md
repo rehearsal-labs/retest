@@ -18,7 +18,7 @@ A test that passed without proving anything gets a warning in the same form:
 
 ```text
 Warning: R2 must-check
-There are no checks in this test.
+No check ran in this test.
 Add an expect() on the page for what the person should see at the end.
 ```
 
@@ -35,7 +35,7 @@ You name a secret in your test with `secret('password')`. Retest removes `env()`
 - Reads answer on password fields and on fields Retest typed a secret into: `inputValue()`, `getAttribute()`, `textContent()`, `innerText()`, `allTextContents()`, `allInnerTexts()` and page selector reads. A secret Retest knows reads as `{{name}}`. A locator may hold a secret's value, and records write it as `{{name}}`.
 - Cookies and storage calls (`cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `localStorage`, `sessionStorage`) take no `secret()`. Sign in once in `test.setup()` and start tests with `{ state }`.
 - `page.request` and `page.context().request` take a secret only in `headers`, `form` or `params`. Retest sends it only to an allowed origin and follows no redirect. Responses write known secrets as `{{name}}` ([API requests](reference/test-api.md#api-requests)).
-- **The guard on pictures:** a secret fill turns it on for its session before the first key. While it is on, no picture or frame of that session goes to a judge or an agent, and Retest keeps no failure picture. A failed `toHaveScreenshot()` attaches no picture. Videos and step pictures go on, for people.
+- **The guard on pictures:** a secret fill turns it on for its session before the first key. While it is on, no picture or frame of that session goes to a judge or an agent, and Retest keeps no failure picture. A failed `toHaveScreenshot()` attaches no picture. Videos and step pictures go on, for people. The failure card says so. In a recorded run, it adds that step pictures and video may show the secret.
 - The guard comes off only when the driver proves the field hides its text, or that no input went out. A fill can take it off only if that fill turned it on. Otherwise it stays on until the session ends. Fields that hide their text are `<input type="password">` in browsers and Electron, except on Microsoft Edge, and secure fields on iPhone and Mac. A one-time code from an inbox does not turn the guard on ([Pictures and secrets](reference/artifacts-and-events.md#pictures-and-secrets)).
 
 **What R1 cannot do:** R1 is not an operating-system sandbox: test code runs as your user. Retest does not hide a secret drawn on screen in videos or step pictures. The guard on pictures reads the field's kind before and after the keys. A field switched to show its text after the fill answered is not followed. An iPhone secure field shows the last typed character for a moment, and Retest counts it as hiding its text. A value the page changes before showing it, such as a card number in groups, is not recognised. Nor is a value the page shows in pieces, in separate elements, such as two buttons that each show half of it. Reads, records, trees and agent looks show it as the page shows it. A function secret is hidden only from its first read on. Text files are rewritten when the run finishes, unless the run is killed outright. The guard on typing does not reach a closed shadow root, or a cross-site frame that takes focus mid-typing. `retest inspect` does not hide a secret in its code frame; the terminal card from `retest run` does.
@@ -47,6 +47,7 @@ You name a secret in your test with `secret('password')`. Retest removes `env()`
 A test that checked nothing on the page is never a clean pass.
 
 - A test with no checks, or only value checks (`expect(1).toBe(1)`) or AI checks, receives a `Warning: R2 must-check`.
+  A value check that runs after `page.download()` gave the test its download counts: it checks the file the page gave.
 - A check inside a hook or a fixture does not count as the test's own check.
   When only a hook or a fixture checked the page, the warning reads `Only a hook or a fixture checked the page.` and `Add an expect() in the test itself.` (exit 2 in a strict run, the default).
 - A forgotten `await`, two overlapping commands on one app, or a promise passed to `expect()` fails the test.
@@ -165,13 +166,18 @@ A dialog, file picker or window nobody waited for never passes silently.
 
 ### R9 whole-text
 
-Names and text in Retest locators match whole and case-sensitive unless the test asks otherwise.
+Names and text in Retest locators match the whole text, in the same case, unless the test asks otherwise.
 
-- `getByText('Saved')` matches `"Saved"` and never `"Not saved"`.
+- `getByText('Saved')` matches `"Saved"`. It never matches `"Not saved"` or `"saved"`.
+- Two options each change one thing. `exact: false` matches a part and keeps the case. `ignoreCase: true` matches any case and keeps the whole text. Pass both for a part in any case.
+- Playwright's `exact: false` matches a part in any case. Write it as `{ exact: false, ignoreCase: true }`.
+- `ignoreCase` works wherever `exact` does, and on `filter({ hasText, hasNotText })`, which takes no `exact`: pass a `RegExp` there for part of a text. `toHaveText()` and `toContainText()` take `ignoreCase` too.
+- A `RegExp` matches as written and takes neither option.
+- When a whole-text `getByText()` finds nothing, the failure says what the page holds. It prints `Found "Sign in to Acme". Your text is a part of it.` or `Found "sign in". It differs only in case.` It never names a text that holds a secret.
 - Playwright's text engine and text pseudo-classes (`:has-text()`, `text=`, `>>`, `:visible`) are refused under R9.
-- Files run with `retest run --playwright` use Playwright's substring, case-insensitive matching unless `exact: true`.
+- Files run with `retest run --playwright` keep Playwright's matching: a part in any case unless `exact: true`. They take no `ignoreCase`.
 
-**To do:** pass the full text, `{ exact: false }`, or a `RegExp`.
+**To do:** pass the full text. Add `{ exact: false }` for a part or `{ ignoreCase: true }` for any case, or use a `RegExp`.
 
 ## Raw Playwright access
 
@@ -182,6 +188,7 @@ A test can opt into Playwright's own `Page` with `{ raw: true }` and `await page
   - `R8`: dialogs, windows and file pickers the test handles itself are not failed under R8.
   - `calls`: Retest records page effects rather than individual raw Playwright calls.
   - `secrets`: no secret, inbox code or inbox link may be used (`R1`), and a target with `httpCredentials` does not run a raw test. Sign in once in `test.setup()` and start the raw test from that state with `{ state }`. Or type it in a test without `{ raw: true }`.
+- A request the page sent needs no raw access: check it with `expect(page).toHaveSent()` ([Requests the page sent](write.md#requests-the-page-sent)).
 - Raw tests run in a strict run too. Reports mark a raw pass with `~` ("passed with raw access"), counted apart from clean passes, and it does not fail the run. A failing raw test fails the run. In `report.html`, a run whose every passed test used raw access is headed `~ Passed with raw access`.
 
 ## Strict runs

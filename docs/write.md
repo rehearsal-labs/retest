@@ -9,7 +9,7 @@ For complete option tables and edge cases, see [Test API reference](reference/te
 A test file ends in `.retest.ts`. Await every action and assertion. Each app takes one command at a time.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test.describe('tasks', { tags: ['smoke'] }, (test) => {
   test.beforeEach(async ({ page }) => {
@@ -61,7 +61,7 @@ See [Block hooks and fixtures](reference/test-api.md#block-hooks-and-fixtures) f
 Declare a setup with `test.setup(state, options?, fn)` at the top level of a file. When it passes, Retest saves cookies, `localStorage` and IndexedDB for each visited origin under that state name, then restores them for tests with `{ state }`.
 
 ```ts runnable
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test.setup('signed-in', async ({ page }) => {
   await page.goto('/login')
@@ -95,7 +95,7 @@ There are two ways out:
 - When a test needs a clean account, sign in inside the test with a request. The server starts a new session at that sign-in, and its cookie goes into the test's own browser context.
 
 ```ts
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test('adds one item to a new cart', async ({ page }) => {
   await page.request.post('/login', { form: { user: 'alice', password: secret('password') } })
@@ -122,12 +122,12 @@ Retest finds a locator's element again before every action and every check. An a
 | `getByTitle(text, options?)` | Element by `title` attribute (web only) |
 | `locator(cssOrXpath, filter?)` | Plain CSS selector or XPath (`//`, `..`, `xpath=`) |
 
-Rule R9: text and names match whole and case-sensitive by default (trimmed, runs of spaces collapsed to one). Pass `{ exact: false }` or a `RegExp` to match a substring or ignore case.
+Rule R9: text and names match the whole text in the same case, trimmed, with runs of spaces read as one. Pass `{ exact: false }` to match a part, `{ ignoreCase: true }` to match any case, or both. A `RegExp` matches as written.
 
 Chain locators to scope searches, pick one match with `first()`, `last()` or `nth(index)`, or narrow matches with `filter({ has, hasNot, hasText, hasNotText, visible })`, `and(other)` and `or(other)`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('filters and scopes locators', async ({ page }) => {
   await page.goto('/items')
@@ -144,7 +144,7 @@ Every finder searches through open shadow roots automatically. Closed shadow roo
 Use `page.frame(locator)` or `page.frameLocator(selector)` to look inside an `<iframe>`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('acts inside an iframe', async ({ page }) => {
   await page.goto('/frame')
@@ -162,7 +162,7 @@ Actions send real browser input once and never retry after input goes out. `forc
 
 - Navigation: `page.goto(url, { waitUntil?, referer?, timeout? })`, `page.reload()`, `page.goBack()`, `page.goForward()`.
 - Pointer: `click(options?)`, `dblclick(options?)`, `hover(options?)`, `tap(options?)` (touch targets only), `dragTo(target, { steps?, timeout? })`, plus viewport pointer calls on `page.mouse` ([Mouse](reference/test-api.md#mouse)).
-- Typing and keys: `fill(value)`, `clear()`, `press(key, { delay? })`, `pressSequentially(value, { delay? })`, `focus()`, `blur()`, `page.keyboard.press/down/up/type/insertText`.
+- Typing and keys: `fill(value)`, `clear()`, `press(key, { delay? })`, `pressSequentially(value, { delay? })`, `focus()`, `blur()`, `page.keyboard.press/down/up/type/insertText`. Keys on `page.keyboard` go wherever the focus is: Tab moves into a frame and out again, and text typed there reaches the frame's field.
 - Forms and scrolling: `select(choice)` / `selectOption(choice)`, `check()`, `uncheck()`, `setChecked(boolean)`, `scroll({ x, y })`, `scrollIntoViewIfNeeded()`.
 - Clock, API requests, cookies and storage: `page.clock` fakes page timers ([Fake clock](reference/test-api.md#fake-clock)), `page.request` / `page.context().request` send HTTP requests with context cookies ([API requests](reference/test-api.md#api-requests)), and `page.context().cookies()`, `addCookies()`, `clearCookies()`, `storageState()`, `setStorageState()`, `page.localStorage` and `page.sessionStorage` read and write browser state ([Cookies and storage](reference/test-api.md#cookies-and-storage)).
 - Reads and waits: `page.url()`, `page.title()`, `page.waitForURL()`, `page.waitForLoadState()`, `page.waitForTimeout()`, `locator.waitFor()`, element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `boundingBox`, `all`, `allTextContents`, `allInnerTexts`), and page reads by selector (`page.textContent(selector)` and the others).
@@ -172,7 +172,7 @@ Checks on values returned from element reads run in the test process and do not 
 ### Drag and drop
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('drags a card to another column', async ({ page }) => {
   await page.goto('/drag')
@@ -188,7 +188,7 @@ Drag and drop is checked on Chromium, Firefox, WebKit and Electron.
 Unexpected dialogs and file pickers fail the action or test under rule R8. Wrap the triggering action or arm a wait beforehand with `page.waitForEvent()`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('uploads a file and answers a dialog', async ({ page }) => {
   await page.goto('/files')
@@ -208,7 +208,7 @@ test('uploads a file and answers a dialog', async ({ page }) => {
 ```
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('drives a popup window', async ({ page }) => {
   await page.goto('/popup')
@@ -220,7 +220,7 @@ test('drives a popup window', async ({ page }) => {
 
 - File inputs: `setInputFiles(path | { name, mimeType?, content | buffer } | list)`. Pass `[]` to clear.
 - File pickers: `const chooser = await page.fileChooser(() => trigger.click()); await chooser.setFiles(...)`.
-- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are removed and not kept.
+- Downloads: `const download = await page.download(() => link.click())`, then `download.suggestedFilename`, `await download.path()`, `await download.saveAs(path)`. Downloads holding a secret value are removed and not kept. An `expect()` that runs after the download arrives, such as one on the file's name or text, counts as a check under rule R2.
 - Event waits: `page.waitForEvent('dialog' | 'popup' | 'filechooser' | 'download')` works before an action. For a dialog, start the click without awaiting it, accept or dismiss the dialog, then await the click.
 
 ## Matchers
@@ -229,13 +229,14 @@ Locator and page matchers retry in Retest's own process until they pass or time 
 
 - Visibility and state: `toBeVisible()`, `toBeHidden()`, `toBeAttached()`, `toBeEnabled()`, `toBeDisabled()`, `toBeEditable()`, `toBeChecked()`, `toBeEmpty()`, `toBeFocused()`, `toBeInViewport()`, `toBeLoaded()`.
 - Content and attributes: `toHaveText()`, `toContainText()`, `toHaveValue()`, `toHaveCount()`, `toHaveAttribute()`, `toHaveClass()`, `toHaveCSS()`, `toHaveId()`.
-- Page: `expect(page).toHaveURL(url | RegExp | URLPattern)`, `expect(page).toHaveTitle(title | RegExp)`.
+- Page: `expect(page).toHaveURL(url | RegExp | URLPattern)`, `expect(page).toHaveTitle(title | RegExp)`, `expect(page).toHaveSent(request)` ([Requests the page sent](#requests-the-page-sent)).
 - Layout (checked on Chromium; Firefox and WebKit not yet checked): `not.toOverlap(other)`, `not.toOverflowViewport()`, `not.toHaveClippedText()`, `not.toScrollHorizontally()`, `not.toBeMisaligned(edge, { with? })`.
 - Screenshots: `expect(page).toHaveScreenshot('name')` and `expect(locator).toHaveScreenshot('name', { mask?, maxDiffPixels?, maxDiffPixelRatio?, threshold?, animations?, caret?, scale? })`. Update baselines with `retest run --update-screenshots`.
+- ARIA trees: `expect(locator).toMatchAriaSnapshot(tree | 'name')` and `expect(page).toMatchAriaSnapshot(tree | 'name')`. The whole tree must match. Write baselines with `retest run --update-snapshots`. A locator in a phone or Mac app takes it too, its tree built from the app's accessibility tree ([ARIA snapshots on phones and Mac apps](phones-and-desktop.md#aria-snapshots-on-phones-and-mac-apps)).
 - Values and polling: `toBe`, `toEqual`, `toStrictEqual`, `toContain`, `toContainEqual`, `toMatch`, `toMatchObject`, `toHaveLength`, `toHaveProperty`, `toBeGreaterThan`, `toBeCloseTo`, `toBeInstanceOf`, `toThrow`, and `expect.poll(fn)`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('checks layout properties', async ({ page }) => {
   await page.goto('/layout')
@@ -244,6 +245,33 @@ test('checks layout properties', async ({ page }) => {
   await expect(page).not.toScrollHorizontally()
 })
 ```
+
+### Requests the page sent
+
+`expect(page).toHaveSent(request)` checks the requests a page sent since it opened, those of hooks and `page.goto()` included. `expect(page.context()).toHaveSent(request)` checks every page of the context, popups included.
+
+- `url` is required. A string that starts with `/`, such as `/api/cart`, is matched with the request's path, on any origin. Any other string is matched with its origin and path. Either may be a glob, as `page.route()` reads it. A string `url` never holds the query: name it in `query`. A `RegExp` is searched for in the whole address.
+- `method`: one method or a list, in any case.
+- `query` and `headers`: each one you name must match. Header names match in any case. Headers the browser adds, such as `cookie`, are seen once the answer came.
+- `body`: an object matches the parts it names in a JSON body, and a list in it matches whole and in order. A string must equal the whole body. A `RegExp` is searched for in it. A body longer than 64 KB is cut, so an object or a string cannot match it, and a miss says so.
+- `status`: a number or a list. The check then waits for the answer.
+- `times`: the exact count. Without it, one request or more passes.
+
+The check waits and looks again, as other checks do. With `times`, it passes when the count is reached and fails once the count is passed. A request that comes after the check passed is not counted, so check after the page shows the result. `.not` judges the requests sent so far and does not wait for a request that was never sent. With `status` or `headers`, `.not` waits up to its timeout for the answer of a request that meets every other part. `retest verify` reports a check that a request sent before the step already met.
+
+A secret matches by its value, and every message shows it as `{{name}}`. The `authorization` header that `httpCredentials` sends shows as the password's `{{name}}` too. On a miss, the message lists up to three requests closest to the one asked for, and says when a request failed. `expect(popup)` sees only what the popup sent after Retest had its page, so use `expect(page.context())` for a popup's first request. On a phone or a Mac app, the check fails as `unsupported`. Checked on Chromium, Firefox and WebKit. Electron is not yet checked.
+
+```ts runnable
+import { expect, test } from 'retest'
+
+test('loads the tasks once', async ({ page }) => {
+  await page.goto('/api-view')
+  await expect(page).toHaveSent({ method: 'GET', url: '/api/tasks', status: 200, times: 1 })
+  await expect(page).not.toHaveSent({ method: 'POST', url: '/api/tasks' })
+})
+```
+
+`retest verify` counts it as a check. `network-fail` fails it only when it names a `status`.
 
 ## Secrets and inboxes
 
@@ -266,7 +294,7 @@ For email verification flows, declare `inboxes` in config and read messages with
 Intercept requests with data responses or network errors using `page.route()` or `page.context().route()`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('mocks an API response', async ({ page }) => {
   await page.route('**/api/tasks', {
@@ -281,6 +309,7 @@ test('mocks an API response', async ({ page }) => {
 ```
 
 - Patterns accept Playwright globs, `RegExp` or `URLPattern`. Responses accept `{ status?, headers?, contentType?, body? }` or `{ abort }`.
+- A route answers every method. Pass `{ method: 'POST' }` as the third argument to answer that method alone. A request of another method goes on as if the route were not there.
 - Checked on Chromium, Firefox and WebKit, including cross-site frames. WebKit refuses made-up 3xx redirects by name. Electron mocked responses are not yet checked.
 - A test whose every page check reads a page whose main document came from a route triggers an R2 warning; route data requests, not the page under test.
 
@@ -296,7 +325,7 @@ await test.evaluate({
 })
 ```
 
-- Configure judges under `evaluation` in `retest.config.ts`, using `@rehearsal-labs/retest/evaluation/ai-sdk` (optional peers: `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`) or a custom `EvaluatorFactory`.
+- Configure judges under `evaluation` in `retest.config.ts`, using `retest/evaluation/ai-sdk` (optional peers: `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`) or a custom `EvaluatorFactory`.
 - Evidence supports `{ capture: 'screenshot' }`, `{ text }`, `{ recording: { step | lastMs } }` and `{ diagnostics }`.
 - A model can fail a test, or leave it `inconclusive`, but never counts as a page check (R3). Pair every AI check with a deterministic `expect()` on the page.
 

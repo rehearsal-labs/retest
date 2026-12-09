@@ -11,7 +11,7 @@ import type { Requirement } from './fingerprint.ts'
 import type { HostPreparations } from './preparation.ts'
 import type { SessionOptions } from './sessions.ts'
 
-export type { DiagnosticsConfig, PixelsConfig, RecordingConfig, StrictDiagnostics } from '../config/types.ts'
+export type { DiagnosticsConfig, StrictDiagnostics } from '../config/types.ts'
 export type { HostCheck } from '../protocol/host-check.ts'
 export type { HostEvaluation, HostEvidence } from '../protocol/evaluation.ts'
 export type { Requirement } from './fingerprint.ts'
@@ -29,7 +29,7 @@ export type StopSignal = 'SIGINT' | 'SIGTERM'
 export type StopReason = StopSignal | Failure
 
 /**
- * Milestone 1's mode, from `--browser`: one app, named `page`, on one browser, with no config. The browser is the
+ * The single-app mode, from `--browser`: one app, named `page`, on one browser, with no config. The browser is the
  * Chromium or Chrome at `browserPath`, or, from `--browser chromium`, `firefox` or `webkit`, the engine
  * `browserName` names, found as a config's target of that engine is.
  */
@@ -132,6 +132,12 @@ export type RunOptions = {
    */
   updateScreenshots?: true
   /**
+   * Writes every ARIA baseline the run's checks compare against, from the tree each settled on, in place of any there,
+   * and passes those checks. The result counts what it wrote with the screenshots'. Absent: each check compares with its
+   * baseline.
+   */
+  updateSnapshots?: true
+  /**
    * A strict run counts only clean proof. A test that passed with a rule's warning, as when it checked nothing on the page,
    * stops the run: the run fails with its own failure, `no_assertions` with `details.rule` naming the rules, and exit code
    * 2, or 1 when a test failed. Every test keeps its status; an advisory AI check's warning stays advisory. Given, it
@@ -171,7 +177,7 @@ export type RunOptions = {
   /**
    * The owner this run's browser sessions count against and the budget they come from. Each attempt reserves a session
    * for each of its apps, all at once, before its first action, and waits for them in turn, at most `waitMs`; one that
-   * gets none does not run. Absent: sessions are not counted, and the browser pool works as before.
+   * gets none does not run. Absent: sessions are not counted.
    */
   sessions?: SessionOptions
   /**
@@ -210,23 +216,13 @@ export type RunOptions = {
    * recorded and no media process starts.
    */
   recording?: RecordingConfig
-  /**
-   * Where a stand-in recorder is, for a test that passes its own start. A run records with Playwright's own ffmpeg,
-   * and one without it records nothing and says why in every recording's evidence; no test's outcome changes.
-   */
-  media?: MediaLocation
 }
-
-/**
- * Where the recorder's ffmpeg is: `ffmpeg`, or `executable` when absent. A run that records nothing never reads it.
- */
-export type MediaLocation = { readonly executable: string; readonly ffmpeg?: string }
 
 export type ChildOutput = { file: string; stream: 'stdout' | 'stderr'; text: string }
 
 /**
  * `config` gives each test its apps and variants, and checks them, as a run from it would; without it, collection
- * is milestone 1's.
+ * is the single-app mode's.
  */
 export type CollectOptions = {
   files: string[]

@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { startProxy } from '../../fixtures/proxy/server.ts'
+import { startProxy } from '../fixtures/proxy/server.ts'
 import { defaultEvaluationTimeoutMs } from '../../src/config/read-evaluation.ts'
 import { appLogFile } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -107,7 +107,7 @@ document.getElementById('verify').addEventListener('click', async () => {
     return app
   }
 
-  const tests = `import { expect, inbox, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, inbox, test } from 'retest'
 
 test('signs up with the code from the email, and signs in by its link', async ({ page }) => {
   await page.goto('/')
@@ -228,7 +228,7 @@ describe('secrets across lanes', () => {
     token: `long-${'k7Qm2xWp9Lr4Zt8N'.repeat(8)}-${'end'.repeat(3)}`,
   } as const
 
-  const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(name)}, { apps: ['web', 'aside'] }, async ({ web }) => {
   for (const variable of ${JSON.stringify(variables)}) {
@@ -251,10 +251,10 @@ test(${JSON.stringify(refused)}, { apps: ['through'] }, async ({ through }) => {
 })
 `
 
-  const host = `import type { Reporter } from '@rehearsal-labs/retest/runner'
+  const host = `import type { Reporter } from 'retest/runner'
 import { readFileSync } from 'node:fs'
-import { chrome, defineConfig, env } from '@rehearsal-labs/retest'
-import { resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
+import { chrome, defineConfig, env } from 'retest'
+import { resolveSecrets, runFiles, validateConfig } from 'retest/runner'
 
 const outputDir = process.argv.at(-1) ?? ''
 const input = JSON.parse(readFileSync('host-input.json', 'utf8'))

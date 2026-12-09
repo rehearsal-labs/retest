@@ -4,20 +4,20 @@ After this page you can run Retest programmatically from Node.js, enforce parent
 
 ## Package entry points
 
-- `@rehearsal-labs/retest`: test authoring API (`test`, `expect`, `secret`, `inbox`, `defineConfig`, browser helpers, `EvaluatorFactory`, `OptionChoice`, `ScrollDelta`, `SecretContext`, `InboxContext`, `InboxMessage`).
-- `@rehearsal-labs/retest/runner`: `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `Shard`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
-- `@rehearsal-labs/retest/protocol`: event/result/command/failure types and schemas, `parse`, `testId`, `testTitle`, `eventSchemaUrl`, `resultSchemaUrl`, `eventsFile`, `resultFile`, `logsFolder`, `formatSessionId`, `testWarning`, `isWarned`, `mustCheckRule`, `rawAccessUsed`, `passedWithRawAccess`.
-- `@rehearsal-labs/retest/agent`: `AgentHost` and `AgentSession` for browser automation without test files.
-- `@rehearsal-labs/retest/playwright`: Playwright compatibility entry used by `--playwright`.
-- `@rehearsal-labs/retest/evaluation/ai-sdk`: Vercel AI SDK judge adapter (`createAiSdkEvaluatorWith`).
+- `retest`: test authoring API (`test`, `expect`, `secret`, `inbox`, `defineConfig`, browser helpers, `EvaluatorFactory`, `OptionChoice`, `ScrollDelta`, `SecretContext`, `InboxContext`, `InboxMessage`).
+- `retest/runner`: `runFiles`, `verifyFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `VerifyOptions`, `VerifyResult`, `VerifyTest`, `VerifyMutant`, `VerifyMutantName`, `VerifyOutcome`, `Shard`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
+- `retest/protocol`: event/result/command/failure types and schemas, `parse`, `testId`, `testTitle`, `eventSchemaUrl`, `resultSchemaUrl`, `eventsFile`, `resultFile`, `logsFolder`, `formatSessionId`, `testWarning`, `isWarned`, `mustCheckRule`, `rawAccessUsed`, `passedWithRawAccess`.
+- `retest/agent`: `AgentHost` and `AgentSession` for browser automation without test files.
+- `retest/playwright`: Playwright compatibility entry used by `--playwright`.
+- `retest/evaluation/ai-sdk`: Vercel AI SDK judge adapter (`createAiSdkEvaluatorWith`).
 
 ## Run tests from code (`runFiles`)
 
 Build a config in memory with `defineConfig` and `validateConfig(value, label)`, resolve secrets with `resolveSecrets(config, env)`, and call `runFiles(options, reporters)`. See [examples/host/host.ts](https://github.com/rehearsal-labs/retest/blob/main/examples/host/host.ts) for a complete runnable host.
 
 ```ts
-import { chromium, defineConfig } from '@rehearsal-labs/retest'
-import { defaultTimeouts, resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
+import { chromium, defineConfig } from 'retest'
+import { defaultTimeouts, resolveSecrets, runFiles, validateConfig } from 'retest/runner'
 
 const loaded = validateConfig(
   defineConfig({
@@ -54,7 +54,7 @@ Key `RunOptions` fields:
 - `shard`: `{ current, total }` (from 1) to run one share of the test files and write a selection fingerprint into `result.json`.
 - `repeatEach`: whole number from 1 to run each chosen test that many times (setups run once per target).
 - `retries`: whole number from `0` to `100` (default: config `retries`, or `0`). Overrides the config. A wrong value fails as `usage` with exit `2`. Ignored when `keep` is set ([Retries](../run.md#retries)).
-- `diagnostics` and `recording`: override config blocks for one run. The `media` option is kept in the type for internal tests and does nothing in `runFiles`.
+- `diagnostics` and `recording`: override config blocks for one run.
 - `lastRunFile`: custom path or `false` to skip writing `.retest/last-run.json`.
 - Multiple `runFiles` calls can run concurrently in one process with separate roots and output folders.
 
@@ -91,9 +91,23 @@ if (held !== undefined) {
 
 `runLine` executes one test line in a fresh test-file process under Retest's rules (except a line with no check is allowed) and returns `{ status, failure, steps, looks, events }`. Call `held.release()` to close the browser, context, routes, sessions and managed app server.
 
+## Verify tests from code (`verifyFiles`)
+
+`verifyFiles(options, reporters?)` proves that passing tests fail when the app breaks. It runs a strict baseline with no retries (passing `reporters`), then runs each cleanly passing test once per applicable mutant under `<outputDir>/mutants/<name>` without retries or reporters:
+
+```ts
+import { verifyFiles } from 'retest/runner'
+
+const verification = await verifyFiles({ ...options, mutations: ['network-fail', 'skip-action'] }, [reporter])
+```
+
+- **`VerifyOptions`:** `RunOptions` without `updateScreenshots`, `updateSnapshots`, `repeatEach` and `shard`, plus optional `mutations?: readonly VerifyMutantName[]` (`'network-fail' | 'skip-action'`; both run when omitted).
+- **`VerifyResult`:** `{ exitCode, durationMs, tests, totals }`, where `totals` holds `{ tests, killed, survived, notApplicable, error }` and `exitCode` is the baseline's exit code when non-zero, `1` when any mutant survived, `2` when any mutant ended `error`, or `0`.
+- **`VerifyTest` and `VerifyMutant`:** each test entry carries `testId`, `name`, `location`, `describePath?`, `variant?`, `baseline` (`'passed' | 'failed' | 'error' | 'warned'`), `warning?`, `raw?`, and `mutants` (`{ name, outcome, subject?, durationMs?, message? }` with `VerifyOutcome` `'killed' | 'survived' | 'not_applicable' | 'error'`). See [Verify tests](../verify.md).
+
 ## Standalone agent sessions (`AgentHost`)
 
-`AgentHost` (`@rehearsal-labs/retest/agent`) drives browsers directly without test files, sharing the same drivers, R1/R7/R8 guards and `SessionBudget`:
+`AgentHost` (`retest/agent`) drives browsers directly without test files, sharing the same drivers, R1/R7/R8 guards and `SessionBudget`:
 
 - `host.open({ owner, app, purpose, target, engine, baseUrl, state?, secrets?, locks?, holdMs?, waitMs? })` opens a leased session (`AgentSession`).
 - `session.act(command)` runs navigation, click, hover, fill, press, select, check, uncheck or scroll by `locator` or pinned `ref`.

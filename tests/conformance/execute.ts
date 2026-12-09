@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { TaskApp } from '../../fixtures/task-app/server.ts'
+import type { TaskApp } from '../fixtures/task-app/server.ts'
 import type { ExitCode, RetestEvent, RunStatus, TestStatus } from '../../src/protocol/events.ts'
 import type { FailureClass } from '../../src/protocol/failures.ts'
 import type { TestResult } from '../../src/protocol/result.ts'
@@ -12,11 +12,11 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { conformanceVariables } from '../../fixtures/conformance/config.ts'
-import { HELD_ENABLE_PATH } from '../../fixtures/task-app/lookup-routes.ts'
-import { startTaskApp } from '../../fixtures/task-app/server.ts'
-import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { WORKFLOW_PASSWORD, WORKFLOW_SESSION_COOKIE } from '../../fixtures/task-app/workflow-sign-in-page.ts'
+import { conformanceVariables } from '../fixtures/conformance/config.ts'
+import { HELD_ENABLE_PATH } from '../fixtures/task-app/lookup-routes.ts'
+import { startTaskApp } from '../fixtures/task-app/server.ts'
+import { TASK_APP_PASSWORD } from '../fixtures/task-app/sign-in.ts'
+import { WORKFLOW_PASSWORD, WORKFLOW_SESSION_COOKIE } from '../fixtures/task-app/workflow-sign-in-page.ts'
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { conformanceDifferences } from '../integration/engine-differences.ts'
@@ -42,11 +42,11 @@ import { engineNames, engineSetup, targetNames } from './engines.ts'
 import { assertNothingLeft, endRun, RunProcess } from './process.ts'
 
 // Runs the fixed conformance cases on one engine: each group of `cases.ts` as one run of its folder under
-// `fixtures/conformance/`, through Retest's CLI from source or a host program, against a task app or app server this
+// `tests/fixtures/conformance/`, through Retest's CLI from source or a host program, against a task app or app server this
 // process starts, then reads each run's own record and compares every case with its declared outcome. Nothing here
 // judges a case from what a test printed: only the run folder, the run's events and the apps' own counters.
 
-const fixturesRoot = join(repositoryRoot, 'fixtures/conformance')
+const fixturesRoot = join(repositoryRoot, 'tests/fixtures/conformance')
 
 /** Behavior cases use the public defaults. Deadline cases specify their shorter budget on the operation itself. */
 const runBudgets = defaultTimeouts
@@ -195,22 +195,6 @@ export async function runEngine(t: TestContext, engine: Engine, options: RunEngi
     groups: groups.map((group) => groupReport(group, runs.get(group.name))),
     cases: reports.map((report) => withPremises(report, reports, runs, engine)),
   }
-}
-
-/**
- * Judges a group's kept run again, as `runEngine` judges it after the run, with the task app's counts given by
- * `counterKey`: every case of the group and its run facts but those that ask a live app or server. For reading a kept
- * run folder again, and for showing what a changed record makes a case say.
- *
- * @example await judgeGroupRecord('workflow', ended, new Map([['sign-ups:Ada Lovelace', 1]]), 'chrome')
- */
-export async function judgeGroupRecord(name: GroupName, ended: EndedRun, counts: ReadonlyMap<string, number>, engine: Engine): Promise<CaseReport[]> {
-  const group = groups.find((each) => each.name === name)
-  if (group === undefined) throw new Error(`No conformance group is named ${name}`)
-  const run: GroupRun = { group, ended, baseUrl: '', problems: [], runFacts: new Map(), counts }
-  for (const runCase of runCasesOf(name)) run.runFacts.set(runCase.id, await checkRunFact(runCase.fact, run))
-  const reports = conformanceCases.filter((each) => each.group === name).map((each) => caseReport(each, run, engine))
-  return reports.map((report) => withPremises(report, reports, new Map([[name, run]]), engine))
 }
 
 function notAvailable(engine: Engine, availability: Availability): EngineReport {

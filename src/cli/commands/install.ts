@@ -20,6 +20,7 @@ const engineColumn = 17
 
 const options = {
   'with-deps': flag("With a browser, install the system libraries it needs too, as Playwright's installer does on Linux"),
+  headed: flag('With chromium, also install the full Chromium, which --headed and headless: false need'),
   list: flag('List the pinned builds for this machine and what the cache holds. Nothing is downloaded'),
   verify: flag("With --list, read each installed build's files again and compare them with the install record"),
   json: flag('With --list, print one JSON document'),
@@ -32,6 +33,7 @@ export const installCommand: Command = {
   description: [
     'Installs each browser named, chromium, firefox, webkit, chrome or msedge, with the installer of Playwright 1.65.1,',
     'the release Retest drives, where that installer puts it. With no engine named, installs chromium.',
+    "chromium installs Chromium's headless shell, which a headless run starts, and ffmpeg. --headed adds the full Chromium.",
     'Retest keeps what it builds in its cache. On macOS that is ~/Library/Caches/retest.',
     'On Linux it is $XDG_CACHE_HOME/retest, or ~/.cache/retest when that is not set.',
     'On Windows it is %LOCALAPPDATA%\\retest. Nothing is downloaded unless install runs:',
@@ -48,6 +50,7 @@ export const installCommand: Command = {
     if (listing && parsed.positionals.length > 0) throw new UsageError(`--list takes no engines, received ${parsed.positionals.join(' ')}.`)
     const engines = listing ? [] : readEngines(parsed.positionals)
     if (parsed.flag('with-deps') && (listing || !engines.some(isInstalledBrowser))) throw new UsageError('--with-deps goes with a browser to install.')
+    if (parsed.flag('headed') && !engines.includes('chromium')) throw new UsageError('--headed goes with chromium.')
     // A browser is Playwright's, for any machine Playwright installs on; a pinned build is for the machines Retest pins.
     const platform = buildPlatform()
     // Retest's cache holds the builds it pins; Playwright's installer keeps the browsers in a folder of its own, so an
@@ -86,8 +89,8 @@ export const installCommand: Command = {
         continue
       }
       if (isInstalledBrowser(engine)) {
-        const result = await installBrowser({ browser: engine, withDeps: parsed.flag('with-deps'), env: dependencies.env, signal: dependencies.signal })
-        dependencies.stdout.write(describeBrowserInstall(engine, result, style, engineColumn))
+        const result = await installBrowser({ browser: engine, withDeps: parsed.flag('with-deps'), headed: parsed.flag('headed'), env: dependencies.env, signal: dependencies.signal })
+        dependencies.stdout.write(describeBrowserInstall(engine, result, style, engineColumn, parsed.flag('headed')))
         if (!result.ok) failed = true
         continue
       }

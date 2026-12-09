@@ -1,6 +1,6 @@
 # Releasing Retest
 
-Retest is published to npm as `@rehearsal-labs/retest`. A push starts nothing. Work happens on `main`, and a release is a promotion. A person chooses a commit on `main` and a version, and runs `.github/workflows/promote.yml` by hand. Only then do the gates run on that commit and the package go to npm.
+Retest is published to npm as `retest`. At the 2.0.0 release, the founder retires the old name, `@rehearsal-labs/retest`, with `npm deprecate @rehearsal-labs/retest "Retired. Install the unscoped 'retest' package (v2.0.0+) instead."`. A push starts nothing. Work happens on `main`, and a release is a promotion. A person chooses a commit on `main` and a version, and runs `.github/workflows/promote.yml` by hand. Only then do the gates run on that commit and the package go to npm.
 
 The founder publishes the first version, 0.1.0, by hand. Every later version goes through `promote.yml`, through npm trusted publishing. No npm token is stored in GitHub.
 
@@ -41,7 +41,7 @@ It runs five jobs. The first three run in order, and the last two start once pub
 2. **Gates.** It calls `ci.yml` on the commit, and every Linux, macOS and Windows gate must pass. The gates are `ci.yml` as it is on `main`, and the code they check is the commit's. When the first job accepted a `gates_run`, this job is left out: that run was the same gates on the same commit.
 3. **Publish to npm.** It checks out the commit and writes the version into `package.json` with `npm version X.Y.Z --no-git-tag-version`. It runs `npm ci` and `npm run build`, checks that `retest --version` prints the version, and runs `npm publish --provenance --access public`. npm publishes as the run's OIDC identity and signs a provenance statement that links the package to the commit. The job then writes a receipt with the name, version, tag and commit. The receipt is in the run summary and in the `release-receipt-<attempt>` artifact, kept for 90 days.
 4. **Tag and release.** It waits up to five minutes for npm to serve the version. Then it tags the commit `vX.Y.Z` and makes a GitHub release for the tag. This is the only job that can write to the repository. A tag the workflow makes starts no workflow.
-5. **Deploy the docs site.** It runs in the `docs` GitHub environment. If `CF_API_TOKEN` and `CF_ACCOUNT_ID` are missing, or if npm `latest` does not match the promoted version, it skips with a notice. Otherwise it stamps the version and builds `site/` with `npm ci --no-audit --no-fund --ignore-scripts && npm run generate`. Then it runs `npx --no-install wrangler deploy --env production --tag "$TAG"` to deploy to `https://retest.rehearsal.dev`.
+5. **Deploy the docs site.** It runs in the `docs` GitHub environment. If `CF_API_TOKEN` and `CF_ACCOUNT_ID` are missing, or if npm `latest` does not match the promoted version, it skips with a notice. Otherwise it stamps the version and builds `docs/` with `npm ci --no-audit --no-fund --ignore-scripts && npm run generate`. Then it runs `npx --no-install wrangler deploy --env production --tag "$TAG"` to deploy to `https://retest.rehearsal.dev`.
 
 One promotion runs at a time. A second one waits for the first to end. If a third is started while the second waits, GitHub cancels the second.
 
@@ -63,7 +63,7 @@ npm can hold each new version until a maintainer approves it on npmjs.com. Publi
 
 1. The publish job succeeds and writes the receipt.
 2. npm does not serve the version yet, so the tag job fails after five minutes. There is no tag or release yet.
-3. Approve the version on npmjs.com, and check it with `npm view @rehearsal-labs/retest@<version> version`.
+3. Approve the version on npmjs.com, and check it with `npm view retest@<version> version`.
 4. Choose "Re-run failed jobs" on the same run. The tag job finds the version, tags the commit and makes the release.
 
 Do not start a new promotion for that version. npm does not list a staged version, so the new run would pass its checks and the gates, then npm would refuse the publish.
@@ -78,15 +78,15 @@ gh workflow run ci.yml --ref main -f ref=<branch, tag or full SHA>
 
 The first job turns the ref into one commit, inventories the unit and integration test files, and assigns each file exactly once per platform. Every job checks that commit. A promotion always requests the full matrix.
 
-- The `checks` job runs `npm run build` on Linux x64, Linux arm64, macOS arm64 and Windows x64, and runs `npm run typecheck` and `npm run test:types` on Linux x64. A `site` job on `ubuntu-24.04` builds and type-checks `site/`, and a `rust` job on `windows-2025` builds `retest-supervisor` with Rust `1.88.0` and `stable`, unless `suite` is `unit` or `integration`. Unit files run in shards of about 300 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards cache and build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
+- The `checks` job runs `npm run build` on Linux x64, Linux arm64, macOS arm64 and Windows x64, and runs `npm run typecheck` and `npm run test:types` on Linux x64. A `site` job on `ubuntu-24.04` builds and type-checks the docs site in `docs/`, and a `rust` job on `windows-2025` builds `retest-supervisor` with Rust `1.88.0` and `stable`, unless `suite` is `unit` or `integration`. Unit files run in shards of about 300 seconds of tests per platform, one file at a time on each machine. Windows runs on the standard `windows-2025` runner. Its unit shards cache and build the process supervisor first, since every process a Windows run starts is held in a Job Object through it.
 - Linux integration runs in shards of about 540 seconds of tests per architecture through `docker/linux/run.sh`, with Chrome's sandbox on. The image holds Google Chrome, Debian's Chromium, Playwright's Chromium, headless shell, Firefox and WebKit with their system libraries, and `ffmpeg` and `ffprobe` for reading recordings back in tests. Native files remain assigned on Linux, including their portable controls and explicit platform skips.
 - On the standard `macos-26` arm64 runner it uses Node.js 24.12.0, the oldest version `package.json` allows. Integration uses the runner's Google Chrome, Playwright's Chromium, headless shell, Firefox and WebKit, and Electron 44.5.1.
-- `.github/actions/setup-macos-integration/action.yml` installs `ffmpeg` through Homebrew so recording tests can decode videos with `ffmpeg` and `ffprobe`, and `scripts/ci/prepare-macos-integration.ts` exports their paths to the tests. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with `ditto`, and caches the zip under `electron-44.5.1-darwin-arm64`. It runs `retest install chromium firefox webkit` through Playwright's installer, and `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
+- `.github/actions/setup-macos-integration/action.yml` installs `ffmpeg` through Homebrew so recording tests can decode videos with `ffmpeg` and `ffprobe`, and `scripts/ci/prepare-macos-integration.ts` exports their paths to the tests. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with `ditto`, and caches the zip under `electron-44.5.1-darwin-arm64`. It runs `retest install --headed chromium firefox webkit` through Playwright's installer, and `scripts/ci/playwright-paths.ts` names Playwright's Chromium and its headless shell to the tests.
 - Before running tests, macOS setup prints the OS, architecture, default Xcode and tool versions, and checks installed builds with `retest install --list --verify`.
 - Setup restores caches for npm downloads, the Electron 44.5.1 zip (`electron-44.5.1-darwin-arm64`) and Playwright browsers. npm checks each package against the lock file's integrity hash. Each cached Electron zip is still verified against its SHA-256 before unpacking, and the zip cache is saved as soon as it is downloaded.
 - macOS browser integration runs in shards of about 540 seconds of tests. The files that use the desktop or simulator run in their own native shards, of about 360 seconds. Every shard runs one file at a time on its own machine, preserving test assertions, deadlines and shared-resource isolation. All integration files remain assigned. macOS setup selects Xcode 26.5 (17F42), the Xcode the native executors are pinned to, when the runner has it. A native shard also clones WebDriverAgent and appium-mac2-driver at their pinned commits, builds them with `retest install webdriveragent mac2`, caches the builds under a key made of the pins in `src/native/executors.ts`, and builds TaskPhone and TaskDesk. The Mac-app tests run on the runner's desktop. The iOS simulator tests skip on Macs with fewer than 4 cores: on this runner's 3, a booting simulator made one reading of the process table take up to 80 seconds.
 - The assignment uses `scripts/ci/test-durations.json`: for each file, its slowest passing time on each platform, rounded up to whole seconds, from CI runs of October and November 2026, with the macOS times corrected from run 46598984924. The Firefox and WebKit files that skipped on a system before Playwright drove them there weigh their macOS time until a full run measures them. Each platform plans a file by its own time. A file with no time on a platform counts the largest time another platform has; a file no passing run has timed counts 20 seconds for integration and 1 for unit. These are balancing weights, not promised CI timings. A new file is included automatically. Each shard writes file results and actual elapsed times to a seven-day metadata artifact. TAP prints failure details immediately. Native screenshots and recordings are not included in these metadata artifacts.
-- Windows integration runs in shards of about 540 seconds of tests through `.github/actions/setup-windows-integration`: Rust 1.88.0 through rustup for `retest-supervisor`, and `ffmpeg` with `ffprobe` through Chocolatey, which the tests read recordings with. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with Windows `tar.exe`, and caches it under `electron-44.5.1-win32-x64`. Then it runs `retest install supervisor chromium firefox webkit` and checks installed builds with `retest install --list --verify`. The browser files run on the runner image's own Google Chrome, as on macOS; Playwright's Chromium is the second browser.
+- Windows integration runs in shards of about 540 seconds of tests through `.github/actions/setup-windows-integration`: Rust 1.88.0 through rustup for `retest-supervisor`, and `ffmpeg` with `ffprobe` through Chocolatey, which the tests read recordings with. The action downloads the Electron 44.5.1 zip from Electron's GitHub release, checks the SHA-256 written in the action, unpacks it with Windows `tar.exe`, and caches it under `electron-44.5.1-win32-x64`. Then it runs `retest install --headed supervisor chromium firefox webkit` and checks installed builds with `retest install --list --verify`. The browser files run on the runner image's own Google Chrome, as on macOS; Playwright's Chromium is the second browser.
 - Integration jobs start once build and types pass on every platform. They do not wait for the unit shards, and a failed unit shard still fails the final job.
 - Job limits are 5 minutes for `commit` and `result`, 15 for `checks` and `site`, 20 for `rust` and `unit`, 25 for `linux` integration and `macos` browser integration, 75 for `macos` native integration, and 30 for `windows` integration. The longest macOS browser shard is planned at 538 seconds of tests. A run of every suite on every platform plans 50 jobs. The `result` job refuses a missing, failed or cancelled requested job. The full matrix remains required for promotion.
 
@@ -213,28 +213,29 @@ From then on every release is a promotion.
 
 ## Docs site
 
-The docs site under `site/` renders the markdown pages from `docs/` as static files for `https://retest.rehearsal.dev`.
+The docs site is a Nuxt project in `docs/`, beside the markdown pages it renders as static files for `https://retest.rehearsal.dev`.
 
-Preview it locally from `site/`:
+Preview it locally from `docs/`:
 
 ```sh
 npm ci --ignore-scripts && npm run dev
 ```
 
-Preview the generated static output with Wrangler from `site/`:
+Preview the generated static output with Wrangler from `docs/`:
 
 ```sh
 npm ci --ignore-scripts && npm run generate && npx --no-install wrangler dev --env production
 ```
 
 - **Release setup:** create a GitHub environment named `docs` (allowing only `main`) with `CF_API_TOKEN` and `CF_ACCOUNT_ID`. Until those secrets exist, the promotion's docs job skips with a notice.
-- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `site/shared/docs-source.ts`. Add any new user page there, to the 17-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
+- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `docs/shared/docs-source.ts`. Add any new user page there, to the 19-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
 
 ## The published manifest
 
 npm publishes the root `package.json` of the promoted commit, with the version written in.
 
-- `files` ships `dist`, the shipped user pages under `docs/`, `skill/`, the `supervisor` Rust crate sources, lock file and `supervisor/NOTICES`, `LICENSE` and `NOTICE`. npm also adds `package.json` and `README.md`.
+- `prepack` stops `npm pack` and `npm publish` when `dist/cli/main.js` is missing, so an unbuilt checkout cannot pack a package with no code. Every packing step above runs `npm run build` first.
+- `files` ships `dist`, the shipped user pages under `docs/`, `skill/`, the `crates/supervisor` Rust crate sources, lock file and `crates/supervisor/NOTICES`, `LICENSE` and `NOTICE`. npm also adds `package.json` and `README.md`.
 - `bin` is `dist/cli/main.js`, with no leading `./`. npm 11 removes a bin path written with `./` when it publishes, and the package then installs no `retest` command.
 - `repository` names `rehearsal-labs/retest`. npm rejects a provenance statement whose repository differs from the manifest's.
 - `publishConfig` sets public access and provenance. A publish from a laptop fails unless it passes `--provenance=false`.

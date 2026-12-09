@@ -8,7 +8,7 @@ import { s, type Schema } from '../protocol/schema.ts'
 // says of the field a secret is typed into.
 
 /** Whether an app's pixels may be taken at all. */
-export type PixelPermission = 'allowed' | 'never'
+type PixelPermission = 'allowed' | 'never'
 
 /**
  * What the config allows for one app. `screenshots` covers every single capture: the screenshot taken when a test
@@ -46,7 +46,7 @@ export function appPixelRules(input: AppPixelRulesInput | undefined): AppPixelRu
 export type ScreenshotUse = 'failure' | 'evaluation' | 'comparison' | 'step'
 
 /** Why a capture was not taken: the app's rules forbid it, or a secret may be on screen. */
-export type WithheldReason = 'app_rules' | 'secret_entry'
+type WithheldReason = 'app_rules' | 'secret_entry'
 
 /**
  * May a capture be taken or kept. A withheld one says why in words a report can show; it never quotes a value.
@@ -55,11 +55,14 @@ export type PixelDecision = { readonly capture: true } | { readonly capture: fal
 
 /**
  * Whether a capture of `app` for `use` may be taken: never when the app's rules allow no screenshots. A marked session,
- * one a typed secret may show in, sends no picture to a judge and keeps no failure picture.
+ * one a typed secret may show in, sends no picture to a judge and keeps no failure picture. The words for a failure
+ * picture say so, and say that the step pictures and video go on when the run records `app` (`recorded`).
  */
-export function decidePixels(rules: AppPixelRules, marked: boolean, app: string, use: ScreenshotUse): PixelDecision {
+export function decidePixels(rules: AppPixelRules, marked: boolean, app: string, use: ScreenshotUse, recorded = false): PixelDecision {
   if (rules.screenshots === 'never') return { capture: false, withheld: 'app_rules', message: `The config does not allow screenshots of ${app}, so Retest took none.` }
-  return marked && (use === 'failure' || use === 'evaluation') ? { capture: false, withheld: 'secret_entry', message: markMessage(app) } : { capture: true }
+  if (!marked || (use !== 'failure' && use !== 'evaluation')) return { capture: true }
+  const failed = `Retest took no failure screenshot of ${app} because a secret it typed may show there.${recorded ? ` Step pictures and video of ${app} may show the secret.` : ''}`
+  return { capture: false, withheld: 'secret_entry', message: use === 'failure' ? failed : markMessage(app) }
 }
 
 /**

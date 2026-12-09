@@ -20,7 +20,7 @@ import { answerWhenLeft, dialogKind } from './raw.ts'
 
 // What the page opens: JavaScript dialogs, file pickers, downloads, popups and new windows, and closing a page
 // (R8). Playwright's defaults are the opposite of R8's: it dismisses a dialog nobody listens for and lets the action
-// pass, it lets a file picker nobody listens for go, and it switches the popup blocker off. So this lane listens to the
+// pass, it lets a file picker nobody listens for go, and it switches the popup blocker off. So this file listens to the
 // page from the moment it exists, on Chromium, Firefox and WebKit alike:
 //
 // - A dialog the test waited for is handed to it and answered as it says (page-events-dialogs.ts). One nobody waited
@@ -59,12 +59,12 @@ async function boundedRead(reading: Promise<unknown>, timeoutMs: number): Promis
  *
  * @example withDialogElsewhere(timedOut, 'alert').details?.['dialogElsewhere'] // 'alert'
  */
-export function withDialogElsewhere(failure: Failure, type: DialogType): Failure {
+function withDialogElsewhere(failure: Failure, type: DialogType): Failure {
   const message = `${failure.message} Another page of this test shows ${type === 'alert' ? 'an' : 'a'} ${type} dialog it was given, which holds this page too while it is open. Answer that dialog first.`
   return { ...failure, message, details: { ...failure.details, dialogElsewhere: type } }
 }
 
-/** What the page's context is opened with for this lane: downloads saved only when the page has a folder for them. */
+/** What the page's context is opened with for its events: downloads saved only when the page has a folder for them. */
 export function eventContextOptions(options: NewPageOptions): { readonly acceptDownloads: boolean } {
   return { acceptDownloads: options.downloads !== undefined }
 }
@@ -75,7 +75,7 @@ export function eventContextOptions(options: NewPageOptions): { readonly acceptD
  * its own; where the browser's log is; and how the browser's loss is heard. `context` is what a page and its popups
  * share.
  */
-export type PageEventsOptions = {
+type PageEventsOptions = {
   readonly kind: 'page' | 'popup'
   readonly downloads: string | undefined
   readonly openPopup: (popup: Page) => WebSession
@@ -100,8 +100,8 @@ export function contextEvents(): ContextEvents {
   return { seen: new WeakSet<Page>(), dialogs: new Set<PageDialogs>() }
 }
 
-/** One command as this lane wraps it: the command, as failures name it, and its call. */
-export type Wrapped = { readonly command: BrowserCommand; readonly described: string; readonly call: Call }
+/** One command as this file wraps it: the command, as failures name it, and its call. */
+type Wrapped = { readonly command: BrowserCommand; readonly described: string; readonly call: Call }
 
 /** The dialogs, file pickers, downloads, popups and windows of one page. */
 export class PageEvents {

@@ -5,7 +5,7 @@ import type { Timeouts } from '../../src/protocol/timeouts.ts'
 
 // The fixed list of conformance cases for the first release's browser scope, run on Chrome, Firefox and WebKit by
 // `tests/conformance/run.ts` and checked by `tests/integration/conformance-<engine>.test.ts`. Each case is a test in a
-// `.retest.ts` file under `fixtures/conformance/` with the outcome it must end with, or a fact about a whole run.
+// `.retest.ts` file under `tests/fixtures/conformance/` with the outcome it must end with, or a fact about a whole run.
 // The workflow cases are the forty of docs/compatibility/workflow-cases.md, families 1 to 10, each with the facts
 // its Chromium integration file checks, so a case means the same on every engine. A declared outcome is the
 // contract: a driver that ends a case otherwise is fixed, and the outcome is never edited to match it.
@@ -86,7 +86,7 @@ export type AppCounter = { readonly of: 'saves'; readonly title: string } | { re
  *   how its input reached the page, `null` where the record leaves either out.
  * - `not-completed`: no action with this command completed.
  * - `stayed`: one action with this command completed, and its record says it went nowhere, as a `goBack` or `goForward`
- *   with no page that way does on the Playwright driver (C-065).
+ *   with no page that way does on the Playwright driver.
  * - `sent-nothing`: no action of the test was started at all.
  * - `own-sessions`: every look names its app's session, and no look of one app shows another app's account.
  * - `steps`: the test's steps in order, each with how it finished; a hook's step is named by its hook.
@@ -216,7 +216,7 @@ export type GroupApp = 'task-app' | 'frozen-task-app' | 'delayed-task-app' | 'ap
 export type Interruption = { readonly when: 'press-received' | 'click-completed'; readonly then: 'stop' | 'end-browser' }
 
 /**
- * One run of a folder under `fixtures/conformance/`, from its own config, with the CLI or, for `host`, a host
+ * One run of a folder under `tests/fixtures/conformance/`, from its own config, with the CLI or, for `host`, a host
  * program of the folder that calls `runFiles` itself. Without `files`, discovery finds every test file in the folder.
  */
 export type Group = {
@@ -380,7 +380,7 @@ const navigation: TestCase[] = inFile('Navigation', 'web', 'navigation.retest.ts
     }),
     facts: [{ kind: 'deadline', ms: 300 }],
   },
-  // C-065 and D143: with no page that way, goBack sends nothing, leaves the page where it is and passes, as Playwright's
+  // With no page that way, goBack sends nothing, leaves the page where it is and passes, as Playwright's
   // does, and its step records `stayed`.
   {
     test: 'goBack with no earlier entry sends nothing',
@@ -401,7 +401,7 @@ const locators: TestCase[] = inFile('Locators', 'web', 'locators.retest.ts', 'L'
   { test: 'each kind of locator finds its element: test id, role and name, label, text, placeholder and CSS', outcome: passes },
   { test: 'scoped lookups find inside an element, and first, last and nth pick among the matches', outcome: passes },
   { test: 'a name, a label, a text and a placeholder match exactly by default: case and the whole text count, spaces aside', outcome: passes },
-  { test: 'exact: false matches any case and any part, and keeps only the innermost text', outcome: passes },
+  { test: 'exact: false with ignoreCase: true matches any case and any part, and keeps only the innermost text', outcome: passes },
   { test: 'a regular expression matches a name, a label, a text and a placeholder with its own flags', outcome: passes },
   {
     test: 'an action on a locator that matches several elements fails at once as ambiguous, and clicks none of them',
@@ -412,7 +412,7 @@ const locators: TestCase[] = inFile('Locators', 'web', 'locators.retest.ts', 'L'
       { kind: 'afterwards', reads: [['last-deleted', 'none']] },
     ],
   },
-  // C-043: several matches end the check on the look that found them, as Playwright's checks do, not when its time runs out.
+  // Several matches end the check on the look that found them, as Playwright's checks do, not when its time runs out.
   { test: 'a check that needs one element fails as ambiguous on several matches', outcome: fails('toBeChecked', 'ambiguous'), facts: [{ kind: 'at-once', withinMs: 1000 }] },
   {
     test: 'an action on a locator that matches nothing fails as not found when its time runs out',
@@ -1043,7 +1043,7 @@ const workflow: TestCase[] = [
     'f08-lists.retest.ts',
     [
       { test: 'reads the table row by row and finds a member by name', outcome: passes },
-      // D122, D146 and D163: a row is found by its name, and the row shown passes the check.
+      // A row is found by its name, and the row shown passes the check.
       { test: 'a table row is found by its name', outcome: passes },
       { test: 'sorts the table by name one way and then the other', outcome: passes },
       {
@@ -1165,10 +1165,3 @@ export const conformanceCases: readonly ConformanceCase[] = [
   ...workflow,
   ...runs,
 ]
-
-/** The group of this name. */
-export function groupNamed(name: GroupName): Group {
-  const found = groups.find((group) => group.name === name)
-  if (found === undefined) throw new Error(`No conformance group is named ${name}`)
-  return found
-}

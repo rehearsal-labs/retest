@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 import { checkElectronFiles, readElectronVersion } from '../../driver/electron.ts'
 import { playwrightCapabilities } from '../../driver/playwright/capabilities.ts'
-import { judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
+import { aiSdkProviders, missingPackage, type AiSdkProvider } from '../../evaluation/ai-sdk.ts'
+import { environmentCredential, judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer } from '../../loader/node.ts'
 import { systemTools } from '../../native/processes.ts'
 import { Deadline } from '../../protocol/deadline.ts'
@@ -35,7 +36,7 @@ import { checkNativeTarget, checkScreenRecording } from '../install/doctor-rows.
 /** One thing `doctor` checked: what, how it went, and for a problem, how to fix it. */
 export type Check = { group: string; subject: string; ok: boolean; text: string; detail?: string; fix?: string; noticeText?: string }
 
-export type CheckDependencies = Pick<
+type CheckDependencies = Pick<
   CliDependencies,
   'launchBrowser' | 'probeReady' | 'startAppServer' | 'env' | 'signal'
 >
@@ -59,7 +60,8 @@ type EnvironmentSecret = { name: string; variable: string; resolved: ResolvedSec
 
 /**
  * Checks Node, then every target of every app, then each app's address, then the pinned builds, whether a macOS app's
- * window may be captured, the media tools, and the secrets read from the environment. Node is listed only when it falls
+ * window may be captured, the media tools, the secrets read from the environment, and the judges' credentials read from
+ * the environment, which an AI check needs. Node is listed only when it falls
  * short: older than Retest's minimum, or unable to load TypeScript as test files load it. Each browser is launched once
  * for each screen it emulates, as a run launches it, tried with a click and a picture, and closed; a server `doctor`
  * starts is stopped again, and one that was already running is left alone. The secrets
@@ -89,6 +91,7 @@ export async function runChecks(config: LoadedConfig, context: CheckContext): Pr
   checks.push(...(await checkScreenRecording(config, { tools: { ...(context.tools ?? systemTools), ...hidden }, signal: context.dependencies.signal })))
   checks.push(...await checkMedia(config, context.dependencies.env))
   checks.push(...checkSecrets(secrets))
+  checks.push(...checkJudgeCredentials(config, context.dependencies.env), ...checkJudgePackages(config))
   return redactChecks(checks, redactor)
 }
 
@@ -108,13 +111,16 @@ function redactChecks(checks: readonly Check[], redactor: Redactor): Check[] {
 type TargetContext = CheckContext & { launches: Map<string, Promise<Launched>>; redactor: Redactor }
 
 // A target whose driver does not exist is refused as a run refuses it, and nothing is launched for it. A native target
-// has the drivers a run gives it; its row is read from the executor builds in the cache, and nothing is started. On
-// Windows, where those drivers do not run, its row is the refusal a run gives it.
+// has the drivers a run gives it; its row reads Xcode as a run does and the executor builds in the cache, and nothing is
+// started. On Windows, where those drivers do not run, its row is the refusal a run gives it.
 async function checkTarget(app: LoadedApp, loaded: LoadedTarget, context: TargetContext): Promise<Check> {
   const subject = targetCall(loaded)
   const native = targetDriver(app.name, loaded, { native: true })
   if (!native.ok && 'platform' in loaded) return { group: app.name, subject, ok: false, text: native.failure.message }
-  if (native.ok && (native.driver === 'ios-simulator' || native.driver === 'macos' || native.driver === 'android')) return checkNativeTarget({ app: app.name, subject, target: native.target, env: context.dependencies.env })
+  if (native.ok && (native.driver === 'ios-simulator' || native.driver === 'macos' || native.driver === 'android')) {
+    const tools = { ...(context.tools ?? systemTools), ...(context.hiddenVariables === undefined ? {} : { hiddenVariables: context.hiddenVariables }) }
+    return checkNativeTarget({ app: app.name, subject, target: native.target, env: context.dependencies.env }, { tools, signal: context.dependencies.signal })
+  }
   const driver = targetDriver(app.name, loaded)
   if (!driver.ok) return { group: app.name, subject, ok: false, text: driver.failure.message }
   if (driver.driver === 'electron') return checkElectron(app, driver.target, subject)
@@ -296,6 +302,32 @@ function checkSecrets(secrets: readonly EnvironmentSecret[]): Check[] {
     const check = { group: 'secrets', subject: name }
     return resolved.ok ? { ...check, ok: true, text: `${variable} is set` } : { ...check, ok: false, text: resolved.failure.message }
   })
+}
+
+// Doctor loads the config and no test file, so it cannot tell which tests make an AI check: every judge the config
+// declares is checked. A credential is read as a check reads it, without calling the model; a function's credential is
+// read only when a check uses its judge, so it is left to a run.
+function checkJudgeCredentials(config: LoadedConfig, env: CheckDependencies['env']): Check[] {
+  return [...(config.evaluation?.judges.values() ?? [])].flatMap((judge) => [...judge.credentials].flatMap(([name, source]) => {
+    if (!('env' in source)) return []
+    const read = environmentCredential({ judge: judge.name, name, variable: source.env }, env)
+    const check = { group: 'judges', subject: `${judge.name}.${name}` }
+    return [typeof read === 'string' ? { ...check, ok: true, text: `${source.env} is set` } : { ...check, ok: false, text: read.problem }]
+  }))
+}
+
+// Retest's AI SDK adapter imports ai and its provider's package when a check first uses its judge. Doctor only resolves
+// each, as that import would, and names one that is missing as a run names it.
+function checkJudgePackages(config: LoadedConfig): Check[] {
+  const missing = new Map<string, string>()
+  for (const judge of config.evaluation?.judges.values() ?? []) {
+    const provider = Object.keys(aiSdkProviders).find((each): each is AiSdkProvider => each === judge.options['provider'])
+    if (judge.adapter.kind !== 'package' || judge.adapter.specifier !== 'retest/evaluation/ai-sdk' || provider === undefined) continue
+    for (const name of ['ai', aiSdkProviders[provider]] as const) {
+      try { import.meta.resolve(name) } catch (error) { if (!missing.has(name)) missing.set(name, missingPackage(name, provider, errorMessage(error))) }
+    }
+  }
+  return [...missing].map(([name, text]) => ({ group: 'judges', subject: name, ok: false, text }))
 }
 
 /**

@@ -7,9 +7,9 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-by-key.ts'
 import { awaitReady, deliver, findOne, sentFailure, settleAfterInput } from './actions.ts'
 
-// C-023: `pressSequentially`, the value typed key by key at the caret, as Playwright's keyboard types it. A
+// `pressSequentially`: the value typed key by key at the caret, as Playwright's keyboard types it. A
 // secret never comes here: it goes through fill's R1 checks in secrets.ts, and goes in one character at a time with
-// `insertText`, since Playwright's own typing writes the text it types into its failures (DECISIONS.md D29). The keys
+// `insertText`, since Playwright's own typing writes the text it types into its failures. The keys
 // go one by one in Retest's own loop, which stops at the key where the field could take no more.
 
 /**
@@ -23,7 +23,7 @@ export async function typeSequentially(session: PageSession, command: ResolvedFi
   const action = `type into ${named}`
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
-  // Keys typed one by one, which Playwright's own typing sends unchecked, so a refusal here is R7's (D151).
+  // Keys typed one by one, which Playwright's own typing sends unchecked, so a refusal here is R7's.
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call, { key: true, recipe: command.locator })
   if (!ready.ok) return ready
   const characters = [...command.value]

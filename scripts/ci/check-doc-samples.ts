@@ -32,7 +32,7 @@ function collectMarkdown(root: string): string[] {
     if (!existsSync(directory)) return
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const full = join(directory, entry.name)
-      if (entry.isDirectory()) walk(full)
+      if (entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(full)
       else if (entry.isFile() && entry.name.endsWith('.md')) files.push(relative(root, full).split('\\').join('/'))
     }
   }

@@ -1,4 +1,4 @@
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
+import { chrome, defineConfig } from 'retest'
 
 // The shop listens on this port. Set SHOP_PORT to move it. `retest run` starts the shop with `node server.ts` when
 // nothing answers there yet, and stops it when the run ends.
@@ -18,7 +18,7 @@ const config = defineConfig({
 export default config
 
 // Lets every test file see the app's name.
-declare module '@rehearsal-labs/retest' {
+declare module 'retest' {
   interface Register {
     config: typeof config
   }

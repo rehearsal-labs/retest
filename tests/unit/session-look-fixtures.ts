@@ -1,7 +1,7 @@
 import type { LookAnswer, TryAnswer } from '../../src/session/wire.ts'
 
-// Answers of the look and the try as the holder gives them, for the tests of their words through both doors: the lamp
-// shop's checkout page as a run kept it, a line that passed, and a click a cookie banner refused.
+// Answers of the look and the try as the holder gives them, for the tests of their words through both commands: the
+// lamp shop's checkout page as a run kept it, a line that passed, and a click a cookie banner refused.
 
 /** A look at the screen the lamp shop's red test kept, on a driver that reads the page's tree. */
 export const keptLook: LookAnswer = {

@@ -1,21 +1,20 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Frame, FrameOutcome } from './client.ts'
-import type { CaptureGap, Ended, EncoderExit, EndStatus, EvidenceReason, FrameCounts, FrameFate, FrameFormat, FrameMapEntry, FrameSequence, FrameSequenceRequest, FrameStretch, Gap, QueueStats, SequenceFrame, Started, StartRecording } from './protocol.ts'
+import type { CaptureGap, Ended, EndStatus, EvidenceReason, FrameCounts, FrameFate, FrameFormat, FrameMapEntry, FrameSequence, FrameSequenceRequest, FrameStretch, Gap, SequenceFrame, Started, StartRecording } from './protocol.ts'
 import { spawn } from 'node:child_process'
 import { closeSync, constants as files, copyFileSync, existsSync, linkSync, openSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from 'node:fs'
-import { constants as system } from 'node:os'
 import { errorMessage } from '../protocol/failures.ts'
 import { mediaEnvironment } from './client.ts'
 import { matroskaCluster, matroskaHeader } from './playwright-matroska.ts'
 import { fitJpeg, imageSize, recordingArguments } from './playwright-ffmpeg.ts'
 import { Timeline } from './playwright-timeline.ts'
 
-// One recording of the recorder in Retest's own process (decision D37): frames come in from a source as it captured
+// One recording of the recorder in Retest's own process: frames come in from a source as it captured
 // them, are placed on the ticks of a constant-rate video by `Timeline`, and go to Playwright's ffmpeg one frame per
 // tick in a Matroska stream, which encodes VP9 in WebM at `<output>.webm.partial` and is linked to `<output>.webm` once
 // it is whole. Each frame taken from the queue is kept as it came in `<output>.frames`, so an AI check can ask for the
 // frames of an interval while the recording runs and after it ends. It answers with
-// one `Ended` per recording, with every frame's fate, the gaps, the evidence and the encoder's exit.
+// one `Ended` per recording, with every frame's fate, the gaps and the evidence.
 
 /** Defaults a start names none of (`StartRecording`). */
 const defaults = { queueFrames: 60, queueBytes: 64 * 1024 * 1024, maxGapMs: 10_000, maxDurationMs: 30 * 60 * 1000, stallMs: 10_000, frameStoreBytes: 512 * 1024 * 1024 }
@@ -24,14 +23,13 @@ const frameMapLimit = 200_000
 const listedGaps = 64
 // The most stretches a frame sequence lists.
 const listedStretches = 64
-// How much of the encoder's error stream an ending keeps, and how many of its last lines.
+// How much of the encoder's error stream a recording keeps.
 const stderrTailBytes = 8 * 1024
-const stderrLines = 20
 // How long a fitted frame may take.
 const fitTimeoutMs = 10_000
 
 /** What a recording is opened with: the start as the run asks for it, and Playwright's ffmpeg. */
-export type RecordingOptions = { readonly start: StartRecording; readonly ffmpeg: string; readonly encoderVersion: string }
+export type RecordingOptions = { readonly start: StartRecording; readonly ffmpeg: string }
 
 type Kept = { readonly offset: number; readonly length: number; readonly width: number; readonly height: number }
 
@@ -69,16 +67,12 @@ export class PlaywrightRecording {
   readonly #gaps: Gap[] = []
   readonly #captureGaps: CaptureGap[] = []
   readonly #counts: FrameCounts = { received: 0, shown: 0, superseded: 0, dropped: 0, outOfOrder: 0, outOfRange: 0, undecodable: 0, duplicate: 0, unprocessed: 0, resized: 0 }
-  readonly #queueStats = { peakFrames: 0, peakBytes: 0, saturated: 0 }
   readonly #ended = Promise.withResolvers<Ended>()
   #child: ChildProcessWithoutNullStreams | undefined
   #exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | undefined
-  #exit: { code: number | null; signal: NodeJS.Signals | null } | undefined
   #stderr = ''
   #stderrLineCount = 0
   #queuedBytes = 0
-  #bytesReceived = 0
-  #bytesToEncoder = 0
   #outputFrames = 0
   #gapsShortened = 0
   #captureGapsReported = 0
@@ -115,26 +109,18 @@ export class PlaywrightRecording {
     this.#partial = `${path}.partial`
     const keepFrames = start.keepFrames !== false
     this.started = {
-      type: 'started',
       recordingId: start.recordingId,
       identity: { ...start.identity },
       codec: 'vp9',
       container: 'webm',
-      encoder: 'libvpx-vp9',
-      encoderVersion: options.encoderVersion,
       encoderPid: 0,
       path,
       route: 'encoded',
-      encodedFormat: 'jpeg',
-      ...(keepFrames ? { framesPath: `${start.output}.frames`, frameStoreBytes: this.#limits.frameStoreBytes } : {}),
+      ...(keepFrames ? { framesPath: `${start.output}.frames` } : {}),
       width: start.width,
       height: start.height,
       fps: start.fps,
-      queueFrames: this.#limits.queueFrames,
-      queueBytes: this.#limits.queueBytes,
-      maxGapMs: this.#limits.maxGapMs,
       maxDurationMs: this.#limits.maxDurationMs,
-      stallMs: this.#limits.stallMs,
     }
   }
 
@@ -155,10 +141,6 @@ export class PlaywrightRecording {
   /** Whether the recording is finishing or over, so it takes no more frames. */
   get closed(): boolean {
     return this.#finishing || this.#over
-  }
-
-  get released(): boolean {
-    return this.#released
   }
 
   /**
@@ -193,7 +175,6 @@ export class PlaywrightRecording {
       child.on('close', (code, signal) => settle({ code, signal }))
     })
     void this.#exited.then((exit) => {
-      this.#exit = exit
       // An encoder that ends before the recording is finished has failed; what is queued is never encoded.
       if (!this.#finishing) this.#fail('encoder_failed', `Playwright's ffmpeg ended with ${exit.signal === null ? `exit code ${exit.code ?? 'unknown'}` : `signal ${exit.signal}`} before the recording was finished${this.#stderrNote()}.`)
     })
@@ -219,7 +200,6 @@ export class PlaywrightRecording {
       fate: 'queued',
     }
     this.#counts.received += 1
-    this.#bytesReceived += frame.bytes.byteLength
     if (this.#entries.length < frameMapLimit) this.#entries.push(entry)
     if (this.#ids.has(frame.frameId)) return this.#skip(entry, 'duplicate')
     this.#ids.add(frame.frameId)
@@ -235,11 +215,8 @@ export class PlaywrightRecording {
       const oldest = this.#queue.shift()
       if (oldest === undefined) break
       this.#queuedBytes -= oldest.bytes.byteLength
-      this.#queueStats.saturated += 1
       this.#settle(oldest.entry, 'dropped')
     }
-    this.#queueStats.peakFrames = Math.max(this.#queueStats.peakFrames, this.#queue.length)
-    this.#queueStats.peakBytes = Math.max(this.#queueStats.peakBytes, this.#queuedBytes)
     this.#pump()
     return 'sent'
   }
@@ -294,8 +271,8 @@ export class PlaywrightRecording {
   }
 
   /** The kept frames whose capture times lie in an interval, as `FrameSequenceRequest` describes. */
-  async frames(request: FrameSequenceRequest, requestId: string): Promise<FrameSequence> {
-    const base = { type: 'frames' as const, requestId, recordingId: this.id, recording: this.#over ? 'ended' as const : 'running' as const, fromUs: request.fromUs, toUs: request.toUs }
+  async frames(request: FrameSequenceRequest): Promise<FrameSequence> {
+    const base = { fromUs: request.fromUs, toUs: request.toUs }
     const empty = { inInterval: 0, available: 0, frames: [], omitted: { byCount: 0, byBytes: 0, undecodable: 0 }, stretches: [], stretchesFound: 0 }
     if (this.started.framesPath === undefined) return { ...base, ...empty, status: 'not_kept', message: 'This recording keeps no frames.' }
     if (this.#released) return { ...base, ...empty, status: 'released', message: "This recording's kept frames were removed." }
@@ -381,7 +358,7 @@ export class PlaywrightRecording {
       if (!written) return
       this.#outputFrames += 1
     }
-    held.entry.videoUs = this.#timeline.tickStartUs(fromTick)
+    held.entry.videoUs = this.#timeline.durationUs(fromTick)
     held.entry.outputFrames = repeat
     this.#settle(held.entry, 'shown')
   }
@@ -394,7 +371,6 @@ export class PlaywrightRecording {
     let drained = true
     for (const chunk of chunks) {
       drained = child.stdin.write(chunk)
-      this.#bytesToEncoder += chunk.byteLength
     }
     if (drained) return true
     const taken = await new Promise<boolean>((settle) => {
@@ -504,36 +480,24 @@ export class PlaywrightRecording {
     }))
     const omitted = this.#counts.received - this.#entries.length
     const outputFrames = status === 'ok' ? this.#outputFrames : 0
-    const encoderRan = this.#child !== undefined
-    const lines = this.#stderr.split(/\r?\n/).filter((line) => line.trim() !== '')
-    const encoder: EncoderExit | undefined = encoderRan ? { exitCode: this.#exit?.code ?? null, signal: signalNumber(this.#exit?.signal ?? null), stderr: lines.slice(-stderrLines), lines: this.#stderrLineCount } : undefined
     const evidence = evidenceOf({ status, frames: this.#counts, captureGapsReported: this.#captureGapsReported, gapsShortened: this.#gapsShortened, endClipped: this.#endClipped, frameMapOmitted: omitted, encoderLines: this.#stderrLineCount })
     const firstUs = this.#timeline.originUs
     return {
-      type: 'ended',
-      recordingId: this.id,
       identity: { ...this.started.identity },
       status,
       message,
       ...placed,
       frames: { ...this.#counts },
       ...(firstUs === undefined ? {} : { firstTimestampUs: firstUs }),
-      framesBeforeFirst: 0,
       gaps: this.#gaps.map((gap) => ({ ...gap })),
       gapsShortened: this.#gapsShortened,
-      endClipped: this.#endClipped,
       outputFrames,
       durationUs: this.#timeline.durationUs(outputFrames),
-      bytesReceived: this.#bytesReceived,
-      bytesToEncoder: this.#bytesToEncoder,
-      queue: { ...this.#queueStats } satisfies QueueStats,
-      captureGaps: this.#captureGaps.map((gap) => ({ ...gap })),
       captureGapsReported: this.#captureGapsReported,
       evidence,
       frameMapEntries: frameMap.length,
       frameMapOmitted: omitted,
       frameMap,
-      ...(encoder === undefined ? {} : { encoder }),
       ...(this.#finishedAt === undefined ? {} : { finalizeMs: Math.round(performance.now() - this.#finishedAt) }),
     }
   }
@@ -710,13 +674,8 @@ export function evidenceOf(facts: EvidenceFacts): { status: 'complete' | 'partia
   return { status, reasons }
 }
 
-function signalNumber(signal: NodeJS.Signals | null): number | null {
-  if (signal === null) return null
-  const value: unknown = Object.entries(system.signals).find(([name]) => name === signal)?.[1]
-  return typeof value === 'number' ? value : null
-}
-
-async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+/** Settles with the promise's value, or with undefined once `timeoutMs` passes first. */
+export async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined
   try {
     return await Promise.race([promise, new Promise<undefined>((settle) => { timer = setTimeout(settle, Math.max(1, timeoutMs), undefined) })])

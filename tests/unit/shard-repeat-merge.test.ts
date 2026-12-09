@@ -214,7 +214,7 @@ describe('RunRecord, rebuildResult, reporters and inspect with repeats', () => {
     assert.equal(rebuilt.repeatEach, 3)
     assert.deepEqual(rebuilt.files[0]?.tests.map((item) => [item.repeat, item.status]), [[1, 'passed'], [2, 'failed'], [3, 'passed']])
 
-    // Finding 9: cut run after repeat 1 keeps every unstarted repeat as not_run.
+    // A cut run after repeat 1 keeps every unstarted repeat as not_run.
     const cutEvents = events.slice(0, 4)
     const cutRebuilt = rebuildResult(cutEvents)
     assert.equal(cutRebuilt.complete, false)
@@ -226,7 +226,7 @@ describe('RunRecord, rebuildResult, reporters and inspect with repeats', () => {
       [[1, 'passed'], [2, 'not_run'], [3, 'not_run']],
     )
 
-    // Finding 5 & 6: agent reporter, human card, HTML overview and inspect --repeat.
+    // The agent reporter, human card, HTML overview and inspect --repeat.
     const agentOut = capture()
     const agent = createAgentReporter({ stdout: agentOut, runFolder: 'runs/rep' })
     for (const event of events) agent.onEvent(event)
@@ -361,7 +361,7 @@ describe('CLI validation and report merge', () => {
     const s2SameTest = makeShare('s2-dup-test', passEvents, { current: 2, total: 3, fingerprint: fp }, 'tests/a.retest.ts')
     assert.throws(() => mergeRuns([read(s1, 's1'), read(s2SameTest, 's2-dup-test'), read(s3, 's3')]), /appears in both s1 and s2-dup-test/)
 
-    // Finding 3: forged exitCode 0 with a failed test still merges to exitCode 1, and incomplete forged exitCode 0 merges to exitCode 2.
+    // A forged exitCode 0 with a failed test still merges to exitCode 1, and incomplete forged exitCode 0 merges to exitCode 2.
     const s2Forged = makeShare('s2-forged', failEvents, { current: 2, total: 3, fingerprint: fp }, 'tests/b.retest.ts', {
       mutateResult: (result) => {
         const { failure: _f, ...rest } = result
@@ -401,7 +401,7 @@ describe('CLI validation and report merge', () => {
     const cutMerged = mergeRuns([read(s1, 's1'), read(s2Cut, 's2-cut'), read(s3, 's3')])
     assert.deepEqual([cutMerged.result.complete, cutMerged.result.exitCode], [false, 2])
 
-    // Finding 8: a setup test that passed in share 1 and failed in share 2 counts once as failed with share 2's own screenshot only.
+    // A setup test that passed in share 1 and failed in share 2 counts once as failed with share 2's own screenshot only.
     const setupFailEvents = failEvents.map((event): RetestEvent => {
       if (event.type === 'run.started') return { ...event, files: ['tests/setup.retest.ts'], options: { ...event.options, shard: { current: 2, total: 2 } } }
       if (event.type === 'collection.completed') return { ...event, file: 'tests/setup.retest.ts', tests: event.tests.map((item) => ({ ...item, setup: true as const, testId: item.testId.replace(file, 'tests/setup.retest.ts'), location: { ...item.location, file: 'tests/setup.retest.ts' } })) }
@@ -448,7 +448,7 @@ describe('CLI validation and report merge', () => {
     const dropped = setupMerged.events.flatMap((event) => ('attemptId' in event && typeof event.attemptId === 'string' && event.attemptId.startsWith('setup-pass') ? [event.attemptId] : []))
     assert.deepEqual(dropped, [], 'no try of the dropped copy stays, its retry included')
 
-    // Finding 11: crafted artifact path (`events.jsonl` or symlink) is refused with a plain sentence naming folder and path.
+    // A crafted artifact path (`events.jsonl` or symlink) is refused with a plain sentence naming folder and path.
     makeShare('s2-crafted', failEvents, { current: 2, total: 3, fingerprint: fp }, 'tests/b.retest.ts', {
       mutateResult: (result) => ({ ...result, files: result.files.map((f) => ({ ...f, tests: f.tests.map((t) => ({ ...t, evidence: [{ kind: 'screenshot' as const, path: 'events.jsonl' }] })) })) }),
     })
@@ -469,7 +469,7 @@ describe('CLI validation and report merge', () => {
     assert.match(linkCli.stderr.text, /s2-link names "artifacts\/link\.png", which the merge cannot copy/)
     assert.equal(existsSync(join(dir, 'out-link')), false)
 
-    // Finding 12: cut result.json names the share folder.
+    // A cut result.json names the share folder.
     const badJsonDir = join(dir, 'bad-json')
     mkdirSync(badJsonDir)
     writeFileSync(join(badJsonDir, 'result.json'), '{cut')

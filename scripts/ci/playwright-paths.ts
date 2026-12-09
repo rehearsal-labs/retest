@@ -3,10 +3,10 @@ import { appendFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { chromium } from 'playwright'
 
-// Names, for the tests of a CI shard, the programs of Playwright's Chromium that `retest install chromium` installed: the
-// Chromium itself, which is the shard's second Chromium build beside the test browser, and its headless shell of the
-// same release, which a headless chromium() target runs and the parity test compares with Chromium. Run it once
-// `retest install chromium` has run, with GITHUB_ENV set.
+// Names, for the tests of a CI shard, the programs of Playwright's Chromium that `retest install --headed chromium`
+// installed: the Chromium itself, which is the shard's second Chromium build beside the test browser, and its headless
+// shell of the same release, which a headless chromium() target runs and the parity test compares with Chromium. Run it
+// once `retest install --headed chromium` has run, with GITHUB_ENV set.
 //
 //   node scripts/ci/playwright-paths.ts
 
@@ -25,7 +25,7 @@ function headlessShellOf(chromiumProgram: string): string {
   const revision = basename(folder).slice('chromium-'.length)
   const shellFolder = join(dirname(folder), `chromium_headless_shell-${revision}`)
   const found = findProgram(shellFolder, 3)
-  if (found === undefined) throw new Error(`No headless shell of Playwright's in ${shellFolder}. Run retest install chromium first.`)
+  if (found === undefined) throw new Error(`No headless shell of Playwright's in ${shellFolder}. Run retest install --headed chromium first.`)
   return found
 }
 
@@ -49,7 +49,7 @@ if (environmentFile === undefined || !isAbsolute(environmentFile)) {
 }
 try {
   const program = chromium.executablePath()
-  if (!existsSync(program)) throw new Error(`No Chromium of Playwright's at ${program}. Run retest install chromium first.`)
+  if (!existsSync(program)) throw new Error(`No Chromium of Playwright's at ${program}. Run retest install --headed chromium first.`)
   const environment: Record<string, string> = {
     RETEST_TEST_SECOND_BROWSER: program,
     RETEST_TEST_PLAYWRIGHT_CHROMIUM: program,

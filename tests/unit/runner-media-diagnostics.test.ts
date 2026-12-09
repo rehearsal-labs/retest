@@ -89,7 +89,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('a finished recording whose file is missing remains unavailable', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const fake = fakeMediaStarter()
     const run = await recordProject(root, {
       files: ['tests/one.retest.ts'],
@@ -129,32 +129,12 @@ describe('media worker lifecycle', () => {
 
   test('a source factory failure leaves the test verdict intact and names missing capture', async (t) => {
     t.mock.method(FramedPage.prototype, 'frameSource', () => { throw new Error('target capture refused') })
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const media = fakeMediaStarter()
     const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: media.start })
     assert.equal(run.result.files[0]?.tests[0]?.status, 'passed')
     assert.equal(run.result.files[0]?.tests[0]?.recordings?.[0]?.gaps[0]?.code, 'capture_unavailable')
     assert.equal(media.started[0]?.closes, 1)
-  })
-
-  test('a media worker is restarted once and a second loss refuses later recordings', async () => {
-    const { media, fake, events } = runner()
-    const first = await media.acquire()
-    assert.ok(first.ok)
-    fake.started[0]?.crash()
-    await Promise.resolve()
-    const second = await media.acquire()
-    assert.ok(second.ok)
-    assert.notEqual(first.process.pid, second.process.pid)
-    fake.started[1]?.crash()
-    await Promise.resolve()
-    const third = await media.acquire()
-    assert.ok(!third.ok)
-    assert.equal(third.code, 'media_process_lost')
-    assert.equal(fake.started.length, 2)
-    assert.deepEqual(events.flatMap((event) => event.type === 'media.lost' ? [event.restart] : []), [true, false])
-    assert.equal(await media.close(), undefined)
-    assert.deepEqual(fake.started.map((process) => process.closes), [1, 1])
   })
 
   test('a synchronous encoder probe failure refuses recording and still closes its worker', async () => {
@@ -179,7 +159,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('a leftover request that never answers cannot hold media shutdown', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const previous = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fakeMediaStarter().start })
     const current = newRunFolder()
     const old = join(dirname(current), 'old')
@@ -221,7 +201,7 @@ describe('media worker lifecycle', () => {
       source.stop = async () => ({ ...await stop(), mode: 'screenshot-loop' })
       return source
     })
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fakeMediaStarter().start })
     const began = run.events.find((event) => event.type === 'recording.started')
     assert.ok(began?.type === 'recording.started')
@@ -230,7 +210,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('cancellation while media readiness is pending starts no recording or UI capture afterwards', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import {test} from '@rehearsal-labs/retest'; test('one',async({page})=>{await page.goto('/')})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import {test} from 'retest'; test('one',async({page})=>{await page.goto('/')})` })
     const fake = fakeMediaStarter()
     const controller = new AbortController()
     const run = await recordProject(root, {
@@ -251,7 +231,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('a discovery refusal is a named setup failure, starts no media and preserves the test outcome', async (t) => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const folder = await mkdtemp(join(tmpdir(), 'retest-run-no-ffmpeg-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
     const fake = fakeMediaStarter()
@@ -268,7 +248,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('recording off never calls media discovery', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     let discoveries = 0
     const run = await recordProject(root, { files: ['tests/one.retest.ts'], discoverMedia: async () => { discoveries++; return 'must not be called' } })
     assert.equal(discoveries, 0)
@@ -385,17 +365,17 @@ describe('evidence status and recording records', () => {
   const recordingIdentity = { runId: 'run-1', ...identity }
 
   const started: Started = {
-    type: 'started', recordingId: place.recordingId, identity: recordingIdentity, codec: 'h264', container: 'mp4', encoder: 'libx264', encoderVersion: '9.0.2',
+    recordingId: place.recordingId, identity: recordingIdentity, codec: 'h264', container: 'mp4',
     encoderPid: 4242, path: '/runs/r/artifacts/k3v9q0x2mb/web-1/recording-1.mp4', route: 'decoded', width: 1280, height: 720, fps: 10,
-    queueFrames: 60, queueBytes: 67108864, maxGapMs: 1800000, maxDurationMs: 1800000, stallMs: 10000,
+    maxDurationMs: 1800000,
   }
 
   function ended(overrides: Partial<Ended> = {}): Ended {
     return {
-      type: 'ended', recordingId: place.recordingId, identity: recordingIdentity, status: 'ok', message: 'Wrote the video.', path: started.path,
+      identity: recordingIdentity, status: 'ok', message: 'Wrote the video.', path: started.path,
       frames: { received: 30, shown: 26, superseded: 4, dropped: 0, outOfOrder: 0, outOfRange: 0, undecodable: 0, duplicate: 0, unprocessed: 0, resized: 30 },
-      firstTimestampUs: 80_239, framesBeforeFirst: 0, gaps: [], gapsShortened: 0, endClipped: false, outputFrames: 30, durationUs: 3_000_000, bytesReceived: 1000,
-      bytesToEncoder: 1000, queue: { peakFrames: 2, peakBytes: 2000, saturated: 0 }, captureGaps: [], captureGapsReported: 0, evidence: { status: 'complete', reasons: [] },
+      firstTimestampUs: 80_239, gaps: [], gapsShortened: 0, outputFrames: 30, durationUs: 3_000_000,
+      captureGapsReported: 0, evidence: { status: 'complete', reasons: [] },
       frameMapEntries: 30, frameMapOmitted: 0, frameMap: [], ...overrides,
     }
   }
@@ -414,7 +394,7 @@ describe('evidence status and recording records', () => {
   function withoutCapture(value: SourceRecording): SourceRecording { const { capture: _capture, ...rest } = value; return rest }
   function withoutPath(value: Ended): Ended { const { path: _path, ...rest } = value; return rest }
 
-  const facts = { path: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4', mediaLost: false }
+  const facts = { path: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4' }
 
   function valid(record: RecordingRecord): RecordingRecord {
     const parsed = parse(recordingRecordSchema, record)
@@ -460,17 +440,16 @@ describe('evidence status and recording records', () => {
       assert.deepEqual(record.gaps.map((gap) => gap.code), ['frames_dropped', 'gaps_shortened', 'frames_not_sent', 'frames_refused'])
     })
 
-    test('a recording lost with its media process is unavailable, names the loss and a kept partial file, and claims no video', () => {
+    test('a lost recording is unavailable, names a kept partial file, and claims no video', () => {
       const lost = withoutEnding(report({ status: 'lost', reason: 'the media process ended with signal SIGKILL' }))
-      const record = valid(endedRecording(place, lost, { ...facts, path: undefined, partialPath: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4.partial', mediaLost: true }))
+      const record = valid(endedRecording(place, lost, { ...facts, path: undefined, partialPath: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4.partial' }))
       assert.equal(record.status, 'unavailable')
       assert.equal(record.path, undefined)
       assert.equal(record.partialPath, 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4.partial')
-      assert.deepEqual(record.gaps.map((gap) => gap.code), ['media_process_lost'])
       assert.match(record.gaps[0]?.message ?? '', /whether it plays was not checked/)
     })
 
-    test('a recording whose ending never came, with the process still there, is lost by its own name', () => {
+    test('a recording whose ending never came is lost by its own name', () => {
       const record = valid(endedRecording(place, withoutEnding(report({ status: 'lost', reason: 'no ending within 15000 ms' })), { ...facts, path: undefined }))
       assert.deepEqual(record.gaps.map((gap) => gap.code), ['recording_lost'])
     })
@@ -838,8 +817,8 @@ describe('diagnostics interruption', () => {
   for (const capture of [true, false]) {
     test(`interrupted opening names every prepared web session, capture ${capture}`, async () => {
       const root = tempProject({
-        'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({ apps: { web: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}), admin: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}) }, diagnostics: { capture: ${capture}, requireComplete: ${capture} } })`,
-        'tests/one.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'; test('one', { apps: ['web', 'admin'] }, () => expect(1).toBe(1))`,
+        'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({ apps: { web: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}), admin: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}) }, diagnostics: { capture: ${capture}, requireComplete: ${capture} } })`,
+        'tests/one.retest.ts': `import { expect, test } from 'retest'; test('one', { apps: ['web', 'admin'] }, () => expect(1).toBe(1))`,
       })
       const controller = new AbortController()
       const reason = { class: 'interrupted', message: 'stopped while opening' } as const
@@ -863,10 +842,10 @@ describe('diagnostics interruption', () => {
   }
 
   test('a run stopped while its pages start their diagnostics closes its pages before giving their sessions back', async () => {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }) } })
 `
-    const root = tempProject({ [configFileName]: config, 'tests/a.retest.ts': `import { test } from '@rehearsal-labs/retest'\n\ntest('never starts', async () => {})\n` })
+    const root = tempProject({ [configFileName]: config, 'tests/a.retest.ts': `import { test } from 'retest'\n\ntest('never starts', async () => {})\n` })
     const loaded = await loadConfig(join(root, configFileName))
     assert.ok(loaded.ok)
     const secrets = resolveSecrets(loaded.config, {})

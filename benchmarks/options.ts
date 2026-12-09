@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { browserPath } from '../tests/support/test-browser.ts'
 
-export const fixtureNames = ['task-app', 'search-app'] as const
+const fixtureNames = ['task-app', 'search-app'] as const
 export type FixtureName = (typeof fixtureNames)[number]
 
 export const runnerNames = ['retest', 'retest-playwright', 'playwright', 'playwright-1-worker'] as const

@@ -2,7 +2,7 @@
 
 Make the app show what the test checks. The test says what a person should see; you fix the app.
 
-Never change a check to get green. Do not edit, weaken, skip or delete a check, and do not add `{ exact: false }`, a longer timeout or a `try` around it. If a check, or any other line of the test, looks wrong, stop and report instead: the file and line, what it expects, what the page shows, and why.
+Never change a check to get green. Do not edit, weaken, skip or delete a check, do not run `--update-snapshots` or `--update-screenshots`, and do not add `{ exact: false }`, `{ ignoreCase: true }`, a longer timeout or a `try` around it. If a check, or any other line of the test, looks wrong, stop and report instead: the file and line, what it expects, what the page shows, and why.
 
 ## The loop
 
@@ -34,6 +34,8 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
 5. Fix the cause in the app's code. Here `tasks.js:41` sends no title, so `POST /tasks` fails. The kept screen may still run the old code, and a line's action changes it for good: run again.
 6. Run the same `retest run ... --keep` again; it closes the last screen. Repeat until green; a green run keeps no screen. If an answer never came, `retest session look s1 --trace` prints it again.
 7. To stop before green, close the screen: `retest session close s1`. With one session open, a call may leave out its id.
+
+An iOS test that fails only after another test may meet what that test left on the kept simulator, such as a photo or a setting. Run it alone to see. If it needs a new simulator, set `fresh: true` on its iOS target.
 
 A green `retest session try` is not a pass. Only `retest run` decides whether the test passed.
 

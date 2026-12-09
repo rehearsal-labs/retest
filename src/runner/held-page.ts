@@ -22,7 +22,7 @@ import { abortGraceMs } from './running-test.ts'
 import { timerMs } from './timer.ts'
 
 /*
- * A run that stops at its first failure with its page open, for the door's fix loop.
+ * A run that stops at its first failure with its page open, for a coding agent's fix loop.
  *
  * `runFiles(options, reporters)` with `keep` runs exactly one test, the setups it starts from aside, as any run runs it:
  * the hooks after the test, the host checks, the screenshot, the events, the result and the run folder all happen as
@@ -90,7 +90,7 @@ export type HeldLineTools = {
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
   readonly redactor: Redactor
-  /** The attribute a test id is read from, the run's config's when it names one other than data-testid (C-004). */
+  /** The attribute a test id is read from, the run's config's when it names one other than data-testid. */
   readonly testIdAttribute?: string
   /** Tells `listener` once, as the page is released, so a line running then stops. Returns a function that stops listening. */
   readonly onRelease: (listener: () => void) => () => void
@@ -257,7 +257,7 @@ export class HeldPage {
 }
 
 /** What the keeper needs of the run that keeps a page: when to keep one, and what the held page carries from the run. */
-export type PageKeeperOptions = {
+type PageKeeperOptions = {
   readonly when: KeepPages
   readonly redactor: Redactor
   readonly store: RunStore
@@ -271,7 +271,7 @@ export type PageKeeperOptions = {
 }
 
 /** What a line on an attempt's page needs of the run, given as the attempt's body starts. */
-export type AttemptLineTools = {
+type AttemptLineTools = {
   readonly timeouts: Timeouts
   readonly targets: Variant
   readonly baseUrl: (app: string) => string | undefined
@@ -281,7 +281,7 @@ export type AttemptLineTools = {
 }
 
 /** An attempt whose body ran, as the run is about to close its pages. */
-export type KeepChoice = {
+type KeepChoice = {
   readonly attemptId: string
   readonly setup: boolean
   /** The test's own pages, in the order it declared its apps. */
@@ -302,8 +302,7 @@ export type KeepChoice = {
  * Why the page of a test with raw Playwright access is never kept: its browser was shared with the test's own process,
  * which drove it outside Retest's record, and launched with no secret; a session holds only a page Retest alone drove.
  */
-export const rawNotKept = 'This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove.'
-
+const rawNotKept = 'This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove.'
 
 type Chosen = { readonly attemptId: string; readonly page: AppPage; readonly tools: AttemptLineTools }
 

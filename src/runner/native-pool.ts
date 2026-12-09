@@ -33,12 +33,13 @@ import { ensureExecutorBuild, refused } from '../native/executors.ts'
 import { IosSimulatorRuntime } from '../native/ios-simulator.ts'
 import { commandCapabilities, declares, notSupported } from '../driver/capabilities.ts'
 import { nativeCapabilities } from '../native/capabilities.ts'
+import { nativeAriaSnapshot } from '../native/aria-tree.ts'
 import { NativeInteractionSession } from '../native/interaction-session.ts'
 import { launchLoggedNativeApp } from '../native/logs.ts'
 import { MacosDesktop } from '../native/macos-app.ts'
 import { listProcesses, systemTools } from '../native/processes.ts'
 import { resetPolicyFor } from '../native/reset-policy.ts'
-import { agentDeviceTarget, nativeRuntimeKey, throughAgentDevice } from '../config/native-targets.ts'
+import { agentDeviceTarget, throughAgentDevice } from '../config/native-targets.ts'
 import { AgentDeviceRuntime } from '../native/agent-device/runtime.ts'
 import { NativeError } from '../native/session.ts'
 import { Deadline } from '../protocol/deadline.ts'
@@ -63,13 +64,19 @@ export type NativePoolRuntime = Omit<NativeRuntime, 'openSession'> & {
    * runtime that has none, or answers false, is closed when its test ends.
    */
   readonly reusable?: () => boolean
+  /** Cleans the device after its test, before `reusable` is asked; false when it could not. */
+  readonly recycle?: (timeoutMs: number) => Promise<boolean>
+  /** Has its close delete the device, where it can, after a test whose clean-up failed. */
+  readonly discard?: () => void
+  /** Whether its close proved the device gone, deleted or no longer running, so nothing a test ran on it can still run. */
+  readonly gone?: () => boolean
 }
-export type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
-export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }>
+type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
+export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true; readonly bootFailed?: true }>
 export type ReadyNativeTarget = { readonly browser: NativeBrowserAdapter; readonly runtime: NativeRuntimeIdentity & { readonly execution: NativeExecutionIdentity }; readonly emulation?: never; readonly proxy?: never; readonly context?: never }
 /** Launches the app with a pipe on its standard output: `launchLoggedNativeApp` unless a test gives a stand-in. */
 export type LaunchWithLogs = (options: LoggedNativeLaunchOptions) => Promise<LoggedNativeLaunch>
-export type NativePoolOptions = {
+type NativePoolOptions = {
   readonly logFolder: (app: string, target: string, attemptId: string) => string
   readonly setupMs: number
   readonly cleanupMs: number
@@ -102,6 +109,8 @@ export class NativePool {
   readonly #reported = new WeakSet<NativeBrowserAdapter>()
   /** Runtimes kept for the next test, by the resource they run on, with the target they serve. */
   readonly #kept = new Map<string, { readonly target: LoadedNativeTarget; readonly started: StartedNative }>()
+  /** Emulators whose boot failed in this run, by the resource they run on, with the failure each later test gets. */
+  readonly #failedBoots = new Map<string, Failure>()
   #closing = false
 
   constructor(options: NativePoolOptions) { this.#options = options }
@@ -115,14 +124,18 @@ export class NativePool {
 
   async #ensure(app: string, target: LoadedNativeTarget, owner: SessionOwner, lease: ResourceLease): Promise<Opened<ReadyNativeTarget>> {
     const kind = target.platform === 'macos' ? 'desktop' : 'device'
-    if (lease.attemptId !== owner.attemptId || lease.holder !== owner.testId || !lease.covers.some((part) => part.kind === kind && part.apps.includes(app))) return refused('A native target needs its complete acquired lease before its runtime can start.')
+    const part = lease.covers.find((need) => need.kind === kind && need.apps.includes(app))
+    if (lease.attemptId !== owner.attemptId || lease.holder !== owner.testId || part === undefined) return refused('A native target needs its complete acquired lease before its runtime can start.')
     if (this.#closing || this.#options.signal.aborted) return refused('The native pool is closing.')
     const key = `${owner.attemptId}:${app}`
     if (this.#free.has(key)) return refused('This attempt already opened the native app.')
-    const runtimeKey = nativeRuntimeKey(target)
+    // The lease's key, so each worker's simulator of one device type and runtime is a runtime of its own.
+    const runtimeKey = part.key
     if (this.#runtimeHolders.has(runtimeKey)) return refused('The native resource already has an active runtime. Its session must end before another can open.')
     const hidden = new Set(this.#options.hiddenVariables)
     for (const name of Object.keys(target.environment ?? {})) if (hidden.has(name)) return refused(`The native app cannot receive the hidden variable ${name}.`)
+    const failedBoot = this.#failedBoots.get(runtimeKey)
+    if (failedBoot !== undefined) return { ok: false, failure: failedBoot }
     const free = Promise.withResolvers<void>()
     this.#free.set(key, free)
     this.#runtimeHolders.set(runtimeKey, key)
@@ -148,6 +161,8 @@ export class NativePool {
         return refused(this.#options.redact(errorMessage(error)))
       }
     }
+    // A boot that failed would fail alike for each later test, so they are refused at once with its reason.
+    if (!started.ok && started.bootFailed === true) this.#failedBoots.set(runtimeKey, { ...started.failure, message: `The emulator did not boot for an earlier test, so this test did not run: ${started.failure.message} Fix the boot, then run the tests again.` })
     if (!started.ok) { if (started.idle === true || started.cleaned === true) { this.#freeStarts.add(key); free.resolve() }; return started }
     const value = started.value
     const keep = (): boolean => this.#keep(runtimeKey, target, value)
@@ -174,7 +189,8 @@ export class NativePool {
     if (free === undefined) return undefined
     return { whenFree: async () => {
       const browser = this.#apps.get(key)
-      if (browser !== undefined) await browser.close(this.#options.cleanupMs)
+      // A close that failed is said by the attempt; the part is free once the session has ended, or its device is gone.
+      if (browser !== undefined) await browser.close(this.#options.cleanupMs).catch(() => undefined)
       await free.promise
     } }
   }
@@ -334,10 +350,14 @@ export class NativeBrowserAdapter implements OwnedBrowser {
     // lease held.
     if (this.#logged !== undefined) failures.push(...(await stopLogged(this.#logged, deadline)))
     // Only a runtime whose app closed without a failure can serve another test; any other closes here.
-    const kept = failures.length === 0 && this.#options.keep?.() === true
+    const kept = failures.length === 0 && (await this.#options.runtime.recycle?.(deadline.commandTimeoutMs)) !== false && this.#options.keep?.() === true
+    const failed = failures.length
+    if (failed > 0) this.#options.runtime.discard?.()
     if (!kept) await this.#options.close(deadline.commandTimeoutMs).catch((error: unknown) => failures.push(errorMessage(error)))
     if (this.#networkLock !== undefined) await endHolder(this.#networkLock).catch((error: unknown) => failures.push(errorMessage(error)))
-    // A rejection keeps the lease held. A disconnected pipe is not proof that an app has ended.
+    // A rejection keeps the lease held: a disconnected pipe is not proof that an app has ended. A device the close proved
+    // gone is, so what failed before keeps no lease, though it is still said.
+    if (failures.length === failed && this.#options.runtime.gone?.() === true) this.#ended.resolve()
     if (failures.length > 0) throw new NativeError({ class: 'cleanup_failed', message: failures.join(' ') })
     this.#ended.resolve()
   }
@@ -418,8 +438,12 @@ export class NativePageAdapter implements OwnedPage {
     if (command.kind === 'observe') {
       const looked = await this.native.observe(command.locator, timeoutMs, signal)
       if (!looked.ok) return looked
-      this.#looks.set(looked.look.observation, looked.look)
-      return { ok: true, kind: 'observe', observation: looked.look.observation }
+      // `toMatchAriaSnapshot` asks for the tree of the one element the look found.
+      const [only, ...others] = looked.look.matches
+      const aria = command.facts?.aria === true && only !== undefined && others.length === 0 ? nativeAriaSnapshot(only, looked.look.tree.platform) : undefined
+      const look = aria === undefined ? looked.look : { ...looked.look, observation: { ...looked.look.observation, facts: { aria } } }
+      this.#looks.set(look.observation, look)
+      return { ok: true, kind: 'observe', observation: look.observation }
     }
     if (command.kind === 'swipe') {
       const dispatched = await this.native.gesture(command, timeoutMs, signal)
@@ -523,7 +547,7 @@ async function startNative(target: LoadedNativeTarget, context: NativeFactoryCon
  */
 async function startThroughAgentDevice(target: LoadedAgentDeviceTarget, context: NativeFactoryContext): ReturnType<StartNative> {
   const started = await AgentDeviceRuntime.start({ target, tools: context.tools, timeoutMs: context.timeoutMs, signal: context.signal, redact: context.redact })
-  if (!started.ok) return { ok: false, failure: started.failure, ...(started.idle === true ? { idle: true as const } : {}), ...(started.cleaned === true ? { cleaned: true as const } : {}) }
+  if (!started.ok) return { ok: false, failure: started.failure, ...(started.idle === true ? { idle: true as const } : {}), ...(started.cleaned === true ? { cleaned: true as const } : {}), ...(started.bootFailed === true ? { bootFailed: true as const } : {}) }
   const { runtime } = started
   return { ok: true, value: { runtime, close: (timeoutMs) => runtime.close(timeoutMs) } }
 }
@@ -544,7 +568,7 @@ export async function startBuilt(target: LoadedNativeTarget, context: NativeFact
   if (target.platform === 'android') return { ...refused('An Android target runs through agent-device, which builds no executor of Retest\'s.'), idle: true }
   if (target.platform === 'ios-simulator') {
     if (target.device === undefined || target.runtime === undefined) return { ...refused('An iOS target needs a device type and runtime.'), idle: true }
-    const started = await starters.ios({ target: { appPath: target.appPath, device: target.device, runtime: target.runtime }, build, ...context })
+    const started = await starters.ios({ target: { appPath: target.appPath, device: target.device, runtime: target.runtime, fresh: target.fresh }, build, ...context })
     if (!started.ok) return { ok: false, failure: started.failure, ...(started.idle === true ? { idle: true as const } : {}), ...(started.cleaned === true ? { cleaned: true as const } : {}) }
     return { ok: true, value: { runtime: started.runtime, close: (timeoutMs) => started.runtime.close(timeoutMs) } }
   }

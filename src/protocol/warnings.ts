@@ -54,13 +54,13 @@ export type HollowCheck =
 export const mustCheckRule: 'R2' = trustRules.R2.id
 
 const reasonSentences: Readonly<Record<UncheckedReason, string>> = {
-  no_checks: 'There are no checks in this test.',
+  no_checks: 'No check ran in this test.',
   page_not_checked: 'Nothing in this test checked the page.',
   hook_checks: 'Only a hook or a fixture checked the page.',
 }
 
 /** What to do about a test that proved nothing. */
-export const mustCheckAdvice = 'Add an expect() on the page for what the person should see at the end.'
+const mustCheckAdvice = 'Add an expect() on the page for what the person should see at the end.'
 
 /** What a report says of the tests that passed with a rule's warning, when those are all the warned tests. */
 export const warnedTestsNote = 'Retest does not accept these tests as proof.'
@@ -68,7 +68,7 @@ export const warnedTestsNote = 'Retest does not accept these tests as proof.'
 /**
  * The warning a test that passed and proved nothing carries, at the test's own place.
  *
- * @example mustCheckWarning('no_checks').message // 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.'
+ * @example mustCheckWarning('no_checks').message // 'Warning: R2 must-check\nNo check ran in this test.\nAdd an expect() on the page for what the person should see at the end.'
  */
 export function mustCheckWarning(reason: UncheckedReason, location?: SourceLocation): TestWarning {
   const message = ruleMessage(mustCheckRule, 'warning', { happened: reasonSentences[reason], todo: reason === 'hook_checks' ? 'Add an expect() in the test itself.' : mustCheckAdvice })
@@ -87,11 +87,14 @@ export function mustCheckWarning(reason: UncheckedReason, location?: SourceLocat
 export function hollowChecksWarning(hollow: readonly HollowCheck[], location?: SourceLocation): TestWarning {
   const neverMatched = firstOfEach(hollow.flatMap((check) => (check.neverMatched === undefined ? [] : [{ name: check.neverMatched, location: check.location }])))
   const madeUp = firstOfEach(hollow.flatMap((check) => (check.route === undefined ? [] : [{ name: `${check.route} ${check.address}`, route: check.route, address: check.address, location: check.location }])))
-  const unmatched = neverMatched.map(({ name, location: at }) => `${name} matched nothing at any point in this test${lineOf(at)}`)
+  const requestsOnly = neverMatched.length > 0 && neverMatched.every(({ name }) => /^(not\.)?toHaveSent\(/.test(name))
+  const unmatched = neverMatched.map(({ name, location: at }) => `${name} matched ${requestsOnly ? 'no request' : 'nothing'} at any point in this test${lineOf(at)}`)
   const served = madeUp.map(({ route, address, location: at }) => `the test's route for ${route} answered ${address}${lineOf(at)}`)
   const reason: MustCheckReason = madeUp.length === 0 ? 'never_matched' : 'made_up_page'
   const words = madeUp.length === 0
-    ? { lead: 'Every check of the page in this test passed on a locator that matched nothing', why: 'A check on a locator that matches nothing passes whatever the app does.', todo: 'Check the spelling, or first check that it is there.' }
+    ? requestsOnly
+      ? { lead: 'Every check of the page in this test matched no request', why: 'A check that matches no request passes whatever the app does.', todo: 'Check the spelling, or also check what the page shows.' }
+      : { lead: 'Every check of the page in this test passed on a locator that matched nothing', why: 'A check on a locator that matches nothing passes whatever the app does.', todo: 'Check the spelling, or first check that it is there.' }
     : neverMatched.length === 0
       ? { lead: "Every check of the page in this test read a page the test's own route answered", why: "A check of a page the test's own route answered passes whatever the app does.", todo: 'Check a page the app serves, and route only the requests that page makes.' }
       : { lead: "Every check of the page in this test read a page the test's own route answered, or passed on a locator that matched nothing", why: 'Such a check passes whatever the app does.', todo: 'Check a page the app serves, and first check that what you look for is there.' }

@@ -639,7 +639,7 @@ describe('the child process', () => {
     assert.ok(performance.now() - started < 2000, 'the test did not wait for its timeout')
   })
 
-  test("a secret fill in milestone 1's mode fails as usage, and types nothing", async () => {
+  test("a secret fill in the single-app mode fails as usage, and types nothing", async () => {
     const record = await runSupportFiles(['secret-fill.retest.ts'])
     const test = testNamed(record.result, 'fills a secret without a config')
     assert.deepEqual([test.failure?.class, test.failure?.message], ['usage', 'secret("password") needs a config that declares it. This run has no secrets.'])
@@ -1213,7 +1213,7 @@ describe('a browser lost while a check looks', () => {
 
 describe('a browser lost while a check looks, in a run', async () => {
   const file = 'tests/lost.retest.ts'
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('a browser lost while a check looks', async ({ page }) => {
   await page.goto('/')

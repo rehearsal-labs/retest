@@ -7,7 +7,7 @@ import { s, type Schema } from './schema.ts'
 export const defaultDragSteps = 5
 
 /** The most positions a test may ask a drag to move through. Each one waits for a frame of the page. */
-export const maxDragSteps = 100
+const maxDragSteps = 100
 
 /**
  * How a drag reached the page: through mouse events alone, or, once the press and the first moves began an HTML drag

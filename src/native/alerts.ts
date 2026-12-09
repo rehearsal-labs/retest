@@ -7,7 +7,7 @@ import type { NativeReference } from './session.ts'
 import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { capitalize, quoteText } from '../protocol/text.ts'
 import { waitUntilActionable } from './actionability.ts'
-import { pressSubject } from './input.ts'
+import { notSent as refused, pressSubject } from './input.ts'
 import { readTreeSteadily } from './keyboard.ts'
 import { isWithin, nameOf, textOf } from './locators.ts'
 import { inputDispatch } from './webdriver-client.ts'
@@ -190,8 +190,4 @@ async function executorAlert(port: NativePort, deadline: Deadline, signal: Abort
 function buttonCountFailure(count: number, button: string, alert: string): Failure {
   if (count === 0) return { class: 'not_found', message: `${capitalize(alert)} has no button labelled ${quoteText(button)}, so Retest pressed nothing.` }
   return { class: 'ambiguous', message: `${capitalize(alert)} has ${count} buttons labelled ${quoteText(button)}, and Retest presses only a button it can name alone. It pressed nothing.`, details: { count } }
-}
-
-function refused(failure: Failure): DispatchedRequest {
-  return { result: { ok: false, failure: { ...failure, details: { ...failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }
 }

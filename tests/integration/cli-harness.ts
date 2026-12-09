@@ -45,9 +45,9 @@ export const sourceCommand: readonly string[] = [
 /** The example from the brief, run by most checks. */
 export const exampleFile = 'examples/task.retest.ts'
 
-/** A scenario file in `fixtures/tests`, relative to the repository root. */
+/** A scenario file in `tests/fixtures/tests`, relative to the repository root. */
 export function scenario(name: string): string {
-  return `fixtures/tests/${name}.retest.ts`
+  return `tests/fixtures/tests/${name}.retest.ts`
 }
 
 // The budgets users get. A step that works ends as soon as the browser says it is done, so a budget costs a passing test
@@ -431,9 +431,9 @@ function environment(tmp: string, extra: Readonly<Record<string, string>>): Node
   return { ...env, ...extra }
 }
 
-// The variables a GitHub Actions job sets that make `retest run` print annotations and add a table to the job's
-// summary. A check that tests that output names them itself, with a summary file of its own.
-const jobVariables = ['GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'GITHUB_WORKSPACE']
+// The variables a CI job sets that change `retest run` defaults (forbidOnly, baseline updates, GitHub annotations
+// and summary). A check that tests CI output or guards names them itself.
+const jobVariables = ['CI', 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'GITHUB_WORKSPACE']
 
 /**
  * This process's environment without the variables of the GitHub Actions job running the checks, for each Retest
@@ -525,8 +525,8 @@ export async function startRun(t: TestContext, request: RunRequest): Promise<Sta
 /** A config whose one app, `web`, is the engine's target, in a folder that resolves Retest by its package name. */
 async function writeEngineConfig(folder: string, engine: TestEngine): Promise<string> {
   const file = join(folder, 'retest.config.ts')
-  await writeFiles(folder, { 'retest.config.ts': `import { defineConfig } from '@rehearsal-labs/retest'\n\nexport default defineConfig({ apps: { web: ${engine.target()} } })\n` })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await writeFiles(folder, { 'retest.config.ts': `import { defineConfig } from 'retest'\n\nexport default defineConfig({ apps: { web: ${engine.target()} } })\n` })
+  await linkPackage(folder, 'retest', repositoryRoot)
   return file
 }
 
@@ -641,7 +641,7 @@ export function profilesIn(folder: string): string[] {
 }
 
 // On the Playwright driver a browser's profile is the folder Playwright makes for it, inside the folder of its launch,
-// which is Retest's own (lane B10, D118); the launch's folder stands for the profile.
+// which is Retest's own; the launch's folder stands for the profile.
 const launchFolder = /^retest-browser-\d+-[A-Za-z0-9]{6}$/
 const playwrightProfile = /^playwright_(?:chromium|firefox|webkit)dev_profile-/
 
@@ -793,6 +793,18 @@ export function isRunning(pid: number): boolean {
   }
 }
 
+/** Whether a browser has ended: its main process, and on macOS and Linux every process of the group it leads. */
+export function browserGone(pid: number): boolean {
+  if (isRunning(pid)) return false
+  if (process.platform === 'win32') return true
+  try {
+    process.kill(-pid, 0)
+    return false
+  } catch (error) {
+    return errorCode(error) === 'ESRCH'
+  }
+}
+
 /** Starts `retest inspect` and returns the run result it prints with `--json`. */
 export async function inspectJson(t: TestContext, output: string): Promise<{ exit: Exit; result: RunResult; stderr: string }> {
   const retest = await RetestProcess.start(t, { args: ['inspect', output, '--json'] })
@@ -868,9 +880,9 @@ export type HostScript = {
  * result `runFiles` returned, as `runHost` reads them, and exits with the run's exit code.
  */
 export function hostScript(script: HostScript): string {
-  return `import type { Reporter } from '@rehearsal-labs/retest/runner'
-import { chrome, defineConfig, firefox, webkit } from '@rehearsal-labs/retest'
-import { resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
+  return `import type { Reporter } from 'retest/runner'
+import { chrome, defineConfig, firefox, webkit } from 'retest'
+import { resolveSecrets, runFiles, validateConfig } from 'retest/runner'
 
 const outputDir = process.argv.at(-1) ?? ''
 const loaded = validateConfig(defineConfig(${script.config}), \`\${process.cwd()}/host.config.ts\`)
@@ -906,7 +918,7 @@ const defaultSecondBrowser = join(
 )
 
 /**
- * The second browser the milestone 2 checks run on, a plain Chromium build: `RETEST_TEST_SECOND_BROWSER`, or
+ * The second browser the two-browser checks run on, a plain Chromium build: `RETEST_TEST_SECOND_BROWSER`, or
  * Chrome for Testing where it was unpacked on the machine the checks were written on. Never skipped.
  */
 export function secondBrowserPath(): string {
@@ -944,7 +956,7 @@ export type ProjectFiles = Readonly<Record<string, string>>
 export async function writeProject(t: TestContext, files: ProjectFiles): Promise<string> {
   const root = await scratchFolder(t, 'retest-project-')
   await writeFiles(root, files)
-  await linkPackage(root, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(root, 'retest', repositoryRoot)
   return root
 }
 
@@ -965,7 +977,7 @@ export async function linkPackage(root: string, name: string, target: string): P
 
 /** A `retest.config.ts` whose default export is `defineConfig(body)`, with every constructor imported. */
 export function configSource(body: string): string {
-  return `import { app, chrome, chromium, defineConfig, env } from '@rehearsal-labs/retest'\n\nexport default defineConfig(${body})\n`
+  return `import { app, chrome, chromium, defineConfig, env } from 'retest'\n\nexport default defineConfig(${body})\n`
 }
 
 export type ProjectRunRequest = Omit<RunRequest, 'cwd' | 'browser' | 'files'> & { files?: readonly string[] }
@@ -1045,7 +1057,7 @@ export async function answersAt(url: string): Promise<boolean> {
   }
 }
 
-const appServerScript = join(repositoryRoot, 'fixtures/app-server/cli.ts')
+const appServerScript = join(repositoryRoot, 'tests/fixtures/app-server/cli.ts')
 
 export type AppServerFlags = { delayMs?: number; neverListen?: boolean; ignoreTerm?: boolean; child?: boolean; printEnv?: string }
 
@@ -1063,7 +1075,7 @@ function appServerArgs(port: number, flags: AppServerFlags): string[] {
 }
 
 /**
- * The shell command that starts `fixtures/app-server` on `port`, for a config's `start.command`: quoted for `sh`, or on
+ * The shell command that starts `tests/fixtures/app-server` on `port`, for a config's `start.command`: quoted for `sh`, or on
  * Windows for `cmd.exe`, which runs an app's start command there and reads only double quotes.
  */
 export function appServerCommand(port: number, flags: AppServerFlags = {}): string {
@@ -1076,7 +1088,7 @@ export function appServerCommand(port: number, flags: AppServerFlags = {}): stri
 }
 
 /**
- * The lines of `ps` for `fixtures/app-server` on `port`, and for the child process it starts with `--child`. The server's
+ * The lines of `ps` for `tests/fixtures/app-server` on `port`, and for the child process it starts with `--child`. The server's
  * command line names the port as `--port 4310`, or on Windows, where `appServerCommand` quotes every word for cmd.exe,
  * as `"--port" "4310"`; its child's, which Node quotes only where a word needs it, as `--port 4310` everywhere.
  */
@@ -1086,7 +1098,7 @@ export async function appServersOn(port: number): Promise<string[]> {
 }
 
 /**
- * Starts `fixtures/app-server` on `port` as a process group of this test's own, and waits until it listens.
+ * Starts `tests/fixtures/app-server` on `port` as a process group of this test's own, and waits until it listens.
  * It is killed after the test if it is still there, through the record this test made of its launch.
  */
 export async function startAppServerFixture(t: TestContext, port: number): Promise<{ pid: number; url: string }> {
@@ -1145,7 +1157,7 @@ export function typecheck(compiler: string, project: string, tsconfig = 'tsconfi
 
 export type Packed = { tarball: string; npmEnv: NodeJS.ProcessEnv; dependencies: Readonly<Record<string, string>> }
 
-// Retest's dependency, playwright, and its own, playwright-core (D146): an install here never reaches the network, so
+// Retest's dependency, playwright, and its own, playwright-core: an install here never reaches the network, so
 // each is packed from this checkout's node_modules and the project's overrides point the dependency at that tarball.
 const packedDependencies = ['playwright-core', 'playwright'] as const
 
@@ -1182,7 +1194,7 @@ export async function packRetest(folder: string): Promise<Packed> {
  */
 export function installedRetest(project: string, platform: NodeJS.Platform = process.platform): [string, ...string[]] {
   if (platform !== 'win32') return [join(project, 'node_modules/.bin/retest')]
-  const installed = join(project, 'node_modules', '@rehearsal-labs', 'retest')
+  const installed = join(project, 'node_modules', 'retest')
   const manifest: unknown = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
   const bin = typeof manifest === 'object' && manifest !== null && 'bin' in manifest && typeof manifest.bin === 'object' && manifest.bin !== null && 'retest' in manifest.bin ? manifest.bin.retest : undefined
   assert.ok(typeof bin === 'string', `${installed} names its retest bin`)

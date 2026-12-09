@@ -15,9 +15,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { isPlainObject, parse } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { listAnswerSchema } from '../../src/session/wire.ts'
-import { errorCode } from '../../src/shared/error-code.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { browserGone, configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 type Command = { code: number | null; stdout: string; stderr: string }
@@ -111,17 +110,6 @@ function retest(project: Project, args: readonly string[], withinMs = commandWit
   })
 }
 
-function browserGone(pid: number): boolean {
-  if (isRunning(pid)) return false
-  if (process.platform === 'win32') return true
-  try {
-    process.kill(-pid, 0)
-    return false
-  } catch (error) {
-    return errorCode(error) === 'ESRCH'
-  }
-}
-
 // --- Session secrets across engines (session-secrets) ---
 
 for (const engine of engines) {
@@ -136,7 +124,7 @@ async function runSecretSession(t: TestContext, engine: WebEngine): Promise<void
   const inbox = `async ({ signal }) => (await fetch(${JSON.stringify(`${site}/outbox`)}, { signal })).json()`
   const token = `async () => (await fetch(${JSON.stringify(`${site}/token`)})).text()`
   await writeFiles(folder, { 'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site)} }, secrets: { token: ${token} }, inboxes: { owner: ${inbox} } }`) })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
@@ -238,7 +226,7 @@ test('an app server the session holder started logs no secret it knew, and its l
     'server.mjs': serverSource,
     'page.html': payPage,
   })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), RETEST_DOOR_TOKEN: token } }
@@ -291,7 +279,7 @@ test('an app server the session holder started logs no secret it knew, and its l
 async function mcpProject(t: TestContext): Promise<Project> {
   const folder = await scratchFolder(t, 'retest-mcp-')
   await writeFiles(folder, { 'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())} }) } }`) })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   return { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
@@ -395,7 +383,7 @@ test('an MCP client opens a browser through the open tool, the command line sees
   client.notify({ jsonrpc: '2.0', method: 'notifications/initialized' })
   const listed = (await client.result('tools/list'))['tools']
   const tools = Array.isArray(listed) ? listed.map((each: unknown) => (isPlainObject(each) ? each['name'] : undefined)) : []
-  assert.deepEqual(tools, ['run', 'open', 'look', 'try', 'close'])
+  assert.deepEqual(tools, ['run', 'open', 'look', 'try', 'close', 'verify', 'score'])
 
   const opened = await client.tool('open', {})
   assert.equal(opened.isError, false, opened.text)

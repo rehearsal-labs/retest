@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { TaskApp } from '../../fixtures/task-app/server.ts'
+import type { TaskApp } from '../fixtures/task-app/server.ts'
 import type { ElementIdentity, OwnedBrowser, OwnedPage, PageNavigation } from '../../src/driver/contract.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
@@ -11,8 +11,8 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { EDIT_HEADING, RELEASE_PATH, TELL_PATH } from '../../fixtures/task-app/leaving-page.ts'
-import { startTaskApp } from '../../fixtures/task-app/server.ts'
+import { EDIT_HEADING, RELEASE_PATH, TELL_PATH } from '../fixtures/task-app/leaving-page.ts'
+import { startTaskApp } from '../fixtures/task-app/server.ts'
 import { BrowserError } from '../../src/driver/browser-error.ts'
 import { titleReadLimit } from '../../src/protocol/page-facts.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -163,6 +163,14 @@ test("an address nobody answers names the address without its query and the brow
   const { closed, failure } = await refusedConnection(t)
   assert.equal(failure.class, 'not_actionable')
   navigationCase.assertOutcome(t, failure.details ?? null, { url: `${closed.url}/`, errorText: 'net::ERR_CONNECTION_REFUSED' }, { origin: closed.url })
+})
+
+test('an app address nobody answers says to start the app there, or to set start', async (t) => {
+  const closed = await startTaskApp()
+  await closed.close()
+  const page = await openPage(t, browser(), closed.url)
+  const failure = failureOf(await goto(page, '/tasks'))
+  assert.equal(failure.message.split('\n')[1], `Nothing answers at ${closed.url}. Start the app there, or set start in retest.config.ts so Retest starts it. See docs/start.md#starting-the-app-server.`)
 })
 
 test('the error page of a failed navigation can be captured at once', async (t) => {

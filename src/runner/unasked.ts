@@ -4,8 +4,8 @@ import { bounded } from './bounded.ts'
 
 // R8, nothing-unasked, at the end of a test's body. An action fails when the page opens
 // a dialog or a file picker during it, and the next action fails for one opened since; the page's dialogs are heard as
-// they open. A file picker opened after the last action was only counted, closed, and never reported, so a test whose
-// last click opened one passed. The runner now asks each page once, as the body ends, and fails the test for any.
+// they open. For a file picker opened after the last action, the runner asks each page once, as the body ends, and
+// fails the test for any.
 
 /**
  * How long the runner gives a page to say what it opened, once the body has ended: a time of its own, outside the body's
@@ -38,8 +38,7 @@ export async function askUnasked(pages: Iterable<readonly [string, Pick<OwnedPag
 
 /**
  * R8's refusal of file pickers a page opened after the test's last action, which nothing waited for and Retest closed:
- * what happened, with the rule in its details. `picker` lets the caller add what the test file can do, in the rule's
- * form (`pickerRefusal`).
+ * what happened, with the rule in its details.
  *
  * @example pickersAfterBody({ app: undefined, count: 1, location: undefined }).message // "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker."
  */

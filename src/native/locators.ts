@@ -1,7 +1,7 @@
 import type { NativeKind } from '../driver/contract.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { Failure } from '../protocol/failures.ts'
-import type { EmptyStep, LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
+import type { EmptyStep, LocatorPick, LocatorRecipe, LocatorStep, Matching, TextMatch } from '../protocol/locator.ts'
 import type { Rect } from './webdriver-client.ts'
 import { matchesText } from '../shared/text-match.ts'
 import { describeLocator, describeStep, locatorProblem, locatorSteps, newerFinder } from '../protocol/locator.ts'
@@ -43,6 +43,8 @@ export const nativeRoleTypes: Readonly<Record<NativeKind, Partial<Readonly<Recor
     button: ['Button'],
     cell: ['Cell'],
     gridcell: ['Cell'],
+    // A heading is a named element of any type with the `Header` trait.
+    heading: [],
     img: ['Image'],
     link: ['Link'],
     list: ['Table', 'CollectionView'],
@@ -93,11 +95,13 @@ export const nativeRoleTypes: Readonly<Record<NativeKind, Partial<Readonly<Recor
     treeitem: ['OutlineRow'],
   },
   // An Android tree's element types are Retest's names for Android's widget classes, as `androidElementTypes` maps them
-  // when a tree is read through agent-device. Not yet checked against a real emulator or device.
+  // when a tree is read through agent-device. Checked on an Android 15 emulator.
   android: {
     button: ['Button'],
     checkbox: ['CheckBox'],
     combobox: ['PopUpButton'],
+    // A heading is an element of any type that agent-device marks `heading`.
+    heading: [],
     img: ['Image'],
     list: ['CollectionView'],
     progressbar: ['ProgressIndicator'],
@@ -124,7 +128,7 @@ export const toggleTypes: ReadonlySet<string> = new Set(['Switch', 'Toggle', 'Ch
  * tabs, as segmented controls, lists and tab bars set it; on macOS the runner's `selected` of rows, cells and tabs.
  * Every other type has no selected state to read, so a check of it is refused rather than passed on a `false`.
  */
-export const selectableTypes: Readonly<Record<NativeKind, ReadonlySet<string>>> = {
+const selectableTypes: Readonly<Record<NativeKind, ReadonlySet<string>>> = {
   'ios-simulator': new Set(['Button', 'Cell', 'Tab']),
   macos: new Set(['Cell', 'TableRow', 'OutlineRow', 'Tab']),
   android: new Set(['Button', 'Cell', 'Tab']),
@@ -149,8 +153,8 @@ export type NativeElement = {
   readonly testIds?: TestIdReading
 }
 
-/** A scoped tree, parsed: its root and every element in document order. */
-export type NativeTree = { readonly platform: NativeKind; readonly root: NativeElement; readonly elements: readonly NativeElement[] }
+/** A scoped tree, parsed: its root, every element in document order, and the packages of other windows over the app. */
+export type NativeTree = { readonly platform: NativeKind; readonly root: NativeElement; readonly elements: readonly NativeElement[]; readonly over?: readonly string[] }
 
 type BuildingElement = { index: number; type: string; attributes: Record<string, string>; frame: Rect | undefined; parent: BuildingElement | undefined; children: BuildingElement[] }
 
@@ -301,7 +305,7 @@ function booleanAttribute(element: NativeElement, name: string): StateReading<bo
 }
 
 /** Whether an element's type holds a value: a field's text, a toggle's state, a slider's or a stepper's number. */
-export function holdsValue(element: NativeElement): boolean {
+function holdsValue(element: NativeElement): boolean {
   return fieldTypes.has(element.type) || toggleTypes.has(element.type) || element.type === 'Slider' || element.type === 'Stepper'
 }
 
@@ -499,7 +503,7 @@ export function nativeLocatorProblem(recipe: LocatorRecipe, platform: NativeKind
   if (newer !== undefined) return unsupported(`${describeLocator(recipe)} uses ${newer}, which Retest has for web pages only. Find the element by its test id, role, label or text.`)
   for (const step of locatorSteps(recipe)) {
     if (step.by === 'css') return unsupported(`${describeStep(step)} is a CSS selector, and a native app has no CSS. Find the element by its test id, role, label or text.`)
-    if (step.by === 'placeholder') return unsupported(`${describeStep(step)} reads a placeholder, which Retest does not find native elements by. Find the field by its test id or label.`)
+    if (step.by === 'placeholder' && platform !== 'android') return unsupported(`${describeStep(step)} reads a placeholder, which Retest finds native fields by on Android only. Find the field by its test id or label.`)
     if (step.by === 'role' && nativeRoleTypes[platform][step.role] === undefined) return unsupported(`${describeStep(step)}: the role ${quoteText(step.role)} has no ${platformName(platform)} element type in Retest's table, so Retest cannot find it there. Find the element by its test id, label or text.`)
   }
   return undefined
@@ -538,16 +542,21 @@ function findStep(candidates: readonly NativeElement[], step: LocatorStep, platf
     case 'role': {
       const types = nativeRoleTypes[platform][step.role] ?? []
       const name = step.name
-      return { matches: candidates.filter((element) => types.includes(element.type) && (name === undefined || matchesName(nameOf(element, platform), name, step.exact))), unverified: 0 }
+      const header = (element: NativeElement): boolean => nameOf(element, platform) !== '' && attribute(element, 'traits').split(',').some((trait) => trait.trim() === 'Header')
+      const typed = (element: NativeElement): boolean => types.includes(element.type) || (step.role === 'heading' && (attribute(element, 'heading') === 'true' || header(element)))
+      return { matches: candidates.filter((element) => typed(element) && (name === undefined || matchesName(nameOf(element, platform), name, step))), unverified: 0 }
     }
     case 'label': {
       const types = labelledRoles.flatMap((role) => nativeRoleTypes[platform][role] ?? [])
-      return { matches: candidates.filter((element) => types.includes(element.type) && matchesName(attribute(element, 'label'), step.text, step.exact)), unverified: 0 }
+      return { matches: candidates.filter((element) => types.includes(element.type) && matchesName(attribute(element, 'label'), step.text, step)), unverified: 0 }
     }
+    case 'placeholder':
+      // An Android field's hint, which agent-device reports whether or not the field holds text.
+      return { matches: candidates.filter((element) => fieldTypes.has(element.type) && matchesName(attribute(element, 'placeholderValue'), step.text, step)), unverified: 0 }
     case 'text': {
       const matching = new Set(candidates.filter((element) => {
         const text = textOf(element, platform)
-        return text !== undefined && matchesName(text, step.text, step.exact)
+        return text !== undefined && matchesName(text, step.text, step)
       }))
       // The innermost element whose text matches, as on the web: one inside another that matches is the match.
       return { matches: [...matching].filter((element) => !element.children.some((child) => hasMatchingDescendant(child, matching))), unverified: 0 }
@@ -557,8 +566,8 @@ function findStep(candidates: readonly NativeElement[], step: LocatorStep, platf
   }
 }
 
-function matchesName(actual: string, wanted: TextMatch, exact: boolean | undefined): boolean {
-  return matchesText(actual, wanted, exact ?? true)
+function matchesName(actual: string, wanted: TextMatch, { exact, ignoreCase }: Matching): boolean {
+  return matchesText(actual, wanted, { exact: exact ?? true, ignoreCase: ignoreCase === true })
 }
 
 function hasMatchingDescendant(element: NativeElement, matching: ReadonlySet<NativeElement>): boolean {

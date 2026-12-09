@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { ReceivedFile } from '../../fixtures/task-app/files-page.ts'
-import type { TaskApp } from '../../fixtures/task-app/server.ts'
+import type { ReceivedFile } from '../fixtures/task-app/files-page.ts'
+import type { TaskApp } from '../fixtures/task-app/server.ts'
 import type { FilesCapability, OwnedBrowser, OwnedPage, PageNavigation, ResolvedInputFiles, WebSession } from '../../src/driver/contract.ts'
 import type { DialogWait, OpenedDialog, UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { OpenedPopup } from '../../src/driver/popups.ts'
@@ -16,7 +16,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
+import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../fixtures/task-app/files-page.ts'
 import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptFiles } from '../../src/runner/files.ts'
@@ -335,7 +335,7 @@ test('a second wait on a page that already waits is refused', async (t) => {
   assert.equal((await first.opened).ok, false)
 })
 
-test('Firefox and WebKit arm for a dialog (C-031)', async (t) => {
+test('Firefox and WebKit arm for a dialog', async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
       const previous = process.env['RETEST_TEST_ENGINE']
@@ -1030,7 +1030,7 @@ test("a label finds a file input only through a label the page wrote, never thro
   assert.equal((await observe(page, byLabel('Attachment'))).count, 1)
   assert.equal((await observe(page, byLabel('Choose File'))).count, 0)
   assert.equal((await observe(page, byLabel('No file chosen'))).count, 0)
-  assert.equal((await observe(page, byLabel('Upload', false))).count, 0)
+  assert.equal((await observe(page, { by: 'label', text: 'Upload', exact: false, ignoreCase: true })).count, 0)
   assertOk(await goto(page, '/files/sign-in'))
   assert.equal((await observe(page, byLabel('Email'))).count, 1)
   assert.equal((await observe(page, byLabel('Avatar'))).count, 1)

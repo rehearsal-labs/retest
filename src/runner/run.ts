@@ -5,6 +5,7 @@ import type { Reporter } from '../reporters/reporter.ts'
 import type { LaunchBrowser } from './browser-pool.ts'
 import type { CollectedFile, CollectOptions, CollectResult, RunOptions, Selection } from './contract.ts'
 import type { KeepingRunOptions, KeptRun } from './held-page.ts'
+import type { Mutation } from './mutants.ts'
 import type { CollectedTests, Plan, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import { existsSync } from 'node:fs'
@@ -42,14 +43,9 @@ export { RunFolderError } from '../store/run-store.ts'
  */
 export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[]): Promise<KeptRun>
 export function runFiles(options: RunOptions, reporters: readonly Reporter[]): Promise<RunResult>
-export function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], ...rest: readonly unknown[]): Promise<RunResult | KeptRun> {
-  // A JavaScript host written for 0.5.2 may still pass a browser launcher third, which no type stops; it is refused by
-  // name, never ignored, since the run would start browsers the host did not.
-  if (rest.some((argument) => argument !== undefined)) return Promise.reject(new TypeError(launcherRefused))
+export function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[]): Promise<RunResult | KeptRun> {
   return runWith(options, reporters, undefined)
 }
-
-const launcherRefused = 'runFiles takes two arguments, the options and the reporters: Retest starts every browser through Playwright, and takes no browser launcher of your own since 0.6.0. Remove the third argument (docs/migrating-to-0.6.md).'
 
 /**
  * Runs as `runFiles` does, with each browser started by `launch` in the Playwright driver's place: Retest's own tests
@@ -63,10 +59,13 @@ export function runFilesWith(options: RunOptions | KeepingRunOptions, reporters:
   return runWith(options, reporters, launch)
 }
 
-async function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined): Promise<RunResult | KeptRun> {
+/** Runs as `runFiles` does, with `launch` when given, and with verify's part in the run when given (verify.ts). */
+export function runWith(options: RunOptions, reporters: readonly Reporter[], launch: undefined, mutation: Mutation): Promise<RunResult>
+export function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined): Promise<RunResult | KeptRun>
+export async function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined, mutation?: Mutation): Promise<RunResult | KeptRun> {
   const store = RunStore.create(options.outputDir)
   try {
-    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), store, ...(keeps(options) ? { keep: options.keep } : {}) })
+    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), store, ...(keeps(options) ? { keep: options.keep } : {}), ...(mutation === undefined ? {} : { mutation }) })
     const result = await asOneRun(() => session.run())
     if (!keeps(options)) return result
     const handed = await session.handOver()

@@ -1,0 +1,334 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@source '../../components';
+@source '../../utils';
+
+@theme {
+  --breakpoint-2xs: 24rem;
+  --breakpoint-xs: 30rem;
+
+  --font-sans: 'Inter', sans-serif;
+
+  --color-emerald-50: oklch(0.9833 0.0146 176.07);
+  --color-emerald-100: oklch(0.9516 0.0517 172.11);
+  --color-emerald-200: oklch(0.9076 0.0969 172.75);
+  --color-emerald-300: oklch(0.8596 0.127 179.43);
+  --color-emerald-400: oklch(0.8016 0.1517 170.45);
+  --color-emerald-500: oklch(0.7733 0.1736 160.5);
+  --color-emerald-600: oklch(0.6768 0.1519 160.54);
+  --color-emerald-700: oklch(0.5745 0.1262 161.9);
+  --color-emerald-800: oklch(0.4823 0.1041 163.12);
+  --color-emerald-900: oklch(0.4204 0.0893 164.26);
+  --color-emerald-950: oklch(0.3193 0.066 166.39);
+
+  --color-obsidian-50: oklch(0.9802 0.0017 323.1);
+  --color-obsidian-100: oklch(0.9575 0.0046 313.99);
+  --color-obsidian-200: oklch(0.9116 0.0092 314.39);
+  --color-obsidian-300: oklch(0.8414 0.0157 315.75);
+  --color-obsidian-400: oklch(0.7423 0.0246 317);
+  --color-obsidian-500: oklch(0.6375 0.0305 316.59);
+  --color-obsidian-600: oklch(0.534 0.0286 317.6);
+  --color-obsidian-700: oklch(0.4399 0.0266 318.89);
+  --color-obsidian-800: oklch(0.3696 0.0221 320.03);
+  --color-obsidian-900: oklch(0.3143 0.0149 321.32);
+  --color-obsidian-950: oklch(0.2288 0.0112 319.38);
+
+  /* Rehearsal is monochrome: the blue ramp is switched off so nothing can reach
+     for it. Status tints (amber, rose, emerald, sky, violet) stay. */
+  --color-blue-*: initial;
+
+  --shadow-vuelor-card:
+    0 2px 5px 0 oklch(0 0 0 / 15%), 0 10px 16px 0 oklch(0 0 0 / 12%), 0 0 0.5px 0 oklch(0 0 0 / 12%);
+  --shadow-vuelor-thumb:
+    0px 0px 0.5px oklch(0 0 0 / 18%), 0px 3px 8px oklch(0 0 0 / 10%), 0px 1px 3px oklch(0 0 0 / 10%);
+  --shadow-vuelor-inner: inset 0 0 0 1px oklch(0 0 0 / 10%);
+
+  --drop-shadow-vuelor-thumb: 0px 0px 0.5px oklch(0 0 0 / 33%);
+  --drop-shadow-vuelor-thumb-2: 0px 1px 3px oklch(0 0 0 / 15%);
+}
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  /* Closed radius scale: 4 / 6 / 8 / 10 / 14 / 16 px (plans/gruvi-shape-system-memo.html),
+     plus 24 px for speech bubbles only. */
+  --radius-*: initial;
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.5rem;
+
+  /* The three small type steps the app uses between Tailwind's; rem so the font-size setting scales them. */
+  --text-10: 0.625rem;
+  --text-10--line-height: calc(14 / 10);
+  --text-11: 0.6875rem;
+  --text-11--line-height: calc(16 / 11);
+  --text-13: 0.8125rem;
+  --text-13--line-height: calc(18 / 13);
+}
+
+/* Bare `rounded` is inlined so the runtime --radius override below cannot resize it: it stays equal to xs. */
+@theme inline {
+  --radius: 0.25rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted-foreground: var(--sidebar-muted-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+:root {
+  font-size: var(--app-font-size, 1rem);
+  --app-font-size: 1rem;
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: var(--color-obsidian-950);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--color-obsidian-900);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--color-obsidian-900);
+  /* Primary actions are the inverted neutral: near-black on the light surface,
+     near-white on the dark one. The liquid metal is a material for brand
+     moments (logo, hero), never a token, because a gradient cannot live in a
+     custom property that utilities consume. */
+  --primary: oklch(0.145 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: var(--color-obsidian-900);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: var(--color-obsidian-900);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  /* Charts are a lightness ramp, darkest series first. */
+  --chart-1: oklch(0.25 0 0);
+  --chart-2: oklch(0.45 0 0);
+  --chart-3: oklch(0.62 0 0);
+  --chart-4: oklch(0.78 0 0);
+  --chart-5: oklch(0.9 0 0);
+  --sidebar: oklch(0.985 0 0);
+  /* Sidebar items sit back at --sidebar-muted-foreground and light up to full
+     strength on hover and on the current page. What separates those two is the
+     fill: --sidebar-accent under the cursor, the stronger --sidebar-active under
+     the page you are on. Resting ink stays well clear of the 4.5:1 floor so items
+     read as clickable rather than switched off. */
+  --sidebar-foreground: var(--color-obsidian-950);
+  --sidebar-muted-foreground: oklch(0.39 0 0);
+  --sidebar-primary: var(--color-obsidian-900);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.95 0 0);
+  --sidebar-accent-foreground: var(--color-obsidian-950);
+  --sidebar-active: oklch(0.9 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+  /* Native controls (date/time picker glyphs, scrollbars) follow the UA color
+     scheme, not CSS colors; without this they render light-scheme black icons. */
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.145 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.95 0 0);
+  --chart-2: oklch(0.78 0 0);
+  --chart-3: oklch(0.62 0 0);
+  --chart-4: oklch(0.47 0 0);
+  --chart-5: oklch(0.35 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-muted-foreground: oklch(0.83 0 0);
+  --sidebar-primary: oklch(0.985 0 0);
+  --sidebar-primary-foreground: oklch(0.145 0 0);
+  --sidebar-accent: oklch(0.27 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-active: oklch(0.36 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+:root[data-font-size='small'] {
+  --app-font-size: 0.875rem;
+}
+
+:root[data-font-size='large'] {
+  --app-font-size: 1.125rem;
+}
+
+:root {
+  --pointer: pointer;
+}
+
+:root[data-pointer-cursors='false'] {
+  --pointer: default;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground overflow-hidden antialiased transition-colors duration-500;
+  }
+
+  button:not(:disabled),
+  a[href],
+  label,
+  [role='button']:not(:disabled),
+  [role='menuitem']:not(:disabled),
+  [role='menuitemcheckbox']:not(:disabled),
+  [role='menuitemradio']:not(:disabled),
+  [role='tab']:not(:disabled),
+  [role='option']:not(:disabled),
+  [data-sidebar='menu-button'] {
+    cursor: var(--pointer);
+  }
+
+  h1 {
+    @apply scroll-m-20 text-5xl font-extrabold tracking-tight lg:text-5xl;
+  }
+
+  h2 {
+    @apply scroll-m-20 text-3xl font-semibold tracking-tight first:mt-0;
+  }
+
+  h3 {
+    @apply scroll-m-20 text-2xl font-semibold tracking-tight;
+  }
+
+  h4 {
+    @apply scroll-m-20 text-xl font-semibold tracking-tight;
+  }
+}
+
+@layer utilities {
+  .link {
+    @apply font-medium text-primary underline-offset-4 transition-colors
+      hover:text-primary/80 hover:underline;
+    cursor: var(--pointer);
+  }
+}
+
+/* Store card shimmer: the Get pill and Coming-soon badge sweep a gradient
+   while the whole card (the `group`) is hovered. CSS keyframes by design — the
+   approved exception to the motion-v rule. */
+@layer components {
+  .store-shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .store-shimmer::after {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    translate: -130% 0;
+    background: linear-gradient(
+      105deg,
+      transparent 38%,
+      rgb(255 255 255 / var(--store-shimmer-strength, 0.35)) 50%,
+      transparent 62%
+    );
+  }
+
+  .group:hover .store-shimmer::after {
+    animation: store-shimmer 1.3s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .group:hover .store-shimmer::after {
+      animation: none;
+    }
+  }
+
+  /* The ambient variant: a pass every few seconds instead of on hover, for an
+     invitation that has no card to hover (the install wizard's Get and Start
+     rehearsal actions). Global rather than scoped because the button it dresses
+     is rendered by GuidedFlowFooter, one component away from its caller. */
+  .store-shimmer-ambient::after {
+    animation: store-shimmer-ambient 3.6s ease-in-out 0.8s infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .store-shimmer-ambient::after {
+      animation: none;
+    }
+  }
+}
+
+@keyframes store-shimmer-ambient {
+  0%,
+  62% {
+    translate: -130% 0;
+  }
+
+  100% {
+    translate: 130% 0;
+  }
+}
+
+@keyframes store-shimmer {
+  0% {
+    translate: -130% 0;
+  }
+
+  55%,
+  100% {
+    translate: 130% 0;
+  }
+}

@@ -185,6 +185,11 @@ describe('metadata process readings', () => {
     assert.equal(answered(), 'answered\n', 'a host with room again is read again')
   })
 
+  test('a program that is not installed is named, and ps with the package that has it', () => {
+    assert.throws(() => readMetadataProcess({ command: '/nowhere/ps', args: [], environment }), /^Error: \/nowhere\/ps is not installed\. On Debian and Ubuntu, install the procps package\.$/)
+    assert.throws(() => readMetadataProcess({ command: '/nowhere/lsof', args: [], environment }), /^Error: \/nowhere\/lsof is not installed\.$/)
+  })
+
   test('a caller deadline bounds a stalled synchronous worker including its startup allowance', () => {
     const restore = useMetadataWorkerModule(new URL('./metadata-stalled-worker.ts', import.meta.url))
     const started = performance.now()

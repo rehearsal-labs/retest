@@ -22,7 +22,7 @@ export const popupRequestSchema: Schema<PopupRequest> = s.discriminatedUnion('ki
   s.object({ kind: s.literal('stop'), wait: s.number({ integer: true, min: 0 }) }),
 ])
 
-export const popupRecordSchema: Schema<PopupRecord> = s.object({ app: s.string() })
+const popupRecordSchema: Schema<PopupRecord> = s.object({ app: s.string() })
 
 export const popupAnswerSchema: Schema<PopupAnswer> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('armed') }),

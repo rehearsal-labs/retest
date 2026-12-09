@@ -1,4 +1,4 @@
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('pays for a cart', async ({ page }) => {
   await test.step('open the shop', async () => {

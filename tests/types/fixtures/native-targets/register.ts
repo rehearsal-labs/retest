@@ -1,6 +1,6 @@
 import type { AppKind } from '../../../../src/config/register.ts'
 import type { Same } from '../support/same.ts'
-import { expect, test, type Apps, type NativePage, type Page, type TestContext } from '@rehearsal-labs/retest'
+import { expect, test, type Apps, type NativePage, type Page, type TestContext } from 'retest'
 
 // Each app's handle offers what its targets can do: a web page has goto, a native app's handle does not.
 export const web: Same<AppKind<'web'>, 'web'> = true
@@ -62,7 +62,8 @@ test('native scoped recipes and selected checks', { apps: ['iphone', 'mac'] }, a
   await mac.reload() // type-error TS2339 Property 'reload' does not exist on type
   await iphone.url() // type-error TS2339 Property 'url' does not exist on type
   await mac.title() // type-error TS2339 Property 'title' does not exist on type
-  await iphone.getByPlaceholder('Title') // type-error TS2339 Property 'getByPlaceholder' does not exist on type
+  await iphone.getByPlaceholder('Title') // type-error TS2349 Retest finds native fields by placeholder on Android only. Find the field by its test id or label.
+  await mac.getByPlaceholder('Title') // type-error TS2349 Retest finds native fields by placeholder on Android only. Find the field by its test id or label.
 })
 
 test('native helpers: locator steps, swipes, the software keyboard and alerts', { apps: ['iphone', 'mac', 'web'] }, async ({ iphone, mac, web }) => {
@@ -85,7 +86,7 @@ test('native helpers: locator steps, swipes, the software keyboard and alerts', 
   await mac.keyboard.dismiss() // type-error TS2349 A macOS app has no software keyboard.
   await mac.keyboard.dismissFirstRunCard() // type-error TS2349 A macOS app has no software keyboard.
   await iphone.swipe('sideways') // type-error TS2345 Argument of type '"sideways"' is not assignable to parameter of type 'SwipeDirection'
-  await iphone.locator('.task') // type-error TS2345 Argument of type 'string' is not assignable to parameter of type 'NativeLocatorStep'
+  await iphone.locator('.task') // type-error TS2345 Argument of type 'string' is not assignable to parameter of type 'NativeLocatorStep<"ios-simulator">'
   await iphone.locator({ by: 'css', selector: '.task' }) // type-error TS2322 Type '"css"' is not assignable
   await iphone.locator({ by: 'placeholder', text: 'Title' }) // type-error TS2322 Type '"placeholder"' is not assignable
   await iphone.locator({ by: 'testId', value: 'sav-task' }) // type-error TS2820 Type '"sav-task"' is not assignable
@@ -96,3 +97,11 @@ test('native helpers: locator steps, swipes, the software keyboard and alerts', 
   await web.alert.accept('OK') // type-error TS2339 Property 'alert' does not exist on type
   await web.locator({ by: 'testId', value: 'save-task' }) // type-error TS2345 is not assignable to parameter of type 'string'.
 })
+
+export async function androidPlaceholder(android: NativePage<'android'>): Promise<void> {
+  await android.getByPlaceholder('Title', { exact: false }).fill('Release checklist')
+  await android.getByTestId('task-title').getByPlaceholder(/title/i).fill('Release checklist')
+  await android.locator({ by: 'placeholder', text: 'Title', pick: 'first' }).fill('Release checklist')
+  await android.locator('.task') // type-error TS2345 Argument of type 'string' is not assignable to parameter of type 'NativeLocatorStep<"android">'
+  await android.locator({ by: 'css', selector: '.task' }) // type-error TS2322 Type '"css"' is not assignable
+}

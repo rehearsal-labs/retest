@@ -9,4 +9,4 @@ coverage/
 .env.*
 !.env.example
 x-series/
-supervisor/target/
+crates/supervisor/target/

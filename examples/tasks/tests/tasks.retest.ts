@@ -1,4 +1,4 @@
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const baseUrl = process.env['TASK_APP_URL'] ?? 'http://127.0.0.1:4173'
 
@@ -40,7 +40,7 @@ test.describe('tasks', { tags: ['smoke'], locks: ['saves'] }, (test) => {
 
 test('lists the buttons whose names contain "save"', async ({ page }) => {
   await page.goto('/locators')
-  const saves = page.getByRole('button', { name: 'save', exact: false })
+  const saves = page.getByRole('button', { name: 'save', exact: false, ignoreCase: true })
   await expect(saves).toHaveCount(3)
   await expect(saves).toHaveText(['Save', 'save', 'Save draft'])
   await expect(page.getByRole('button', { name: 'Delete' })).toHaveText('shown')

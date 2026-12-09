@@ -1,8 +1,8 @@
 import { s, type Schema } from './schema.ts'
 
 // Facts a look reads of the elements it found only when something asks for them. Every look reads the count, each
-// match's text and visibility, and the one match's visibility, text, value, checked and enabled state. A check
-// (C-049), such as `toBeFocused()` or `toHaveAttribute('href', …)`, and a read of the test's own (C-069),
+// match's text and visibility, and the one match's visibility, text, value, checked and enabled state. A check,
+// such as `toBeFocused()` or `toHaveAttribute('href', …)`, and a read of the test's own,
 // such as `textContent()`, need one fact more, and the look asks for that fact alone. Only the Playwright driver reads
 // them, in Playwright's own world. A page that does not is refused such a check by name before any look
 // (`lookFactsRefusal`), and such a read through the capability `elementReads`. An `observation` event carries none of a
@@ -15,7 +15,7 @@ import { s, type Schema } from './schema.ts'
  * stands (`image`). For a check or a read: the value of one of the one match's attributes (`attribute`, by name). For a
  * read: the one match's `textContent`, its `innerText`, the value of the field it is or that its label names
  * (`inputValue`) and its box on the page (`box`); and the `textContent` of every match (`texts`), or its `innerText`
- * (`texts: 'inner'`).
+ * (`texts: 'inner'`). For `toMatchAriaSnapshot`: the one match's ARIA tree (`aria`).
  */
 export type LookFacts = {
   editable?: true
@@ -32,6 +32,7 @@ export type LookFacts = {
   inputValue?: true
   box?: true
   texts?: true | 'inner'
+  aria?: true
 }
 
 /**
@@ -70,7 +71,8 @@ export type WithheldValue = (typeof withheldValues)[number]
  * the element has no such attribute. `innerText` is null for an element that is not an HTML element, and `inputValue`
  * for one that is neither an `<input>`, a `<textarea>` nor a `<select>`, nor the label of one. `box` is null for an
  * element the page lays out nowhere. `classes` holds the class attribute of each listed match, in order, as `items`
- * lists them; `texts` every match's `textContent`, in document order.
+ * lists them; `texts` every match's `textContent`, in document order. `aria` is the one match's ARIA tree as Playwright's
+ * `ariaSnapshot()` writes it, each password field's value masked.
  */
 export type ObservedFacts = {
   editable?: 'editable' | 'disabled' | 'read-only' | null
@@ -87,6 +89,7 @@ export type ObservedFacts = {
   inputValue?: string | null
   box?: ElementBox | null
   texts?: string[]
+  aria?: string
 }
 
 export const lookFactsSchema: Schema<LookFacts> = s.object({
@@ -104,6 +107,7 @@ export const lookFactsSchema: Schema<LookFacts> = s.object({
   inputValue: s.optional(s.literal(true)),
   box: s.optional(s.literal(true)),
   texts: s.optional(s.union([s.literal(true), s.literal('inner')])),
+  aria: s.optional(s.literal(true)),
 })
 
 const imageStateSchema: Schema<ImageState> = s.union([
@@ -138,6 +142,7 @@ export const observedFactsSchema: Schema<ObservedFacts> = s.object({
   inputValue: s.optional(s.nullable(s.string())),
   box: s.optional(s.nullable(elementBoxSchema)),
   texts: s.optional(s.array(s.string())),
+  aria: s.optional(s.string()),
 })
 
 /**

@@ -2,7 +2,7 @@ import type { BrowserCommand, KeyedRead, KeyedReading } from '../contract.ts'
 import type { CommandResult, Observation, PageLookPart, PageObservation } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LookFacts } from '../../protocol/look-facts.ts'
-import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep, TextMatch } from '../../protocol/locator.ts'
+import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep, Matching, TextMatch } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { EngineAnswer, EngineRead } from './finders-engine.ts'
 import type { LookTarget } from './finders-look.ts'
@@ -17,6 +17,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, testIdAttributeProblem, xpathProblem } from '../../protocol/locator.ts'
 import { noLookFacts } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
+import { checkText } from '../../protocol/text.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
@@ -25,7 +26,7 @@ import { visiblePart } from './finders-engine.ts'
 import { selectorPattern } from './selector-patterns.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
-import { withBox } from './finders-reads.ts'
+import { withAria, withBox } from './finders-reads.ts'
 import { inViewRatio } from './finders-viewport.ts'
 import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
@@ -35,10 +36,12 @@ import { buildStepList, buildSteps, locate } from './locators.ts'
 //
 // Finding is Playwright's: each step is one of Playwright's own finders, which look through open shadow roots on every
 // engine but XPath, Playwright's `filter()`, `and()`, `or()` or a pick, and a frame on a recipe's path is Playwright's
-// `contentFrame()`. Names and text match whole and case-sensitive unless the recipe says `exact: false` (R9), so every
-// finder that takes text is given `exact`. Where Playwright has no `exact`, as for a filter's text, or compares an
-// attribute as written, as for a placeholder, alt text or title, the text goes to Playwright as a pattern that reads it
-// whole, case and all, with the ends trimmed and each run of spaces read as one (`spacedPattern`).
+// `contentFrame()`. Names and text match whole and in the same case unless the recipe says `exact: false` or
+// `ignoreCase: true` (R9). Playwright's own `exact` has two ways, whole in the same case or a part in any case, so a
+// finder that takes text is given `exact` for those. For the other two, and where Playwright has no `exact`, as for a
+// filter's text, or compares an attribute as written, as for a placeholder, alt text or title, the text goes to
+// Playwright as a pattern that reads it as the recipe asks, with the ends trimmed and each run of spaces read as one
+// (`spacedPattern`).
 //
 // A look reads the page once, in Playwright's own world, through Retest's look engine (finders-engine.ts): the count,
 // each match's text and visibility, the one match's state and the page's address and title all come from one task of
@@ -50,13 +53,13 @@ import { buildStepList, buildSteps, locate } from './locators.ts'
 const retryPauseMs = 20
 
 /**
- * The Playwright finder one step makes inside `scope`, before its pick. A name or text is matched whole and
- * case-sensitive unless the recipe says `exact: false` (R9); under Playwright's own dialect, a recipe from a test Retest
- * runs under `--playwright`, the default is Playwright's, a case-insensitive match on any part.
+ * The Playwright finder one step makes inside `scope`, before its pick. A name or text is matched as `exact` and
+ * `ignoreCase` say (R9); under Playwright's own dialect, a recipe from a test Retest runs under `--playwright`, the
+ * default is Playwright's, a case-insensitive match on any part.
  *
  * @example stepFinder(page, { by: 'text', text: 'Saved' }, undefined) // page.getByText('Saved', { exact: true })
  */
-export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
+function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
       return testIdFinder(scope, step)
@@ -68,18 +71,18 @@ export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Fi
       return options === undefined ? scope.getByRole(step.role) : scope.getByRole(step.role, options)
     }
     case 'label':
-      return withText(step.text, step.exact, dialect, (text, exact) => byLabel(scope, text, exact, dialect))
+      return withText(step.text, step, dialect, (text, exact) => byLabel(scope, text, exact, dialect === 'playwright' || step.exact === false))
     case 'text':
-      return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByText(text) : scope.getByText(text, { exact })))
+      return withText(step.text, step, dialect, (text, exact) => (exact === undefined ? scope.getByText(text) : scope.getByText(text, { exact })))
     case 'placeholder':
-      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByPlaceholder(spacedPattern(step.text, step.exact !== false))
-      return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByPlaceholder(text) : scope.getByPlaceholder(text, { exact })))
+      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByPlaceholder(spacedPattern(step.text, step))
+      return withText(step.text, step, dialect, (text, exact) => (exact === undefined ? scope.getByPlaceholder(text) : scope.getByPlaceholder(text, { exact })))
     case 'altText':
-      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByAltText(spacedPattern(step.text, step.exact !== false))
-      return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByAltText(text) : scope.getByAltText(text, { exact })))
+      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByAltText(spacedPattern(step.text, step))
+      return withText(step.text, step, dialect, (text, exact) => (exact === undefined ? scope.getByAltText(text) : scope.getByAltText(text, { exact })))
     case 'title':
-      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByTitle(spacedPattern(step.text, step.exact !== false))
-      return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByTitle(text) : scope.getByTitle(text, { exact })))
+      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByTitle(spacedPattern(step.text, step))
+      return withText(step.text, step, dialect, (text, exact) => (exact === undefined ? scope.getByTitle(text) : scope.getByTitle(text, { exact })))
   }
 }
 
@@ -92,14 +95,14 @@ const anyLabel = /(?:)/
  * words. Playwright compares the whole text of such a label, the select's options included, so a whole match never
  * finds it; the control's name, which Playwright reads from its labels leaving the control's content out, holds the
  * label's words alone. A select and a text area are the
- * controls with words of their own. Under Playwright's dialect, and for a match on any part, Playwright's own finder
- * answers alone.
+ * controls with words of their own. Under Playwright's dialect, and for a match on any part, `alone`, Playwright's own
+ * finder answers alone.
  *
- * @example byLabel(page, 'Size', true, undefined) // page.getByLabel('Size', { exact: true }).or(page.getByLabel(/(?:)/).and(page.getByRole('combobox', { name: 'Size', exact: true }).or(…)))
+ * @example byLabel(page, 'Size', true, false) // page.getByLabel('Size', { exact: true }).or(page.getByLabel(/(?:)/).and(page.getByRole('combobox', { name: 'Size', exact: true }).or(…)))
  */
-function byLabel<L extends Matches<L>>(scope: FinderScope<L>, text: string | RegExp, exact: boolean | undefined, dialect: LocatorDialect | undefined): L {
+function byLabel<L extends Matches<L>>(scope: FinderScope<L>, text: string | RegExp, exact: boolean | undefined, alone: boolean): L {
   const own = exact === undefined ? scope.getByLabel(text) : scope.getByLabel(text, { exact })
-  if (dialect === 'playwright' || exact === false) return own
+  if (alone) return own
   const name = exact === undefined ? { name: text } : { name: text, exact }
   const named = scope.getByRole('combobox', name).or(scope.getByRole('listbox', name)).or(scope.getByRole('textbox', name))
   return own.or(scope.getByLabel(anyLabel).and(named))
@@ -148,16 +151,16 @@ function heldLocator<L extends Matches<L>>(steps: readonly InnerStep[], context:
 /**
  * What a filter step asks of Playwright's `filter()`. Playwright matches `hasText` and `hasNotText` as any part in any
  * case and has no `exact` for them, so under Retest's rules a string goes as `spacedPattern`, which reads the whole text,
- * case and all (R9); a pattern goes as it is, and under Playwright's dialect a string does too. `visible` is not
- * Playwright's to judge: `stepIn` keeps what the look engine reads as shown, or hidden (`visiblePart`), the fact
- * `toBeVisible` reads.
+ * in the same case unless `ignoreCase` (R9); a pattern goes as it is, and under Playwright's dialect a string does too.
+ * `visible` is not Playwright's to judge: `stepIn` keeps what the look engine reads as shown, or hidden (`visiblePart`),
+ * the fact `toBeVisible` reads.
  *
  * @example filterOptions({ by: 'filter', hasText: 'Buy milk' }, { dialect: undefined, root: page }) // { hasText: /^\s*Buy\s+milk\s*$/ }
  */
-export function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, { by: 'filter' }>, context: StepContext<L>): FilterOptions<L> {
+function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, { by: 'filter' }>, context: StepContext<L>): FilterOptions<L> {
   const text = (match: TextMatch): string | RegExp => {
     const read = textOf(match)
-    return typeof read === 'string' && context.dialect !== 'playwright' ? spacedPattern(read, true) : read
+    return typeof read === 'string' && context.dialect !== 'playwright' ? spacedPattern(read, step) : read
   }
   return {
     ...(step.has === undefined ? {} : { has: heldLocator(step.has, context) }),
@@ -170,8 +173,8 @@ export function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, {
 // A role's name and description, `exact` beside either that is text, and every state it asks for; none when it asks
 // for nothing but its role.
 function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: LocatorDialect | undefined): RoleFinderOptions | undefined {
-  const name = step.name === undefined ? undefined : textOf(step.name)
-  const description = step.description === undefined ? undefined : textOf(step.description)
+  const name = step.name === undefined ? undefined : matchedText(step.name, step, dialect)
+  const description = step.description === undefined ? undefined : matchedText(step.description, step, dialect)
   const options: RoleFinderOptions = {
     ...(name === undefined ? {} : { name }),
     ...(description === undefined ? {} : { description }),
@@ -190,29 +193,30 @@ function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: Locator
 
 /**
  * The Playwright selector a CSS or XPath step goes as: the test's own string, as the one CSS part or the one XPath part
- * the recipe's check read it as. This is the one place a test's string becomes a Playwright selector, so it is checked
+ * the recipe's check read it as. Every step's finder (`stepFinder`) is built from it, so the string is checked
  * again here: a string Playwright would read as anything more, such as another engine, Retest's own included, `>>` or
  * one of its own pseudo-classes, is refused by name and reaches no engine.
  *
  * @example selectorOf({ by: 'xpath', selector: '//li' }) // 'xpath=//li'
  */
-export function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
+function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
   const problem = step.by === 'css' ? cssSelectorProblem(step.selector) : xpathProblem(step.selector)
   if (problem !== undefined) throw new Refusal('A selector Playwright would read as more than CSS or XPath', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
   return step.by === 'css' ? step.selector : `xpath=${step.selector}`
 }
 
 /**
- * A placeholder as Retest matches text: the ends trimmed and each run of whitespace read as one space, whole and
- * case-sensitive, or with `exact: false` any part in any case. Playwright's own placeholder finder compares the attribute
- * as written, spaces and all, so the text is given to it as a pattern that reads spaces as Retest does.
+ * Text as Retest matches it, as a pattern: zero-width spaces and soft hyphens dropped, the ends trimmed and each run of
+ * whitespace read as one space, whole unless `exact: false`, and in the same case unless `ignoreCase: true`. Playwright
+ * tests a pattern against the text or attribute as the page has it, so the pattern lets those two characters sit
+ * anywhere and reads spaces as Retest does.
  *
- * @example spacedPattern('Search everything', true) // /^\s*Search\s+everything\s*$/
+ * @example spacedPattern('Go', {}) // /^[\s\u200b\u00ad]*G[\u200b\u00ad]*o[\s\u200b\u00ad]*$/
  */
-export function spacedPattern(text: string, exact: boolean): RegExp {
-  const words = text.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
-  const joined = words.join('\\s+')
-  return selectorPattern(exact ? new RegExp(`^\\s*${joined}\\s*$`) : new RegExp(joined, 'i'))
+export function spacedPattern(text: string, { exact, ignoreCase }: Matching): RegExp {
+  const words = checkText(text).split(' ').map((word) => [...word].map((character) => character.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('[\\u200b\\u00ad]*'))
+  const joined = words.join('[\\u200b\\u00ad]*\\s[\\s\\u200b\\u00ad]*')
+  return selectorPattern(new RegExp(exact === false ? joined : `^[\\s\\u200b\\u00ad]*${joined}[\\s\\u200b\\u00ad]*$`, ignoreCase === true ? 'i' : ''))
 }
 
 /**
@@ -220,22 +224,30 @@ export function spacedPattern(text: string, exact: boolean): RegExp {
  * found by its element's recipe inside the frame before it and entered as Playwright's `contentFrame()`. Building it
  * asks the page nothing; a look checks each frame's element as it goes (`enterFrames`).
  *
- * @example frameScope(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] }).scope // page.locator('iframe#pay').contentFrame()
+ * @example frameScope(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] }) // page.locator('iframe#pay').contentFrame()
  */
-export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): { readonly ok: true; readonly scope: FinderScope<L> } | { readonly ok: false; readonly failure: Failure } {
+export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): FinderScope<L> {
   let within = scope
   for (const frame of recipe.frame ?? []) within = buildSteps(within, frameLocator(frame, recipe), scope).locator.contentFrame()
-  return { ok: true, scope: within }
+  return within
 }
 
-// A string is matched by `exact`, a pattern by its own flags.
-function withText<L>(text: TextMatch, exact: boolean | undefined, dialect: LocatorDialect | undefined, find: (text: string | RegExp, exact: boolean | undefined) => L): L {
-  const matched = textOf(text)
-  return typeof matched === 'string' ? find(matched, exactOf(exact, dialect)) : find(matched, undefined)
+// A string is matched by `exact` and `ignoreCase`, a pattern by its own flags.
+function withText<L>(text: TextMatch, matching: Matching, dialect: LocatorDialect | undefined, find: (text: string | RegExp, exact: boolean | undefined) => L): L {
+  const matched = matchedText(text, matching, dialect)
+  return typeof matched === 'string' ? find(matched, exactOf(matching.exact, dialect)) : find(matched, undefined)
+}
+
+// A string goes to Playwright as it is where Playwright's `exact` matches it as the recipe asks: whole in the same case,
+// or a part in any case. Otherwise it goes as a pattern that does (R9).
+function matchedText(text: TextMatch, matching: Matching, dialect: LocatorDialect | undefined): string | RegExp {
+  const read = textOf(text)
+  if (typeof read !== 'string' || dialect === 'playwright' || exactOf(matching.exact, dialect) !== (matching.ignoreCase === true)) return read
+  return spacedPattern(read, matching)
 }
 
 // A test id by Playwright's own getByTestId for the default attribute, and by the selector it builds for one the config
-// names (C-004). The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
+// names. The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
 function testIdFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Extract<FinderStep, { by: 'testId' }>): L {
   if (step.attribute === undefined) return scope.getByTestId(textOf(step.value))
   const problem = testIdAttributeProblem(step.attribute)
@@ -393,7 +405,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
 
 function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, frameArea: Edges | undefined): Observation {
   const { count, items, single } = read
-  // Lanes D2 and D6: the facts a check or a read asked for, the one match's, each listed match's class attribute and
+  // The facts a check or a read asked for, the one match's, each listed match's class attribute and
   // every match's text, and the part of the one match a person could see, its own document's part cut by the frames on
   // the way.
   const inView = single?.inView === undefined ? {} : { viewportRatio: inViewRatio(single.inView, frameArea) }
@@ -434,15 +446,16 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
   const read = await readLook(session, located, command.locator, call, command.facts, command.near)
   if (!read.ok) return read
   const { page, changes } = read.look
-  // An element's box is measured by Playwright itself, right after the look that found it (finders-reads.ts).
-  const observation = command.facts?.box === true ? await withBox(read.look.observation, located.locator, call) : read.look.observation
+  // An element's box and its ARIA tree are read by Playwright itself, right after the look that found it (finders-reads.ts).
+  const boxed = command.facts?.box === true ? await withBox(read.look.observation, located.locator, call) : read.look.observation
+  const observation = command.facts?.aria === true ? await withAria(boxed, located.locator, call) : boxed
   return { ok: true, kind: 'observe', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
 }
 
 /**
  * `observePage`: the page's whole address and its title, as the page has them, each read up to `titleReadLimit` code
- * units, in Playwright's own world in one task. While another document is on its way nothing is read, as for any look
- * (C-054): the look waits for that document, and fails once its time is up, naming the address it was opening.
+ * units, in Playwright's own world in one task. While another document is on its way nothing is read, as for any look:
+ * the look waits for that document, and fails once its time is up, naming the address it was opening.
  */
 export async function observePage(session: PageSession, command: Extract<BrowserCommand, { kind: 'observePage' }>, call: Call): Promise<CommandResult> {
   const waitedMs = await waitAfter(session, command.after, call)
@@ -450,7 +463,8 @@ export async function observePage(session: PageSession, command: Extract<Browser
   if ('failure' in read) return { ok: false, failure: read.failure }
   const { href, hrefLength, title, titleLength } = read
   const cut: PageLookPart[] = [...(hrefLength > titleReadLimit ? ['url' as const] : []), ...(title !== null && titleLength > titleReadLimit ? ['title' as const] : [])]
-  const observation: PageObservation = { url: href, title, ...(cut.length === 0 ? {} : { cut }) }
+  const requests = command.requests === undefined ? {} : { requests: await session.inputs.sent(command.requests, command.allHeaders === true) }
+  const observation: PageObservation = { url: href, title, ...(cut.length === 0 ? {} : { cut }), ...requests }
   const base = session.baseUrl === undefined ? null : URL.parse(session.baseUrl)
   const baseUrl = base === null || !isWebUrl(base) ? {} : { baseUrl: originAndPath(base) }
   const address = URL.parse(href)
@@ -524,7 +538,7 @@ export async function readElements(session: PageSession, locators: readonly Loca
   }
 }
 
-function unreadWhileOpening(command: string, opening: string, call: Call): Failure {
+export function unreadWhileOpening(command: string, opening: string, call: Call): Failure {
   const target = URL.parse(opening)
   const address = target === null ? opening : originAndPath(target)
   const budget = call.deadline.budgetMs

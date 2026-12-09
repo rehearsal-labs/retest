@@ -7,7 +7,7 @@ import { checkText, quoteText } from '../protocol/text.ts'
 
 /** Near-match request for a plain single-step locator: test ids or a longer text. */
 export type NearRequest = { readonly attr: string } | { readonly text: string }
-type Target = { readonly kind: 'testId' | 'text'; readonly sought: string; readonly request: NearRequest }
+type Target = { readonly kind: 'testId' | 'text'; readonly sought: string; readonly request: NearRequest; readonly ignoreCase?: boolean }
 const secretMarker = /\{\{[^{}]+\}\}/
 
 function targetOf(recipe: LocatorRecipe): Target | undefined {
@@ -15,37 +15,42 @@ function targetOf(recipe: LocatorRecipe): Target | undefined {
   if (recipe.by === 'testId' && typeof recipe.value === 'string') return { kind: 'testId', sought: recipe.value, request: { attr: recipe.attribute ?? defaultTestIdAttribute } }
   if (recipe.by !== 'text' || typeof recipe.text !== 'string') return undefined
   const exact = recipe.dialect === 'playwright' ? recipe.exact === true : recipe.exact !== false
-  return exact ? { kind: 'text', sought: recipe.text, request: { text: recipe.text } } : undefined
+  return exact ? { kind: 'text', sought: recipe.text, request: { text: recipe.text }, ignoreCase: recipe.ignoreCase === true } : undefined
+}
+// Text as a whole-text match compares it, in any case when the recipe asks for that.
+const folded = (text: string, ignoreCase: boolean): string => (ignoreCase ? checkText(text).toLowerCase() : checkText(text))
+/** The first candidate that holds the sought text, or differs from it only in case, as a whole-text match compares them. */
+export function nearText(sought: string, candidates: readonly string[], ignoreCase = false): string | undefined {
+  const wanted = folded(sought, ignoreCase)
+  return wanted === '' ? undefined : candidates.find((each) => !secretMarker.test(each) && folded(each, ignoreCase) !== wanted && folded(each, ignoreCase).toLowerCase().includes(wanted.toLowerCase()))
+}
+/** How a text `nearText` found differs from the sought one. */
+export function nearTextFact(sought: string, found: string, ignoreCase = false): string {
+  const [text, wanted] = [folded(found, ignoreCase), folded(sought, ignoreCase)]
+  return text.toLowerCase() === wanted.toLowerCase() ? 'It differs only in case.' : text.includes(wanted) ? 'Your text is a part of it.' : 'Your text is a part of it, in another case.'
 }
 /** Candidates to gather after a plain single-step locator finds nothing. */
 export const nearRequestFor = (recipe: LocatorRecipe): NearRequest | undefined => targetOf(recipe)?.request
-/** Picks a test id typo (`near`) or a longer visible text (`longerText`), dropping placeholders and exact repeats. */
+/** Picks a test id typo (`near`), or a visible text that holds the words or differs only in case (`foundText`), dropping placeholders and exact repeats. */
 export function notFoundNearDetails(recipe: LocatorRecipe, observation: Observation | undefined): Record<string, string> {
   const target = observation?.emptyStep === undefined && (observation?.near?.length ?? 0) > 0 ? targetOf(recipe) : undefined
   if (target === undefined || observation?.near === undefined) return {}
   const candidates = observation.near.filter((each) => !secretMarker.test(each))
   if (target.kind === 'text') {
-    const sought = checkText(target.sought)
-    const lower = sought.toLowerCase()
-    const pick = (fold: boolean): string | undefined => {
-      if (sought === '') return undefined
-      return candidates.find((each) => {
-        const text = checkText(each)
-        return text.length > sought.length && (fold ? text.toLowerCase().includes(lower) : text.includes(sought))
-      })
-    }
-    const longer = pick(false) ?? pick(true)
-    return longer === undefined ? {} : { longerText: longer }
+    const found = nearText(target.sought, candidates, target.ignoreCase === true)
+    return found === undefined ? {} : { foundText: found }
   }
   const guess = suggest(target.sought, candidates.filter((each) => each !== target.sought))
   return guess === undefined || guess === target.sought ? {} : { near: guess }
 }
-/** Formats a plain single-step not-found failure with its test id typo or longer text, or undefined to keep the original. */
+/** Formats a plain single-step not-found failure with its test id typo or the text it found, or undefined to keep the original. */
 export function describeNotFoundNear(recipe: LocatorRecipe | undefined, details: Readonly<Record<string, FailureDetail>> | undefined): string | undefined {
   const target = recipe === undefined || details === undefined ? undefined : targetOf(recipe)
   if (target === undefined || details === undefined) return undefined
-  const longerText = details['longerText']
-  if (target.kind === 'text' && typeof longerText === 'string' && !secretMarker.test(longerText)) return `No element has the whole text ${quoteText(target.sought)}. A longer text holds the words: ${quoteText(longerText)}.`
+  const found = details['foundText']
+  if (target.kind === 'text' && typeof found === 'string' && !secretMarker.test(found)) {
+    return `No element has the text ${quoteText(target.sought)}. Found ${quoteText(found)}. ${nearTextFact(target.sought, found, target.ignoreCase === true)}`
+  }
   const near = details['near']
   if (target.kind !== 'testId' || typeof near !== 'string' || near === target.sought || secretMarker.test(near)) return undefined
   return `No element has the test id ${quoteText(target.sought)}. Did you mean ${quoteText(near)}?`

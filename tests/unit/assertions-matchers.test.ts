@@ -1,6 +1,7 @@
 import type { AppPage } from '../../src/api/app-page.ts'
 import type { Observation, ObservedItem, PageObservation } from '../../src/protocol/commands.ts'
 import type { LocatorCheckRecord } from '../../src/protocol/locator-checks.ts'
+import type { SentMatch } from '../../src/protocol/sent-requests.ts'
 import type { Responder } from '../support/api/in-process-run.ts'
 import type { PlaywrightOutcome, RetestOutcome } from '../support/equality-pairs.ts'
 import assert from 'node:assert/strict'
@@ -8,11 +9,13 @@ import { describe, test } from 'node:test'
 import { formatValue } from '../../src/api/format-value.ts'
 import { looseDifference, NotCompared, refusedKinds, strictDifference } from '../../src/assertions/equality.ts'
 import { pollDelay } from '../../src/assertions/look-until.ts'
+import { pageCheckOf, sentDecided, sentMatchProblem } from '../../src/assertions/sent-check.ts'
 import { containCheck, equalCheck, matchCheck, notComparedBy, sameCheck, strictEqualCheck } from '../../src/assertions/value-checks.ts'
 import { expect } from '../../src/index.ts'
 import { observedItemLimit } from '../../src/protocol/commands.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
-import { checkRecordSchema, countCheck, hiddenCheck, locatorCheck, pageCheck, textCheck, textsCheck, valueCheck, visibleCheck } from '../../src/protocol/locator-checks.ts'
+import { sentBodyLimit } from '../../src/protocol/sent-requests.ts'
+import { checkRecordSchema, countCheck, hiddenCheck, locatorCheck, pageCheck, textsCheck } from '../../src/protocol/locator-checks.ts'
 import { textPatternOf } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { checkText, normalizeText, quoteText, shorten, textComparison } from '../../src/protocol/text.ts'
@@ -37,7 +40,7 @@ describe('locator and value matchers', () => {
   }
 
   describe('locator checks', () => {
-    test('toBeHidden passes when nothing matches or the one match is hidden, and several matches are ambiguous (C-044)', () => {
+    test('toBeHidden passes when nothing matches or the one match is hidden, and several matches are ambiguous', () => {
       const check = hiddenCheck()
       assert.equal(check.single, true)
       assert.equal(check.passes(observationOf([])), true)
@@ -83,7 +86,7 @@ describe('locator and value matchers', () => {
     })
 
     test('toHaveValue compares the whole value exactly, and says when the match is not a field', () => {
-      const check = valueCheck('Release checklist')
+      const check = locatorCheck({ matcher: 'toHaveValue', value: 'Release checklist' })
       assert.equal(check.passes(observationOf(shown('x'), 'Release checklist')), true)
       assert.equal(check.passes(observationOf(shown('x'), ' Release checklist')), false, 'a value keeps its spaces')
       assert.equal(check.mismatch(observationOf(shown('x'), 'Draft'), "getByLabel('Title')"), `getByLabel('Title') has value "Draft", expected "Release checklist".`)
@@ -125,14 +128,14 @@ describe('locator and value matchers', () => {
         expect(page.getByLabel('Title')).toHaveValue('x'),
       )
       assert.equal(two.failure?.class, 'ambiguous')
-      assert.equal(two.failure?.message, "getByLabel('Title') matched 2 elements, and toHaveValue needs exactly one.")
+      assert.equal(two.failure?.message, 'getByLabel(\'Title\') matched 2 elements, and toHaveValue needs exactly one. Their texts are "a" and "b".')
       const draft = await inProcessRun(file, matching(shown('a'), 'Draft'), { timeouts: { assertion: 60 } }).runPage(({ page }) =>
         expect(page.getByLabel('Title')).toHaveValue('Release checklist'),
       )
       assert.equal(draft.failure?.class, 'check_failed')
     })
 
-    test('a check that needs one element fails ambiguous on the first look that finds several, and looks no more (C-043)', async () => {
+    test('a check that needs one element fails ambiguous on the first look that finds several, and looks no more', async () => {
       const checks: [string, (page: AppPage) => Promise<void>][] = [
         ['toBeVisible', (page) => expect(page.getByRole('listitem')).toBeVisible()],
         ['not.toBeVisible', (page) => expect(page.getByRole('listitem')).not.toBeVisible()],
@@ -144,7 +147,7 @@ describe('locator and value matchers', () => {
         const { runPage, commands } = inProcessRun(file, matching(hidden('a', 'b')), { timeouts: { assertion: 5000 } })
         const verdict = await runPage(({ page }) => body(page))
         assert.equal(verdict.failure?.class, 'ambiguous', name)
-        assert.equal(verdict.failure?.message, `${locator} matched 2 elements, and ${name} needs exactly one.`, name)
+        assert.equal(verdict.failure?.message, `${locator} matched 2 elements, and ${name} needs exactly one. Their texts are "a" and "b".`, name)
         assert.equal(commands.filter((command) => command.kind === 'observe').length, 1, `${name} looked once`)
       }
     })
@@ -247,8 +250,7 @@ describe('locator and value matchers', () => {
   })
 })
 
-// Lane D2, C-051 and D167: toEqual and toStrictEqual against Playwright Test 1.65.1.
-describe('deep equality (C-051)', () => {
+describe('deep equality', () => {
   const equalityFile = 'tests/equality.retest.ts'
   const refusedInTable = new Set<string>()
 
@@ -262,7 +264,7 @@ describe('deep equality (C-051)', () => {
     }
   }
 
-  describe('C-051: toEqual and toStrictEqual against Playwright Test 1.65.1', () => {
+  describe('toEqual and toStrictEqual against Playwright Test 1.65.1', () => {
     for (const pair of equalityPairs) {
       test(pair.name, () => {
         const retest: readonly RetestOutcome[] = [outcome(looseDifference, pair.values()), outcome(strictDifference, pair.values())]
@@ -275,13 +277,13 @@ describe('deep equality (C-051)', () => {
       })
     }
 
-    test('Retest refuses exactly the kinds D167 and review 3 name, and the table meets every one of them', () => {
+    test('Retest refuses exactly the kinds it names, and the table meets every one of them', () => {
       const named = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way']
       assert.deepEqual([...refusedKinds], [...named, 'internal state', 'Proxy'])
       assert.deepEqual([...refusedInTable].sort(), [...refusedKinds].sort())
     })
 
-    test('the table holds every kind the brief names', () => {
+    test('the table holds every kind of value equality has a rule for', () => {
       const names = equalityPairs.map((pair) => pair.name).join('\n')
       for (const kind of ['undefined', 'hole', 'instance', 'prototype', 'Map', 'Set', 'Date', 'RegExp', 'typed array', 'NaN', '-0', 'symbol', 'getter', 'cycle', 'error']) {
         assert.match(names, new RegExp(kind, 'i'), kind)
@@ -462,7 +464,7 @@ describe('negation and page checks', () => {
 
     test('text checks: regex, contains, and negations that pass only on text that shows the opposite', () => {
       const saved = observationOf(one('  Saved   3 tasks '))
-      assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it (C-045)')
+      assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it')
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*Saved\\s+\\d tasks\\s*$', flags: '' } }).passes(saved), true)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: '' } }).passes(saved), false)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*saved', flags: 'i' } }).passes(saved), true)
@@ -569,6 +571,112 @@ describe('negation and page checks', () => {
       assert.deepEqual([plain.passes(at('http://x/', ' Tasks list ')), plain.passes(at('http://x/', null)), negated.passes(at('http://x/', null)), negated.passes(at('http://x/', ''))], [true, false, false, true])
       assert.equal(plain.mismatch(at('http://x/', null)), 'The page was opening another document, so Retest could not read its title.')
       assert.equal(pageCheck({ matcher: 'toHaveTitle', pattern: { pattern: '^Tas', flags: '' } }).passes(at('http://x/', 'Tasks')), true)
+    })
+
+    test('toHaveSent counts the requests that meet every part it names, and a miss lists the closest ones', () => {
+      const base = 'http://127.0.0.1:4173/'
+      const look = {
+        ...at(`${base}shop`, 'Shop', base),
+        requests: [
+          { method: 'GET', url: `${base}shop`, headers: {}, status: 200 },
+          { method: 'POST', url: `${base}api/cart`, headers: { 'x-shop': 'web' }, body: '{"id":"bulb","qty":2,"options":{"tags":["desk","warm"]}}', status: 200 },
+          { method: 'GET', url: `${base}api/search?q=lamp&page=1`, headers: {}, status: 200 },
+          { method: 'POST', url: 'https://pay.test/charge', headers: {}, body: 'card={{card}}' },
+        ],
+      }
+      const sent = (request: Omit<SentMatch, 'url'> & { url?: SentMatch['url'] }, not?: true) => pageCheckOf({ matcher: 'toHaveSent', request: { url: '/api/cart', ...request }, ...(not ? { not } : {}) })
+      assert.deepEqual(
+        [
+          sent({}).passes(look),
+          sent({ method: ['POST'], headers: { 'x-shop': 'web' }, body: { json: '{"options":{"tags":["desk","warm"]}}' } }).passes(look),
+          sent({ body: { json: '{"options":{"tags":["desk"]}}' } }).passes(look),
+          sent({ url: '**/api/search*', query: { q: 'lamp' } }).passes(look),
+          sent({ url: { pattern: 'search\\?q=lamp', flags: '' }, status: [200, 201] }).passes(look),
+          sent({ url: 'https://pay.test/charge', body: { text: 'card={{card}}' } }).passes(look),
+          sent({ url: 'https://pay.test/charge', status: [201] }).passes(look),
+          sent({ method: ['GET'], url: { pattern: '.', flags: '' }, times: 2 }).passes(look),
+          sent({ method: ['DELETE'] }, true).passes(look),
+        ],
+        [true, true, false, true, true, true, false, true, true],
+      )
+      assert.equal(
+        sent({ method: ['POST'], body: { json: '{"id":"lamp"}' } }).mismatch(look),
+        `No request matched POST /api/cart, body {"id":"lamp"}.
+The page sent these, closest first:
+  POST /api/cart, body "{\\"id\\":\\"bulb\\",\\"qty\\":2,\\"options\\":{\\"tags\\":[\\"desk\\",\\"warm\\"]}}", answered 200
+  POST https://pay.test/charge, body "card={{card}}", no answer yet
+  GET /api/search?q=lamp&page=1, answered 200`,
+      )
+      assert.equal(sent({ method: ['POST'] }, true).mismatch(look).split('\n')[0], '1 request matched POST /api/cart, expected none.')
+      assert.equal(sent({ url: '/api/nothing' }).mismatch({ ...look, requests: [] }), 'No request matched any method /api/nothing. The page sent no request.')
+      assert.deepEqual([sent({ method: ['POST'], times: 1 }).expected, sent({}).actual(look)], ['POST /api/cart, 1 time', '1 matching'])
+      assert.equal(sentMatchProblem({ url: { pattern: '(', flags: '' } }), 'Invalid regular expression: /(/: Unterminated group')
+    })
+
+    test('toHaveSent reads a string url without the query, waits under .not for an answer it may match, and says how a request ended', () => {
+      const base = 'http://127.0.0.1:4793/'
+      const save = { method: 'POST', url: `${base}api/save`, headers: {} }
+      const look = {
+        ...at(`${base}tasks`, 'Tasks', base),
+        requests: [
+          { method: 'GET', url: `${base}api/tasks/7?page=2`, headers: {}, status: 200 },
+          { method: 'GET', url: `${base}api/broken`, headers: {}, failed: 'net::ERR_EMPTY_RESPONSE' },
+          { ...save, body: `${'x'.repeat(sentBodyLimit)}…` },
+        ],
+      }
+      const sent = (request: SentMatch) => pageCheckOf({ matcher: 'toHaveSent', request })
+      const answered = { ...look, requests: [{ ...save, status: 500 }] }
+      assert.deepEqual(
+        [
+          sent({ url: `${base}api/tasks/7`, query: { page: '2' } }).passes(look),
+          sent({ url: '**/api/tasks/*', query: { page: '2' } }).passes(look),
+          sent({ url: '/api/tasks/*', query: { page: '2' } }).passes({ ...look, baseUrl: 'http://other.test/' }),
+          sentDecided({ url: '/api/save', status: [500] }, true, look),
+          sentDecided({ url: '/api/save', status: [500] }, true, answered),
+          sentDecided({ url: '/api/broken', status: [500] }, true, look),
+        ],
+        [true, true, true, false, true, true],
+      )
+      const lines = sent({ url: '/api/nothing', status: [200] }).mismatch(look).split('\n')
+      assert.equal(lines.find((line) => line.includes('broken')), '  GET /api/broken, failed: net::ERR_EMPTY_RESPONSE')
+      assert.match(lines.find((line) => line.includes('save')) ?? '', /^ {2}POST \/api\/save, body cut at 64 KB "x+"…, no answer yet$/)
+      assert.deepEqual(
+        [sentMatchProblem({ url: '' }), sentMatchProblem({ url: '/api/tasks?page=2' }), sentMatchProblem({ url: '/a', method: [] }), sentMatchProblem({ url: '/a', status: [] })],
+        [
+          "its url is empty. Pass a path such as '/api/tasks', a glob or a RegExp.",
+          "its url holds a query. Pass the url without it, and the query as query: { page: '2' }.",
+          "its method is an empty list. Pass a method such as 'POST', or leave it out.",
+          'its status is an empty list. Pass a status such as 201, or leave it out.',
+        ],
+      )
+    })
+
+    test('toHaveSent matches secret placeholders in path globs, ** globs and full URLs, and handles spaces and non-ASCII in globs', () => {
+      const base = 'http://127.0.0.1:4173/'
+      const look = {
+        ...at(`${base}notes`, 'Notes', base),
+        requests: [
+          { method: 'POST', url: `${base}notes/v1/api/{{token}}`, headers: {}, status: 201 },
+          { method: 'GET', url: 'https://api.other.test/users/{{token}}', headers: {}, status: 200 },
+          { method: 'GET', url: `${base}notes/42/my%20file/caf%C3%A9`, headers: {}, status: 200 },
+        ],
+      }
+      const sent = (request: SentMatch) => pageCheckOf({ matcher: 'toHaveSent', request })
+      assert.deepEqual(
+        [
+          sent({ url: '/notes/*/api/{{token}}' }).passes(look),
+          sent({ url: '**/api/{{token}}' }).passes(look),
+          sent({ url: '/notes/{v1,v2}/api/{{token}}' }).passes(look),
+          sent({ url: 'https://api.other.test/users/{{token}}' }).passes(look),
+          sent({ url: 'https://api.other.test/users/{{other}}' }).passes(look),
+          sent({ url: '/notes/*/my file/café' }).passes(look),
+          sent({ url: '/notes/*/my%20file/café' }).passes(look),
+          sent({ url: '/notes/*/my file/café*' }).passes(look),
+        ],
+        [true, true, true, true, false, true, true, true],
+      )
+      assert.equal(sentMatchProblem({ url: '/notes/*/api/{{token}}' }), undefined)
+      assert.match(sentMatchProblem({ url: '/notes/{v1/api/{{token}}' }) ?? '', /holds a '\{' with no '\}' after it/)
     })
   })
 
@@ -693,7 +801,7 @@ describe('text comparison, polling backoff and message formatting', () => {
     })
   })
 
-  describe('checkText (C-045)', () => {
+  describe('checkText', () => {
     test('reads text as the checks of Playwright do: invisible characters dropped, ends trimmed, each run of whitespace one space', () => {
       assert.equal(checkText('  Re\u00adlease\n  check\u200blist '), 'Release checklist')
       assert.equal(checkText('\u200b'), '')
@@ -703,7 +811,7 @@ describe('text comparison, polling backoff and message formatting', () => {
 
     test('a string check meets text that differs only by an invisible character, and a RegExp meets the text as the page has it', () => {
       const shy = observationOf([{ text: '  Re\u00adlease checklist\n', visible: true }])
-      assert.equal(textCheck('Release checklist').passes(shy), true)
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: 'Release checklist' }).passes(shy), true)
       assert.equal(locatorCheck({ matcher: 'toContainText', text: 'lease check' }).passes(shy), true)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Release checklist$', flags: '' } }).passes(shy), false)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: 'Re\u00adlease', flags: '' } }).passes(shy), true)
@@ -724,7 +832,7 @@ describe('text comparison, polling backoff and message formatting', () => {
     const none = observationOf([])
 
     test('toHaveText needs exactly one element whose whole text matches', () => {
-      const check = textCheck('Release checklist')
+      const check = locatorCheck({ matcher: 'toHaveText', text: 'Release checklist' })
       assert.equal(check.passes(one('\n Release   checklist ')), true)
       assert.equal(check.passes(one('Release checklist!')), false)
       assert.equal(check.passes(one('Release')), false, 'no substring match')
@@ -738,11 +846,11 @@ describe('text comparison, polling backoff and message formatting', () => {
     })
 
     test('an empty expected text matches an element with no text', () => {
-      assert.equal(textCheck('').passes(one('  ')), true)
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: '' }).passes(one('  ')), true)
     })
 
     test('toBeVisible needs exactly one visible element', () => {
-      const check = visibleCheck()
+      const check = locatorCheck({ matcher: 'toBeVisible' })
       assert.equal(check.passes(one('x')), true)
       assert.equal(check.passes(one('x', false)), false)
       assert.equal(check.passes(twice), false)

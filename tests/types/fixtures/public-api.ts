@@ -1,6 +1,6 @@
-import { expect, test, type Locator, type Page, type TestContext } from '@rehearsal-labs/retest'
+import { expect, test, type Locator, type Page, type TestContext } from 'retest'
 
-// Written the way the brief shows a test: every line here type-checks.
+// Written the way a person writes a test: every line here type-checks.
 test('saves a task', async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('task-title').fill('Release checklist')

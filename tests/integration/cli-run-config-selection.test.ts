@@ -36,7 +36,7 @@ import {
 // hooks/describe/for, R2/R5/soft matcher contracts, multi-target matrix & runs pairing, emulation reporting,
 // page titles & navigation causes, and action event/inspect timelines.
 
-const savesTask = `import { expect, test } from '@rehearsal-labs/retest'
+const savesTask = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -183,7 +183,7 @@ test('config budgets apply under the command line ones, and several apps with no
 
 const selectionPasses = `async () => {\n    expect(true).toBe(true)\n  }`
 
-const selectionTaskTests = `import { expect, test } from '@rehearsal-labs/retest'
+const selectionTaskTests = `import { expect, test } from 'retest'
 
 test('saves a task', { tags: ['smoke'] }, ${selectionPasses})
 
@@ -197,7 +197,7 @@ test.describe('admin', { tags: ['admin'] }, (test) => {
 test.for([{ n: 1 }, { n: 2 }, { n: 3 }])('row $n', { tags: ['smoke'] }, ${selectionPasses})
 `
 
-const selectionDeviceTest = `import { expect, test } from '@rehearsal-labs/retest'
+const selectionDeviceTest = `import { expect, test } from 'retest'
 
 test('has no touch screen', { apps: ['device'] }, async ({ device }) => {
   await device.goto('/device')
@@ -284,7 +284,10 @@ test('--last-failed runs again only the variants the last run did not pass, and 
   const root = await selectionProject(t)
   const first = await runProject(t, root, { args: ['--grep', 'touch', '--no-agent'], reporter: 'human' })
   assert.equal(first.exit.code, 1, first.stderr)
-  assert.deepEqual(ranTitles(first), ['has no touch screen device=desktop', 'has no touch screen device=phone'])
+  // The two targets run side by side, so either may end first.
+  assert.deepEqual(ranTitles(first).toSorted(), ['has no touch screen device=desktop', 'has no touch screen device=phone'])
+  assert.match(first.stdout, /\n {2}tests\/device\.retest\.ts {2}1 test\n/)
+  assert.doesNotMatch(first.stdout, /tests\/tasks\.retest\.ts {2}/, 'a file with no test to run gets no heading')
   const line = lineOf(selectionDeviceTest, "test('has no touch screen'")
   assert.match(first.stdout, new RegExp(`Rerun +npx retest run tests/device\\.retest\\.ts:${line} --target device=phone`), 'the failure card reruns the failed variant alone')
   const recorded = parseLine(lastRunSchema, readFileSync(join(root, lastRunFile), 'utf8'), lastRunFile)
@@ -311,7 +314,7 @@ const hookLog = (text: string) => `async () => {
     console.log('hook ${text}')
   }`
 
-const hookTests = `import { expect, test } from '@rehearsal-labs/retest'
+const hookTests = `import { expect, test } from 'retest'
 
 test.beforeEach(${hookLog('file before')})
 test.afterEach(${hookLog('file after')})
@@ -358,7 +361,7 @@ function hookLine(text: string): number {
 
 test('hooks run outermost beforeEach first and innermost afterEach first, afterEach keeps the first failure, and R2/R5/soft rules hold', async (t) => {
   const app = await openApp(t)
-  const rulesTest = `import { expect, test } from '@rehearsal-labs/retest'
+  const rulesTest = `import { expect, test } from 'retest'
 
 async function submissions(): Promise<number> {
   const response = await fetch(${JSON.stringify(`${app.url}/api/submissions`)})
@@ -479,7 +482,7 @@ test('expect.soft continues after failures and keeps every failure', async ({ pa
 
 test('two tests, two test.for rows or two blocks with one name each fail their file, and nothing in it runs', async (t) => {
   const app = await openApp(t)
-  const header = `import { expect, test } from '@rehearsal-labs/retest'\n\n`
+  const header = `import { expect, test } from 'retest'\n\n`
   const body = `async () => {\n  expect(1).toBe(1)\n}`
   const blocks = `${header}test.describe('tasks', (test) => {\n  test('saves', ${body})\n})\n\ntest.describe('tasks', (test) => {\n  test('archives', ${body})\n})\n`
   const names = `${header}test.describe('tasks', (test) => {\n  test('saves', ${body})\n  test('saves', ${body})\n})\n`
@@ -535,14 +538,14 @@ async function reportSite(t: TestContext): Promise<Pages> {
 function reportTests(site: Pages): Record<string, string> {
   const report = (label: string) => JSON.stringify(`${site.url}/report/${label}`)
   return {
-    'tests/solo.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/solo.retest.ts': `import { expect, test } from 'retest'
 
 test('reports its browser', async ({ page }) => {
   await page.goto(${report('solo')})
   await expect(page.getByTestId('reported')).toHaveText('reported')
 })
 `,
-    'tests/pair.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/pair.retest.ts': `import { expect, test } from 'retest'
 
 test('reports both browsers', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
   await web.goto(${report('web')})
@@ -671,7 +674,7 @@ test("a file's tests on two targets run at the same time on two workers, and one
   const executable = JSON.stringify(browserPath())
   const project = (url: string): Record<string, string> => ({
     'retest.config.ts': configSource(`{ apps: { web: app({ baseUrl: ${JSON.stringify(url)}, targets: { one: chromium({ executablePath: ${executable} }), two: chromium({ executablePath: ${executable} }) } }) } }`),
-    'tests/meet.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/meet.retest.ts': `import { expect, test } from 'retest'
 
 test('meets the other target', async ({ page }) => {
   await page.goto('/meet')
@@ -736,7 +739,7 @@ test('emulation applies the screen, user agent and touch, records touch click as
   },
   defaultApp: 'desktop',
 }`),
-    'tests/devices.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/devices.retest.ts': `import { expect, test } from 'retest'
 
 test('the phone has the screen, user agent and touch of a Pixel 9, and sends click as tap', { apps: ['phone'] }, async ({ phone }) => {
   await phone.goto('/device')
@@ -765,7 +768,7 @@ test('the desktop clicks with the mouse', async ({ page }) => {
   await expect(page.getByTestId('touch-events')).toHaveText('click:mouse')
 })
 `,
-    'tests/fails.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/fails.retest.ts': `import { expect, test } from 'retest'
 
 test('fails on the phone', { apps: ['phone'] }, async ({ phone }) => {
   await phone.goto('/device')
@@ -835,7 +838,7 @@ test('navigations carry titles and causes, secrets in titles are redacted, and c
   apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) },
   secrets: { password: env('${titleVariable}') },
 }`),
-    'tests/titles.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/titles.retest.ts': `import { expect, secret, test } from 'retest'
 
 test('${opens}', async ({ page }) => {
   await page.goto('/titles')
@@ -945,7 +948,7 @@ test('inspect formats select, check, uncheck and scroll actions accurately, and 
   const app = await openApp(t)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
-    'tests/actions.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/actions.retest.ts': `import { expect, test } from 'retest'
 
 test('chooses, ticks and scrolls', async ({ page }) => {
   await page.goto('/actions/choices')

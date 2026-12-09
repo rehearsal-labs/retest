@@ -9,7 +9,7 @@ import type { FrameSequenceRequest } from '../../src/media/protocol.ts'
 import type { Criterion, EvaluationRecord, EvidenceSelector } from '../../src/protocol/evaluation.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { AppPage, PagesContext } from '../../src/runner/test-pages.ts'
-import type { EngineName, TestEngine } from './engines.ts'
+import type { TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { serveScene } from '../../fixtures/evaluation-corpus/capture/scenes.ts'
+import { serveScene } from '../fixtures/evaluation-corpus/capture/scenes.ts'
 import { webRuntimeIdentity } from '../../src/driver/contract.ts'
 import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { AttemptEvaluations } from '../../src/evaluation/attempt.ts'
@@ -35,22 +35,11 @@ import { RunStore } from '../../src/store/run-store.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 import { closeMs, groupExists, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { engineNamed, engineUnderTest } from './engines.ts'
 
 // Cross-engine AI evaluation over real browser screenshots and real recordings (Chrome, Firefox and WebKit).
 // When RETEST_TEST_ENGINE is unset, runs both screenshot evaluations and frame-sequence evaluations across all
 // three engines. If imported with RETEST_TEST_ENGINE set, runs frame-sequence checks for that engine only.
-
-function engineNamed(name: EngineName): TestEngine {
-  const saved = process.env['RETEST_TEST_ENGINE']
-  process.env['RETEST_TEST_ENGINE'] = name
-  try {
-    return engineUnderTest()
-  } finally {
-    if (saved === undefined) delete process.env['RETEST_TEST_ENGINE']
-    else process.env['RETEST_TEST_ENGINE'] = saved
-  }
-}
 
 const pinnedEngine = process.env['RETEST_TEST_ENGINE']
 const allEngines: readonly TestEngine[] = [engineNamed('chromium'), engineNamed('firefox'), engineNamed('webkit')]
@@ -99,7 +88,7 @@ export default function makePixelJudge(setup) {
 `
 }
 
-const judgedTests = `import { expect, test } from '@rehearsal-labs/retest'
+const judgedTests = `import { expect, test } from 'retest'
 
 async function open(page, path) {
   await page.goto(path)
@@ -256,7 +245,7 @@ if (pinnedEngine === undefined) {
   recording: { record: true },
   evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { log: ${JSON.stringify(log)} }, accepts: ['images'] } } },
 }`),
-        'tests/mark.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+        'tests/mark.retest.ts': `import { expect, secret, test } from 'retest'
 for (const field of ['plain', 'password', 'focus', 'key']) {
   test(field, async ({ page }) => {
     await page.goto('/' + field)
@@ -274,6 +263,7 @@ for (const field of ['plain', 'password', 'focus', 'key']) {
       assert.match(plain.evaluations?.[0]?.failure?.message ?? '', /because a secret it typed may show there/, engine.name)
       const refused = eventsOf(run.events, 'evidence.failed').filter((event) => event.attemptId === plain.attemptId)
       assert.deepEqual(refused.map((event) => event.withheld), ['secret_entry'], `${engine.name}: the failure picture is not kept`)
+      assert.deepEqual(refused.map((event) => event.message), ['Retest took no failure screenshot of web because a secret it typed may show there. Step pictures and video of web may show the secret.'], engine.name)
       const [video] = plain.recordings ?? []
       assert.ok(video?.status === 'complete' && (video.media?.shown ?? 0) > 0, `${engine.name}: the video keeps its frames`)
       assert.deepEqual([password.evaluations?.[0]?.verdict, password.failure?.class, password.evidence.length], ['pass', 'check_failed', 1], engine.name)
@@ -517,7 +507,7 @@ for (const engine of frameEngines) {
 
     stop.abort()
     const ended = await recording
-    t.diagnostic(JSON.stringify({ recordingFrames: ended.frames, recordingGaps: ended.gaps, captureGaps: ended.ended?.captureGaps, sourceFrames: delivered }))
+    t.diagnostic(JSON.stringify({ recordingFrames: ended.frames, recordingGaps: ended.gaps, sourceFrames: delivered }))
     assert.equal(ended.status, 'ended', JSON.stringify({ status: ended.status, reason: ended.reason, problems: ended.problems }))
 
     await t.test('after the recording ended, the same step is judged on frames that are all placed, and a pass counts', async (sub) => {

@@ -48,7 +48,7 @@ describe('the evaluation block', () => {
         evaluation: {
           judges: {
             visual: { adapter: './judges/visual.ts', credentials: { apiKey: { env: 'ANTHROPIC_API_KEY' }, project: credential }, options: { provider: 'anthropic', model: 'claude-sonnet-5', nested: { list: [1, 'two', null] } }, accepts: ['text', 'images'] },
-            words: { adapter: '@rehearsal-labs/retest/evaluation/ai-sdk', accepts: ['text'] },
+            words: { adapter: 'retest/evaluation/ai-sdk', accepts: ['text'] },
           },
           defaultJudge: 'visual',
           timeoutMs: 20_000,
@@ -62,7 +62,7 @@ describe('the evaluation block', () => {
     assert.ok(evaluation !== undefined)
     const visual = evaluation.judges.get('visual')
     assert.deepEqual(visual?.adapter, { kind: 'file', path: resolve('/work/judges/visual.ts') })
-    assert.deepEqual(evaluation.judges.get('words')?.adapter, { kind: 'package', specifier: '@rehearsal-labs/retest/evaluation/ai-sdk', from: resolve('/work/retest.config.ts') })
+    assert.deepEqual(evaluation.judges.get('words')?.adapter, { kind: 'package', specifier: 'retest/evaluation/ai-sdk', from: resolve('/work/retest.config.ts') })
     assert.deepEqual(visual?.credentials.get('apiKey'), { env: 'ANTHROPIC_API_KEY' })
     assert.ok(visual?.credentials.get('project') !== undefined && 'read' in (visual.credentials.get('project') ?? {}))
     assert.deepEqual(visual?.options, { provider: 'anthropic', model: 'claude-sonnet-5', nested: { list: [1, 'two', null] } })
@@ -517,6 +517,33 @@ process.exit(1)
       for (const file of filesUnder(join(checked.root, '.retest'))) assert.ok(!readFileSync(file, 'utf8').includes(key), `${file} holds the key`)
     })
 
+    test("checks the variable a judge's key is read from as a run reads it, names it when it is not set, and never shows the key", async () => {
+      const checkKey = async (environment: Record<string, string>): Promise<{ code: number; stdout: string }> => {
+        const root = tempProject({ 'retest.config.ts': '' })
+        const fake = fakeCli({ cwd: root, config: loadedConfig(root, { apps: { web: chromium() }, evaluation }), env: environment, launchBrowser: async (launch) => fakeBrowser(launch.executablePath) })
+        return { code: await fake.cli(['doctor']), stdout: fake.stdout.text }
+      }
+      const set = await checkKey({ [variable]: key })
+      assert.equal(set.code, 0)
+      assert.match(set.stdout, new RegExp(`judges\\s+visual\\.apiKey\\s+\\S+ ${variable} is set\\n`))
+      assert.ok(!set.stdout.includes(key))
+      const unset = await checkKey({})
+      assert.equal(unset.code, 2)
+      assert.match(unset.stdout, new RegExp(`visual\\.apiKey\\s+\\S+ The credential apiKey of the judge "visual" reads ${variable}, which is not set\\. Set it in the environment that runs Retest\\.\\n`))
+    })
+
+    test('names each package an AI SDK judge imports that is not installed, as a run names it', async () => {
+      // This repository installs neither ai nor @ai-sdk/anthropic, so both are missing here.
+      const root = tempProject({ 'retest.config.ts': '' })
+      const judges = { words: { adapter: 'retest/evaluation/ai-sdk', credentials: { apiKey: env(variable) }, options: { provider: 'anthropic', model: 'claude-sonnet-5' }, accepts: ['text'] } }
+      const fake = fakeCli({ cwd: root, config: loadedConfig(root, { apps: { web: chromium() }, evaluation: { judges } }), env: { [variable]: key }, launchBrowser: async (launch) => fakeBrowser(launch.executablePath) })
+      assert.equal(await fake.cli(['doctor']), 2)
+      const install = 'Install ai@\\^7 and @ai-sdk/anthropic@\\^4 in the project that runs Retest\\.'
+      assert.match(fake.stdout.text, new RegExp(`\\n\\s+ai\\s+\\S+ The AI SDK judge needs the package ai, which is not installed\\. ${install}\\n`))
+      assert.match(fake.stdout.text, new RegExp(`\\n\\s+@ai-sdk/anthropic\\s+\\S+ The AI SDK judge needs the package @ai-sdk/anthropic, which is not installed\\. ${install}\\n`))
+      assert.match(fake.stdout.text, /2 problems\./)
+    })
+
     test('without a judge the server sees the variable, so the check above can tell', async () => {
       const checked = await doctor(false)
       assert.match(serverLog(checked.root), /the judge variable is present/)
@@ -529,7 +556,7 @@ process.exit(1)
       const root = tempProject({})
       const seen = join(root, 'seen.txt')
       const file = `import { writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 writeFileSync(${JSON.stringify(seen)}, process.env.${variable} === undefined ? 'absent' : 'present')
 
@@ -559,7 +586,7 @@ test('a test', async () => {
       const root = tempProject({})
       const seen = join(root, 'seen.txt')
       const file = `import { writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 writeFileSync(${JSON.stringify(seen)}, process.env.${secretVariable} === undefined ? 'absent' : 'present')
 
@@ -587,7 +614,7 @@ test('a test', async () => {
 
 describe('evaluation secret pixel policy', () => {
   const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
-  const png = readFileSync(new URL('../../fixtures/evaluation-corpus/captures/screenshots/chromium-saved.png', import.meta.url))
+  const png = readFileSync(new URL('../fixtures/evaluation-corpus/captures/screenshots/chromium-saved.png', import.meta.url))
 
   for (const masks of [true, false] as const) {
     test(`a secret typed into a field that ${masks ? 'masks its text leaves the screenshot to the judge' : 'shows its text gives the judge no screenshot'}`, async (t) => {
@@ -597,13 +624,13 @@ describe('evaluation secret pixel policy', () => {
       t.after(() => { FakePage.prototype.screenshot = screenshot })
       const tag = `closeout-secret-policy-${String(masks)}`
       const root = tempProject({
-        'retest.config.ts': `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+        'retest.config.ts': `import { chromium, defineConfig, env } from 'retest'
         export default defineConfig({
           apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
           secrets: { password: env('RETEST_CLOSEOUT_PASSWORD') },
           evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { tag: '${tag}' }, accepts: ['images'] } } },
         })`,
-        'tests/secret.retest.ts': `import { secret, test } from '@rehearsal-labs/retest'
+        'tests/secret.retest.ts': `import { secret, test } from 'retest'
         test('secret screenshot', async ({ page }) => {
           await page.goto('/')
           await page.getByTestId('task-title').fill(secret('password'))
