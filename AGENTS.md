@@ -12,6 +12,16 @@ Retest is a separate project beside Rehearsal. Read `README.md`, `CONTRIBUTING.m
 - Do not copy code, secrets, environment files, customer data, or private product logic from sibling repositories (such as Rehearsal), except the docs site code under `site/`. Public upstream code requires its license and attribution obligations to be respected.
 - Local use must not require Rehearsal credentials or cloud services.
 
+## Scope control
+
+- **Scope is the founder's:** build only what was named for this round. State the scope list and what "done" means before starting non-trivial work.
+- **Questions, proofs, and comparisons end in a report:** answer a question with no builder; end a proof, test run, or comparison (run once) with a report and wait for the founder before repairing anything.
+- **No silent additions:** any "could also be done" goes on a **Later** list with no follow-up task.
+- **One review, one fix bar:** review each body of work once, asking only what is broken (never what is missing or what users will want). Fix now only wrong behaviour (including trust rules R1 to R9), a failing check, a leaked secret, or a false doc claim; defer the rest to **Later**. Post-review fixes get gates and CI, never a second review.
+- **Ask before the line moves:** stop and ask if a repair needs a new option, command, export, config key, unlisted file, or exceeds the brief's size.
+- **Notice the loop:** stop and tell the founder on a third follow-up to one builder or a second review of the same work.
+- **End every round with the scope list:** one line per item added, removed, or changed for a user (`+X/-Y` lines), plus **Later** items. Nothing enters or leaves the library unlisted.
+
 ## Implementation
 
 - TypeScript, ESM, strict types (`tsconfig.json` checks both TypeScript 6 and TypeScript 7), kebab-case filenames, and descriptive names. No `any`, ignored type errors, or silent fallbacks.
@@ -55,3 +65,6 @@ npm run test:types
 | Start, write, run, fix, CI, platforms and reference | [docs/start.md](docs/start.md), [docs/reference/README.md](docs/reference/README.md) |
 | Release and manual CI gate commands | [docs/releasing.md](docs/releasing.md) |
 | Shipped coding-agent skill | [skill/SKILL.md](skill/SKILL.md) |
+| Shipping commits and pull requests | [.agents/skills/ship-pr/SKILL.md](.agents/skills/ship-pr/SKILL.md) |
+| Verifying changes locally against real targets | [.agents/skills/verify-retest/SKILL.md](.agents/skills/verify-retest/SKILL.md) |
+| Orchestrator delegation, subagents, final reviews | [.agents/skills/orchestrator-workflow/SKILL.md](.agents/skills/orchestrator-workflow/SKILL.md) |
