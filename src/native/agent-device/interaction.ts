@@ -32,7 +32,7 @@ import { describeElement, enabledReading, fieldTypes, locate, platformName, valu
 import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
 import { NativeError, SerialLane, stopFailure } from '../session.ts'
-import { buildTree, readSnapshot } from './tree.ts'
+import { buildTree, ownNodes, readSnapshot } from './tree.ts'
 import { declares, notSupported } from '../../driver/capabilities.ts'
 
 // A native session whose app agent-device drives. Retest keeps everything a test relies on: its locators read the tree
@@ -324,7 +324,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
     const { snapshot } = read
     if (snapshot.truncated) return { ok: false, failure: { class: 'not_actionable', message: "agent-device cut the app's tree short, so Retest cannot count what it holds.", details: { check: 'tree' } } }
     if (snapshot.appBundleId !== undefined && snapshot.appBundleId !== this.bundleId) return { ok: false, failure: { class: 'not_actionable', message: this.#redact(`The screen agent-device read belongs to ${snapshot.appBundleId}, not ${this.bundleId}.`), details: { check: 'tree' } } }
-    const tree = buildTree(snapshot, this.platform, this.#options.redact)
+    const tree = buildTree(this.platform === 'android' ? ownNodes(snapshot, this.bundleId) : snapshot, this.platform, this.#options.redact)
     return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId }
   }
 

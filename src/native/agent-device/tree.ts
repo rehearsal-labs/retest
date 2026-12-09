@@ -23,6 +23,10 @@ export type SnapshotNode = {
   readonly placeholder?: string
   readonly identifier?: string
   readonly contentDescription?: string
+  /** The package of the window the node is in, on Android. */
+  readonly bundleId?: string
+  /** Set on a node of the status bar or another system bar, on Android. */
+  readonly systemBar?: string
   readonly rect?: Rect
   readonly enabled?: boolean
   readonly selected?: boolean
@@ -59,13 +63,24 @@ export function readSnapshot(value: unknown): { readonly ok: true; readonly snap
   return { ok: true, snapshot: { nodes, ...(appBundleId === undefined ? {} : { appBundleId }), ...(typeof generation === 'number' && Number.isSafeInteger(generation) ? { refsGeneration: generation } : {}), truncated } }
 }
 
+/**
+ * Keeps an Android snapshot to the nodes of the app with package `app`. agent-device lists the status bar and any window
+ * over the app beside them, each node naming its package.
+ *
+ * @example ownNodes({ nodes: [{ index: 0, bundleId: 'com.android.systemui' }], truncated: false }, 'dev.retest.tasks').nodes // []
+ */
+export function ownNodes(snapshot: Snapshot, app: string): Snapshot {
+  const foreign = (node: SnapshotNode): boolean => node.systemBar !== undefined || (node.bundleId !== undefined && node.bundleId !== app)
+  return { ...snapshot, nodes: snapshot.nodes.filter((node) => !foreign(node)) }
+}
+
 function readNode(item: unknown): SnapshotNode | undefined {
   if (typeof item !== 'object' || item === null) return undefined
   const get = (key: string): unknown => Reflect.get(item, key)
   const index = get('index')
   if (typeof index !== 'number' || !Number.isSafeInteger(index)) return undefined
   const parent = get('parentIndex')
-  const strings = Object.fromEntries((['ref', 'type', 'label', 'value', 'placeholder', 'identifier', 'contentDescription'] as const).flatMap((key) => {
+  const strings = Object.fromEntries((['ref', 'type', 'label', 'value', 'placeholder', 'identifier', 'contentDescription', 'bundleId', 'systemBar'] as const).flatMap((key) => {
     const read = text(get(key))
     return read === undefined ? [] : [[key, read]]
   }))

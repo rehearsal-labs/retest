@@ -661,6 +661,19 @@ describe('agent-device interaction sessions', () => {
     assert.deepEqual(session.unknownOutcomes, [])
   })
 
+  test("on Android only the app's own nodes are searched: the status bar is left out", async () => {
+    const app = 'dev.retest.tasks'
+    const clock: SnapshotNode = { index: 0, type: 'android.widget.TextView', label: '3:21', bundleId: 'com.android.systemui', systemBar: 'status', rect: { x: 47, y: 47, width: 104, height: 43 }, enabled: true, visibleToUser: true, ref: 'e1' }
+    const add: SnapshotNode = { index: 1, type: 'android.widget.Button', label: 'ADD TASK', bundleId: app, rect: { x: 0, y: 594, width: 237, height: 126 }, enabled: true, visibleToUser: true, ref: 'e2' }
+    const device = new StandIn([clock, add])
+    device.app = app
+    const { session } = await opened(device, { platform: 'android', device: { platform: 'android', serial: 'emulator-5554' }, bundleId: app })
+    const onClock = await session.dispatch({ kind: 'tap', locator: { by: 'text', text: '3:21' } }, 300)
+    const missed = onClock.result.ok ? '' : onClock.result.failure.message
+    assert.ok(missed.startsWith("Could not tap getByText('3:21'): no element matched within 300 ms.") && !missed.includes('window'), missed)
+    assert.ok((await session.dispatch({ kind: 'tap', locator: { by: 'role', role: 'button', name: 'ADD TASK' } }, 5000)).result.ok)
+  })
+
   test('a press agent-device refused unsent because the screen moved on is looked for again and sent once more; nothing else repeats', async () => {
     const device = new StandIn(signInScreen())
     let refusals = 1
