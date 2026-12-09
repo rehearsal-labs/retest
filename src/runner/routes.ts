@@ -135,7 +135,7 @@ type PlaywrightRoutes = {
 async function byPlaywright(routes: PlaywrightRoutes, request: RouteRequest, budget: number): Promise<RouteReply> {
   const scope = request.scope ?? 'page'
   if (request.kind === 'add') {
-    const added = await routes.add(scope, request.pattern, request.answer, budget)
+    const added = await routes.add(scope, request.pattern, request.answer, budget, request.method)
     return added.ok ? { ok: true, kind: 'added' } : added
   }
   const removed = await routes.remove(scope, request.kind === 'remove' ? request.pattern : undefined, budget)

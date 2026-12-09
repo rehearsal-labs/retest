@@ -32,7 +32,7 @@ import { playwrightPatternProblem, playwrightRouteMatches } from './network-patt
 export type RouteMark = { readonly route: string; readonly status?: number; readonly refused?: string; readonly scope?: 'context' }
 
 /** A route as a table holds it: what it matches and answers, and how the records name it. */
-type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly described: string }
+type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly method: string | undefined; readonly described: string }
 
 /** Where a table's one route is handed to Playwright: the page, or its browser context. */
 type Interceptor = {
@@ -78,11 +78,11 @@ export class RouteTable {
    * whose parts `URLPattern` refuses, is refused as `usage` and changes nothing. Its pattern is kept whole, as the test
    * wrote it; whoever records it redacts it before cutting it.
    */
-  add(pattern: RoutePattern, answer: RouteAnswerRecord, bound: <T>(work: Promise<T>) => Promise<T>): Promise<RequestResult> {
+  add(pattern: RoutePattern, answer: RouteAnswerRecord, bound: <T>(work: Promise<T>) => Promise<T>, method?: string): Promise<RequestResult> {
     const problem = playwrightPatternProblem(pattern)
     if (problem !== undefined) return Promise.resolve({ ok: false, failure: { class: 'usage', message: `${this.#options.scope}.route() takes a pattern Playwright can read. ${problem}` } })
     return this.#change(async () => {
-      const route = { pattern, answer, described: describeRoutePattern(pattern) }
+      const route = { pattern, answer, method, described: describeRoutePattern(pattern) }
       if (!this.#holding) {
         await bound(this.#options.interceptor.route(this.#matcher, this.#handler))
         this.#holding = true
@@ -125,15 +125,16 @@ export class RouteTable {
     return changed
   }
 
-  #match(url: string): HeldRoute | undefined {
-    return this.#routes.findLast((route) => playwrightRouteMatches(route.pattern, url, this.#options.baseUrl))
+  // Playwright's matcher reads the address alone. The answer reads the method too, and hands on a request none takes.
+  #match(url: string, method?: string): HeldRoute | undefined {
+    return this.#routes.findLast((route) => (method === undefined || route.method === undefined || route.method === method.toUpperCase()) && playwrightRouteMatches(route.pattern, url, this.#options.baseUrl))
   }
 
   // A request the matcher held: answered by the latest route that matches it now, or handed on unchanged when the route
   // went meanwhile, to the context's routes for a page's. An answer the browser would not take must not leave the request
   // held, so it is failed in its place and told.
   async #answer(route: Route, request: Request): Promise<void> {
-    const held = this.#match(request.url())
+    const held = this.#match(request.url(), request.method())
     if (held === undefined) return void (await route.fallback().catch(ignore))
     const { answer } = held
     const scope = this.#options.scope === 'context' ? { scope: 'context' as const } : {}

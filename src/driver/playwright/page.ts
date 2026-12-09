@@ -340,8 +340,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   }
 
   /** A route by Playwright's rules, of the page or of its browser context. */
-  addRouteIn(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-    return addRouteIn(this.#session, scope, pattern, answer, timeoutMs)
+  addRouteIn(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number, method?: string): Promise<RequestResult> {
+    return addRouteIn(this.#session, scope, pattern, answer, timeoutMs, method)
   }
 
   /** Takes away the routes of the page or of its browser context added with `pattern`, or every one of them. */

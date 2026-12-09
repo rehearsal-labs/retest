@@ -987,6 +987,7 @@ describe('routes', () => {
     popup: 'a popup has routes of its own, apart from those of the page that opened it',
     unknown: 'unroute of a pattern no route was added with fails',
     written: 'a secret written into a long pattern or a regular expression stays a secret',
+    method: "a route with a method leaves the address's other methods alone, and a route without one answers them all",
   } as const
 
   const longPattern = `**/${'a'.repeat(185)}${password}/never`
@@ -1031,6 +1032,19 @@ test(${JSON.stringify(names.written)}, async ({ page }) => {
   await page.route(${JSON.stringify(longPattern)}, { body: 'never asked' })
   await page.route(/never\\/tok\\.en\\$7\\/q$/, { body: 'never asked' })
   await page.unroute(${JSON.stringify(`${longPattern}r`)})
+})
+
+test(${JSON.stringify(names.method)}, async ({ page }) => {
+  await page.route('**/api/tasks', { status: 500, headers: { 'x-saved-by': 'the POST route' } }, { method: 'post' })
+  await page.goto('/routes')
+  await expect(page.getByTestId('tasks')).toHaveText('Real task')
+  await page.getByTestId('post').click()
+  await expect(page.getByTestId('post-status')).toHaveText('posted 500 the POST route')
+  await page.route('**/api/tasks', { contentType: 'application/json', headers: { 'x-saved-by': 'every method' }, body: '[]' })
+  await page.reload()
+  await expect(page.getByTestId('tasks-status')).toHaveText('loaded 0')
+  await page.getByTestId('post').click()
+  await expect(page.getByTestId('post-status')).toHaveText('posted 200 every method')
 })
 `
 
@@ -1086,6 +1100,10 @@ test(${JSON.stringify(names.written)}, async ({ page }) => {
     assert.match(writtenRoutes[0]?.pattern ?? '', /^'\*\*\/a{185}\{\{/)
     assert.equal(writtenRoutes[1]?.pattern, '/never\\/{{token}}$/')
     for (const part of [password.slice(0, 15), token, 'tok\\.en\\$7']) assert.deepEqual(filesHolding(run.output, part), [], `no file of the run holds ${part}`)
+
+    const method = testNamed(run, names.method)
+    assert.equal(method.status, 'passed', JSON.stringify(method.failure))
+    assert.equal(reached['POST /routes/api/tasks'], undefined, 'a route answered each post, and none reached the server')
 
     const report = await runCli(t, ['report', run.output])
     assert.equal(report.exit.code, 0, report.stderr)

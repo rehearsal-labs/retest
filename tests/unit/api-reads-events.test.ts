@@ -377,7 +377,9 @@ describe('page.waitForEvent() and routes', () => {
       const verdict = await harness.runPage(async ({ page: app }) => {
         await app.route('/api/tasks', { body: '[]' })
         await app.route(new URLPattern({ pathname: '/api/tasks/:id' }), { status: 404 })
+        await app.route('**/api/cart', { status: 500 }, { method: 'post' })
         await app.context().route('**/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' })
+        await app.context().route('**/api/cart', { status: 503 }, { method: 'DELETE' })
         await app.context().unroute('**/terms')
         await app.context().unrouteAll({ behavior: 'ignoreErrors' })
         await app.unrouteAll()
@@ -393,7 +395,9 @@ describe('page.waitForEvent() and routes', () => {
           pattern: { urlPattern: { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/api/tasks/:id', search: '*', hash: '*' } },
           answer: { status: 404 },
         },
+        { kind: 'add', pattern: '**/api/cart', answer: { status: 500 }, method: 'POST' },
         { kind: 'add', pattern: '**/terms', answer: { contentType: 'text/html', body: '<h1>Terms</h1>' }, scope: 'context' },
+        { kind: 'add', pattern: '**/api/cart', answer: { status: 503 }, method: 'DELETE', scope: 'context' },
         { kind: 'remove', pattern: '**/terms', scope: 'context' },
         { kind: 'removeAll', scope: 'context' },
         { kind: 'removeAll' },
@@ -406,6 +410,9 @@ describe('page.waitForEvent() and routes', () => {
         (app: AppPage) => Reflect.apply(app.context().route, app.context(), ['**/api', { status: 2.5 }]),
         (app: AppPage) => Reflect.apply(app.unrouteAll, app, [{ behavior: 'later' }]),
         (app: AppPage) => Reflect.apply(app.route, app, [42, { body: '' }]),
+        (app: AppPage) => Reflect.apply(app.route, app, ['**/api/cart', { status: 500 }, { method: 'GET POST' }]),
+        (app: AppPage) => Reflect.apply(app.route, app, ['**/api/cart', { status: 500 }, 'POST']),
+        (app: AppPage) => Reflect.apply(app.context().route, app.context(), ['**/api/cart', { status: 500 }, { times: 1 }]),
       ]) {
         const harness = inProcessRun(file, deletedPage)
         const verdict = await harness.runPage(({ page: app }) => {
@@ -417,6 +424,9 @@ describe('page.waitForEvent() and routes', () => {
         'context.route() takes status as a whole number, such as 404, received 2.5.',
         "page.unrouteAll() takes behavior as 'wait', 'ignoreErrors' or 'default', received 'later'.",
         "page.route() takes a glob such as '**/api/tasks' or '/api/tasks', a RegExp or a URLPattern, received 42.",
+        "page.route() takes method as one HTTP method, such as 'POST', received 'GET POST'.",
+        "page.route() takes options such as { method: 'POST' }, received 'POST'.",
+        'context.route() has no option "times". Its only option is method.',
       ])
     })
   })

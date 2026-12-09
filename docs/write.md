@@ -282,6 +282,7 @@ test('mocks an API response', async ({ page }) => {
 ```
 
 - Patterns accept Playwright globs, `RegExp` or `URLPattern`. Responses accept `{ status?, headers?, contentType?, body? }` or `{ abort }`.
+- A route answers every method. Pass `{ method: 'POST' }` as the third argument to answer that method alone. A request of another method goes on as if the route were not there.
 - Checked on Chromium, Firefox and WebKit, including cross-site frames. WebKit refuses made-up 3xx redirects by name. Electron mocked responses are not yet checked.
 - A test whose every page check reads a page whose main document came from a route triggers an R2 warning; route data requests, not the page under test.
 

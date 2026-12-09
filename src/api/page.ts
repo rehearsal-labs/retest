@@ -352,7 +352,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    *
    * @example await page.route('/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Stubbed' }]) })
    */
-  route(pattern: RoutePattern, answer: RouteAnswer): Promise<void>
+  route(pattern: RoutePattern, answer: RouteAnswer, options?: RouteOptions): Promise<void>
   /**
    * Removes every route of the page added with `pattern`, written as it was added. A pattern that matches no route fails.
    *
@@ -459,7 +459,7 @@ export interface BrowserContext extends Pick<PlaywrightContext, 'cookies' | 'add
    *
    * @example await page.context().route('/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' })
    */
-  route(pattern: RoutePattern, answer: RouteAnswer): Promise<void>
+  route(pattern: RoutePattern, answer: RouteAnswer, options?: RouteOptions): Promise<void>
   /**
    * Removes every route of the context added with `pattern`, written as it was added. A pattern that matches no route
    * fails.
@@ -480,6 +480,9 @@ export interface BrowserContext extends Pick<PlaywrightContext, 'cookies' | 'add
  * go, and each `behavior` is the same.
  */
 export type UnrouteAllOptions = { readonly behavior?: 'wait' | 'ignoreErrors' | 'default' | undefined }
+
+/** A route's options: it answers one HTTP `method` alone, such as `'POST'` in any case, and lets the others go on. */
+export type RouteOptions = { readonly method?: string | undefined }
 
 /**
  * A frame of an app's page: the document an `<iframe>` or `<frame>` element shows, found again by that element's

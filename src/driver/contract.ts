@@ -453,7 +453,7 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * read against the page's base address; a regular expression and a URL pattern are taken too. A page without it
    * changes no route, and the runner refuses each change by name.
    */
-  addRouteIn?(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult>
+  addRouteIn?(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number, method?: string): Promise<RequestResult>
   /**
    * Removes the routes of `scope` added with `pattern`, or every route of `scope` when `pattern` is undefined, within
    * `timeoutMs`, and says how many went.

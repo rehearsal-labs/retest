@@ -253,8 +253,8 @@ export class AppPage implements Page<true> {
     return this.#run.action(this.#app, { kind: 'setViewportSize', width, height }, location, options)
   }
 
-  route(pattern: unknown, answer: unknown): Promise<void> {
-    return route({ run: this.#run, app: this.#app, scope: 'page' }, pattern, answer)
+  route(pattern: unknown, answer: unknown, options?: unknown): Promise<void> {
+    return route({ run: this.#run, app: this.#app, scope: 'page' }, pattern, answer, options)
   }
 
   unroute(pattern: unknown): Promise<void> {
@@ -361,8 +361,8 @@ export class AppContext implements BrowserContext {
   readonly storageState: BrowserContext['storageState'] = (options) => storageState({ run: this.#run, app: this.#app }, options)
   readonly setStorageState: BrowserContext['setStorageState'] = (state) => setStorageState({ run: this.#run, app: this.#app }, state)
 
-  route(pattern: unknown, answer: unknown): Promise<void> {
-    return route({ run: this.#run, app: this.#app, scope: 'context' }, pattern, answer)
+  route(pattern: unknown, answer: unknown, options?: unknown): Promise<void> {
+    return route({ run: this.#run, app: this.#app, scope: 'context' }, pattern, answer, options)
   }
 
   unroute(pattern: unknown): Promise<void> {

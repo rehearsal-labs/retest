@@ -76,7 +76,7 @@ export type RouteAnswerRecord =
  * browser context.
  */
 export type RouteRequest =
-  | { kind: 'add'; pattern: RoutePattern; answer: RouteAnswerRecord; scope?: 'context' }
+  | { kind: 'add'; pattern: RoutePattern; answer: RouteAnswerRecord; method?: string; scope?: 'context' }
   | { kind: 'remove'; pattern: RoutePattern; scope?: 'context' }
   | { kind: 'removeAll'; scope?: 'context' }
 
@@ -147,7 +147,7 @@ const routeAnswerRecordSchema: Schema<RouteAnswerRecord> = s.union([
 ])
 
 export const routeRequestSchema: Schema<RouteRequest> = s.discriminatedUnion('kind', [
-  s.object({ kind: s.literal('add'), pattern: routePatternSchema, answer: routeAnswerRecordSchema, scope: contextScope }),
+  s.object({ kind: s.literal('add'), pattern: routePatternSchema, answer: routeAnswerRecordSchema, method: s.optional(s.string()), scope: contextScope }),
   s.object({ kind: s.literal('remove'), pattern: routePatternSchema, scope: contextScope }),
   s.object({ kind: s.literal('removeAll'), scope: contextScope }),
 ])
@@ -159,7 +159,7 @@ export const routeReplySchema: Schema<RouteReply> = s.union([
 ])
 
 // A header's name is a token; its value holds no line break or NUL, which would end the header early.
-const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+export const headerName: RegExp = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 const headerValue = /^[^\r\n\0]*$/
 const base64Text = /^[A-Za-z0-9+/]*={0,2}$/
 

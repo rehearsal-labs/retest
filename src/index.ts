@@ -51,6 +51,7 @@ export type {
   RouteAbort,
   RouteAnswer,
   RouteFulfil,
+  RouteOptions,
   RoutePattern,
   ScrollDelta,
   SwipeDirection,
