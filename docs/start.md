@@ -52,11 +52,12 @@ npx --yes retest init \
 npx retest install --with-deps chromium   # Playwright's Chromium and headless shell, plus Linux system libraries
 npx retest install firefox webkit         # Playwright's Firefox and WebKit
 npx retest install chrome msedge          # Google Chrome and Microsoft Edge
-npx retest install --list                 # Show pinned builds and cache state; downloads nothing
+npx retest install --list                 # List Retest's pinned native tools; downloads nothing
 ```
 
 - Playwright stores browsers in `~/Library/Caches/ms-playwright` (macOS), `~/.cache/ms-playwright` (Linux) or `%LOCALAPPDATA%\ms-playwright` (Windows), or in `PLAYWRIGHT_BROWSERS_PATH`.
 - Retest stores pinned builds in `~/Library/Caches/retest` (macOS), `$XDG_CACHE_HOME/retest` or `~/.cache/retest` (Linux), or `%LOCALAPPDATA%\retest` (Windows).
+- `retest install --list` lists Retest's pinned native tools, not browsers. `retest doctor` checks each browser your config names.
 - `retest run`, `retest doctor` and `retest install --list` never download anything.
 - Run `retest licences [engine]` to print the verified licence notices kept with installed pinned builds.
 
