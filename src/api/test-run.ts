@@ -19,7 +19,7 @@ import type { RunTime } from './run-time.ts'
 import type { BlockHooks, Hook, RunnableTest, RuntimeContext } from './test-body.ts'
 import { dirname, join } from 'node:path'
 import { describeCommand, isNavigationKind } from '../protocol/commands.ts'
-import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
@@ -626,7 +626,7 @@ export class TestRun {
       operation.reject(refusal)
       return operation
     }
-    const id = this.#sendFiles(request, smallestBudget(timeoutMs, this.#deadline.commandTimeoutMs), location)
+    const id = this.#sendFiles(request, Math.min(timeoutMs, this.#deadline.commandTimeoutMs), location)
     const answered = new Promise<FilesAnswer>((resolve) => this.#filesRequests.set(id, resolve))
     started(action).then(
       async () => {
@@ -813,7 +813,7 @@ export class TestRun {
 
   /** How long an assertion may keep looking: its own budget, or `ownMs`, cut to what the test has left. */
   assertionBudget(ownMs: number = this.timeouts.assertion): number {
-    return smallestBudget(ownMs, this.#deadline.commandTimeoutMs)
+    return Math.min(ownMs, this.#deadline.commandTimeoutMs)
   }
 
   /**

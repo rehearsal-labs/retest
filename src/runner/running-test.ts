@@ -41,7 +41,7 @@ import { hostTime } from '../api/run-time.ts'
 import { checkShapeProblem, runCheck } from '../assertions/check-loop.ts'
 import { refusedAnswer } from '../evaluation/attempt.ts'
 import { commandLocators, describeCommand, isNavigationKind, withTestIdAttributeIn } from '../protocol/commands.ts'
-import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { dragProblem } from '../protocol/drag.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
@@ -619,9 +619,9 @@ export class RunningTest {
     const deadline = this.#deadline
     // A command's time is the parent's to keep, whatever the test process claims: the time the call gave itself, longer
     // or shorter than the run's budget for its kind (C-169), or else that budget; either is cut to what the test has left.
-    const asked = message.callTimeoutMs ?? smallestBudget(message.timeoutMs, this.#budgetOf(message.command))
+    const asked = message.callTimeoutMs ?? Math.min(message.timeoutMs, this.#budgetOf(message.command))
     const testBound = deadline !== undefined && deadline.remainingMs <= asked
-    const timeoutMs = deadline === undefined ? asked : smallestBudget(asked, deadline.remainingMs)
+    const timeoutMs = deadline === undefined ? asked : Math.min(asked, deadline.remainingMs)
     this.#stepId = message.stepId
     const commandToken = this.#sent.size + 1
     this.#sent.set(commandToken, { app: message.app, stamp: stampOf(message.stepId, message.location) })
@@ -1121,7 +1121,7 @@ export class RunningTest {
     }
     this.#checking.set(id, { app, label, location })
     const deadline = this.#deadline
-    const timeoutMs = deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, deadline.remainingMs)
+    const timeoutMs = deadline === undefined ? message.timeoutMs : Math.min(message.timeoutMs, deadline.remainingMs)
     const { testId, attemptId } = this.#options
     const compared = baseline === undefined || 'failure' in baseline || baseline.text === undefined ? check : { ...check, text: baseline.text }
     const request = { testId, attemptId, stepId: message.stepId, app, check: compared, locator, timeoutMs, location, soft: message.soft === true }
@@ -1233,7 +1233,7 @@ export class RunningTest {
     }
     this.#reading.set(id, { app, label, location })
     const deadline = this.#deadline
-    const timeoutMs = deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, deadline.remainingMs)
+    const timeoutMs = deadline === undefined ? message.timeoutMs : Math.min(message.timeoutMs, deadline.remainingMs)
     void runRead(request, timeoutMs, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
       async (answer) => this.#settleRead(message, !answer.ok && request.kind === 'element' ? { ok: false, failure: await this.#withNear(page, request.locator, answer.failure) } : answer),
       (error: unknown) => this.#settleRead(message, { ok: false, failure: failure('test_error', `Retest could not run ${label}: ${errorMessage(error)}`) }),
@@ -1438,7 +1438,7 @@ export class RunningTest {
     }
     const stop = new AbortController()
     this.#inboxReads.set(message.id, stop)
-    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
+    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : Math.min(message.timeoutMs, this.#deadline.remainingMs)
     const broken = (error: unknown): InboxRead => {
       const problem = failure('setup_failed', `Retest could not read the inbox ${JSON.stringify(message.request.inbox)}: ${this.#options.redactor?.redact(errorMessage(error)) ?? errorMessage(error)}`)
       return { answer: { ok: false, failure: problem }, messages: 0, looks: 0, waitedMs: 0 }
@@ -1517,7 +1517,7 @@ export class RunningTest {
     }
     const stop = new AbortController()
     this.#filesRequests.set(id, stop)
-    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
+    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : Math.min(message.timeoutMs, this.#deadline.remainingMs)
     const budget = { timeoutMs, signal: stop.signal, stepId: message.stepId, location, waitForEvent: request.kind !== 'saved' && request.waitForEvent === true }
     const waiting = request.kind === 'chooser' ? files.chooser(request.app, budget) : request.kind === 'download' ? files.download(request.app, budget) : files.saved(request.download, budget)
     const broken = (error: unknown): FilesAnswer => ({ ok: false, failure: failure('session_lost', `The browser call failed: ${errorMessage(error)}`) })
@@ -1684,7 +1684,7 @@ export class RunningTest {
     const page = this.#options.pages.get(message.app)
     const undeclaredRaw = page === undefined ? undefined : undeclared(page.capabilities, ['raw'])
     if (undeclaredRaw !== undefined) return answer({ ok: false, failure: undeclaredRaw })
-    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
+    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : Math.min(message.timeoutMs, this.#deadline.remainingMs)
     void raw.share(message.app, timeoutMs).then(answer)
   }
 

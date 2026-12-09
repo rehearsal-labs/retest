@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { inspect } from 'node:util'
-import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../../src/protocol/deadline.ts'
+import { Deadline, elapsedMs, monotonicClock } from '../../src/protocol/deadline.ts'
 import { emulationSchema } from '../../src/protocol/emulation.ts'
 import { errorMessage, failure, failureSchema, truncateText, withAlso, withLocation } from '../../src/protocol/failures.ts'
 import * as protocol from '../../src/protocol/index.ts'
@@ -327,7 +327,7 @@ describe('schema validation and JSON Schema emission', () => {
   })
 })
 
-describe('Deadline, smallestBudget and elapsedMs', () => {
+describe('Deadline and elapsedMs', () => {
   /** A clock that moves only when told. */
   function manualClock(start: number): { clock: Clock; advance(milliseconds: number): void } {
     let now = start
@@ -408,7 +408,7 @@ describe('Deadline, smallestBudget and elapsedMs', () => {
     assert.equal(cmdDeadline.commandTimeoutMs, 1)
   })
 
-  test('validates budget range, defaults to monotonic clock, and supports smallestBudget and elapsedMs', () => {
+  test('validates budget range, defaults to monotonic clock, and supports elapsedMs', () => {
     for (const budgetMs of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, maxTimeout + 1]) {
       assert.throws(() => new Deadline(budgetMs), RangeError, String(budgetMs))
     }
@@ -418,19 +418,6 @@ describe('Deadline, smallestBudget and elapsedMs', () => {
     const live = new Deadline(10_000)
     assert.ok(monotonicClock() >= before)
     assert.ok(live.remainingMs <= 10_000 && live.remainingMs > 9_000, `${live.remainingMs} ms left`)
-
-    assert.equal(smallestBudget(5000), 5000)
-    assert.equal(smallestBudget(200, 600), 200)
-    assert.equal(smallestBudget(5000, 600, 900), 600)
-    assert.equal(smallestBudget(5000, 0), 0)
-
-    const time = manualClock(0)
-    const deadline = new Deadline(1000, { clock: time.clock })
-    time.advance(400)
-    assert.equal(smallestBudget(200, deadline.remainingMs), 200)
-    assert.equal(smallestBudget(5000, deadline.remainingMs), 600)
-    time.advance(1600)
-    assert.equal(smallestBudget(5000, deadline.remainingMs), 0)
 
     assert.equal(elapsedMs(10, () => 25.6), 16)
     assert.equal(elapsedMs(10, () => 25.4), 15)

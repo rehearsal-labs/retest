@@ -23,7 +23,7 @@ import type { HeldEvidence } from './evidence.ts'
 import type { AttemptRecordings } from './frames.ts'
 import type { Judges, PreparedJudge } from './judges.ts'
 import type { JudgedCheck } from './policy.ts'
-import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage, truncateText } from '../protocol/failures.ts'
 import { bounded } from '../runner/bounded.ts'
 import { readAnswer, unsentSettingsOf } from './answer.ts'
@@ -146,7 +146,7 @@ export class AttemptEvaluations implements EvaluationRequests {
       criteria: call.criteria,
       context: call.context,
       evidence: call.evidence,
-      timeoutMs: Math.max(1, smallestBudget(call.timeoutMs ?? configured, configured, scope.remainingMs)),
+      timeoutMs: Math.max(1, Math.min(call.timeoutMs ?? configured, configured, scope.remainingMs)),
       location: scope.location,
       stepId: scope.stepId,
     }
@@ -185,7 +185,7 @@ export class AttemptEvaluations implements EvaluationRequests {
         criteria: check.criteria,
         context: check.context,
         evidence: check.evidence,
-        timeoutMs: smallestBudget(check.timeoutMs ?? configured, configured),
+        timeoutMs: Math.min(check.timeoutMs ?? configured, configured),
         location: undefined,
         stepId: undefined,
       })
