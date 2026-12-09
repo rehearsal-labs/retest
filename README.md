@@ -15,7 +15,7 @@ npx retest verify --playwright --browser chromium --base-url http://localhost:30
 npx retest init
 ```
 
-- `score` rates how testable a web page is, out of 100, and lists the fixes worth the most points.
+- `score` rates how testable a web page is, out of 100, and lists the fixes worth the most points. Given test files, it grades the suite.
 - `verify` runs each passing browser test again with its last write request failing, then with its last input step skipped, and names every test that still passes. With a `retest.config.ts` it needs neither flag.
 - `init` writes a config, an example test, and the skill that teaches Claude Code, Codex and Cursor to use Retest.
 
@@ -61,7 +61,9 @@ npx retest run
 npx retest verify tests/task.retest.ts
 ```
 
-Documentation: [get started](docs/start.md), [write tests](docs/write.md), [run tests](docs/run.md), [fix failures](docs/fix.md), [CI and containers](docs/ci.md), [from Playwright](docs/from-playwright.md), [phones and desktop](docs/phones-and-desktop.md), [coding agents](docs/coding-agents.md) and the [reference](docs/reference/README.md). On GitHub: [architecture](https://github.com/rehearsal-labs/retest/blob/main/docs/architecture.md) and [contributing](https://github.com/rehearsal-labs/retest/blob/main/CONTRIBUTING.md).
+A check can also compare a page's whole ARIA tree against a saved one with [`toMatchAriaSnapshot()`](docs/reference/matchers.md#aria-snapshot-comparison-tomatchariasnapshot).
+
+Documentation: [get started](docs/start.md), [write tests](docs/write.md), [run tests](docs/run.md), [verify tests](docs/verify.md), [score a page or a suite](docs/score.md), [fix failures](docs/fix.md), [CI and containers](docs/ci.md), [from Playwright](docs/from-playwright.md), [phones and desktop](docs/phones-and-desktop.md), [coding agents](docs/coding-agents.md) and the [reference](docs/reference/README.md). On GitHub: [architecture](https://github.com/rehearsal-labs/retest/blob/main/docs/architecture.md) and [contributing](https://github.com/rehearsal-labs/retest/blob/main/CONTRIBUTING.md).
 
 ## License
 

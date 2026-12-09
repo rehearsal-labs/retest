@@ -7,7 +7,8 @@ Retest publishes releases from `main` through the Promote workflow. Each entry n
 `retest` 2.0.0 continues `@rehearsal-labs/retest`, whose last published version is 0.6.0, and retires that name.
 `retest` 1.x on npm was another library by another author. Install `retest`, and import from `retest` where tests imported `@rehearsal-labs/retest`.
 
-Retest 2.0.0 makes strict runs the default and runs a file's targets side by side.
+Retest 2.0.0 adds `retest verify`, `retest score` and `toMatchAriaSnapshot()`.
+It makes strict runs the default and runs a file's targets side by side.
 It adds retries with the unsteady outcome, block hooks, fixtures, shares, watch mode, a step viewer and CI reports.
 One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the package to 2.2 MB.
 
@@ -33,6 +34,10 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 
 ### Added
 
+- **`retest verify`.** It proves that each passing test fails when the app breaks. After a strict first run with no retry, each test that passed runs once more for each mutant: `network-fail` answers its last write request with 500, and `skip-action` sends nothing for its last input step before a check. A test that still passes is a survivor, and the command exits 1. A mutant that never acted, or a failure a broken app cannot cause, is an `error` with no verdict, and the command exits 2. Tests on phone, Mac and Electron targets are left out without running. `verifyFiles` runs it from code ([Verify tests](docs/verify.md)).
+- **`retest score`.** `retest score <url>` grades how testable one page is, from 0 to 100: named controls 35, unique names 25, layout 20 and runtime errors 20. `retest score [files...]` runs verify and grades a suite: strict tests 25, mutants killed 35, and the pages the passing tests end on 40. Every lost point is a line of "Fix next", and `--min-score <n>` exits 1 below `<n>` ([Score a page or a suite](docs/score.md)).
+- **`toMatchAriaSnapshot()`.** `expect(locator)` and `expect(page)` compare the whole ARIA tree, written inline or kept as a named baseline at `__snapshots__/<test-file>/<name>.aria.yml`. A name or a text written `/pattern/` matches as a RegExp, `--update-snapshots` writes baselines, and a secret the test typed reads as `{{name}}`. Checked on Chromium, Firefox and WebKit ([ARIA snapshot comparison](docs/reference/matchers.md#aria-snapshot-comparison-tomatchariasnapshot)).
+- **MCP tools `verify` and `score`.** `retest mcp` gains two tools. They answer the JSON that `retest verify --json` and `retest score --json` print ([Connect an MCP client](docs/coding-agents.md#connect-an-mcp-client-retest-mcp)).
 - **Retries and the unsteady outcome.** Set `retries` in `retest.config.ts` or pass `--retries <n>` (0 to 100) to rerun failed tests. A test that passes on a retry ends `unsteady`, keeps its first failure, and exits 0 ([Retries](docs/run.md#retries)).
 - **Block hooks and fixtures.** `test.beforeAll()` and `test.afterAll()` run around a `test.describe()` block, and `test.extend()` defines typed fixtures. Both also work in `--playwright` files ([Block hooks and fixtures](docs/write.md#block-hooks-and-fixtures)).
 - **Opened Playwright calls.** `page.mouse`, `page.clock`, `page.request` and `context().request` now run under Retest's rules. Under `--playwright`, the `request` fixture maps to the default app's `page.request` ([From Playwright](docs/from-playwright.md)).
