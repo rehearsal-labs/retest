@@ -546,8 +546,10 @@ export class RunSession {
     // A run that keeps a page keeps the first failure's, so it runs no retry, whatever the config says.
     this.#retries = keep === undefined ? (options.retries ?? (apps.kind === 'config' ? apps.config.retries : undefined) ?? 0) : 0
     // The host's block replaces the config's; one that cannot be read refuses the run before it loads anything.
+    // A mutant attempt breaks the app on purpose, so diagnostics.strict does not judge it (otherwise an injected 500 kills a hollow test).
     const diagnostics = resolveDiagnostics(options.diagnostics, apps.kind === 'config' ? apps.config.diagnostics : undefined)
-    this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
+    const resolved = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
+    this.#diagnostics = this.#mutation?.mutants === undefined ? resolved : { ...resolved, strict: undefined }
     if (!diagnostics.ok) this.#hostProblems.push(diagnostics.failure)
     // Recording is off unless asked. A run that records nothing starts no media process and writes no evidence status.
     const pixels = apps.kind === 'config' ? (apps.config.pixels ?? new Map<string, AppPixelRules>()) : new Map<string, AppPixelRules>()

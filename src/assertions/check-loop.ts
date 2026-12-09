@@ -160,12 +160,13 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: Ru
   const refusedOn = (observation: Observation): string | undefined => (observation.count === 1 ? check.refused?.(observation, describeLocator(recipe)) : undefined)
   // A check that needs a fact every look does not read asks its looks for it.
   const facts = lookFactsFor(record)
+  const steady = record.matcher === 'toMatchAriaSnapshot' && !('text' in record) ? steadyTree(check.passes, time) : undefined
   return {
     command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true, ...(facts === undefined ? {} : { facts }) }),
     read: (result) => (result.kind === 'observe' ? result.observation : undefined),
-    settled: record.matcher === 'toMatchAriaSnapshot' && !('text' in record) ? steadyTree(check.passes, time) : check.passes,
+    settled: steady === undefined ? check.passes : steady.settled,
     ambiguous: (observation) => (check.single && observation.count > 1) || refusedOn(observation) !== undefined,
-    passes: check.passes,
+    passes: steady === undefined ? check.passes : (observation) => check.passes(observation) && steady.isSteady(),
     described: (last) => ({
       matcher: check.matcher,
       locator: recipe,
@@ -191,19 +192,36 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: Ru
       if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.${describeMatches(last.items)}`), details }
       const refused = refusedOn(last)
       if (refused !== undefined) return { ...failure('unsupported', refused), details }
+      if (steady !== undefined && check.passes(last) && !steady.isSteady()) {
+        return { ...failure('check_failed', `The ARIA tree of ${named} kept changing and never settled for ${baselineHoldMs} ms, so no baseline was written. ${looked}`), details }
+      }
       return { ...failure('check_failed', `${check.mismatch(last, named)} ${looked}`), details }
     },
   }
 }
 
 // A tree a run writes as an ARIA baseline must have read the same for `baselineHoldMs`, so a page that shows a loading
-// state for a moment never writes that state. A tree that never holds still is written as the last look read it.
-function steadyTree(passes: (observation: Observation) => boolean, time: RunTime): (observation: Observation) => boolean {
+// state for a moment never writes that state. A tree that never holds still fails the check, and no baseline is written.
+function steadyTree(passes: (observation: Observation) => boolean, time: RunTime): { settled(observation: Observation): boolean; isSteady(): boolean } {
   let held: { tree: string | undefined; since: number } | undefined
-  return (observation) => {
-    const tree = observation.facts?.aria
-    if (held === undefined || held.tree !== tree) held = { tree, since: time.now() }
-    return passes(observation) && time.now() - held.since >= baselineHoldMs
+  let isSteady = false
+  return {
+    settled: (observation) => {
+      if (!passes(observation)) {
+        held = undefined
+        isSteady = false
+        return false
+      }
+      const tree = observation.facts?.aria
+      if (held === undefined || held.tree !== tree) {
+        held = { tree, since: time.now() }
+        isSteady = false
+        return false
+      }
+      isSteady = time.now() - held.since >= baselineHoldMs
+      return isSteady
+    },
+    isSteady: () => isSteady,
   }
 }
 

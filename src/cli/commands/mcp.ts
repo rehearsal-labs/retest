@@ -7,6 +7,7 @@ import type { ConnectSession } from './session.ts'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { McpServer } from '../../mcp/server.ts'
+import { isPlainObject } from '../../protocol/schema.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { parseArguments, value } from '../arguments.ts'
 import { defaultConfigFile, missingConfig } from '../config-file.ts'
@@ -44,7 +45,7 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
     description: [
       'Serves run, open, look, try, close, verify and score to a coding agent, as an MCP server on standard input and output.',
       'Each tool makes the same call as the command of its name, and answers with the same text.',
-      'verify and score answer the JSON their --json prints. score reads no config.',
+      'verify and score answer the JSON their --json prints. score with url reads no config.',
       'The skill that retest guide prints is its instructions, and each topic is a resource.',
       "An agent's MCP client starts it in the project's folder, or names the config with --config.",
       "Sessions it opens type the config's secrets from its own environment, when it started the session holder.",
@@ -101,8 +102,9 @@ function configProblem(given: string | undefined, dependencies: Pick<CliDependen
 const commands: Readonly<Record<CommandCall['command'], Command>> = { verify: verifyCommand, score: scoreCommand }
 
 // verify and score run here, as `retest verify --json` and `retest score --json` run in this folder, with the config
-// the server was given when the command reads one. The answer is what they print: the JSON, then any line they wrote
-// to standard error, such as the run's own failure. A command line they refuse answers the sentence they refuse it with.
+// the server was given when the command reads one. The answer is the JSON they print, with any lines written to
+// standard error attached as `errors` (or returned as an error when stdout is empty). A command line they refuse
+// answers the sentence they refuse it with.
 async function runHere({ command, args, noConfig }: CommandCall, dependencies: CliDependencies, config: string | undefined): Promise<AnswerText> {
   const run = commands[command]
   const printed = { stdout: '', stderr: '' }
@@ -116,7 +118,23 @@ async function runHere({ command, args, noConfig }: CommandCall, dependencies: C
     if (error instanceof CliError) return { ok: false, text: error.message }
     throw error
   }
-  return { ok: true, text: `${printed.stdout}${printed.stderr}`.trimEnd() }
+  return commandAnswer(printed.stdout, printed.stderr)
+}
+
+/** Formats captured `--json` stdout and stderr without corrupting JSON output. */
+export function commandAnswer(stdout: string, stderr: string): AnswerText {
+  const out = stdout.trim()
+  const err = stderr.trim()
+  if (out === '') return { ok: false, text: stderr.trimEnd() || 'Command produced no output.' }
+  if (err === '') return { ok: true, text: stdout.trimEnd() }
+  const errors = err.split(/\r?\n/)
+  try {
+    const parsed: unknown = JSON.parse(out)
+    if (isPlainObject(parsed)) return { ok: true, text: JSON.stringify({ ...parsed, errors }) }
+  } catch {
+    // Fall back safely when stdout is not JSON.
+  }
+  return { ok: true, text: `${stdout.trimEnd()}\n${err}` }
 }
 
 // Hands each line of `input` to the server until the input ends, the command is interrupted or the server can no

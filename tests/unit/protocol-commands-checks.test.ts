@@ -8,7 +8,7 @@ import type { OptionChoiceRecord } from '../../src/protocol/option-choices.ts'
 import type { ParseResult } from '../../src/protocol/schema.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { ariaLines, ariaMatches, ariaShown, ariaSnapshotProblem } from '../../src/protocol/aria-snapshot.ts'
+import { ariaLines, ariaMatches, ariaShown, ariaSnapshotProblem, quoteAriaBaseline } from '../../src/protocol/aria-snapshot.ts'
 import { commandResultSchema, pageCommandSchema } from '../../src/protocol/commands.ts'
 import { retestEventSchema } from '../../src/protocol/events.ts'
 import {
@@ -752,5 +752,44 @@ describe('ARIA snapshots', () => {
     const expected = ['- list:', '  - listitem: /Row \\d+/', '  - button /Pay \\$\\d+/']
     const received = ['- list:', '  - listitem: Row 1', '  - listitem: Row 2', '  - button "Pay $49"']
     assert.equal(ariaShown(expected, received), ['- list:', '  - listitem: /Row \\d+/', '  - listitem: Row 2', '  - button /Pay \\$\\d+/'].join('\n'))
+  })
+
+  test('literal /.../ page text is YAML-quoted when saved as a baseline and matched literally, never as a RegExp', () => {
+    const raw = [
+      '- main:',
+      '  - text: /api/',
+      '  - paragraph: /.*/',
+      `  - 'heading "A: B"': /a\\b/`,
+      '  - paragraph: "/already/"',
+      '  - text: /api/v1',
+      '  - text: /',
+      '  - link "Docs":',
+      '    - /url: /api/',
+    ].join('\n')
+    const saved = quoteAriaBaseline(raw)
+    assert.equal(saved, [
+      '- main:',
+      '  - text: "/api/"',
+      '  - paragraph: "/.*/"',
+      `  - 'heading "A: B"': "/a\\\\b/"`,
+      '  - paragraph: "/already/"',
+      '  - text: /api/v1',
+      '  - text: /',
+      '  - link "Docs":',
+      '    - /url: /api/',
+    ].join('\n'))
+    assert.equal(quoteAriaBaseline(saved), saved, 'quoting a saved baseline is idempotent')
+    assert.ok(ariaMatches(ariaLines(saved), ariaLines(raw)), 'a quoted baseline matches the unquoted web tree')
+    assert.ok(ariaMatches(ariaLines(saved), ariaLines(saved)), 'and matches an already-quoted native tree')
+    assert.equal(ariaMatches(['- paragraph: "/.*/"'], ['- paragraph: anything']), false, 'quoted "/.*/" is literal, not a RegExp')
+    assert.equal(ariaMatches(['- paragraph: "/api/"'], ['- paragraph: /api/v2']), false, 'quoted "/api/" matches only /api/')
+    assert.ok(ariaMatches(['- paragraph: /api/'], ['- paragraph: /api/v2']), 'an unquoted /api/ written by hand stays a RegExp')
+    assert.ok(ariaMatches(['- text: /api/'], ['- text: "/api/"']), 'an unquoted RegExp still matches a quoted native value')
+    assert.equal(ariaSnapshotProblem({ text: '- paragraph: "/(foo/"' }), undefined, 'quoted text is never parsed as a RegExp')
+    assert.equal(
+      ariaShown(['- main:', '  - paragraph: "/api/"', '  - button "Pay $49"'], ['- main:', '  - paragraph: /api/', '  - button "Pay $59"']),
+      ['- main:', '  - paragraph: "/api/"', '  - button "Pay $59"'].join('\n'),
+      'a diff keeps an unchanged quoted literal line equal to the baseline',
+    )
   })
 })

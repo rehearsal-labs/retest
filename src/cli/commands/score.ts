@@ -73,11 +73,20 @@ async function scoreTests(plan: RunPlan, minScore: number | undefined, shown: { 
   const { scoreFiles } = await import('../../runner/score-page.ts')
   const scored = await scoreFiles(plan.options, [keep], minScore)
   if (dependencies.signal.aborted) return interruptedExitCode(dependencies.signal)
-  const own = baseline?.failure
-  if (own !== undefined && own.class !== 'no_assertions') throw new CliError(`Retest could not score the tests: ${own.message}`)
+  const errors = scoreErrors(baseline)
+  if (errors.length > 0) {
+    for (const message of errors) dependencies.stderr.write(`error: Retest could not score the tests: ${message}\n`)
+    return 2
+  }
   if (!scored.ok) throw new CliError(`Retest could not score a page the tests ended on: ${scored.message}`)
   dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, shown.agent, { minScore }))
   return scored.result.exitCode
+}
+
+/** Unique baseline and file-collection failures that prevent scoring a suite. */
+export function scoreErrors(baseline: RunResult | undefined): string[] {
+  const own = [baseline?.failure, ...(baseline?.files.map((file) => (file.collection === 'failed' ? file.failure : undefined)) ?? [])]
+  return [...new Set(own.flatMap((each) => (each === undefined || each.class === 'no_assertions' ? [] : [each.message])))]
 }
 
 /**

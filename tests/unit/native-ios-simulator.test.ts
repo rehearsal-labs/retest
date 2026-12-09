@@ -5,6 +5,7 @@ import type { FakeTools } from './native-fake-tools.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -221,6 +222,58 @@ test('a kept simulator stays when WebDriverAgent fails to start in it, and is re
   await rm(join(home, 'Library'), { recursive: true, force: true })
   assert.deepEqual(await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 }), { removed: [name], problems: [] })
   await nothingLeft(setup.fake)
+})
+
+test('a kept simulator whose create fails after starting strips started, returns idle, and releases its lock', darwinOnly, async (t) => {
+  const home = await ownHome(t)
+  const setup = await setUp(t, { simctl: { create: { fail: 'simctl create refused' } } })
+  const resolved = await resolveSimulatorTarget({ device: 'iPhone 17', runtime: '26.5' }, nativePins, setup.fake.tools, { timeoutMs: 10_000 })
+  assert.ok(resolved.ok)
+  if (!resolved.ok) return
+  const taken = await takeKeptSimulator(setup.fake.tools, { ...resolved, bundleId }, { timeoutMs: 10_000 })
+  assert.equal(taken.ok, false)
+  assert.equal('started' in taken, false, 'kept simulator errors must not leak started')
+  const failed = await start(setup, { fresh: false })
+  assert.equal(failed.ok, false)
+  if (failed.ok) return
+  assert.equal(failed.idle, true)
+  assert.equal(failed.failure.details?.['also'], undefined)
+  const lock = await holdKernelLock({ path: join(home, 'Library', 'Caches', 'retest', 'simulators', 'retest-kept-1 iPhone 17 (26.5).lock'), tools: setup.fake.tools, name: 'check lock' })
+  assert.equal(lock.ok, true, 'the lock was released after the refused create')
+  if (lock.ok) await endHolder(lock.holder)
+})
+
+test('a kept simulator whose close or putAway leaves problems keeps its kernel lock held', darwinOnly, async (t) => {
+  const home = await ownHome(t)
+  const setup = await setUp(t)
+  const locks = join(home, 'Library', 'Caches', 'retest', 'simulators')
+
+  // Discarded kept simulator whose deletion fails keeps its slot lock held.
+  const discarded = await start(setup, { fresh: false })
+  assert.ok(discarded.ok, discarded.ok ? '' : discarded.failure.message)
+  if (!discarded.ok) return
+  const discardedName = discarded.runtime.execution.device?.name ?? ''
+  discarded.runtime.discard()
+  await setup.fake.configure({ simctl: { delete: { fail: 'deletion unavailable' } } })
+  await assert.rejects(discarded.runtime.close(30_000), /deletion unavailable/)
+  assert.deepEqual(await holdKernelLock({ path: join(locks, `${discardedName}.lock`), tools: setup.fake.tools, name: 'check discarded lock' }), { ok: false, reason: 'held' })
+
+  // Non-discarded kept simulator whose putAway finds something listening on its port keeps slot 2 locked.
+  await setup.fake.configure({})
+  const kept = await start(setup, { fresh: false })
+  assert.ok(kept.ok, kept.ok ? '' : kept.failure.message)
+  if (!kept.ok) return
+  const keptName = kept.runtime.execution.device?.name ?? ''
+  assert.notEqual(keptName, discardedName, 'slot 1 stayed locked, so the next start took slot 2')
+  const lost = new Promise<string>((resolve) => kept.runtime.onDisconnect(resolve))
+  for (const pid of runnerApps(setup.fake.root).filter(alive)) process.kill(pid, 'SIGKILL')
+  await lost
+  while (await isListening('127.0.0.1', kept.runtime.port)) await sleep(20)
+  const blocker = createServer()
+  await new Promise<void>((resolve, reject) => blocker.once('error', reject).listen(kept.runtime.port, '127.0.0.1', () => resolve()))
+  t.after(() => new Promise<void>((resolve) => blocker.close(() => resolve())))
+  await assert.rejects(kept.runtime.close(30_000), /Something still listens on 127\.0\.0\.1:/)
+  assert.deepEqual(await holdKernelLock({ path: join(locks, `${keptName}.lock`), tools: setup.fake.tools, name: 'check kept lock' }), { ok: false, reason: 'held' })
 })
 
 test('new kept simulators are made one at a time, and one that exists is taken while another is made', darwinOnly, async (t) => {

@@ -650,6 +650,34 @@ The page sent these, closest first:
         ],
       )
     })
+
+    test('toHaveSent matches secret placeholders in path globs, ** globs and full URLs, and handles spaces and non-ASCII in globs', () => {
+      const base = 'http://127.0.0.1:4173/'
+      const look = {
+        ...at(`${base}notes`, 'Notes', base),
+        requests: [
+          { method: 'POST', url: `${base}notes/v1/api/{{token}}`, headers: {}, status: 201 },
+          { method: 'GET', url: 'https://api.other.test/users/{{token}}', headers: {}, status: 200 },
+          { method: 'GET', url: `${base}notes/42/my%20file/caf%C3%A9`, headers: {}, status: 200 },
+        ],
+      }
+      const sent = (request: SentMatch) => pageCheckOf({ matcher: 'toHaveSent', request })
+      assert.deepEqual(
+        [
+          sent({ url: '/notes/*/api/{{token}}' }).passes(look),
+          sent({ url: '**/api/{{token}}' }).passes(look),
+          sent({ url: '/notes/{v1,v2}/api/{{token}}' }).passes(look),
+          sent({ url: 'https://api.other.test/users/{{token}}' }).passes(look),
+          sent({ url: 'https://api.other.test/users/{{other}}' }).passes(look),
+          sent({ url: '/notes/*/my file/café' }).passes(look),
+          sent({ url: '/notes/*/my%20file/café' }).passes(look),
+          sent({ url: '/notes/*/my file/café*' }).passes(look),
+        ],
+        [true, true, true, true, false, true, true, true],
+      )
+      assert.equal(sentMatchProblem({ url: '/notes/*/api/{{token}}' }), undefined)
+      assert.match(sentMatchProblem({ url: '/notes/{v1/api/{{token}}' }) ?? '', /holds a '\{' with no '\}' after it/)
+    })
   })
 
   function page(items: readonly ObservedItem[], state: { checked?: boolean; enabled?: boolean } = {}, url = 'http://127.0.0.1:4173/tasks', title: string | null = 'Tasks'): Responder {

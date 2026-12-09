@@ -87,11 +87,14 @@ export function mustCheckWarning(reason: UncheckedReason, location?: SourceLocat
 export function hollowChecksWarning(hollow: readonly HollowCheck[], location?: SourceLocation): TestWarning {
   const neverMatched = firstOfEach(hollow.flatMap((check) => (check.neverMatched === undefined ? [] : [{ name: check.neverMatched, location: check.location }])))
   const madeUp = firstOfEach(hollow.flatMap((check) => (check.route === undefined ? [] : [{ name: `${check.route} ${check.address}`, route: check.route, address: check.address, location: check.location }])))
-  const unmatched = neverMatched.map(({ name, location: at }) => `${name} matched nothing at any point in this test${lineOf(at)}`)
+  const requestsOnly = neverMatched.length > 0 && neverMatched.every(({ name }) => /^(not\.)?toHaveSent\(/.test(name))
+  const unmatched = neverMatched.map(({ name, location: at }) => `${name} matched ${requestsOnly ? 'no request' : 'nothing'} at any point in this test${lineOf(at)}`)
   const served = madeUp.map(({ route, address, location: at }) => `the test's route for ${route} answered ${address}${lineOf(at)}`)
   const reason: MustCheckReason = madeUp.length === 0 ? 'never_matched' : 'made_up_page'
   const words = madeUp.length === 0
-    ? { lead: 'Every check of the page in this test passed on a locator that matched nothing', why: 'A check on a locator that matches nothing passes whatever the app does.', todo: 'Check the spelling, or first check that it is there.' }
+    ? requestsOnly
+      ? { lead: 'Every check of the page in this test matched no request', why: 'A check that matches no request passes whatever the app does.', todo: 'Check the spelling, or also check what the page shows.' }
+      : { lead: 'Every check of the page in this test passed on a locator that matched nothing', why: 'A check on a locator that matches nothing passes whatever the app does.', todo: 'Check the spelling, or first check that it is there.' }
     : neverMatched.length === 0
       ? { lead: "Every check of the page in this test read a page the test's own route answered", why: "A check of a page the test's own route answered passes whatever the app does.", todo: 'Check a page the app serves, and route only the requests that page makes.' }
       : { lead: "Every check of the page in this test read a page the test's own route answered, or passed on a locator that matched nothing", why: 'Such a check passes whatever the app does.', todo: 'Check a page the app serves, and first check that what you look for is there.' }

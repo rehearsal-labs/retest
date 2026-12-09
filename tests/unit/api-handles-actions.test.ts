@@ -763,6 +763,7 @@ describe('native helpers and parent routing', () => {
         await handle.locator({ by: 'role', role: 'button', name: /save/i, pick: 'last' }).tap()
         await handle.getByTestId('tasks').locator({ by: 'text', text: 'Open', exact: false, pick: 1 }).tap()
         await handle.locator({ by: 'label', text: 'Title', pick: 'first' }).press('Enter')
+        await handle.locator({ by: 'placeholder', text: 'Task title', exact: false, pick: 'first' }).fill('Walk')
         await handle.locator({ by: 'role', role: 'button', name: 'Save' }).tap()
         await handle.getByRole('button', { name: 'Save' }).tap()
         await handle.locator('.task').click()
@@ -774,6 +775,7 @@ describe('native helpers and parent routing', () => {
         { kind: 'tap', locator: { by: 'role', role: 'button', name: { pattern: 'save', flags: 'i' }, pick: 'last' } },
         { kind: 'tap', locator: { by: 'text', text: 'Open', exact: false, pick: 1, within: [{ by: 'testId', value: 'tasks' }] } },
         { kind: 'press', locator: { by: 'label', text: 'Title', pick: 'first' }, key: 'Enter' },
+        { kind: 'fill', locator: { by: 'placeholder', text: 'Task title', exact: false, pick: 'first' }, value: 'Walk' },
         { kind: 'tap', locator: { by: 'role', role: 'button', name: 'Save' } },
         { kind: 'tap', locator: { by: 'role', role: 'button', name: 'Save' } },
         { kind: 'click', locator: { by: 'css', selector: '.task' } },
@@ -781,9 +783,8 @@ describe('native helpers and parent routing', () => {
     })
 
     const refusals: [string, unknown, string | RegExp][] = [
-      ['a CSS step', { by: 'css', selector: '.task' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received { by: 'css', selector: '.task' }."],
-      ['a placeholder step', { by: 'placeholder', text: 'Title' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received { by: 'placeholder', text: 'Title' }."],
-      ['a step by nothing it knows', { by: 'xpath', value: '//button' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received { by: 'xpath', value: '//button' }."],
+      ['a CSS step', { by: 'css', selector: '.task' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label, text or placeholder, received { by: 'css', selector: '.task' }."],
+      ['a step by nothing it knows', { by: 'xpath', value: '//button' }, "locator() takes a CSS selector, or on a native app a step by testId, role, label, text or placeholder, received { by: 'xpath', value: '//button' }."],
       ['a key its finder does not take', { by: 'testId', value: 'task-title', name: 'Title' }, "A locator step by testId takes only value and pick, received { by: 'testId', value: 'task-title', name: 'Title' }."],
       ['a role that is not one', { by: 'role', role: 'buton' }, "getByRole() takes an ARIA role such as 'button', received 'buton'."],
       ['text of spaces', { by: 'text', text: '  ' }, "getByText() takes the text to find, or a RegExp, received '  '."],

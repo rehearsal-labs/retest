@@ -12,7 +12,7 @@ import { recordedLimit } from '../protocol/aria-snapshot.ts'
 import { describeMatches } from '../protocol/commands.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
-import { pageCheckOf } from '../assertions/sent-check.ts'
+import { pageCheckOf, sentMatchCount } from '../assertions/sent-check.ts'
 import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator, locatorRecipeSchema } from '../protocol/locator.ts'
 import { formatObservationId } from '../protocol/observation-record.ts'
@@ -170,7 +170,8 @@ export class ServedObservations {
     const actual = recorded.actual(shown)
     const pageRead = pageFields(shown.url ?? undefined, shown.title === null || shown.title === '' ? undefined : recordedTitle(shown.title))
     const written = { ...judged, actual: actual === null ? null : truncateText(actual), observationId, ...pageRead, sessionId: served.sessionId }
-    return { ok: true, event: kept.type === 'assertion.passed' ? { ...kept, ...written, judgedBy: 'parent' } : { ...kept, ...written } }
+    const unmatched = check.matcher === 'toHaveSent' && sentMatchCount(check.request, look) === 0 ? { neverMatched: true as const } : {}
+    return { ok: true, event: kept.type === 'assertion.passed' ? { ...kept, ...written, judgedBy: 'parent', ...unmatched } : { ...kept, ...written } }
   }
 
   // A layout assertion is judged on a layout look of its own app that measured what its check needs: the element it was

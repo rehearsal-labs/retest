@@ -21,7 +21,7 @@ Then each test that passed cleanly runs again once for each mutant. Each of thes
 
 ## The two mutants
 
-- `network-fail` takes the last write request the test sent: a `fetch` or XHR `POST`, `PUT`, `PATCH` or `DELETE` to the page's own origin, sent while the test body ran. A request one of the test's own routes answered does not count. Each request the test's page sends with the same method, origin and path then gets `500` with `{"error":"retest-mutant"}`, and none reaches your server. The query is ignored, and a path segment that is a number, an id or a token counts as `:id`, so `/api/notes/41` and `/api/notes/42` are the same request.
+- `network-fail` takes the last write request before a page check that did not answer 4xx or 5xx: a `fetch` or XHR `POST`, `PUT`, `PATCH` or `DELETE` to the page's own origin, another port on its host, or a sibling subdomain on the same site, sent while the test body ran. A request one of the test's own routes answered does not count. In the mutant run, only that occurrence of the request — with the same method, origin and path — gets `500` with `{"error":"retest-mutant"}`, and never reaches your server; earlier matching requests go through as normal. The query is ignored, and a path segment that is a number, UUID, hex id or token counts as `:id`, so `/api/notes/41` and `/api/notes/42` are the same request while static segments such as `/api/notification-settings` stay as they are.
 - `skip-action` takes the last input step with at least one check after it: a click (double click and tap too), fill (typing and clear too), press, check, uncheck, select, drag or a phone's swipe. A key held down or let up alone is not a step, nor is a scroll. That step returns at once and sends nothing to the page, and only when the step at its place is on the same line as in the first run.
 
 Steps in hooks and fixtures never count. A test with nothing for a mutant to break says `not_applicable` for it, such as a test that only reads a page.
@@ -32,7 +32,7 @@ Each check waits less while a mutant runs: three times the longest wait a check,
 
 `retest verify` runs tests on every target. `skip-action` skips a phone's or a Mac app's input step as it skips a browser's. Retest cannot see the requests a phone or a Mac app sends, so `network-fail` is `not_applicable` there, never an error. An Electron window is a Playwright page, so `network-fail` breaks a request its own page sends; a request the app's main process sends is not seen.
 
-This is checked on an iOS 26.5 simulator through WebDriverAgent and on an Android 15 emulator. It is not yet checked on Electron, macOS apps or iOS through `agent-device`.
+This is checked on an Electron window on Windows, on an iOS 26.5 simulator through WebDriverAgent and on an Android 15 emulator. It is not yet checked on macOS apps or iOS through `agent-device`.
 
 ## Read a survivor
 
@@ -79,7 +79,7 @@ Open the mutant's run with `retest inspect`, make the test do the same each time
 
 - A test on an app that keeps data between runs can survive, or be killed, because of the first run's data. Give each attempt data of its own, such as a note with a random name.
 - It breaks only the last write request and the last input step. A hollow check on an earlier one goes unseen.
-- A request sent after the save, such as an error report or a page view, becomes the one `network-fail` breaks.
-- An API with one address for reads and writes, such as `POST /graphql`, gets every request to it failed, reads included.
+- A same-site write sent between the save and the test's last page check, such as a telemetry call before the final assertion, becomes the one `network-fail` breaks; writes after the last page check are ignored.
+- On an API with one address for reads and writes, such as `POST /graphql`, `network-fail` fails only the matching occurrence from the first run, so earlier reads go through; if the page sends requests to that address in a different order on the mutant run, it may fail a different request or miss the target.
 - Write requests from a popup, and requests a service worker answers, are not seen.
 - A phone or a Mac app gives `network-fail` nothing to break, so a test there is proved by `skip-action` alone.

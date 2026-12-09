@@ -856,6 +856,51 @@ describe('init and the MCP server', () => {
     )
     assert.ok(stdout.includes('\n  .cursor/mcp.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n    {\n'), stdout)
   })
+
+  test('a link outside is never read into the printed lines, a link loop does not crash, and an in-project folder starting with ".." is allowed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    const elsewhere = temporaryFolder()
+    const outsideContent = '{ "mcpServers": { "retest": { "command": "npx", "args": ["retest", "mcp"], "env": { "SECRET_TOKEN": "outside-secret-value" } } } }\n'
+    writeFileSync(join(elsewhere, 'mcp.json'), outsideContent)
+    mkdirSync(join(project, '.cursor'))
+    symlinkSync(join(elsewhere, 'mcp.json'), join(project, '.cursor/mcp.json'))
+    symlinkSync(join(project, '.codex'), join(project, '.codex'))
+    mkdirSync(join(project, '.agents'))
+    symlinkSync(join(project, '.agents/mcp_config.json'), join(project, '.agents/mcp_config.json'))
+    mkdirSync(join(project, '..shared'))
+    writeFileSync(join(project, '..shared/mcp.json'), '{}\n')
+    symlinkSync(join(project, '..shared/mcp.json'), join(project, '.mcp.json'))
+    const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'claude,codex,grok-build,antigravity'])
+    assert.equal(code, 0)
+    assert.equal(read(elsewhere, 'mcp.json'), outsideContent)
+    assert.doesNotMatch(stdout, /outside-secret-value|SECRET_TOKEN/)
+    assert.ok(stdout.includes('\n  .cursor/mcp.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n'), stdout)
+    assert.ok(stdout.includes('\n  .codex/config.toml is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:\n'), stdout)
+    assert.ok(stdout.includes('\n  .agents/mcp_config.json is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:\n'), stdout)
+    assert.deepEqual(serverNames(project, '..shared/mcp.json'), ['retest'])
+  })
+
+  test('Codex TOML with quoted mcp_servers or retest keys is left as is with by-hand lines', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const cases = [
+      ["[mcp_servers.'retest']\ncommand = \"node\"\n", 'has a retest table that init does not change'],
+      ['["mcp_servers".retest]\ncommand = "node"\n', 'has a retest table that init does not change'],
+      ["['mcp_servers'.'retest']\ncommand = \"node\"\n", 'has a retest table that init does not change'],
+      ['["mcp_servers"]\nretest = { command = "node" }\n', 'sets its MCP servers in a form init does not edit'],
+      ["['mcp_servers']\nretest = { command = \"node\" }\n", 'sets its MCP servers in a form init does not edit'],
+      ['"mcp_servers" = { docs = { command = "docs-mcp" } }\n', 'sets its MCP servers in a form init does not edit'],
+      ["'mcp_servers' = { docs = { command = \"docs-mcp\" } }\n", 'sets its MCP servers in a form init does not edit'],
+    ] as const
+    for (const [content, reason] of cases) {
+      const project = temporaryFolder()
+      mkdirSync(join(project, '.codex'))
+      writeFileSync(join(project, '.codex/config.toml'), content)
+      const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'codex'])
+      assert.equal(code, 0)
+      assert.equal(read(project, '.codex/config.toml'), content)
+      assert.match(stdout, / {2}left as is {2}\.codex\/config\.toml +set the retest server by hand, below\n/)
+      assert.ok(stdout.includes(`.codex/config.toml ${reason}`), stdout)
+    }
+  })
 })
 
 function serverNames(project: string, path: string): string[] {

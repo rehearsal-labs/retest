@@ -96,11 +96,21 @@ function runtime(pages: readonly PageAudit[], max: number): Measured {
   return { id: 'runtime', max, problems, facts: checks.map(([kind, noun]) => counted(sum(pages.map((page) => page[kind].length)), noun)).join(', ') }
 }
 
-// Tests with no rule's warning, no stale_check and no raw access, over the tests verify reported.
+// Tests that passed cleanly, with no rule's warning, no stale_check and no raw access, over the tests verify reported.
 function strict(tests: readonly VerifyTest[], max: number): Measured {
-  const loose = tests.filter((test) => test.warning !== undefined || test.raw === true)
-  const failed = tests.filter((test) => test.baseline === 'failed' || test.baseline === 'error').length
-  const problems = loose.map((test) => ({ share: 1 / tests.length, where: formatLine(test.location), what: [...(test.warning === undefined ? [] : [`The test passed with the warning ${test.warning}. Run it with retest run to read why, and fix it.`]), ...(test.raw === true ? ['The test uses { raw: true }, so no rule checks its steps. Write them with the test API.'] : [])].join(' ') }))
+  const isFailed = (test: VerifyTest): boolean => test.baseline === 'failed' || test.baseline === 'error'
+  const loose = tests.filter((test) => isFailed(test) || test.warning !== undefined || test.raw === true)
+  const failed = tests.filter(isFailed).length
+  const problems = loose.map((test) => {
+    const where = formatLine(test.location)
+    const what = [
+      ...(test.baseline === 'failed' ? [`The test failed its baseline run. Run it with retest run ${where} to see why, and fix it.`] : []),
+      ...(test.baseline === 'error' ? [`The test ended in an error on its baseline run. Run it with retest run ${where} to see why, and fix it.`] : []),
+      ...(test.warning === undefined ? [] : [`The test passed with the warning ${test.warning}. Run it with retest run to read why, and fix it.`]),
+      ...(test.raw === true ? ['The test uses { raw: true }, so no rule checks its steps. Write them with the test API.'] : []),
+    ].join(' ')
+    return { share: 1 / tests.length, where, what }
+  })
   return { id: 'strict', max, problems, facts: tests.length === 0 ? '0 tests' : `${tests.length - loose.length} of ${counted(tests.length, 'test')} strict${failed === 0 ? '' : `, ${failed} failed`}` }
 }
 

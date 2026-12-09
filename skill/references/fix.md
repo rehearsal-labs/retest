@@ -2,7 +2,7 @@
 
 Make the app show what the test checks. The test says what a person should see; you fix the app.
 
-Never change a check to get green. Do not edit, weaken, skip or delete a check, and do not add `{ exact: false }`, `{ ignoreCase: true }`, a longer timeout or a `try` around it. If a check, or any other line of the test, looks wrong, stop and report instead: the file and line, what it expects, what the page shows, and why.
+Never change a check to get green. Do not edit, weaken, skip or delete a check, do not run `--update-snapshots` or `--update-screenshots`, and do not add `{ exact: false }`, `{ ignoreCase: true }`, a longer timeout or a `try` around it. If a check, or any other line of the test, looks wrong, stop and report instead: the file and line, what it expects, what the page shows, and why.
 
 ## The loop
 

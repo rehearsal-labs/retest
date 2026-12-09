@@ -40,6 +40,7 @@ import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file
 import { hostTime } from '../api/run-time.ts'
 import { checkShapeProblem, runCheck } from '../assertions/check-loop.ts'
 import { refusedAnswer } from '../evaluation/attempt.ts'
+import { quoteAriaBaseline } from '../protocol/aria-snapshot.ts'
 import { commandLocators, describeCommand, isNavigationKind, withTestIdAttributeIn } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { dragProblem } from '../protocol/drag.ts'
@@ -1148,7 +1149,7 @@ export class RunningTest {
     const name = assertion.check?.matcher === 'toMatchAriaSnapshot' && 'name' in assertion.check ? assertion.check.name : undefined
     if (tree === null || name === undefined || assertion.observationId === undefined) return outcome
     const unwritten = tree.text === '' ? ['is empty', 'An empty tree proves nothing: check an element that holds something.'] : tree.truncated ? [`has ${tree.length} characters, past the ${tree.text.length} Retest keeps`, 'Check a smaller part of the page.'] : undefined
-    const problem = unwritten === undefined ? this.#options.screenshots?.writeAria({ ...written, name, tree: tree.text, observationId: assertion.observationId }) : failure('usage', `The ARIA tree ${unwritten[0]}, so Retest wrote no baseline at ${written.path}. ${unwritten[1]}`)
+    const problem = unwritten === undefined ? this.#options.screenshots?.writeAria({ ...written, name, tree: quoteAriaBaseline(tree.text), observationId: assertion.observationId }) : failure('usage', `The ARIA tree ${unwritten[0]}, so Retest wrote no baseline at ${written.path}. ${unwritten[1]}`)
     if (problem === undefined) return outcome
     const failed = withLocation(problem, written.location)
     return { assertion: { ...assertion, type: 'assertion.failed', failure: failed }, failure: failed, soft: false }
@@ -1304,7 +1305,8 @@ export class RunningTest {
     else this.#options.mutation?.failed(!owned)
     if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
-      this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
+      const label = recorded.locator === undefined && recorded.neverMatched === true ? (recorded.expected === null ? recorded.matcher : `${recorded.matcher}(${recorded.expected.text})`) : undefined
+      this.#passedChecks.push({ app, locator: recorded.locator, ...(label === undefined ? {} : { label }), location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
       const { check } = event
       if (check !== undefined && recorded.locator !== undefined && page?.inputRequests?.unanswered === true && !isPageCheck(check) && !isLayoutCheck(check) && !isScreenshotCheck(check)) this.#passedElements.push({ app, check, locator: recorded.locator, location: recorded.location, inputs: page.inputRequests.inputs })
     }

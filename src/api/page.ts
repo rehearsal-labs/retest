@@ -1019,13 +1019,13 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
 
 /**
  * One step of a native locator written as data, as `locator(step)` takes it: the step `getByTestId`, `getByRole`,
- * `getByLabel` or `getByText` makes, read by that finder's rules, and with `pick` the match `first()`, `last()` or
- * `nth(index)` would keep. CSS and placeholder steps are for web pages.
+ * `getByLabel`, `getByText` or, on Android, `getByPlaceholder` makes, read by that finder's rules, and with `pick` the
+ * match `first()`, `last()` or `nth(index)` would keep. CSS steps are for web pages.
  */
-export type NativeLocatorStep =
+export type NativeLocatorStep<Platform extends NativePlatform = NativePlatform> =
   | { readonly by: 'testId'; readonly value: TestIdValue; readonly pick?: NativeStepPick | undefined }
   | ({ readonly by: 'role'; readonly role: AriaRole; readonly name?: string | RegExp | undefined; readonly pick?: NativeStepPick | undefined } & TextOptions)
-  | ({ readonly by: 'label' | 'text'; readonly text: string | RegExp; readonly pick?: NativeStepPick | undefined } & TextOptions)
+  | ({ readonly by: 'label' | 'text' | ([Platform] extends ['android'] ? 'placeholder' : never); readonly text: string | RegExp; readonly pick?: NativeStepPick | undefined } & TextOptions)
 
 /** The match a step keeps: the first, the last, or the one at an index from 0, counted from the end when negative. */
 export type NativeStepPick = 'first' | 'last' | number
@@ -1040,11 +1040,19 @@ interface NativeFinders<Platform extends NativePlatform> {
   getByLabel(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>
   getByText(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>
   /**
+   * Finds an Android field whose placeholder hint is this text, or matches this `RegExp`.
+   *
+   * @example await phone.getByPlaceholder('Task title').fill('Release checklist')
+   */
+  readonly getByPlaceholder: Platform extends 'android'
+    ? (text: string | RegExp, options?: TextOptions) => NativeLocator<Platform>
+    : RetestTypeError<'Retest finds native fields by placeholder on Android only. Find the field by its test id or label.'>
+  /**
    * Finds elements by one step written as data, as the finder it names finds them.
    *
    * @example await phone.locator({ by: 'role', role: 'button', name: 'Save', pick: 'last' }).tap()
    */
-  locator(step: NativeLocatorStep): NativeLocator<Platform>
+  locator(step: NativeLocatorStep<Platform>): NativeLocator<Platform>
 }
 
 /**

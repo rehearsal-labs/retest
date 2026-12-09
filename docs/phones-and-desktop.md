@@ -15,7 +15,7 @@ After this page you can configure and run tests for iOS simulator apps, Android 
 
 ## One test across platforms
 
-Declare web, phone and desktop targets in `retest.config.ts` and list `{ apps: ['phone', 'web', 'desk'] }` on a test. See [tests/fixtures/cross-platform/tests/reference-flow.retest.ts](https://github.com/rehearsal-labs/retest/blob/main/fixtures/cross-platform/tests/reference-flow.retest.ts) for the full checked flow.
+Declare web, phone and desktop targets in `retest.config.ts` and list `{ apps: ['phone', 'web', 'desk'] }` on a test. See [tests/fixtures/cross-platform/tests/reference-flow.retest.ts](https://github.com/rehearsal-labs/retest/blob/main/tests/fixtures/cross-platform/tests/reference-flow.retest.ts) for the full checked flow.
 
 ```ts
 import { chrome, defineConfig, env } from 'retest'
@@ -61,7 +61,7 @@ desk: {
 },
 ```
 
-- **Finders:** `getByTestId` (accessibility identifier), `getByRole`, `getByLabel`, `getByText`, chaining, `first`, `last`, `nth`. CSS, placeholders, frames and web navigation are refused.
+- **Finders:** `getByTestId` (accessibility identifier), `getByRole`, `getByLabel`, `getByText`, chaining, `first`, `last`, `nth`. `getByPlaceholder` works on Android (by a field's hint) and is refused on iOS and macOS. CSS, frames and web navigation are refused.
 - **Actions:** `tap` (iOS), `click` (macOS), `fill`, `press`, `scroll`. iOS also exposes `swipe`, `keyboard.wait()`, `keyboard.dismiss()`, `keyboard.dismissFirstRunCard()`, and both expose `alert.accept(label)` and `alert.dismiss(label)` (these helpers are tested against a stand-in only, not yet checked on real targets).
 - **Matchers:** `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toHaveText`, `toHaveValue`, `toBeSelected`, `toHaveCount` (with `.not`), and `toMatchAriaSnapshot` (see below). Text checks on editable fields are refused; use `toHaveValue`.
 - **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values stay out of native tools and app environments. An iPhone secure field shows the last typed character for a moment; Retest treats the field as hidden.
@@ -233,7 +233,7 @@ export default defineConfig({
 
 ## Verify and score
 
-`retest verify` and `retest score` run tests on every target. `skip-action` skips a phone's or a Mac app's input step, such as a tap or a swipe. Retest cannot see a phone's or a Mac app's requests, so `network-fail` is `not_applicable` there, and a suite score grades app testability on browser pages and Electron windows only. Checked on an iOS 26.5 simulator through WebDriverAgent and on an Android 15 emulator; not yet checked on Electron, macOS apps or iOS through `agent-device`. See [Verify tests](verify.md#phones-mac-apps-and-electron).
+`retest verify` and `retest score` run tests on every target. `skip-action` skips a phone's or a Mac app's input step, such as a tap or a swipe. Retest cannot see a phone's or a Mac app's requests, so `network-fail` is `not_applicable` there, and a suite score grades app testability on browser pages and Electron windows only. Checked on an Electron window on Windows, on an iOS 26.5 simulator through WebDriverAgent and on an Android 15 emulator; not yet checked on macOS apps or iOS through `agent-device`. See [Verify tests](verify.md#phones-mac-apps-and-electron).
 
 ## Native recording and diagnostics
 

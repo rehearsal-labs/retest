@@ -15,7 +15,7 @@ import { variantKey } from '../protocol/variant.ts'
  * answers. `redact` hides every secret the run knows when it is called, so a subject is redacted after the run.
  */
 export type AttemptFacts = {
-  readonly write?: { readonly app: string; readonly request: WriteRequest }
+  readonly write?: { readonly app: string; readonly request: WriteRequest; readonly occurrence: number }
   readonly input?: { readonly position: number; readonly line: string; readonly step: string }
   readonly longestWaitMs: number
   readonly acted: boolean
@@ -25,7 +25,7 @@ export type AttemptFacts = {
 }
 
 /** The one thing a mutant attempt breaks, its redacted `subject`, and the wait its checks get. */
-export type Mutant = ({ readonly name: 'network-fail'; readonly app: string; readonly request: WriteRequest } | { readonly name: 'skip-action'; readonly position: number; readonly line: string }) & { readonly subject: string; readonly waitMs: number }
+export type Mutant = ({ readonly name: 'network-fail'; readonly app: string; readonly request: WriteRequest; readonly occurrence?: number } | { readonly name: 'skip-action'; readonly position: number; readonly line: string }) & { readonly subject: string; readonly waitMs: number }
 
 /**
  * How a run takes part in verify: it keeps each attempt's facts by `mutationKey`, and runs each test's mutant. A score's
@@ -65,8 +65,9 @@ const inputKinds: ReadonlySet<string> = new Set(['click', 'tap', 'fill', 'clear'
 export class AttemptMutation {
   readonly mutant: Mutant | undefined
   readonly #steps: { readonly line: string; readonly step: string }[] = []
-  readonly #writes: { readonly app: string; readonly request: WriteRequest; readonly routed: () => boolean }[] = []
+  readonly #writes: { readonly app: string; readonly request: WriteRequest; readonly routed: () => boolean; readonly status: (() => number | undefined) | undefined }[] = []
   #checkedSteps = 0
+  #checkedWrites = 0
   #longestWaitMs = 0
   #acted = false
   #sentOnly = false
@@ -84,8 +85,8 @@ export class AttemptMutation {
   follow(pages: ReadonlyMap<string, Pick<OwnedPage, 'onWriteRequest'>>, inBody: () => boolean): (() => void)[] {
     this.#inBody = inBody
     if (this.mutant !== undefined) return []
-    const kept = (app: string) => (request: WriteRequest, routed: () => boolean): void => {
-      if (inBody()) this.#writes.push({ app, request, routed })
+    const kept = (app: string) => (request: WriteRequest, routed: () => boolean, status?: () => number | undefined): void => {
+      if (inBody()) this.#writes.push({ app, request, routed, status })
     }
     return [...pages].flatMap(([app, page]) => page.onWriteRequest?.(kept(app)) ?? [])
   }
@@ -94,12 +95,13 @@ export class AttemptMutation {
   failOn(app: string, page: Pick<OwnedPage, 'failRequests'>, timeoutMs: number): Promise<RequestResult> | undefined {
     const { mutant } = this
     if (mutant?.name !== 'network-fail' || mutant.app !== app) return undefined
-    const fails = (): boolean => {
-      const failing = this.#inBody()
-      this.#acted ||= failing
-      return failing
+    const target = mutant.occurrence === undefined ? mutant.request : { ...mutant.request, occurrence: mutant.occurrence }
+    const fails = (seen?: number): boolean => {
+      if (!this.#inBody()) return false
+      if (seen === undefined || target.occurrence === undefined || seen === target.occurrence) this.#acted = true
+      return true
     }
-    return page.failRequests?.(mutant.request, fails, timeoutMs) ?? Promise.resolve({ ok: false, failure: failure('setup_failed', 'This page cannot answer a request itself, so verify could not fail its write requests.') })
+    return page.failRequests?.(target, fails, timeoutMs) ?? Promise.resolve({ ok: false, failure: failure('setup_failed', 'This page cannot answer a request itself, so verify could not fail its write requests.') })
   }
 
   /** An input step of the body arrived: the answer it gets in place of being sent when this attempt skips it. */
@@ -121,7 +123,10 @@ export class AttemptMutation {
    */
   passed(durationMs: number, afterStep: boolean, sentOnly = false): void {
     this.#longestWaitMs = Math.max(this.#longestWaitMs, durationMs)
-    if (afterStep) this.#checkedSteps = this.#steps.length
+    if (afterStep) {
+      this.#checkedSteps = this.#steps.length
+      this.#checkedWrites = this.#writes.length
+    }
     this.#sentOnly ||= sentOnly
   }
 
@@ -131,11 +136,14 @@ export class AttemptMutation {
   }
 
   facts(redact: (text: string) => string): AttemptFacts {
-    const write = this.#writes.findLast((each) => !each.routed())
+    const checked = this.#writes.slice(0, this.#checkedWrites)
+    const index = checked.findLastIndex((each) => !each.routed() && (each.status?.() ?? 0) < 400)
+    const write = index === -1 ? undefined : checked[index]
+    const occurrence = write === undefined ? 0 : checked.slice(0, index + 1).filter((each) => each.app === write.app && !each.routed() && sameWrite(each.request, write.request)).length
     const input = this.#steps[this.#checkedSteps - 1]
     const failedFirst = this.#failedFirst === 'in the body' ? undefined : this.#failedFirst
     return {
-      ...(write === undefined ? {} : { write: { app: write.app, request: write.request } }),
+      ...(write === undefined ? {} : { write: { app: write.app, request: write.request, occurrence } }),
       ...(input === undefined ? {} : { input: { position: this.#checkedSteps, ...input } }),
       longestWaitMs: this.#longestWaitMs,
       acted: this.#acted,
@@ -144,6 +152,10 @@ export class AttemptMutation {
       redact,
     }
   }
+}
+
+function sameWrite(one: WriteRequest, other: WriteRequest): boolean {
+  return one.method === other.method && one.origin === other.origin && one.path === other.path
 }
 
 // What a skipped step answers: what its kind's answer says when nothing changed.

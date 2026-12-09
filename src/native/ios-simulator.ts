@@ -271,7 +271,7 @@ export async function takeKeptSimulator(tools: NativeTools, spec: { readonly dev
     if (!held.ok && held.reason === 'held') continue
     if (!held.ok) return refused(held.reason)
     const taken = await bootKept(tools, name, spec, bounds)
-    if (!taken.ok) return await endHolder(held.holder).then(() => taken)
+    if (!taken.ok) return await endHolder(held.holder).then(() => ({ ok: false as const, failure: taken.failure }))
     const made = taken.made ?? (async () => undefined)
     return { ok: true, kept: { name, udid: taken.udid, ...(taken.replaced === undefined ? {} : { replaced: taken.replaced }), waitedMs: taken.waitedMs ?? 0, made, release: () => made().then(() => endHolder(held.holder)) } }
   }
@@ -292,7 +292,7 @@ async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeo
   const turn = await takeTurnToMake(tools, bounds.signal)
   if (!turn.ok) return turn
   const created = await createSimulator(tools, { name, deviceType: spec.deviceType.identifier, runtime: spec.runtime.identifier }, bounds)
-  if (!created.ok) return await turn.made().then(() => created)
+  if (!created.ok) return await turn.made().then(() => ({ ok: false as const, failure: created.failure }))
   const booted = await bootSimulator(tools, created.udid, bounds)
   if (booted !== undefined) return await turn.made().then(() => ({ ok: false as const, failure: booted }))
   return { ok: true, udid: created.udid, made: turn.made, waitedMs: turn.waitedMs, ...(replaced === undefined ? {} : { replaced }) }
@@ -440,6 +440,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
       }
       if (!runner.ok) return await failStart(runner.failure, created, options)
       created.runner = runner.process
+      created.port = port
       await kept?.made()
       if (!(await screenStreamRefused(logFile))) return await failStart({ class: 'setup_failed', message: `WebDriverAgent started its screen stream although its port ${streamPort} was held, so the simulator's screen may be served on every interface. The executor log is ${logFile}.` }, created, options)
       const runnerApps = runner.runnerApps
@@ -582,25 +583,25 @@ export class IosSimulatorRuntime implements NativeRuntime {
     for (const session of this.#open) await session.dispose(Math.min(15_000, deadline.commandTimeoutMs)).catch((error: unknown) => problems.push(errorMessage(error)))
     problems.push(...(await stopExecutor(this.#client, this.#runner, deadline, this.#lost !== undefined)))
     const kept = this.#discarded ? undefined : this.#kept
-    const left = kept === undefined ? await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses) : await this.#putAway(kept)
+    const left = kept === undefined ? await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses) : await this.#putAway()
     this.#gone = kept === undefined && left.length === 0
     problems.push(...left)
-    if (kept === undefined) await this.#kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     problems.push(...(await this.#runner.finishOutput(deadline.commandTimeoutMs)))
+    // A kept simulator whose stop, removal or clean-up left problems stays locked until this process ends.
+    if (problems.length === 0) await this.#kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     offExit(this.#lastResort)
     await rm(this.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.folder}: ${errorMessage(error)}`))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
   }
 
   // A kept simulator stays on without the runner, and goes to the next start, which cleans it if its last test did not.
-  async #putAway(kept: KeptSimulator): Promise<string[]> {
+  async #putAway(): Promise<string[]> {
     const problems: string[] = []
     for (const entry of this.#executorProcesses) {
       const problem = endProblem(entry, await endRecorded(this.#options.tools, entry, 5000))
       if (problem !== undefined) problems.push(`WebDriverAgent: ${problem}`)
     }
     if (await isListening('127.0.0.1', this.port)) problems.push(`Something still listens on 127.0.0.1:${this.port}.`)
-    await kept.release().catch((error: unknown) => problems.push(errorMessage(error)))
     return problems
   }
 
@@ -613,7 +614,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
   }
 }
 
-type Created = { folder: string; tools: NativeTools; udid?: string; kept?: KeptSimulator | undefined; runner?: OwnedProcess; runnerApps?: readonly RecordedProcess[]; exitHook?: () => void }
+type Created = { folder: string; tools: NativeTools; udid?: string; kept?: KeptSimulator | undefined; port?: number; runner?: OwnedProcess; runnerApps?: readonly RecordedProcess[]; exitHook?: () => void }
 
 // Undoes a start that did not finish, within its own time: a stopped start still removes what it made.
 async function failStart(failure: Failure, created: Created, options: IosRuntimeOptions, orphanName?: string): Promise<{ readonly ok: false; readonly failure: Failure; readonly cleaned?: true }> {
@@ -625,18 +626,21 @@ async function failStart(failure: Failure, created: Created, options: IosRuntime
     if (problem !== undefined) problems.push(`The runner app: ${problem}`)
   }
   // A kept simulator is deleted only after a test's clean-up on it failed; a failed start ran no test, so it stays.
-  if (created.udid !== undefined && created.kept === undefined) problems.push(...(await removeSimulator(options.tools, created.udid, undefined, deadline)))
+  if (created.udid !== undefined && created.kept === undefined) problems.push(...(await removeSimulator(options.tools, created.udid, created.port, deadline)))
+  if (created.kept !== undefined && created.port !== undefined && (await isListening('127.0.0.1', created.port))) problems.push(`Something still listens on 127.0.0.1:${created.port}.`)
   if (created.udid === undefined && orphanName !== undefined) {
     const listed = await listSimulators(options.tools, { timeoutMs: deadline.commandTimeoutMs })
     if (!Array.isArray(listed)) problems.push(`Retest could not read the result of the unanswered simulator creation: ${listed.message}`)
     else if (listed.some((device) => device.name === orphanName)) problems.push('The unanswered simulator creation left a device whose id was never recorded; Retest did not shut it down or delete it.')
   }
   if (created.exitHook !== undefined) offExit(created.exitHook)
-  await created.kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
+  const clean = problems.length === 0 && failure.class !== 'cleanup_failed' && failure.details?.['also'] === undefined
+  if (clean) await created.kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
+  else await created.kept?.made().catch((error: unknown) => problems.push(errorMessage(error)))
   await rm(created.folder, { recursive: true, force: true }).catch(() => undefined)
   // Only the recorded device's verified removal proves the runtime is free. An unanswered creation or a command
   // with unproved process cleanup still holds ownership, even if no simulator is listed by a later read.
-  if (problems.length === 0) return { ok: false, failure, ...(created.udid !== undefined && failure.class !== 'cleanup_failed' ? { cleaned: true as const } : {}) }
+  if (problems.length === 0) return { ok: false, failure, ...(created.udid !== undefined && clean ? { cleaned: true as const } : {}) }
   return { ok: false, failure: { ...failure, details: { ...failure.details, also: `cleanup_failed: ${problems.join(' ')}` } } }
 }
 

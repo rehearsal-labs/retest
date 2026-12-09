@@ -62,7 +62,7 @@ A control is an element the page shows with the role `button`, `link`, `textbox`
 - **Named controls** counts the controls a test can find by name: those with an accessible name, or with a `data-testid`. An icon button with no label is the usual miss.
 - **Unique names** counts the named controls whose role and name no other control on the page has. Two buttons named "Delete" make `getByRole('button', { name: 'Delete' })` match twice.
 - **Layout** runs four of Retest's checks: the page does not scroll sideways (`toScrollHorizontally`), no control ends past the right edge (`toOverflowViewport`), no container cuts off a control's words (`toHaveClippedText`), and no image is broken or has no address (`toBeLoaded`). It measures the first 50 controls of each role and the first 50 images. A lazy image off screen and a hidden image are not counted as broken.
-- **Strict tests** counts the tests with no rule's warning, `stale_check` included, and no `{ raw: true }`, over every test verify reported. The card adds how many failed.
+- **Strict tests** counts the tests that passed cleanly, with no rule's warning, `stale_check` included, and no `{ raw: true }`, over every test verify reported. A failed or errored test loses its share too, and the card adds how many failed.
 - **Mutants killed** counts the mutants verify killed, over the mutants that acted: killed or survived. A mutant that was not applicable, or that ended in an error, is no part of it. One that ended in an error gets a fix line of no points. When no mutant acted, the part is 0 and says nothing could be proven.
 - **Runtime errors** listens while the page loads, or while the test runs: an error the page's code threw or a rejected promise nobody handled, an error the page's code wrote to the console, and an answer with a status of 500 or more. A line the browser writes itself, such as a resource that failed to load, is not a console error.
 
@@ -70,7 +70,7 @@ A control is an element the page shows with the role `button`, `link`, `textbox`
 
 | Part | Page | Suite | Share that earns the points |
 | --- | --- | --- | --- |
-| Strict tests | | 25 | tests with no warning, no `stale_check` and no `{ raw: true }`, over tests |
+| Strict tests | | 25 | tests that passed with no warning, no `stale_check` and no `{ raw: true }`, over tests |
 | Mutants killed | | 35 | killed mutants, over killed and survived mutants |
 | Named controls | 35 | 14 | controls with a name or a `data-testid`, over all controls |
 | Unique names | 25 | 10 | named controls whose role and name are unique on the page, over named controls |

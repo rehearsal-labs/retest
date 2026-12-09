@@ -236,11 +236,16 @@ export class AgentDeviceRuntime {
     else problems.push(...host.leftovers.map((line) => this.#options.redact(line)))
     const kept = this.#platform.kind === 'ios' ? this.#platform.kept : undefined
     if (this.#platform.kind === 'ios' && kept === undefined) problems.push(...(await this.#removeSimulator(this.#platform.udid, deadline)))
-    // A kept simulator that does not clean is left to the next start, which cleans it or makes it again.
-    if (kept !== undefined) await cleanSimulator(this.#options.tools, kept.udid, this.#bundle.bundleId, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
-    await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
+    // A kept simulator is cleaned before its lock is let go; one that does not close or clean stays locked until this process ends.
+    if (kept !== undefined) {
+      const cleaned = await cleanSimulator(this.#options.tools, kept.udid, this.#bundle.bundleId, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
+      if (cleaned !== undefined) problems.push(this.#options.redact(cleaned.message))
+    }
     await rm(this.#platform.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Retest could not remove agent-device's state folder ${this.#platform.folder}: ${errorMessage(error)}`))
-    if (this.#platform.kind === 'ios') offExit(this.#platform.exitHook)
+    if (this.#platform.kind === 'ios') {
+      offExit(this.#platform.exitHook)
+      if (problems.length === 0) await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
+    }
     // A device this runtime could not close cleanly stays locked until this process ends.
     else if (problems.length === 0) await endHolder(this.#platform.lock).catch((error: unknown) => problems.push(errorMessage(error)))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
@@ -399,7 +404,8 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
     if (down !== undefined) problems.push(down.message)
     const gone = kept === undefined ? await deleteSimulator(tools, udid, { timeoutMs: 60_000 }) : undefined
     if (gone !== undefined) problems.push(gone.message)
-    await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
+    if (problems.length === 0) await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
+    else await kept?.made().catch((error: unknown) => problems.push(errorMessage(error)))
     await rm(folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(errorMessage(error)))
     offExit(exitHook)
     if (problems.length > 0) return { ok: false, failure: { ...failure, details: { ...failure.details, also: options.redact(problems.join(' ')) } } }
@@ -474,16 +480,18 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
     const boot = await host.port.call('devices.boot', { platform: 'android', headless: true, ...('serial' in target.device ? { serial: target.device.serial } : { device: target.device.name }) }, bounds())
     if (boot.status !== 'answered') {
       // An emulator whose boot was not answered in time may still be starting: one listed with a serial is shut down.
-      const late = await findAndroidDevice(host, target.device, bounds())
-      return { ...(await giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)} Start the emulator once by hand to read its own error.`) }, late.ok && late.device.serial !== '' ? late.device.serial : undefined)), bootFailed: true }
+      const late = await findAndroidDevice(host, target.device, { timeoutMs: 15_000 })
+      const lateSerial = late.ok && late.device.serial !== '' ? late.device.serial : undefined
+      if (boot.status === 'stopped' || options.signal?.aborted === true) return giveUp({ class: 'interrupted', message: options.redact(`Booting the emulator ${wanted} was stopped.`) }, lateSerial)
+      return { ...(await giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)} Start the emulator once by hand to read its own error.`) }, lateSerial)), bootFailed: true }
     }
     bootedHere = true
     const again = await findAndroidDevice(host, target.device, bounds())
-    if (!again.ok || !again.device.booted) return giveUp({ class: 'setup_failed', message: options.redact(again.ok ? `The emulator ${wanted} did not finish starting after agent-device booted it. Start it once by hand to see why.` : again.problem) }, again.ok ? again.device.serial : undefined)
+    if (!again.ok || !again.device.booted) return giveUp({ class: 'setup_failed', message: options.redact(again.ok ? `The emulator ${wanted} did not finish starting after agent-device booted it. Start it once by hand to see why.` : again.problem) }, again.ok && again.device.serial !== '' ? again.device.serial : undefined)
     device = again.device
   }
   const lock = await holdDeviceLock(device.serial, tools)
-  if (!lock.ok) return giveUp({ class: 'setup_failed', message: options.redact(lock.problem) })
+  if (!lock.ok) return giveUp({ class: 'setup_failed', message: options.redact(lock.problem) }, bootedHere && device.serial !== '' ? device.serial : undefined)
   const android: AndroidDevice = { name: device.name, serial: device.serial, kind: device.kind, ...(device.model === undefined ? {} : { model: device.model }) }
   const bundle: AppBundle = { appPath: target.appPath, bundleId: target.package, name: target.package, executable: target.package, platforms: ['Android'], sha256: sha256Hex(apk) }
   const execution: NativeExecutionIdentity = {

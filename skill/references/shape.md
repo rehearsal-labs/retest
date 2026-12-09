@@ -32,7 +32,7 @@ test('pays for a cart', async ({ page }) => {
   `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`,
   and `toHaveSent({ method: 'POST', url: '/api/cart', body: { id: 'lamp' }, status: 201 })` for a request it sent.
 - `toMatchAriaSnapshot(tree | 'name')` compares the whole accessibility tree, on a page or a locator.
-  A locator in a phone or Mac app takes it too. `retest run --update-snapshots` writes a named one.
+  A locator in a phone or Mac app takes it too. A person runs `retest run --update-snapshots` locally to write a named one, never an agent fixing a red test.
 - On Android, finders search only the app's own elements. The status bar and the notification shade stay out.
 - `secret('password')` names a secret the config defines. The test never holds its value.
 - A wait wraps the action that causes it: `page.dialog(() => …)`, `page.popup`, `page.fileChooser`, `page.download`.

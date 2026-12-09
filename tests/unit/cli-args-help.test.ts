@@ -16,8 +16,8 @@ import { createHumanReporter } from '../../src/reporters/human.ts'
 import { consoleMarks, createStyle, unicodeMarks } from '../../src/reporters/style.ts'
 import { listWords } from '../../src/shared/list-words.ts'
 import { windowsOnly } from '../support/platform-skip.ts'
-import { fakeCli } from './cli-fixtures.ts'
-import { capture, passingRun, projectFolder, resultOf } from './reporters-fixtures.ts'
+import { fakeCli, playing } from './cli-fixtures.ts'
+import { browserPath, capture, file, passingRun, projectFolder, resultOf } from './reporters-fixtures.ts'
 
 describe('parseArguments', () => {
   const options = {
@@ -315,6 +315,31 @@ describe('isCodingAgent', () => {
     assert.equal(isCodingAgent({ PATH: '/usr/bin', CI: 'true' }), false)
     for (const setting of ['', '0', 'false', 'FALSE', ' 0 '])
       assert.equal(isCodingAgent({ CLAUDECODE: setting }), false, setting)
+  })
+
+  test('refuses --update-snapshots and --update-screenshots from a coding agent, --agent or CI, and allows them locally', async () => {
+    const root = projectFolder()
+    for (const flagName of ['--update-snapshots', '--update-screenshots']) {
+      for (const [label, extraArgs, env] of [
+        ['coding agent env', [], { CLAUDECODE: '1' }],
+        ['coding agent with --no-agent', ['--no-agent'], { CODEX_THREAD_ID: 't1' }],
+        ['--agent flag', ['--agent'], {}],
+        ['CI env', [], { CI: 'true' }],
+      ] as const) {
+        const fake = fakeCli({ cwd: root, env, runFiles: playing(passingRun(root)) })
+        const code = await fake.cli(['run', file, '--browser', browserPath, flagName, ...extraArgs])
+        assert.equal(code, 2, `${flagName} under ${label}`)
+        assert.equal(fake.runs.length, 0, `${flagName} under ${label} must not start a run`)
+        assert.match(fake.stderr.text, new RegExp(`${flagName} cannot run from (a coding agent|CI): baselines must not be overwritten`))
+      }
+      const human = fakeCli({ cwd: root, env: {}, runFiles: playing(passingRun(root)) })
+      const code = await human.cli(['run', file, '--browser', browserPath, flagName])
+      assert.equal(code, 0, `${flagName} locally: ${human.stderr.text}`)
+      assert.equal(human.runs.length, 1)
+    }
+    const both = fakeCli({ cwd: root, env: { CLAUDECODE: '1' }, runFiles: playing(passingRun(root)) })
+    assert.equal(await both.cli(['run', file, '--browser', browserPath, '--update-screenshots', '--update-snapshots']), 2)
+    assert.match(both.stderr.text, /--update-screenshots and --update-snapshots cannot run from a coding agent/)
   })
 })
 

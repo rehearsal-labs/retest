@@ -2,6 +2,7 @@ import type { TestContext } from 'node:test'
 import type { LoadedAgentDeviceTarget } from '../../src/config/loaded.ts'
 import type { AgentDeviceInteractionOptions } from '../../src/native/agent-device/interaction.ts'
 import type { AgentDeviceAnswer, AgentDeviceHost, AgentDeviceMethod, AgentDevicePort, AgentDeviceStarter } from '../../src/native/agent-device/package.ts'
+import type { RequestBounds } from '../../src/native/webdriver-client.ts'
 import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'
 import type { NativeTree } from '../../src/native/locators.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
@@ -21,6 +22,7 @@ import { AgentDeviceRuntime } from '../../src/native/agent-device/runtime.ts'
 import { androidElementTypes, buildTree, readSnapshot } from '../../src/native/agent-device/tree.ts'
 import { observeTree, unsupportedCheck } from '../../src/native/assertions.ts'
 import { nativeCapabilities } from '../../src/native/capabilities.ts'
+import { endHolder, holdKernelLock } from '../../src/native/desktop-lock.ts'
 import { describeElement, identifierOf, locate, textReading, valueReading, visibilityReading } from '../../src/native/locators.ts'
 import { systemTools } from '../../src/native/processes.ts'
 import { holdsOneLabelNote, locatorCheck, oneLabelNote } from '../../src/protocol/locator-checks.ts'
@@ -30,6 +32,7 @@ import { screenshotSource } from '../../src/runner/test-pages.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { ScriptedProcess } from '../support/scripted-process.ts'
+import { fakeAppBundle, fakeTools } from './native-fake-tools.ts'
 
 // What `doctor` says of a target driven through agent-device, which it reads without starting anything, and what
 // takes such a session's failure screenshot.
@@ -1095,7 +1098,7 @@ describe('agent-device Android runtime lifecycle', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
   const apk = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3])
 
-  type Call = { readonly method: AgentDeviceMethod; readonly options: Readonly<Record<string, unknown>> }
+  type Call = { readonly method: AgentDeviceMethod; readonly options: Readonly<Record<string, unknown>>; readonly bounds: RequestBounds }
 
   /**
    * agent-device's daemon as the runtime sees it: devices it lists, what it installs, every call it gets, and its close.
@@ -1108,6 +1111,7 @@ describe('agent-device Android runtime lifecycle', () => {
     readonly calls: Call[] = []
     readonly started: { readonly stateDir: string; readonly env: Readonly<Record<string, string>> }[] = []
     readonly answers = new Map<AgentDeviceMethod, AgentDeviceAnswer>()
+    readonly handlers = new Map<AgentDeviceMethod, (options: Readonly<Record<string, unknown>>, bounds: RequestBounds) => AgentDeviceAnswer | Promise<AgentDeviceAnswer>>()
     booted: boolean
     closed = 0
     installs = 'dev.retest.tasks'
@@ -1116,17 +1120,19 @@ describe('agent-device Android runtime lifecycle', () => {
     /** The agent-device session that holds the device once it opened the app, until it closes. */
     heldBy: string | undefined
     readonly kind: 'emulator' | 'device'
+    readonly serial: string
 
-    constructor(options: { readonly booted: boolean; readonly kind?: 'emulator' | 'device' }) {
+    constructor(options: { readonly booted: boolean; readonly kind?: 'emulator' | 'device'; readonly serial?: string }) {
       this.booted = options.booted
       this.kind = options.kind ?? 'emulator'
+      this.serial = options.serial ?? 'emulator-5554'
     }
 
     get starter(): AgentDeviceStarter {
       return (options) => {
         this.started.push({ stateDir: options.stateDir, env: options.env })
         const host: AgentDeviceHost = {
-          port: { call: (method, callOptions) => this.#answer(method, callOptions) },
+          port: { call: (method, callOptions, bounds) => this.#answer(method, callOptions, bounds) },
           close: () => {
             this.closed += 1
             this.heldBy = undefined
@@ -1141,21 +1147,23 @@ describe('agent-device Android runtime lifecycle', () => {
       return this.calls.filter((call) => call.method === method)
     }
 
-    async #answer(method: AgentDeviceMethod, options: Readonly<Record<string, unknown>>): Promise<AgentDeviceAnswer> {
-      this.calls.push({ method, options })
+    async #answer(method: AgentDeviceMethod, options: Readonly<Record<string, unknown>>, bounds: RequestBounds): Promise<AgentDeviceAnswer> {
+      this.calls.push({ method, options, bounds })
       const answered = (value: unknown): AgentDeviceAnswer => ({ status: 'answered', value, durationMs: 1 })
+      const handled = this.handlers.get(method)
+      if (handled !== undefined) return handled(options, bounds)
       // An emulator starts booting even when agent-device's answer does not come in time.
       if (method === 'devices.boot') this.booted = true
       const given = this.answers.get(method)
       if (given !== undefined) return given
       const app = String(options['app'])
       const session = options['session']
-      if (this.heldBy !== undefined && method.startsWith('apps.') && session !== this.heldBy) return { status: 'refused', code: 'DEVICE_IN_USE', message: `android device emulator-5554 is owned by session "${this.heldBy}".`, durationMs: 1 }
+      if (this.heldBy !== undefined && method.startsWith('apps.') && session !== this.heldBy) return { status: 'refused', code: 'DEVICE_IN_USE', message: `android device ${this.serial} is owned by session "${this.heldBy}".`, durationMs: 1 }
       switch (method) {
         case 'devices.list':
           return answered([
             { platform: 'ios', name: 'iPhone 17', kind: 'simulator', booted: false, identifiers: {} },
-            { platform: 'android', name: 'Pixel_9', kind: this.kind, booted: this.booted, model: 'Pixel 9', osVersion: '16', identifiers: this.booted ? { serial: 'emulator-5554' } : {}, ...(this.booted ? { android: { serial: 'emulator-5554' } } : {}) },
+            { platform: 'android', name: 'Pixel_9', kind: this.kind, booted: this.booted, model: 'Pixel 9', osVersion: '16', identifiers: this.booted ? { serial: this.serial } : {}, ...(this.booted ? { android: { serial: this.serial } } : {}) },
           ])
         case 'devices.boot':
           return answered({})
@@ -1453,5 +1461,107 @@ describe('agent-device Android runtime lifecycle', () => {
       assert.equal(runtime.reusable(), false, `${entry.name}: the runtime serves no further test`)
       await runtime.close(10_000).catch(() => undefined)
     }
+  })
+
+  test('an exhausted boot deadline still discovers and shuts down a late-booting emulator', androidHost, async (t) => {
+    const daemon = new StandInDaemon({ booted: false })
+    const realNow = performance.now.bind(performance)
+    let elapsed = 0
+    t.mock.method(performance, 'now', () => realNow() + elapsed)
+    daemon.handlers.set('devices.boot', () => {
+      elapsed = 60_000
+      daemon.booted = true
+      return { status: 'timeout', message: 'agent-device did not answer devices.boot within 30000 ms.', durationMs: 30_000 }
+    })
+    daemon.handlers.set('devices.list', (_options, bounds) => {
+      if (bounds.timeoutMs < 1000) return { status: 'timeout', message: `devices.list timed out in ${bounds.timeoutMs} ms`, durationMs: bounds.timeoutMs }
+      return {
+        status: 'answered',
+        value: [{ platform: 'android', name: 'Pixel_9', kind: 'emulator', booted: daemon.booted, identifiers: daemon.booted ? { serial: daemon.serial } : {} }],
+        durationMs: 1,
+      }
+    })
+    const started = await start(t, daemon, { name: 'Pixel_9' })
+    assert.ok(!started.ok)
+    assert.deepEqual([started.bootFailed, started.cleaned], [true, true])
+    const lateList = daemon.sent('devices.list')[1]
+    assert.ok((lateList?.bounds.timeoutMs ?? 0) >= 15_000 && lateList?.bounds.signal === undefined)
+    assert.equal(daemon.sent('devices.shutdown')[0]?.options['serial'], 'emulator-5554')
+  })
+
+  test('an aborted emulator boot does not mark bootFailed and still shuts down a late-booting emulator', androidHost, async () => {
+    const daemon = new StandInDaemon({ booted: false })
+    const stop = new AbortController()
+    daemon.handlers.set('devices.boot', () => {
+      daemon.booted = true
+      stop.abort()
+      return { status: 'stopped', dispatched: 'unknown', durationMs: 1 }
+    })
+    daemon.handlers.set('devices.list', (_options, bounds) => {
+      if (bounds.signal?.aborted === true) return { status: 'stopped', dispatched: 'no', durationMs: 0 }
+      return {
+        status: 'answered',
+        value: [{ platform: 'android', name: 'Pixel_9', kind: 'emulator', booted: daemon.booted, identifiers: daemon.booted ? { serial: daemon.serial } : {} }],
+        durationMs: 1,
+      }
+    })
+    const started = await AgentDeviceRuntime.start({ target: androidTarget({ name: 'Pixel_9' }), tools: systemTools, timeoutMs: 30_000, signal: stop.signal, redact: (text) => text, starter: daemon.starter, readBytes: () => Promise.resolve(apk) })
+    assert.ok(!started.ok)
+    assert.equal(started.failure.class, 'interrupted')
+    assert.equal(started.bootFailed, undefined)
+    assert.equal(started.cleaned, true)
+    assert.doesNotMatch(started.failure.message, /by hand/)
+    assert.equal(daemon.sent('devices.shutdown')[0]?.options['serial'], 'emulator-5554')
+  })
+
+  test('an emulator still unbooted with no serial after devices.boot does not call devices.shutdown with an empty serial', androidHost, async (t) => {
+    const daemon = new StandInDaemon({ booted: false })
+    daemon.handlers.set('devices.boot', () => ({ status: 'answered', value: {}, durationMs: 1 }))
+    const started = await start(t, daemon, { name: 'Pixel_9' })
+    assert.ok(!started.ok)
+    assert.equal(started.idle, true)
+    assert.equal(daemon.sent('devices.shutdown').length, 0)
+  })
+
+  test('a holdDeviceLock failure after booting an emulator shuts that emulator down', androidHost, async (t) => {
+    const serial = `emulator-lock-${process.pid}`
+    const held = await holdKernelLock({ path: join('/tmp', `retest-android-${serial}.lock`), tools: systemTools, name: 'test lock' })
+    assert.ok(held.ok)
+    if (!held.ok) return
+    t.after(() => endHolder(held.holder))
+    const daemon = new StandInDaemon({ booted: false, serial })
+    const started = await start(t, daemon, { name: 'Pixel_9' })
+    assert.ok(!started.ok)
+    assert.equal(started.cleaned, true)
+    assert.equal(daemon.sent('devices.shutdown')[0]?.options['serial'], serial)
+  })
+
+  test('an iOS agent-device runtime strips started on kept-simulator create failure and keeps its lock held when close clean-up fails', { skip: process.platform === 'darwin' ? false : 'iOS simulators run only on macOS' }, async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'retest-ad-ios-home-'))
+    const previous = process.env['HOME']
+    process.env['HOME'] = home
+    t.after(async () => {
+      if (previous === undefined) delete process.env['HOME']
+      else process.env['HOME'] = previous
+      await rm(home, { recursive: true, force: true })
+    })
+    const fake = await fakeTools(t)
+    const appPath = await fakeAppBundle(fake.root, { platform: 'ios-simulator', name: 'TaskPhone', bundleId: 'dev.retest.fixtures.taskphone' })
+    const target: LoadedAgentDeviceTarget = { name: 'ios', platform: 'ios-simulator', appPath, device: 'iPhone 17', runtime: '26.5', driver: 'agent-device' }
+    const starter: AgentDeviceStarter = () => Promise.resolve({ port: { call: () => Promise.resolve({ status: 'answered', value: {}, durationMs: 1 }) }, close: () => Promise.resolve({ ok: true, leftovers: [] }) })
+
+    await fake.configure({ simctl: { create: { fail: 'create refused' } } })
+    const failed = await AgentDeviceRuntime.start({ target, tools: fake.tools, timeoutMs: 30_000, redact: (text) => text, starter })
+    assert.ok(!failed.ok)
+    assert.equal(failed.idle, true)
+
+    await fake.configure({})
+    const started = await AgentDeviceRuntime.start({ target, tools: fake.tools, timeoutMs: 30_000, redact: (text) => text, starter })
+    assert.ok(started.ok, started.ok ? '' : started.failure.message)
+    if (!started.ok) return
+    const name = started.runtime.execution.device?.name ?? ''
+    await fake.configure({ simctl: { privacy: { fail: 'privacy refused' } } })
+    await assert.rejects(started.runtime.close(30_000), /privacy refused/)
+    assert.deepEqual(await holdKernelLock({ path: join(home, 'Library', 'Caches', 'retest', 'simulators', `${name}.lock`), tools: fake.tools, name: 'check kept lock' }), { ok: false, reason: 'held' })
   })
 })

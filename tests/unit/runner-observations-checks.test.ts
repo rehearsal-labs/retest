@@ -15,12 +15,15 @@ import type { ScriptedTest } from '../support/scripted-process.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { runCheck } from '../../src/assertions/check-loop.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { withEvaluationFailures } from '../../src/evaluation/run-evaluations.ts'
 import { retestEventSchema } from '../../src/protocol/events.ts'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { failure, truncateText } from '../../src/protocol/failures.ts'
+import { baselineHoldMs } from '../../src/protocol/screenshot.ts'
 import { textComparison } from '../../src/protocol/text.ts'
+import { attemptWarning, unprovenReason } from '../../src/runner/must-check.ts'
 import { NativePageAdapter } from '../../src/runner/native-pool.ts'
 import { isOurs, testStatus } from '../../src/runner/outcome.ts'
 import { inState, readFacts, readRefusal, runRead } from '../../src/runner/reads.ts'
@@ -32,6 +35,7 @@ import { TestFileProcess } from '../../src/runner/test-file-process.ts'
 import { askUnasked, pickersAfterBody } from '../../src/runner/unasked.ts'
 import { rebuildRecordedResult } from '../support/rebuild-recorded-result.ts'
 import { fakeCapabilities, fakeLauncher } from '../support/fake-browser.ts'
+import { manualTime } from '../support/manual-time.ts'
 import { observationOf } from '../support/observation.ts'
 import { tempProject } from '../support/project.ts'
 import { eventsOfType, isGoneWithin, newRunFolder, printedPids, quickTimeouts, readEvents, runSupportFiles, testNamed } from '../support/run-harness.ts'
@@ -1532,6 +1536,174 @@ describe('a check that passed before the app answered (R2)', () => {
     assert.deepEqual(shown.seen, [], "a POST of web's says nothing of admin's check, nor of a check web made before its last input")
     const warning = await staleCheck({ ...base, pages: [['admin', none], ['web', open({ inputs: 2, path: '/api/orders' })]], passed: [admin, passed({ inputs: 2, location: { ...at, line: 12 } })], ...looks(['1']) })
     assert.match(warning?.message ?? '', /The check toHaveText \(tests\/cart\.retest\.ts:12\) passed before the app answered POST \/api\/orders\. After/)
+  })
+})
+
+describe('unsettled ARIA baseline update and zero-match toHaveSent checks', () => {
+  test('an ARIA baseline update that never holds steady for baselineHoldMs fails without passing, and one that settles passes', async () => {
+    const locator: LocatorRecipe = { by: 'testId', value: 'card' }
+    const request = { testId: 't1', attemptId: 'a1', app: 'web', check: { matcher: 'toMatchAriaSnapshot' as const, name: 'card' }, locator, timeoutMs: 2500, soft: false }
+
+    let changingLook = 0
+    const changingTime = manualTime()
+    const changing = await changingTime.runUntil(runCheck(request, {
+      time: changingTime,
+      look: async () => ({
+        ok: true,
+        kind: 'observe',
+        observationId: `o${++changingLook}`,
+        sessionId: 'a1:web',
+        observation: { ...observationOf([{ text: 'x', visible: true }]), facts: { aria: `- text: tick ${changingLook}` } },
+      }),
+    }))
+    assert.equal(changing.assertion.type, 'assertion.failed')
+    assert.equal(changing.failure?.class, 'check_failed')
+    assert.match(changing.failure?.message ?? '', new RegExp(`^The ARIA tree of getByTestId\\('card'\\) kept changing and never settled for ${baselineHoldMs} ms, so no baseline was written\\. Looked \\d+ times in 2500 ms\\.$`))
+
+    // Shorter timeout than baselineHoldMs also fails rather than writing an unverified baseline.
+    const shortTime = manualTime()
+    const tooShort = await shortTime.runUntil(runCheck({ ...request, timeoutMs: baselineHoldMs - 200 }, {
+      time: shortTime,
+      look: async () => ({
+        ok: true,
+        kind: 'observe',
+        observationId: 'o1',
+        sessionId: 'a1:web',
+        observation: { ...observationOf([{ text: 'x', visible: true }]), facts: { aria: '- text: static' } },
+      }),
+    }))
+    assert.equal(tooShort.assertion.type, 'assertion.failed')
+    assert.equal(tooShort.failure?.class, 'check_failed')
+
+    // A tree that changes once then holds still for baselineHoldMs passes.
+    let steadyLook = 0
+    const steadyTime = manualTime()
+    const settled = await steadyTime.runUntil(runCheck(request, {
+      time: steadyTime,
+      look: async () => {
+        steadyLook += 1
+        return {
+          ok: true,
+          kind: 'observe',
+          observationId: `o${steadyLook}`,
+          sessionId: 'a1:web',
+          observation: { ...observationOf([{ text: 'x', visible: true }]), facts: { aria: steadyLook === 1 ? '- text: loading' : '- text: ready' } },
+        }
+      },
+    }))
+    assert.equal(settled.assertion.type, 'assertion.passed')
+    assert.equal(settled.failure, undefined)
+  })
+
+  test('a toHaveSent assertion that passes while matching 0 requests is marked neverMatched and warns R2 when it is the only page check', async () => {
+    const location: SourceLocation = { file: 'tests/sent.retest.ts', line: 5, column: 3 }
+    const sentRequests = [{ method: 'POST', url: 'http://127.0.0.1:4173/api/real', headers: {}, status: 201 }]
+
+    // Judge directly through ServedObservations for exact neverMatched behavior on all forms.
+    const observations = new ServedObservations()
+    const id = observations.serve({ app: 'web', sessionId: 'a1:web', page: { url: 'http://127.0.0.1:4173/', title: 'App', baseUrl: 'http://127.0.0.1:4173/', requests: sentRequests } })
+    const judge = (check: CheckRecord) => observations.judge({
+      type: 'assertion.passed',
+      testId: 't1',
+      attemptId: 'a1',
+      session: 'web',
+      matcher: 'toHaveSent',
+      expected: truncateText('x'),
+      actual: truncateText('x'),
+      attempts: 1,
+      durationMs: 1,
+      observationId: id,
+      sessionId: 'a1:web',
+      check,
+    }, { app: 'web', sessionId: 'a1:web' })
+
+    const negatedZero = judge({ matcher: 'toHaveSent', request: { url: '/api/typo' }, not: true })
+    assert.equal(negatedZero.ok && negatedZero.event.type === 'assertion.passed' ? negatedZero.event.neverMatched : undefined, true)
+    const timesZero = judge({ matcher: 'toHaveSent', request: { url: '/api/typo', times: 0 } })
+    assert.equal(timesZero.ok && timesZero.event.type === 'assertion.passed' ? timesZero.event.neverMatched : undefined, true)
+    const negatedTimesZeroMatch = judge({ matcher: 'toHaveSent', request: { url: '/api/typo', times: 1 }, not: true })
+    assert.equal(negatedTimesZeroMatch.ok && negatedTimesZeroMatch.event.type === 'assertion.passed' ? negatedTimesZeroMatch.event.neverMatched : undefined, true)
+    const negatedTimesNonZeroMatch = judge({ matcher: 'toHaveSent', request: { url: '/api/real', times: 2 }, not: true })
+    assert.equal(negatedTimesNonZeroMatch.ok && negatedTimesNonZeroMatch.event.type === 'assertion.passed' ? negatedTimesNonZeroMatch.event.neverMatched : 'bad', undefined)
+    const positiveMatch = judge({ matcher: 'toHaveSent', request: { url: '/api/real' } })
+    assert.equal(positiveMatch.ok && positiveMatch.event.type === 'assertion.passed' ? positiveMatch.event.neverMatched : 'bad', undefined)
+
+    // Through RunningTest, a lone vacuous .not.toHaveSent or times: 0 produces hollow checks and an R2 never_matched warning,
+    // while pairing it with a real check leaves unprovenReason clean.
+    const pageLook: CommandResult = { ok: true, kind: 'observePage', observation: { url: 'http://127.0.0.1:4173/', title: 'App', requests: sentRequests }, baseUrl: 'http://127.0.0.1:4173/' }
+    const withSentLook = () => scriptedTest({
+      wrap: (page): OwnedPage => ({
+        get url() {
+          return page.url
+        },
+        capabilities: page.capabilities,
+        readPage: page.readPage.bind(page),
+        onNavigation: page.onNavigation.bind(page),
+        captureState: page.captureState.bind(page),
+        screenshot: page.screenshot.bind(page),
+        dispose: page.dispose.bind(page),
+        execute: async (command, timeoutMs, signal, token) => (command.kind === 'observePage' ? pageLook : page.execute(command, timeoutMs, signal, token)),
+      }),
+    })
+    const vacuous: readonly Extract<CheckRecord, { matcher: 'toHaveSent' }>[] = [
+      { matcher: 'toHaveSent', request: { url: '/api/typo' }, not: true },
+      { matcher: 'toHaveSent', request: { url: '/api/typo', times: 0 } },
+    ]
+    for (const check of vacuous) {
+      const run = await withSentLook()
+      const looked = await run.command(1, { kind: 'observePage', requests: 'page' })
+      assert.ok(looked.ok && looked.kind === 'observePage' && looked.observationId !== undefined)
+      run.event({
+        type: 'assertion.passed',
+        testId: run.testId,
+        attemptId: run.attemptId,
+        session: scriptedApp,
+        matcher: check.not === true ? 'not.toHaveSent' : 'toHaveSent',
+        expected: truncateText('x'),
+        actual: truncateText('0 matching'),
+        attempts: 1,
+        durationMs: 1,
+        location,
+        observationId: looked.observationId,
+        sessionId: formatSessionId(run.attemptId, scriptedApp),
+        check,
+      })
+      const report = await run.finish()
+      assert.equal(report.failure, undefined)
+      assert.equal(unprovenReason({ body: report.checks, hostChecks: [], evaluations: [] }), 'never_matched')
+      const warning = attemptWarning({ body: report.checks, hostChecks: [], evaluations: [] }, location)
+      assert.equal(warning?.rule, 'R2')
+      assert.equal(warning?.reason, 'never_matched')
+      assert.match(warning?.message ?? '', /Every check of the page in this test matched no request: (?:not\.)?toHaveSent\(any method \/api\/typo/)
+    }
+
+    const paired = await withSentLook()
+    const looked = await paired.command(1, { kind: 'observePage', requests: 'page' })
+    assert.ok(looked.ok && looked.kind === 'observePage' && looked.observationId !== undefined)
+    const pairedChecks: readonly Extract<CheckRecord, { matcher: 'toHaveSent' }>[] = [
+      { matcher: 'toHaveSent', request: { url: '/api/typo' }, not: true },
+      { matcher: 'toHaveSent', request: { url: '/api/real' } },
+    ]
+    for (const check of pairedChecks) {
+      paired.event({
+        type: 'assertion.passed',
+        testId: paired.testId,
+        attemptId: paired.attemptId,
+        session: scriptedApp,
+        matcher: check.not === true ? 'not.toHaveSent' : 'toHaveSent',
+        expected: truncateText('x'),
+        actual: truncateText('x'),
+        attempts: 1,
+        durationMs: 1,
+        location,
+        observationId: looked.observationId,
+        sessionId: formatSessionId(paired.attemptId, scriptedApp),
+        check,
+      })
+    }
+    const pairedReport = await paired.finish()
+    assert.equal(pairedReport.failure, undefined)
+    assert.equal(unprovenReason({ body: pairedReport.checks, hostChecks: [], evaluations: [] }), undefined)
   })
 })
 

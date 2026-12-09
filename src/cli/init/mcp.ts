@@ -3,7 +3,7 @@ import type { Environment } from '../terminal.ts'
 import type { PackageManager } from './package-manager.ts'
 import type { FileChange } from './project-files.ts'
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { hostVariable, programFileName } from '../../media/host.ts'
 import { isPlainObject } from '../../protocol/schema.ts'
 import { codingAgents } from '../agent-detection.ts'
@@ -57,6 +57,7 @@ function jsonSetup(root: string, agent: Exclude<CodingAgent, 'codex'>, launch: {
   const env = reference === undefined ? undefined : Object.fromEntries(variables.map((name) => [name, reference(name)]))
   // Antigravity CLI ends a tool call after 180 seconds unless told otherwise, and a run can take minutes.
   const entry = env === undefined ? { ...launch, timeoutSeconds: 600 } : { type: 'stdio', ...launch, env }
+  if (linksOut(root, file)) return byHand(file, `${file} is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:`, JSON.stringify({ mcpServers: { retest: entry } }, null, 2))
   const text = readTextIfPresent(join(root, file))
   const parsed = ((): unknown => { try { return JSON.parse(text ?? '{}') } catch { return undefined } })()
   const data = isPlainObject(parsed) ? parsed : undefined
@@ -71,7 +72,6 @@ function jsonSetup(root: string, agent: Exclude<CodingAgent, 'codex'>, launch: {
   const timeout = Object.hasOwn(found, 'timeoutSeconds') ? { timeoutSeconds: found['timeoutSeconds'] } : {}
   const next = { ...found, ...entry, ...timeout, ...(env === undefined ? {} : { env: { ...kept, ...Object.fromEntries(added) } }) }
   if (JSON.stringify(found) === JSON.stringify(next)) return changed(file, 'left as is', label)
-  if (linksOut(root, file)) return byHand(file, `${file} is behind a link that leads outside the project, so init left it as is. Add the retest server yourself:`, JSON.stringify({ mcpServers: { retest: next } }, null, 2))
   mkdirSync(dirname(join(root, file)), { recursive: true })
   writeFileSync(join(root, file), `${JSON.stringify({ ...data, mcpServers: { ...servers, retest: next } }, null, /^\{\r?\n([ \t]+)/.exec(text ?? '')?.[1] ?? 2)}\n`)
   return changed(file, text === undefined ? 'created' : 'updated', label)
@@ -84,9 +84,10 @@ function codexSetup(root: string, launch: { command: string; args: string[] }, v
   // Codex ends a tool call after 60 seconds unless told otherwise, and a run can take minutes.
   const lines = [`command = ${JSON.stringify(launch.command)}`, `args = ${list(launch.args)}`, `env_vars = ${list(variables)}`, 'tool_timeout_sec = 600']
   const table = `[mcp_servers.retest]\n${lines.join('\n')}`
+  if (linksOut(root, file)) return byHand(file, `${file} is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:`, table)
   const text = readTextIfPresent(join(root, file))
   const rows = (text ?? '').split('\n').map((line) => line.trim())
-  const start = rows.findIndex((row) => /^\[\s*mcp_servers\s*\.\s*"?retest"?\s*\]\s*(?:#.*)?$/.test(row))
+  const start = rows.findIndex((row) => /^\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:retest|"retest"|'retest')\s*\]\s*(?:#.*)?$/.test(row))
   const end = rows.findIndex((row, index) => index > start && row.startsWith('['))
   const own = start === -1 ? [] : rows.slice(start + 1, end === -1 ? undefined : end)
   // A table is right with each line, and with any timeout the person set.
@@ -94,10 +95,9 @@ function codexSetup(root: string, launch: { command: string; args: string[] }, v
   const label = 'Codex, once you trust the project'
   if (start !== -1 && right) return changed(file, 'left as is', label)
   if (start !== -1) return byHand(file, `${file} has a retest table that init does not change. Check that it holds these lines:`, table)
-  if (rows.some((row) => /^(?:\[\s*mcp_servers\s*\]|mcp_servers\s*[=.])/.test(row))) {
+  if (rows.some((row) => /^(?:\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\]|(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*[=.])/.test(row))) {
     return byHand(file, `${file} sets its MCP servers in a form init does not edit. Add these lines to it yourself:`, table)
   }
-  if (linksOut(root, file)) return byHand(file, `${file} is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:`, table)
   mkdirSync(dirname(join(root, file)), { recursive: true })
   writeFileSync(join(root, file), `${text ?? ''}${text === undefined || text === '' || text.endsWith('\n') ? '' : '\n'}${(text ?? '').trim() === '' ? '' : '\n'}${table}\n`)
   return changed(file, text === undefined ? 'created' : 'updated', label)
@@ -106,13 +106,22 @@ function codexSetup(root: string, launch: { command: string; args: string[] }, v
 // Whether a file of the project, or a folder on its way, is a link that leads outside the project or to nothing.
 function linksOut(root: string, file: string): boolean {
   const real = (path: string): string | undefined => {
-    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) return existsSync(path) ? realpathSync(path) : undefined
-    const folder = real(dirname(path))
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) return realpathSync(path)
+    } catch {
+      return undefined
+    }
+    const parent = dirname(path)
+    const folder = parent === path ? undefined : real(parent)
     return folder === undefined ? undefined : join(folder, basename(path))
   }
-  const place = real(join(root, file))
-  const inside = place === undefined ? undefined : relative(realpathSync(root), place)
-  return inside === undefined || inside.startsWith('..') || isAbsolute(inside)
+  try {
+    const place = real(join(root, file))
+    const inside = place === undefined ? undefined : relative(realpathSync(root), place)
+    return inside === undefined || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)
+  } catch {
+    return true
+  }
 }
 
 function changed(path: string, change: FileChange['change'], label: string): McpSetup {

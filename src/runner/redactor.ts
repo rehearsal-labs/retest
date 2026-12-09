@@ -12,8 +12,9 @@ import { isPlainObject, parse } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { normalizeText } from '../protocol/text.ts'
 
-type Scan = { text: string; held: string }
+type Scan = { text: string; held: string; replaced?: string }
 type Known = { value: string; placeholder: string }
+const basicAuth = /\b(Basic\s+)([A-Za-z0-9+/]{2,}={0,2})(?![A-Za-z0-9+/=])/gi
 
 // The text a page or a person can write a secret into: failure messages and details, what an assertion expected
 // and saw, what a look observed, every address, since a page puts what it was given into its path or query, what a
@@ -88,7 +89,7 @@ export class Redactor {
   }
 
   redact(text: string): string {
-    return this.active ? this.#scan(text, false).text : text
+    return this.active ? this.#scan(this.#redactBasic(text), false).text : text
   }
 
   /**
@@ -97,7 +98,7 @@ export class Redactor {
    */
   redactCut(text: string): string {
     if (!text.endsWith('…') || (text.length <= recordCut && !this.#holdsPlaceholder(text))) return this.redact(text)
-    const { text: kept, held } = this.scan(text.slice(0, -1), true)
+    const { text: kept, held } = this.scan(this.#redactBasic(text.slice(0, -1)), true)
     const owner = held.length < 3 || this.#placeholders.has(held) ? undefined : [...this.#names].find(([form]) => form.startsWith(held))?.[1]
     return `${kept}${owner === undefined ? held : secretPlaceholder(owner)}…`
   }
@@ -239,19 +240,32 @@ export class Redactor {
     return this.active ? this.#scan(text, holding) : { text, held: '' }
   }
 
+  // A Basic auth token carries `user:secret` in base64, whose byte alignment shifts the secret's own base64 bytes.
+  #redactBasic(text: string): string {
+    if (!this.active) return text
+    return text.replace(basicAuth, (match, prefix: string, token: string) => {
+      if (token.length < 4) return match
+      const decoded = Buffer.from(token, 'base64').toString('utf8')
+      const { replaced } = this.#scan(decoded, false)
+      return replaced === undefined ? match : `${prefix}${replaced}`
+    })
+  }
+
   // A placeholder already in the text is copied as it is, unless a longer value starts at the same place.
   #scan(text: string, holding: boolean): Scan {
     let redacted = ''
+    let replaced: string | undefined
     let index = 0
     while (index < text.length) {
       const candidates = this.#byFirst.get(text.charAt(index)) ?? []
       if (holding && candidates.some(({ value }) => value.length > text.length - index && value.startsWith(text.slice(index)))) {
-        return { text: redacted, held: text.slice(index) }
+        return { text: redacted, held: text.slice(index), ...(replaced === undefined ? {} : { replaced }) }
       }
       const found = candidates.find(({ value }) => text.startsWith(value, index))
       const placeholder = this.#placeholderAt(text, index)
       if (found !== undefined && found.value.length >= (placeholder?.length ?? 0)) {
         redacted += found.placeholder
+        replaced ??= found.placeholder
         index += found.value.length
       } else {
         const kept = placeholder ?? text.charAt(index)
@@ -259,7 +273,7 @@ export class Redactor {
         index += kept.length
       }
     }
-    return { text: redacted, held: '' }
+    return { text: redacted, held: '', ...(replaced === undefined ? {} : { replaced }) }
   }
 
   #placeholderAt(text: string, index: number): string | undefined {

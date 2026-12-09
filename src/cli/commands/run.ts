@@ -200,6 +200,7 @@ export async function planRun(parsed: PlanArguments, dependencies: CliDependenci
   if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
   if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
   if (parsed.flag('watch') && parsed.flag('update-snapshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-snapshots.')
+  refuseBaselineUpdate(parsed, dependencies.env)
   const recording = recordingOverride(parsed.value('record'), config?.recording)
   const runFolder = parsed.value('output') ?? defaultRunFolder(new Date())
   const outputDir = resolve(cwd, runFolder)
@@ -235,6 +236,16 @@ function strictOption(parsed: Parsed): { strict?: boolean } {
   if (parsed.flag('strict') && parsed.flag('no-strict')) throw new UsageError('Use --strict or --no-strict, not both.')
   if (parsed.flag('strict')) return { strict: true }
   return parsed.flag('no-strict') ? { strict: false } : {}
+}
+
+// Coding agents and CI must not overwrite snapshot or screenshot baselines to make a run pass.
+function refuseBaselineUpdate(parsed: PlanArguments, env: CliDependencies['env']): void {
+  const flags = (['update-screenshots', 'update-snapshots'] as const).filter((name) => parsed.flag(name))
+  if (flags.length === 0) return
+  const who = isCodingAgent(env) || parsed.flag('agent') ? 'a coding agent' : isContinuousIntegration(env) ? 'CI' : undefined
+  if (who === undefined) return
+  const named = listWords(flags.map((name) => `--${name}`), 'and')
+  throw new UsageError(`${named} cannot run from ${who}: baselines must not be overwritten to make a run pass. A person must run it locally in a terminal.`)
 }
 
 function readCount(flagName: string, value: string | undefined, least?: number, most?: number): number | undefined {

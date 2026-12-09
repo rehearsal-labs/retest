@@ -460,15 +460,15 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   removeRoutesIn?(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval>
   /**
-   * For verify: tells of each POST, PUT, PATCH or DELETE fetch or XHR the page sends to its own origin, and, once it was
-   * routed, whether a route of the test answered it. Returns a function that stops.
+   * For verify: tells of each same-site POST, PUT, PATCH or DELETE fetch or XHR the page sends, whether a route of the
+   * test answered it once routed, and optionally its response status once known. Returns a function that stops.
    */
-  onWriteRequest?(listener: (sent: WriteRequest, routed: () => boolean) => void): () => void
+  onWriteRequest?(listener: (sent: WriteRequest, routed: () => boolean, status?: () => number | undefined) => void): () => void
   /**
-   * For verify's network-fail mutant: answers each fetch or XHR of the page like `request`, whatever its query, with
-   * status 500 and `{"error":"retest-mutant"}` while `fails()` says so, so none reaches the app.
+   * For verify's network-fail mutant: answers fetch or XHR requests of the page like `request`, whatever its query, with
+   * status 500 and `{"error":"retest-mutant"}` while `fails` says so (matching `request.occurrence` when set), so none reaches the app.
    */
-  failRequests?(request: WriteRequest, fails: () => boolean, timeoutMs: number): Promise<RequestResult>
+  failRequests?(request: WriteRequest, fails: (count?: number) => boolean, timeoutMs: number): Promise<RequestResult>
   /**
    * Waits set up before their action, as `page.waitForEvent()` sets them up, a capability of the Playwright driver:
    * the page arms for its next dialog, popup, file picker or download the moment such a wait arrives, before
@@ -660,8 +660,8 @@ export type Gesture =
   | { readonly kind: 'tap'; readonly locator?: LocatorRecipe }
   | { readonly kind: 'swipe'; readonly locator?: LocatorRecipe; readonly direction: 'up' | 'down' | 'left' | 'right' }
 
-/** A request a page sent that may write: its method, its address's origin, and its pathname with each id written `:id`. */
-export type WriteRequest = { readonly method: string; readonly origin: string; readonly path: string }
+/** A request a page sent that may write: its method, its address's origin, its pathname with each id written `:id`, and optionally which 1-based occurrence to fail. */
+export type WriteRequest = { readonly method: string; readonly origin: string; readonly path: string; readonly occurrence?: number }
 
 /** A request's answer: done, or the failure that says why not. */
 export type RequestResult = { readonly ok: true } | { readonly ok: false; readonly failure: Failure }

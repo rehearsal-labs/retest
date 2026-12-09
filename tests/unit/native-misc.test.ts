@@ -1032,6 +1032,28 @@ describe('native locators', () => {
     assert.equal(nativeAriaSnapshot(tree.root, 'android'), ['- textbox "Task title"', '- textbox "Task title": Buy milk', '- textbox "Task title": Task title'].join('\n'))
   })
 
+  test('native ARIA snapshots quote literal /.../ text values so they are never read back as live RegExps', () => {
+    const desk = macos([
+      macElement('StaticText', { value: '/api/' }),
+      macElement('StaticText', { value: '/.*/' }),
+      macElement('StaticText', { value: '/api/v1' }),
+    ].join(''))
+    const shown = nativeAriaSnapshot(desk.root, 'macos')
+    assert.equal(shown, [
+      '- generic "TaskDesk":',
+      '  - text: "/api/"',
+      '  - text: "/.*/"',
+      '  - text: /api/v1',
+    ].join('\n'))
+    const changed = macos([
+      macElement('StaticText', { value: '/api/' }),
+      macElement('StaticText', { value: 'anything' }),
+      macElement('StaticText', { value: '/api/v1' }),
+    ].join(''))
+    assert.equal(ariaMatches(ariaLines(shown), ariaLines(shown)), true)
+    assert.equal(ariaMatches(ariaLines(shown), ariaLines(nativeAriaSnapshot(changed.root, 'macos'))), false)
+  })
+
   test('an iOS field\'s value equal to its placeholder cannot be told from an empty field; a static text has no value', () => {
     const phone = ios(iosElement('TextField', { name: 'title', label: '', value: 'Title', placeholderValue: 'Title' }) + iosElement('StaticText', { name: 'id', label: 'task-1', value: 'task-1' }) + iosElement('TextField', { name: 'note', label: '', value: 'Buy milk', placeholderValue: 'Note' }))
     const [, title, id, note] = phone.elements

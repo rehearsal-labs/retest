@@ -134,7 +134,7 @@ export class AppPage implements Page<true> {
     return this.#locator(textRecipe('title', text, options))
   }
 
-  locator(selector: string | NativeLocatorStep, options?: unknown): AppLocator {
+  locator(selector: string | NativeLocatorStep<'android'>, options?: unknown): AppLocator {
     return withOptions(this.#locator(locatorArgumentRecipe(selector)), options)
   }
 
@@ -517,7 +517,7 @@ export class AppLocator implements Locator<true> {
     return this.#inside(textRecipe('title', text, options))
   }
 
-  locator(selector: string | NativeLocatorStep, options?: unknown): AppLocator {
+  locator(selector: string | NativeLocatorStep<'android'>, options?: unknown): AppLocator {
     return withOptions(this.#inside(locatorArgumentRecipe(selector)), options)
   }
 
@@ -997,9 +997,10 @@ function stepRecipe(step: Record<string, unknown>, written: Record<string, unkno
       return unknownKey(['role', 'name', 'exact', 'ignoreCase']) ?? roleRecipe(rest['role'], definedOptions({ name: rest['name'], exact: rest['exact'], ignoreCase: rest['ignoreCase'] }))
     case 'label':
     case 'text':
+    case 'placeholder':
       return unknownKey(['text', 'exact', 'ignoreCase']) ?? textRecipe(by, rest['text'], definedOptions({ exact: rest['exact'], ignoreCase: rest['ignoreCase'] }))
     default:
-      return { problem: `locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received ${formatValue(written)}.` }
+      return { problem: `locator() takes a CSS selector, or on a native app a step by testId, role, label, text or placeholder, received ${formatValue(written)}.` }
   }
 }
 

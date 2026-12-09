@@ -91,7 +91,7 @@ function yamlValue(text: string): string {
 
 function needsQuotes(text: string): boolean {
   const read = text.replace(placeholder, 'x')
-  if (read === '' || !Number.isNaN(Number(read)) || plainWords.has(read.toLowerCase()) || /^[-+]?\.(inf|nan)$/i.test(read)) return true
+  if (read === '' || !Number.isNaN(Number(read)) || plainWords.has(read.toLowerCase()) || /^[-+]?\.(inf|nan)$/i.test(read) || /^\/.*\/$/.test(read)) return true
   return /^\s|\s$|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|^-|[\n:](\s|$)|\s#|[\n\r]|^[&*\],?!>|@"'#%[]|[{}`]/.test(read)
 }
 

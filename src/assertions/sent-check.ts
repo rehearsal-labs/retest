@@ -50,6 +50,11 @@ function matchingRequests(match: SentMatch, look: SentLook): SentRequest[] {
   return (look.requests ?? []).filter((request) => unmetParts(match, request, look.baseUrl).length === 0)
 }
 
+/** How many requests of a look meet every part `match` names. */
+export function sentMatchCount(match: SentMatch, look: SentLook): number {
+  return matchingRequests(match, look).length
+}
+
 /**
  * Whether a look already decides the check: more matches than `times` never fall, and a negation judges the requests
  * sent so far, once a request it may match by its answer's status or headers has its answer.
@@ -137,7 +142,19 @@ function urlMatches(url: SentMatch['url'], sent: string, baseUrl: string | undef
 }
 
 const placeholders = /\{\{[^{}]+\}\}/g
-const globOf = (url: string): string => url.replaceAll(placeholders, (placeholder) => placeholder.replaceAll(/[{}]/g, '\\$&'))
+const pathEncoded = /[\x00-\x20"<>`\x7f-\u{10ffff}]/gu
+const placeholderEncoded = /[\x00-\x20"#<>?`{}\x7f-\u{10ffff}]/gu
+const encodePath = (text: string): string => text.replaceAll(pathEncoded, (character) => encodeURIComponent(character))
+const encodePlaceholder = (placeholder: string): string => placeholder.replaceAll(placeholderEncoded, (character) => encodeURIComponent(character))
+
+function globOf(url: string): string {
+  const withPlaceholders = url.replaceAll(placeholders, encodePlaceholder)
+  if (withPlaceholders.startsWith('/') || withPlaceholders.startsWith('*')) return encodePath(withPlaceholders)
+  const scheme = withPlaceholders.indexOf('://')
+  if (scheme === -1) return encodePath(withPlaceholders)
+  const slash = withPlaceholders.indexOf('/', scheme + 3)
+  return slash === -1 ? withPlaceholders : `${withPlaceholders.slice(0, slash)}${encodePath(withPlaceholders.slice(slash))}`
+}
 
 function bodyMatches(body: NonNullable<SentMatch['body']>, sent: string | undefined): boolean {
   if (sent === undefined) return false

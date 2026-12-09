@@ -5,7 +5,7 @@ After this page you can run Retest programmatically from Node.js, enforce parent
 ## Package entry points
 
 - `retest`: test authoring API (`test`, `expect`, `secret`, `inbox`, `defineConfig`, browser helpers, `EvaluatorFactory`, `OptionChoice`, `ScrollDelta`, `SecretContext`, `InboxContext`, `InboxMessage`).
-- `retest/runner`: `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `Shard`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
+- `retest/runner`: `runFiles`, `verifyFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `VerifyOptions`, `VerifyResult`, `VerifyTest`, `VerifyMutant`, `VerifyMutantName`, `VerifyOutcome`, `Shard`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
 - `retest/protocol`: event/result/command/failure types and schemas, `parse`, `testId`, `testTitle`, `eventSchemaUrl`, `resultSchemaUrl`, `eventsFile`, `resultFile`, `logsFolder`, `formatSessionId`, `testWarning`, `isWarned`, `mustCheckRule`, `rawAccessUsed`, `passedWithRawAccess`.
 - `retest/agent`: `AgentHost` and `AgentSession` for browser automation without test files.
 - `retest/playwright`: Playwright compatibility entry used by `--playwright`.
@@ -90,6 +90,20 @@ if (held !== undefined) {
 ```
 
 `runLine` executes one test line in a fresh test-file process under Retest's rules (except a line with no check is allowed) and returns `{ status, failure, steps, looks, events }`. Call `held.release()` to close the browser, context, routes, sessions and managed app server.
+
+## Verify tests from code (`verifyFiles`)
+
+`verifyFiles(options, reporters?)` proves that passing tests fail when the app breaks. It runs a strict baseline with no retries (passing `reporters`), then runs each cleanly passing test once per applicable mutant under `<outputDir>/mutants/<name>` without retries or reporters:
+
+```ts
+import { verifyFiles } from 'retest/runner'
+
+const verification = await verifyFiles({ ...options, mutations: ['network-fail', 'skip-action'] }, [reporter])
+```
+
+- **`VerifyOptions`:** `RunOptions` without `updateScreenshots`, `updateSnapshots`, `repeatEach` and `shard`, plus optional `mutations?: readonly VerifyMutantName[]` (`'network-fail' | 'skip-action'`; both run when omitted).
+- **`VerifyResult`:** `{ exitCode, durationMs, tests, totals }`, where `totals` holds `{ tests, killed, survived, notApplicable, error }` and `exitCode` is the baseline's exit code when non-zero, `1` when any mutant survived, `2` when any mutant ended `error`, or `0`.
+- **`VerifyTest` and `VerifyMutant`:** each test entry carries `testId`, `name`, `location`, `describePath?`, `variant?`, `baseline` (`'passed' | 'failed' | 'error' | 'warned'`), `warning?`, `raw?`, and `mutants` (`{ name, outcome, subject?, durationMs?, message? }` with `VerifyOutcome` `'killed' | 'survived' | 'not_applicable' | 'error'`). See [Verify tests](../verify.md).
 
 ## Standalone agent sessions (`AgentHost`)
 

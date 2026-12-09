@@ -431,9 +431,9 @@ function environment(tmp: string, extra: Readonly<Record<string, string>>): Node
   return { ...env, ...extra }
 }
 
-// The variables a GitHub Actions job sets that make `retest run` print annotations and add a table to the job's
-// summary. A check that tests that output names them itself, with a summary file of its own.
-const jobVariables = ['GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'GITHUB_WORKSPACE']
+// The variables a CI job sets that change `retest run` defaults (forbidOnly, baseline updates, GitHub annotations
+// and summary). A check that tests CI output or guards names them itself.
+const jobVariables = ['CI', 'GITHUB_ACTIONS', 'GITHUB_STEP_SUMMARY', 'GITHUB_WORKSPACE']
 
 /**
  * This process's environment without the variables of the GitHub Actions job running the checks, for each Retest

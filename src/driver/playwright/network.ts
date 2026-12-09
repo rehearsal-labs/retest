@@ -161,38 +161,89 @@ export function removeRoutesIn(session: PageSession, scope: RouteScope, pattern:
 }
 
 /**
- * For verify: tells of each POST, PUT, PATCH or DELETE fetch or XHR the page sends to the origin its main frame shows,
- * and, once it was routed, whether a route of the test answered it. A redirect's later hops are the same request, and
+ * For verify: tells of each same-site POST, PUT, PATCH or DELETE fetch or XHR the page sends, whether a route of the
+ * test answered it once routed, and its response status once known. A redirect's later hops are the same request, and
  * are not told again.
  */
-export function onWriteRequest(session: PageSession, listener: (sent: WriteRequest, routed: () => boolean) => void): () => void {
+export function onWriteRequest(session: PageSession, listener: (sent: WriteRequest, routed: () => boolean, status?: () => number | undefined) => void): () => void {
   const heard = (request: Request): void => {
     const sent = writeOf(request)
-    if (sent !== undefined && request.redirectedFrom() === null && sent.origin === URL.parse(session.page.url())?.origin) listener(sent, () => markOf(session.page, session.context, request) !== undefined)
+    if (sent !== undefined && request.redirectedFrom() === null && sameSiteApi(sent.origin, session.page.url())) {
+      listener(sent, () => markOf(session.page, session.context, request) !== undefined, () => request.existingResponse()?.status())
+    }
   }
   session.page.on('request', heard)
   return () => void session.page.off('request', heard)
 }
 
 /**
- * For verify's network-fail mutant: a route of the page's browser context, under every route of the test, answers each
- * fetch or XHR of this page like `failed`, whatever its query, with status 500 and the mutant's JSON while `fails()` says
- * so. The request never reaches the app; any other goes on as it would.
+ * For verify's network-fail mutant: a route of the page's browser context, under every route of the test, answers fetch
+ * or XHR requests of this page like `failed`, whatever the query, with status 500 and the mutant's JSON while `fails`
+ * says so (fulfilling only `failed.occurrence` when set). The failed request never reaches the app; any other goes on.
  */
-export function failRequests(session: PageSession, failed: WriteRequest, fails: () => boolean, timeoutMs: number): Promise<RequestResult> {
+export function failRequests(session: PageSession, failed: WriteRequest, fails: (count?: number) => boolean, timeoutMs: number): Promise<RequestResult> {
   const like = (sent: WriteRequest | undefined): boolean => sent?.method === failed.method && sent.origin === failed.origin && sent.path === failed.path
+  let count = 0
   return changeRoutes(session, timeoutMs, async (bound) => {
-    await bound(session.context.route((url) => url.origin === failed.origin, (route, request) => (like(writeOf(request)) && frameOf(request)?.page() === session.page && fails() ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"retest-mutant"}' }) : route.fallback())))
+    await bound(session.context.route((url) => url.origin === failed.origin, (route, request) => {
+      if (!like(writeOf(request)) || frameOf(request)?.page() !== session.page || !fails(count + 1)) return route.fallback()
+      count += 1
+      if (failed.occurrence !== undefined && count !== failed.occurrence) return route.fallback()
+      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"retest-mutant"}' })
+    }))
     return { ok: true as const }
   })
 }
 
+const uuidSegment = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const hexIdSegment = /^(?=.*\d)(?=.*[a-f])[0-9a-f]{8,}$/i
+const plainWordSegment = /^[a-z]+(?:[-_][a-z]+)*$/
+const multiPartPublicSuffixes: ReadonlySet<string> = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'co.jp', 'ne.jp', 'or.jp', 'co.za', 'co.in', 'co.kr',
+  'com.br', 'com.cn', 'com.hk', 'com.mx', 'com.sg', 'com.tw',
+])
+
+/**
+ * Whether a URL path segment looks like a record id or token rather than a static REST resource name.
+ * Preserves numeric, UUID, JWT, hex and opaque token normalization without collapsing plain hyphenated words.
+ */
+export function isIdSegment(segment: string): boolean {
+  if (/^\d+$/.test(segment) || uuidSegment.test(segment) || hexIdSegment.test(segment)) return true
+  return isTokenSegment(segment) && !plainWordSegment.test(segment)
+}
+
+/**
+ * Whether a request origin belongs to the same site as `pageUrl`: same origin, same host on another port (such as
+ * `localhost:3000` -> `localhost:4000`), or sibling subdomains sharing a registrable domain (`app.example.com` ->
+ * `api.example.com`).
+ */
+export function sameSiteApi(sentOrigin: string, pageUrl: string): boolean {
+  const sent = URL.parse(sentOrigin)
+  const page = URL.parse(pageUrl)
+  if (sent === null || page === null) return false
+  if (sent.origin !== 'null' && sent.origin === page.origin) return true
+  if (sent.hostname !== '' && sent.hostname === page.hostname) return true
+  const sentSite = siteOf(sent.hostname)
+  return sentSite !== undefined && sentSite === siteOf(page.hostname)
+}
+
+function siteOf(host: string): string | undefined {
+  if (host === '' || host.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(host)) return undefined
+  const labels = host.replace(/\.$/, '').split('.')
+  if (labels.length < 2) return undefined
+  const lastTwo = labels.slice(-2).join('.')
+  if (multiPartPublicSuffixes.has(lastTwo)) return labels.length >= 3 ? labels.slice(-3).join('.') : undefined
+  return lastTwo
+}
+
 // A request that may write, by its method, origin and path, each id in the path written `:id` so the record the first
-// run made matches the one a later run makes (`isTokenSegment`).
+// run made matches the one a later run makes (`isIdSegment`).
 function writeOf(request: Request): WriteRequest | undefined {
   const address = URL.parse(request.url())
   if (address === null || !['fetch', 'xhr'].includes(request.resourceType()) || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) return undefined
-  return { method: request.method(), origin: address.origin, path: address.pathname.split('/').map((segment) => (/^\d+$/.test(segment) || isTokenSegment(segment) ? ':id' : segment)).join('/') }
+  return { method: request.method(), origin: address.origin, path: address.pathname.split('/').map((segment) => (isIdSegment(segment) ? ':id' : segment)).join('/') }
 }
 
 /**

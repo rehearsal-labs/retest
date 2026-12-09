@@ -739,6 +739,29 @@ describe('redaction', () => {
       const slow = { class: 'timeout' as const, message: 'slow' }
       assert.equal(new Redactor().redactFailure(slow), slow)
     })
+
+    test('redacts Basic auth base64 tokens carrying a registered secret, with no false positives', () => {
+      const redactor = taught({ password: 'hunter2', short: 'pass' })
+      // "bob:hunter2" shifts base64 byte alignment so base64("hunter2") is not even a substring.
+      const bob = Buffer.from('bob:hunter2').toString('base64')
+      const alice = Buffer.from('alice:hunter2').toString('base64')
+      const guest = Buffer.from('alice:guest').toString('base64')
+      const placeholderOnly = Buffer.from('alice:{{short}}').toString('base64')
+      assert.equal(bob.includes(Buffer.from('hunter2').toString('base64')), false)
+      assert.equal(redactor.redact(`Basic ${bob}`), 'Basic {{password}}')
+      assert.equal(redactor.redact(`Authorization: Basic ${alice}`), 'Authorization: Basic {{password}}')
+      assert.equal(redactor.redact(`basic ${bob}`), 'basic {{password}}')
+      assert.equal(redactor.redact(`{"authorization":"Basic ${alice}"}`), '{"authorization":"Basic {{password}}"}')
+      assert.equal(redactor.redact(`Basic ${guest}`), `Basic ${guest}`, 'a Basic token with no secret stays untouched')
+      assert.equal(redactor.redact(`Basic ${placeholderOnly}`), `Basic ${placeholderOnly}`, 'a placeholder is not treated as a secret')
+      assert.equal(redactor.redact(redactor.redact(`Basic ${bob}`)), 'Basic {{password}}', 'idempotent')
+      const look = redactor.redactPageLook({
+        url: 'https://app.test/',
+        title: 'App',
+        requests: [{ method: 'GET', url: 'https://app.test/api', headers: { authorization: `Basic ${bob}` }, status: 200 }],
+      })
+      assert.equal(look.requests?.[0]?.headers['authorization'], 'Basic {{password}}')
+    })
   })
 
   describe('a look at the page', () => {

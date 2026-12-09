@@ -10,7 +10,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
-import { mcpCommandWith } from '../../src/cli/commands/mcp.ts'
+import { commandAnswer, mcpCommand, mcpCommandWith } from '../../src/cli/commands/mcp.ts'
 import { sessionCommandWith } from '../../src/cli/commands/session.ts'
 import { CliError, UsageError } from '../../src/cli/errors.ts'
 import { readTopic, topicNames } from '../../src/cli/init/skill.ts'
@@ -185,8 +185,26 @@ describe('retest mcp', () => {
     assert.deepEqual([served.clients, served.calls], [[], []])
   })
 
-  test('it takes no arguments but its options', async () => {
+  test('it takes no arguments but its options, and its description clarifies score with url reads no config', async () => {
     await assert.rejects(start(project(), ['serve']).done, (error: unknown) => error instanceof UsageError && /mcp takes no arguments, and received serve\./.test(error.message))
+    assert.ok(mcpCommand.description.includes('score with url reads no config.'))
+  })
+
+  test('commandAnswer keeps JSON valid when stderr is non-empty and marks empty stdout as an error', () => {
+    assert.deepEqual(commandAnswer('{"exitCode":0}\n', ''), { ok: true, text: '{"exitCode":0}' })
+    const withErrors = commandAnswer('{"exitCode":2,"tests":[]}\n', 'error: Could not load a.retest.ts\nerror: Could not load b.retest.ts\n')
+    assert.equal(withErrors.ok, true)
+    assert.deepEqual(JSON.parse(withErrors.text), {
+      exitCode: 2,
+      tests: [],
+      errors: ['error: Could not load a.retest.ts', 'error: Could not load b.retest.ts'],
+    })
+    assert.deepEqual(commandAnswer('', 'error: Retest could not score the tests: boom\n'), {
+      ok: false,
+      text: 'error: Retest could not score the tests: boom',
+    })
+    assert.deepEqual(commandAnswer('   \n', ''), { ok: false, text: 'Command produced no output.' })
+    assert.deepEqual(commandAnswer('plain text\n', 'warning line\n'), { ok: true, text: 'plain text\nwarning line' })
   })
 })
 
@@ -694,6 +712,8 @@ describe('the tools', () => {
         properties: {
           url: { type: 'string', description: 'The address of the page, such as http://localhost:3000/notes. Give url or files, not both.' },
           files: { type: 'array', items: { type: 'string' }, description: 'The test files to grade, as paths from the folder the server started in, such as tests/notes.retest.ts. An empty list grades every test file.' },
+          playwright: { type: 'boolean', description: 'true scores Playwright test files, as retest score --playwright does.' },
+          minScore: { type: 'integer', minimum: 0, description: 'Whole number from 0 to 100. Sets exitCode to 1 when the score is below it, as retest score --min-score does.' },
         },
         additionalProperties: false,
       },
@@ -774,6 +794,8 @@ describe('the tools', () => {
       ['verify', { mutations: ['network-down'] }, 'mutations[0]:'],
       ['verify', { files: 'tests/notes.retest.ts' }, 'files:'],
       ['score', { files: 'tests/notes.retest.ts' }, 'files:'],
+      ['score', { minScore: -1 }, 'minScore:'],
+      ['score', { minScore: 1.5 }, 'minScore:'],
     ]
     for (const [tool, args, words] of cases) {
       const served = await initialized()
@@ -792,12 +814,12 @@ describe('the tools', () => {
     }
     const served = await initialized({ configProblem: 'No retest.config.ts here.', runCommand })
     const verified = await callTool(served, 1, 'verify', { files: ['tests/notes.retest.ts:12', '-odd.retest.ts'], playwright: true, mutations: ['skip-action'] })
-    const scored = await callTool(served, 2, 'score', { url: 'http://localhost:3000/notes' })
-    await callTool(served, 3, 'score', { files: ['tests/notes.retest.ts', '-odd.retest.ts'] })
+    const scored = await callTool(served, 2, 'score', { url: 'http://localhost:3000/notes', minScore: 80 })
+    await callTool(served, 3, 'score', { files: ['tests/notes.retest.ts', '-odd.retest.ts'], playwright: true, minScore: 90 })
     assert.deepEqual(ran, [
       { command: 'verify', args: ['tests/notes.retest.ts:12', './-odd.retest.ts', '--playwright', '--mutations=skip-action'] },
-      { command: 'score', args: ['http://localhost:3000/notes'], noConfig: true },
-      { command: 'score', args: ['tests/notes.retest.ts', './-odd.retest.ts'] },
+      { command: 'score', args: ['http://localhost:3000/notes', '--min-score=80'], noConfig: true },
+      { command: 'score', args: ['tests/notes.retest.ts', './-odd.retest.ts', '--playwright', '--min-score=90'] },
     ])
     assert.deepEqual([verified.text, verified.isError], ['{"exitCode":1}', false])
     assert.deepEqual([scored.text, scored.isError], ['Retest could not score http://localhost:3000/notes: the page did not open.', true])

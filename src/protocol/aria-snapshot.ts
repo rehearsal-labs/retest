@@ -13,6 +13,7 @@ const linePattern = new RegExp(String.raw`^(\s*- )('(?:[^']|'')*'|[a-z]+ \/${sou
 const namePattern = new RegExp(String.raw`^([a-z]+ )\/(${source})\/(.*)$`)
 const quotedName = /^([a-z]+ )("(?:\\.|[^"\\])*")(.*)$/
 const textPattern = new RegExp(String.raw`^(: )\/(${source})\/()$`)
+const quotedText = /^: ("(?:\\.|[^"\\])*")$/
 const shownText = /^(: )(.+)()$/
 
 /** How many characters of a check's values a record keeps: a whole page's ARIA tree, so its diff reaches the difference. */
@@ -54,16 +55,32 @@ export function ariaMatches(expected: readonly string[], received: readonly stri
 }
 
 /**
- * The tree's lines as a diff shows them: a line that a line of the snapshot with a pattern matches, each used once and in
- * order, is written as the snapshot wrote it, so the diff marks only the lines that differ.
+ * Quotes unquoted `: /.../` text values before writing an ARIA baseline, so literal page text that looks like
+ * a RegExp is never read back as a live pattern. Property lines such as `- /url: /api/` stay as they are.
+ */
+export function quoteAriaBaseline(tree: string): string {
+  return tree.split('\n').map(quoteAriaLine).join('\n')
+}
+
+function quoteAriaLine(line: string): string {
+  const [, lead, rawKey, rest] = linePattern.exec(line) ?? []
+  if (lead === undefined || rawKey === undefined || rest === undefined) return line
+  const key = /^'.*'$/.test(rawKey) ? rawKey.slice(1, -1).replaceAll("''", "'") : rawKey
+  if (key.startsWith('/') || !/^: \/.*\/$/.test(rest)) return line
+  return `${lead}${rawKey}: ${JSON.stringify(rest.slice(2))}`
+}
+
+/**
+ * The tree's lines as a diff shows them: a line that a line of the snapshot with a pattern or a quoted text matches,
+ * each used once and in order, is written as the snapshot wrote it, so the diff marks only the lines that differ.
  */
 export function ariaShown(expected: readonly string[], received: readonly string[]): string {
-  const patterned = expected.filter((line) => patternsOf(line).length > 0)
+  const flexible = expected.filter((line) => patternsOf(line).length > 0 || isQuotedTextLine(line))
   let next = 0
   return received.map((line) => {
-    const at = patterned.findIndex((written, index) => index >= next && lineMatches(written, line))
+    const at = flexible.findIndex((written, index) => index >= next && lineMatches(written, line))
     next = at === -1 ? next : at + 1
-    return patterned[at] ?? line
+    return flexible[at] ?? line
   }).join('\n')
 }
 
@@ -94,7 +111,32 @@ function lineMatches(expected: string, received: string): boolean {
   const got = lineParts(received)
   if (want === undefined || got === undefined || want.lead !== got.lead || !partMatches(want.key, got.key, namePattern, quotedName)) return false
   // A property's line, such as `/url:`, holds no pattern.
-  return want.key.startsWith('/') ? want.rest === got.rest : partMatches(want.rest, got.rest, textPattern, shownText)
+  return want.key.startsWith('/') ? want.rest === got.rest : textMatches(want.rest, got.rest)
+}
+
+function textMatches(want: string, got: string): boolean {
+  if (partMatches(want, got, textPattern, shownText)) return true
+  const [, quoted] = quotedText.exec(want) ?? []
+  const [, , shown] = shownText.exec(got) ?? []
+  if (quoted === undefined || shown === undefined) return false
+  const expected = parseText(quoted)
+  const received = parseText(shown)
+  return expected !== undefined && expected === received
+}
+
+function parseText(text: string): string | undefined {
+  if (!text.startsWith('"')) return text
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === 'string' ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isQuotedTextLine(line: string): boolean {
+  const parts = lineParts(line)
+  return parts !== undefined && !parts.key.startsWith('/') && quotedText.test(parts.rest)
 }
 
 // A key, or what follows it, that is the same, or that the snapshot wrote as `/pattern/` where the tree's text matches it.
