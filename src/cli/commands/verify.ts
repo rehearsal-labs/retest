@@ -12,7 +12,7 @@ import { listWords } from '../../shared/list-words.ts'
 import { flag, parseArguments, value } from '../arguments.ts'
 import { UsageError } from '../errors.ts'
 import { selectionOptions } from '../selection.ts'
-import { endProjectHolder, planFromArguments, runPlanOptions } from './run.ts'
+import { endProjectHolder, planRun, runPlanOptions } from './run.ts'
 
 const options = {
   ...runPlanOptions,
@@ -38,8 +38,7 @@ export const verifyCommand: Command = {
     const parsed = parseArguments(options, args)
     if (parsed.flag('json') && parsed.flag('agent')) throw new UsageError('--json prints the result alone, so it cannot go with --agent.')
     const mutations = readMutations(parsed.value('mutations'))
-    // `run`'s plan reads `run`'s own flags: verify's two are taken out first.
-    const plan = await planFromArguments(args.filter((arg, index) => arg !== '--json' && !arg.startsWith('--mutations') && args[index - 1] !== '--mutations'), dependencies)
+    const plan = await planRun(parsed, dependencies)
     if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
     let baseline: RunResult | undefined
     const { verifyFiles } = await import('../../runner/verify.ts')

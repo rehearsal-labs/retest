@@ -15,18 +15,18 @@ npx retest verify --mutations network-fail     # one mutant
 npx retest verify --playwright tests/notes.spec.ts --browser chromium --base-url http://127.0.0.1:4173
 ```
 
-First it runs the tests as `retest run` does, strict. A test that failed, or passed with a rule's warning, is reported as it is and gets no mutants. Fix it with `retest run` first.
+First it runs the tests as `retest run` does, strict and with no retry. A test that failed, or passed with a rule's warning, is reported as it is and gets no mutants. Fix it with `retest run` first.
 
 Then each test that passed cleanly runs again once for each mutant. Each of these runs is a whole attempt with its own hooks, a fresh browser context and no retry. It is never a result of your run: the run folder's `result.json` holds the first run only, and the mutants' runs go in its `mutants` folder.
 
 ## The two mutants
 
-- `network-fail` takes the last write request the test sent: a `fetch` or XHR `POST`, `PUT`, `PATCH` or `DELETE` to the page's own origin, sent while the test body ran. Every request with the same method and path then gets `500` with `{"error":"retest-mutant"}`, and none reaches your server. The query is ignored.
-- `skip-action` takes the last input step with at least one check after it: a click (double click and tap too), fill (typing and clear too), press, check, uncheck, select or drag. That step returns at once and sends nothing to the page.
+- `network-fail` takes the last write request the test sent: a `fetch` or XHR `POST`, `PUT`, `PATCH` or `DELETE` to the page's own origin, sent while the test body ran. A request one of the test's own routes answered does not count. Each request the test's page sends with the same method, origin and path then gets `500` with `{"error":"retest-mutant"}`, and none reaches your server. The query is ignored, and a path segment that is a number, an id or a token counts as `:id`, so `/api/notes/41` and `/api/notes/42` are the same request.
+- `skip-action` takes the last input step with at least one check after it: a click (double click and tap too), fill (typing and clear too), press, check, uncheck, select or drag. A key held down or let up alone is not a step. That step returns at once and sends nothing to the page, and only when the step at its place is on the same line as in the first run.
 
 Steps in hooks and fixtures never count. A test with nothing for a mutant to break says `not_applicable` for it, such as a test that only reads a page.
 
-Each check waits less while a mutant runs: three times the longest wait a check needed in the first run, at least 1 second, at most your `assertion` timeout. A killed mutant fails in a second or two instead of waiting out your timeout. A check with its own `timeout` keeps it.
+Each check waits less while a mutant runs: three times the longest wait a check, a poll or an inbox read needed in the first run, at least 1 second, at most your `assertion` timeout. A killed mutant fails in a second or two instead of waiting out your timeout. A check with its own `timeout` keeps it.
 
 ## Read a survivor
 
@@ -42,16 +42,36 @@ The test saved a note and passed while the server refused it. Its checks read on
 
 A `skip-action` survivor means the step changed nothing the test checked. Its checks read text that was there before the step.
 
+## Read an error
+
+```text
+error tests/notes.retest.ts:23 throws when the save did not arrive
+  mutant: network-fail (POST /notes/api/inbox)
+  no verdict: the test failed in a way a broken app cannot cause: test_error, Error: The save did not arrive.
+  next: npx retest inspect .retest/runs/2026-12-09T01-05-54.017Z/mutants/network-fail, then verify again
+```
+
+A mutant is killed only when it acted and the test then failed a check, or a step could not find, act on or wait for its element. It survived only when it acted and the test passed. Anything else is an error with no verdict, and one line says why:
+
+- The mutant never acted: the test sent no such request, or another step stood at the skipped step's place.
+- The test failed in a hook, or before the mutant acted, such as on data the first run left.
+- The test failed in a way a broken app cannot cause, such as an error it threw itself. Use a check instead, so a broken app fails it.
+
+Open the mutant's run with `retest inspect`, make the test do the same each time, and verify again.
+
 `--json` prints the result as one JSON document: each test with its `testId`, `name`, `location`, `describePath` and `variant`, its baseline, and each mutant with its `outcome`.
 
 ## Exit codes
 
 - `0`: every mutant was killed or not applicable, and every test passed its first run.
 - `1`: a mutant survived, or a test failed its first run.
-- `2`: as for `retest run`, a rule's warning included, or a mutant's run ended in an error.
+- `2`: as for `retest run`, a rule's warning included, or a mutant with no verdict when none survived.
 
 ## What it cannot tell you
 
-- A test on an app that keeps data between runs can survive because the first run's data is still there. Give each attempt data of its own, such as a note with a random name.
+- A test on an app that keeps data between runs can survive, or be killed, because of the first run's data. Give each attempt data of its own, such as a note with a random name.
 - It breaks only the last write request and the last input step. A hollow check on an earlier one goes unseen.
+- A request sent after the save, such as an error report or a page view, becomes the one `network-fail` breaks.
+- An API with one address for reads and writes, such as `POST /graphql`, gets every request to it failed, reads included.
+- Write requests from a popup, and requests a service worker answers, are not seen.
 - It runs on browser targets only. Tests on phone, Mac and Electron targets are left out with one line.
