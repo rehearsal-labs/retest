@@ -52,7 +52,8 @@ function nodesOf(element: NativeElement, platform: NativeKind): (AriaNode | stri
   // A scroll indicator says where a view is scrolled, not what it holds, and its name changes with the content's
   // length: a Mac scroll bar, or an iOS adjustable element that is not an accessibility element.
   if (element.type === 'ScrollBar' || (traits.includes('Adjustable') && element.attributes['accessible'] === 'false')) return []
-  const name = spaced(nameOf(element, platform))
+  // Android names a field that shows its text by that text, so a filled field's name is its hint, apart from its value.
+  const name = spaced(platform === 'android' && fieldTypes.has(element.type) && element.attributes['hintShowing'] === 'false' ? (element.attributes['placeholderValue'] ?? '') : nameOf(element, platform))
   // SwiftUI wraps a section's heading in a container with the trait too, which has no name.
   const role = name !== '' && (traits.includes('Header') || element.attributes['heading'] === 'true') ? 'heading' : nativeAriaRoles[platform][element.type]
   if (role === 'text') return [spaced(readValue(textReading(element, platform)) ?? '')].filter((text) => text !== '')
@@ -61,7 +62,7 @@ function nodesOf(element: NativeElement, platform: NativeKind): (AriaNode | stri
   if (role === undefined && name === '') return held
   const states = role === undefined ? [] : [readValue(checkedReading(element)) === true && 'checked', readValue(enabledReading(element)) === false && 'disabled', readValue(selectedReading(element, platform)) === true && 'selected']
   const key = `${role ?? 'generic'}${name === '' ? '' : ` ${JSON.stringify(name)}`}${states.map((state) => (state === false ? '' : ` [${state}]`)).join('')}`
-  return [{ key, children: held.length === 1 && held[0] === name ? [] : held }]
+  return [{ key, children: held.length === 1 && held[0] === name && !fieldTypes.has(element.type) ? [] : held }]
 }
 
 // A field's value as a person sees it typed, `•••` for a secure field, and nothing for an empty one or one whose value

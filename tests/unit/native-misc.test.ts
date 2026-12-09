@@ -4,6 +4,7 @@ import type { NativeKind, SessionIdentity } from '../../src/driver/contract.ts'
 import type { EvaluationRequest, JudgedEvidence } from '../../src/evaluation/contract.ts'
 import type { CapturedFrame, StartCapture } from '../../src/media/capture.ts'
 import type { FrameFormat } from '../../src/media/protocol.ts'
+import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'
 import type { NativeCaptureSession } from '../../src/native/capture.ts'
 import type { NativeTree } from '../../src/native/locators.ts'
 import type { NativeTools } from '../../src/native/processes.ts'
@@ -27,6 +28,7 @@ import { defaultDiagnosticsPolicy, policyFailure } from '../../src/diagnostics/p
 import { AttemptBudget } from '../../src/diagnostics/session-capture.ts'
 import { defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
 import { freezeNativeScreenshot } from '../../src/evaluation/evidence.ts'
+import { buildTree } from '../../src/native/agent-device/tree.ts'
 import { nativeAriaRoles, nativeAriaSnapshot } from '../../src/native/aria-tree.ts'
 import { nativeCaptureTargetCheck, nativeFrameSource, sessionFrameSource, sessionRecordIdentity, simulatorDisplayFrameSource } from '../../src/native/capture.ts'
 import { grabSimulatorDisplay } from '../../src/native/capture/simulator-display.ts'
@@ -1014,6 +1016,14 @@ describe('native locators', () => {
         assert.ok(role === 'text' || nativeRoleTypes[platform][role]?.includes(type), `${platform} ${type} is ${role}`)
       }
     }
+  })
+
+  test('an Android field filled with text is named by its hint and shows its value, even a value equal to its name', () => {
+    // agent-device labels an Android field by its hint while it is empty and by its text once it is filled.
+    const field = (index: number, text: string): SnapshotNode => ({ index, parentIndex: 0, type: 'android.widget.EditText', label: text === '' ? 'Task title' : text, value: text, placeholder: 'Task title', hintShowing: text === '', enabled: true, visibleToUser: true })
+    const nodes: SnapshotNode[] = [{ index: 0, type: 'android.widget.LinearLayout', visibleToUser: true }, field(1, ''), field(2, 'Buy milk'), field(3, 'Task title')]
+    const { tree } = buildTree({ nodes, truncated: false }, 'android', (text) => text)
+    assert.equal(nativeAriaSnapshot(tree.root, 'android'), ['- textbox "Task title"', '- textbox "Task title": Buy milk', '- textbox "Task title": Task title'].join('\n'))
   })
 
   test('an iOS field\'s value equal to its placeholder cannot be told from an empty field; a static text has no value', () => {

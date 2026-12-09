@@ -149,7 +149,8 @@ Each element type shows under one role, a role `getByRole` finds it by:
 - On Android the tree holds only the app's own elements. The status bar and any window over the app are left out.
 - An element of any other type shows as `generic` with its name. One with no name is left out, and what it holds shows in its place.
 - A scroll indicator is left out, since it shows where a view is scrolled, not what it holds. On iOS that is an adjustable element that is not an accessibility element, and on macOS a ScrollBar.
-- A field shows its value and a secure field shows `•••`. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.
+- A field shows its value and a secure field shows `•••`, even when the value equals the field's name. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.
+- On Android a filled field is named by its hint, since Android labels it by its text: `- textbox "Task title": Buy milk`.
 - A switch or checkbox that is on shows `[checked]`, a disabled control `[disabled]`, and a selected one `[selected]`.
 - A secret typed into a field reads as `{{name}}` in the tree, the baseline and the diff.
 - Only a locator takes it. `expect(app)` has no page form on a phone or Mac app.
