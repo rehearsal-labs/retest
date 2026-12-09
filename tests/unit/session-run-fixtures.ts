@@ -135,7 +135,7 @@ export function runHolder(project: RunProject, options: RunHolderOptions = {}): 
   return { holder, browsers, runs, agentBrowsers: agents.browsers }
 }
 
-/** A run answer whose test failed at its check and whose screen was kept as s1, as both doors read it. */
+/** A run answer whose test failed at its check and whose screen was kept as s1, as `retest run --keep` and `retest mcp` read it. */
 export const keptRunAnswer: RunAnswer = {
   runFolder: '/work/shop/.retest/runs/2026-11-29T10-00-00.000Z',
   exitCode: 1,

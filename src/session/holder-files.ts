@@ -147,7 +147,7 @@ export function appendLog(path: string, line: string): void {
   try {
     appendFileSync(path, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 })
   } catch {
-    // The log is the holder's own notes; losing a line of it changes nothing a door sees.
+    // The log is the holder's own notes; losing a line of it changes nothing a caller sees.
   }
 }
 

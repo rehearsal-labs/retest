@@ -1,18 +1,17 @@
 // Places timestamped frames on a constant-rate video, for the
-// recorder that runs in Retest's own process over Playwright's ffmpeg (decision D37 of the round). Frames arrive
+// recorder that runs in Retest's own process over Playwright's ffmpeg. Frames arrive
 // whenever the page could be read, never on a fixed beat, while a video shows one frame per tick. Each frame stays on
 // screen from its own moment until the next frame's, so the video keeps the timing of the capture. Time zero is the
 // first frame's timestamp; a frame's moment is its timestamp rounded to the nearest tick. A pause longer than the
 // maximum gap is shortened to it, so one long wait, or a frame stamped on another clock, cannot make the video hold one
 // frame for hours; every shortening is reported, so video time still maps back to the run's clock. Placing stays here
-// and never in ffmpeg: probe A3 measured that ffmpeg placing frames by their arrival puts 40 to 60 percent of video
-// frames one tick off.
+// and never in ffmpeg: ffmpeg placing frames by their arrival puts 40 to 60 percent of video frames one tick off.
 
 /**
  * Where a new frame goes. `first` starts the video. `supersedes`: it falls on the same tick as the frame on screen and
  * replaces it. `advances`: the frame on screen fills `repeat` ticks, then the new frame takes over.
  */
-export type Placement = { readonly kind: 'first' } | { readonly kind: 'supersedes' } | { readonly kind: 'advances'; readonly repeat: number }
+type Placement = { readonly kind: 'first' } | { readonly kind: 'supersedes' } | { readonly kind: 'advances'; readonly repeat: number }
 
 /** Where a frame went, and by how many microseconds the pause before it was shortened, zero when it was not. */
 export type Placed = { readonly placement: Placement; readonly shortenedUs: number }
@@ -84,16 +83,6 @@ export class Timeline {
   /** The length of `frames` ticks in whole microseconds. */
   durationUs(frames: number): number {
     return Math.floor((frames * 1_000_000) / this.#fps)
-  }
-
-  /** The most ticks a recording of `durationUs` can fill: every tick it covers, and the last frame's own. */
-  ticksWithin(durationUs: number): number {
-    return Math.floor((durationUs * this.#fps) / 1_000_000) + 1
-  }
-
-  /** The video time, in whole microseconds, at which tick `tick` starts. */
-  tickStartUs(tick: number): number {
-    return this.durationUs(tick)
   }
 
   #tick(timestampUs: number): number {

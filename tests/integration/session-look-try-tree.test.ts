@@ -77,9 +77,9 @@ const treeForm = `<!doctype html><html><head><title>Sign in · Tree test</title>
 <iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
 </main></body></html>`
 
-// The text a look lists, page by page as the review of 0.7.0 found it (A to H): a value holding a quote, a value split
-// across two elements with test ids, the closed parts of a row, text around a link or a strong word, and text no person
-// can see. Each value is made up, at least ten characters, so a part of it would be found too.
+// The text a look lists, page by page: a value holding a quote, a value split across two elements with test ids, the
+// closed parts of a row, text around a link or a strong word, and text no person can see. Each value is made up, at
+// least ten characters, so a part of it would be found too.
 const quoteSecret = 'qu"ote-7Rk2vX9m'
 const splitSecret = ['split-W3n', 'q8Lz-5Tc'] as const
 const rowSecret = 'row-pw-Hn4c8Qz2'
@@ -133,8 +133,8 @@ const signUpPage = `<!doctype html><title>Sign up · Try test</title>
 
 // A field that takes none of the text a fill types, in each engine's own way, as the driver's fill-words test makes it:
 // a beforeinput listener cancels the text where the browser lets it; on Firefox, whose fill is one composition no
-// listener can cancel, the field turns read-only as the composition starts. The run fills Name and the door's try fills
-// Nickname, so on Firefox the try meets a field that is not read-only yet, as the run did.
+// listener can cancel, the field turns read-only as the composition starts. The run fills Name and the session's try
+// fills Nickname, so on Firefox the try meets a field that is not read-only yet, as the run did.
 const refusingPage = `<!doctype html><meta charset="utf-8"><title>Refusing · Try test</title>
 <label>Name <input id="name"></label>
 <label>Nickname <input id="nickname"></label>
@@ -500,7 +500,7 @@ for (const engine of engines) {
       assert.deepEqual(several.ok ? undefined : several.failure.class, 'ambiguous')
     })
 
-    await t.test("a look's part named by its test id reads the attribute the config names, and data-testid with none (C-004)", async (sub) => {
+    await t.test("a look's part named by its test id reads the attribute the config names, and data-testid with none", async (sub) => {
       const page = await newPage(sub)
       const watch = await ScreenWatch.start(page, (text) => text, 10_000)
       sub.after(() => watch.stop())
@@ -516,7 +516,7 @@ for (const engine of engines) {
       assert.equal(unnamed.ok ? undefined : unnamed.failure.class, 'not_found', 'with no attribute a test id is data-testid, which the page does not have')
     })
 
-    await t.test('the look a door prints of the page: the tree and the text, a secret replaced by its name, and why there are no records yet', async (sub) => {
+    await t.test('the look `retest session look` prints of the page: the tree and the text, a secret replaced by its name, and why there are no records yet', async (sub) => {
       const page = await newPage(sub)
       const redactor = new Redactor()
       redactor.learn('email', treeEmail)
@@ -608,7 +608,7 @@ test("a try line on a kept screen uses dblclick, selectOption, setChecked, their
   const checked = await command('retest session try toHaveValue on the secret', ['session', 'try', secretCheck])
   assert.equal(checked.code, 1, `${checked.stdout}${checked.stderr}`)
   assert.match(checked.stdout, /has value "\{\{code\}\}"/, "the secret's value reads as its name")
-  // A read (C-069) answers with what the page shows, redacted when it holds a secret.
+  // A read answers with what the page shows, redacted when it holds a secret.
   const read = await command('retest session try a read', ['session', 'try', "console.log('read:', await page.getByTestId('said').textContent())"])
   assert.equal(read.code, 0, `${read.stdout}${read.stderr}`)
   assert.match(read.stdout, /\n {2}read: Clicked twice\n/)
@@ -623,14 +623,14 @@ test("a try line on a kept screen uses dblclick, selectOption, setChecked, their
   assert.equal(printed.some((text) => textHolds(text, token)), false, "nothing any command printed holds the secret's value in any form")
 })
 
-// D206: a fill whose field takes none of its text fails, and no fill failure holds the text it typed. A door's try goes
+// A fill whose field takes none of its text fails, and no fill failure holds the text it typed. A session's try goes
 // through the same driver, so the run's red fill and the same fill tried on its kept screen answer alike, and neither
-// the door's output, its trace nor any file of the project holds the text typed.
+// the command's output, its trace nor any file of the project holds the text typed.
 const notTaken = 'the page received the text, but the field took none of it'
 const notReached = "but the text never reached the element's document"
 
 for (const engine of engines) {
-  test(`a fill the field takes none of fails through the door as in a run, and nothing holds its text, on ${engine}`, { timeout: 900_000 }, async (t) => {
+  test(`a fill the field takes none of fails through a session's try as in a run, and nothing holds its text, on ${engine}`, { timeout: 900_000 }, async (t) => {
     // On Firefox the guard hears no text arrive, as the driver's own case expects there, so Retest cannot tell what
     // received the text: the run's verdict is ERROR, and the screen is kept as for a failure.
     const kept = await keptScreen(t, engine, 9, engine === 'firefox' ? 'Error' : 'Failed')
@@ -653,6 +653,6 @@ for (const engine of engines) {
       if (printed.some((text) => textHolds(text, formatted))) found.push(`printed: ${formatted}`)
       for (const held of filesHolding(folder, formatted, locked)) found.push(`file ${JSON.stringify(held)}: ${formatted}`)
     }
-    assert.deepEqual(found, [], 'nothing the door printed and no file of the project holds the text the fill typed')
+    assert.deepEqual(found, [], 'nothing the command printed and no file of the project holds the text the fill typed')
   })
 }

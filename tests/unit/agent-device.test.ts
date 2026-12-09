@@ -917,7 +917,7 @@ describe('agent-device interaction sessions', () => {
     assert.match(tapped.result.failure.message, /\{\{password\}\}/)
   })
 
-  // What agent-device declares is what it does (SURFACE.md part 5): a tap, a fill, a key and a scroll reach it; a click, a
+  // What agent-device declares is what it does: a tap, a fill, a key and a scroll reach it; a click, a
   // swipe, the software keyboard and the system's alerts, which it does not declare, are refused with the one error naming
   // each, and nothing reaches the device. On Android a secret is not declared either.
   test('agent-device declares what it does, and refuses what it does not with the one error, sending nothing', async () => {

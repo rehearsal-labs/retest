@@ -4,9 +4,9 @@ A coding agent works one short command at a time. Each command is a new process 
 session lives in the memory of one process (`AgentHost` and `AgentSession` in `src/agent/`), so a browser opened by one
 command would be gone before the next one starts.
 
-The session holder is the one process that outlives the commands. It keeps the browsers and the sessions of one
-project, and every door (the command line, later the MCP server) reaches it through a client. A door holds no logic: it
-reads its arguments, makes one call through the client, and prints the answer.
+The session holder is the one process that outlives the commands. It keeps the browsers and the sessions of one project,
+and the command line and the MCP server reach it through a client. Neither holds logic: each reads its arguments, makes
+one call through the client, and prints the answer.
 
 A plain `retest run` never uses the holder. It stays one process that owns its browsers and ends with the exit codes it
 has today. `retest run <file>[:line] --keep` does: the holder runs the test, and keeps the screen of a test that fails
@@ -24,12 +24,12 @@ as a session. See "A run that keeps its screen" below.
 | `look.ts` | The look: the page's address and title, its tree, and what came since the last look |
 | `try-line.ts` | The try: one line of test code on a session's page through the runner's `runLine`, and the line to keep |
 | `screen-watch.ts` | What a session's page did between two looks: dialogs, console errors and failed requests |
-| `answer-text.ts` | The words both doors print for every call's answer |
+| `answer-text.ts` | The words `retest session` and `retest mcp` print for every call's answer |
 | `run-call.ts` | The run call: from its arguments to the run `retest run` makes, the runner, and the trace of a run folder |
 | `server.ts` | The holder's socket: one holder per project, one call per connection |
 | `holder-main.ts` | The holder's process, started by a client |
 | `exchange.ts` | One call on one connection, for the client and for a holder that checks for another |
-| `client.ts` | What a door uses: connects, starts a holder when none answers, gives a run a holder of its own, makes one call |
+| `client.ts` | What the command line and the MCP server use: connects, starts a holder when none answers, gives a run a holder of its own, makes one call |
 
 ## One holder per project
 
@@ -72,7 +72,7 @@ JSON document and a newline, at most 4 MiB. Nothing else travels on the connecti
 A call:
 
 ```json
-{ "wire": "retest-session", "version": 1, "id": "c-6f0d…", "retest": "0.6.0", "config": "/work/shop/retest.config.ts", "starter": "8c1e…", "call": "open", "args": { "app": "web" } }
+{ "wire": "retest-session", "version": 1, "id": "c-6f0d…", "retest": "2.0.0", "config": "/work/shop/retest.config.ts", "starter": "8c1e…", "call": "open", "args": { "app": "web" } }
 ```
 
 | Field | What it is |
@@ -93,8 +93,8 @@ An answer:
 { "wire": "retest-session", "version": 1, "id": "c-6f0d…", "ok": false, "failure": { "class": "usage", "message": "There is no session s7. Open now: s1.", "details": { "refused": "unknown-session", "session": "s7" } } }
 ```
 
-A failure is Retest's own `Failure`, with its usual classes. `details.refused` names what went wrong, so a door can act
-on it without reading the sentence. A rule's id, when a rule refused, travels in `details.rule`, as everywhere.
+A failure is Retest's own `Failure`, with its usual classes. `details.refused` names what went wrong, so a caller can
+act on it without reading the sentence. A rule's id, when a rule refused, travels in `details.rule`, as everywhere.
 
 ### The calls
 
@@ -158,7 +158,7 @@ when one ended on its own. With no holder, `list` answers `{ sessions: [], holde
 ## A run that keeps its screen
 
 `retest run <file>[:line] --keep` and the MCP server's `run` tool make one `run` call. A run always gets a holder of its
-own (decision D35 of the round), so it types the secrets of the command that asked for it:
+own, so it types the secrets of the command that asked for it:
 
 1. The client sends `end` to the project's holder, when one answers. That holder stops a run it was running, closes
    every session and kept screen and every browser it launched, answers with how each of its sessions ended, and
@@ -238,13 +238,13 @@ and `keep`, the line as written, only when it passed. A passing line that holds 
 folder: `retest inspect`'s reader, then the same trace, for a caller whose run answer never came. It asks the page
 nothing. An opened session has no run, and refuses it with `no-trace`.
 
-## The agent session the door does not call
+## What the holder does not call on an agent session
 
 The holder opens each session through `AgentHost.open`, and reaches its page through `session.page`: a look reads it
 (`look.ts`), and a try runs a line on it through the runner's `runLine` (`try-line.ts`), as a test's own line runs. The
-door never calls an `AgentSession`'s `act`, `observe`, `recipe`, `check`, `saveState` or `frame`: those are the agent
-host's API for other callers, such as Rehearsal. The host holds no secret of the holder's: a line types a secret
-through the runner, with the session's redactor.
+command line and the MCP server never call an `AgentSession`'s `act`, `observe`, `recipe`, `check`, `saveState` or
+`frame`: those are the agent host's API for other callers. The host holds no secret of the holder's: a line types a
+secret through the runner, with the session's redactor.
 
 ## From the config to a session
 
@@ -288,14 +288,13 @@ So:
   cannot tell without them. The `open` answer names the secrets it withheld (`withheld`), and a `fill` of one is
   refused by name. To type secrets, close every session of the project; the holder ends with its last session, and the
   next `open` starts a holder from that call's environment.
-- A long-lived door, such as the MCP server, starts the holder once and keeps its mark, so all its sessions type
+- A long-lived caller, such as the MCP server, starts the holder once and keeps its mark, so all its sessions type
   secrets from its environment.
 - A secret's value is never in a call, an answer, a holder file or the holder's log. The holder's browsers never see
   the variables the config's secrets and judges read.
 
-This is the brief's rule, kept exactly, with one gap that cannot be closed without sending a value: a second terminal's
-session never gets its own environment's secrets while a holder another terminal started is running. See the report of
-this lane.
+One gap cannot be closed without sending a value: a second terminal's session never gets its own environment's
+secrets while a holder another terminal started is running.
 
 ## Time
 

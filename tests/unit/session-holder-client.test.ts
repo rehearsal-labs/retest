@@ -828,7 +828,7 @@ describe('the session wire and holder settings', () => {
   })
 })
 
-describe("the config's test id attribute in a try and a look (C-004)", () => {
+describe("the config's test id attribute in a try and a look", () => {
   const testIdConfig = runConfig.replace('apps: { web:', "testIdAttribute: 'data-test',\n  apps: { web:")
   const findsEveryForm: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'locatorForms']) }
 

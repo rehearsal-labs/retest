@@ -2,7 +2,7 @@
 
 `retest mcp` is the session commands as a Model Context Protocol server, for a coding agent's MCP client. It speaks
 the protocol itself, over standard input and output, with no library: `playwright` stays the only package Retest
-depends on. A door holds no logic. Each session tool reads its arguments into one call through the session client
+depends on. The server holds no logic. Each session tool reads its arguments into one call through the session client
 (`src/session/client.ts`), and answers with the text `retest session` prints for the same call
 (`src/session/answer-text.ts`). `verify` and `score` read theirs into their command's command line, which the server
 runs itself.
@@ -68,8 +68,9 @@ started, a line it could not read, and a failure of its own. Never a message's c
 | `score` | `url` | none: `retest score <url> --json`, run by the server |
 
 Arguments that do not fit the tool's schema make no call: the tool answers what is wrong, with `isError`. Every tool's
-call is built; its words are in `answer-text.ts`, and both doors print them. A refusal is `isError`. A line `try` ran
-that failed is not: the call went through, and its text says the line failed, as `retest session try` exits 1 for it.
+call is built; its words are in `answer-text.ts`, and `retest session` prints them too. A refusal is `isError`. A line
+`try` ran that failed is not: the call went through, and its text says the line failed, as `retest session try` exits 1
+for it.
 
 `verify` and `score` make no session call. The server runs their commands in its own process, with `--json` and the
 `--config` it was given when the command reads one, and answers what the command prints: the JSON, then any line it
@@ -78,7 +79,7 @@ wrote to standard error, such as the run's own failure. A command line the comma
 writing its tests.
 
 A next step is named as the call it is, such as `next: look s1`, never as a terminal command or a tool, so the same text
-reads right in both doors. The skill says once how a call maps to each.
+reads right in both. The skill says once how a call maps to each.
 
 ## The config, and the secrets
 
@@ -103,4 +104,4 @@ interrupt stops its command, and the server waits for it to stop before it ends.
 When standard input ends, or the command is interrupted, the server stops every call and answers nothing more. Then it
 closes the sessions its own calls opened, an `open`'s session and the screen a `run` kept, that are still open, within
 15 seconds in all, and exits. A client that starts the server again is not held back by the sessions of the one before,
-and the next `open` starts a holder with the new server's environment. A session another door opened is left alone.
+and the next `open` starts a holder with the new server's environment. A session another client opened is left alone.

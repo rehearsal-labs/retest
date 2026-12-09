@@ -31,13 +31,13 @@ import { refusal } from './wire.ts'
 // nothing about it.
 
 /** What a run of one test asks of the runner: the run's options, whether to keep a page, and the reporters. */
-export type RunTestRequest = { readonly options: RunOptions; readonly keep: KeepPages | undefined; readonly reporters: readonly Reporter[] }
+type RunTestRequest = { readonly options: RunOptions; readonly keep: KeepPages | undefined; readonly reporters: readonly Reporter[] }
 
 /** Runs one test as `retest run` runs it, and hands back the page it kept, or why it kept none. */
 export type RunTest = (request: RunTestRequest) => Promise<KeptRun>
 
 /** Why a run that was not asked to keep its screen kept none. */
-export const notAskedToKeep = 'The run was not asked to keep its screen.'
+const notAskedToKeep = 'The run was not asked to keep its screen.'
 
 /**
  * Runs one test through Retest's own runner, `runFiles`, with every rule a run has.

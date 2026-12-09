@@ -558,7 +558,7 @@
     "linux-x64": 1,
     "linux-arm64": 1
   },
-  "tests/unit/media-install-policy.test.ts": {
+  "tests/unit/media-discovery-leftovers-pixels.test.ts": {
     "macos-arm64": 5,
     "linux-x64": 3,
     "linux-arm64": 3

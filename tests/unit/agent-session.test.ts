@@ -245,7 +245,7 @@ describe('saved sign-in state', () => {
   })
 })
 
-describe('a click twice fast and at a point (C-024, C-025)', () => {
+describe('a click twice fast and at a point', () => {
   test('a driver that declares neither refuses each by name, and nothing reaches the page', async (t) => {
     const { session, page } = await openSession(t)
     page.show([{ testId: 'save-task', text: 'Save' }])
@@ -281,14 +281,14 @@ describe('secrets', () => {
     assert.equal(JSON.stringify(echoed).includes('correct horse'), false)
   })
 
-  // Lane D1: the door refuses what the runner refuses, by the same check, so a string is refused the same way on every path.
+  // A session refuses what the runner refuses, by the same check, so a string is refused the same way on every path.
   test("a selector Playwright would read as more than CSS, and a form Retest's own drivers lack, never reach the page", async (t) => {
     const { session, page } = await openSession(t, { host: { secrets } })
     for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'p>>text=Saved']) {
       const look = await session.observe({ by: 'css', selector })
       assert.ok(!look.ok, selector)
       assert.equal(look.failure.class, 'usage', selector)
-      // Playwright's text forms match part of a text, so R9 refuses them in its form (lane C4).
+      // Playwright's text forms match part of a text, so R9 refuses them in its form.
       const partial = selector.includes(':has-text')
       assert.match(look.failure.message, partial ? /^Refused: R9 whole-text\nlocator\(\) takes a CSS or XPath selector/ : /^locator\(\) takes a CSS or XPath selector/, selector)
       assert.equal(look.failure.details?.['rule'], partial ? 'R9' : undefined, selector)
@@ -579,7 +579,7 @@ describe('what a session may take from its host', () => {
     assert.deepEqual(page.typed.map((typed) => typed.secret), ['password'])
   })
 
-  // C-113: one owner's hiding is its own, so a placeholder never tells one owner that a text is another owner's secret.
+  // One owner's hiding is its own, so a placeholder never tells one owner that a text is another owner's secret.
   test("a value one owner's session read is hidden from that owner, and no placeholder of it reaches another owner", async (t) => {
     const { launch, browsers } = agentFakeLauncher()
     const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 }, secrets: { values: { token: { read: async () => 'the first owner token' } } } }), { chromium: launch })

@@ -53,7 +53,7 @@ describe('media discovery bounds and cancellation', () => {
     }
   })
 
-  test('a run interruption cancels its in-progress discovery before a media process or capture starts', async () => {
+  test('a run interruption cancels its in-progress discovery before a recording or capture starts', async () => {
     const root = tempProject({
       'retest.config.ts': `import {chromium,defineConfig} from 'retest';export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`,
       'tests/one.retest.ts': `import {test} from 'retest';test('one',async({page})=>{await page.goto('/')})`,
@@ -112,7 +112,7 @@ describe('media leftover sweeps', () => {
     assert.equal(readFileSync(join(old, 'events.jsonl'), 'utf8'), original)
     const pid = await endedPid()
     writeFileSync(join(old, 'events.jsonl'), previous.events.map((event) => JSON.stringify(event.type === 'media.started' ? { ...event, media: { ...event.media, owner: { pid, startedAt: 'Thu Jan 1 00:00:00 1970' } } } : event)).join('\n') + '\n')
-    const recovered = fakeMediaStarter({ leftovers: (output) => ({ type: 'leftovers', requestId: 'l', status: 'ok', output, files: [{ path: `${output}.mp4.partial`, kind: 'video_partial', byteLength: 512 }], removed: true, skipped: [] }) })
+    const recovered = fakeMediaStarter({ leftovers: (output) => ({ status: 'ok', output, files: [{ path: `${output}.mp4.partial`, kind: 'video_partial', byteLength: 512 }], removed: true, skipped: [] }) })
     const swept = Promise.withResolvers<void>()
     const next = await recordProject(root, {
       files: ['tests/one.retest.ts'],

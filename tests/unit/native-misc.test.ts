@@ -924,7 +924,7 @@ describe('native locators', () => {
     assert.equal(nativeLocatorProblem({ by: 'testId', value: 'x', within: [{ by: 'css', selector: 'li' }] }, 'macos')?.class, 'unsupported')
   })
 
-  test("phase D's web finders are refused by name before any lookup, so none can read as no match", () => {
+  test("the web finders are refused by name before any lookup, so none can read as no match", () => {
     const cases: [Parameters<typeof nativeLocatorProblem>[0], string][] = [
       [{ by: 'altText', text: 'Logo' }, "getByAltText('Logo') uses getByAltText(), which Retest has for web pages only. Find the element by its test id, role, label or text."],
       [{ by: 'role', role: 'button', checked: true }, "getByRole('button', { checked: true }) uses getByRole()'s checked, which Retest has for web pages only. Find the element by its test id, role, label or text."],

@@ -41,7 +41,7 @@ export type AndroidDevice = { readonly name: string; readonly serial: string; re
  * pinned commit, and false for one it took over, whose checkout is at the pinned commit but whose products do not say
  * what they were compiled from.
  */
-export type PinnedExecutor = { readonly name: string; readonly version: string; readonly commit: string; readonly commitVerified: boolean; readonly productsSha256: string; readonly codeDirectoryHash?: string; readonly origin: 'built' | 'adopted' }
+type PinnedExecutor = { readonly name: string; readonly version: string; readonly commit: string; readonly commitVerified: boolean; readonly productsSha256: string; readonly codeDirectoryHash?: string; readonly origin: 'built' | 'adopted' }
 
 /**
  * An executor the project installs as a package: agent-device, an optional peer of Retest, at the version Retest was

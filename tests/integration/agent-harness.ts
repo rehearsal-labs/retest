@@ -91,8 +91,8 @@ export async function waitForText(session: AgentSession, locator: LocatorRecipe,
  * Signs a session in to the task app as `account` the way an agent does: it looks at each field and acts on the
  * reference the look handed out, types the password as the host's secret, and clicks the button its look of buttons
  * listed as Sign in. Fields are looked for by their test ids, so these gates of sessions rest on no label rule: label
- * lookup is the locator cases' to prove on every engine, and on Firefox it currently misses a password field and,
- * during this lane, failed outright (both recorded in the agent sessions record).
+ * lookup is the locator cases' to prove on every engine, and on Firefox it currently misses a password field and has
+ * failed outright.
  */
 export async function signIn(session: AgentSession, account: string): Promise<void> {
   assertActed(await session.act({ kind: 'goto', url: '/login' }), 'opened the sign-in page')

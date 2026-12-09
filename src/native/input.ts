@@ -40,10 +40,10 @@ export type NativeAction =
   | { readonly kind: 'swipe'; readonly locator?: LocatorRecipe; readonly direction: 'up' | 'down' | 'left' | 'right' }
 
 /** XCTest's modifier flags, as the macOS runner's `/wda/keys` takes them. */
-export const modifierFlags: Readonly<Record<'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta', number>> = { Shift: 1 << 1, Control: 1 << 2, Alt: 1 << 3, Meta: 1 << 4, ControlOrMeta: 1 << 4 }
+const modifierFlags: Readonly<Record<'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta', number>> = { Shift: 1 << 1, Control: 1 << 2, Alt: 1 << 3, Meta: 1 << 4, ControlOrMeta: 1 << 4 }
 
 /** The XCTest key a named key presses on macOS. */
-export const macosNamedKeys: Readonly<Record<string, string>> = {
+const macosNamedKeys: Readonly<Record<string, string>> = {
   Enter: 'XCUIKeyboardKeyReturn',
   Tab: 'XCUIKeyboardKeyTab',
   Escape: 'XCUIKeyboardKeyEscape',
@@ -61,13 +61,13 @@ export const macosNamedKeys: Readonly<Record<string, string>> = {
 }
 
 /** The text a named key types on iOS, where WebDriverAgent's keys take text; the keys absent here have none. */
-export const iosNamedKeys: Readonly<Record<string, string>> = { Enter: '\n', Tab: '\t', Backspace: '\b', Space: ' ' }
+const iosNamedKeys: Readonly<Record<string, string>> = { Enter: '\n', Tab: '\t', Backspace: '\b', Space: ' ' }
 
 /** What macOS's clear sends: Command-A selects the field's text, and Delete removes it. */
-export const macosClearKeys: readonly MacKey[] = [{ key: 'a', modifierFlags: modifierFlags.Meta }, 'XCUIKeyboardKeyDelete']
+const macosClearKeys: readonly MacKey[] = [{ key: 'a', modifierFlags: modifierFlags.Meta }, 'XCUIKeyboardKeyDelete']
 
 /** What iOS's clear types for each character it read: a backspace, and a forward delete for text after the caret. */
-export const iosClearPair = '\b\u007f'
+const iosClearPair = '\b\u007f'
 
 // The masking characters a secure field reads back as: iOS writes U+2022, and AppKit, while the field is being edited,
 // U+F79A from its private use area. AppKit can read back masking characters or an empty value after focus moves.
@@ -279,7 +279,7 @@ function readBackProblem(after: Extract<FieldRead, { readonly ok: true }>, text:
  * the field's placeholder, which an empty field and one holding that text both give; `unreported` a tree with no value
  * for the field.
  */
-export type FieldReading = 'read' | 'placeholder' | 'unreported'
+type FieldReading = 'read' | 'placeholder' | 'unreported'
 
 /** A private fill read-back. The tree remains redacted; this value never leaves the input implementation. */
 export type FieldRead =

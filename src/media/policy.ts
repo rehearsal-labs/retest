@@ -8,7 +8,7 @@ import { s, type Schema } from '../protocol/schema.ts'
 // says of the field a secret is typed into.
 
 /** Whether an app's pixels may be taken at all. */
-export type PixelPermission = 'allowed' | 'never'
+type PixelPermission = 'allowed' | 'never'
 
 /**
  * What the config allows for one app. `screenshots` covers every single capture: the screenshot taken when a test
@@ -46,7 +46,7 @@ export function appPixelRules(input: AppPixelRulesInput | undefined): AppPixelRu
 export type ScreenshotUse = 'failure' | 'evaluation' | 'comparison' | 'step'
 
 /** Why a capture was not taken: the app's rules forbid it, or a secret may be on screen. */
-export type WithheldReason = 'app_rules' | 'secret_entry'
+type WithheldReason = 'app_rules' | 'secret_entry'
 
 /**
  * May a capture be taken or kept. A withheld one says why in words a report can show; it never quotes a value.

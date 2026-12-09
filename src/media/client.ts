@@ -1,5 +1,5 @@
 import type { ProcessExit } from '../shared/process-exit.ts'
-import type { Bye, FrameFormat } from './protocol.ts'
+import type { FrameFormat } from './protocol.ts'
 import { encoderVariables, hostVariable } from './host.ts'
 
 /** Paths needed by the media encoder, with a fixed locale and no application or judge credentials. */
@@ -13,7 +13,7 @@ export function mediaEnvironment(env: Readonly<Record<string, string | undefined
 }
 
 /** How the recorder closed, as the `media.closed` event reports it. */
-export type MediaExit = ProcessExit & { forced: boolean; bye: Bye | undefined }
+export type MediaExit = ProcessExit & { forced: boolean }
 
 /**
  * What became of a frame handed to a recording. `sent`: the recording took it. `closed`: the recording is finishing or

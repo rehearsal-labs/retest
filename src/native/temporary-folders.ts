@@ -21,7 +21,7 @@ const ownerFile = 'retest-owner.json'
 const ownerSchema = s.object({ startTimeVersion: s.optional(s.number({ integer: true, min: 1 })), pid: s.number({ integer: true, min: 2 }), startedAt: s.string() })
 
 /** The folder maker. Start version 1 is C-locale UTC0; an absent or unknown version cannot confirm ownership. */
-export type FolderOwner = { readonly startTimeVersion?: number; readonly pid: number; readonly startedAt: string }
+type FolderOwner = { readonly startTimeVersion?: number; readonly pid: number; readonly startedAt: string }
 
 /**
  * A new folder in the temporary folder that names this process as its maker. Rejects, leaving nothing, when this

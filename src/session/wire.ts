@@ -8,7 +8,7 @@ import { failure, failureSchema } from '../protocol/failures.ts'
 import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
 import { shortTraceSchema, traceScreenSchema } from '../reporters/trace.ts'
 
-// The session wire: what a door and the session holder say to each other. One call is one connection, one JSON line
+// The session wire: what a client and the session holder say to each other. One call is one connection, one JSON line
 // each way, with the wire's name and version in both. README.md beside this file is the written contract; the command
 // line and the MCP server both speak it through `client.ts`.
 
@@ -22,7 +22,7 @@ export const wireVersion = 1
 export const longestMessage: number = 4 * 1024 * 1024
 
 /** Every call the wire names. */
-export const callNames = ['hello', 'open', 'close', 'list', 'run', 'end', 'look', 'try'] as const
+const callNames = ['hello', 'open', 'close', 'list', 'run', 'end', 'look', 'try'] as const
 
 export type CallName = (typeof callNames)[number]
 
@@ -99,7 +99,7 @@ export type CallAnswer = { readonly ok: true; readonly answer: unknown } | { rea
 /** What a holder says of itself. `config` is the config it read, null before its first open. */
 export type HolderFacts = { pid: number; startedAt: string; retest: string; project: string; config: string | null; sessions: number }
 
-export type BrowserFacts = { product: string; version: string; processIds: number[] }
+type BrowserFacts = { product: string; version: string; processIds: number[] }
 
 /** How a session ended, as `AgentSession` says it. */
 export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost' | 'run'
@@ -140,9 +140,8 @@ export type LastHolder =
 export type OpenAnswer = { session: SessionFacts; withheld: string[]; holder: HolderFacts }
 
 /** A session a close ended, and how it ended. */
-export type ClosedSession = { id: string; ending: EndingKind }
+type ClosedSession = { id: string; ending: EndingKind }
 
-/** `close`'s answer: the session and how it ended, what went wrong closing it, and whether the holder now ends. */
 /**
  * `close`'s answer: the session it closed; or, when no session was open and a run was going, the run it stopped, whose
  * result is written and whose screen is not kept.
@@ -174,7 +173,7 @@ export type EndAnswer = { pid: number; sessions: EndedSession[] }
 
 /**
  * One line of a look's tree: a node's role and name, how deep it sits, the value it shows and its states.
- * `valueWithheld` and `unread` were written by 0.6.0 and earlier and stay readable for older `steps.json` files.
+ * A look writes neither `valueWithheld` nor `unread` any more; a line that carries them is still read and shown.
  */
 export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password' | 'secret'; unread?: true }
 
@@ -244,7 +243,7 @@ export type TryAnswer = {
 const engines = ['chromium', 'firefox', 'webkit'] as const
 const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run'])
 
-export const holderFactsSchema: Schema<HolderFacts> = s.object({
+const holderFactsSchema: Schema<HolderFacts> = s.object({
   pid: s.number({ integer: true, min: 1 }),
   startedAt: s.string(),
   retest: s.string(),
@@ -253,11 +252,11 @@ export const holderFactsSchema: Schema<HolderFacts> = s.object({
   sessions: s.number({ integer: true, min: 0 }),
 })
 
-export const browserFactsSchema: Schema<BrowserFacts> = s.object({ product: s.string(), version: s.string(), processIds: s.array(s.number({ integer: true, min: 0 })) })
+const browserFactsSchema: Schema<BrowserFacts> = s.object({ product: s.string(), version: s.string(), processIds: s.array(s.number({ integer: true, min: 0 })) })
 
 const keptFromSchema: Schema<KeptFrom> = s.object({ runFolder: s.string(), file: s.string(), line: s.number({ integer: true, min: 1 }) })
 
-export const sessionFactsSchema: Schema<SessionFacts> = s.object({
+const sessionFactsSchema: Schema<SessionFacts> = s.object({
   id: s.string(),
   app: s.string(),
   target: s.string(),
@@ -271,7 +270,7 @@ export const sessionFactsSchema: Schema<SessionFacts> = s.object({
   kept: s.optional(keptFromSchema),
 })
 
-export const endedSessionSchema: Schema<EndedSession> = s.object({ id: s.string(), app: s.string(), ending: endingSchema, message: s.optional(s.string()) })
+const endedSessionSchema: Schema<EndedSession> = s.object({ id: s.string(), app: s.string(), ending: endingSchema, message: s.optional(s.string()) })
 
 export const lastHolderSchema: Schema<LastHolder> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('died'), pid: s.number({ integer: true, min: 1 }), startedAt: s.string() }),
@@ -390,7 +389,7 @@ export type ReadRequest = { readonly ok: true; readonly request: SessionRequest 
  * Reads one line as a call of this wire: its name and version, its context and its arguments, each checked. A line that
  * is not one is answered with a refusal that says why, under the id it carried, or an empty one.
  *
- * @example readRequest('{"wire":"retest-session","version":1,"id":"c1","retest":"0.6.0","config":"/w/retest.config.ts","call":"list","args":{}}').ok // true
+ * @example readRequest('{"wire":"retest-session","version":1,"id":"c1","retest":"2.0.0","config":"/w/retest.config.ts","call":"list","args":{}}').ok // true
  */
 export function readRequest(line: string): ReadRequest {
   let value: unknown
@@ -429,7 +428,7 @@ export function readRequest(line: string): ReadRequest {
 /**
  * The line a call travels as: the call with the wire's name and version, as JSON, and a newline.
  *
- * @example writeRequest({ id: 'c1', retest: '0.6.0', config: '/w/retest.config.ts' }, { call: 'list', args: {} })
+ * @example writeRequest({ id: 'c1', retest: '2.0.0', config: '/w/retest.config.ts' }, { call: 'list', args: {} })
  */
 export function writeRequest(context: CallContext, call: SessionCall): string {
   return `${JSON.stringify({ wire: wireName, version: wireVersion, ...context, call: call.call, args: call.args })}\n`
@@ -492,7 +491,7 @@ export function refusedAs(problem: Failure): string | undefined {
 }
 
 /** Whether a name is one of the wire's calls. */
-export function isCallName(name: string): name is CallName {
+function isCallName(name: string): name is CallName {
   return callNames.some((each) => each === name)
 }
 

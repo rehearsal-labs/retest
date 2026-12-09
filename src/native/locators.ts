@@ -124,7 +124,7 @@ export const toggleTypes: ReadonlySet<string> = new Set(['Switch', 'Toggle', 'Ch
  * tabs, as segmented controls, lists and tab bars set it; on macOS the runner's `selected` of rows, cells and tabs.
  * Every other type has no selected state to read, so a check of it is refused rather than passed on a `false`.
  */
-export const selectableTypes: Readonly<Record<NativeKind, ReadonlySet<string>>> = {
+const selectableTypes: Readonly<Record<NativeKind, ReadonlySet<string>>> = {
   'ios-simulator': new Set(['Button', 'Cell', 'Tab']),
   macos: new Set(['Cell', 'TableRow', 'OutlineRow', 'Tab']),
   android: new Set(['Button', 'Cell', 'Tab']),
@@ -301,7 +301,7 @@ function booleanAttribute(element: NativeElement, name: string): StateReading<bo
 }
 
 /** Whether an element's type holds a value: a field's text, a toggle's state, a slider's or a stepper's number. */
-export function holdsValue(element: NativeElement): boolean {
+function holdsValue(element: NativeElement): boolean {
   return fieldTypes.has(element.type) || toggleTypes.has(element.type) || element.type === 'Slider' || element.type === 'Stepper'
 }
 

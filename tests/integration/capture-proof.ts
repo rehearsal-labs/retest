@@ -175,7 +175,7 @@ export function ticksBetween(earlier: number, later: number): number {
 
 // ffmpeg guesses a file's format from its first bytes unless it is told. A picture of the ticker is mostly flat colour, and
 // its PNG can compress to bytes with 0x47 every 204 bytes, which ffprobe takes for MPEG-TS packets: it then finds no
-// stream and says "End of file" of a whole PNG. Each picture's format is named, as the media process names it to its
+// stream and says "End of file" of a whole PNG. Each picture's format is named, as the recorder names it to its
 // encoder.
 function demuxer(format: FrameFormat): string[] {
   return ['-f', format === 'png' ? 'png_pipe' : 'jpeg_pipe']

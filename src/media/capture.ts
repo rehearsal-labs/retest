@@ -8,7 +8,7 @@ import { Deadline, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { MAX_FRAME_BYTES, MAX_FRAME_ID_CHARACTERS } from './protocol.ts'
 
-// A session's frames on their way to the media process. A source captures and stamps; `recordSource` checks each frame
+// A session's frames on their way to the recorder. A source captures and stamps; `recordSource` checks each frame
 // against the bounds and clock rules of the media protocol and hands it to one recording, counting everything. Frames
 // stay as the target encoded them: nothing here decodes, resizes or re-encodes an image.
 
@@ -34,7 +34,7 @@ export type CapturedFrame = { readonly identity: RecordIdentity; readonly timest
  * Frames use host arrival time. A target clock is never silently substituted for the run clock. Screencasts bound
  * each read by the previous acknowledgement, or the capture start for the first frame; screenshot loops use the request.
  */
-export type CaptureClockMapping = { readonly timestamp: 'run-arrival'; readonly targetClock: 'not-used'; readonly imageRead: 'request-to-arrival' | 'since-start' | 'previous-delivery-to-arrival' | 'previous-acknowledgement-to-arrival' }
+type CaptureClockMapping = { readonly timestamp: 'run-arrival'; readonly targetClock: 'not-used'; readonly imageRead: 'request-to-arrival' | 'since-start' | 'previous-delivery-to-arrival' | 'previous-acknowledgement-to-arrival' }
 
 /** Whether a source can capture, and how; or why it cannot, in words a report can show. */
 export type CaptureAvailability = { readonly available: true; readonly mode: CaptureMode } | { readonly available: false; readonly reason: string }
@@ -43,11 +43,11 @@ export type CaptureAvailability = { readonly available: true; readonly mode: Cap
 export type CaptureStart = { readonly ok: true; readonly mode: CaptureMode } | { readonly ok: false; readonly reason: string }
 
 /**
- * Why capture handed over nothing of what the target showed for a stretch of the run's clock, as a code the media
- * process keeps beside the recording. `capture_failed`: the source asked for captures and the target failed them.
+ * Why capture handed over nothing of what the target showed for a stretch of the run's clock, as a code the
+ * recorder keeps beside the recording. `capture_failed`: the source asked for captures and the target failed them.
  * `target_lost`: the target stopped answering or went away before capture stopped.
  */
-export type CaptureGapReason = 'capture_failed' | 'target_lost'
+type CaptureGapReason = 'capture_failed' | 'target_lost'
 
 /** A stretch of the run's clock, in whole microseconds, in which capture handed over no frame, and why. */
 export type SourceGap = { readonly fromUs: number; readonly toUs: number; readonly reason: CaptureGapReason }
@@ -103,10 +103,10 @@ export type CaptureStats = {
 }
 
 /** How long captures took, in milliseconds rounded to a tenth: how many, the shortest, the mean and the longest. */
-export type CaptureLatency = { readonly count: number; readonly minMs: number; readonly meanMs: number; readonly maxMs: number }
+type CaptureLatency = { readonly count: number; readonly minMs: number; readonly meanMs: number; readonly maxMs: number }
 
 /**
- * What a session exposes so the media process can record it. One source captures one session, names itself and the
+ * What a session exposes so the recorder can record it. One source captures one session, names itself and the
  * session's identity, says by name when it cannot capture, and counts what it captured.
  *
  * The contract, for every source:
@@ -451,7 +451,7 @@ export class ScreenshotLoopSource implements FrameSource {
   }
 }
 
-/** What `recordSource` needs of a recording: the process's start reply, its one ending, frames, capture gaps and the finish. */
+/** What `recordSource` needs of a recording: its start reply, its one ending, frames, capture gaps and the finish. */
 export type RecordingTarget = Pick<PlaywrightRecording, 'started' | 'ended' | 'frame' | 'captureGap' | 'finish'>
 
 /** What `recordSource` needs of the recorder: to start a recording. `PlaywrightMedia` is one. */
@@ -460,10 +460,10 @@ export type MediaRecorder = {
 }
 
 /**
- * How one source is to be recorded. `recordingId`, `output`, `width`, `height`, `fps` and `deadlineMs` go to the media
- * process's start, as `StartRecording` describes them, and `limits` with them when given; `fps` is also the cadence the
- * source is asked for. `runId` names the run, and with the source's own test, attempt, app and session it is the
- * recording's identity, which the process writes beside the video. A still page sends no frames, so unless
+ * How one source is to be recorded. `recordingId`, `output`, `width`, `height`, `fps` and `deadlineMs` go to the
+ * recording's start, as `StartRecording` describes them, and `limits` with them when given; `fps` is also the cadence
+ * the source is asked for. `runId` names the run, and with the source's own test, attempt, app and session it is the
+ * recording's identity, which the recorder writes beside the video. A still page sends no frames, so unless
  * `limits.maxGapMs` says otherwise the gap the video may hold a frame for is the recording's whole longest duration,
  * and the video shows the page for as long as it stood still; a shorter `maxGapMs` shortens longer gaps, which
  * `ended.gaps` lists. `clock` is the run's clock in whole microseconds. `startTimeoutMs` bounds starting the recording
@@ -479,7 +479,7 @@ export type RecordSourceOptions = {
   readonly height: number
   readonly fps: number
   readonly deadlineMs: number
-  readonly limits?: Pick<StartRecording, 'queueFrames' | 'queueBytes' | 'maxGapMs' | 'maxDurationMs' | 'stallMs' | 'keepFrames' | 'frameStoreBytes' | 'encodedFormat'>
+  readonly limits?: Pick<StartRecording, 'queueFrames' | 'queueBytes' | 'maxGapMs' | 'maxDurationMs' | 'stallMs' | 'keepFrames' | 'frameStoreBytes'>
   readonly clock: () => number
   readonly startTimeoutMs: number
   readonly stopTimeoutMs: number
@@ -498,21 +498,21 @@ export type RecordSourceOptions = {
  * to start. `outOfOrder`: earlier than the frame before it. `outOfRange`: later than the recording's longest duration
  * after its first frame. `tooLarge`: more bytes than a frame may have. `empty`: no bytes at all.
  */
-export type RefusedFrames = { identity: number; timestamp: number; clock: number; outOfOrder: number; outOfRange: number; tooLarge: number; empty: number }
+type RefusedFrames = { identity: number; timestamp: number; clock: number; outOfOrder: number; outOfRange: number; tooLarge: number; empty: number }
 
 /**
- * Every frame the source delivered while the recording took frames, and what became of it: `sent` into the pipe to
- * the media process; `dropped` because the pipe already held as much as the client allows; `notSent` because capture
- * had not begun when the start failed, more frames came before it began than are held, or the recording was finishing,
- * over or its process gone; or refused, by reason. `delivered` is the sum of the rest. What reached the process is its own
+ * Every frame the source delivered while the recording took frames, and what became of it: `sent` to the recording;
+ * `dropped` when the recording answered that it let the frame go; `notSent` because capture had not begun when the
+ * start failed, more frames came before it began than are held, or the recording was finishing or over; or refused,
+ * by reason. `delivered` is the sum of the rest. What reached the recording is its own
  * `ended.frames.received`. Each frame is sent with a frame id, its place in the order the source delivered it from 1,
  * so a frame id missing from the recording's frame map is a frame counted here.
  */
-export type FrameTally = { delivered: number; sent: number; dropped: number; notSent: number; refused: RefusedFrames }
+type FrameTally = { delivered: number; sent: number; dropped: number; notSent: number; refused: RefusedFrames }
 
 /**
- * Every stretch without frames that reached the recording or was meant to: `reported` by the source; `sent` to the media process as a capture gap; `notSent` because capture had not begun, more were held
- * than are kept, or the recording was finishing, over or its process gone; `refused` because the stretch was not whole
+ * Every stretch without frames that reached the recording or was meant to: `reported` by the source; `sent` to the recording as a capture gap; `notSent` because capture had not begun, more were held
+ * than are kept, or the recording was finishing or over; `refused` because the stretch was not whole
  * microseconds in order on the recording's clock, or its reason was not a code.
  */
 export type GapTally = { reported: number; sent: number; notSent: number; refused: number }
@@ -524,12 +524,12 @@ export type Frozen<T> = T extends readonly (infer Item)[] ? readonly Frozen<Item
  * How recording a source went, as it stood when `recordSource` returned. The report is frozen all the way down and
  * shares no object with the source, the recording or the caller, and frames a source delivers afterwards are counted
  * nowhere. `status`: `unavailable`, the source could not capture, and `reason` says why; `not_started`, no recording
- * was started, and `reason` or `ended` says why; `ended`, the process sent the recording's one ending, `ended`, whose
- * own status says whether a video was written; `lost`, no ending came, as when the process died or the finish outlasted
- * its time, and `reason` says which. `stoppedBy` says what ended capture, or kept it from starting: the caller's
+ * was started, and `reason` or `ended` says why; `ended`, the recording sent its one ending, `ended`, whose
+ * own status says whether a video was written; `lost`, no ending came, as when the finish failed or outlasted its
+ * time, and `reason` says which. `stoppedBy` says what ended capture, or kept it from starting: the caller's
  * `signal`, the `source` ending on its own, or the `recording` ending first. A signal that had aborted before anything
- * started starts nothing; one that aborts while the process starts the recording starts no capture, and the empty
- * recording is finished. `started` is the process's start reply and `capture` the source's own count, each when there
+ * started starts nothing; one that aborts while the recording starts starts no capture, and the empty
+ * recording is finished. `started` is the recording's start reply and `capture` the source's own count, each when there
  * was one. `gaps` counts the stretches without frames, as `GapTally` says. `problems` names what went wrong around the
  * recording without changing its status, such as a capture that did not stop in time, or a recording lost as it was
  * finished after its capture failed to start.
@@ -548,7 +548,7 @@ export type SourceRecording = {
   readonly problems: readonly string[]
 }
 
-// The media process's own longest recording when a start names none, as `StartRecording` documents it.
+// The recorder's own longest recording when a start names none, as `StartRecording` documents it.
 const defaultMaxDurationMs = 30 * 60 * 1000
 // Frames held while a capture's start has not answered. Chrome sends one when its screencast starts, which can come
 // before the start's answer; more than a few would mean a source that delivers long before it says it began.
@@ -557,7 +557,7 @@ const heldFrames = 16
 const heldGaps = 16
 // The same distinct failure of a call into the recording is named once in the report's problems, and only so many.
 const keptProblems = 8
-// A gap's reason as the media process takes it: a code, never free text.
+// A gap's reason as the recorder takes it: a code, never free text.
 const gapReasonPattern = /^[a-z0-9_]{1,64}$/
 
 /**
@@ -572,7 +572,7 @@ export function microsecondsSince(startedAt: number, clock: Clock = monotonicClo
 }
 
 /**
- * Records one source into one recording of the media process until `signal` aborts, the source ends, or the recording
+ * Records one source into one recording until `signal` aborts, the source ends, or the recording
  * ends on its own; then stops the capture, finishes the recording with its last frame held until the moment capture
  * stopped, and reports. Each frame is checked against the media protocol's bounds and clock rules before it is sent:
  * whole microseconds from 0, on the recording's clock, never earlier than the frame before, within the recording's
@@ -608,12 +608,12 @@ export async function recordSource(source: FrameSource, media: MediaRecorder, op
   try {
     begun = await media.record(start, options.startTimeoutMs)
   } catch (error) {
-    return final({ ...report, status: 'not_started', reason: `The media process started no recording: ${errorMessage(error)}` })
+    return final({ ...report, status: 'not_started', reason: `Retest could not start the recording: ${errorMessage(error)}` })
   }
   if (begun.kind === 'ended') return final({ ...report, status: 'not_started', reason: begun.ended.message, ended: begun.ended })
   const { recording } = begun
   const recorded = { ...report, started: recording.started }
-  // The signal can abort while the process starts the recording; then no capture starts, and the empty recording is
+  // The signal can abort while the recording starts; then no capture starts, and the empty recording is
   // finished rather than left running.
   if (options.signal.aborted) return final({ ...recorded, ...(await finishRecording(recording, options, undefined)), stoppedBy: 'signal' })
   const sender = new FrameSender({ identity: source.identity, recording, tally: report.frames, gaps: report.gaps, problems: report.problems, clock: options.clock, startUs: options.clock() })
@@ -683,7 +683,7 @@ async function stopCapture(source: FrameSource, timeoutMs: number, problems: str
   return stopped
 }
 
-// Finishes a recording and waits for its ending; a recording the process ended already answers with that ending.
+// Finishes a recording and waits for its ending; a recording that ended already answers with that ending.
 async function finishRecording(recording: RecordingTarget, options: RecordSourceOptions, endTimestampUs: number | undefined): Promise<{ status: 'ended'; ended: Ended } | { status: 'lost'; reason: string }> {
   try {
     const ended = await recording.finish(options.finishTimeoutMs, endTimestampUs)
@@ -699,7 +699,7 @@ type SenderOptions = { identity: RecordIdentity; recording: RecordingTarget; tal
 type HeldFrame = { frame: CapturedFrame; frameId: string }
 
 /**
- * Sends a source's frames and gaps to one recording, refusing what the media process would refuse or what would end it,
+ * Sends a source's frames and gaps to one recording, refusing what the recording would refuse or what would end it,
  * and counts each once. Frames and gaps wait until the capture's start answers: `open` sends them, and `close` counts
  * them as not sent, as it does every one after it. `endFrames` counts every later frame as not sent while gaps still
  * go. After `detach`, nothing is counted at all: the report is final.
@@ -782,7 +782,7 @@ class FrameSender {
     const { frame, frameId } = held
     const { observationId } = frame.identity
     const look = observationId !== undefined && protocolId(observationId) ? { observationId } : {}
-    if (observationId !== undefined && !protocolId(observationId)) this.#note('A frame named a look id the media process does not take, so it was sent without one.')
+    if (observationId !== undefined && !protocolId(observationId)) this.#note('A frame named a look id that is empty, too long or holds a control character, so it was sent without one.')
     const sent: Frame = { frameId, ...look, timestampUs: frame.timestampUs, format: frame.format, bytes: frame.bytes }
     let outcome: FrameOutcome
     try {
@@ -868,15 +868,15 @@ function sameSession(frame: RecordIdentity, source: RecordIdentity): boolean {
   return frame.testId === source.testId && frame.attemptId === source.attemptId && frame.app === source.app && frame.sessionId === source.sessionId
 }
 
-// The recording's identity: the run, and the source's own test, attempt, app and session. The look is per frame.
-function recordingIdentity(runId: string, identity: RecordIdentity): RecordingIdentity {
-  return { runId, attemptId: identity.attemptId, testId: identity.testId, app: identity.app, sessionId: identity.sessionId }
-}
-
-// An id the media process takes in a frame header: one to `MAX_FRAME_ID_CHARACTERS` characters, no control character.
+// An id a recording takes with a frame: one to `MAX_FRAME_ID_CHARACTERS` characters, no control character.
 function protocolId(value: string): boolean {
   const length = [...value].length
   return length >= 1 && length <= MAX_FRAME_ID_CHARACTERS && !/[\u0000-\u001f\u007f-\u009f]/u.test(value)
+}
+
+// The recording's identity: the run, and the source's own test, attempt, app and session. The look is per frame.
+function recordingIdentity(runId: string, identity: RecordIdentity): RecordingIdentity {
+  return { runId, attemptId: identity.attemptId, testId: identity.testId, app: identity.app, sessionId: identity.sessionId }
 }
 
 function emptyTally(): FrameTally {
@@ -909,17 +909,13 @@ function final(report: SourceRecording): SourceRecording {
 }
 
 function frozenEnding(ended: Frozen<Ended>): Frozen<Ended> {
-  const { encoder } = ended
   return Object.freeze({
     ...ended,
     identity: Object.freeze({ ...ended.identity }),
     frames: Object.freeze({ ...ended.frames }),
     gaps: Object.freeze(ended.gaps.map((gap) => Object.freeze({ ...gap }))),
-    queue: Object.freeze({ ...ended.queue }),
-    captureGaps: Object.freeze(ended.captureGaps.map((gap) => Object.freeze({ ...gap }))),
     evidence: Object.freeze({ ...ended.evidence, reasons: Object.freeze([...ended.evidence.reasons]) }),
     frameMap: Object.freeze(ended.frameMap.map((entry) => Object.freeze({ ...entry }))),
-    ...(encoder === undefined ? {} : { encoder: Object.freeze({ ...encoder, stderr: Object.freeze([...encoder.stderr]) }) }),
   })
 }
 

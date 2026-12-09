@@ -5,7 +5,7 @@ import { readTopic, topicNames } from '../cli/init/skill.ts'
 // at `retest://guide` and `retest://guide/<topic>`. No text of the skill is written here.
 
 /** A resource as `resources/list` gives it. */
-export type GuideResource = { readonly uri: string; readonly name: string; readonly title?: string; readonly description?: string; readonly mimeType: 'text/markdown' }
+type GuideResource = { readonly uri: string; readonly name: string; readonly title?: string; readonly description?: string; readonly mimeType: 'text/markdown' }
 
 /** What the server reads of the guide. Each read throws, with a sentence, when the skill cannot be read. */
 export type Guide = {
@@ -18,7 +18,7 @@ export type Guide = {
 }
 
 /** The address of the skill's main text. A topic is at this address, a slash, and its name. */
-export const guideUri = 'retest://guide'
+const guideUri = 'retest://guide'
 
 const mimeType = 'text/markdown'
 

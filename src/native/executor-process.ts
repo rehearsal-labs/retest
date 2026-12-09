@@ -52,7 +52,7 @@ export type StartExecutorOptions = {
 }
 
 /** The processes a start has recorded so far, each with its command line and start. */
-export type StartedProcesses = { readonly xcodebuild: StartedProcess; readonly runnerApps: readonly StartedProcess[]; readonly untied: readonly StartedProcess[] }
+type StartedProcesses = { readonly xcodebuild: StartedProcess; readonly runnerApps: readonly StartedProcess[]; readonly untied: readonly StartedProcess[] }
 
 // The ports the executors serve on when told nothing, which another tool driving the same executor would use too.
 const executorDefaultPorts: readonly number[] = Object.values(nativePins.executors).map((pin) => pin.defaultPort)
